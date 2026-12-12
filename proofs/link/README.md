@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 59 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1807 verified, 0 errors
+verification results:: 1818 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -143,7 +143,9 @@ model does not decide (`eff_refine::eff_moves_rest`, `thm_eff_moves_model`): a v
 with no slot in the frame of the node, and `live_across_multi` of a continuation. The instructions of the borrowing mirror against the IR are not validated. The held reference of each load is checked on the mirror
 (`crates/weft-verified/src/ir_held.rs`, `link/src/held_link.rs`): it is the value of the last
 store into the cell of the root of the load on each path, so the theorems hold for the runs in
-which a load reads that cell (`thm_glue_w0301_held`); the homes of the variables stay glue.
+which a load reads that cell (`thm_glue_w0301_held`). The homes of the mirror variables are
+verified (`ir_held::mirror_homes`, `thm_homes_faithful`, `thm_glue_w0301_homes`); the home of
+each variable of the facts stays glue.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
@@ -722,11 +724,24 @@ the cell of the home of each parameter with a home holds its value (`slot_start`
 | `lemma_cell_inv` | In a slot trace, at a node out of the fixpoint of a load (and not at the start, or `held` is a parameter with the home), the cell of the root holds the value of `held`. |
 | `thm_held_slot_trace` | If `spec_held_ok` holds, each slot trace is a run of the B1 CFG of the mirror (`is_cfg_trace`). |
 | `thm_glue_w0301_held` | `thm_glue_w0301` for slot traces: with `refines`, `ir_rest`, `embed_errors`, `accepts` and `held_ok`, no W0301 error on the facts of the checker in the body or at a node in no body, and no slot trace of the mirror has UB. No hypothesis says that `held` is the value in the slot. |
-| `ex_held_ok_not_vacuous` | Vacuity guard: a load of `o` through `p = &o` passes `spec_held_ok`, and a slot trace meets the hypotheses of `thm_held_slot_trace`; with a second store into `o` between the borrow and the load, the body does not pass. |
+| `thm_homes_faithful` | With the homes of `ir_held::mirror_homes` (`spec_homes_of`), a mirror variable that a variable of the facts maps to has the home `x` exactly when that variable of the facts has the home `x`; a mirror variable that no variable of the facts maps to has a home only as a parameter that is the held reference of its loads (`spec_fresh_root`). So a binding of a mirror variable stores into the cell of `x` exactly when its variables of the facts store into the storage of `x`. |
+| `thm_glue_w0301_homes` | `thm_glue_w0301_held` with the homes of `mirror_homes` from the pairs of the glue (the mirror variable and the home of each variable of the facts). |
+| `ex_held_ok_not_vacuous` | Vacuity guard: a load of `o` through `p = &o` passes `spec_held_ok`, and a slot trace meets the hypotheses of `thm_held_slot_trace`; with a second store into `o` between the borrow and the load, the body does not pass. `mirror_homes` gives the homes of the guard from its pairs. |
 
-Not validated: the homes, and that each store of the IR into the storage of a root is a
-binding of a variable with that home or a node that `spec_touches` the root (the
-instructions of the mirror against the IR, as in L2-glue). The storage of a root is one
+The homes of the mirror variables (track P, the homes glue). Before, the glue
+`mirror_homes` of `factgen::embed` merged the homes of the variables of the facts of
+each mirror variable. When they did not agree, it gave the mirror variable no home. A
+slot trace then did not store into a cell at a binding of that mirror variable, but the
+IR stores into the storage of the home of each of its variables of the facts. Now the
+verified `ir_held::mirror_homes` gives no homes at all in that case, so `held_ok`
+refuses each load of the mirror. The corpus has no such mirror variable: the counts do
+not change.
+
+Not validated: the home of each variable of the facts (`factgen::embed::homes_of`: the
+root of the local, of the part or of the slot of each version), the mirror variable of
+each variable of the facts (`Mirrored::vars`), and that each store of the IR into the
+storage of a root is a binding of a variable of the facts with that home or a node that
+`spec_touches` the root (the instructions of the mirror against the IR, as in L2-glue). The storage of a root is one
 cell: the abstraction of B1m, in which the value of a variable with references is one
 reference with a set of groups.
 
@@ -1797,6 +1812,12 @@ that postcondition.
 | hd5 | Held exec: `stores_other` does not count a kill of another version with the home (exec only). | no | `weft-verified ir_held.rs` |
 | hd6 | Held: in a slot trace, a binding of a variable with a home does not store its value into the cell (`cell_next`). | yes | `held_link.rs` |
 | hd7 | Held exec: `load_held` accepts a load at the entry whose `held` is not a parameter with the home (exec only). | no | `weft-verified ir_held.rs` |
+| hm1 | Homes exec: `mirror_homes` keeps the first home of a mirror variable whose pairs do not agree (exec only). | no | `weft-verified ir_held.rs` |
+| hm2 | Homes spec: `spec_homes_of` does not give a mirror variable the home of its pairs. | yes | `held_link.rs` (`thm_homes_faithful`, `ex_held_ok_not_vacuous`) |
+| hm3 | Homes exec: a held reference that is not a parameter gets the root of its loads (exec only). | no | `weft-verified ir_held.rs` |
+| hm4 | Homes exec: a load whose source has no one root keeps the root of the loads before it (exec only). | no | `weft-verified ir_held.rs` |
+| hm5 | Homes spec: `spec_fresh_root` does not need each load of the parameter to have a source with the root. | no | `weft-verified ir_held.rs` |
+| hm6 | Homes link: `thm_glue_w0301_homes` does not ask for the homes of `mirror_homes` (`spec_homes_of`). | yes | `held_link.rs` (`thm_glue_w0301_homes`) |
 | fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
 | fk2 | F16 spec: the state after a `capture` keeps a `once` `k` (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
 | fk3 | F16 embedding: `e_instr` maps a `capture` of the mirror to a `resume` of the model. | yes | `eff_link.rs` |

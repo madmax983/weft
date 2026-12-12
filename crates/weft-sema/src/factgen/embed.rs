@@ -1834,48 +1834,28 @@ fn homes_of(c: &Component, locals: &BTreeMap<VarId, (BodyId, LocalId)>) -> BTree
 
 /// The home of each variable of mirror `m` (`weft_verified::ir_held`).
 ///
-/// - A mirror variable of variables of the facts has their home, if they
-///   all have the same one.
+/// The verified `ir_held::mirror_homes` decides them (`spec_homes_of`)
+/// from one pair for each variable of the facts with a mirror variable: the
+/// mirror variable and the home of the variable of the facts.
+///
+/// - A mirror variable of variables of the facts has their home. If they
+///   do not all have the same home, no home is right for each binding of
+///   the mirror variable: then no variable has a home, so the check
+///   `ir_held::held_ok` refuses each load of the mirror.
 /// - A new parameter that is the held reference of a load (`More::Load`)
 ///   stands for the value in the slot at the start: its home is the root
-///   of the groups of the source of the load.
+///   of the groups of the source of each load of it.
 /// - Each other variable has no home.
-///
-/// The verified check `ir_held::held_ok` then checks that each load reads
-/// the value of the last store into the storage of its root.
 fn mirror_homes(
     m: &EmbedBody,
     vars: &VarMap,
     fact_homes: &BTreeMap<VarId, usize>,
 ) -> Vec<Option<usize>> {
-    // `None`: no variable of the facts maps to it.
-    let mut seen: Vec<Option<Option<usize>>> = vec![None; m.groups.len()];
-    for (v, &mv) in vars {
-        let h = fact_homes.get(v).copied();
-        if let Some(s) = seen.get_mut(mv) {
-            *s = match *s {
-                None => Some(h),
-                Some(old) if old == h => Some(h),
-                Some(_) => Some(None),
-            };
-        }
-    }
-    for d in &m.nodes {
-        if let EmbedInstr::Load { src, held, .. } = d.instr {
-            let fresh = m.params.contains(&held) && seen.get(held).is_some_and(Option::is_none);
-            let roots: BTreeSet<usize> = m
-                .groups
-                .get(src)
-                .map(|gs| gs.iter().map(|g| g.root).collect())
-                .unwrap_or_default();
-            if let (true, [r]) = (fresh, roots.into_iter().collect::<Vec<_>>().as_slice()) {
-                if let Some(s) = seen.get_mut(held) {
-                    *s = Some(Some(*r));
-                }
-            }
-        }
-    }
-    seen.into_iter().map(Option::flatten).collect()
+    let pairs: Vec<(usize, Option<usize>)> = vars
+        .iter()
+        .map(|(v, &mv)| (mv, fact_homes.get(v).copied()))
+        .collect();
+    weft_verified::ir_held::mirror_homes(m, &pairs).unwrap_or_else(|| vec![None; m.groups.len()])
 }
 
 /// True if a node outside the body that reaches the body (an inert node of

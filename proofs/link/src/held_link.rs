@@ -26,15 +26,23 @@
 //!   W0301 error in the body or at a node in no body, and no slot trace of
 //!   the mirror has UB. The theorem does not assume that `held` is the
 //!   value in the slot.
+//! * `thm_homes_faithful`: the homes of the verified
+//!   `ir_held::mirror_homes` (`spec_homes_of`) are the homes of the
+//!   variables of the facts: a mirror variable has the home `x` exactly
+//!   when its variables of the facts have the home `x`.
+//! * `thm_glue_w0301_homes`: `thm_glue_w0301_held` with these homes.
 //! * `ex_held_ok_not_vacuous`: a vacuity guard. A load of `o` through
 //!   `p = &o` passes the check; with a second store into `o` between the
 //!   borrow and the load, it does not. A slot trace of one state meets the
-//!   hypotheses of `thm_held_slot_trace`.
+//!   hypotheses of `thm_held_slot_trace`. `mirror_homes` gives the homes of
+//!   the guard from its pairs.
 //!
-//! What stays glue: the homes of the variables (the root of the storage of
-//! each version), and that each store of the IR into the storage of a root
-//! is a binding of a variable with that home or a node that
-//! `spec_touches` the root.
+//! What stays glue: the home of each variable of the facts (`homes_of`:
+//! the root of the storage of each version) and the mirror variable of
+//! each variable of the facts, and that each store of the IR into the
+//! storage of a root is a binding of a variable of the facts with that
+//! home or a node that `spec_touches` the root. The homes of the mirror
+//! variables are verified (`mirror_homes`, `thm_homes_faithful`).
 
 use vstd::prelude::*;
 use vstd::pervasive::arbitrary;
@@ -45,7 +53,7 @@ use crate::ir_embed::{
 };
 use crate::ir_held::{
     spec_held_ok, spec_load_held, spec_home_is, spec_touches, spec_param_home, spec_stores_other, spec_held_gen,
-    spec_held_kill, spec_one_root,
+    spec_held_kill, spec_one_root, spec_homes_of, spec_named, spec_fresh_root, spec_pairs_agree,
 };
 use crate::ir_refine::{FactGraph, Refinement, spec_refines, spec_ir_rest, spec_covered, spec_mapped, spec_f_error};
 use crate::model::{DState, SState, Ptr, Var, Ret, ub, step, dangling, call_step, call_result, callee_effect, consume, drop_local};
@@ -444,6 +452,72 @@ pub proof fn thm_glue_w0301_held(
     thm_glue_w0301(f, b, r, cover, unb, ss0, path, trace);
 }
 
+/// **The homes of the mirror are the homes of the facts.** If the homes
+/// come from the verified `ir_held::mirror_homes` (`spec_homes_of`), a
+/// mirror variable that a variable of the facts maps to has the home `x`
+/// exactly when that variable of the facts has the home `x`. So a binding
+/// of the mirror variable stores into the cell of `x` in a slot trace
+/// exactly when the binding of each of its variables of the facts stores
+/// into the storage of `x`. A mirror variable that no variable of the facts
+/// maps to has a home only as the held reference of its loads, with the
+/// one root of their sources (`spec_fresh_root`).
+pub proof fn thm_homes_faithful(b: EmbedBody, pairs: Seq<(usize, Option<usize>)>, homes: Seq<Option<usize>>)
+    requires
+        spec_homes_of(b, pairs, homes),
+    ensures
+        forall|i: int, x: usize|
+            0 <= i < pairs.len() ==> (#[trigger] spec_home_is(homes, pairs[i].0, x) <==> pairs[i].1 == Some(x)),
+        forall|v: usize, x: usize|
+            #[trigger] spec_home_is(homes, v, x) && !spec_named(pairs, v) ==> spec_fresh_root(b, v, x),
+{
+    assert forall|i: int, x: usize|
+        0 <= i < pairs.len() implies (#[trigger] spec_home_is(homes, pairs[i].0, x) <==> pairs[i].1 == Some(x)) by {
+        assert(pairs[i].0 < homes.len() && homes[pairs[i].0 as int] == pairs[i].1);
+    }
+}
+
+/// **The W0301 certificate with the homes of the facts.**
+/// `thm_glue_w0301_held` with the homes of the verified
+/// `ir_held::mirror_homes` (`spec_homes_of`) from the pairs of the glue: the
+/// mirror variable and the home of each variable of the facts. By
+/// `thm_homes_faithful` the slot traces store into the cells as the
+/// variables of the facts do. So the glue gives only the home of each
+/// variable of the facts (`homes_of`), not the homes of the mirror.
+pub proof fn thm_glue_w0301_homes(
+    f: FactGraph,
+    b: EmbedBody,
+    r: Refinement,
+    cover: Seq<bool>,
+    unb: spec_fn(int, int) -> bool,
+    pairs: Seq<(usize, Option<usize>)>,
+    homes: Seq<Option<usize>>,
+    ss0: SState,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+    cells: Seq<Cells>,
+)
+    requires
+        spec_refines(f, b, r),
+        spec_ir_rest(f, cover),
+        spec_embed_ok(b),
+        spec_bound_ok(b, unb),
+        spec_accepts(b),
+        spec_homes_of(b, pairs, homes),
+        spec_held_ok(b, homes),
+        inv(trace[0], ss0),
+        sel(ss0, embed_ms0(b)),
+        is_slot_trace(b, homes, path, trace, cells),
+        slot_start(b, homes, trace[0], cells[0]),
+    ensures
+        forall|v: usize, n: int| spec_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_f_error(f, v, n),
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], embed(b)[path[k] as int].instr),
+        forall|i: int, x: usize|
+            0 <= i < pairs.len() ==> (#[trigger] spec_home_is(homes, pairs[i].0, x) <==> pairs[i].1 == Some(x)),
+{
+    thm_homes_faithful(b, pairs, homes);
+    thm_glue_w0301_held(f, b, r, cover, unb, homes, ss0, path, trace, cells);
+}
+
 /// The node of a vacuity guard: the instruction and one successor (or
 /// none).
 fn ex_node(instr: EmbedInstr, next: Option<usize>) -> (r: EmbedNode)
@@ -541,6 +615,28 @@ pub fn ex_held_ok_not_vacuous() {
         let c0: Cells = Map::empty();
         assert(slot_start(b, h, s0, c0));
         assert(is_slot_trace(b, h, seq![0nat], seq![s0], seq![c0]));
+    }
+    // The homes come from the pairs of the facts: variable 0 has the home
+    // 0, variables 1 and 2 have none. `mirror_homes` gives these homes.
+    let mut pairs: Vec<(usize, Option<usize>)> = Vec::new();
+    pairs.push((0, Some(0)));
+    pairs.push((1, None));
+    pairs.push((2, None));
+    proof {
+        assert(spec_pairs_agree(b, pairs@));
+    }
+    let got = crate::ir_held::mirror_homes(&b, pairs.as_slice());
+    proof {
+        assert(got is Some);
+        thm_homes_faithful(b, pairs@, got->0@);
+        let g = got->0@;
+        assert(spec_homes_of(b, pairs@, g));
+        assert(g.len() == 3);
+        assert(pairs@[0].0 < g.len() && g[pairs@[0].0 as int] == pairs@[0].1);
+        assert(pairs@[1].0 < g.len() && g[pairs@[1].0 as int] == pairs@[1].1);
+        assert(pairs@[2].0 < g.len() && g[pairs@[2].0 as int] == pairs@[2].1);
+        assert(spec_home_is(g, 0, 0));
+        assert(g =~= homes@);
     }
     let mut nodes: Vec<EmbedNode> = Vec::new();
     nodes.push(ex_node(EmbedInstr::Nop, Some(1)));

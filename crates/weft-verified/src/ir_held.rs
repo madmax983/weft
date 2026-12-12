@@ -290,6 +290,7 @@ fn one_root(b: &EmbedBody, v: usize) -> (r: Option<usize>)
         r is Some ==> v < b.groups@.len() && b.groups@[v as int]@.len() > 0 && r == Some(
             b.groups@[v as int]@[0].root,
         ) && spec_one_root(*b, v, r->0),
+        r is None ==> forall|x: usize| !#[trigger] spec_one_root(*b, v, x),
 {
     if v >= b.groups.len() {
         return None;
@@ -311,6 +312,14 @@ fn one_root(b: &EmbedBody, v: usize) -> (r: Option<usize>)
         decreases gs.len() - j,
     {
         if gs[j].root != x {
+            proof {
+                assert forall|y: usize| !#[trigger] spec_one_root(*b, v, y) by {
+                    if spec_one_root(*b, v, y) {
+                        assert(gs@[0].root == y);
+                        assert(gs@[j as int].root == y);
+                    }
+                }
+            }
             return None;
         }
         j += 1;
@@ -367,6 +376,398 @@ fn load_held(b: &EmbedBody, homes: &[Option<usize>], succ: &[Vec<usize>], n: usi
     }
     let out = propagate(succ, gen.as_slice(), kill.as_slice());
     !out[n]
+}
+
+/// Node `n` is a load with the held reference `v` and the source `src`.
+pub open spec fn spec_load_of(b: EmbedBody, n: int, v: usize, src: usize) -> bool {
+    0 <= n < b.nodes@.len() && match b.nodes@[n].instr {
+        EmbedInstr::Load { src: s, held, .. } => held == v && s == src,
+        _ => false,
+    }
+}
+
+/// The home of a new parameter `v` of the glue (`More::Load`): `v` is a
+/// parameter, a load has the held reference `v`, and each such load has a
+/// source whose groups all have the root `x`. The parameter stands for the
+/// value in the cell of `x` at the start.
+pub open spec fn spec_fresh_root(b: EmbedBody, v: usize, x: usize) -> bool {
+    &&& b.params@.contains(v)
+    &&& exists|n: int, src: usize| #[trigger] spec_load_of(b, n, v, src)
+    &&& forall|n: int, src: usize| #[trigger] spec_load_of(b, n, v, src) ==> spec_one_root(b, src, x)
+}
+
+/// A pair of the glue names mirror variable `v`.
+pub open spec fn spec_named(pairs: Seq<(usize, Option<usize>)>, v: usize) -> bool {
+    exists|i: int| 0 <= i < pairs.len() && #[trigger] pairs[i].0 == v
+}
+
+/// The pairs agree: each names a mirror variable of `b`, and two pairs of
+/// one mirror variable have the same home.
+pub open spec fn spec_pairs_agree(b: EmbedBody, pairs: Seq<(usize, Option<usize>)>) -> bool {
+    &&& forall|i: int| 0 <= i < pairs.len() ==> #[trigger] pairs[i].0 < b.groups@.len()
+    &&& forall|i: int, j: int|
+        0 <= i < pairs.len() && 0 <= j < pairs.len() && #[trigger] pairs[i].0 == #[trigger] pairs[j].0
+            ==> pairs[i].1 == pairs[j].1
+}
+
+/// **The homes of the mirror variables.** `pairs` has one pair for each
+/// variable of the facts with a mirror variable: the mirror variable and
+/// the home of the variable of the facts (the glue `homes_of`). `homes`
+/// has one entry for each mirror variable. A mirror variable that a pair
+/// names has the home of that pair (all its pairs agree). Each other
+/// mirror variable has the root of [`spec_fresh_root`], or no home.
+pub open spec fn spec_homes_of(b: EmbedBody, pairs: Seq<(usize, Option<usize>)>, homes: Seq<Option<usize>>) -> bool {
+    &&& homes.len() == b.groups@.len()
+    &&& forall|i: int| 0 <= i < pairs.len() ==> #[trigger] pairs[i].0 < homes.len() && homes[pairs[i].0 as int] == pairs[i].1
+    &&& forall|v: usize|
+        v < homes.len() && !#[trigger] spec_named(pairs, v) ==> (homes[v as int] is Some ==> spec_fresh_root(
+            b,
+            v,
+            homes[v as int]->0,
+        )) && (forall|x: usize| #[trigger] spec_fresh_root(b, v, x) ==> homes[v as int] == Some(x))
+}
+
+/// Each load before node `k` with the held reference `v` has a source
+/// whose groups all have the root `x`.
+pub open spec fn spec_all_one_root(b: EmbedBody, k: int, v: usize, x: usize) -> bool {
+    forall|n: int, src: usize| n < k && #[trigger] spec_load_of(b, n, v, src) ==> spec_one_root(b, src, x)
+}
+
+/// A load before node `k` has the held reference `v`.
+pub open spec fn spec_some_load(b: EmbedBody, k: int, v: usize) -> bool {
+    exists|n: int, src: usize| n < k && #[trigger] spec_load_of(b, n, v, src)
+}
+
+/// The state of a mirror variable in the walk of the loads of
+/// [`mirror_homes`]: `None` (no load of it yet), `Some(Some(x))` (each load
+/// of it so far has a source with the one root `x`), `Some(None)` (no root
+/// fits each load).
+pub open spec fn spec_fresh_prefix(b: EmbedBody, k: int, v: usize, st: Option<Option<usize>>) -> bool {
+    &&& st is None <==> !spec_some_load(b, k, v)
+    &&& st matches Some(Some(x)) ==> spec_all_one_root(b, k, v, x)
+    &&& st matches Some(None) ==> forall|x: usize| !#[trigger] spec_all_one_root(b, k, v, x)
+}
+
+/// The one root of `src` is unique.
+proof fn lemma_one_root_unique(b: EmbedBody, src: usize, x: usize, y: usize)
+    requires
+        spec_one_root(b, src, x),
+        spec_one_root(b, src, y),
+    ensures
+        x == y,
+{
+    assert(b.groups@[src as int]@[0].root == x);
+}
+
+/// The walk of the loads keeps [`spec_fresh_prefix`] over node `n`, a load
+/// of `held` from `src` (`o` is the one root of `src`).
+proof fn lemma_fresh_step(
+    b: EmbedBody,
+    n: int,
+    held: usize,
+    src: usize,
+    o: Option<usize>,
+    old: Option<Option<usize>>,
+    next: Option<Option<usize>>,
+)
+    requires
+        spec_load_of(b, n, held, src),
+        o is Some ==> spec_one_root(b, src, o->0),
+        o is None ==> forall|x: usize| !#[trigger] spec_one_root(b, src, x),
+        spec_fresh_prefix(b, n, held, old),
+        next == match old {
+            None => Some(o),
+            Some(None) => Some(None),
+            Some(Some(x)) => match o {
+                Some(y) => if y == x { Some(Some(x)) } else { Some(None) },
+                None => Some(None),
+            },
+        },
+    ensures
+        spec_fresh_prefix(b, n + 1, held, next),
+{
+    assert(spec_some_load(b, n + 1, held));
+    assert forall|x: usize| #[trigger] spec_all_one_root(b, n + 1, held, x) <==> spec_all_one_root(b, n, held, x) && spec_one_root(b, src, x) by {
+        if spec_all_one_root(b, n, held, x) && spec_one_root(b, src, x) {
+            assert forall|n2: int, s2: usize| n2 < n + 1 && #[trigger] spec_load_of(b, n2, held, s2) implies spec_one_root(b, s2, x) by {
+                if n2 == n {
+                    assert(s2 == src);
+                }
+            }
+        }
+        if spec_all_one_root(b, n + 1, held, x) {
+            assert(spec_one_root(b, src, x));
+            assert forall|n2: int, s2: usize| n2 < n && #[trigger] spec_load_of(b, n2, held, s2) implies spec_one_root(b, s2, x) by {}
+        }
+    }
+    match old {
+        None => {
+            assert forall|x: usize| spec_all_one_root(b, n, held, x) by {
+                assert forall|n2: int, s2: usize| n2 < n && #[trigger] spec_load_of(b, n2, held, s2) implies spec_one_root(b, s2, x) by {
+                    assert(spec_some_load(b, n, held));
+                }
+            }
+        },
+        Some(Some(x)) => {
+            if let Some(y) = o {
+                if y != x {
+                    assert forall|z: usize| !#[trigger] spec_all_one_root(b, n + 1, held, z) by {
+                        if spec_all_one_root(b, n + 1, held, z) {
+                            lemma_one_root_unique(b, src, y, z);
+                            let (n0, s0) = choose|n0: int, s0: usize| n0 < n && #[trigger] spec_load_of(b, n0, held, s0);
+                            assert(spec_one_root(b, s0, x));
+                            assert(spec_one_root(b, s0, z));
+                            lemma_one_root_unique(b, s0, x, z);
+                        }
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A node that is not a load of `v` keeps [`spec_fresh_prefix`] of `v`.
+proof fn lemma_fresh_skip(b: EmbedBody, n: int, v: usize, st: Option<Option<usize>>)
+    requires
+        forall|src: usize| !#[trigger] spec_load_of(b, n, v, src),
+        spec_fresh_prefix(b, n, v, st),
+    ensures
+        spec_fresh_prefix(b, n + 1, v, st),
+{
+    assert forall|n2: int, s2: usize| n2 < n + 1 && #[trigger] spec_load_of(b, n2, v, s2) implies n2 < n by {
+        if n2 == n {
+            assert(!spec_load_of(b, n, v, s2));
+        }
+    }
+    assert(spec_some_load(b, n + 1, v) == spec_some_load(b, n, v));
+    assert forall|x: usize| #[trigger] spec_all_one_root(b, n + 1, v, x) == spec_all_one_root(b, n, v, x) by {}
+}
+
+/// **Decides the homes of the mirror variables** (`spec_homes_of`), from
+/// the pairs of the glue.
+///
+/// Gives `None` exactly when the pairs do not agree (`spec_pairs_agree`):
+/// a mirror variable then stands for variables of the facts with other
+/// homes, and no home of it is right for each binding.
+pub fn mirror_homes(b: &EmbedBody, pairs: &[(usize, Option<usize>)]) -> (r: Option<Vec<Option<usize>>>)
+    ensures
+        r is Some ==> spec_homes_of(*b, pairs@, r->0@),
+        r is None <==> !spec_pairs_agree(*b, pairs@),
+{
+    let g = b.groups.len();
+    let mut seen: Vec<Option<Option<usize>>> = Vec::new();
+    let mut k: usize = 0;
+    while k < g
+        invariant
+            k <= g,
+            seen@.len() == k,
+            forall|v: int| 0 <= v < k ==> #[trigger] seen@[v] is None,
+        decreases g - k,
+    {
+        seen.push(None);
+        k += 1;
+    }
+    // The pairs.
+    let mut i: usize = 0;
+    while i < pairs.len()
+        invariant
+            g == b.groups@.len(),
+            i <= pairs@.len(),
+            seen@.len() == g,
+            forall|j: int| 0 <= j < i ==> #[trigger] pairs@[j].0 < g && seen@[pairs@[j].0 as int] == Some(pairs@[j].1),
+            forall|v: int| 0 <= v < g && #[trigger] seen@[v] is Some ==> exists|j: int| 0 <= j < i && #[trigger] pairs@[j].0 == v,
+            forall|j: int, l: int|
+                0 <= j < i && 0 <= l < i && #[trigger] pairs@[j].0 == #[trigger] pairs@[l].0 ==> pairs@[j].1 == pairs@[l].1,
+        decreases pairs.len() - i,
+    {
+        let (v, h) = pairs[i];
+        if v >= g {
+            return None;
+        }
+        if let Some(old) = seen[v] {
+            if old != h {
+                proof {
+                    let j = choose|j: int| 0 <= j < i && #[trigger] pairs@[j].0 == v;
+                    assert(pairs@[j].0 == pairs@[i as int].0);
+                }
+                return None;
+            }
+        } else {
+            proof {
+                assert forall|j: int| 0 <= j < i implies #[trigger] pairs@[j].0 != v by {
+                    if pairs@[j].0 == v {
+                        assert(seen@[v as int] is Some);
+                    }
+                }
+            }
+            seen.set(v, Some(h));
+        }
+        proof {
+            assert forall|v2: int| 0 <= v2 < g && #[trigger] seen@[v2] is Some implies exists|j: int|
+                0 <= j < i + 1 && #[trigger] pairs@[j].0 == v2 by {
+                if v2 == v {
+                    assert(pairs@[i as int].0 == v2);
+                } else {
+                    let j = choose|j: int| 0 <= j < i && #[trigger] pairs@[j].0 == v2;
+                    assert(pairs@[j].0 == v2);
+                }
+            }
+            assert forall|j: int| 0 <= j < i + 1 implies #[trigger] pairs@[j].0 < g && seen@[pairs@[j].0 as int] == Some(pairs@[j].1) by {
+                if j < i && pairs@[j].0 == v {
+                    assert(pairs@[j].1 == h);
+                }
+            }
+        }
+        i += 1;
+    }
+    // The loads.
+    let nn = b.nodes.len();
+    let mut st: Vec<Option<Option<usize>>> = Vec::new();
+    let mut k: usize = 0;
+    while k < g
+        invariant
+            k <= g,
+            st@.len() == k,
+            forall|v: int| 0 <= v < k ==> #[trigger] st@[v] is None,
+        decreases g - k,
+    {
+        st.push(None);
+        k += 1;
+    }
+    let mut n: usize = 0;
+    while n < nn
+        invariant
+            g == b.groups@.len(),
+            nn == b.nodes@.len(),
+            n <= nn,
+            st@.len() == g,
+            forall|v: usize| v < g ==> spec_fresh_prefix(*b, n as int, v, #[trigger] st@[v as int]),
+        decreases nn - n,
+    {
+        let ghost before = st@;
+        let ghost mut stepped: Option<usize> = None;
+        if let EmbedInstr::Load { src, held, .. } = b.nodes[n].instr {
+            if held < g {
+                let o = one_root(b, src);
+                let old = st[held];
+                let next = match old {
+                    None => Some(o),
+                    Some(None) => Some(None),
+                    Some(Some(x)) => match o {
+                        Some(y) => if y == x { Some(Some(x)) } else { Some(None) },
+                        None => Some(None),
+                    },
+                };
+                proof {
+                    lemma_fresh_step(*b, n as int, held, src, o, old, next);
+                    stepped = Some(held);
+                }
+                st.set(held, next);
+            }
+        }
+        proof {
+            assert forall|v: usize| v < g implies spec_fresh_prefix(*b, n as int + 1, v, #[trigger] st@[v as int]) by {
+                if stepped != Some(v) {
+                    assert(st@[v as int] == before[v as int]);
+                    assert forall|src: usize| !#[trigger] spec_load_of(*b, n as int, v, src) by {
+                        if spec_load_of(*b, n as int, v, src) {
+                            assert(v < g);
+                        }
+                    }
+                    lemma_fresh_skip(*b, n as int, v, st@[v as int]);
+                }
+            }
+        }
+        n += 1;
+    }
+    // The result.
+    let mut out: Vec<Option<usize>> = Vec::new();
+    let mut v: usize = 0;
+    while v < g
+        invariant
+            g == b.groups@.len(),
+            nn == b.nodes@.len(),
+            v <= g,
+            out@.len() == v,
+            seen@.len() == g,
+            st@.len() == g,
+            forall|j: int| 0 <= j < pairs@.len() ==> #[trigger] pairs@[j].0 < g && seen@[pairs@[j].0 as int] == Some(pairs@[j].1),
+            forall|w: int| 0 <= w < g && #[trigger] seen@[w] is Some ==> exists|j: int| 0 <= j < pairs@.len() && #[trigger] pairs@[j].0 == w,
+            forall|w: usize| w < g ==> spec_fresh_prefix(*b, nn as int, w, #[trigger] st@[w as int]),
+            forall|w: int| 0 <= w < v && #[trigger] seen@[w] is Some ==> out@[w] == seen@[w]->0,
+            forall|w: usize| w < v && !#[trigger] spec_named(pairs@, w) ==> (out@[w as int] is Some ==> spec_fresh_root(
+                *b,
+                w,
+                out@[w as int]->0,
+            )) && (forall|x: usize| #[trigger] spec_fresh_root(*b, w, x) ==> out@[w as int] == Some(x)),
+        decreases g - v,
+    {
+        let h = if let Some(h) = seen[v] {
+            h
+        } else {
+            let p = crate::ir_embed::holds(b.params.as_slice(), v);
+            if let Some(Some(x)) = st[v] {
+                if p { Some(x) } else { None }
+            } else {
+                None
+            }
+        };
+        proof {
+            if seen@[v as int] is None {
+                assert(spec_fresh_prefix(*b, nn as int, v, st@[v as int]));
+                assert forall|n2: int, s2: usize| #[trigger] spec_load_of(*b, n2, v, s2) implies n2 < nn by {}
+                assert forall|x: usize| #[trigger] spec_fresh_root(*b, v, x) implies h == Some(x) by {
+                    let (n0, s0) = choose|n0: int, s0: usize| #[trigger] spec_load_of(*b, n0, v, s0);
+                    assert(spec_some_load(*b, nn as int, v));
+                    assert(spec_all_one_root(*b, nn as int, v, x));
+                    if let Some(Some(y)) = st@[v as int] {
+                        assert(spec_all_one_root(*b, nn as int, v, y));
+                        assert(spec_one_root(*b, s0, y));
+                        assert(spec_one_root(*b, s0, x));
+                        lemma_one_root_unique(*b, s0, x, y);
+                    }
+                }
+                if h is Some {
+                    let x = h->0;
+                    assert(spec_all_one_root(*b, nn as int, v, x));
+                    let (n0, s0) = choose|n0: int, s0: usize| n0 < nn && #[trigger] spec_load_of(*b, n0, v, s0);
+                    assert(spec_load_of(*b, n0, v, s0));
+                    assert(spec_fresh_root(*b, v, x));
+                }
+            }
+        }
+        out.push(h);
+        proof {
+            if seen@[v as int] is None {
+                assert(!spec_named(pairs@, v)) by {
+                    if spec_named(pairs@, v) {
+                        let j = choose|j: int| 0 <= j < pairs@.len() && #[trigger] pairs@[j].0 == v;
+                        assert(seen@[pairs@[j].0 as int] is Some);
+                    }
+                }
+            }
+            assert forall|w: usize| w < v + 1 && !#[trigger] spec_named(pairs@, w) implies (out@[w as int] is Some ==> spec_fresh_root(
+                *b,
+                w,
+                out@[w as int]->0,
+            )) && (forall|x: usize| #[trigger] spec_fresh_root(*b, w, x) ==> out@[w as int] == Some(x)) by {
+                if w < v {
+                } else if seen@[w as int] is Some {
+                    let j = choose|j: int| 0 <= j < pairs@.len() && #[trigger] pairs@[j].0 == w as int;
+                    assert(spec_named(pairs@, w));
+                }
+            }
+        }
+        v += 1;
+    }
+    proof {
+        assert forall|i: int| 0 <= i < pairs@.len() implies #[trigger] pairs@[i].0 < out@.len() && out@[pairs@[i].0 as int] == pairs@[i].1 by {
+            assert(seen@[pairs@[i].0 as int] is Some);
+        }
+        assert(spec_pairs_agree(*b, pairs@));
+    }
+    Some(out)
 }
 
 /// Decides `spec_held_ok`: each load of the mirror reads its held
