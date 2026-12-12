@@ -1116,6 +1116,16 @@ bodies (programs 81, 125 and 226) have an error of the checker at such a node; t
 outside. `flow_wf` decides `spec_flow_wf`, the precondition of the checks, before they
 run.
 
+The copies of a `multi` resume (`docs/plan/core-ir.md` 6, "Copies of a `multi` resume
+on the effects mirror as built"): the copy of the code after a `handle` (`ROW`) is a
+copy, not an abort path, and a binding at a `Copy` node is not a fact of another body
+when a node of the body can copy its frames. The glue keeps such a body only if the
+mirror passes `eff_check`; `eff_refines`, `eff_rest` and `eff_moves_rest` check it as
+any other mirror, so L4 applies with no new theorem. In the corpus, 5419 of 5466 bodies
+are in the effects fragment (5207 accepted, 212 rejected). The guard keeps
+`63_suspension` `at_resume_clause` body 1 out: the mirror finds a W0503 there that the
+checker misses.
+
 W0302, W0502 and W0503 of the values that the model does not decide (see
 L4-tokens below: the values with no slot in the frame of the node, and
 `live_across_multi` of a continuation) are not decided on the mirror. The certificate
