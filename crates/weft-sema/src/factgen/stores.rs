@@ -108,8 +108,9 @@ pub struct IrStore {
     /// Where the store writes.
     pub to: StoreTo,
     /// The written value can hold a reference: the type of the place has a
-    /// reference in it, or the type is not known. False for `Alloc`, `Free`
-    /// and `Frames`.
+    /// reference or a function value in it (a closure can capture a
+    /// reference), or the type is not known. False for `Alloc`, `Free` and
+    /// `Frames`.
     pub refs: bool,
 }
 
@@ -186,8 +187,9 @@ pub fn ir_stores(p: &Program, c: &Component, keys: &[Option<NodeKey>]) -> Vec<Ir
         for (body, kind, place) in written(p, key) {
             let to = target(p, c, &roots, body, &place);
             let refs = kind == StoreKind::Value
-                && super::alpha::place_ty(p, &mut tys, body, &place)
-                    .is_none_or(|t| crate::props::ir_has_refs(&tys, t));
+                && super::alpha::place_ty(p, &mut tys, body, &place).is_none_or(|t| {
+                    crate::props::ir_has_refs(&tys, t) || crate::props::ir_has_fns(&tys, t)
+                });
             out.push(IrStore {
                 node,
                 key,

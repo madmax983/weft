@@ -14891,13 +14891,15 @@ the task. The list has these now.
 The stores: 65650 in all (10386 `Alloc` and 21247 `Free` of a root,
 12034 values into a root, 164 through a local, 171 `Frames`, and 21649
 at a local with no root). The test prints how many stores the premise
-covers now: of the 3449 stores of a value with a reference into a root,
-3321 are a binding of a variable with that home or a node that changes
-the root. Each of the 95 such stores in a mirror with a load is covered.
-The 128 that are not covered (at a `Nop` or a `Call` node) are in mirrors
-with no load, where `held_ok` reads no home. Part 4 (the validator) must
-refuse them or explain them: a `Nop` node binds no variable, so the
-mirror does not follow the value.
+covers now: of the 6443 stores into a root of a value that can hold a
+reference (a reference or a function value: a closure can capture a
+reference; review of PR #294), 4264 are a binding of a variable with
+that home or a node that changes the root. In the mirrors with a load,
+97 of 99 are covered. The others (mostly at a `Nop` node: the mirror
+does not follow a value with no reference variable, as a closure value
+that no node runs) are for part 4: the validator checks the roots that
+a load reads, and it must refuse a mirror where such a store is not
+explained.
 
 Next: parts 3 to 5 in one PR. Part 3 is a Verus model of the stores of a
 mirror (a list of the node and the root of each store). Part 4 is the exec
