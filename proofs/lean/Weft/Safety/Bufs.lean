@@ -347,7 +347,7 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
     | .fnItem _ => some []
     | .closure _ _ os _ => treeBufsO h n os
-    | .tuple vs | .strct _ vs none | .enm _ _ vs => treeBufsL h n vs
+    | .tuple vs | .strct _ vs _ | .enm _ _ vs => treeBufsL h n vs
     | .vec b =>
       match h[b]? with
       | some (some (.list xs)) => (treeBufsL h n xs).map (b :: ·)
@@ -390,7 +390,7 @@ def freeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
     | .fnItem _ | .closure .. => some []
-    | .tuple vs | .strct _ vs none | .enm _ _ vs => freeBufsL h n vs
+    | .tuple vs | .strct _ vs _ | .enm _ _ vs => freeBufsL h n vs
     | .vec b =>
       match h[b]? with
       | some (some (.list xs)) => (freeBufsL h n xs).map (b :: ·)
@@ -460,9 +460,7 @@ theorem treeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
     case tuple vs =>
       simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case strct a vs l =>
-      cases l with
-      | some _ => simp [treeBufs] at hb
-      | none => simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
+      simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case enm a j vs =>
       simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case vec b =>
@@ -514,9 +512,7 @@ theorem freeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
     case tuple vs =>
       simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
     case strct a vs l =>
-      cases l with
-      | some _ => simp [freeBufs] at hb
-      | none => simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
+      simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
     case enm a j vs =>
       simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
     case vec b =>
@@ -556,9 +552,7 @@ theorem freeBufs_sub : ∀ (h : Array (Option Val)) (n : Nat) (v : Val) (bs : Li
     case closure c cs os e => exact ⟨[], by simp only [freeBufs], List.nil_sublist _⟩
     case tuple vs => simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
     case strct a vs l =>
-      cases l with
-      | some _ => simp [treeBufs] at hb
-      | none => simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
+      simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
     case enm a j vs => simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
     case vec b =>
       simp only [treeBufs] at hb
@@ -633,12 +627,9 @@ theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List A
       obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
       exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
     case strct a vs l =>
-      cases l with
-      | some _ => simp [freeBufs] at hb
-      | none =>
-        simp only [freeBufs] at hb
-        obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
-        exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
+      simp only [freeBufs] at hb
+      obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
+      exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
     case enm a j vs =>
       simp only [freeBufs] at hb
       obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
@@ -682,11 +673,8 @@ theorem data_tree (h : Array (Option Val)) : ∀ (m n : Nat) (v : Val), Data m v
       | succ m => simp only [treeBufs]; exact loop m vs hv (by omega)
     case strct a vs l =>
       cases m with
-      | zero => cases l <;> simp [Data] at hv
-      | succ m =>
-        cases l with
-        | some _ => simp [Data] at hv
-        | none => simp only [treeBufs]; exact loop m vs hv (by omega)
+      | zero => simp [Data] at hv
+      | succ m => simp only [treeBufs]; exact loop m vs hv (by omega)
     case enm a j vs =>
       cases m with
       | zero => simp [Data] at hv

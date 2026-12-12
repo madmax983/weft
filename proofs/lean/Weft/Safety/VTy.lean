@@ -118,12 +118,12 @@ instance : DecidableEq VTy := fun a b =>
     intro e; subst e; exact h (VTy.eqb_refl a))
 
 /-- Data: a scalar, a reference, no value, a function value that owns no cell (M7),
-or a tuple, a struct with no linear record or an enum
-of data, to depth `n`. -/
+or a tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
+`dropVal` of a linear struct frees nothing: the linear table is not the heap. -/
 def Data : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ [] _ => True
-  | n + 1, .tuple vs | n + 1, .strct _ vs none | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
+  | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
 
 /-- A closure value is data when it owns no cell (its kept cells stay, M7 part 2). -/
@@ -162,10 +162,7 @@ theorem run_dropVal_data : ∀ (n fuel : Nat) (v : Val) (s : State), Data n v �
       rfl
     cases v with
     | tuple vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
-    | strct a vs l =>
-      cases l with
-      | none => simp only [dropVal.go, run_bind, go vs hv]; rfl
-      | some _ => simp [Data] at hv
+    | strct a vs l => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | _ => first | rfl | simp [Data] at hv
 
@@ -178,10 +175,7 @@ theorem data_mono : ∀ (n m : Nat) (v : Val), Data n v → n ≤ m → Data m v
     obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
     cases v with
     | tuple vs => exact fun x hx => ih m x (h x hx) (by omega)
-    | strct a vs l =>
-      cases l with
-      | none => exact fun x hx => ih m x (h x hx) (by omega)
-      | some _ => simp [Data] at h
+    | strct a vs l => exact fun x hx => ih m x (h x hx) (by omega)
     | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
     | _ => simp_all [Data]
 

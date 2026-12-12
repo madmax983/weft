@@ -157,21 +157,33 @@ theorem VRefAt.mono {tys : Tys} {bd : Body} {s : State} {f : Frame} {i i' : Cell
   · exact ⟨e, x, b, hre, hxt, hxe, hv, .inr ⟨hc, fun hx => hb (hi x hx)⟩⟩
 
 /-- A value that the cell of local `l` can hold: data, the `Vec` of a `Vec` local
-(M6 part 4), or any value of a local of an owning shape (M6 part 6; `FrameInv.owns`
-gives its shape). -/
+(M6 part 4), data in a local of an owning shape (M6 part 6; `FrameInv.owns` gives its
+shape; M8: a linear struct is data), or a function value of a function local. -/
 def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
-  Flat v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨ (ownOf tys bd l).isSome = true ∨
+  Flat v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨
+    ((ownOf tys bd l).isSome = true ∧ Flat v) ∨
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h)
 
 /-- A cell value of a local that is not a `Vec`, has no owning shape and is not a
 function local is data. -/
 theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
-    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (ho : ownOf tys bd l = none)
+    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (_ho : ownOf tys bd l = none)
     (hf : fnOf tys bd l = false) : Flat v := by
   rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩
   · exact h
   · rw [hn] at h; cases h
-  · rw [ho] at h; cases h
+  · exact h.2
+  · rw [hf] at h; cases h
+
+/-- A cell value of a local that is not a `Vec` and is not a function local is data
+(M8: the cell of an owning local holds data, `CellVal`). -/
+theorem CellVal.flat' {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
+    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (hf : fnOf tys bd l = false) :
+    Flat v := by
+  rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩
+  · exact h
+  · rw [hn] at h; cases h
+  · exact h.2
   · rw [hf] at h; cases h
 
 /-- Local `l` of body `bd` can be a kept capture: the operand `copy l` of a closure
@@ -630,10 +642,7 @@ theorem data_get : ∀ (p : List Nat) (n : Nat) (v x : Val), Data n v → v.get?
         List.mem_of_getElem? h
       cases v with
       | tuple vs => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
-      | strct a vs l =>
-        cases l with
-        | none => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
-        | some _ => exact h.elim
+      | strct a vs l => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
       | enm a k vs => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
       | _ => simp_all [Data, Val.part?]
 

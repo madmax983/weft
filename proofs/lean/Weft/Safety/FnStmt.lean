@@ -945,7 +945,7 @@ theorem run_dropVal_fnCell {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (s : 
   rcases h with h | h | h | ⟨-, c, cs, os, e, rfl⟩
   · exact run_dropVal_flat v s h
   · rw [vecOf_of_fn hfn] at h; cases h.1
-  · rw [ownOf_of_fn hfn] at h; cases h
+  · exact run_dropVal_flat v s h.2
   · exact run_dropVal_closure c cs os e s
 
 /-- A store of a function value of the sources of the function local `l` to its cell
