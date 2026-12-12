@@ -1271,6 +1271,37 @@ successor. So each unwinding runs cleanup chains. Parts:
   linear id).
 - Not yet: a check of `CFrag` in `progFragB` (it comes with part 2, with its mutations).
 
+### Design of step D, part 2 (the light invariant of an unwinding)
+
+`IsCell` reads the code frames of the stack and of the continuations. The frames of an
+`.unwind fs ..` frame are neither, so after `abortTask` their cells are not cells of the
+state, and `FrameInv` (with `OwnInv` and `RefAt`) does not hold for them. Part 2 does not
+change `IsCell`. A cleanup block of the first cut has only `Dead` and `UnwindValue` of a
+whole local, and ends with a `Goto` to a cleanup block or `UnwindExit`. These steps read
+no reference and write no cell: they drop and free cells. So an unwinding needs a light
+invariant (`UnwInv`), not `FrameInv`:
+
+- The frames: `[.unwind fs [] after pre []]`, or `.code g :: [.unwind ...]` with `g` in
+  chain mode at a cleanup block of the first cut. `W` is `g` (if there is one) then `fs`:
+  code frames and `handle` marks.
+- `OwnInv` of the state with the frames `W` (`{ s with frames := W }`), and
+  `List.Pairwise Disj W`: the cells of all frames of `W` are trees, with disjoint buffers,
+  and no two frames have a cell in common.
+- Each cell of a code frame of `W` holds a value with no linear id (`NoLin`): the first
+  cut takes bodies with no `Vec`, owning or function local (`CFrag.plain`).
+- Each code frame of `fs` that waits at a terminator with an unwind successor `p` comes to
+  a cleanup block `p` of the first cut. Each code frame of `W` owns no closure cell
+  (`owned = []`).
+- The task facts that `finishTask` needs (the current task, no blocked task).
+
+Steps: `Dead` (`endCell`: drop and free a cell of `g`), `UnwindValue` (no change),
+`Goto`, `UnwindExit` (`run_unwindExit`), and `unwindStep`: a code frame with a pad goes
+on the stack in chain mode; a code frame with no pad frees its cells; a `handle` mark
+does nothing; at the end, `after` runs (`finishTask` for an abort of the task). The
+`StackInv` of the stack gets a third case, `UnwInv`. Part 3 enters it from `rootOp` of
+`Fail` (`abortTask`), from a stack of `StackInv0 ∧ NoFresh` whose bodies are of the
+first cut.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
