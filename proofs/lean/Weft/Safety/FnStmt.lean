@@ -170,7 +170,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
 
 theorem foot_keptSet {f : Frame} {s : State} {x : LocalId} {a : Addr}
     (hx : f.cells[x]? = some (some a)) : Foot f O s (keptSet s a) :=
-  ⟨Nat.le_refl _, fun b _ hb _ => ⟨Or.inl rfl, kept_keptSet s a b (fun e => hb x (e ▸ hx))⟩, rfl,
+  ⟨Nat.le_refl _, fun b _ hb _ => ⟨Or.inl rfl, kept_keptSet s a b (fun e => hb x (e ▸ hx)), rfl⟩, rfl,
     calm_same rfl rfl⟩
 
 /-- The kept flags of a list of copies of whole locals that closure aggregates of the

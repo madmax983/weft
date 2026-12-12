@@ -322,8 +322,12 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     simp only [Ne.symm hxb, false_and, ↓reduceIte, hxB]
     show (withTop (allocState s (.list [])) g1).heap[x]? = _
     rw [heap_withTop]; simp [allocState, Array.getElem?_push, Nat.ne_of_lt hx]
-  · rw [hkept]
-    show (withTop (allocState s (.list [])) g1).kept.getD x false = _
-    rw [kept_withTop]; exact getD_push_false s.kept x
+  · refine ⟨?_, ?_⟩
+    · rw [hkept]
+      show (withTop (allocState s (.list [])) g1).kept.getD x false = _
+      rw [kept_withTop]; exact getD_push_false s.kept x
+    · rw [hcapt]
+      show (withTop (allocState s (.list [])) g1).capture.getD x false = _
+      rw [capture_withTop']; exact getD_push_false s.capture x
 
 end Weft.Safety

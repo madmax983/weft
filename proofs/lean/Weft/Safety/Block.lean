@@ -440,7 +440,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
-    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, rfl⟩, foot_frames f s s' hh hk htl hcm⟩
+    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, rfl⟩, foot_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
 
@@ -503,7 +503,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
     have hpos : f.stmt + 1 ≤ blk.stmts.size := hk
     have hfoot : Foot f O s s' :=
-      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (tail_withTop _ _)
+      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (capture_withTop' _ _) (tail_withTop _ _)
         (calm_withTop _ _) rfl hft
     have hnc : NewCells f { f with stmt := f.stmt + 1, cells := cs } s := by
       intro l a h

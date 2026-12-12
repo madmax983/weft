@@ -135,7 +135,7 @@ each frame. -/
 theorem foot_dropBufs (f : Frame) (s : State) (a : Addr) (hO : ∀ b ∈ bufsAt s.heap a, O b) :
     Foot f O s (dropBufs s.heap s a) := by
   have hfr := freed_dropBufs s.heap s a
-  refine ⟨by rw [hfr.2.1]; exact Nat.le_refl _, fun b _ _ ho => ⟨keeps_of_eq ?_, by rw [hfr.1]⟩,
+  refine ⟨by rw [hfr.2.1]; exact Nat.le_refl _, fun b _ _ ho => ⟨keeps_of_eq ?_, by rw [hfr.1], by rw [hfr.1]⟩,
     by rw [hfr.1], by rw [hfr.1]; exact calm_same rfl rfl⟩
   rw [hfr.2.2 b]
   have : b ∉ bufsAt s.heap a := fun hm => ho (hO b hm)

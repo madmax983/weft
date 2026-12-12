@@ -22,8 +22,10 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf])⟩, htys⟩, hch, ?_, hf ▸ hd,
-    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) fun _ _ _ _ _ => keeps_of_eq (by rw [hh])⟩
+    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+      fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩⟩
   exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+    (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf)
     (fun w hw => by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)
 

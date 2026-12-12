@@ -778,7 +778,8 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     FrameInv tys cb S G (entryC cb) (entryI cb) ∧
     S.frames = .code G :: .code { f with pending := some ⟨dest, next⟩ } :: fs ∧
     s.heap.size ≤ S.heap.size ∧
-    (∀ a : Addr, a < s.heap.size → S.heap[a]? = s.heap[a]? ∧ S.kept.getD a false = s.kept.getD a false) ∧
+    (∀ a : Addr, a < s.heap.size → S.heap[a]? = s.heap[a]? ∧ S.kept.getD a false = s.kept.getD a false ∧
+      S.capture.getD a false = s.capture.getD a false) ∧
     (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) := by
   intro s1 G S
   have hh1 : s1.heap = s.heap := heap_withTop _ _
@@ -945,7 +946,10 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     rw [hSh, hSk]
     have := hP2.old a (hh1 ▸ ha)
     rw [hh1, hk1] at this
-    exact this
+    refine ⟨this.1, this.2, ?_⟩
+    have hc := hP2.oldc a (hh1 ▸ ha)
+    rw [show s1.capture = s.capture from capture_withTop _ _] at hc
+    exact hc
   · intro l a h; have := (hcell l a h).1; rw [hh1] at this; exact this
 
 /-- From `s` to `s'`, each cell whose locals of frame `f` are all in `prot` keeps its
@@ -1209,7 +1213,8 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
         (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))) ::
         .code { f with pending := some ⟨dest, some n⟩ } :: fs ∧
       s1.heap.size ≤ s'.heap.size ∧
-      (∀ a : Addr, a < s1.heap.size → s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false) ∧
+      (∀ a : Addr, a < s1.heap.size → s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false ∧
+        s'.capture.getD a false = s1.capture.getD a false) ∧
       (∀ (l : LocalId) (a : Addr), (entryFrame b cb f.henv
         (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))).cells[l]? = some (some a) →
         s1.heap.size ≤ a) := by
@@ -1290,7 +1295,8 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
         (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ })) vcaps) ::
         .code { f with pending := some ⟨dest, some n⟩ } :: fs ∧
       s1.heap.size ≤ s'.heap.size ∧
-      (∀ a : Addr, a < s1.heap.size → s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false) ∧
+      (∀ a : Addr, a < s1.heap.size → s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false ∧
+        s'.capture.getD a false = s1.capture.getD a false) ∧
       (∀ (l : LocalId) (a : Addr), (entryFrame b cb h
         (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ })) vcaps).cells[l]? = some (some a) →
         s1.heap.size ≤ a) := by

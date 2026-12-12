@@ -43,7 +43,7 @@ theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
 theorem foot_shape (f : Frame) {s : State} {b : Addr} {k : VTy} {w v : Val}
     (hs : k.uniq = true ∧ k.flat) (hw : s.heap[b]? = some (some w))
     (hwk : ValOk k w) (hvk : ValOk k v) : Foot f O s (storeCell s b v) :=
-  ⟨by simp [storeCell], fun x _ _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
+  ⟨by simp [storeCell], fun x _ _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl, rfl⟩, rfl,
     calm_same rfl rfl⟩
 
 /-- The check of a write through a reference: `(*r).ps = rv`, where `r` has a cell

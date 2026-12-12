@@ -151,7 +151,7 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :
     Foot f O s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun y _ _ hy => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
+  refine ⟨by simp [storeCell], fun y _ _ hy => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl⟩
   have : a ≠ y := fun e => hy (e ▸ hO)
   rw [storeCell_heap]; simp [this]
 
@@ -293,7 +293,8 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     rw [hheap, storeCell_heap]
     simp only [Ne.symm hxb, false_and, ↓reduceIte]
     exact congrArg (·[x]?) (heap_withTop _ _)
-  · rw [hkept]; exact congrArg (·.getD x false) (kept_withTop _ _)
+  · exact ⟨by rw [hkept]; exact congrArg (·.getD x false) (kept_withTop _ _),
+      by rw [hcapt]; exact congrArg (·.getD x false) (capture_withTop' _ _)⟩
 
 /-- The buffer of a `Vec` whose buffers are known holds a list. -/
 theorem vec_list {h : Array (Option Val)} {a : Addr} {n : Nat}

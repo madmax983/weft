@@ -1456,15 +1456,16 @@ footprint for each `O`. -/
 def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
   (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
-    Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false) ∧
+    Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false ∧
+      s'.capture.getD b false = s.capture.getD b false) ∧
   s'.frames.tail = s.frames.tail ∧ Calm s s'
 
 theorem foot_refl (f : Frame) (s : State) : Foot f O s s :=
-  ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl⟩, rfl, calm_same rfl rfl⟩
+  ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl, rfl⟩, rfl, calm_same rfl rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
     (ha : f.cells[l]? = some (some a)) : Foot f O s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
+  refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
@@ -1473,9 +1474,9 @@ theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Fo
     Foot f O s1 s3 := by
   refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn ho => ?_, by rw [h2.2.2.1, h1.2.2.1],
     h2.2.2.2.trans h1.2.2.2⟩
-  obtain ⟨e1, k1⟩ := h1.2.1 b hb hn ho
-  obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
-  exact ⟨keeps_trans e1 e2, by rw [k2, k1]⟩
+  obtain ⟨e1, k1, c1⟩ := h1.2.1 b hb hn ho
+  obtain ⟨e2, k2, c2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
+  exact ⟨keeps_trans e1 e2, by rw [k2, k1], by rw [c2, c1]⟩
 
 /-- The run of a move of a whole plain local: the value, and the cell holds no value
 after it. -/
