@@ -106,12 +106,18 @@ theorem envFieldB_lt {tys : Tys} {bd : Body} {j : Nat} {e : EnvF}
         split at hk
         · rename_i t ht; exact envIdx_lt ht
         · cases hk
-      · simp only [Option.map_eq_some_iff] at h
-        obtain ⟨k, hk, -⟩ := h
-        unfold envVRefKind at hk
-        split at hk
-        · rename_i t ht; exact envIdx_lt ht
-        · cases hk
+      · split at h
+        · rename_i k hk
+          unfold envVRefKind at hk
+          split at hk
+          · rename_i t ht; exact envIdx_lt ht
+          · cases hk
+        · simp only [Option.map_eq_some_iff] at h
+          obtain ⟨k, hk, -⟩ := h
+          unfold envVecKind at hk
+          split at hk
+          · rename_i t ht; exact envIdx_lt ht
+          · cases hk
   · cases h
 
 /-- `ViewVals` depends only on the views of the frame and on the heap. -/
@@ -378,9 +384,11 @@ theorem envRefB_flat {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
               · cases hk1
             · cases hk1
           · cases hk1
-        · simp only [Option.map_eq_some_iff] at he
-          obtain ⟨k1, -, he1⟩ := he
-          cases he1
+        · split at he
+          · cases he
+          · simp only [Option.map_eq_some_iff] at he
+            obtain ⟨k1, -, he1⟩ := he
+            cases he1
     · cases he
   · cases h
 
@@ -574,7 +582,7 @@ theorem env_vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f 
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local s f r a 99999 hinv.top (plain_of_inv hinv ha),
     run_load s a old ho,
-    run_dropVal_flat old s (hflat.flat (vecOf_of_vref hrk) (ownOf_of_vref hrk)),
+    run_dropVal_flat old s (hflat.flat (vecOf_of_vref hrk) (ownOf_of_vref hrk) (fnOf_of_vref hrk)),
     run_store_cell s a old v ho]
   exact ⟨vref_store_inv hinv r a ha v (.inr hv) hsz, foot_storeCell f s r a v ha⟩
 

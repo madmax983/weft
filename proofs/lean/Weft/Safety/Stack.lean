@@ -68,7 +68,10 @@ def SrcBody (env : Env) : FnSrc → BodyId → Prop
 calls its own closure body, and an item calls a body with no environment field (M7
 part 2). -/
 def CalleeEnv (tys : Tys) (src : FnSrc) (cb : Body) : Prop :=
-  (∀ c, src = .clo c → cb.kind = .Closure c) ∧ (∀ fn, src = .item fn → envSizeB tys cb = 0)
+  (∀ c, src = .clo c → cb.kind = .Closure c) ∧ (∀ fn, src = .item fn → envSizeB tys cb = 0) ∧
+    -- A called closure owns no cell (M7 part 5: a call of a closure with a `Vec` field
+    -- is not in the fragment yet).
+    ∀ c, src = .clo c → vecEnv tys c = false
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
@@ -115,7 +118,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   each operand (M7 part 1). -/
   clo : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
     bd.blocks[k]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
-    StmtClo env blk.stmts[j].kind
+    StmtClo env tys blk.stmts[j].kind
 
 /-- The callee of a call of the fragment: an item, or a copy of a whole local (that holds
 a function value, M7 part 1). -/
@@ -175,6 +178,9 @@ theorem views_keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {fs : Li
       obtain ⟨-, wb, hwb, yb, hyb⟩ := h.refs l caps hl j hjl (.vref k) b [] he rfl hv'
       exact ⟨b, u, by rw [keeps_ref hkj hv']; exact hv',
         keeps_vec (hk wb hwb yb _ hyb) hb'⟩
+    | vec k =>
+      obtain ⟨b, hb'⟩ := hfv
+      exact ⟨b, keeps_vec hkj hb'⟩
   · rw [hv] at hl
     obtain ⟨hnf, hfs⟩ := h.cells l caps hl a ha
     refine ⟨fun x hx => ?_, hfs.imp id fun hc => (hkc a hc).2⟩
@@ -663,22 +669,24 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ (j : Nat) (hj : j < vcaps.size), (∃ (y : LocalId) (e : EnvF),
         f.cells[y]? = some (some vcaps[j]) ∧ (i0.run (stmtsInit blk blk.stmts.size)).has y = true ∧
         LocalFits tys bd y e ∧ envFieldB tys cb j = some e ∧ keptL bd y = true) ∨
-        ∃ c : ClosureId, envFieldB tys cb j = envField tys c j ∧
+        ∃ c : ClosureId, envFieldB tys cb j = envField tys c j ∧ vecEnv tys c = false ∧
           CapOk tys bd s f (i0.run (stmtsInit blk blk.stmts.size)) x c j vcaps[j] := by
-    rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, hc', rfl, hm⟩
-    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, -, hz⟩ := hsrc _ hm
+    rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, os, hc', rfl, hm⟩
+    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, -, hz, -⟩ := hsrc _ hm
       exact ⟨cb_id, cb, f.henv, #[], .inl ⟨fn, d, rfl, hd, hdb, rfl, rfl⟩, hBc, he, hty, hro,
         by simp [hz fn rfl], fun j hj => absurd hj (by simp)⟩
-    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, hkc, -⟩ := hsrc _ hm
+    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, hkc, -, hnvc⟩ := hsrc _ hm
       have hkind := hkc c rfl
-      obtain ⟨hl, hj⟩ := hko
+      obtain ⟨hl, hj, hos⟩ := hko
+      have := hos (hnvc c rfl)
+      subst this
       refine ⟨cb_id, cb, hc', cs.toArray, .inr ⟨c, cs, d, rfl, hd, hdb, rfl⟩, hBc, he, hty, hro,
         ?_, fun j hjl => ?_⟩
       · simp [envSizeB, hkind, hl]
       · rcases hj j (by simpa using hjl) with ⟨y, k, hcap, hya, hyi, hyk, hek⟩ | hC
         · exact .inl ⟨y, k, by simpa using hya, hyi, hyk, by simp [envFieldB, hkind, hek],
             keptL_of_capL hcap⟩
-        · exact .inr ⟨c, by simp [envFieldB, hkind], by simpa using hC⟩
+        · exact .inr ⟨c, by simp [envFieldB, hkind], hnvc c rfl, by simpa using hC⟩
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
@@ -763,7 +771,9 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
             ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
               ∃ y : LocalId, w.cellOf y = some b := by
       intro j hj
-      rcases hvj j hj with ⟨y, e, hya, hyi, hyf, hef, hkept⟩ | ⟨c, hef, hK | hC⟩
+      rcases hvj j hj with ⟨y, e, hya, hyi, hyf, hef, hkept⟩ | ⟨c, hef, hnvc, hK | hC | ⟨ev, hev⟩⟩
+      rotate_right
+      · rw [vecEnv_of_field hev] at hnvc; cases hnvc
       rotate_left
       · -- A cell that a frame below keeps (M7 part 4).
         obtain ⟨-, hwc, e, hfe, hfv, hrf⟩ := hK
@@ -873,6 +883,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [(hold _ hal).1, hv'] at hb2
         cases hb2
         exact ⟨hbl, _, List.mem_cons_self .., x', (cellOf_code _ x' _).mpr hxa⟩
+      | vec k => exact hyf.elim
     rw [← hGdef]
     refine views_entry hvsz (fun j hj => ?_) (fun a' ha' => ?_) (fun j hj k b ps hek hrf hb => ?_)
     · obtain ⟨-, e, he, hfv, -⟩ := hcap j hj
@@ -882,7 +893,9 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hge := hnew x' _ hx'
         exact absurd (hcap j hj).1 (Nat.not_lt.mpr hge)
       rw [hGdef]
-      rcases hvj j hj with ⟨y, k, hya, -⟩ | ⟨c, -, hK | hC⟩
+      rcases hvj j hj with ⟨y, k, hya, -⟩ | ⟨c, -, hnvc, hK | hC | ⟨ev, hev⟩⟩
+      rotate_right
+      · rw [vecEnv_of_field hev] at hnvc; cases hnvc
       · exact ⟨hnf, .inl ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
           List.mem_cons_self .., y, (cellOf_code _ y _).mpr hya⟩⟩
       · obtain ⟨-, hwc, -⟩ := hK
@@ -1152,7 +1165,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
       have hB : bufsAt P.heap b = [] :=
-        bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)))
+        bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)))
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       exact store_inv h1 l b hbc k hkl v hvk hlsz

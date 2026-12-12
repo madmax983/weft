@@ -96,6 +96,7 @@ def FieldVal (s : State) (a : Addr) : EnvF → Prop
       s.heap[b]? = some (some w) ∧ PartOk k ps w
   | .vref _ => ∃ (b u : Addr), s.heap[a]? = some (some (.ref ⟨b, []⟩)) ∧
       s.heap[b]? = some (some (.vec u))
+  | .vec _ => ∃ b : Addr, s.heap[a]? = some (some (.vec b))
 
 /-- The view cell of a field has a value. -/
 theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e) :
@@ -104,6 +105,7 @@ theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e) :
   | val k => obtain ⟨v, hv, -⟩ := h; exact ⟨v, hv⟩
   | ref k => obtain ⟨b, ps, w, hv, -⟩ := h; exact ⟨_, hv⟩
   | vref k => obtain ⟨b, u, hv, -⟩ := h; exact ⟨_, hv⟩
+  | vec k => obtain ⟨b, hv⟩ := h; exact ⟨_, hv⟩
 
 /-- The view cell of a reference field holds a reference to a cell with a value. -/
 theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -113,6 +115,7 @@ theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
   | val k => cases hr
   | ref k => obtain ⟨b, ps, w, hv, hw, -⟩ := h; exact ⟨b, ps, w, hv, hw⟩
   | vref k => obtain ⟨b, u, hv, hw⟩ := h; exact ⟨b, [], _, hv, hw⟩
+  | vec k => cases hr
 
 /-- `FieldVal` depends only on the heap. -/
 theorem FieldVal.congr {s s' : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -135,13 +138,15 @@ def KeptBelow (tys : Tys) (s : State) (f : Frame) (c : ClosureId) (j : Nat) (a :
 `f`, is a cell that a frame below keeps (`KeptBelow`, M7 part 4), or the `ByRef` capture
 cell of the field (M7 part 3): a capture cell that holds a reference to a
 `Vec`, the value of a receiver local `r` when the closure was made (`VRefAt` or
-`VRefBelow`), and each target of `r` is a target of `l`. -/
+`VRefBelow`), and each target of `r` is a target of `l`. Or field `j` holds a `Vec`: the
+closure owns the cell (a `ByMove` capture, M7 part 5). -/
 def CapOk (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) (l : LocalId)
     (c : ClosureId) (j : Nat) (a : Addr) : Prop :=
-  KeptBelow tys s f c j a ∨ s.capture.getD a false = true ∧ ∃ (e : VTy) (r : LocalId) (v : Val),
+  KeptBelow tys s f c j a ∨ (s.capture.getD a false = true ∧ ∃ (e : VTy) (r : LocalId) (v : Val),
     envField tys c j = some (.vref e) ∧ vrefOf tys bd r = some e ∧
     (∀ x ∈ (targets tys bd).getD r [], x ∈ (targets tys bd).getD l []) ∧
-    s.heap[a]? = some (some v) ∧ (VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
+    s.heap[a]? = some (some v) ∧ (VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)) ∨
+  (∃ e, envField tys c j = some (.vec e))
 
 /-- `VRefAt` holds for an init state with fewer values. -/
 theorem VRefAt.mono {tys : Tys} {bd : Body} {s : State} {f : Frame} {i i' : Cells} {r : LocalId}
@@ -155,16 +160,19 @@ theorem VRefAt.mono {tys : Tys} {bd : Body} {s : State} {f : Frame} {i i' : Cell
 (M6 part 4), or any value of a local of an owning shape (M6 part 6; `FrameInv.owns`
 gives its shape). -/
 def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
-  Flat v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨ (ownOf tys bd l).isSome = true
+  Flat v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨ (ownOf tys bd l).isSome = true ∨
+    (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h)
 
-/-- A cell value of a local that is not a `Vec` and has no owning shape is data. -/
+/-- A cell value of a local that is not a `Vec`, has no owning shape and is not a
+function local is data. -/
 theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
-    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (ho : ownOf tys bd l = none) :
-    Flat v := by
-  rcases h with h | ⟨h, _⟩ | h
+    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (ho : ownOf tys bd l = none)
+    (hf : fnOf tys bd l = false) : Flat v := by
+  rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩
   · exact h
   · rw [hn] at h; cases h
   · rw [ho] at h; cases h
+  · rw [hf] at h; cases h
 
 /-- Local `l` of body `bd` can be a kept capture: the operand `copy l` of a closure
 aggregate of the body (M7 part 2). A kept capture sets the `kept` flag of the cell of
@@ -213,7 +221,7 @@ def keptClosed (tys : Tys) (bd : Body) (i : Cells) : Bool :=
 theorem fnVal_clo {S : List FnSrc} {v : Val} {c : ClosureId} (hv : FnVal S v)
     (hex : ∃ cs os e, v = .closure c cs os e) : FnSrc.clo c ∈ S := by
   obtain ⟨cs, os, e, rfl⟩ := hex
-  rcases hv with ⟨f, hf, -⟩ | ⟨c', cs', e', he, hm⟩
+  rcases hv with ⟨f, hf, -⟩ | ⟨c', cs', os', e', he, hm⟩
   · cases hf
   · cases he; exact hm
 
@@ -236,7 +244,7 @@ theorem capFree_ne {tys : Tys} {bd : Body} {i : Cells} {x l y : LocalId} {c : Cl
     (hex : ∃ cs os e, v = .closure c cs os e) (hc : capL bd c y = true) : y ≠ x := by
   rintro rfl
   obtain ⟨cs, os, e, rfl⟩ := hex
-  rcases hv with ⟨f, hf, -⟩ | ⟨c', cs', e', he, hm⟩
+  rcases hv with ⟨f, hf, -⟩ | ⟨c', cs', os', e', he, hm⟩
   · cases hf
   · cases he
     simp only [capFree, List.all_eq_true, List.mem_range] at hcf
@@ -433,6 +441,34 @@ theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = som
   rcases Nat.lt_or_ge a xs.size with h' | h'
   · exact h'
   · rw [Array.getElem?_eq_none h'] at h; cases h
+
+/-- A `Vec` field of the environment of closure `c` is a field of it. -/
+theorem envField_vec_lt {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
+    (h : envField tys c j = some (.vec e)) : j < envSize tys c := by
+  unfold envField at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · simp only [Option.map_eq_some_iff] at h
+        obtain ⟨k, hk, -⟩ := h
+        unfold envVecKind at hk
+        split at hk
+        · rename_i t ht
+          unfold envSize
+          cases hc : tys.envs[c]? with
+          | none => simp [hc] at ht
+          | some fs =>
+            simp only [hc, Option.bind_some] at ht
+            simpa using lt_of_getElem? ht
+        · cases hk
+
+/-- A closure with a `Vec` field has `vecEnv`. -/
+theorem vecEnv_of_field {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
+    (h : envField tys c j = some (.vec e)) : vecEnv tys c = true :=
+  vecEnv_of h (envField_vec_lt h)
 
 mutual
 theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w →
@@ -744,6 +780,7 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
       obtain ⟨b, u, hv, hb⟩ := hfv
       obtain ⟨hnb, hwb⟩ := hrf b [] rfl hv
       exact ⟨b, u, by rw [keeps_ref hka hv]; exact hv, keeps_vec (hout b hnb hwb ⟨_, hb⟩) hb⟩
+    | vec k => obtain ⟨b, hv⟩ := hfv; exact ⟨b, keeps_vec hka hv⟩
   · obtain ⟨b', ps', w', hv', hw'⟩ := hfv.refVal hr
     have hb0 : s.heap[a]? = some (some (.ref ⟨b, ps⟩)) := by
       rw [← keeps_ref hka hv']; exact hb
@@ -768,15 +805,17 @@ theorem FieldVal.keepBy {s s' : State} {a : Addr} {e : EnvF} (hfv : FieldVal s a
   | vref k =>
     obtain ⟨b, u, hv, hb⟩ := hfv
     exact ⟨b, u, by rw [keeps_ref hka hv]; exact hv, keeps_vec (htg b [] rfl hv) hb⟩
+  | vec k => obtain ⟨b, hv⟩ := hfv; exact ⟨b, keeps_vec hka hv⟩
 
 /-- `CapOk` for a function local whose targets include the targets of `l`. -/
 theorem CapOk.retarget {tys : Tys} {bd : Body} {s : State} {f : Frame} {i : Cells}
     {l l' : LocalId} {c : ClosureId} {j : Nat} {a : Addr} (h : CapOk tys bd s f i l c j a)
     (hsub : ∀ x ∈ (targets tys bd).getD l [], x ∈ (targets tys bd).getD l' []) :
     CapOk tys bd s f i l' c j a := by
-  rcases h with hK | ⟨hcf, e, r, v, hf, hre, hs, hv, hra⟩
+  rcases h with hK | ⟨hcf, e, r, v, hf, hre, hs, hv, hra⟩ | hV
   · exact .inl hK
-  · exact .inr ⟨hcf, e, r, v, hf, hre, fun x hx => hsub x (hs x hx), hv, hra⟩
+  · exact .inr (.inl ⟨hcf, e, r, v, hf, hre, fun x hx => hsub x (hs x hx), hv, hra⟩)
+  · exact .inr (.inr hV)
 
 /-- `CapOk` after a change that keeps the capture cells, keeps the cells of the targets
 of `l` (and gives a `Vec` target with a value a `Vec`), keeps each cell with a value of a
@@ -796,15 +835,17 @@ theorem CapOk.keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {i i' : 
       (∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b) →
       (∃ w, s.heap[b]? = some (some w)) → Keeps s s' b) :
     CapOk tys bd s' g i' l c j a := by
-  rcases h with hK | ⟨hcf, e, r, v, hf, hre, hsub, hv, hra⟩
+  rcases h with hK | ⟨hcf, e, r, v, hf, hre, hsub, hv, hra⟩ | hV
   · exact .inl (hK.keep htl hc hout hcap)
+  rotate_left
+  · exact .inr (.inr hV)
   obtain ⟨hk, hc'⟩ := hcap hcf
   have hvr : ∃ p, v = .ref p := by
     rcases hra with ⟨e', x, b, -, -, -, hv', -⟩ | ⟨e', b, u, -, hv', -⟩
     · exact ⟨_, hv'⟩
     · exact ⟨_, hv'⟩
   obtain ⟨p, rfl⟩ := hvr
-  refine .inr ⟨hc', e, r, _, hf, hre, hsub, by rw [keeps_ref hk hv]; exact hv, ?_⟩
+  refine .inr (.inl ⟨hc', e, r, _, hf, hre, hsub, by rw [keeps_ref hk hv]; exact hv, ?_⟩)
   rcases hra with ⟨e', x, b, hre', hxt, hxe, hv', hxc⟩ | hbl
   · obtain ⟨hgx, hval⟩ := hx x (hsub x hxt) (by simp [hxe])
     refine .inl ⟨e', x, b, hre', hxt, hxe, hv', ?_⟩
@@ -1140,7 +1181,7 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   obtain ⟨a, ha⟩ := hinv.cell l hcl
   obtain ⟨hkept, old, ho, hflat⟩ := hinv.live l a ha
   have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
-    (plain_of_inv hinv ha) ho (hflat.flat (vecOf_of_kind hk) (ownOf_of_kind hk)) hrv
+    (plain_of_inv hinv ha) ho (hflat.flat (vecOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)) hrv
   refine safe_mono _ s _ _ h ?_
   rintro _ _ ⟨r, hr, rfl⟩
   have hasz : a < s.heap.size := lt_of_getElem? ho
@@ -2018,7 +2059,7 @@ theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   unfold Safe
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local s' f l a 99999 hinv.top (plain_of_inv hinv ha),
-    run_load s' a old ho, run_dropVal_flat old s' (hflat.flat (vecOf_of_kind hk) (ownOf_of_kind hk)), run_store_cell s' a old v ho]
+    run_load s' a old ho, run_dropVal_flat old s' (hflat.flat (vecOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)), run_store_cell s' a old v ho]
   exact ⟨store_inv hinv l a ha k hk v hv hsz, foot_trans hfoot (foot_storeCell f s' l a v ha)⟩
 
 /-- The frame invariant holds in a new state where each cell of the frame and of the

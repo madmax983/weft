@@ -245,7 +245,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     inv_move hinv ⟨fs, hfrW⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (capture_withTop _ _) (by rw [hfrW]; show fs = s.frames.tail; rw [hfr]; rfl)
   obtain ⟨-, old, ho, hcv⟩ := hinvW.live l b hbc
-  have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)
+  have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)
   have hBW : bufsAt W.heap b = [] := by
     simp only [bufsAt, ho, flat_tree _ hold, Option.getD_some]
   have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, dropAt_nil hBW]

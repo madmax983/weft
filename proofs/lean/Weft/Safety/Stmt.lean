@@ -88,7 +88,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
     (hvr : ViewRefs tys bd s f) (l : LocalId) (rv : Rvalue)
     (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true)
-    (hclo : CloOk env rv)
+    (hclo : CloOk env tys rv)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x)
     (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
@@ -114,7 +114,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys) (st : StmtKind) (hinv : FrameInv tys bd s f c i)
     (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f) (hst : stmtFrag tys bd c i st = true)
-    (hclo : StmtClo env st) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+    (hclo : StmtClo env tys st) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (execStmt env bd st) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run (bd.stmtOps st))
         (i.run st.initOps) := by

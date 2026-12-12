@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '        | .ByRef, .Move q => q.proj.isEmpty\n        | _, _ => false\n'
+old = '        | .ByMove, .Move q => q.proj.isEmpty\n        | _, _ => false) &&\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '        | .ByRef, .Move q => q.proj.isEmpty\n        | _, _ => true\n'))
+p.write_text(s.replace(old, '        | .ByMove, .Move q => q.proj.isEmpty\n        | _, _ => true) &&\n'))

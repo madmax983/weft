@@ -353,7 +353,7 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
       | some (some (.list xs)) => (treeBufsL h n xs).map (b :: ·)
       | _ => none
     | _ => none
-  termination_by n _ => (n, 0)
+  termination_by n _ => (n, 0, 0)
 /-- The buffers of the values `xs`, each to depth `n`. -/
 def treeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Addr)
   | [] => some []
@@ -361,16 +361,21 @@ def treeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Add
     match treeBufs h n x, treeBufsL h n xs with
     | some a, some b => some (a ++ b)
     | _, _ => none
-  termination_by xs => (n, xs.length + 1)
+  termination_by xs => (n, 0, xs.length + 1)
 /-- The cells `os` that a closure value owns (its `ByMove` captures, M7 part 5): each
-cell, then the buffers of its value to depth `n`. A cell with no value is not a tree. -/
+cell, then the buffers of its value. The value of an owned cell is a `Vec` (the
+captures of part 5), and its elements count to depth `n`, as for a `Vec` in a cell at
+depth `n + 1`. A cell with another value is not a tree. -/
 def treeBufsO (h : Array (Option Val)) (n : Nat) : List Addr → Option (List Addr)
   | [] => some []
   | o :: os =>
     match h[o]?, treeBufsO h n os with
-    | some (some v), some b => (treeBufs h n v).map (fun a => o :: (a ++ b))
+    | some (some (.vec b)), some r =>
+      match h[b]? with
+      | some (some (.list xs)) => (treeBufsL h n xs).map (fun a => o :: b :: (a ++ r))
+      | _ => none
     | _, _ => none
-  termination_by os => (n, os.length + 1)
+  termination_by os => (n, 1, os.length)
 end
 
 /-! `freeBufs h n v`: the buffers that `dropVal` frees. They are the buffers of
@@ -413,13 +418,16 @@ theorem treeBufsO_nil (h : Array (Option Val)) (n : Nat) : treeBufsO h n [] = so
 
 theorem treeBufsO_cons (h : Array (Option Val)) (n : Nat) (o : Addr) (os : List Addr)
     (bs : List Addr) (hb : treeBufsO h n (o :: os) = some bs) :
-    ∃ v a b, h[o]? = some (some v) ∧ treeBufs h n v = some a ∧ treeBufsO h n os = some b ∧
-      bs = o :: (a ++ b) := by
+    ∃ b xs a r, h[o]? = some (some (.vec b)) ∧ h[b]? = some (some (.list xs)) ∧
+      treeBufsL h n xs = some a ∧ treeBufsO h n os = some r ∧ bs = o :: b :: (a ++ r) := by
   simp only [treeBufsO] at hb
   split at hb
-  · rename_i v b hv hb'
-    obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.mp hb
-    exact ⟨v, a, b, hv, ha, hb', rfl⟩
+  · rename_i b r hv hr
+    split at hb
+    · rename_i xs hx
+      obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.mp hb
+      exact ⟨b, xs, a, r, hv, hx, ha, hr, rfl⟩
+    · cases hb
   · cases hb
 
 theorem freeBufsL_cons (h : Array (Option Val)) (n : Nat) (x : Val) (xs : List Val)
@@ -468,7 +476,7 @@ theorem treeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
         rw [treeBufsL_congr h h' n xs cs hcs (fun x hx => hs x (List.mem_cons_of_mem _ hx))]
         rfl
       · cases hb
-  termination_by _ _ n => (n, 0)
+  termination_by _ _ n => (n, 0, 0)
 theorem treeBufsL_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (xs : List Val)
     (bs : List Addr), treeBufsL h n xs = some bs → SameAt h h' bs → treeBufsL h' n xs = some bs
   | h, h', n, [], bs, hb, _ => by simp only [treeBufsL] at hb ⊢; exact hb
@@ -477,19 +485,21 @@ theorem treeBufsL_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (xs : List V
     simp only [treeBufsL]
     rw [treeBufs_congr h h' n x a ha (fun z hz => hs z (List.mem_append_left _ hz)),
       treeBufsL_congr h h' n xs b hb' (fun z hz => hs z (List.mem_append_right _ hz))]
-  termination_by _ _ n xs => (n, xs.length + 1)
+  termination_by _ _ n xs => (n, 0, xs.length + 1)
 theorem treeBufsO_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (os : List Addr)
     (bs : List Addr), treeBufsO h n os = some bs → SameAt h h' bs → treeBufsO h' n os = some bs
   | h, h', n, [], bs, hb, _ => by simp only [treeBufsO] at hb ⊢; exact hb
   | h, h', n, o :: os, bs, hb, hs => by
-    obtain ⟨v, a, b, hv, ha, hb', rfl⟩ := treeBufsO_cons h n o os bs hb
-    have hv' : h'[o]? = some (some v) := by rw [hs o (List.mem_cons_self ..)]; exact hv
-    simp only [treeBufsO, hv',
-      treeBufsO_congr h h' n os b hb' (fun z hz => hs z (List.mem_cons_of_mem _
-        (List.mem_append_right _ hz))),
-      treeBufs_congr h h' n v a ha (fun z hz => hs z (List.mem_cons_of_mem _
-        (List.mem_append_left _ hz))), Option.map_some]
-  termination_by _ _ n os => (n, os.length + 1)
+    obtain ⟨b, xs, a, r, hv, hx, ha, hr, rfl⟩ := treeBufsO_cons h n o os bs hb
+    have hv' : h'[o]? = some (some (.vec b)) := by rw [hs o (List.mem_cons_self ..)]; exact hv
+    have hx' : h'[b]? = some (some (.list xs)) := by
+      rw [hs b (List.mem_cons_of_mem _ (List.mem_cons_self ..))]; exact hx
+    simp only [treeBufsO, hv', hx',
+      treeBufsO_congr h h' n os r hr (fun z hz => hs z (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_append_right _ hz)))),
+      treeBufsL_congr h h' n xs a ha (fun z hz => hs z (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_append_left _ hz)))), Option.map_some]
+  termination_by _ _ n os => (n, 1, os.length)
 end
 
 mutual

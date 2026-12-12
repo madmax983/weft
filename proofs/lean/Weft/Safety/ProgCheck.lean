@@ -150,7 +150,8 @@ def fnArgB (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : Ope
       ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) &&
       ((targets tys bd).getD x []).all i.has &&
       (List.range i.size).all (fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
-        ((targets tys bd).getD y []).all i.has)
+        ((targets tys bd).getD y []).all i.has) &&
+      noVecSrcs tys ((fnSrcs tys bd).getD x [])
   | _ => false
 
 /-- The locals that a function argument protects (`fnProt`). -/
@@ -166,6 +167,7 @@ theorem fnArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId
       (∀ z ∈ (targets tys bd).getD x [], i.has z = true) ∧
       (∀ y : LocalId, keptL bd y = true → (vrefOf tys bd y).isSome = true → y < i.size →
         ∀ z ∈ (targets tys bd).getD y [], i.has z = true) ∧
+      noVecSrcs tys ((fnSrcs tys bd).getD x []) = true ∧
       fnArgProt tys bd i o = fnProt tys bd i x := by
   have tail : ∀ x, ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) = true →
       ((targets tys bd).getD x []).all i.has = true →
@@ -185,19 +187,19 @@ theorem fnArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId
   | Copy p =>
     obtain ⟨x, px⟩ := p
     simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, -⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, -⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩, hnv⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
     exact ⟨x, .inl rfl, hi, by simpa using hxp, hfx, hfl, (tail x h1 h2 h3).1, (tail x h1 h2 h3).2.1,
-      (tail x h1 h2 h3).2.2, rfl⟩
+      (tail x h1 h2 h3).2.2, hnv, rfl⟩
   | Move p =>
     obtain ⟨x, px⟩ := p
     simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true', Bool.false_or] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hfree⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hfree⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩, hnv⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
     exact ⟨x, .inr ⟨rfl, hfree⟩, hi, by simpa using hxp, hfx, hfl, (tail x h1 h2 h3).1,
-      (tail x h1 h2 h3).2.1, (tail x h1 h2 h3).2.2, rfl⟩
+      (tail x h1 h2 h3).2.1, (tail x h1 h2 h3).2.2, hnv, rfl⟩
   | Const _ => simp [fnArgB] at h
 
 /-- `ArgsTyped` as a check. -/
@@ -234,9 +236,9 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
     rcases h with ((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩
     rotate_right
-    · obtain ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hpr⟩ := fnArgB_sound hf
+    · obtain ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv, hpr⟩ := fnArgB_sound hf
       rw [hpr] at ht
-      exact Or.inr (Or.inr (Or.inr ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv,
+      exact Or.inr (Or.inr (Or.inr ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv,
         argsTypedB_sound tys bd cb os ls _ _ ht⟩))
     · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
       · revert h1
@@ -398,7 +400,7 @@ def itemCallB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
         (match src with
          | .clo c => (match cb.kind with
            | .Closure c' => c' == c
-           | _ => false)
+           | _ => false) && !vecEnv tys c
          | .item _ => envSizeB tys cb == 0)
     | none => false
   | none => false
@@ -417,11 +419,15 @@ theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {
       simp only [Bool.and_eq_true, List.contains_iff_mem] at h
       obtain ⟨⟨⟨⟨hm, he⟩, ha⟩, hr⟩, hz⟩ := h
       refine ⟨cb_id, cb, srcBodyB_sound hsb, hm, entryOkB_sound env cb_id cb hcb he,
-        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr, fun c hc => ?_, fun fn hc => ?_⟩
+        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr, fun c hc => ?_, fun fn hc => ?_,
+        fun c hc => ?_⟩
       · subst hc
         revert hz
-        cases cb.kind <;> simp
+        cases cb.kind <;> simp <;> exact fun h _ => h
       · subst hc; simpa using hz
+      · subst hc
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hz
+        exact hz.2
     · cases h
   · cases h
 
@@ -481,29 +487,55 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · exact Or.inr (.inr (.inr (lenB_sound h hd hdb)))
   · simp at h
 
-/-- The check of `CloOk` for each assignment of a body (M7 parts 1 to 3): a kept capture
-of a copy of a whole local, or a `ByRef` capture of a move of a whole local. -/
-def stmtCloB (env : Env) : StmtKind → Bool
+/-- A `ByMove` capture mode. -/
+def capMove : CaptureMode → Bool
+  | .ByMove => true
+  | _ => false
+
+theorem capMove_iff (m : CaptureMode) : capMove m = true ↔ m = .ByMove := by
+  cases m <;> simp [capMove]
+
+/-- A `Vec` field of an environment. -/
+def fieldVec : Option EnvF → Bool
+  | some (.vec _) => true
+  | _ => false
+
+theorem fieldVec_iff (o : Option EnvF) : fieldVec o = true ↔ ∃ e, o = some (.vec e) := by
+  rcases o with _ | (k | k | k | k) <;> simp [fieldVec]
+
+/-- The check of `CloOk` for each assignment of a body (M7 parts 1 to 5): a kept capture
+of a copy of a whole local, or a `ByRef` or `ByMove` capture of a move of a whole local.
+A capture is `ByMove` if and only if its field of the environment holds a `Vec`. -/
+def stmtCloB (env : Env) (tys : Tys) : StmtKind → Bool
   | .Assign _ (.Aggregate (.Closure c) ops) =>
     match env.prog.closures[c]? with
-    | some d => d.captures.size == ops.size && (d.captures.toList.zip ops.toList).all fun p =>
+    | some d => d.captures.size == ops.size && (d.captures.toList.zip ops.toList).all (fun p =>
         match p.1.mode, p.2 with
         | .Kept, .Copy q => q.proj.isEmpty
         | .ByRef, .Move q => q.proj.isEmpty
-        | _, _ => false
+        | .ByMove, .Move q => q.proj.isEmpty
+        | _, _ => false) &&
+      (List.range d.captures.size).all fun j => match d.captures[j]? with
+        | some cap => capMove cap.mode == fieldVec (envField tys c j)
+        | none => false
     | none => false
   | _ => true
 
-theorem stmtCloB_sound (env : Env) (st : StmtKind) (h : stmtCloB env st = true) :
-    StmtClo env st := by
+theorem stmtCloB_sound (env : Env) (tys : Tys) (st : StmtKind) (h : stmtCloB env tys st = true) :
+    StmtClo env tys st := by
   intro p rv hst c ops hrv
   subst hst; subst hrv
   simp only [stmtCloB] at h
   split at h
   · rename_i d hd
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-    refine ⟨d, hd, h.1, fun q hq => ?_⟩
-    have := h.2 q hq
+    refine ⟨d, hd, h.1.1, fun q hq => ?_, fun j hj => ?_⟩
+    rotate_left
+    · have hj' := h.2 j (List.mem_range.mpr hj)
+      rw [Array.getElem?_eq_getElem hj] at hj'
+      simp only [beq_iff_eq] at hj'
+      rw [← capMove_iff, ← fieldVec_iff, hj']
+    have := h.1.2 q hq
     obtain ⟨cap, o⟩ := q
     simp only at this ⊢
     revert this
@@ -514,12 +546,12 @@ theorem stmtCloB_sound (env : Env) (st : StmtKind) (h : stmtCloB env st = true) 
   · cases h
 
 /-- The check of `CloOk` for each statement of a body. -/
-def cloB (env : Env) (bd : Body) : Bool :=
-  bd.blocks.toList.all fun blk => blk.stmts.toList.all fun st => stmtCloB env st.kind
+def cloB (env : Env) (tys : Tys) (bd : Body) : Bool :=
+  bd.blocks.toList.all fun blk => blk.stmts.toList.all fun st => stmtCloB env tys st.kind
 
-theorem cloB_sound (env : Env) (bd : Body) (h : cloB env bd = true) (k : BlockId) (blk : Block)
+theorem cloB_sound (env : Env) (tys : Tys) (bd : Body) (h : cloB env tys bd = true) (k : BlockId) (blk : Block)
     (hblk : bd.blocks[k]? = some blk) (j : Nat) (hj : j < blk.stmts.size) :
-    StmtClo env blk.stmts[j].kind := by
+    StmtClo env tys blk.stmts[j].kind := by
   apply stmtCloB_sound
   have hb : blk ∈ bd.blocks.toList := by
     rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hblk
@@ -531,7 +563,7 @@ def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
     | none => false
     | some bd =>
-      fragB tys bd (cellA bd) (initA bd) && noRegionB env b && cloB env bd &&
+      fragB tys bd (cellA bd) (initA bd) && noRegionB env b && cloB env tys bd &&
       (List.range bd.blocks.size).all fun k =>
         match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
@@ -545,7 +577,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     (h : progFragB env tys bs = true) : ProgFrag env tys (· ∈ bs) (anno env) := by
   have hb : ∀ b ∈ bs, ∃ bd, env.prog.bodies[b]? = some bd ∧
       fragB tys bd (cellA bd) (initA bd) = true ∧ noRegionB env b = true ∧
-      cloB env bd = true ∧ (List.range bd.blocks.size).all (fun k =>
+      cloB env tys bd = true ∧ (List.range bd.blocks.size).all (fun k =>
         match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
           callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
@@ -596,7 +628,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
   · intro b bd hB hbd k blk hblk j hj
     obtain ⟨bd', hbd', -, -, hc, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
-    exact cloB_sound env bd hc k blk hblk j hj
+    exact cloB_sound env tys bd hc k blk hblk j hj
 
 /-! ## The sources of the function parameters (M7 part 4)
 

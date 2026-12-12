@@ -90,7 +90,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
     (hvr : ViewRefs tys bd s f)
-    (hst : stmtFrag tys bd c i st = true) (hclo : StmtClo env st)
+    (hst : stmtFrag tys bd c i st = true) (hclo : StmtClo env tys st)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (execStmt env bd st) s fun _ s' => Foot f O s s' := by
@@ -143,7 +143,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
     (hvr : ViewRefs tys bd s f)
-    (hst : stmtFrag tys bd c i st = true) (hclo : StmtClo env st)
+    (hst : stmtFrag tys bd c i st = true) (hclo : StmtClo env tys st)
     (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (execStmt env bd st) s fun _ s' => ∀ g, TopIs s' g → NewCells f g s := by
   match st, hst with

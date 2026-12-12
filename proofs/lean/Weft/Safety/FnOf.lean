@@ -165,11 +165,11 @@ def fnSrcs (tys : Tys) (bd : Body) : Array (List FnSrc) :=
     | k + 1, t => go k (fnRound es t)
   go (n + 1) (Array.replicate n [])
 
-/-- A function value of the sources `S`: an item of `S`, or a closure of `S` that owns
-no cell. -/
+/-- A function value of the sources `S`: an item of `S`, or a closure of `S`. The
+closure can own cells (M7 part 5); `KeptOk` says when. -/
 def FnVal (S : List FnSrc) (v : Val) : Prop :=
   (∃ f, v = .fnItem f ∧ FnSrc.item f ∈ S) ∨
-    (∃ c cs h, v = .closure c cs [] h ∧ FnSrc.clo c ∈ S)
+    (∃ c cs os h, v = .closure c cs os h ∧ FnSrc.clo c ∈ S)
 
 /-- Some closure aggregate of body `bd` for closure `c` has the operand `copy x`: a kept
 capture of `x` (M7 part 2). -/
@@ -221,17 +221,29 @@ def envVRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
     | _ => none
   | _ => none
 
+/-- The element kind of field `j` of the environment of closure `c`, if the field is a
+`Vec<T>` with flat elements, as `vecOf` (M7 part 5: a `ByMove` capture of a `Vec`). -/
+def envVecKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
+  match (tys.envs[c]?).bind (·[j]?) with
+  | some (some t) =>
+    match vtyOf tys 16 (.mk t []) with
+    | some (.vec k) => if k.flat then some k else none
+    | _ => none
+  | _ => none
+
 /-- The shape of a field of an environment (M7): a value of a flat kind, a reference
-to a value of a flat kind, or a reference to a `Vec` with flat elements. -/
+to a value of a flat kind, a reference to a `Vec` with flat elements, or a `Vec` with
+flat elements that the closure owns (part 5). -/
 inductive EnvF where
   | val (k : VTy)
   | ref (k : VTy)
   | vref (e : VTy)
+  | vec (e : VTy)
   deriving DecidableEq, Repr
 
 /-- A field that holds a reference. -/
 def EnvF.isRef : EnvF → Bool
-  | .val _ => false
+  | .val _ | .vec _ => false
   | _ => true
 
 /-- The shape of field `j` of the environment of closure `c`. -/
@@ -241,14 +253,41 @@ def envField (tys : Tys) (c : ClosureId) (j : Nat) : Option EnvF :=
   | none =>
     match envRefKind tys c j with
     | some k => some (.ref k)
-    | none => (envVRefKind tys c j).map .vref
+    | none =>
+      match envVRefKind tys c j with
+      | some e => some (.vref e)
+      | none => (envVecKind tys c j).map .vec
 
-/-- Local `x` of body `bd` has the shape `e` of a field: the kind of a value local, or
-the target kind of a reference local. -/
+/-- Local `x` of body `bd` has the shape `e` of a field that a kept capture of `x` can
+fill: the kind of a value local, or the target kind of a reference local. No kept
+capture fills a `Vec` field (a `ByMove` capture does, part 5). -/
 def LocalFits (tys : Tys) (bd : Body) (x : LocalId) : EnvF → Prop
   | .val k => kindOf tys bd x = some k
   | .ref k => refKindOf tys bd x = some k
   | .vref e => vrefOf tys bd x = some e
+  | .vec _ => False
+
+/-- Closure `c` has a `Vec` field in its environment (a `ByMove` capture, M7 part 5). -/
+def vecEnv (tys : Tys) (c : ClosureId) : Bool :=
+  (List.range (envSize tys c)).any fun j => match envField tys c j with
+    | some (.vec _) => true
+    | _ => false
+
+theorem vecEnv_of {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
+    (h : envField tys c j = some (.vec e)) (hj : j < envSize tys c) : vecEnv tys c = true := by
+  simp only [vecEnv, List.any_eq_true, List.mem_range]
+  exact ⟨j, hj, by rw [h]⟩
+
+/-- No closure of the sources `S` has a `Vec` field: a closure value of `S` owns no cell. -/
+def noVecSrcs (tys : Tys) (S : List FnSrc) : Bool :=
+  S.all fun src => match src with
+    | .clo c => !vecEnv tys c
+    | .item _ => true
+
+theorem noVecSrcs_clo {tys : Tys} {S : List FnSrc} {c : ClosureId} (h : noVecSrcs tys S = true)
+    (hc : FnSrc.clo c ∈ S) : vecEnv tys c = false := by
+  have := List.all_eq_true.mp h _ hc
+  simpa using this
 
 /-- The cells of a closure value in frame `f` with init state `i` (M7 parts 2 and 3): one
 cell for each field of the environment. Cell `j` is the cell of a local `x` with a value
@@ -256,9 +295,10 @@ that a closure aggregate of the body captures, and `x` has the shape of field `j
 capture); or cell `j` satisfies `C c j` (a `ByRef` capture cell, `CapOk`). -/
 def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (C : ClosureId → Nat → Addr → Prop) :
     Val → Prop
-  | .closure c cs _ _ => cs.length = envSize tys c ∧ ∀ (j : Nat) (hj : j < cs.length),
+  | .closure c cs os _ => cs.length = envSize tys c ∧ (∀ (j : Nat) (hj : j < cs.length),
       (∃ (x : LocalId) (e : EnvF), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
-        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e) ∨ C c j cs[j]
+        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e) ∨ C c j cs[j]) ∧
+      (vecEnv tys c = false → os = [])
   | _ => True
 
 /-- `KeptOk` holds in a new frame and init state that keep the cells and the values of
@@ -273,8 +313,8 @@ theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells}
     KeptOk tys bd f' i' C' v := by
   cases v with
   | closure c cs os e =>
-    obtain ⟨hl, hj⟩ := h
-    refine ⟨hl, fun j hjl => ?_⟩
+    obtain ⟨hl, hj, ho⟩ := h
+    refine ⟨hl, fun j hjl => ?_, ho⟩
     rcases hj j hjl with ⟨x, k, hc, ha, hi, hx, he⟩ | hc
     · obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc ⟨k, hx⟩ hi ha
       exact .inl ⟨x, k, hc, ha', hi', hx, he⟩
@@ -288,6 +328,7 @@ theorem fnOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
   | val k => exact fnOf_of_kind h
   | ref k => exact fnOf_of_ref h
   | vref e => exact fnOf_of_vref h
+  | vec e => exact h.elim
 
 /-- A local with a field shape is not a `Vec` local. -/
 theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
@@ -296,19 +337,31 @@ theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
   | val k => exact vecOf_of_kind h
   | ref k => exact vecOf_of_ref h
   | vref e => exact vecOf_of_vref h
+  | vec e => exact h.elim
 
 theorem FnVal.mono {S S' : List FnSrc} {v : Val} (h : FnVal S v) (hs : ∀ x ∈ S, x ∈ S') :
     FnVal S' v := by
-  rcases h with ⟨f, rfl, hf⟩ | ⟨c, cs, e, rfl, hc⟩
+  rcases h with ⟨f, rfl, hf⟩ | ⟨c, cs, os, e, rfl, hc⟩
   · exact .inl ⟨f, rfl, hs _ hf⟩
-  · exact .inr ⟨c, cs, e, rfl, hs _ hc⟩
+  · exact .inr ⟨c, cs, os, e, rfl, hs _ hc⟩
 
-/-- A function value is data. -/
-theorem FnVal.flat {S : List FnSrc} {v : Val} (h : FnVal S v) : Flat v := by
-  rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, e, rfl, -⟩ <;> simp [Flat, Data]
+/-- A function value of sources with no `Vec` field owns no cell. -/
+theorem FnVal.own_nil {tys : Tys} {bd : Body} {f : Frame} {i : Cells}
+    {C : ClosureId → Nat → Addr → Prop} {S : List FnSrc} {v : Val} (h : FnVal S v)
+    (hk : KeptOk tys bd f i C v) (hn : noVecSrcs tys S = true) :
+    (∃ fn, v = .fnItem fn) ∨ ∃ c cs e, v = .closure c cs [] e := by
+  rcases h with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, hc⟩
+  · exact .inl ⟨fn, rfl⟩
+  · exact .inr ⟨c, cs, e, by rw [hk.2.2 (noVecSrcs_clo hn hc)]⟩
+
+/-- A function value of sources with no `Vec` field is data. -/
+theorem FnVal.flat {tys : Tys} {bd : Body} {f : Frame} {i : Cells}
+    {C : ClosureId → Nat → Addr → Prop} {S : List FnSrc} {v : Val} (h : FnVal S v)
+    (hk : KeptOk tys bd f i C v) (hn : noVecSrcs tys S = true) : Flat v := by
+  rcases h.own_nil hk hn with ⟨fn, rfl⟩ | ⟨c, cs, e, rfl⟩ <;> simp [Flat, Data]
 
 /-- A function value has no value shape. -/
 theorem FnVal.not_valOk {S : List FnSrc} {v : Val} (h : FnVal S v) (k : VTy) : ¬ ValOk k v := by
-  rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, e, rfl, -⟩ <;> cases k <;> simp [ValOk]
+  rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩ <;> cases k <;> simp [ValOk]
 
 end Weft.Safety

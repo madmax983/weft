@@ -362,7 +362,8 @@ theorem ref_assign_of (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame
     run_evalPlace_local s' f r a 99999 hinv'.top (plain_of_inv hinv' ha),
     run_load s' a old ho,
     run_dropVal_flat old s' (hflat.flat (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact vecOf_of_ref hk)
-      (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact ownOf_of_ref hk)),
+      (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact ownOf_of_ref hk)
+      (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact fnOf_of_ref hk)),
     run_store_cell s' a old v ho]
   exact ⟨ref_store_inv hinv' r a ha v hv (by rw [size_run]; exact hsz),
     foot_trans hfoot (foot_storeCell f s' r a v ha)⟩

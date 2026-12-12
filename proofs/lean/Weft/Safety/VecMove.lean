@@ -403,7 +403,7 @@ theorem vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fr
     unfold Safe
     simp only [run_bind, evalPlace, deepFuel_succ,
       run_evalPlace_local s f r ar 99999 hinv.top (plain_of_inv hinv har),
-      run_load s ar old ho, run_dropVal_flat old s (hflat.flat (vecOf_of_vref he) (ownOf_of_vref he)),
+      run_load s ar old ho, run_dropVal_flat old s (hflat.flat (vecOf_of_vref he) (ownOf_of_vref he) (fnOf_of_vref he)),
       run_store_cell s ar old _ ho]
     exact ⟨vref_store_inv hinv r ar har _
       (.inl ⟨e, x, ax, he, List.mem_of_elem_eq_true hxt, hxr, rfl, .inr ⟨hax, fun _ => ⟨b0, hb0⟩⟩⟩) hsz,
