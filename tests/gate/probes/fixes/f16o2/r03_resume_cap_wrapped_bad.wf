@@ -1,0 +1,19 @@
+// Track P F16o2 (bad): the closure that the `resume` gives runs a closure
+// that performs `Log` (W0313).
+effect Log { fn log(msg: String) }
+effect Get { fn get() -> fn() }
+fn wrapped() {
+    handle Get {
+        fn get() {
+            handle Log { fn log(m) { resume(()) } } in {
+                let g = || log("late")
+                let h = || g()
+                resume(h)
+            }
+        }
+    } in {
+        let f = get()
+        f()
+    }
+}
+fn main() { wrapped() }

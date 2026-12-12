@@ -409,6 +409,11 @@ pub enum Escape {
     /// The handled body gives it to code that can keep it (a clause of the
     /// handler itself runs it).
     Given,
+    /// A `resume` in the handled body gives it to the handled computation
+    /// of a clause around the `handle`. The `resume` is a resume point of
+    /// that clause (plan stage R0z Z4 Part B), and its value goes out of the
+    /// `handle` (the old lowering gave W0313 here).
+    Resumed,
     /// A closure that resumes the continuation of a clause (the body) leaves
     /// the clause (stage R0g; the old lowering, `check_cont_escape`).
     Kont(BodyId, KontEscape),
@@ -560,6 +565,33 @@ fn check_kont_escape(
     };
     if let Some(how) = how {
         let e = (h, Escape::Kont(cb, how));
+        if !cx.hx.escapes.iter().any(|x| Escape::same_report(x, &e)) {
+            cx.hx.escapes.push(e);
+        }
+    }
+}
+
+/// Notes W0313 ([`Escape::Resumed`]) for each local handler `g` whose
+/// `handle` is in clause body `cb` and whose handled body has `rbody`, if
+/// the argument `v` of a `resume` of the continuation of `cb` in `rbody`
+/// holds a closure that performs through the capability of `g` in state
+/// `st`. The `resume` gives
+/// the value to the handled computation of the handler of `cb`. That
+/// computation is outside the `handle` of `g`, so the closure leaves its
+/// handler.
+fn check_cap_resumed(cx: &mut Cx<'_>, cb: BodyId, rbody: BodyId, st: &State, v: &Tree) {
+    let p = cx.p;
+    let sums = cx.sums;
+    for (gi, d) in p.handlers.iter().enumerate() {
+        let g = HandlerId(u32::try_from(gi).unwrap_or(u32::MAX));
+        if !inside(p, d.site, cb) || !inside(p, rbody, d.handled) {
+            continue;
+        }
+        let own = |f: &super::FnVal| performs_cap(p, sums, g, f, &[st], RUN_DEPTH_CAP);
+        if !v.flat().fns.iter().any(own) {
+            continue;
+        }
+        let e = (g, Escape::Resumed);
         if !cx.hx.escapes.iter().any(|x| Escape::same_report(x, &e)) {
             cx.hx.escapes.push(e);
         }
@@ -4887,7 +4919,7 @@ pub fn resume(
     (kont, arg, dest): (&Place, &Operand, &Place),
 ) -> Result<(), AlphaError> {
     let p = cx.p;
-    let Some((h, _, _)) = kont_handler(p, body, kont) else {
+    let Some((h, cb, _)) = kont_handler(p, body, kont) else {
         // A continuation in a closure (stage R0g): no resume point. The
         // argument moves, and the result is a plain value. The program is
         // in scope only if the `ir` pipeline rejects it.
@@ -4896,6 +4928,10 @@ pub fn resume(
         return transfer::bind_result(cx, body, st, &[], dest, Tree::leaf(AbsVal::plain()));
     };
     handler(p, h)?;
+    if body != cb {
+        let v = transfer::operand(cx, body, st, arg)?;
+        check_cap_resumed(cx, cb, body, st, &v);
+    }
     // A `resume` in the code of a clause after its first resume point,
     // while the handled body runs: a `multi` continuation runs the rest of
     // the handled body again (plan stage F16).
