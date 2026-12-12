@@ -624,7 +624,7 @@ fn strictly_above(f: &FnFacts, a: PlaceId, b: PlaceId) -> bool {
 
 /// The local of each variable of the owner of a local: its `S` variable
 /// and the variables of its versions.
-fn locals_of(c: &Component) -> BTreeMap<VarId, (BodyId, LocalId)> {
+pub(super) fn locals_of(c: &Component) -> BTreeMap<VarId, (BodyId, LocalId)> {
     let mut out = BTreeMap::new();
     for key in c.emitted.vars.keys() {
         if let VarKey::S(b, l) = key {

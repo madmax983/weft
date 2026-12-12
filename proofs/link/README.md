@@ -19,11 +19,11 @@ cargo xtask verify-crate link   # runs `cargo xtask check-copies` first, then Ve
 The results must be:
 
 ```text
-check-copies: 59 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1818 verified, 0 errors
+check-copies: 61 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1835 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -100,7 +100,9 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
 | `eff_refine_link` | 12 | L4-glue: `thm_eff_refines_sound`, `thm_eff_body_sound` (with `eff_rest`, all nodes), `thm_eff_moves_sound` (with `eff_moves`: no W0302, W0501, W0502 or W0503 on the facts) and `thm_glue_effects` (a mirror that passes `eff_check` and `eff_refines`, and a body that passes `eff_moves`, give no W0601, W0602, W0501, W0302, W0502 or W0503 error on the facts of the checker), with the vacuity guards `ex_eff_refines_not_vacuous` and `ex_eff_moves_not_vacuous` |
 | `affine_link` | 11 | L4-tokens: `thm_tok_use_sound` and `thm_lin_use_sound` (no W0302 or W0502 of a token or of a linear value with a slot at a node of the body), `thm_tok_copy_sound` (no W0503, all three rules, of a token or of a linear value with a slot at a node of the body), `thm_eff_moves_model` (with `eff_moves_rest`: `spec_eff_moves`), `thm_glue_tokens` (with `thm_glue_effects`: these results on the facts of the checker, and each `Consume` of a run of the embedding finds a live value), with the vacuity guards `ex_tok_not_vacuous`, `ex_lin_use_not_vacuous` and `ex_held_not_vacuous` |
-| `held_link` | 10 | L2-held: `thm_held_slot_trace` (with `held_ok`, each run in which a load reads the cell of its root is a run of the B1 CFG of the mirror) and `thm_glue_w0301_held` (`thm_glue_w0301` for these runs), with `lemma_step_keeps`, `lemma_cell_inv` and the vacuity guard `ex_held_ok_not_vacuous` |
+| `held_link` | 12 | L2-held: `thm_held_slot_trace` (with `held_ok`, each run in which a load reads the cell of its root is a run of the B1 CFG of the mirror) and `thm_glue_w0301_held` (`thm_glue_w0301` for these runs), with `lemma_step_keeps`, `lemma_cell_inv` and the vacuity guard `ex_held_ok_not_vacuous` |
+| `stores_link` | 4 | L2-stores: `thm_ir_trace_slot_trace` (with `stores_ok`, each run in which the cells change only at the stores of the IR is a slot trace) and `thm_glue_w0301_stores` (`thm_glue_w0301_homes` for these runs), with `lemma_cell_next` and the vacuity guard `ex_stores_ok_not_vacuous` |
+| `ir_stores` | 13 | Included from `crates/weft-verified/src/` (track P, the check `stores_ok` of the stores of the IR against the homes; `weft_check::proof` calls it) |
 | `refine_link` | 7 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with the vacuity guard `ex_refines_not_vacuous` |
 | `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest` and `affine_link::thm_eff_moves_model`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
 | `copies_link` | 7 | L-copies: `thm_copies_w0301_all` and `thm_copies_w0301_pruned` (no W0301 error of the spec on the rows of the checker), `thm_copies_effects_pruned` (no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or `live_across_multi` on the copy of the rows), `lemma_island_mapped`, with the vacuity guards `ex_copies_not_vacuous` and `ex_flow_copy_not_vacuous` |
@@ -145,7 +147,9 @@ with no slot in the frame of the node, and `live_across_multi` of a continuation
 store into the cell of the root of the load on each path, so the theorems hold for the runs in
 which a load reads that cell (`thm_glue_w0301_held`). The homes of the mirror variables are
 verified (`ir_held::mirror_homes`, `thm_homes_faithful`, `thm_glue_w0301_homes`); the home of
-each variable of the facts stays glue.
+each variable of the facts stays glue. The cells change only at the stores of the IR that the
+mirror explains (`crates/weft-verified/src/ir_stores.rs`, `link/src/stores_link.rs`,
+`thm_glue_w0301_stores`); the list of the stores and the value of each store stay glue.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
@@ -738,12 +742,43 @@ refuses each load of the mirror. The corpus has no such mirror variable: the cou
 not change.
 
 Not validated: the home of each variable of the facts (`factgen::embed::homes_of`: the
-root of the local, of the part or of the slot of each version), the mirror variable of
-each variable of the facts (`Mirrored::vars`), and that each store of the IR into the
-storage of a root is a binding of a variable of the facts with that home or a node that
-`spec_touches` the root (the instructions of the mirror against the IR, as in L2-glue). The storage of a root is one
+root of the local, of the part or of the slot of each version) and the mirror variable of
+each variable of the facts (`Mirrored::vars`). That each store of the IR into the storage
+of a root that a load reads is a binding of a variable with that home or a node that
+`spec_touches` the root is checked (L2-stores). The storage of a root is one
 cell: the abstraction of B1m, in which the value of a variable with references is one
 reference with a set of groups.
+
+A slot trace says how the cells of the roots that a load reads change (`slot_step`), and
+nothing about the other cells: no load reads them.
+
+## L2-stores. The cells change only at the stores of the IR (`src/stores_link.rs`)
+
+Track P, "The IR stores of the homes, parts 3 to 5, as built" (`docs/plan/core-ir.md` 6).
+The glue lists the stores of the IR at the nodes of a mirror (`factgen::stores::ir_stores`,
+`to_verified`): `StoreRoot::Root(x)` writes the storage of `x`, `StoreRoot::Via(v)` writes
+through the reference in mirror variable `v` (each root of the groups of `v`, as a `Write`
+of B1), and `StoreRoot::Any` can write each root. The checker runs the verified check
+`ir_stores::stores_ok` on each mirror after `held_ok`. It decides `spec_stores_ok`: each
+store is at a node of the mirror; a store that can hit a root that a load reads is at a node
+that binds a variable with that home or that `spec_touches` the root; and each node that
+binds a variable whose home is a root that a load reads has a store that hits that root.
+
+An IR trace (`is_ir_trace`) is a run of the mirror in which the cell of a root that a load
+reads changes only at a store of the list that hits it, or at a node that `spec_touches` it
+(`ir_cell_next`); at a store, a binding of a variable with that home puts its value into the
+cell.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_cell_next` | With `spec_stores_ok`, `ir_cell_next` at a root that a load reads gives `cell_next`. |
+| `thm_ir_trace_slot_trace` | With `spec_stores_ok`, each IR trace is a slot trace (`is_slot_trace`). |
+| `thm_glue_w0301_stores` | `thm_glue_w0301_homes` for the IR traces: with `refines`, `ir_rest`, `embed_errors`, `accepts`, `held_ok`, `stores_ok` and the homes of `mirror_homes`, no W0301 error on the facts of the checker in the body or at a node in no body, and no IR trace of the mirror has UB. |
+| `ex_stores_ok_not_vacuous` | Vacuity guard: the check accepts the stores of the guard of `held_link`, and an IR trace of one state meets the hypotheses of `thm_ir_trace_slot_trace`. With the store of the binding lost, with an `Any` store, or with a `Via` store through a reference to the root, at a node that does not change the root, the check refuses. |
+
+Not validated: the list of the stores is complete (the corpus test `ir_stores` compares it
+with the bindings of the facts and with α), the mirror variable of the reference of a `Via`
+store, and at a store the value of the binding is the value that the IR writes (L2-glue).
 
 ## L2-rc. Borrows through `Rc` handles (`src/rc_link.rs`)
 
@@ -1506,8 +1541,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 303 mutations make
-the link fail. For 128 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 317 mutations make
+the link fail. For 135 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1818,6 +1853,14 @@ that postcondition.
 | hm4 | Homes exec: a load whose source has no one root keeps the root of the loads before it (exec only). | no | `weft-verified ir_held.rs` |
 | hm5 | Homes spec: `spec_fresh_root` does not need each load of the parameter to have a source with the root. | no | `weft-verified ir_held.rs` |
 | hm6 | Homes link: `thm_glue_w0301_homes` does not ask for the homes of `mirror_homes` (`spec_homes_of`). | yes | `held_link.rs` (`thm_glue_w0301_homes`) |
+| is1 | IR stores exec: `stores_ok` does not check that the mirror explains a store into a load root (exec only). | no | `weft-verified ir_stores.rs` |
+| is2 | IR stores exec: `stores_ok` does not check that a binding of a variable with the home of a load root has a store (exec only). | no | `weft-verified ir_stores.rs` |
+| is3 | IR stores spec: `spec_stores_ok` does not need a store at a binding of a variable with the home of a load root. | no | `weft-verified ir_stores.rs` |
+| is4 | IR stores: a store that can write each root (`StoreRoot::Any`) hits no root (spec and exec). | yes | `stores_link.rs` (`ex_stores_ok_not_vacuous`) |
+| is5 | IR stores: a store through the reference in a variable (`StoreRoot::Via`) hits no root (spec and exec). | yes | `stores_link.rs` (`ex_stores_ok_not_vacuous`) |
+| is6 | IR stores link: in an IR trace, a cell with no store and no change of its root does not keep its value (`ir_cell_next`). | yes | `stores_link.rs` (`lemma_cell_next`) |
+| is7 | IR stores link: `thm_glue_w0301_stores` does not ask for `spec_stores_ok`. | yes | `stores_link.rs` (`thm_glue_w0301_stores`) |
+| is8 | Held link: `lemma_cell_inv` does not ask that a load reads the root. | yes | `held_link.rs` (`lemma_cell_inv`) |
 | sp1 | Spared values: `spec_live_ok` asks for no abort point at a node that can abort, for any value (spec only). | yes | `eff_refine_link.rs` (`lemma_one`) |
 | sp2 | Spared values: `live_ok` skips the abort point of a value with `on abort` instead of a spared value (exec only). | no | `weft-verified eff_refine.rs` |
 | fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
