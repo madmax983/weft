@@ -78,6 +78,8 @@ pub mod verdict;
 pub mod pair_index;
 #[path = "../../../crates/weft-verified/src/sorted.rs"]
 pub mod sorted;
+#[path = "../../../crates/weft-verified/src/input_facts.rs"]
+pub mod input_facts;
 #[path = "../../../crates/weft-verified/src/sig_rules.rs"]
 pub mod sig_rules;
 #[path = "../../../crates/weft-verified/src/task_modes.rs"]
@@ -153,6 +155,8 @@ pub mod tables_link;
 /// L-vrules: the rules of signatures, calls and tasks, on the facts and in the model.
 pub mod vrules_link;
 pub mod names_link;
+/// L-input: the input facts of the places are the inputs of the verified rules.
+pub mod input_link;
 /// L4: the mirror of the effects fragment and the checker of the effects model.
 pub mod eff_link;
 /// L4: the vacuity guards of the mirror of the effects fragment.

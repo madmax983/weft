@@ -776,6 +776,12 @@ pub fn ex_input_flags_not_vacuous() {
     let e11: Vec<(NodeId, PlaceId, u32)> = Vec::new();
     let e12: Vec<NodeId> = Vec::new();
     let e13: Vec<CapId> = Vec::new();
+    let e14: Vec<(TaskId, PlaceId)> = Vec::new();
+    let e15: Vec<(TaskId, TaskId)> = Vec::new();
+    let e16: Vec<TaskId> = Vec::new();
+    let e17: Vec<PlaceId> = Vec::new();
+    let e18: Vec<(NodeId, u32, PlaceId)> = Vec::new();
+    let e19: Vec<(NodeId, u32)> = Vec::new();
     let no_steps: Vec<Step> = Vec::new();
     let mut places: Vec<TPlace> = Vec::new();
     places.push(TPlace { root: RootId(0), parent: None, steps: no_steps.as_slice() });
@@ -827,6 +833,23 @@ pub fn ex_input_flags_not_vacuous() {
         multi_at: e12.as_slice(),
         clause_multi: e13.as_slice(),
         body_multi: e13.as_slice(),
+        reads_at: e2.as_slice(),
+        joined_at: e8.as_slice(),
+        task_reads: e14.as_slice(),
+        task_writes: e14.as_slice(),
+        mut_through: e9.as_slice(),
+        kept: e14.as_slice(),
+        spawns_in: e15.as_slice(),
+        opaque: e16.as_slice(),
+        declared_mut: e17.as_slice(),
+        shared_root: e17.as_slice(),
+        call_mut: e11.as_slice(),
+        arg_at: e18.as_slice(),
+        param_in: e18.as_slice(),
+        uniq_param: e19.as_slice(),
+        arg_aliased: e19.as_slice(),
+        ref_at: e2.as_slice(),
+        ref_in: e2.as_slice(),
     };
     let rooted = param_rooted(&t);
     let flags = task_flags(&t);

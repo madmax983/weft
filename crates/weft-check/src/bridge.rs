@@ -11,8 +11,8 @@ use weft_datalog::{
     evaluate, parse_program_named, Database, Derivation, EvalOptions, Output, Premise, Program,
     Reason, Value,
 };
-use weft_facts::{FnFacts, HandlerId, NodeId, PlaceId, Step, TaskId, TaskKind, VarId, Violations};
-use weft_verified::places;
+use weft_facts::{FnFacts, HandlerId, NodeId, PlaceId, TaskId, VarId, Violations};
+use weft_verified::input_facts;
 
 /// The source of the specification.
 pub const SPEC_SRC: &str = include_str!("../../../spec/weft.dl");
@@ -56,140 +56,114 @@ pub enum Arg {
     Int(i64),
 }
 
-/// A group of places that can have related last steps. The key is the root,
-/// the depth and the class of the last step.
-type StepGroup = (u32, usize, (u8, u32));
-
-/// Groups the places that have a last step by root, depth and the class of the
-/// last step. Last-step relations hold only between the places of one group:
-/// two last steps of different classes have no relation (`places::step_class`).
-/// So [`each_fact`] compares the places of each group, pair by pair.
-pub(crate) fn step_groups(f: &FnFacts) -> BTreeMap<StepGroup, Vec<(usize, &Step)>> {
-    let mut groups: BTreeMap<StepGroup, Vec<(usize, &Step)>> = BTreeMap::new();
-    for (i, p) in f.places.iter().enumerate() {
-        if let Some(last) = p.steps.last() {
-            groups
-                .entry((p.root.0, p.steps.len(), places::step_class(last)))
-                .or_default()
-                .push((i, last));
-        }
-    }
-    groups
-}
-
 /// Calls `emit` once for each input fact of one function.
+///
+/// The facts come from the tables (`FnFacts::tables`) and the tables of the
+/// effect names (`FnFacts::eff_tables`): the values that the verified checks
+/// read. Each relation of the tables is a list, and its name is the name of
+/// its field (`stringify!`). The facts of the places come from the verified
+/// `input_facts::place_facts` and `input_facts::step_pairs`, and
+/// `fork_task(T)` from the verified `tables::task_flags`. Each of these has
+/// an exact postcondition (`s_place_facts`, `s_step_pairs`,
+/// `s_task_flags`).
 pub fn each_fact(f: &FnFacts, emit: &mut dyn FnMut(&str, &[Arg])) {
+    let t = f.tables();
+    let e = f.eff_tables();
     let s = |x: &dyn std::fmt::Display| Arg::Sym(x.to_string());
-    for (i, p) in f.places.iter().enumerate() {
-        let id = PlaceId(u32::try_from(i).unwrap_or(0));
-        emit("place", &[s(&id)]);
+    let int = |i: &u32| Arg::Int(i64::from(*i));
+    let place = |i: usize| s(&PlaceId(u32::try_from(i).unwrap_or(0)));
+    let facts = input_facts::place_facts(&t);
+    for (i, (p, pf)) in t.places.iter().zip(&facts).enumerate() {
+        let id = place(i);
+        emit("place", std::slice::from_ref(&id));
         if let Some(q) = p.parent {
-            emit("parent", &[s(&id), s(&q)]);
+            emit("parent", &[id.clone(), s(&q)]);
         }
-        if p.steps.last().is_some_and(|st| st.unstable) {
-            emit("unstable", &[s(&id)]);
-        }
-        if p.is_wildcard() {
-            emit("wildcard", &[s(&id)]);
-        }
-        if p.is_one_place() {
-            emit("one_place", &[s(&id)]);
-        }
-        if f.param_rooted(id) {
-            emit("param_rooted", &[s(&id)]);
-        }
-    }
-    let groups = step_groups(f);
-    let mut pairs = Vec::new();
-    for (&(root, depth, _), group) in &groups {
-        for &(i, a) in group {
-            for &(j, b) in group {
-                let (alias, within) = (places::step_alias(a, b), places::step_within(a, b));
-                if alias || within {
-                    pairs.push((root, depth, i, j, alias, within));
-                }
+        for (flag, name) in [
+            (pf.unstable, "unstable"),
+            (pf.wildcard, "wildcard"),
+            (pf.one_place, "one_place"),
+            (pf.param_rooted, "param_rooted"),
+        ] {
+            if flag {
+                emit(name, std::slice::from_ref(&id));
             }
         }
     }
-    // The facts come in the order of root, depth and place, as with no classes.
-    pairs.sort_unstable();
-    for (_, _, i, j, alias, within) in pairs {
-        let pv = s(&PlaceId(u32::try_from(i).unwrap_or(0)));
-        let qv = s(&PlaceId(u32::try_from(j).unwrap_or(0)));
-        if alias {
-            emit("step_alias", &[pv.clone(), qv.clone()]);
+    // The facts come in the order of root, depth and place.
+    let mut pairs = input_facts::step_pairs(&t);
+    pairs.sort_unstable_by_key(|x| {
+        let p = t.places.get(x.a);
+        (p.map(|p| p.root), p.map(|p| p.steps.len()), x.a, x.b)
+    });
+    for x in pairs {
+        if x.alias {
+            emit("step_alias", &[place(x.a), place(x.b)]);
         }
-        if within {
-            emit("step_within", &[pv, qv]);
+        if x.within {
+            emit("step_within", &[place(x.a), place(x.b)]);
         }
     }
-    for (a, b) in &f.cfg_edge {
-        emit("cfg_edge", &[s(a), s(b)]);
+    // The relations of the tables: the name of each is its field.
+    macro_rules! rel1 {
+        ($($name:ident),*) => {$(
+            for a in t.$name {
+                emit(stringify!($name), &[s(a)]);
+            }
+        )*};
     }
     macro_rules! rel2 {
-        ($name:literal, $v:expr) => {
-            for (a, b) in &$v {
-                emit($name, &[s(a), s(b)]);
+        ($($name:ident),*) => {$(
+            for (a, b) in t.$name {
+                emit(stringify!($name), &[s(a), s(b)]);
             }
-        };
+        )*};
     }
-    rel2!("points_into", f.points_into);
-    rel2!("mutates_at", f.mutates_at);
-    rel2!("reads_at", f.reads_at);
-    rel2!("performs_at", f.performs_at);
-    rel2!("footprint", f.footprint);
-    rel2!("rebound_at", f.rebound_at);
-    rel2!("uses", f.uses);
-    rel2!("moved_at", f.moved_at);
-    rel2!("scope_end", f.scope_end);
-    rel2!("overwrites", f.overwrites);
-    rel2!("unset_at", f.unset_at);
-    rel2!("empty_at", f.empty_at);
-    rel2!("unwound_at", f.unwound_at);
-    rel2!("owner", f.owner);
-    rel2!("moved_part", f.moved_part);
-    rel2!("rest_linear", f.rest_linear);
-    rel2!("releases_at", f.releases_at);
-    rel2!("spared_at", f.spared_at);
-    rel2!("spawned_at", f.spawned_at);
-    rel2!("joined_at", f.joined_at);
-    rel2!("task_reads", f.task_reads);
-    rel2!("task_writes", f.task_writes);
-    rel2!("captures", f.captures);
-    rel2!("mut_through", f.mut_through);
-    rel2!("kept", f.kept);
-    rel2!("spawns_in", f.spawns_in);
-    rel2!("lends_mut", f.lends_mut);
-    rel2!("writes_via", f.writes_via);
-    for (p, e) in &f.escapes_at {
-        emit("escapes_at", &[s(p), s(e)]);
+    rel2!(
+        cfg_edge,
+        points_into,
+        mutates_at,
+        reads_at,
+        performs_at,
+        footprint,
+        rebound_at,
+        uses,
+        moved_at,
+        scope_end,
+        overwrites,
+        unset_at,
+        empty_at,
+        unwound_at,
+        owner,
+        moved_part,
+        rest_linear,
+        releases_at,
+        spared_at,
+        spawned_at,
+        joined_at,
+        task_reads,
+        task_writes,
+        captures,
+        mut_through,
+        kept,
+        spawns_in,
+        lends_mut,
+        writes_via
+    );
+    for (a, b) in e.escapes_at {
+        emit("escapes_at", &[s(a), s(b)]);
     }
-    for n in &f.may_abort {
-        emit("may_abort", &[s(n)]);
+    rel1!(may_abort, multi_at, clause_multi, body_multi);
+    rel2!(resumes_at);
+    for (h, x) in e.clause_performs {
+        emit("clause_performs", &[s(h), s(x)]);
     }
-    for n in &f.multi_at {
-        emit("multi_at", &[s(n)]);
+    rel1!(declared_mut);
+    for x in e.declared_effect {
+        emit("declared_effect", &[s(x)]);
     }
-    for c in &f.clause_multi {
-        emit("clause_multi", &[s(c)]);
-    }
-    for c in &f.body_multi {
-        emit("body_multi", &[s(c)]);
-    }
-    rel2!("resumes_at", f.resumes_at);
-    for (h, e) in &f.clause_performs {
-        emit("clause_performs", &[s(h), s(e)]);
-    }
-    for d in &f.declared_mut {
-        emit("declared_mut", &[s(d)]);
-    }
-    for e in &f.declared_effect {
-        emit("declared_effect", &[s(e)]);
-    }
-    for sr in &f.shared_root {
-        emit("shared_root", &[s(sr)]);
-    }
-    for (i, v) in f.vars.iter().enumerate() {
+    rel1!(shared_root);
+    for (i, v) in t.vars.iter().enumerate() {
         let id = s(&VarId(u32::try_from(i).unwrap_or(0)));
         for (flag, name) in [
             (v.linear, "linear"),
@@ -204,71 +178,71 @@ pub fn each_fact(f: &FnFacts, emit: &mut dyn FnMut(&str, &[Arg])) {
             }
         }
     }
-    for (i, t) in f.tasks.iter().enumerate() {
+    let flags = weft_verified::tables::task_flags(&t);
+    for (i, fork) in flags.fork.iter().enumerate() {
         let id = s(&TaskId(u32::try_from(i).unwrap_or(0)));
         emit("task", std::slice::from_ref(&id));
-        if t.kind == TaskKind::Fork {
+        if *fork {
             emit("fork_task", &[id]);
         }
     }
-    for t in &f.opaque {
-        emit("opaque", &[s(t)]);
+    rel1!(opaque);
+    macro_rules! rel3 {
+        ($($name:ident),*) => {$(
+            for (p, m, i) in t.$name {
+                emit(stringify!($name), &[s(p), s(m), int(i)]);
+            }
+        )*};
     }
-    for (p, m, i) in &f.call_mut {
-        emit("call_mut", &[s(p), s(m), Arg::Int(i64::from(*i))]);
+    rel3!(call_mut, call_arg);
+    macro_rules! rel_int_mid {
+        ($($name:ident),*) => {$(
+            for (p, i, a) in t.$name {
+                emit(stringify!($name), &[s(p), int(i), s(a)]);
+            }
+        )*};
     }
-    for (p, a, i) in &f.call_arg {
-        emit("call_arg", &[s(p), s(a), Arg::Int(i64::from(*i))]);
+    rel_int_mid!(arg_at, param_in);
+    macro_rules! rel_int {
+        ($($name:ident),*) => {$(
+            for (p, i) in t.$name {
+                emit(stringify!($name), &[s(p), int(i)]);
+            }
+        )*};
     }
-    for (rel, v) in [("arg_at", &f.arg_at), ("param_in", &f.param_in)] {
-        for (p, i, a) in v {
-            emit(rel, &[s(p), Arg::Int(i64::from(*i)), s(a)]);
-        }
-    }
+    rel_int!(uniq_param, arg_aliased);
     for (rel, v) in [
-        ("uniq_param", &f.uniq_param),
-        ("arg_aliased", &f.arg_aliased),
+        ("fn_arg_effect", e.fn_arg_effect),
+        ("param_effect", e.param_effect),
+        ("fn_flow_effect", e.fn_flow_effect),
+        ("flow_effect", e.flow_effect),
     ] {
-        for (p, i) in v {
-            emit(rel, &[s(p), Arg::Int(i64::from(*i))]);
+        for (p, i, x) in v {
+            emit(rel, &[s(p), int(i), s(x)]);
         }
     }
-    for (rel, v) in [
-        ("fn_arg_effect", &f.fn_arg_effect),
-        ("param_effect", &f.param_effect),
-        ("fn_flow_effect", &f.fn_flow_effect),
-        ("flow_effect", &f.flow_effect),
-    ] {
-        for (p, i, e) in v {
-            emit(rel, &[s(p), Arg::Int(i64::from(*i)), s(e)]);
-        }
-    }
-    for n in &f.sim_run_at {
+    for n in e.sim_run_at {
         emit("sim_run_at", &[s(n)]);
     }
-    for (rel, v) in [("ref_at", &f.ref_at), ("ref_in", &f.ref_in)] {
-        for (p, a) in v {
-            emit(rel, &[s(p), s(a)]);
-        }
+    rel2!(ref_at, ref_in);
+    for x in e.std_effects {
+        emit("std_effect", &[s(x)]);
     }
-    for e in &f.std_effects {
-        emit("std_effect", &[s(e)]);
-    }
-    if f.has_signature {
+    if e.has_signature {
         emit("has_signature", &[]);
     }
     for (flag, name) in [
-        (f.library, "library"),
-        (f.started, "started"),
-        (f.no_runtime, "no_runtime"),
+        (e.library, "library"),
+        (e.started, "started"),
+        (e.no_runtime, "no_runtime"),
     ] {
         if flag {
             emit(name, &[]);
         }
     }
-    for (i, h) in f.handlers.iter().enumerate() {
+    for (i, h) in e.handlers.iter().enumerate() {
         let id = s(&HandlerId(u32::try_from(i).unwrap_or(0)));
-        emit("handler", &[id.clone(), s(&h.effect)]);
+        emit("handler", &[id.clone(), s(h.effect)]);
         if h.sim_root {
             emit("sim_root", &[id]);
         }
