@@ -440,6 +440,32 @@ def pwhyOne (path : String) : IO (List String) := do
       bs := next
     return out
 
+/-- A trial check of the cleanup blocks of a body (step D part 1, a measure only): the
+first reason a cleanup block is refused, or none. -/
+def cleanupWhy (tys : Tys) (bd : Body) : Option String := Id.run do
+  for k in List.range bd.blocks.size do
+    match bd.blocks[k]?, (Weft.Safety.cellA bd)[k]?, (Weft.Safety.initA bd)[k]? with
+    | some blk, some (some c0), some (some i0) =>
+      if !blk.cleanup then continue
+      for j in List.range blk.stmts.size do
+        let some st := blk.stmts[j]? | continue
+        let c := c0.run (Weft.Safety.stmtsOps bd blk j)
+        let i := i0.run (Weft.Safety.stmtsInit blk j)
+        match st.kind with
+        | .UnwindValue pl _ =>
+          if !pl.proj.isEmpty then return some "unwind value: field"
+          if (Weft.Safety.kindOf tys bd pl.local).isNone then
+            return some s!"unwind value: type {tyName tys bd pl.local}"
+          if !i.has pl.local then return some "unwind value: no value"
+        | .UnwindKont _ => return some "unwind kont"
+        | k => if !Weft.Safety.stmtFrag tys bd c i k then return some s!"stmt {stmtName k}"
+      match blk.term.kind with
+      | .Goto _ | .UnwindExit => continue
+      | t => return some s!"term {termName t}"
+    | some blk, _, _ => if blk.cleanup then continue else continue
+    | _, _, _ => continue
+  return none
+
 /-- A histogram of the strings, largest first. -/
 def histogram (xs : List String) : Array (Nat × String) :=
   let keys := xs.eraseDups.map fun k => (xs.count k, k)
@@ -629,6 +655,29 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"why: {only.length} bodies with one reason only:"
     for (n, k) in histogram only do
       IO.println s!"  {n}  {k}"
+    return 0
+  | "cwhy" :: files@(_ :: _) =>
+    let mut all : List String := []
+    let mut n := 0
+    for f in files do
+      let text ← IO.FS.readFile f
+      match Json.parseDoc text with
+      | .error _ => pure ()
+      | .ok d =>
+        let env0 : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+        let tys := Weft.Safety.withPars env0 d.tys
+        let env : Weft.Sem.Env := { prog := d.program, tys := tys }
+        for b in progSet env do
+          let some bd := d.program.bodies[b]? | continue
+          n := n + 1
+          let hasOwn := (List.range bd.locals.size).any fun l => (Weft.Safety.ownOf tys bd l).isSome
+          let hasVec := (List.range bd.locals.size).any fun l => (Weft.Safety.vecOf tys bd l).isSome
+          let hasFn := (List.range bd.locals.size).any fun l => Weft.Safety.fnOf tys bd l
+          let r := (cleanupWhy tys bd).getD "ok"
+          all := all ++ [r ++ (if hasOwn then " own" else "") ++ (if hasVec then " vec" else "") ++ (if hasFn then " fn" else "")]
+    IO.println s!"cwhy: {n} bodies of the program fragment; their cleanup blocks:"
+    for (k, r) in histogram all do
+      IO.println s!"  {k}  {r}"
     return 0
   | "pwhy" :: files@(_ :: _) =>
     let mut all : List String := []

@@ -3,7 +3,8 @@ The statements of the scalar fragment (Track M, stage M5).
 
 `stmtFrag` accepts a statement of the fragment in a cell state and an init state:
 an assignment of an rvalue of the fragment to a whole scalar local of the same kind,
-`Live`, and `Dead` of a local that is not foreign. `stmt_inv` shows that such a
+`Live`, and `Dead` of a local that is not foreign, and (M9 step D) `UnwindValue` of a
+whole local of a flat shape with a value. `stmt_inv` shows that such a
 statement has no UB and keeps the frame invariant, with the cell state moved by the
 cell ops of the statement and the init state moved by its init ops.
 -/
@@ -38,6 +39,7 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local
   | .Consume p => p.proj.isEmpty && i.has p.local && (linOf tys bd p.local).isSome
+  | .UnwindValue p _ => p.proj.isEmpty && i.has p.local && (kindOf tys bd p.local).isSome
   | _ => false
 
 /-- `Uninit` keeps the state: the init analysis ends the value, the machine does
@@ -65,6 +67,42 @@ theorem run_noop (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c 
   subst hp'
   exact ⟨run_mention env hinv l hcl, run_usesOnly c _ (usesOnly_place _),
     by simp [StmtKind.initOps]; rfl⟩
+
+/-- A store of the value that the cell holds keeps the state. -/
+theorem storeCell_same (s : State) (a : Addr) (v : Val) (hv : s.heap[a]? = some (some v)) :
+    storeCell s a v = s := by
+  unfold storeCell
+  have : s.heap.set! a (some v) = s.heap := by
+    rw [Array.set!_eq_setIfInBounds]
+    apply Array.ext_getElem?
+    intro j
+    rw [Array.getElem?_setIfInBounds]
+    split
+    · subst_vars
+      have hlt : j < s.heap.size := by
+        rcases Nat.lt_or_ge j s.heap.size with h' | h'
+        · exact h'
+        · rw [Array.getElem?_eq_none h'] at hv; cases hv
+      rw [Array.getElem?_eq_getElem hlt] at hv
+      simp [hlt, Option.some.inj hv]
+    · rfl
+  rw [this]
+
+/-- `UnwindValue` of a whole local of a flat shape with a value keeps the state: the value
+has no linear part (M9 step D part 1). -/
+theorem run_unwindValue (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (k : VTy) (act : UnwindAction)
+    (hi : i.has l = true) (hk : kindOf tys bd l = some k) :
+    StateT.run (ExceptT.run (execStmt env bd (.UnwindValue ⟨l, #[]⟩ act))) s = (.ok (), s) := by
+  obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk)
+    (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk)
+  rw [hk] at hk'; cases hk'
+  have hext := run_extractLinear_flat s (kindOf_depth hk) hvk
+  simp only [execStmt, unwindPlace, run_bind, run_top s f hinv.top, ha, Option.join,
+    Option.bind_some, id_eq]
+  simp only [Array.forIn_toList.symm, List.forIn_nil, run_pure, run_get, hv, Option.bind_some, Val.get?, id_eq, run_bind, hext,
+    run_store_cell s a v v hv, storeCell_same s a v hv]
+  rfl
 
 /-- An assignment of an rvalue of the fragment (with moves) to a whole local of the
 same kind: no UB, the frame invariant with the init ops of the statement, and a
@@ -175,6 +213,15 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     simp only [stmtFrag, Bool.and_eq_true] at hst
     obtain ⟨hrun, hc, hi⟩ := run_noop env hinv p hst.1 hst.2
     unfold Safe; rw [hrun, hc, hi]; exact ⟨f.cells, hinv⟩
+  | .UnwindValue ⟨l, proj⟩ act, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨⟨hp, hi⟩, hk⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk
+    have hc : c.run (bd.stmtOps (.UnwindValue ⟨l, #[]⟩ act)) = c :=
+      run_usesOnly c _ (usesOnly_place _)
+    unfold Safe; rw [run_unwindValue env hinv l k act hi hk, hc]; exact ⟨f.cells, hinv⟩
   | .Bounds _ _, hst => cases hst
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
@@ -184,7 +231,6 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     rw [hc, hi]
     exact safe_mono _ s _ _ (printV_safe env htys hinv hvw ops hst) fun _ s' ⟨o, hs'⟩ => by
       subst hs'; exact ⟨f.cells, inv_out hinv o⟩
-  | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 
 end Weft.Safety

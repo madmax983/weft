@@ -147,7 +147,13 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (printV_safe env htys hinv hvw ops hst) fun _ s' ⟨o, hs'⟩ => by
       subst hs'; exact foot_frames f s _ rfl rfl rfl rfl (calm_same rfl rfl)
-  | .UnwindValue _ _, hst => cases hst
+  | .UnwindValue ⟨l, proj⟩ act, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨⟨hp, hi⟩, hk⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk
+    unfold Safe; rw [run_unwindValue env hinv l k act hi hk]; exact foot_refl f s
   | .UnwindKont _, hst => cases hst
 
 /-- After a statement of the fragment, each cell of the top frame is a cell of the
@@ -248,7 +254,17 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       have : g = f := topIs_unique hg hinv.top
       subst this
       exact fun l a h => Or.inl ⟨l, h⟩
-  | .UnwindValue _ _, hst => cases hst
+  | .UnwindValue ⟨l, proj⟩ act, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨⟨hp, hi⟩, hk⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk
+    unfold Safe; rw [run_unwindValue env hinv l k act hi hk]
+    intro g hg
+    have : g = f := topIs_unique hg hinv.top
+    subst this
+    exact fun l a h => Or.inl ⟨l, h⟩
   | .UnwindKont _, hst => cases hst
 
 end Weft.Safety

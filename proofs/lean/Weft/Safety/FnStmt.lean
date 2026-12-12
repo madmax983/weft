@@ -943,7 +943,7 @@ theorem run_dropVal_fnCell {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (s : 
     (h : CellVal tys bd l v) (hfn : fnOf tys bd l = true) :
     StateT.run (ExceptT.run (dropVal v)) s = (.ok (), s) := by
   rcases h with h | h | h | ⟨-, c, cs, os, e, rfl⟩
-  · exact run_dropVal_flat v s h
+  · exact run_dropVal_flat v s h.flat
   · rw [vecOf_of_fn hfn] at h; cases h.1
   · exact run_dropVal_flat v s h.2
   · exact run_dropVal_closure c cs os e s
@@ -964,7 +964,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   have hasz : a < s.heap.size := addr_lt h ha
   have hcv : CellVal tys bd l r := by
     rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩
-    · exact .inl (by simp [Flat, Data])
+    · exact .inl (by simp [NoLin, NoLinD])
     · exact .inr (.inr (.inr ⟨hfn, c', cs, os, e, rfl⟩))
   have hown : OwnInv (storeCell s a r) := by
     rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩

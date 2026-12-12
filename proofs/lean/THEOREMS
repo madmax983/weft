@@ -235,3 +235,5 @@ Weft.Safety.chain_find
 Weft.Safety.stack_perform
 Weft.Safety.performB_sound
 Weft.Safety.capEff_sound
+Weft.Safety.run_unwindValue
+Weft.Safety.run_extractLinear_noLin

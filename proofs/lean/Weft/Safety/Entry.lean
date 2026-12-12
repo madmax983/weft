@@ -870,12 +870,12 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
     (h : ArgR tys cb s H l v) : CellVal tys cb l v := by
   rcases h with ⟨-, rfl⟩ | ⟨k, hk, hv⟩ | ⟨k, b, ps, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hfl, hv, -⟩ |
       ⟨k, hk, hv, -⟩
-  · exact .inl flat_moved
-  · exact .inl (flat_of_valOk hv (kindOf_depth hk))
-  · exact .inl (flat_ref _)
+  · exact .inl noLin_moved
+  · exact .inl (noLin_of_valOk' hv (kindOf_depth hk))
+  · exact .inl (noLin_ref _)
   · exact .inr (.inl ⟨by rw [he]; rfl, b, rfl⟩)
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
-    · exact .inl (by simp [Flat, Data])
+    · exact .inl (by simp [NoLin, NoLinD])
     · exact .inr (.inr (.inr ⟨hfl, c, cs, os, e, rfl⟩))
   · exact .inr (.inr (.inl ⟨by rw [(linOf_own hk).1]; rfl, flat_of_linOf hk hv⟩))
 

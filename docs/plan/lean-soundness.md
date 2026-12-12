@@ -1226,6 +1226,30 @@ As built (step B.2, part 5):
   call). `weftir why` now gives the `perform` reasons: 17 bodies first stop at a
   capability field.
 
+### Plan of step D (the unwinder)
+
+`weftir pwhy` (part 6) gives the first reason why a body of the scalar fragment is
+out of the program fragment. The reasons of M9 are: `Fail.fail` with no handler (10
+bodies), `multi` operations (10), `Log` and `Clock.now` (7), clause bodies that do not
+resume at the end of their entry block (8). Each body of the corpus has a cleanup block
+(the `UnwindExit` block), and 798 of 1268 bodies have a terminator with an unwind
+successor. So each unwinding runs cleanup chains. Parts:
+
+1. Cleanup blocks in the scalar fragment: a frame in chain mode (`chain = true`) at a
+   cleanup block runs `Dead`, `Goto`, `UnwindValue` and `UnwindKont` of locals with no
+   live linear value and no fresh continuation, and `UnwindExit` (the frame ends, its
+   cells are freed, and nothing goes to the unwinding). The analyses already annotate
+   the cleanup blocks: their edges are in `succs`.
+2. The stack in an unwinding (`UnwInv`): an `.unwind fs [] after true []` frame whose
+   frames `fs` are code frames that wait at a terminator of the fragment, with a chain
+   down. `unwindStep` and `unwindFrame` keep it, and the last step does `after`.
+3. `Fail.fail` with no handler (`rootOp`, `abortTask`), and the end of the task
+   (`finishTask`).
+4. Clauses that end with a fresh continuation (`dropNow`: its frames unwind).
+5. Live linear values at an unwinding: `on abort` (`runOnAbort`), and the `linFault`
+   UB is excluded by a check that each linear local live at an unwind successor has an
+   `on abort` function.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

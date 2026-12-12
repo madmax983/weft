@@ -461,16 +461,16 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       (entryC cb) (entryI cb) := by
   let G := entryFrame b cb henv (argCells cb [] s)
   let S := mainState b cb henv s
-  have hP := slotInv_args (F := Flat) (s0 := s) (n := cb.locals.size) (Q := ArgQ tys cb)
-    ((parsOf cb).zip []) (fun x hx => by simp at hx) _ (slotInv_init Flat s _ _ hks hown.csz)
+  have hP := slotInv_args (F := NoLin) (s0 := s) (n := cb.locals.size) (Q := ArgQ tys cb)
+    ((parsOf cb).zip []) (fun x hx => by simp at hx) _ (slotInv_init NoLin s _ _ hks hown.csz)
   have hsz : (argCells cb [] s).1.size = cb.locals.size := argCells_size cb [] s
   have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
-    flat_moved (Or.inl rfl)
+    noLin_moved (Or.inl rfl)
   have hSh : S.heap = (allocState (argCells cb [] s).2 .moved).heap := rfl
   have hSk : S.kept = (allocState (argCells cb [] s).2 .moved).kept := rfl
   have hGc : G.cells = (argCells cb [] s).1.set! cb.ret (some (argCells cb [] s).2.heap.size) := rfl
   have hcell : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a ∧
-      ∃ v, S.heap[a]? = some (some v) ∧ Flat v ∧ ArgQ tys cb l v := by
+      ∃ v, S.heap[a]? = some (some v) ∧ NoLin v ∧ ArgQ tys cb l v := by
     intro l a h; rw [hGc] at h; rw [hSh]; exact hP2.cell l a h
   have hhas : ∀ l, (entryC cb).has l = true → ∃ a, G.cells[l]? = some (some a) := by
     intro l hl
@@ -521,7 +521,7 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
         rw [this] at hw; exact hw
     refine own_extend hown (by rw [hSh]; exact hP2.hsz) (fun a ha => by
         rw [hSh, hSk]; exact hP2.old a ha)
-      (fun a ha v hv => by rw [hSh] at hv; exact hP2.newflat a ha v hv) hcS (fun a ha => ?_)
+      (fun a ha v hv => by rw [hSh] at hv; exact (hP2.newflat a ha v hv).flat) hcS (fun a ha => ?_)
       (fun a ha => hP2.oldc a ha) hP2.csz
       (fun a n _ hge hn => by
         have hA : (argCells cb [] s).2 = s := by simp [argCells]

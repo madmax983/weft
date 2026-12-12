@@ -431,6 +431,154 @@ theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
     Flat v :=
   data_mono _ _ _ (data_of_valOk k v hd.2 h) hd.1
 
+/-- A value with no linear part to depth `n` (M9 step D): data whose structs have no
+linear id. `extractLinear` takes nothing out of it. -/
+def NoLinD : Nat → Val → Prop
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ => True
+  | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinD n x
+  | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinD n x
+  | _, _ => False
+
+@[simp] theorem noLinD_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
+    NoLinD n (.closure c cs os h) ↔ os = [] := by
+  cases n <;> cases os <;> simp [NoLinD]
+
+theorem run_extract_many (f : Nat) (vs : List Val) (s : State)
+    (h : ∀ x ∈ vs, StateT.run (ExceptT.run (extractLinear.go f x)) s = (.ok (x, []), s)) :
+    ∀ (acc : Array Val × List Val),
+    StateT.run (ExceptT.run (forIn (m := M) vs acc fun x __s => do
+        let __x ← extractLinear.go f x
+        pure (ForInStep.yield (__s.fst.push __x.fst, __s.snd ++ __x.snd)))) s =
+      (.ok (acc.1 ++ vs.toArray, acc.2), s) := by
+  induction vs with
+  | nil => intro acc; simp; rfl
+  | cons x xs ih =>
+    intro acc
+    simp only [List.forIn_cons, run_bind, h x (List.mem_cons_self ..), run_pure]
+    rw [ih (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+    simp
+
+theorem run_extractLinear_noLin : ∀ (n fuel : Nat) (v : Val) (s : State), NoLinD n v → n < fuel →
+    StateT.run (ExceptT.run (extractLinear.go fuel v)) s = (.ok (v, []), s) := by
+  intro n
+  induction n with
+  | zero =>
+    intro fuel v s hv hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    cases v <;> simp_all [NoLinD] <;> first | rfl | (subst hv; rfl) | (rename_i os _ ; subst hv; rfl)
+  | succ n ih =>
+    intro fuel v s hv hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    have hm : ∀ vs : List Val, (∀ x ∈ vs, NoLinD n x) →
+        ∀ x ∈ vs, StateT.run (ExceptT.run (extractLinear.go f x)) s = (.ok (x, []), s) :=
+      fun vs h x hx => ih f x s (h x hx) (by omega)
+    cases v with
+    | tuple vs =>
+      simp only [extractLinear.go, run_bind, run_extract_many f vs s (hm vs hv), run_pure]
+      simp
+    | enm a k vs =>
+      simp only [extractLinear.go, run_bind, run_extract_many f vs s (hm vs hv), run_pure]
+      simp
+    | strct a vs l =>
+      obtain ⟨rfl, hv⟩ := hv
+      simp only [extractLinear.go, run_bind, run_extract_many f vs s (hm vs hv), run_pure]
+      simp
+    | _ => simp_all [NoLinD] <;> first | rfl | (subst hv; rfl) | (rename_i os _ ; subst hv; rfl)
+
+theorem noLin_mono : ∀ (n m : Nat) (v : Val), NoLinD n v → n ≤ m → NoLinD m v := by
+  intro n
+  induction n with
+  | zero => intro m v h _; cases v <;> simp_all [NoLinD]
+  | succ n ih =>
+    intro m v h hm
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    cases v with
+    | tuple vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | strct a vs l => exact ⟨h.1, fun x hx => ih m x (h.2 x hx) (by omega)⟩
+    | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | _ => simp_all [NoLinD]
+
+mutual
+theorem noLin_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → NoLinD k.depth v
+  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
+  | .cap _, v, _, h => by
+    cases v <;> first | exact h.elim | simp [NoLinD]
+  | .kont, _, hn, _ => by simp [VTy.noVec] at hn
+  | .tuple ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i vs
+    exact fun x hx => noLin_of_valOks ks vs hn h x hx
+  | .strct a ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' vs l
+    obtain ⟨rfl, -, h⟩ := h
+    exact ⟨rfl, fun x hx => noLin_of_valOks ks vs hn h x hx⟩
+  | .enm a kss, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' j vs
+    exact fun x hx => noLin_of_variantOk kss j vs hn h.2 x hx
+  | .vec _, _, hn, _ | .lin _ _, _, hn, _ => by simp [VTy.noVec] at hn
+theorem noLin_of_valOks : ∀ (ks : List VTy) (vs : List Val), noVecs ks = true → ValOks ks vs →
+    ∀ x ∈ vs, NoLinD (depths ks) x
+  | [], [], _, _, x, hx => by cases hx
+  | k :: ks, v :: vs, hn, h, x, hx => by
+    simp only [noVecs, Bool.and_eq_true] at hn
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact noLin_mono _ _ _ (noLin_of_valOk k x hn.1 h.1)
+        (by simp only [depths]; exact Nat.le_max_left _ _)
+    · exact noLin_mono _ _ _ (noLin_of_valOks ks vs hn.2 h.2 x hx)
+        (by simp only [depths]; exact Nat.le_max_right _ _)
+  | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => h.elim
+theorem noLin_of_variantOk : ∀ (kss : List (List VTy)) (j : Nat) (vs : List Val),
+    noVecss kss = true → VariantOk kss j vs → ∀ x ∈ vs, NoLinD (depthss kss) x
+  | [], _, _, _, h, _, _ => h.elim
+  | ks :: kss, 0, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact noLin_mono _ _ _ (noLin_of_valOks ks vs hn.1 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_left _ _)
+  | ks :: kss, j + 1, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact noLin_mono _ _ _ (noLin_of_variantOk kss j vs hn.2 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_right _ _)
+end
+
+/-- `extractLinear` of a value of a flat shape takes nothing out and keeps the state. -/
+theorem run_extractLinear_flat {k : VTy} {v : Val} (s : State) (hk : k.flat) (hv : ValOk k v) :
+    StateT.run (ExceptT.run (extractLinear v)) s = (.ok (v, []), s) :=
+  run_extractLinear_noLin k.depth deepFuel v s (noLin_of_valOk k v hk.2 hv)
+    (Nat.lt_of_le_of_lt hk.1 (by decide))
+
+
+
+
+/-- No linear id in the value, to depth `flatDepth` (M9 step D): the value of a cell of a
+local that does not own a linear value (`CellVal`). -/
+def NoLin (v : Val) : Prop := NoLinD flatDepth v
+
+theorem noLinD_data : ∀ (n : Nat) (v : Val), NoLinD n v → Data n v := by
+  intro n
+  induction n with
+  | zero => intro v h; cases v <;> simp_all [NoLinD, Data]
+  | succ n ih =>
+    intro v h
+    cases v with
+    | tuple vs => exact fun x hx => ih x (h x hx)
+    | strct a vs l => exact fun x hx => ih x (h.2 x hx)
+    | enm a k vs => exact fun x hx => ih x (h x hx)
+    | _ => simp_all [NoLinD, Data]
+
+theorem NoLin.flat {v : Val} (h : NoLin v) : Flat v := noLinD_data _ _ h
+
+theorem noLin_moved : NoLin .moved := by simp [NoLin, NoLinD]
+
+theorem noLin_ref (p : Ptr) : NoLin (.ref p) := by simp [NoLin, NoLinD]
+
+theorem noLin_kont (k : Nat) : NoLin (.kont k) := by simp [NoLin, NoLinD]
+
+theorem noLin_of_valOk' {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) : NoLin v :=
+  noLin_mono _ _ _ (noLin_of_valOk k v hd.2 h) hd.1
+
 theorem valOk_int {v : Val} : ValOk .int v ↔ ∃ i, v = .int i := by
   cases v <;> first
     | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩

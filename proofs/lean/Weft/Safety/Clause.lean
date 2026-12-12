@@ -161,7 +161,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' _ hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨_, by simp, .inl (flat_kont k)⟩
+    · subst he; exact ⟨_, by simp, .inl (noLin_kont k)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt
     by_cases he : l' = l

@@ -165,11 +165,12 @@ theorem VRefAt.mono {tys : Tys} {bd : Body} {s : State} {f : Frame} {i i' : Cell
   · exact ⟨e, x, b, hre, hxt, hxe, hv, .inl hc⟩
   · exact ⟨e, x, b, hre, hxt, hxe, hv, .inr ⟨hc, fun hx => hb (hi x hx)⟩⟩
 
-/-- A value that the cell of local `l` can hold: data, the `Vec` of a `Vec` local
+/-- A value that the cell of local `l` can hold: data with no linear id (`NoLin`, M9
+step D), the `Vec` of a `Vec` local
 (M6 part 4), data in a local of an owning shape (M6 part 6; `FrameInv.owns` gives its
 shape; M8: a linear struct is data), or a function value of a function local. -/
 def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
-  Flat v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨
+  NoLin v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨
     ((ownOf tys bd l).isSome = true ∧ Flat v) ∨
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h)
 
@@ -179,9 +180,20 @@ theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (_ho : ownOf tys bd l = none)
     (hf : fnOf tys bd l = false) : Flat v := by
   rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩
-  · exact h
+  · exact h.flat
   · rw [hn] at h; cases h
   · exact h.2
+  · rw [hf] at h; cases h
+
+/-- A cell value of a local that is not a `Vec`, has no owning shape and is not a
+function local has no linear id (M9 step D). -/
+theorem CellVal.noLin {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
+    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (ho : ownOf tys bd l = none)
+    (hf : fnOf tys bd l = false) : NoLin v := by
+  rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩
+  · exact h
+  · rw [hn] at h; cases h
+  · have h1 := h.1; rw [ho] at h1; cases h1
   · rw [hf] at h; cases h
 
 /-- A cell value of a local that is not a `Vec` and is not a function local is data
@@ -190,7 +202,7 @@ theorem CellVal.flat' {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (hf : fnOf tys bd l = false) :
     Flat v := by
   rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩
-  · exact h
+  · exact h.flat
   · rw [hn] at h; cases h
   · exact h.2
   · rw [hf] at h; cases h
@@ -717,7 +729,7 @@ theorem keeps_cellVal {tys : Tys} {bd : Body} {l : LocalId} {s s' : State} {b : 
     ∃ w', s'.heap[b]? = some (some w') ∧ CellVal tys bd l w' := by
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · exact ⟨w, by rw [h]; exact hw, hf⟩
-  · exact ⟨w1, h1, .inl (flat_of_valOk hk1 hs.2)⟩
+  · exact ⟨w1, h1, .inl (noLin_of_valOk' hk1 hs.2)⟩
 
 /-- A cell with a continuation keeps its value: a continuation has no flat shape. -/
 theorem keeps_kont {s s' : State} {b : Addr} {k : Nat} (h : Keeps s s' b)
@@ -1302,7 +1314,7 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' r hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨r, by simp, .inl (flat_of_valOk hr (kindOf_depth hk))⟩
+    · subst he; exact ⟨r, by simp, .inl (noLin_of_valOk' hr (kindOf_depth hk))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt
     rw [has_setOps i l l' hsz] at hl'
@@ -1380,7 +1392,7 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     by_cases he : l = l'
     · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
       subst ha'
-      refine ⟨?_, .moved, by simp, Or.inl flat_moved⟩
+      refine ⟨?_, .moved, by simp, Or.inl noLin_moved⟩
       rw [getD_push_false]
       simp only [Array.getD]
       have := hinv.ksz
@@ -2003,7 +2015,7 @@ theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' .moved hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨.moved, by simp, Or.inl flat_moved⟩
+    · subst he; exact ⟨.moved, by simp, Or.inl noLin_moved⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn' hvn hvr ho hf hkt
     rw [has_kill i l l' hisz] at hl'
@@ -2149,7 +2161,7 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' .moved hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨.moved, by simp, Or.inl flat_moved⟩
+    · subst he; exact ⟨.moved, by simp, Or.inl noLin_moved⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn' hvn hvr ho hf hkt
     rw [has_kill i r l' hisz] at hl'
@@ -2229,7 +2241,7 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' r hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨r, by simp, .inl (flat_of_valOk hr (kindOf_depth hk))⟩
+    · subst he; exact ⟨r, by simp, .inl (noLin_of_valOk' hr (kindOf_depth hk))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt
     rw [has_setOps i l l' hsz] at hl'
