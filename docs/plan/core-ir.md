@@ -14754,6 +14754,27 @@ That needs a change of the model.
 Coverage: effects 5222 to 5225, both 4652 to 4655, functions 2265 to 2268,
 the soundness gap 87 to 84.
 
+### No abort point for a spared value in the effects validation (track P)
+
+`eff_refines` (`spec_live_ok`) asked for an abort point in the chain for
+each live value with a slot at a node that can abort. Now it asks for one
+only when no local handler spares the value at the node (`spared_at`). The
+reason, in the proof (`eff_refine_link.rs`, `lemma_one`): the abort point
+is the step of W0602 (`abort_unhandled`), and that rule needs
+`!spared_at(v, n)` (`spec_abort_live`). A spared value cannot have that
+error at the node, so the abort point is not necessary. The other rules
+(`unconsumed`, `overwritten`, the continuation rules) do not use it.
+`thm_eff_refines_sound` keeps its statement.
+
+Mutations: sp1 (the spec asks for no abort point for any value: the link
+fails in `lemma_one`; the core still verifies) and sp2 (the exec skips the
+abort point of a value with `on abort`, not of a spared value: the core
+fails).
+
+Result: `124_local_suspends` `inline_multi` and `201_once_spared`
+`linear_after_multi` get both proofs. Effects 5225 to 5227, both 4655 to
+4657, functions 2268 to 2270, the soundness gap 84 to 82.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
