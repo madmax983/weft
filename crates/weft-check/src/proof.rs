@@ -440,21 +440,10 @@ impl GapClass {
     }
 }
 
-/// The span of the declaration of body `i` of `c`, with its unit: the
-/// item of a function or the block of a test. `None` if the declaration
-/// is not found.
+/// The span of the declaration of body `i` of `c`, with its unit
+/// ([`crate::driver::decl_span`]).
 fn decl_span(c: &Checked, i: usize) -> Option<(usize, Span)> {
-    let decl = c.analysis.decls.get(i)?;
-    let prog = &c.analysis.program;
-    let span = if let Some(f) = decl.func {
-        prog.fns.get(f.0)?.span
-    } else {
-        // The tests come after the functions, in the order of
-        // `Program::tests`.
-        let fns = c.analysis.decls.iter().filter(|d| d.func.is_some()).count();
-        prog.tests.get(i.checked_sub(fns)?)?.span
-    };
-    Some((decl.unit, span))
+    crate::driver::decl_span(&c.analysis, i)
 }
 
 /// True if the checker reports an error in the declaration of body `i` of

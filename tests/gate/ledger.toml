@@ -11225,3 +11225,242 @@ files = ["tests/gate/probes/r3/redteam/p/w1_oprefs.wf"]
 codes = ["W0301"]
 reason = "track P, full facts for captured resume: the program has a `resume` of a captured continuation in `closure_resume` (line 60) and other errors. The check now reads the facts with the copies of stage R0k-c1 (`Pending::copy_part`), which find each error of the facts without the copies and also W0301 at line 64: the clause resumes through the closure with a reference into `v`, and the body clears `v` before it uses the reference (the marker of line 64). The old pipeline misses this error; the program stays rejected"
 stage = "track P irgap2"
+
+# Track P stage F16b (hidden refusals): an error of another function hid the
+# refusal (W0708) of a function in a rejected program. The driver now reports
+# it at the function (`driver::hidden_refusals`). Each program stays rejected.
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0e/h19_wrap.wf",
+    "tests/gate/probes/fixes/r0e/rv1_b2_h10.wf",
+    "tests/gate/probes/fixes/r0e/rv1_b2_h18.wf",
+    "tests/gate/probes/fixes/r0f/rv1_c04_e7_direct_reader.wf",
+    "tests/gate/probes/fixes/r0j/j05_code_bad.wf",
+    "tests/gate/probes/fixes/r0j/j05_code_old.wf",
+    "tests/gate/probes/fixes/r0k/k04_c2_race_bad.wf",
+    "tests/gate/probes/fixes/r0z/e1_nested_once_bad.wf",
+    "tests/gate/probes/fixes/r0z/g1_other_body_bad.wf",
+    "tests/gate/probes/fixes/r0z/rv_e02_param_other_bad.wf",
+    "tests/gate/probes/fixes/r0z/rv_e06_two_values_bad.wf",
+    "tests/gate/probes/fixes/r0z/rv_e09_outer_two_bad.wf",
+    "tests/gate/probes/fixes/r0z/rv_g02_fp_a03_bad.wf",
+    "tests/gate/probes/fixes/r0z147/a04_cap_to_code_bad.wf",
+    "tests/gate/probes/fixes/r0z148/a23_escape_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev1_r03_recursive_rest_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a05_rest_clear_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a16_cross_clause_clear_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/b03_vec_cross_clause_clear_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/r01_once_across_row_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/r02_once_fnval_row_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/r03_once_callee_row_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/r05_once_row_in_arg_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/s01_vec_byref_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/s04_vec_outer_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b13_cap_iface_ref_param_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b14_cap_iface_ref_read_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b14_cap_iface_ref_read_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b17_cap_generic_ref_iface_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b20_cap_generic_plain_ref_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b22_cap_generic_getter_held_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b23_cap_generic_held_in_caller_of_closure_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b24_cap_generic_known_task_wrapper_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b33_cap_store_in_maker_fn_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b35_cap_store_reader_closure_param_body_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b36_cap_method_store_ref_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03_foreign_code_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03c_once_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03d_sim_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03f_loop_code_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03h_code_spawns_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03i_with_timeout_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03l_struct_move_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_g02_run1_code_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_g06_sim_code_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n12_twice_bad.wf",
+    "tests/gate/probes/fixes/r0z9d/n14_unknown_twice_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n13_byref_capture_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n14_kept_write_seq_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n15_g_writes_field_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n15_g_writes_kept_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n17_mutual_caller_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n17_mutual_caller_once_rev_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n19_user_effect_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n20_clock_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n28_closure_spawns_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r01_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r01_once_one_run.wf",
+    "tests/gate/probes/fixes/r0zc10/r06_pass_on_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r07_wrap_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r09_cap_multi_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r12_once_pure_row_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_arg_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_field_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_local_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_op_arg_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_result_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_vec_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r18_test_block_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/s11_with_old_hole_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/s11b_old_hole_wrapper_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/s11c_old_hole_alias_bad.wf",
+    "tests/gate/probes/fixes/r0zi94/m2_once_kont_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n03_iface_in_g_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n11_param_value_ref_local_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k04_item_code_bad.wf",
+    "tests/gate/probes/r2/oracle/min/or_resume_in_task.wf",
+    "tests/gate/probes/r2/oracle/repro/OR9_resume_in_task.wf",
+    "tests/gate/probes/r3/fidelity/p/r2c.wf",
+    "tests/gate/probes/r3/redteam/p/v1_resume.wf",
+    "tests/gate/probes/verify/partb/S3/p/r12f.wf",
+    "tests/gate/probes/verify/s5/R2c/p/i1.wf",
+    "tests/gate/probes/verify/s5/R2c/p/m3.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/a1_gen.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/a1_nongen.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/k5_generic.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/k5_variants.wf",
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/rr3_v10_multi_outer_local.wf",
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/rr3_v11_dbg.wf",
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/rr3_v12_multi_value_fault.wf",
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/rr3_v9_multi_return_dangling.wf",
+    "tests/gate/probes/verify/s5/R2d: tasks, scopes, fork and the scheduler/p/or7_clause.wf",
+]
+codes = ["W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected."
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9b/x01_return_escape_bad.wf",
+    "tests/gate/probes/fixes/r0z9b/x03_vec_param_bad.wf",
+]
+codes = ["W0204", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/r3/redteam/p/w3_opfn.wf",
+]
+codes = ["W0301", "W0312", "W0403", "W0405", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z4c/a19_cross_outer_clause_clear_bad.wf",
+]
+codes = ["W0301", "W0312", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrcode3/review_n5_callee_task_other.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_redteam_b1a_slot_order_plain_then_code_bad.wf",
+    "tests/gate/probes/r3/redteam/p/f1_kesc.wf",
+    "tests/gate/probes/r3/redteam/p/w1_oprefs.wf",
+    "tests/gate/probes/r3/redteam/p/w2_oprefs.wf",
+    "tests/gate/probes/r3/redteam/repro/R3RT4_resume_closure_param.wf",
+]
+codes = ["W0301", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/r3/redteam/p/e1_multi.wf",
+]
+codes = ["W0302", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z/rv_g01_fp_a01_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/c09_code_spawns_bad.wf",
+    "tests/gate/probes/verify/s5/R2d: tasks, scopes, fork and the scheduler/p/or7_v2.wf",
+]
+codes = ["W0312", "W0405", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrcode3/review_i78_2a_code.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_i78_2d_code_join.wf",
+]
+codes = ["W0312", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z4/rev1_r05_nested_install_ok.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/e2b_e_job.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/e2b_e_mk_job.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/e2b_e_struct.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/e2b_variants.wf",
+]
+codes = ["W0313", "W0314", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-nohandler/h03_handle_in_y.wf",
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/rr3_clean.wf",
+]
+codes = ["W0313", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9cc/c08_rec_ref_bad.wf",
+]
+codes = ["W0403", "W0405", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0j/j02_late_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n09_ref_param_bad.wf",
+    "tests/gate/probes/r2/redteam/p/zz_late.wf",
+]
+codes = ["W0405", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc10/r13_escape_wrapper_once_bad.wf",
+    "tests/gate/probes/r2/redteam/p/g_kescape2.wf",
+]
+codes = ["W0502", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/r2/redteam/p/w_susp.wf",
+]
+codes = ["W0503", "W0708"]
+reason = "track P stage F16b: the program has errors, and a function of the program has no full facts. Before this stage, the errors of the other functions hid the refusal of this function. The driver now gives W0708 at the function (`driver::hidden_refusals`, message `the checker does not support a construct of this function`), as the fix of W0314 in #280. The driver adds this diagnostic only to a program that it rejects, and it removes no diagnostic. The program stays rejected. The other codes are the differences of the program that an earlier entry accepts; they do not change"
+stage = "F16b"

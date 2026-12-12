@@ -109,7 +109,7 @@ fn to_unknown(run: fn(&Job)) / async {
 }
 
 // A value of a type parameter can be a function value or hold one.
-fn start_gen<T>(x: &T, run: fn(&T)) / async {
+fn start_gen<T>(x: &T, run: fn(&T)) / async {   //~ W0708
     scope { s =>
         let t = s.spawn(|| run(x))
         t.join()
@@ -167,7 +167,7 @@ fn copied_out() / async {
 }
 
 // Controls.
-fn through_generic_ok() / async {
+fn through_generic_ok() / async {   //~ W0708
     let j = Job { f: || print(6) }
     start_gen(&j, job_runs)
 }

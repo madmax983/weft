@@ -116,7 +116,7 @@ fn resume_twice() {
  k()
  k() } } in note(1)   //~ W0502
 }
-fn resume_once() {
+fn resume_once() {   //~ W0708
     handle Note { fn note(n) { let k = || resume(())
  k() } } in note(1)
 }

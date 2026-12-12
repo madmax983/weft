@@ -42,7 +42,7 @@ fn write_in_window() / async {
     }
 }
 
-fn main() / async {
+fn main() / async {   //~ W0708
     twice()
     callee()
     write_in_window()

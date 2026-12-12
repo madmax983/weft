@@ -123,7 +123,7 @@ fn outer_capability() / Log {
     }
     f()
 }
-fn inner_operation() {
+fn inner_operation() {   //~ W0708
     handle Log { fn log(m) { resume(()) } } in {
         handle Reg { fn reg(g: fn()) { g(); resume(()) } } in reg(|| log("x"))
     }

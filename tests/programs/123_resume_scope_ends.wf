@@ -160,7 +160,7 @@ fn outer_local() {
 // A callee that performs the operation with a place of the caller, and a
 // closure that resumes before the clause uses its parameter.
 fn peek_at(e: &Entity) / Peek { peek(e) }
-fn callee_used_before() {
+fn callee_used_before() {   //~ W0708
     let local = Entity { hp: 1 }
     handle Peek {
         fn peek(e) {
@@ -171,7 +171,7 @@ fn callee_used_before() {
     } in peek_at(&local)
 }
 
-fn main() {
+fn main() {   //~ W0708
     used_before()
     outer_local()
     callee_used_before()

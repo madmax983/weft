@@ -129,7 +129,7 @@ fn in_place() -> u64 {
 fn through_callee() {
     handle Note { fn note(x) { call_it(|| resume(())) } } in note(1)
 }
-fn in_a_local_of_the_clause() {
+fn in_a_local_of_the_clause() {   //~ W0708
     handle Note {
         fn note(x) {
             let w = Wrap { x: || resume(()) }
@@ -139,7 +139,7 @@ fn in_a_local_of_the_clause() {
     } in note(1)
 }
 
-fn main() {
+fn main() {   //~ W0708
     print(in_place())
     through_callee()
     in_a_local_of_the_clause()
