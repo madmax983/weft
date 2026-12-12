@@ -58,8 +58,11 @@ use weft_sema::Options;
 /// referent of a reference parameter or through an `Rc` handle, brought in
 /// 5 more. A move of an `Rc` handle that the body borrows through, at a call
 /// with a mutable argument that is a reference to the handle itself
-/// (`fp_handle` of B1rc), brought in 3 more.
-const BORROWING_BODIES: usize = 4933;
+/// (`fp_handle` of B1rc), brought in 3 more. A new parameter for a value
+/// with no reference of the body (an aggregate of constants or untracked
+/// locals, a function constant) and a part of a local as an operand of an
+/// aggregate brought in 5 more.
+const BORROWING_BODIES: usize = 4938;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -111,8 +114,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// and the call that a `multi` resume runs again one more (as for
 /// `BORROWING_BODIES`). The references that a callee frame holds across a
 /// `multi` row brought in 5 more, a move of a borrowed `Rc` handle at a
-/// call 2 more.
-const PROVED_BODIES: usize = 4674;
+/// call 2 more. A new parameter for a value with no reference of the body
+/// brought in 5 more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4679;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -121,8 +125,9 @@ const PROVED_BODIES: usize = 4674;
 /// value, six more with a one-place wildcard step as a wildcard step, one
 /// more with the call that a `multi` resume runs again, five more with the
 /// references that a callee frame holds across a `multi` row, two more with
-/// a move of a borrowed `Rc` handle at a call).
-const PROVED_FUNCTIONS: usize = 2284;
+/// a move of a borrowed `Rc` handle at a call, five more with a new
+/// parameter for a value with no reference of the body).
+const PROVED_FUNCTIONS: usize = 2289;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -157,8 +162,12 @@ const PROVED_FUNCTIONS: usize = 2284;
 /// `rebind_then_change_another`, `47_arg_escape` `keeps_other`). A move of
 /// an `Rc` handle that the body borrows through, at a call with a mutable
 /// argument that is a reference to the handle itself, moved 2 more out
-/// (`199_rc_across_row` `own_handle` and `own_handle_cleared`).
-const GAP_BODIES: usize = 68;
+/// (`199_rc_across_row` `own_handle` and `own_handle_cleared`). A new
+/// parameter for a value with no reference of the body moved 4 more out
+/// (`102_wild_instances` `find`, `143_arg_roots` `hof_runs_stored`,
+/// `177_o3_5_field_closure_tasks` `ok_vec_field`,
+/// `230_fn_values_in_results` `ap2`).
+const GAP_BODIES: usize = 64;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

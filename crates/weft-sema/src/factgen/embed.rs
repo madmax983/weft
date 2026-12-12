@@ -53,6 +53,11 @@
 //!   of a local (`copy x.f`), a write of a part with a variable of its own
 //!   (`x.f = t`) and a borrow through the reference of a part
 //!   (`&(*x.f).g`) are copies or children of one variable.
+//! - An aggregate with no operand that the mirror follows (each operand a
+//!   constant or a local whose variables have no place, such as `None`)
+//!   and a constant (a function item) bind a new parameter with the
+//!   groups of the destination (`fresh_binding`). An operand of an
+//!   aggregate can be a part of a local with no dereference (`v[0]`).
 //! - A call that changes a place of a local with no used reference above
 //!   it (for example a clause that runs at the call) gets a new mutable
 //!   reference to the place: a new node before the call borrows it
