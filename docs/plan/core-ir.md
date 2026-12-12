@@ -14779,6 +14779,49 @@ necessary. No part of them exists now:
 Parts 1 and 2 are Rust changes in `irbuild` and `factgen`. Part 3 is a new
 Verus model. Each is one PR, and 4 and 5 are one PR. So this is a plan of at
 least three PRs, not one stage.
+### Frames of the local handlers whose clauses only resume (track P)
+
+A local handler spares the values outside its handled body (`spared_at`):
+an abort or a `multi` resume at a node that suspends only to local handlers
+does not reach them. The effects mirror gave a frame of its own only to the
+handled body of a handler whose clause stops an abort (a `Site` with a
+predecessor of its `Landing`). The handled body of a handler whose clauses
+only resume was code of the frame around it, so a suspension to that
+handler passed up `A` or `M` and reached the values of that frame. The body
+was out: "a value that a local handler spares".
+
+Now such a body gets a second mirror. Each handler whose clauses only
+resume (`Site::near`: no predecessor of the `Landing` node, and the
+operations of its effect are all `once` or all `multi`) gets a frame for
+its handled body. The `handle` of the mirror handles `EFF_ONCE` with the
+resume stub, or `EFF_MULTI` with the clause stub. A node that suspends only
+through the capabilities of these handlers (`performs_at`, with the
+capability of a handler from a `resumes_at` node of its clause) passes up
+`Tok::Near` of the handler, not `A` or `M`. The `Post` node of such a
+`handle` does not pass up `A`.
+
+The guard: the second mirror must pass `eff_check`. Else the body is out
+with the reason of before. The translation validation (`eff_refines`) then
+decides as for each mirror. No model change, no new theorem.
+
+Test: `the_handled_body_of_a_resuming_local_handler_has_a_frame`
+(`crates/weft-check/tests/eff_embed.rs`). With the second mirror off, or
+with the guard off (a disagreement), the test fails.
+
+Left out: `124_local_suspends` `inline_multi` and `201_once_spared`
+`linear_after_multi`. A value with no `on abort` lives outside the handled
+body of a `multi` handler, and the `Post` node can abort. `eff_refines`
+needs an abort point in the chain for each live value with a slot at a node
+that can abort, also for a value that a local handler spares. That needs a
+change of the verified validation. `270_rerun_clause_copy` `once_only`
+(clause body) is out for another reason: the model checks a `resume` with
+all the capabilities of the clause (`v_susp_ok` with the whole `env`), and
+the clause performs `choose` after its `resume`. The checker gives no
+W0503 there because the handled body cannot resume a `multi` operation.
+That needs a change of the model.
+
+Coverage: effects 5222 to 5225, both 4652 to 4655, functions 2265 to 2268,
+the soundness gap 87 to 84.
 
 ## 7. Estimates and risks
 
