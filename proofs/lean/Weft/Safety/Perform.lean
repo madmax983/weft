@@ -602,6 +602,6 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hk0)
       fun _ _ h => ⟨.inl h.1, h.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨.inr (.inr ⟨r, h.1⟩), h.2⟩
+      fun _ _ h => ⟨.inr (.inr ⟨r, h.1⟩), h.2.1⟩
 
 end Weft.Safety
