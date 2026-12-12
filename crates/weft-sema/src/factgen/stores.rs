@@ -28,8 +28,20 @@
 //!   the destination of the terminator;
 //! - `Main` of `IterNext` and of a `spawn` with a destination: the
 //!   destination of the terminator;
+//! - `Main` of the wait of a scope (`ScopeWait`): the result local of each
+//!   task with no handle (one store for each);
+//! - `Main` of a `handle`: the capability local of the handled body; `Main`
+//!   of a `scope`: the scope capability, the parameter of the scope body;
+//!   `Main` of a `spawn` with no destination: the result local of the task
+//!   (`TaskResult`), which the scope keeps;
 //! - `AbortValue` of an abort to a local handler: the destination of the
 //!   `handle` of that handler (a clause ended with no `resume`).
+//!
+//! A node that runs other code (a call, a run of a closure, the code of a
+//! clause) can also change the storage of a root through a reference that
+//! it gets. That change is not a store of this list: the mirror states it
+//! (`spec_touches` of `weft_verified::ir_held`: a mutable argument, a
+//! `Write`, an `Alloc` or a `Free`), as the B1 step of a call does.
 //!
 //! The other statements write no place with a new value: `Drop`,
 //! `Consume`, `Uninit` and `UnwindValue` end a value, and `Bounds`,
@@ -42,7 +54,7 @@
 use std::collections::BTreeMap;
 
 use weft_facts::NodeId;
-use weft_ir::{BodyId, CaptureMode, LocalId, Place, Program, Proj, StmtKind, TermKind};
+use weft_ir::{BodyId, CaptureMode, LocalId, LocalKind, Place, Program, Proj, StmtKind, TermKind};
 
 use super::embed::Mirrored;
 use super::frames::FIRST_HANDLER;
@@ -142,6 +154,7 @@ pub fn node_keys(keys: &BTreeMap<NodeId, NodeKey>, m: &Mirrored) -> Vec<Option<N
 
 /// The stores of the IR at the nodes of mirror `m` of component `c` of
 /// program `p`, in the order of the nodes. `keys` is [`node_keys`] of `m`.
+/// A node can have more than one store (the wait of a scope).
 pub fn ir_stores(p: &Program, c: &Component, keys: &[Option<NodeKey>]) -> Vec<IrStore> {
     let mut tys = c.emitted.tys.clone();
     let roots: BTreeMap<(BodyId, LocalId), usize> = c
@@ -170,56 +183,62 @@ pub fn ir_stores(p: &Program, c: &Component, keys: &[Option<NodeKey>]) -> Vec<Ir
             });
             continue;
         }
-        let Some((body, kind, place)) = written(p, key) else {
-            continue;
-        };
-        let to = target(p, c, &roots, body, &place);
-        let refs = kind == StoreKind::Value
-            && super::alpha::place_ty(p, &mut tys, body, &place)
-                .is_none_or(|t| crate::props::ir_has_refs(&tys, t));
-        out.push(IrStore {
-            node,
-            key,
-            kind,
-            to,
-            refs,
-            place: Some((body, place)),
-        });
+        for (body, kind, place) in written(p, key) {
+            let to = target(p, c, &roots, body, &place);
+            let refs = kind == StoreKind::Value
+                && super::alpha::place_ty(p, &mut tys, body, &place)
+                    .is_none_or(|t| crate::props::ir_has_refs(&tys, t));
+            out.push(IrStore {
+                node,
+                key,
+                kind,
+                to,
+                refs,
+                place: Some((body, place)),
+            });
+        }
     }
     out
 }
 
-/// The place that the node with key `key` writes, with its body and what
-/// it writes (the list of the module).
-fn written(p: &Program, key: NodeKey) -> Option<(BodyId, StoreKind, Place)> {
-    let blk = p.body(key.body)?.blocks.get(key.block.index())?;
+/// The places that the node with key `key` writes, each with its body and
+/// what it writes (the list of the module).
+fn written(p: &Program, key: NodeKey) -> Vec<(BodyId, StoreKind, Place)> {
+    let Some(blk) = p
+        .body(key.body)
+        .and_then(|b| b.blocks.get(key.block.index()))
+    else {
+        return Vec::new();
+    };
+    let local = |l: LocalId| Place {
+        local: l,
+        proj: Vec::new(),
+    };
     if key.at != TERM {
         if key.phase != Phase::Main {
-            return None;
+            return Vec::new();
         }
-        let local = |l: LocalId| Place {
-            local: l,
-            proj: Vec::new(),
-        };
-        return match &blk.stmts.get(key.at as usize)?.kind {
-            StmtKind::Assign(lhs, _) => Some((key.body, StoreKind::Value, lhs.clone())),
-            StmtKind::Live(l) => Some((key.body, StoreKind::Alloc, local(*l))),
-            StmtKind::Dead(l) => Some((key.body, StoreKind::Free, local(*l))),
-            _ => None,
+        return match blk.stmts.get(key.at as usize).map(|s| &s.kind) {
+            Some(StmtKind::Assign(lhs, _)) => vec![(key.body, StoreKind::Value, lhs.clone())],
+            Some(StmtKind::Live(l)) => vec![(key.body, StoreKind::Alloc, local(*l))],
+            Some(StmtKind::Dead(l)) => vec![(key.body, StoreKind::Free, local(*l))],
+            _ => Vec::new(),
         };
     }
     if key.phase == Phase::AbortValue {
-        let h = key.dest.checked_sub(FIRST_HANDLER)?;
-        let site = p.handlers.get(h as usize)?.site;
-        let dest = p
-            .body(site)?
-            .blocks
-            .iter()
-            .find_map(|b| match &b.term.kind {
+        let Some(h) = key.dest.checked_sub(FIRST_HANDLER) else {
+            return Vec::new();
+        };
+        let Some(site) = p.handlers.get(h as usize).map(|d| d.site) else {
+            return Vec::new();
+        };
+        let dest = p.body(site).and_then(|b| {
+            b.blocks.iter().find_map(|b| match &b.term.kind {
                 TermKind::Handle { handler, dest, .. } if handler.0 == h => Some(dest.clone()),
                 _ => None,
-            })?;
-        return Some((site, StoreKind::Value, dest));
+            })
+        });
+        return dest.map_or_else(Vec::new, |d| vec![(site, StoreKind::Value, d)]);
     }
     let dest = match (&blk.term.kind, key.phase) {
         (
@@ -239,9 +258,61 @@ fn written(p: &Program, key: NodeKey) -> Option<(BodyId, StoreKind, Place)> {
             },
             Phase::Main,
         ) => dest.clone(),
-        _ => return None,
+        // The start of a handled body: its capability local.
+        (TermKind::Handle { handler, .. }, Phase::Main) => {
+            let Some(d) = p.handlers.get(handler.index()) else {
+                return Vec::new();
+            };
+            return locals_of_kind(p, d.handled, |k| k == LocalKind::Cap(d.effect))
+                .into_iter()
+                .map(|l| (d.handled, StoreKind::Value, local(l)))
+                .collect();
+        }
+        // The start of a scope body: its parameter, the scope capability.
+        (TermKind::Scope { scope, .. }, Phase::Main) => {
+            let Some(sb) = p.scopes.get(scope.index()).map(|d| d.body) else {
+                return Vec::new();
+            };
+            return locals_of_kind(p, sb, |k| k == LocalKind::ScopeCap)
+                .into_iter()
+                .map(|l| (sb, StoreKind::Value, local(l)))
+                .collect();
+        }
+        // A spawn with no handle: the result local of the task in the scope
+        // body.
+        (
+            TermKind::Spawn {
+                site, dest: None, ..
+            },
+            Phase::Main,
+        ) => {
+            return locals_of_kind(p, key.body, |k| k == LocalKind::TaskResult(*site))
+                .into_iter()
+                .map(|l| (key.body, StoreKind::Value, local(l)))
+                .collect();
+        }
+        // The wait of a scope gives each task with no handle its result
+        // (`analysis::tasks::scope_wait`).
+        (TermKind::ScopeWait { orphans, .. }, Phase::Main) => {
+            return orphans
+                .iter()
+                .map(|&l| (key.body, StoreKind::Value, local(l)))
+                .collect();
+        }
+        _ => return Vec::new(),
     };
-    Some((key.body, StoreKind::Value, dest))
+    vec![(key.body, StoreKind::Value, dest)]
+}
+
+/// The locals of body `b` whose kind passes `pick`.
+fn locals_of_kind(p: &Program, b: BodyId, pick: impl Fn(LocalKind) -> bool) -> Vec<LocalId> {
+    let Some(body) = p.body(b) else {
+        return Vec::new();
+    };
+    (0..body.locals.len())
+        .filter_map(|i| u32::try_from(i).ok().map(LocalId))
+        .filter(|&l| body.local_kind(l).is_some_and(&pick))
+        .collect()
 }
 
 /// Where a write of `place` of body `body` goes ([`StoreTo`]), as α of

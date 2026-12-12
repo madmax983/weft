@@ -14821,7 +14821,14 @@ corpus in scope (3082 components, 5292 mirrors, 115927 fact nodes):
 - each store is at its node, and each `Root` is a root of the facts;
 - the root of each store that is not `Through` or `Frames` is the root
   that α gives the written place (`alpha::alpha` on copies of the tables):
-  63901 stores. A store into a local with no root gets a new root from α.
+  65315 stores. A store into a local with no root gets a new root from α;
+- the list is complete: each binding of the facts (`rebound_at`) of a
+  version of a local at a node of a mirror with an IR location is a store
+  at that node into the storage of the local (22890 bindings). The 44
+  other bindings are of a captured local (`Kept`, `ByRef`) at a call, a
+  `perform`, a `spawn` or a `fork`: other code (the closure) writes it,
+  and the mirror states that change (`spec_touches`), as the B1 step of
+  a call does.
 
 A `Kept` capture (`env.k = v` in a closure body) is the cell of the
 variable of the maker, as in α: in instantiated facts the walk goes on to
@@ -14831,8 +14838,15 @@ a reference, and a capture of the environment of a copy region can be the
 cell of more than one variable, so both are `Through`. (Review of PR #294:
 before, the store went to the root of the environment local.)
 
-The stores: 64236 in all (10386 `Alloc` and 21247 `Free` of a root,
-11026 values into a root, 164 through a local, 171 `Frames`, and 21242
+The review of PR #294 also found stores that the first list did not
+have: the wait of a scope gives each task with no handle its result
+(`ScopeWait`). The check of completeness above found more: the start of
+a handled body writes its capability local, the start of a scope body
+its scope capability, and a `spawn` with no handle the result local of
+the task. The list has these now.
+
+The stores: 65650 in all (10386 `Alloc` and 21247 `Free` of a root,
+12034 values into a root, 164 through a local, 171 `Frames`, and 21649
 at a local with no root). The test prints how many stores the premise
 covers now: of the 3449 stores of a value with a reference into a root,
 3321 are a binding of a variable with that home or a node that changes

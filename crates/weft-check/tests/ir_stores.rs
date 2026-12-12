@@ -14,6 +14,11 @@
 //! - each IR location of a mirror is at one node of the mirror;
 //! - each store is at a node with an IR location, and a store into the
 //!   storage of a root names a root of the facts;
+//! - each binding of the facts of a version of a local, at a node of the
+//!   mirror with an IR location, is a store at that node into the storage
+//!   of the local (complete), but a binding of a captured local (`Kept`,
+//!   `ByRef`) at a terminator that runs other code (the mirror states that
+//!   change: `spec_touches`);
 //! - the root of each store (not through a reference) is the root that α
 //!   (`weft_sema::factgen::alpha::alpha`) gives the written place, also for
 //!   the cell of a `Kept` capture; a store into a local with no root gets a
@@ -31,9 +36,12 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_source;
-use weft_sema::factgen::alpha::alpha;
-use weft_sema::factgen::nodes::{NodeKey, Phase};
+use weft_facts::VarId;
+use weft_ir::{BodyId, CaptureMode, LocalId, TermKind};
+use weft_sema::factgen::alpha::{alpha, owner_local};
+use weft_sema::factgen::nodes::{NodeKey, Phase, TERM};
 use weft_sema::factgen::stores::{fact_keys, ir_stores, node_keys, IrStore, StoreKind, StoreTo};
+use weft_sema::factgen::vars::VarKey;
 use weft_sema::Options;
 use weft_verified::ir_embed::{EmbedBody, EmbedInstr};
 
@@ -120,6 +128,10 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
     let (mut load_refs, mut load_covered) = (0usize, 0usize);
     // The stores whose root the test compares with α.
     let mut alpha_checked = 0usize;
+    // The bindings of the facts that the test compares with the stores.
+    let mut bindings = 0usize;
+    // The bindings of a captured local by a run of other code.
+    let mut by_code = 0usize;
     for path in corpus() {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
@@ -159,6 +171,29 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
             let mut facts = comp.facts.clone();
             let mut roots = comp.emitted.roots.clone();
             let old_roots = comp.facts.roots.len();
+            // The local of each version of a local (`VarKey::S`, and a part
+            // with no steps), and the root of each local.
+            let mut locals: BTreeMap<VarId, (BodyId, LocalId)> = BTreeMap::new();
+            for key in comp.emitted.vars.keys() {
+                if let VarKey::S(b, l) = key {
+                    if let Some(v) = comp.emitted.vars.get(key) {
+                        locals.insert(v, (*b, *l));
+                    }
+                }
+            }
+            for part in &comp.emitted.parts {
+                if part.steps.is_empty() {
+                    for &v in &part.vars {
+                        locals.insert(v, part.key);
+                    }
+                }
+            }
+            let local_root: BTreeMap<(BodyId, LocalId), usize> = comp
+                .emitted
+                .roots
+                .local_roots()
+                .map(|(k, r)| (k, comp.facts.place(r).root.0 as usize))
+                .collect();
             for (k, m) in ms.iter().enumerate() {
                 let Ok(b) = &m.mirror else {
                     continue;
@@ -186,7 +221,68 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                     .nodes
                     .iter()
                     .any(|d| matches!(d.instr, EmbedInstr::Load { .. }));
-                for s in ir_stores(&prog.program, comp, &at) {
+                let stores = ir_stores(&prog.program, comp, &at);
+                // Complete: each binding of the facts of a version of a local
+                // at a node of the mirror with an IR location is a store at
+                // that node into the storage of the local.
+                let pos: BTreeMap<weft_facts::NodeId, usize> =
+                    m.nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+                for &(v, n) in &comp.facts.rebound_at {
+                    let (Some(&i), Some(&key)) = (pos.get(&n), locals.get(&v)) else {
+                        continue;
+                    };
+                    if at.get(i).copied().flatten().is_none() {
+                        continue;
+                    }
+                    bindings += 1;
+                    let x = local_root.get(&key).copied();
+                    let found = stores.iter().any(|s| {
+                        s.node == i
+                            && match s.to {
+                                StoreTo::Root(y) => Some(y) == x,
+                                StoreTo::Untracked(b, l) => (b, l) == key,
+                                StoreTo::Through(..) | StoreTo::Frames => true,
+                            }
+                    });
+                    // A run of other code (a closure, a clause, a task) that
+                    // writes a captured local (`Kept`, `ByRef`) is no store of
+                    // the list: the mirror states it (`spec_touches`).
+                    let code = matches!(
+                        at.get(i).copied().flatten().and_then(|k| {
+                            prog.program
+                                .body(k.body)?
+                                .blocks
+                                .get(k.block.index())
+                                .map(|b| &b.term.kind)
+                        }),
+                        Some(
+                            TermKind::Call { .. }
+                                | TermKind::Perform { .. }
+                                | TermKind::Resume { .. }
+                                | TermKind::Spawn { .. }
+                                | TermKind::Fork { .. }
+                                | TermKind::Join { .. }
+                        )
+                    ) && at.get(i).copied().flatten().is_some_and(|k| k.at == TERM);
+                    let captured = prog.program.closures.iter().any(|c| {
+                        c.captures.iter().any(|x| {
+                            matches!(x.mode, CaptureMode::Kept | CaptureMode::ByRef)
+                                && owner_local(&prog.program, c.maker, x.source.local).ok()
+                                    == Some(key)
+                        })
+                    });
+                    if !found && code && captured {
+                        by_code += 1;
+                        continue;
+                    }
+                    if !found {
+                        failures.push(format!(
+                            "{name} `{fname}` body {k}: the facts bind {v:?} of {key:?} at {:?}, with no store",
+                            at.get(i)
+                        ));
+                    }
+                }
+                for s in stores {
                     // The root of a store is the root that α gives the place.
                     // A local with no root gets a new root from α.
                     if let Some((sb, sp)) = &s.place {
@@ -261,7 +357,7 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
         "  stores of a reference value into a root: {root_covered} of {root_refs} covered; \
          in mirrors with a load: {load_covered} of {load_refs}"
     );
-    eprintln!("  stores with the root of α: {alpha_checked}");
+    eprintln!("  stores with the root of α: {alpha_checked}; bindings with a store: {}, by other code: {by_code}", bindings - by_code);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
         mirrors > 1000 && root_refs > 0,
