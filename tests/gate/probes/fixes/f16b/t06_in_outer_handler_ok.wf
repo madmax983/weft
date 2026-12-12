@@ -1,0 +1,32 @@
+// Track P F16b (ok, R-RT-TASK local form refuses): `main` calls `in_sim` in
+// the handled body of another handler. A clause of that handler can resume
+// the rest in a scope body, where a task lives.
+effect Ask { fn ask() -> u64 }
+effect Go { fn go() -> u64 }
+fn in_sim() / clock {
+    let r = handle Ask {
+        fn ask() {
+            sim.run(seed: 1) { let v = resume(1); print("in sim {v}") }
+            0
+        }
+    } in {
+        let a = ask()
+        a + 1
+    }
+    print(r)
+}
+fn main() / async, clock {
+    let n = handle Go {
+        fn go() {
+            scope { s =>
+                s.spawn(|| print("task"))
+                resume(1)
+            }
+        }
+    } in {
+        let g = go()
+        in_sim()
+        g
+    }
+    print(n)
+}
