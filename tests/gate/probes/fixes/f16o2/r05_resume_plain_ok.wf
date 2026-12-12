@@ -1,0 +1,18 @@
+// Track P F16o2 (ok): the closure that the `resume` gives does not perform
+// `Log`. No W0313 (the program stays refused: R-INNER).
+effect Log { fn log(msg: String) }
+effect Get { fn get() -> fn() }
+fn plain() {
+    handle Get {
+        fn get() {
+            handle Log { fn log(m) { resume(()) } } in {
+                log("in")
+                resume(|| print("x"))
+            }
+        }
+    } in {
+        let f = get()
+        f()
+    }
+}
+fn main() { plain() }

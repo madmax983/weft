@@ -226,10 +226,10 @@ fn clause_value_escapes() {
     }
 }
 // A `resume` cannot give the handled computation a capability of the clause.
-fn resume_escapes() {   //~ W0708
+fn resume_escapes() {
     handle Get {
         fn get() {
-            handle Log { fn log(m) { resume(()) } } in resume(|| log("late"))   //~ old: W0313
+            handle Log { fn log(m) { resume(()) } } in resume(|| log("late"))   //~ W0313 old: W0313
         }
     } in {
         let f = get()

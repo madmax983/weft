@@ -1,0 +1,16 @@
+// Track P F16o2 (bad): r01 in a program with a `multi` operation (R-PB-MULTI
+// refuses the records). The closure leaves its handler (W0313).
+effect Log { fn log(msg: String) }
+effect Get { fn get() -> fn() }
+effect Choice { multi fn choose() -> bool }
+fn resume_escapes() {
+    handle Get {
+        fn get() {
+            handle Log { fn log(m) { resume(()) } } in resume(|| log("late"))
+        }
+    } in {
+        let f = get()
+        f()
+    }
+}
+fn main() { resume_escapes() }
