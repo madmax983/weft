@@ -216,6 +216,77 @@ theorem usesOnly_opKindV {tys : Tys} {bd : Body} {i : Cells} {o : Operand} {k : 
   | .Const _, _ => intro op hop; cases hop
   | .Move p, h => simp [opKindV, opKind] at h
 
+/-- An operand that `print` can show in a frame with views: an operand of `opKindV` of
+a flat kind (M7 part 6: a field of the environment). -/
+def showOkV (tys : Tys) (bd : Body) (i : Cells) (o : Operand) : Bool :=
+  match opKindV tys bd i o with
+  | some k => k.adtsIn tys && decide k.flat
+  | none => false
+
+theorem usesOnly_showInitV {tys : Tys} {bd : Body} {i : Cells} (os : List Operand)
+    (h : os.all (showOkV tys bd i) = true) : UsesOnly (os.flatMap Operand.initOps) := by
+  intro op hop
+  obtain ⟨o, ho, hop⟩ := List.mem_flatMap.mp hop
+  have hs := List.all_eq_true.mp h o ho
+  simp only [showOkV] at hs
+  split at hs
+  · rename_i k hk; exact usesOnly_opKindV hk op hop
+  · cases hs
+
+/-- The reads of the operands of a `print` in a frame with views keep the state and
+give flat values. -/
+theorem opsShowV_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f) :
+    ∀ (os : List Operand), os.all (showOkV tys bd i) = true →
+      Safe (os.mapM readOperand) s fun vs s' => s' = s ∧
+        ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.flat
+  | [], _ => safe_pure _ _ _ ⟨rfl, fun _ h => by cases h⟩
+  | o :: os, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨ho, hos⟩ := h
+    simp only [showOkV] at ho
+    split at ho
+    · rename_i k hk
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at ho
+      rw [List.mapM_cons]
+      refine safe_bind _ _ s _ _ (opKindV_safe hinv hvw o k hk) ?_
+      rintro v s1 ⟨hs1, hv⟩
+      subst hs1
+      refine safe_bind _ _ s1 _ _ (opsShowV_safe hinv hvw os hos) ?_
+      rintro vs s2 ⟨hs2, hvs⟩
+      subst hs2
+      refine safe_pure _ _ _ ⟨rfl, fun x hx => ?_⟩
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact ⟨k, hv, ho.1, ho.2⟩
+      · exact hvs x hx
+    · cases ho
+
+/-- A `print` of operands of `showOkV` has no UB; it changes only the output. -/
+theorem printV_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
+    (ops : Array Operand) (h : ops.toList.all (showOkV tys bd i) = true) :
+    Safe (execStmt env bd (.Print ops)) s fun _ s' => ∃ o, s' = { s with out := o } := by
+  simp only [execStmt]
+  refine safe_bind _ _ s _ _ (opsShowV_safe hinv hvw _ h) ?_
+  rintro vs s1 ⟨hs1, hvs⟩
+  subst hs1
+  refine safe_bind _ _ s1 _ _ (safe_mapM_keep _ _ s1 fun v hv => ?_) ?_
+  · obtain ⟨k, hk, ha, -⟩ := hvs v hv
+    exact showVal_safe env _ k v true 0 s1 hk (htys ▸ ha)
+  · rintro parts s2 hs2
+    subst hs2
+    refine safe_bind _ _ s2 _ (fun _ s' => ∃ o, s' = { s2 with out := o }) ?_ ?_
+    · exact ⟨_, rfl⟩
+    · rintro _ s3 ⟨o, rfl⟩
+      refine safe_bind _ _ _ _ _ (safe_forIn_keep _ _ _ _ fun v hv _ => ?_) ?_
+      rotate_left
+      · rintro _ s4 rfl
+        exact safe_pure _ _ _ ⟨o, rfl⟩
+      obtain ⟨k, hk, -, hd⟩ := hvs v hv
+      unfold Safe
+      simp only [run_bind, run_dropVal_flat v _ (flat_of_valOk hk hd), run_pure]
+      simp
+
 /-- The kind of an rvalue of the fragment in a frame with views: a use, a unary or a
 binary operator on operands of `opKindV`. -/
 def rvKindV (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy

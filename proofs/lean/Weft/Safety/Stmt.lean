@@ -33,7 +33,7 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
     capFree tys bd i l
   | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) &&
     freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l && capFree tys bd i l
-  | .Print ops => ops.toList.all (showOk tys bd i)
+  | .Print ops => ops.toList.all (showOkV tys bd i)
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local
   | _ => false
@@ -162,9 +162,9 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     simp only [stmtFrag] at hst
     have hc : c.run (bd.stmtOps (.Print ops)) = c := run_usesOnly c _ (usesOnly_flatMap _)
     have hi : i.run (StmtKind.initOps (.Print ops)) = i :=
-      run_usesOnly i _ (usesOnly_showInit _ hst)
+      run_usesOnly i _ (usesOnly_showInitV _ hst)
     rw [hc, hi]
-    exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
+    exact safe_mono _ s _ _ (printV_safe env htys hinv hvw ops hst) fun _ s' ⟨o, hs'⟩ => by
       subst hs'; exact ⟨f.cells, inv_out hinv o⟩
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst

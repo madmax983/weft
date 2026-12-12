@@ -285,7 +285,7 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
             | .Assign p (.Aggregate (.Struct _) _) => s!" into {tyName tys bd p.local}"
             | .Assign p (.Use o) =>
               s!" {(repr (Weft.Safety.opKindM tys bd i o)).pretty} into {tyName tys bd p.local} {(repr (Weft.Safety.kindOf tys bd p.local)).pretty} cell {c0.run (Weft.Safety.stmtsOps bd blk k) |>.has p.local}"
-            | .Print ops => match ops.toList.find? (fun o => !Weft.Safety.showOk tys bd i o) with
+            | .Print ops => match ops.toList.find? (fun o => !Weft.Safety.showOkV tys bd i o) with
               | some o => s!" {operandName o}" ++ (match o with
                 | .Copy q | .Move q => s!" of type {tyName tys bd q.local}"
                 | _ => "")

@@ -886,6 +886,26 @@ entry call.
   (89 with a call).
   205 theorems. Mutations m7zt-m7zw (step B) and m7zx-m7zzd (step C).
 
+### 4.4l M7 design, part 6: captured values in more places
+
+The single-reason refusals of the accepted corpus programs (`weftir why`) that are
+closures or function values: calls of values (27 bodies), closure aggregates (24),
+function fields of an environment as arguments (23), writes to environment fields (7),
+`print` of environment fields (3).
+
+- Step 1: `print` reads environment fields (`showOkV`: an operand of `opKindV` of a
+  flat kind; `printV_safe` takes `ViewVals`).
+- Step 2: kept function values. A field of function type gets the sources of the
+  captured local (a table in `Tys`, computed by rounds and checked at each closure
+  aggregate). Reads `l = copy env.j`, calls `call (copy env.j)(..)`, and function
+  arguments `copy env.j`.
+- Step 3: `call (move f)()` of a closure that owns no cell (a trial with no proof adds
+  3 bodies).
+
+**As built (part 6, step 1).** 413 bodies in the scalar fragment, 300 in the program
+fragment (89 with a call); over all 420 corpus files (with the programs that the
+checker rejects) the gain is 67 bodies in each fragment. Mutation m7zze.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -206,3 +206,5 @@ Weft.Safety.entryArgsB_sound
 Weft.Safety.vecEntryB_sound
 Weft.Safety.entry_lite
 Weft.Safety.mem_envOps
+Weft.Safety.opsShowV_safe
+Weft.Safety.printV_safe
