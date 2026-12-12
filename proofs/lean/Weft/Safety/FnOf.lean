@@ -19,15 +19,6 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- Local `l` has a function type. -/
-def fnOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
-  match bd.locals[l]? with
-  | some d =>
-    match STy.unfold tys 64 (.mk d.ty []) with
-    | some (.Fn _, _) => true
-    | _ => false
-  | none => false
-
 /-- The value shape of a function local: none. -/
 theorem vtyOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = true) :
     ∀ d, bd.locals[l]? = some d → vtyOf tys 16 (.mk d.ty []) = none := by

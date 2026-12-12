@@ -166,8 +166,8 @@ Weft.Safety.fn_assign_step
 Weft.Safety.call_step_value
 Weft.Safety.stack_call_value
 Weft.Safety.run_callClosure
-Weft.Safety.run_mkClosure_kept
-Weft.Safety.inv_keptFold
+Weft.Safety.run_mkClosure_cap
+Weft.Safety.inv_capFold
 Weft.Safety.capFree_ne
 Weft.Safety.keptClosed_has
 Weft.Safety.views_keep
@@ -188,3 +188,8 @@ Weft.Safety.vref_target
 Weft.Safety.VRefBelow.keepAt
 Weft.Safety.env_vref_rv_step
 Weft.Safety.env_vref_assign_step
+Weft.Safety.inv_capStep
+Weft.Safety.CapOk.keep
+Weft.Safety.CapOk.storeCell
+Weft.Safety.own_capAlloc
+Weft.Safety.foot_capture

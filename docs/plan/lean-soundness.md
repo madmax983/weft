@@ -761,6 +761,29 @@ captures of function values (sources of the env field from the maker).
 - Yield: 373 bodies in the scalar fragment, 293 in the program fragment (83 with a
   call), up from 361 and 283. Mutations m7zb-m7ze; m6j follows the new `pushB` line.
 
+**As built (part 3b, step 3).**
+- The IR makes a `ByRef` capture of a `Vec` as `_3 = &_1; _2 = closure c0(move _3)`.
+  The machine puts the value of `_3` (the address of the `Vec`) in a new capture cell.
+- A closure value keeps, for each `ByRef` field, a capture cell that holds the value of
+  a receiver to the `Vec` (`CapOk`, the second form of each field in `KeptOk`). The
+  receiver has the targets of the moved local, and they are targets of the function
+  local. `CapOk` is kept by each step (`CapOk.keep`, `CapOk.storeCell`); `inv_keep`,
+  `views_keep` and `chain_keep` now also keep the capture flags.
+- `targets` now has edges into function locals: from the function local or the
+  receivers that the assignment copies, moves or captures (`refEdges`). So `freeOf`
+  refuses a `Live`, a `Dead` or a move of a target while the function local has a
+  value, and a copy or a move of a function local must keep its targets.
+- `cloOpsOk` takes a `Move` of a whole receiver for a `ByRef` field: the receiver has a
+  value, is not kept, is free (`freeOf`), has the type of the field, and its targets are
+  targets of the function local. The moved locals are distinct.
+  `run_mkClosure_cap` and `inv_capFold` give the closure value and the invariant.
+  `own_capAlloc` keeps `OwnInv` when a capture cell is made.
+- A call of a function local asks a value in each target of the callee local (`callB`,
+  `ProgFrag.callv`), so a `ByRef` capture cell points to a `Vec` at the call
+  (`ViewsOk.cells` takes a capture cell).
+- Yield: 376 bodies in the scalar fragment, 296 in the program fragment (86 with a
+  call). Mutations m7zf-m7zk; m7c, m7d, m7p and m7zb follow the changed lines.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
