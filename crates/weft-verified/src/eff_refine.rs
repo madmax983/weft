@@ -28,9 +28,11 @@
 //!   chain has the slot of `v` live, with the `on abort` flag of `v`. The
 //!   scope of `v` does not end at `n`. If `n` gives `v` a new value, the
 //!   chain has an `Acquire` of the slot while the slot is still live. If
-//!   `n` can abort and does not end `v`, the chain has an abort point (a
-//!   call whose callee can perform a `once` operation, or a `resume` with
-//!   such a capability in scope) while the slot is still live, and the
+//!   `n` can abort, does not end `v`, and no local handler spares `v` at
+//!   `n` (`spared_at`: the abort does not reach `v`), the chain has an
+//!   abort point (a call whose callee can perform a `once` operation, or a
+//!   `resume` with such a capability in scope) while the slot is still
+//!   live, and the
 //!   abort point does not take the slot. A variable that the frame has no
 //!   slot for (the result of the body, a value of the frame around a
 //!   handled body), or that an abort path makes live into `n`, has no
@@ -279,7 +281,8 @@ pub open spec fn spec_live_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffR
                 at.len as int,
                 s as nat,
             )
-            &&& crate::flows::spec_flag(f.may_abort@, n) && !crate::flows_linear::spec_ends_linear(f, v, n) ==> spec_aborts_at(
+            &&& crate::flows::spec_flag(f.may_abort@, n) && !crate::flows_linear::spec_ends_linear(f, v, n)
+                && !crate::flows::spec_spared_at(f, v, n) ==> spec_aborts_at(
                 p,
                 blk,
                 at.first as int,
@@ -1370,7 +1373,7 @@ fn live_ok(
                     if (rb || ow) && !scan(p, b, first, len, s, Find::Acquire) {
                         return false;
                     }
-                    if ma && !ends && !scan(p, b, first, len, s, Find::Abort) {
+                    if ma && !ends && !sp && !scan(p, b, first, len, s, Find::Abort) {
                         return false;
                     }
                 }
