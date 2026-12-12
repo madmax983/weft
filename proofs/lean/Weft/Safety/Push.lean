@@ -52,7 +52,7 @@ theorem treeBufsL_snoc (h : Array (Option Val)) (n : Nat) :
 /-- A new heap that keeps the value of each cell and the tree buffers of the value of
 each cell keeps the invariant. -/
 theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a ↔ IsCell s a)
-    (hk : s'.kept = s.kept) (hsz : s'.heap.size = s.heap.size)
+    (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hsz : s'.heap.size = s.heap.size)
     (hcell : ∀ a, IsCell s a → s'.heap[a]? = s.heap[a]?)
     (htree : ∀ a, IsCell s a → ∀ w, s.heap[a]? = some (some w) →
       treeBufs s'.heap treeDepth w = treeBufs s.heap treeDepth w) :
@@ -65,7 +65,10 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
     · rename_i w hw; rw [htree a ha w hw]
     · rfl
   refine ⟨⟨fun a ha w hw => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
-    fun a b ha hb => ?_⟩, hB⟩
+    fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a ((hc a).mp ha),
+    fun a b ha hb => by
+      rw [hB a ((hc a).mp ha)] at hb; rw [hcp]; exact h.capB a b ((hc a).mp ha) hb,
+    by rw [hcp, hsz]; exact h.csz⟩, hB⟩
   · have ha' := (hc a).mp ha
     rw [hcell a ha'] at hw
     rw [htree a ha' w hw]; exact h.tree a ha' w hw
@@ -106,7 +109,7 @@ theorem own_bufStore {s : State} {b a : Addr} {vs : List Val} {x : Val} (h : Own
   have haL : a ∉ L := (List.nodup_cons.mp hnd).1
   have hS : ∀ y, y ≠ a → (storeCell s a (.list (vs ++ [x]))).heap[y]? = s.heap[y]? := by
     intro y hy; rw [storeCell_heap]; simp [Ne.symm hy]
-  refine own_same_trees h (fun _ => Iff.rfl) rfl (by simp [storeCell])
+  refine own_same_trees h (fun _ => Iff.rfl) rfl rfl (by simp [storeCell])
     (fun c hc => hS c fun e => hna (e ▸ hc)) fun c hc w hw => ?_
   by_cases ec : c = b
   · subst ec
@@ -238,7 +241,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   have hinvW : FrameInv tys bd W g1 (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)) :=
     inv_move hinv ⟨fs, hfrW⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
-      (by rw [hfrW]; show fs = s.frames.tail; rw [hfr]; rfl)
+      (capture_withTop _ _) (by rw [hfrW]; show fs = s.frames.tail; rw [hfr]; rfl)
   obtain ⟨-, old, ho, hcv⟩ := hinvW.live l b hbc
   have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)
   have hBW : bufsAt W.heap b = [] := by
@@ -258,10 +261,10 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
         g.chain = f.chain ∧ g.views = f.views) ∧ Foot f O s s' by
     unfold Safe at hW ⊢; rw [e]; exact hW
   refine safe_mono _ _ _ _ hd2 ?_
-  rintro _ s' ⟨htop, hheap, hkept, htl, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hcm⟩
   have h3 := inv_move (s' := s')
     (g := { g1 with pending := none, chain := false, block := n, stmt := 0 })
-    hst htop rfl rfl rfl hheap (by rw [hkept]; rfl)
+    hst htop rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)
     (by rw [htl]; show fs = W.frames.tail; rw [hfrW]; rfl)
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])

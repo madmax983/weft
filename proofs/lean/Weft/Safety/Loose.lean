@@ -32,10 +32,11 @@ theorem treeBufsL_snoc' (h : Array (Option Val)) (n : Nat) :
 def Loose (s : State) (vs : List Val) : Prop :=
   ∃ bx, treeBufsL s.heap treeDepth vs = some bx ∧ bx.Nodup ∧
     (∀ a, IsCell s a → ∀ y ∈ bx, y ∉ bufsAt s.heap a) ∧
-    ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false
+    (∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) ∧
+    ∀ y ∈ bx, s.capture.getD y false = false
 
 theorem loose_nil (s : State) : Loose s [] := by
-  refine ⟨[], by simp [treeBufsL], List.nodup_nil, ?_, ?_⟩ <;> simp
+  refine ⟨[], by simp [treeBufsL], List.nodup_nil, ?_, ?_, ?_⟩ <;> simp
 
 /-- A read of an operand from `s` to `s'` with value `v`: the state is the same and `v`
 has no buffers, or `v` is the value of a cell, and the cell holds `.moved` after it. -/
@@ -46,10 +47,11 @@ def MoveOut (s : State) (v : Val) (s' : State) : Prop :=
 /-- A read keeps the values so far loose, with the new value at the end. -/
 theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
     (hL : Loose s pre) (hm : MoveOut s v s') : Loose s' (pre ++ [v]) := by
-  obtain ⟨bx, hbx, hn, hd, ho⟩ := hL
+  obtain ⟨bx, hbx, hn, hd, ho, hcp⟩ := hL
   rcases hm with ⟨rfl, hv⟩ | ⟨c, hc, hcz, hv, rfl⟩
   · exact ⟨bx ++ [], treeBufsL_snoc' _ _ _ _ _ _ hbx hv, by simpa using hn,
-      fun a ha y hy => hd a ha y (by simpa using hy), fun y hy => ho y (by simpa using hy)⟩
+      fun a ha y hy => hd a ha y (by simpa using hy), fun y hy => ho y (by simpa using hy),
+      fun y hy => hcp y (by simpa using hy)⟩
   · obtain ⟨bc, hbc⟩ := Option.isSome_iff_exists.mp (h.tree c hc v hv)
     have hB : bufsAt s.heap c = bc := bufsAt_some hv hbc
     have hcO : ∀ y ∈ bc, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
@@ -66,7 +68,7 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
       rcases List.mem_append.mp hy with hy | hy
       · exact (ho y hy).1
       · exact (hcO y hy).1
-    refine ⟨bx ++ bc, ?_, ?_, ?_, ?_⟩
+    refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_⟩
     · have hbx' : treeBufsL (storeCell s c .moved).heap treeDepth pre = some bx :=
         treeBufsL_congr _ _ _ _ _ hbx fun y hy => hs1 y fun e => (ho y hy).1 (e ▸ hc)
       have hbc' : treeBufs (storeCell s c .moved).heap treeDepth v = some bc :=
@@ -91,6 +93,11 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
         · exact (ho y hy).2
         · exact (hcO y hy).2
       exact ⟨hyc, by simpa [storeCell] using this.1, this.2⟩
+    · intro y hy
+      show s.capture.getD y false = false
+      rcases List.mem_append.mp hy with hy | hy
+      · exact hcp y hy
+      · exact h.capB c y hc (hB ▸ hy)
 
 /-- The buffers of the value at index `j` are a part of the buffers of the list. -/
 theorem treeBufsL_get (h : Array (Option Val)) (n : Nat) :
@@ -151,8 +158,11 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
       S.heap[a]? = s.heap[a]? ∧ S.kept.getD a false = s.kept.getD a false)
     (hnew : ∀ (j : Nat) (hj : j < L.length), S.heap[s.heap.size + j]? = some (some L[j]))
     (hc : ∀ a, IsCell S a → IsCell s a ∨ s.heap.size ≤ a)
-    (hlt : ∀ a, IsCell s a → a < s.heap.size) : OwnInv S := by
-  obtain ⟨bx, hbx, hn, hd, ho⟩ := hL
+    (hlt : ∀ a, IsCell s a → a < s.heap.size)
+    (hcO : ∀ a : Addr, a < s.heap.size → S.capture.getD a false = s.capture.getD a false)
+    (hcN : ∀ a : Addr, s.heap.size ≤ a → S.capture.getD a false = false)
+    (hcsz : S.capture.size = S.heap.size) : OwnInv S := by
+  obtain ⟨bx, hbx, hn, hd, ho, hcp⟩ := hL
   -- The buffers of the loose values are old addresses: they keep their values.
   have hsame : ∀ y ∈ bx, S.heap[y]? = s.heap[y]? := fun y hy => (hold y (ho y hy).2.1).1
   -- The buffers of a new allocation: those of its value.
@@ -198,7 +208,7 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
         exact Or.inr ⟨_, hj, ea, bs, hbs, hy, hsub⟩
       · simp [bufsAt, Array.getElem?_eq_none h3] at hy
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne y hy hy' => ?_,
-    fun a y ha hy => ?_⟩
+    fun a y ha hy => ?_, fun a ha => ?_, fun a y ha hy => ?_, hcsz⟩
   · rcases hc a ha with h1 | h2
     · have hla := hlt a h1
       rw [(hold a hla).1] at hv
@@ -235,5 +245,12 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
     rcases hc y hcy with h1 | h2
     · exact o1 h1
     · exact absurd o2 (Nat.not_lt.mpr h2)
+  · rcases hc a ha with h1 | h2
+    · rw [hcO a (hlt a h1)]; exact h.capC a h1
+    · exact hcN a h2
+  · rcases memB a ha y hy with ⟨h1, hy1⟩ | ⟨j, hj, -, bs, -, hyb, hsub⟩
+    · rw [hcO y (h.out a y h1 hy1).2.1]; exact h.capB a y h1 hy1
+    · have hyb' := hsub.subset hyb
+      rw [hcO y (ho y hyb').2.1]; exact hcp y hyb'
 
 end Weft.Safety

@@ -243,7 +243,7 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
         h6', h7, h8, h11, h12, ?_⟩, ih _ hc (fun w hw => hh w (List.mem_cons_of_mem _ hw))
           (fun w hw => hsub w (List.mem_cons_of_mem _ hw))⟩
       refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
-        (own_sub hown rfl rfl fun a ⟨w, hw, l, hl⟩ => ⟨w, hsub w hw, l, hl⟩)
+        (own_sub hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ => ⟨w, hsub w hw, l, hl⟩)
       · intro l' a ha
         exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
       · intro w hw l' b hb
@@ -567,13 +567,13 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
         (by rw [hfr1])
         (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le
           (hlt w (by rw [hfr1] at hw; exact hw) l' b hb) hs1)).1)
-        (own_sub hG.own rfl rfl fun a ⟨w, hw, l', hl⟩ => by
+        (own_sub hG.own rfl rfl rfl fun a ⟨w, hw, l', hl⟩ => by
           rcases List.mem_cons.mp hw with rfl | hw
           · exact ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
               by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_self ..), l', hl⟩
           · exact ⟨w, by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw),
               l', hl⟩)
-      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl
+      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
   · rw [hfr']
@@ -685,13 +685,13 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         (by rw [hfr1])
         (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le
           (hlt w (by rw [hfr1] at hw; exact hw) l' b hb) hs1)).1)
-        (own_sub hG.own rfl rfl fun a ⟨w, hw, l', hl⟩ => by
+        (own_sub hG.own rfl rfl rfl fun a ⟨w, hw, l', hl⟩ => by
           rcases List.mem_cons.mp hw with rfl | hw
           · exact ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
               by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_self ..), l', hl⟩
           · exact ⟨w, by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw),
               l', hl⟩)
-      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl
+      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
   · rw [hfr']
@@ -912,6 +912,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPk : P.kept = s.kept := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).kept = _
     rw [kept_endState]; rfl
+  have hPc : P.capture = s.capture := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).capture = _
+    rw [capture_endState]; rfl
   have hPs : P.heap.size = s.heap.size := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).heap.size = _
     rw [size_endState, storeCell_size]
@@ -921,7 +924,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hownP : OwnInv P := by
     refine own_change hown1 (fun x ⟨w, hw, l', hl'⟩ =>
       ⟨w, by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw, l', hl'⟩)
-      (by rw [hPk]; rfl) (by rw [hPs, storeCell_size]) fun x hx => ?_
+      (by rw [hPk]; rfl)
+      (by show (endState (storeCell s a .moved) _).capture = _; rw [capture_endState])
+      (by rw [hPs, storeCell_size]) fun x hx => ?_
     rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
     · refine ⟨fun ⟨w, hw, l', hl'⟩ => (hnf w hw l' x hl').1 h, Or.inl (hcl1 x h)⟩
     · refine ⟨fun ⟨w, hw, l', hl'⟩ => hcb x (hcs w hw l' x hl') y hy hm,
@@ -935,7 +940,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n hfr he.body ha hv hown1 hcl1
     hnd1 hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
-  rintro _ s' ⟨htop, hheap, hkept, htl, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hcm⟩
   refine ⟨?_, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
@@ -1022,6 +1027,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hx : treeBufs P.heap treeDepth (.vec b0) = some bx :=
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
       refine store_vec_inv h1 l b hbc e hel hlsz b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
+        (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
         obtain ⟨w, hw, l', hl'⟩ := hz
@@ -1046,7 +1052,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         refine ⟨fun ⟨w, hw, l', hl'⟩ => o1 (hcs w hw l' y hl'), hPs ▸ o2, by rw [hPk]; exact o3⟩
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
-    h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
+    h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1])
+    (by rw [hcapt, ← hPc]; show _ = (dropBufs P.heap P b).capture; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
   have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
   -- A cell of a frame below the caller keeps its value.
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →

@@ -127,8 +127,8 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     (ho : s.heap[b]? = some (some old)) (hfl : Flat old) (hr : NoRegion env g.body) :
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
-      s'.heap = (storeCell s b v).heap ∧ s'.kept = s.kept ∧ s'.frames.tail = rest ∧
-      Calm s s' := by
+      s'.heap = (storeCell s b v).heap ∧ s'.kept = s.kept ∧ s'.capture = s.capture ∧
+      s'.frames.tail = rest ∧ Calm s s' := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -149,10 +149,11 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, htl, hcm⟩ := h
-    refine ⟨ht, ?_, ?_, ?_, hcm.trans (calm_withTop s g1)⟩
+    obtain ⟨ht, hh, hk, hcp, htl, hcm⟩ := h
+    refine ⟨ht, ?_, ?_, ?_, ?_, hcm.trans (calm_withTop s g1)⟩
     · rw [hh]; simp [storeCell, heap_withTop]
     · rw [hk]; simp [storeCell, kept_withTop]
+    · rw [hcp]; simp [storeCell, capture_withTop]
     · rw [htl]; simp [storeCell, withTop, hfr]
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
@@ -205,6 +206,10 @@ def popState (s : State) (bd : Body) (f : Frame) (rest : List SFrame) : State :=
 theorem kept_endState (s : State) (xs : List Addr) : (endState s xs).kept = s.kept := by
   rw [endState_eq]
 
+theorem capture_endState (s : State) (xs : List Addr) :
+    (endState s xs).capture = s.capture := by
+  rw [endState_eq]
+
 theorem frames_endState (s : State) (xs : List Addr) : (endState s xs).frames = s.frames := by
   rw [endState_eq]
 
@@ -236,7 +241,7 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
     Safe (execTerm env bd .Return) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (popState (storeCell s a .moved) bd f (.code g :: rest)) b v).heap ∧
-      s'.kept = s.kept ∧ s'.frames.tail = rest ∧ Calm s s' := by
+      s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ Calm s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have ho2 : s2.heap[b]? = some (some old) := by
@@ -260,11 +265,14 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, htl, hcm⟩ := h
-    refine ⟨ht, hh, ?_, htl, hcm.trans (calm_endState s1 _)⟩
-    rw [hk]
-    show (endState s1 (ownList s1 bd f)).kept = s.kept
-    rw [kept_endState]; rfl
+    obtain ⟨ht, hh, hk, hcp, htl, hcm⟩ := h
+    refine ⟨ht, hh, ?_, ?_, htl, hcm.trans (calm_endState s1 _)⟩
+    · rw [hk]
+      show (endState s1 (ownList s1 bd f)).kept = s.kept
+      rw [kept_endState]; rfl
+    · rw [hcp]
+      show (endState s1 (ownList s1 bd f)).capture = s.capture
+      rw [capture_endState]; rfl
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 end Weft.Safety

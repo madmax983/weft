@@ -943,6 +943,9 @@ theorem heap_withTop (s : State) (g : Frame) : (withTop s g).heap = s.heap := by
 theorem kept_withTop (s : State) (g : Frame) : (withTop s g).kept = s.kept := by
   unfold withTop; split <;> rfl
 
+theorem capture_withTop (s : State) (g : Frame) : (withTop s g).capture = s.capture := by
+  unfold withTop; split <;> rfl
+
 theorem cells_set (xs : Array (Option Addr)) (l j : LocalId) (x : Option Addr)
     (hl : l < xs.size) :
     (xs.set! l x)[j]? = if l = j then some x else xs[j]? := by

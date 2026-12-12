@@ -647,6 +647,13 @@ structure OwnInv (s : State) : Prop where
   disj : ∀ a a', IsCell s a → IsCell s a' → a ≠ a' → ∀ b ∈ bufsAt s.heap a, b ∉ bufsAt s.heap a'
   out : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
     ¬ IsCell s b ∧ b < s.heap.size ∧ s.kept.getD b false = false
+  /-- A capture cell (a `ByRef` capture of a closure, M7 part 3) is not a cell of a
+  frame. -/
+  capC : ∀ a, IsCell s a → s.capture.getD a false = false
+  /-- A capture cell is not a buffer of a cell. -/
+  capB : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → s.capture.getD b false = false
+  /-- The capture table has a flag for each address of the heap. -/
+  csz : s.capture.size = s.heap.size
 
 theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
     (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by

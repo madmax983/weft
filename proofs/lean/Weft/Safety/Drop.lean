@@ -175,6 +175,10 @@ theorem kept_dropState (h : Array (Option Val)) (s : State) (a : Addr) :
     (dropState h s a).kept = s.kept := by
   rw [dropState_eq]
 
+theorem capture_dropState (h : Array (Option Val)) (s : State) (a : Addr) :
+    (dropState h s a).capture = s.capture := by
+  rw [dropState_eq]
+
 /-- The drop of a cell keeps the invariant: the cell has no value after it and owns
 no buffer, and the buffers and values of the other cells stay. -/
 theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
@@ -220,7 +224,8 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
         refine bufsAt_some (by rw [same c hc' hne]; exact hv') ?_
         exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt c hc' hne b (hb0 ▸ hb)
   refine ⟨fun c hc' v hv => ?_, fun c hc' => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
-    fun c b hc' hb => ?_⟩
+    fun c b hc' hb => ?_, fun c hc' => ?_, fun c b hc' hb => ?_,
+    by rw [capture_dropState, size_dropState]; exact h.csz⟩
   · have hc1 := (hc c).mp hc'
     have hne : c ≠ a := fun e => by subst e; exact hnone v hv
     rw [same c hc1 hne] at hv
@@ -243,6 +248,12 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
       obtain ⟨o1, o2, o3⟩ := h.out c b ((hc c).mp hc') hb
       exact ⟨fun hb' => o1 ((hc b).mp hb'), by rw [size_dropState]; exact o2,
         by rw [kept_dropState]; exact o3⟩
+  · rw [capture_dropState]; exact h.capC c ((hc c).mp hc')
+  · rw [capture_dropState]
+    by_cases e : c = a
+    · subst e; rw [hba] at hb; cases hb
+    · rw [keepB c ((hc c).mp hc') e] at hb
+      exact h.capB c b ((hc c).mp hc') hb
 
 /-- `Dead l` of a plain local whose cell is not kept drops the cell: its buffers and
 the cell are freed, and the local has no cell after it. -/
@@ -288,7 +299,8 @@ theorem run_dead_kept (env : Env) (bd : Body) (s : State) (f : Frame) (l : Local
 /-- `Dead l` of a kept cell keeps the ownership invariant: the cell leaves the frame. -/
 theorem own_deadKept {s : State} {f : Frame} {l : LocalId} (h : OwnInv s) (ht : TopIs s f) :
     OwnInv (withTop s { f with cells := f.cells.set! l none }) := by
-  refine own_cells h (heap_withTop' _ _) (kept_withTop' _ _) fun b hb => Or.inl ?_
+  refine own_cells h (heap_withTop' _ _) (kept_withTop' _ _) (capture_withTop' _ _)
+    fun b hb => Or.inl ?_
   refine isCell_withTop_sub ht (fun l' b hb' => ⟨l', ?_⟩) hb
   simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hb'
   split at hb'
@@ -301,7 +313,8 @@ theorem own_deadDrop {s : State} {f : Frame} {l : LocalId} {a : Addr} (h : OwnIn
     (ht : TopIs s f) (ha : f.cells[l]? = some (some a)) :
     OwnInv (withTop (dropState s.heap s a) { f with cells := f.cells.set! l none }) := by
   have h1 := own_dropCell h (isCell_top ht ha)
-  refine own_cells h1 (heap_withTop' _ _) (kept_withTop' _ _) fun b hb => Or.inl ?_
+  refine own_cells h1 (heap_withTop' _ _) (kept_withTop' _ _) (capture_withTop' _ _)
+    fun b hb => Or.inl ?_
   refine isCell_withTop_sub (topIs_dropState _ s f a ht) (fun l' b hb' => ⟨l', ?_⟩) hb
   simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hb'
   split at hb'
@@ -327,7 +340,7 @@ theorem run_dropVal_cell (s : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc 
 /-- A heap that changes only at addresses that are not cells and that no cell owns
 keeps the invariant. -/
 theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → IsCell s a)
-    (hk : s'.kept = s.kept) (hsz : s'.heap.size = s.heap.size)
+    (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hsz : s'.heap.size = s.heap.size)
     (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧
       ∀ a, IsCell s' a → x ∉ bufsAt s.heap a) : OwnInv s' := by
   have same : ∀ x : Addr, IsCell s' x → s'.heap[x]? = s.heap[x]? := by
@@ -355,7 +368,9 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
         refine bufsAt_some (by rw [same a ha]; exact hv') ?_
         exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
-    fun a b ha hb => ?_⟩
+    fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a (hc a ha),
+    fun a b ha hb => by rw [keepB a ha] at hb; rw [hcp]; exact h.capB a b (hc a ha) hb,
+    by rw [hcp, hsz]; exact h.csz⟩
   · have ha' := hc a ha
     rw [same a ha] at hv
     obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
@@ -404,9 +419,10 @@ invariant: the old buffers of `b` are free, and `x` brings its own buffers `bx`.
 theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : OwnInv s)
     (hb : IsCell s b) (hsz : b < s.heap.size) (hx : treeBufs s.heap treeDepth x = some bx)
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
-    (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) :
+    (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
+    (hcp : ∀ y ∈ bx, s.capture.getD y false = false) :
     OwnInv (storeCell (dropBufs s.heap s b) b x) := by
-  have hT := own_store h hb hsz hx hn (fun a' ha' _ => hd a' ha') ho
+  have hT := own_store h hb hsz hx hn (fun a' ha' _ => hd a' ha') ho hcp
   have hfr := freed_dropBufs s.heap s b
   have hcS : ∀ y, IsCell (storeCell (dropBufs s.heap s b) b x) y ↔ IsCell s y := by
     intro y
@@ -417,8 +433,10 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     intro y hy
     rw [storeCell_heap, storeCell_heap, hfr.2.2 y, hfr.2.1]
     simp [hy]
-  refine own_change2 hT (fun a ha => (hcS a).mp ha) ?_ ?_ ?_
+  refine own_change2 hT (fun a ha => (hcS a).mp ha) ?_ ?_ ?_ ?_
   · show (dropBufs s.heap s b).kept = s.kept
+    rw [hfr.1]
+  · show (dropBufs s.heap s b).capture = s.capture
     rw [hfr.1]
   · simp [storeCell, hfr.2.1]
   · intro y hy

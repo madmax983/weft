@@ -22,7 +22,8 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     (e : VTy) (he : vecOf tys bd l = some e) (hsz : l < i.size) (a0 : Addr) (bx : List Addr)
     (hx : treeBufs s.heap treeDepth (.vec a0) = some bx) (hn : bx.Nodup)
     (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
-    (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) :
+    (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
+    (hcp : ∀ y ∈ bx, s.capture.getD y false = false) :
     FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0)) f c (i.run (setOps l)) := by
   have hfr := freed_dropBufs s.heap s b
   have hbsz : b < s.heap.size := addr_lt h hb
@@ -84,7 +85,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       have nx : x ≠ l := fun e' => by subst e'; rw [vecOf_of_kind hk] at he; cases he
       exact keeps_of_eq (hcell x a hx nx)
   · rw [hSk, hSz]; exact h.ksz
-  · exact own_store_drop h.own hcb hbsz hx hn hd ho
+  · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp
   · intro x hx hvx
     by_cases ex : x = l
     · subst ex; exact ⟨b, a0, hb, hSb⟩
@@ -227,7 +228,8 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
       by_cases ea : al = ax
       · rw [ea, hB1x] at hy; cases hy
       · rw [hB1 al hcl1 ea] at hy; exact hO l al hal y hy
-    refine ⟨store_vec_inv hinv1 l al hal e he (by rw [size_run]; exact hsz) b0 bs hx1 hn1 hd1 ho1,
+    refine ⟨store_vec_inv hinv1 l al hal e he (by rw [size_run]; exact hsz) b0 bs hx1 hn1 hd1 ho1
+      (fun y hy => hinv.own.capB ax y hcx (hB ▸ hy)),
       foot_trans hf1 (foot_trans (foot_dropBufs f s1 al hO1) (foot_storeCell f _ l al _ hal))⟩
   | .Use (.Copy _), h => simp [vecRvOk] at h
   | .Use (.Const _), h => simp [vecRvOk] at h

@@ -181,10 +181,19 @@ structure SlotInv (F : Val → Prop) (s0 : State) (n : Nat) (Q : LocalId → Val
     p.1[l₂]? = some (some a) → l₁ = l₂
   /-- Each new allocation holds a value that keeps `F`. -/
   newflat : ∀ a : Addr, s0.heap.size ≤ a → ∀ v, p.2.heap[a]? = some (some v) → F v
+  /-- The capture flags (M7 part 3): the old flags stay, a new address has none. -/
+  oldc : ∀ a : Addr, a < s0.heap.size → p.2.capture.getD a false = s0.capture.getD a false
+  newc : ∀ a : Addr, s0.heap.size ≤ a → p.2.capture.getD a false = false
+  csz : p.2.capture.size = p.2.heap.size
 
 theorem slotInv_init (F : Val → Prop) (s0 : State) (n : Nat) (Q : LocalId → Val → Prop)
-    (hk : s0.kept.size ≤ s0.heap.size) : SlotInv F s0 n Q (Array.replicate n none, s0) := by
-  refine ⟨by simp, Nat.le_refl _, hk, fun _ _ => ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_⟩
+    (hk : s0.kept.size ≤ s0.heap.size) (hc : s0.capture.size = s0.heap.size) :
+    SlotInv F s0 n Q (Array.replicate n none, s0) := by
+  refine ⟨by simp, Nat.le_refl _, hk, fun _ _ => ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_,
+    fun _ _ => rfl, fun a ha => by
+      simp only [Array.getD]
+      have : ¬ a < s0.capture.size := Nat.not_lt.mpr (hc ▸ ha)
+      simp [this], hc⟩
   · intro a ha
     simp only [Array.getD]
     have : ¬ a < s0.kept.size := Nat.not_lt.mpr (Nat.le_trans hk ha)
@@ -211,7 +220,10 @@ theorem slotInv_step {F : Val → Prop} {s0 : State} {n : Nat} {Q : LocalId → 
     obtain ⟨-, w, hw, -⟩ := hcell j b hb
     exact lt_of_getElem? hw
   refine ⟨by simp [h.size], by simp [allocState]; omega,
-    by simp [allocState]; omega, ?_, ?_, h.frames, ?_, ?_, ?_⟩
+    by simp [allocState]; omega, ?_, ?_, h.frames, ?_, ?_, ?_,
+    fun a ha => by simp only [allocState]; rw [getD_push_false]; exact h.oldc a ha,
+    fun a ha => by simp only [allocState]; rw [getD_push_false]; exact h.newc a ha,
+    by simp only [allocState, Array.size_push, h.csz]⟩
   · intro a ha
     obtain ⟨h1, h2⟩ := hold a ha
     refine ⟨?_, ?_⟩
@@ -773,7 +785,8 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   have hk1 : s1.kept = s.kept := kept_withTop _ _
   have hP := slotInv_args (F := fun _ => True) (s0 := s1) (n := cb.locals.size)
     (Q := ArgR tys cb s) _ (fun x hx => ⟨trivial, Or.inr (hty x hx)⟩) _
-    (slotInv_init _ s1 _ _ (by rw [hh1, hk1]; exact hks))
+    (slotInv_init _ s1 _ _ (by rw [hh1, hk1]; exact hks)
+      (by rw [hh1, show s1.capture = s.capture from capture_withTop _ _]; exact hown.csz))
   have hsz : (argCells cb vs s1).1.size = cb.locals.size := argCells_size cb vs s1
   have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
     trivial (Or.inl ⟨rfl, rfl⟩)
@@ -863,8 +876,12 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   · -- The new cells own the buffers of the arguments.
     have hL' : Loose s (vs ++ [.moved]) :=
       loose_moveOut hown hL (Or.inl ⟨rfl, flat_tree _ flat_moved⟩)
+    have hc1 : s1.capture = s.capture := capture_withTop _ _
     refine own_extend_loose hown (vs ++ [.moved]) hL' ?_ (fun a ha => ?_) (fun j hj => ?_)
-      (fun a ha => ?_) hlt
+      (fun a ha => ?_) hlt (fun a ha => ?_) (fun a ha => ?_) hP2.csz
+    rotate_left 4
+    · have := hP2.oldc a (hh1 ▸ ha); rw [hc1] at this; exact this
+    · exact hP2.newc a (hh1 ▸ ha)
     · rw [hSh]; simp [allocState, hPsz]; omega
     · rw [hSh, hSk]
       have := hP2.old a (hh1 ▸ ha)
