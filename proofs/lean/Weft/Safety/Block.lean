@@ -406,6 +406,9 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   /-- Each init annotation keeps the captured locals of its closure values (M7 part
   2). -/
   closed : ∀ (b : BlockId) (i0 : Cells), ia[b]? = some (some i0) → keptClosed tys bd i0 = true
+  /-- No block jumps to the entry block (M7 part 5: a frame is at its entry block only
+  before its first step out of it). -/
+  entry : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -426,6 +429,12 @@ theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
   obtain ⟨fs, h⟩ := ht
   simp only [setTop, run_modify, withTop, h]
 
+/-- The new position `g` of a frame after a step from `f` in body `bd`: the same views
+and owned cells, and the same block or a successor of the block (M7 part 5). -/
+def Moved (bd : Body) (f g : Frame) : Prop :=
+  g.views = f.views ∧ g.owned = f.owned ∧
+    (g.block = f.block ∨ ∃ blk, bd.blocks[f.block]? = some blk ∧ g.block ∈ blk.term.kind.succs)
+
 /-- A `Goto` to a successor of a block of the fragment from the end of the block comes
 to the start of the successor. -/
 theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
@@ -437,7 +446,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hinv : FrameInv tys bd s f (c0.run (bd.blockOps blk))
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
     Safe (goto env b) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         Foot f O s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
@@ -452,7 +461,8 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
-    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, rfl⟩, foot_frames f s s' hh hk hcp htl hcm⟩
+    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, ⟨rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
+    foot_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
 
@@ -486,7 +496,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
       StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (step env) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         Foot f O s s' := by
   obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
@@ -528,7 +538,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       · exact Or.inl ⟨l', h'⟩
       · rw [heap_withTop] at h'; exact Or.inr h'
     refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, rfl⟩, hfoot⟩
+      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, Or.inl rfl⟩⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
   · rename_i hk
@@ -557,7 +567,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         Foot f O s s1 → ∀ b, b ∈ blk.term.kind.normalSuccs →
         Safe (goto env b) s1 fun _ s' =>
           (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧
-            g.chain = f.chain ∧ g.views = f.views) ∧ Foot f O s s' := by
+            g.chain = f.chain ∧ Moved bd f g) ∧ Foot f O s s' := by
       intro s1 h1 hf1 b hs
       refine safe_mono _ s1 _ _ (goto_at (O := O) env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
         hc0 hi0 b (List.mem_append_left _ hs) (fun blk' h' => by
@@ -633,19 +643,25 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
     match bd.blocks[b]?, ca[b]?, ia[b]? with
     | some blk, some (some c0), some (some i0) => blk.cleanup || blockFragB tys bd c0 i0 blk
     | _, _, _ => true) &&
-  (List.range ia.size).all fun b =>
+  ((List.range ia.size).all fun b =>
     match ia[b]? with
     | some (some i0) => keptClosed tys bd i0
-    | _ => true
+    | _ => true) &&
+  bd.blocks.toList.all fun blk => !blk.term.kind.succs.contains bd.entry
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨⟨hc, hi⟩, hb⟩, hk⟩ := h
-  refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?_, fun b i0 hi0 => ?_⟩
+  obtain ⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩ := h
+  refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?_, fun b i0 hi0 => ?_,
+    fun b blk hblk hm => ?_⟩
   rotate_left
   · have := hk b (lt_of_getElem? hi0)
     rw [hi0] at this; exact this
+  · have := he blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+    simp only [Bool.not_eq_true'] at this
+    rw [List.contains_iff_mem.mpr hm] at this
+    cases this
   intro b blk c0 i0 hblk hc0 hi0 hcl
   have := hb b (lt_of_getElem? hblk)
   rw [hblk, hc0, hi0] at this

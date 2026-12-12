@@ -367,7 +367,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hd : List.Pairwise Disj s.frames) (hvw : ViewsOk tys bd s f ws)
     (hstep : Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
-        g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+        g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
       Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   refine safe_mono _ s _ _ hstep ?_
@@ -395,7 +395,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hcap := foot_capture hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own hfr
     (fun b hb => hb) hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgc ▸ hch, hgb ▸ ?_, ?_,
-    views_keep hvw hgv hnew (fun w hw y a hy => (hbelow w hw y a hy).1) hcap⟩
+    views_keep hvw hgv.1 hnew (fun w hw y a hy => (hbelow w hw y a hy).1) hcap⟩
   · exact chain_keep _ f.body hc hbelow hcap hks
       hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
       (fun w hw => by rw [hxs]; exact List.mem_cons_of_mem _ hw)

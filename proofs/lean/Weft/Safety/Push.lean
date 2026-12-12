@@ -216,7 +216,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env v) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
-        g.chain = f.chain ∧ g.views = f.views) ∧ Foot f O s s' := by
+        g.chain = f.chain ∧ Moved bd f g) ∧ Foot f O s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -260,7 +260,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   rw [hdrop] at hd2
   suffices hW : Safe (deliver env v) W fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
-        g.chain = f.chain ∧ g.views = f.views) ∧ Foot f O s s' by
+        g.chain = f.chain ∧ Moved bd f g) ∧ Foot f O s s' by
     unfold Safe at hW ⊢; rw [e]; exact hW
   refine safe_mono _ _ _ _ hd2 ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hcm⟩
@@ -285,7 +285,8 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
-    rfl, rfl, by simp [hch], rfl⟩, ?_⟩
+    rfl, rfl, by simp [hch],
+    ⟨rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩⟩⟩, ?_⟩
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = s.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]; exact congrArg Array.size (heap_withTop _ _)
@@ -391,7 +392,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
       PushOk tys bd (i0.run (stmtsInit blk blk.stmts.size)) args l)
     (hO : ∀ a : Addr, IsCell s a → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         Foot f O s s' := by
   obtain ⟨hb, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, htys⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -461,7 +462,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     rw [run_callFn_native env fn d _ _ _ s2 f ⟨fs, hfr2⟩ hd hdb hi hx (.inl hn), hn, run_bind,
       run_native_push env s2 b a vs xv h2b h2a]
   have ht' := safe_mono _ _ _ (fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         Foot f O s s') ht fun _ s' ⟨⟨g, hg, hgc, hgb, hgch⟩, hf4⟩ =>
       ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h⟩, hgb, hgch⟩,
         foot_trans hf1 (foot_trans hf2 (foot_trans
@@ -489,7 +490,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     (hok : ∀ i0, ia[f.block]? = some (some i0) →
       LenOk tys bd (i0.run (stmtsInit blk blk.stmts.size)) args l) :
     Safe (step env) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         Foot f O s s' := by
   obtain ⟨hb, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, htys⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -540,7 +541,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
       StateT.run (ExceptT.run (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env (.int m))) s1 := by
     rw [run_callFn_native env fn d _ _ _ s1 f ⟨fs, hfr1⟩ hd hdb hi hx (.inr hn), hn, run_bind, hm]
   have ht' := safe_mono _ _ _ (fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         Foot f O s s') ht fun _ s' ⟨⟨g, hg, hgc, hgb, hgch⟩, hf4⟩ =>
       ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h⟩, hgb, hgch⟩,
         foot_trans hf1 hf4⟩
