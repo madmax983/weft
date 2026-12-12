@@ -691,8 +691,8 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
         &cx.w,
         f.has_signature,
         &rooted,
-        &f.declared_mut,
-        &f.shared_root,
+        cx.tables.declared_mut,
+        cx.tables.shared_root,
     )?;
     out.unauthorized_mut
         .extend(ids2::<NodeId, PlaceId>(&hits.unauthorized)?);
@@ -701,7 +701,8 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
     // W0312: the verified `sig_rules::alias_conflict` (exactly
     // `alias_conflict(P, M, A)` of the spec).
     let mut calls = 0;
-    let conflicts = sig_rules::alias_conflict(&cx.w, &f.call_mut, &f.call_arg, &mut calls)?;
+    let conflicts =
+        sig_rules::alias_conflict(&cx.w, cx.tables.call_mut, cx.tables.call_arg, &mut calls)?;
     cx.overlaps_calls
         .set(cx.overlaps_calls.get().saturating_add(calls));
     out.alias_conflict.extend(conflicts);
@@ -712,16 +713,24 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
 /// that a returned value or a place field gets. `None` if an index of the
 /// facts is out of range.
 fn args(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
-    let f = cx.f;
     // W0203, W0204, W0605, W0406: the verified `sig_rules` decisions. Each
     // result is exactly the relation of the spec: `arg_outside(P, I, A)`,
     // `ref_outside(P, A)` and `not_uniq(P, I)`.
-    out.arg_outside
-        .extend(sig_rules::arg_outside(&cx.w, &f.arg_at, &f.param_in)?);
-    out.ref_outside
-        .extend(sig_rules::ref_outside(&cx.w, &f.ref_at, &f.ref_in)?);
-    out.not_uniq
-        .extend(sig_rules::not_uniq(&cx.w, &f.uniq_param, &f.arg_aliased)?);
+    out.arg_outside.extend(sig_rules::arg_outside(
+        &cx.w,
+        cx.tables.arg_at,
+        cx.tables.param_in,
+    )?);
+    out.ref_outside.extend(sig_rules::ref_outside(
+        &cx.w,
+        cx.tables.ref_at,
+        cx.tables.ref_in,
+    )?);
+    out.not_uniq.extend(sig_rules::not_uniq(
+        &cx.w,
+        cx.tables.uniq_param,
+        cx.tables.arg_aliased,
+    )?);
     Some(())
 }
 
@@ -830,10 +839,10 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
         fork: &flags.fork,
         nonportable: &flags.nonportable,
         uniq: &flags.uniq,
-        captures: &f.captures,
-        mut_through: &f.mut_through,
-        opaque: &f.opaque,
-        spawns_in: &f.spawns_in,
+        captures: cx.tables.captures,
+        mut_through: cx.tables.mut_through,
+        opaque: cx.tables.opaque,
+        spawns_in: cx.tables.spawns_in,
     };
     let hits = task_modes::fork_captures(&tf)?;
     r.violations.nonportable_capture.extend(hits.nonportable);

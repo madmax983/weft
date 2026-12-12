@@ -1156,8 +1156,8 @@ fn w0312_a_lent_place_pairs_with_the_other_arguments() {
 }
 
 /// The pairwise step facts are the pairs of one class: a wide struct gives
-/// one `step_alias` and one `step_within` fact per field, and the bridge
-/// compares a number of pairs that is linear in the fields.
+/// one `step_alias` and one `step_within` fact per field. The release scale
+/// test `step_facts_of_a_wide_struct_are_fast` checks the work.
 #[test]
 fn step_facts_of_a_wide_struct_are_linear() {
     let mut b = B::new();
@@ -1190,12 +1190,65 @@ fn step_facts_of_a_wide_struct_are_linear() {
     assert!(within.contains(&format!("{:?}", [sym(lo), sym(elem)])));
     assert!(!within.contains(&format!("{:?}", [sym(elem), sym(lo)])));
     assert_eq!(within.len(), n + 5, "{:?}", &within[n..]);
-    // The work: each group compares each pair of its places.
-    let compared: usize = bridge::step_groups(&b.f)
-        .values()
-        .map(|g| g.len() * g.len())
-        .sum();
-    assert!(compared <= n + 16, "{compared} pairs for {n} fields");
+}
+
+/// The verified step pairs (`input_facts::step_pairs`) are exactly the
+/// pairs of places with one root, one depth and last steps that alias or
+/// are one within the other. The test compares all pairs of a mix of
+/// steps: fields, variants, elements, split sides and pointer targets, on
+/// two roots and at two depths.
+#[test]
+fn the_step_pairs_are_the_related_pairs() {
+    use weft_verified::places::{step_alias, step_within};
+    let mut b = B::new();
+    let mut tops = Vec::new();
+    for r in 0..2 {
+        let root = if r == 0 { b.param("a") } else { b.local("b") };
+        tops.push(root);
+        for id in 0..3 {
+            let f = b.field(root, id, &format!("f{id}"));
+            tops.push(f);
+        }
+    }
+    for p in tops {
+        b.elem(p);
+        b.seg(p, false);
+        b.seg(p, true);
+        for kind in [
+            StepKind::Variant { id: 0 },
+            StepKind::Variant { id: 1 },
+            StepKind::Deref,
+        ] {
+            b.f.child(
+                p,
+                Step {
+                    kind,
+                    unstable: true,
+                },
+                "x",
+            );
+        }
+    }
+    let t = b.f.tables();
+    let got: BTreeSet<(usize, usize, bool, bool)> = weft_verified::input_facts::step_pairs(&t)
+        .iter()
+        .map(|e| (e.a, e.b, e.alias, e.within))
+        .collect();
+    let mut want = BTreeSet::new();
+    for (i, p) in b.f.places.iter().enumerate() {
+        for (j, q) in b.f.places.iter().enumerate() {
+            if let (Some(x), Some(y)) = (p.steps.last(), q.steps.last()) {
+                if p.root == q.root && p.steps.len() == q.steps.len() {
+                    let (al, wi) = (step_alias(x, y), step_within(x, y));
+                    if al || wi {
+                        want.insert((i, j, al, wi));
+                    }
+                }
+            }
+        }
+    }
+    assert!(want.len() > 100, "{} pairs", want.len());
+    assert_eq!(got, want);
 }
 
 #[test]

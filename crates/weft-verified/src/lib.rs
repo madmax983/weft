@@ -21,6 +21,7 @@ pub mod flows_moves;
 pub mod flows_multi;
 pub mod glue;
 pub mod ids;
+pub mod input_facts;
 pub mod ir_cells;
 pub mod ir_embed;
 pub mod ir_held;

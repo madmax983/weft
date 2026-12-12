@@ -14190,6 +14190,57 @@ the two; the conversion of a name to its bytes (`str::as_bytes`, with the vstd s
 checks of W0705 do not go through the mirror of `rows_link` (they decide the Datalog
 relation directly).
 
+The input facts as built (track P, 2026-12-12). The spec read its input facts from
+`bridge::each_fact`, and the verified checks read the tables. Two pieces of code read
+the records of `FnFacts`, and only the agreement tests compared them. Now one source
+gives both:
+
+- **The tables have all the input relations.** `Tables` also has `reads_at`,
+  `joined_at`, `task_reads`, `task_writes`, `mut_through`, `kept`, `spawns_in`,
+  `opaque`, `declared_mut`, `shared_root`, `call_mut`, `arg_at`, `param_in`,
+  `uniq_param`, `arg_aliased`, `ref_at` and `ref_in`, by reference (the macro
+  `tables!`). `rules.rs` gives these fields of the tables to the verified rules
+  (`sig_rules`, `task_modes`).
+- **The bridge reads the tables.** `each_fact` reads `FnFacts::tables` and
+  `FnFacts::eff_tables`: the values that the verified checks read. The name of a
+  relation of the tables is the name of its field (`stringify!`), so a name and a field
+  cannot go apart. The variable flags come from `Tables::vars`, `task(T)` and
+  `fork_task(T)` from the verified `tables::task_flags`, and the handlers, the effect
+  names and the flags of the signature from `EffTables`.
+- **The facts of the places are verified (`crates/weft-verified/src/input_facts.rs`).**
+  `place_facts` gives `unstable(P)`, `wildcard(P)`, `one_place(P)` and
+  `param_rooted(P)` (`s_place_facts`). `step_pairs` gives `step_alias(P, Q)` and
+  `step_within(P, Q)` exactly (`s_step_pairs`: each pair has the two flags of the
+  spec, and no pair is missing). It sorts the places by the key (depth, root, class of
+  the last step) with `sorted::sort_index`, and each place compares its last step with
+  the places of its key (`lower_bound`, `lemma_run`). Steps of different classes have
+  no relation (`places::lemma_step_class`), so no pair is lost. The bridge only sorts
+  the pairs into the order of root, depth and place.
+- **The theorem (`proofs/link/src/input_link.rs`).** The verified rules name their
+  input relations "as the bridge gives them": `w0301::s_parent`, `s_unstable`,
+  `s_wildcard`, `s_one_place`, `w0301::s_step_alias` and `sig_rules::s_step_within`.
+  `thm_input_places` proves that on the rows of the tables (`spec_rows_of`) and their
+  `WFacts` (`spec_w_of`), the bridge gives exactly these relations. Vacuity guard:
+  `ex_input_places_not_vacuous`.
+
+The facts of the corpus do not change: `facts_text` of each body of `tests/programs`
+is the same text, byte for byte, before and after. The test
+`the_step_pairs_are_the_related_pairs` compares `step_pairs` with all pairs of a mix
+of steps. The release scale test `step_facts_of_a_wide_struct_are_fast` (100000
+fields of one root, bound 1 s) holds.
+
+Mutations `bt1` to `bt8` change `step_pairs`, the key of a place, `place_facts`, the
+specs `s_place_facts`, `s_step_pairs` and `s_comparable`, and a proof step of
+`thm_input_places`. Each is caught. Counts: COUNTS.
+
+What stays trusted: `FnFacts::tables` and `FnFacts::eff_tables` build the records of
+the places, the variables, the kinds and the handlers (one line for each field). These
+records are now the input of both the checker and the spec, so they are the facts. The
+text of the Datalog facts (the `Display` of an id, the names `once_var` and
+`std_effect`) is trusted. The homes of the variables (`ir_held`) are not a copy of the
+facts: they are a premise of `held_link` on the stores of the IR, and the verified
+`ir_held::held_ok` checks the loads against them on each call.
+
 The sorted indexes as built (track P, 2026-12-08, review of PR #272). The indexes by
 hash had a worst case that a program can make: keys with equal hashes go into one
 bucket, and a look-up reads all the keys of its bucket. The byte hash `h * 31 + b`
