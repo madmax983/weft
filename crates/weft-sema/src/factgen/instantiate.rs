@@ -4168,7 +4168,9 @@ impl Inst<'_> {
     ///   `multi` resume can copy the frames of the clause, issues #94, #95).
     /// - R-RT-FAIL: a handler of the program handles `Fail`. The failure of
     ///   the deadline then can run a clause of a local handler at the call.
-    /// - R-RT-TASK: the program has a spawn site, a `fork` or a `scope`. For
+    /// - R-RT-TASK: the program has a spawn site, a `fork` or a `scope`, and
+    ///   a task can live while the block runs ([`rt_task_free`], the local
+    ///   form of track P stage F16b). For
     ///   `sim.run` the rest of the handled body would start its tasks on the
     ///   scheduler of the simulation; for `with_timeout` the deadline can cut
     ///   the rest while a task that it started lives on. The facts of the
@@ -4271,8 +4273,8 @@ impl Inst<'_> {
                     .effects()
                     .get(x.effect.index())
                     .is_none_or(|e| e.identity == super::frames::FAIL)
-        }) || !p.spawns.is_empty()
-            || !p.scopes.is_empty()
+        }) || !((p.spawns.is_empty() && p.scopes.is_empty())
+            || rt_task_free(p, &self.tys, h, b, k))
         {
             return None;
         }
@@ -8896,12 +8898,142 @@ fn handled_chain_clause(p: &Program, b: BodyId) -> Option<BodyId> {
     None
 }
 
+/// R-RT-TASK of [`Inst::resume_run`], the local form (track P stage F16b):
+/// true if no task lives while the block `k` of clause body `b` of handler
+/// `h` runs. Fail-closed. Each of these must be true:
+///
+/// 1. The site of `h` is the body of a function `f`. Each body that calls `f`,
+///    or a function that calls `f` through direct calls, is the body of a
+///    function or of a test (not a scope body, a handled body, a clause body
+///    or a closure body). So no frame below the run of `f` is a scope body,
+///    a task or the rest of a handled body: each task of these frames ended.
+///    (R-REC refuses a function value of each such function.)
+/// 2. The bodies of `h` (the handled body and the clauses), the bodies inside
+///    them, and the bodies of each function that they reach through direct
+///    calls start no task: no `scope`, spawn, join, detach or `fork`. They
+///    run no function value and name no function. A call of a function with
+///    no body (an intrinsic or an extern function) takes no function value,
+///    but the call at `k`, which runs the resumer.
+///
+/// So when the block runs, the program has one task, and the deadline cuts
+/// no scope or `fork` frame: the unwinding does not wait for a child
+/// (`children_in` of the interpreter).
+fn rt_task_free(p: &Program, tys: &TyTable, h: HandlerId, b: BodyId, k: BlockId) -> bool {
+    let Some(site) = p.handlers.get(h.index()).map(|x| x.site) else {
+        return false;
+    };
+    let Some(BodyKind::Fn(f)) = p.body(site).map(|x| x.kind) else {
+        return false;
+    };
+    // 1. The callers of `f`, through direct calls.
+    let mut reach: BTreeSet<FnId> = BTreeSet::from([f]);
+    loop {
+        let mut more = Vec::new();
+        for x in &p.bodies {
+            let calls = x.blocks.iter().any(|blk| {
+                matches!(&blk.term.kind,
+                    TermKind::Call { callee: Callee::Fn(g, _), .. } if reach.contains(g))
+            });
+            if !calls {
+                continue;
+            }
+            match x.kind {
+                BodyKind::Fn(g) => {
+                    if !reach.contains(&g) {
+                        more.push(g);
+                    }
+                }
+                BodyKind::Test(_) => {}
+                _ => return false,
+            }
+        }
+        if more.is_empty() {
+            break;
+        }
+        reach.extend(more);
+    }
+    // 2. The bodies of `h` and the code that they reach.
+    let owner = body_fns(p);
+    let mut todo: Vec<BodyId> = Vec::new();
+    for (i, x) in p.bodies.iter().enumerate() {
+        if matches!(x.kind, BodyKind::Handled(g) | BodyKind::Clause(g, _) if g == h) {
+            let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+            todo.push(id);
+            todo.extend(inner_bodies(p, id));
+        }
+    }
+    let mut seen_fns: BTreeSet<FnId> = BTreeSet::new();
+    let mut seen: BTreeSet<BodyId> = BTreeSet::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(x) = p.body(id) else {
+            return false;
+        };
+        if body_operands(x)
+            .iter()
+            .any(|o| matches!(o, Operand::Const(weft_ir::Const::Fn(..))))
+        {
+            return false;
+        }
+        for (bi, blk) in x.blocks.iter().enumerate() {
+            match &blk.term.kind {
+                TermKind::Scope { .. }
+                | TermKind::ScopeWait { .. }
+                | TermKind::Spawn { .. }
+                | TermKind::Join { .. }
+                | TermKind::Detach { .. }
+                | TermKind::Fork { .. }
+                | TermKind::Call {
+                    callee: Callee::Value(_),
+                    ..
+                } => return false,
+                TermKind::Call {
+                    callee: Callee::Fn(g, _),
+                    args,
+                    ..
+                } => {
+                    let Some(d) = p.fns.get(g.index()) else {
+                        return false;
+                    };
+                    if d.body.is_some() {
+                        if seen_fns.insert(*g) {
+                            for (j, o) in owner.iter().enumerate() {
+                                if *o == Some(*g) {
+                                    todo.push(BodyId(u32::try_from(j).unwrap_or(u32::MAX)));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let at_k = id == b && bi == k.index();
+                    let holds_fn = |o: &Operand| match o {
+                        Operand::Const(_) => false,
+                        Operand::Copy(q) | Operand::Move(q) => x.local(q.local).is_none_or(|l| {
+                            let t = crate::props::ir_props(tys, l.ty);
+                            t.callable || crate::props::ir_has_fns(tys, l.ty)
+                        }),
+                    };
+                    if !at_k && args.iter().any(holds_fn) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
 /// True if code that an unwinding runs can wait (plan stage R0z Z4b,
 /// R-RT-UNWIND of [`Inst::resume_run`]). The unwinder runs the `on abort`
 /// function of a linear value: each function of an `UnwindValue` with
 /// `OnAbort`, and the `on abort` function of each type of the type table
 /// (a value inside a container finishes with the function of its type; the
-/// `Task` of the prelude is out, as no value is a task under R-RT-TASK). The
+/// `Task` of the prelude is out: its `on abort` is a cancel of the runtime,
+/// which does not wait, and the parts of the result of a task that is done
+/// have the `on abort` functions of their types, which this test reads). The
 /// test is by the effects of the code, fail-closed: true if a type has an
 /// `on abort` that the runtime gives or whose function is not in the
 /// program, or if the code of such a function or of a function that it
@@ -8921,8 +9053,10 @@ fn unwind_can_wait(p: &Program, tys: &TyTable) -> bool {
         }
     }
     for a in tys.adts() {
-        // A `Task` of the prelude: the runtime cancels it. R-RT-TASK refuses
-        // each program with a spawn site, so no value is a task.
+        // A `Task` of the prelude: the runtime cancels it (`Machine::cancel`
+        // sets a flag and does not wait). An unwinding waits only for the
+        // tasks of a scope or `fork` frame that it cuts, and R-RT-TASK
+        // ([`rt_task_free`]) leaves no such frame in the rest.
         if !(a.has_on_abort || a.on_abort.is_some()) || a.lang == Some(weft_ir::ty::Lang::Task) {
             continue;
         }

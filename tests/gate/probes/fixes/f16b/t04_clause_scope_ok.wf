@@ -1,0 +1,18 @@
+// Track P F16b (ok, R-RT-TASK local form refuses): the clause starts a task
+// before the `sim.run` block. The test refuses each task in the bodies of
+// the handler, also one that ends before the block.
+effect Ask { fn ask() -> u64 }
+fn in_sim() / async, clock {
+    let r = handle Ask {
+        fn ask() {
+            scope { s => s.spawn(|| print("task")) }
+            sim.run(seed: 1) { let v = resume(1); print("in sim {v}") }
+            0
+        }
+    } in {
+        let a = ask()
+        a + 1
+    }
+    print(r)
+}
+fn main() / async, clock { in_sim() }

@@ -6388,6 +6388,37 @@ mod r0z4b {
         }
     }
 
+    /// R-RT-TASK, the local form (track P stage F16b): a program with a task
+    /// gets the runtime resume node when no task lives while the block
+    /// runs. The function of the `handle` runs after the scope of the task
+    /// ends (t01, t07, t08). The test refuses a call of the function in a
+    /// scope body (t02), also through a caller (t03), a task in a clause of
+    /// the handler (t04), a call in the rest that starts a task (t05), and a
+    /// call in the handled body of another handler (t06).
+    #[test]
+    fn a_task_that_ends_before_the_block_keeps_the_runtime_resume_node() {
+        for path in [
+            "fixes/f16b/t01_task_elsewhere_ok.wf",
+            "fixes/f16b/t07_ref_rest_frees_bad.wf",
+            "fixes/f16b/t08_ref_before_block_ok.wf",
+        ] {
+            let src = source(path);
+            assert_eq!(runs(&src), 1, "{path}: no runtime resume node");
+            assert!(!falls_back(&src), "{path}: a fallback");
+        }
+        for path in [
+            "fixes/f16b/t02_called_in_scope_ok.wf",
+            "fixes/f16b/t03_caller_in_scope_ok.wf",
+            "fixes/f16b/t04_clause_scope_ok.wf",
+            "fixes/f16b/t05_rest_calls_task_ok.wf",
+            "fixes/f16b/t06_in_outer_handler_ok.wf",
+        ] {
+            let src = source(path);
+            assert_eq!(runs(&src), 0, "{path}: a runtime resume node");
+            assert!(falls_back(&src), "{path}: no fallback");
+        }
+    }
+
     /// V22: a record of a runtime resume node that names another closure, or
     /// a block with no call of `sim.run` or `with_timeout`, breaks
     /// `BadResumeRun`.

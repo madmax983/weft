@@ -1,0 +1,21 @@
+// Track P F16b (ok, R-RT-TASK local form refuses): `main` calls `in_sim`
+// in a scope body, where a task can live while the `sim.run` block runs.
+effect Ask { fn ask() -> u64 }
+fn in_sim() / clock {
+    let r = handle Ask {
+        fn ask() {
+            sim.run(seed: 1) { let v = resume(1); print("in sim {v}") }
+            0
+        }
+    } in {
+        let a = ask()
+        a + 1
+    }
+    print(r)
+}
+fn main() / async, clock {
+    scope { s =>
+        s.spawn(|| print("task"))
+        in_sim()
+    }
+}

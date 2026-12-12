@@ -48,8 +48,9 @@ use weft_sema::Options;
 /// what a callee stores). A capture with more places where the mirror holds
 /// with the change of each place brought in 6 more. Split sides as the group
 /// of the elements and inline fields as groups of their own (fine labels)
-/// brought in 19 more.
-const BORROWING_BODIES: usize = 4887;
+/// brought in 19 more. The local form of R-RT-TASK (the `sim.run` block of
+/// `in_sim` of program 198) brought in 3 more.
+const BORROWING_BODIES: usize = 4890;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -64,8 +65,9 @@ const BORROWING_BODIES: usize = 4887;
 /// was wrong for them. New programs of the corpus brought in 7 more. The
 /// capture of a continuation into a closure value (`Capture` of the effects
 /// mirror, plan stage F16) brought in 20 clauses that make a closure with
-/// their continuation. Program 269 brought in 7 more.
-const EFFECTS_BODIES: usize = 5200;
+/// their continuation. Program 269 brought in 7 more. The local form of
+/// R-RT-TASK brought in 3 more (`in_sim` of program 198).
+const EFFECTS_BODIES: usize = 5203;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -85,12 +87,14 @@ const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
-/// references moved one out (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4630;
+/// references moved one out (as for `BORROWING_BODIES`). The local form of
+/// R-RT-TASK brought in 3 more (`in_sim` of program 198).
+const PROVED_BODIES: usize = 4633;
 
 /// The functions of the corpus with the two proofs of each body, at the
-/// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2258;
+/// last count (one less with `ir_held::held_ok`, one more with the local
+/// form of R-RT-TASK).
+const PROVED_FUNCTIONS: usize = 2259;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -208,10 +212,11 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
 /// A task or a fork branch that resumes a continuation of this task is a
 /// static error (W0314, rule A of plan stage R0z). Its bodies have no proof
 /// (their facts are not full), but they are correctly refused, not a gap:
-/// the error is in their own function. In the same program the facts of
-/// `in_sim` are not full either (R-RT-TASK). The program is rejected, so
-/// the driver reports that refusal in `in_sim` (W0708 of one function,
-/// `driver::hidden_refusals`), and `in_sim` is correctly refused too.
+/// the error is in their own function. `main` calls them, so its facts are
+/// not full: the program is rejected, so the driver reports that refusal in
+/// `main` (W0708 of one function, `driver::hidden_refusals`). `in_sim` has
+/// full facts: no task lives while its `sim.run` block runs (the local form
+/// of R-RT-TASK, track P stage F16b), so each of its bodies is proved.
 #[test]
 fn a_task_resume_is_correctly_refused_not_a_gap() {
     let src = corpus_program("198_task_resumes.wf");
@@ -236,8 +241,13 @@ fn a_task_resume_is_correctly_refused_not_a_gap() {
     }
     let sim = class_of("in_sim");
     assert!(
-        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::Refused),
+        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::Proved),
         "in_sim: {sim:?}"
+    );
+    let main = class_of("main");
+    assert!(
+        !main.is_empty() && main.iter().all(|&g| g == GapClass::Refused),
+        "main: {main:?}"
     );
     assert!(
         c.diags
