@@ -14231,7 +14231,8 @@ fields of one root, bound 1 s) holds.
 
 Mutations `bt1` to `bt8` change `step_pairs`, the key of a place, `place_facts`, the
 specs `s_place_facts`, `s_step_pairs` and `s_comparable`, and a proof step of
-`thm_input_places`. Each is caught. Counts: COUNTS.
+`thm_input_places`. Each is caught (`bt5` and `bt8` only in the link). Counts: weft-verified 1039 verified
+(`input_facts` 14), link 1807 verified (`input_facts` 14, `input_link` 2).
 
 What stays trusted: `FnFacts::tables` and `FnFacts::eff_tables` build the records of
 the places, the variables, the kinds and the handlers (one line for each field). These

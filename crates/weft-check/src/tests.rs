@@ -1285,9 +1285,25 @@ fn the_spec_has_the_sinks_and_inputs_of_the_bridge() {
     want.insert("stealable");
     assert_eq!(sinks, want);
     let source = include_str!("bridge.rs");
+    // The relations of the tables: the names in the calls of the macros
+    // `rel1!`, `rel2!`, `rel3!`, `rel_int!` and `rel_int_mid!`.
+    let mut by_field = std::collections::BTreeSet::new();
+    for m in ["rel1!(", "rel2!(", "rel3!(", "rel_int!(", "rel_int_mid!("] {
+        for (i, _) in source.match_indices(m) {
+            let rest = &source[i + m.len()..];
+            let args = rest.split(')').next().unwrap_or("");
+            if args.starts_with('$') {
+                continue;
+            }
+            by_field.extend(args.split(',').map(str::trim).filter(|w| !w.is_empty()));
+        }
+    }
+    assert!(by_field.contains("cfg_edge") && by_field.contains("ref_in"));
     let missing: Vec<&&str> = used
         .iter()
-        .filter(|r| !defined.contains(*r) && !source.contains(&format!("\"{r}\"")))
+        .filter(|r| {
+            !defined.contains(*r) && !source.contains(&format!("\"{r}\"")) && !by_field.contains(*r)
+        })
         .collect();
     assert!(missing.is_empty(), "the bridge does not emit {missing:?}");
 }
