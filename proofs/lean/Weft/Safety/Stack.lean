@@ -130,9 +130,11 @@ values of the view cells (`ViewVals`), and each view cell is a cell of a frame o
 not a cell of `f`. -/
 structure ViewsOk (tys : Tys) (bd : Body) (s : State) (f : Frame) (fs : List SFrame) : Prop where
   vals : ViewVals tys bd s f
-  cells : ∀ l caps, f.views.lookup l = some caps → ∀ a ∈ caps.toList,
-    (∀ x : LocalId, f.cells[x]? ≠ some (some a)) ∧
-      ((∃ w ∈ fs, ∃ y : LocalId, w.cellOf y = some a) ∨ s.capture.getD a false = true)
+  cells : ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size),
+    (∃ e, envFieldB tys bd j = some (.vec e)) ∨
+    ((∀ x : LocalId, f.cells[x]? ≠ some (some caps[j])) ∧
+      ((∃ w ∈ fs, ∃ y : LocalId, w.cellOf y = some caps[j]) ∨
+        s.capture.getD caps[j] false = true))
   /-- The target of a reference field is a cell of a frame of `fs`, not a cell of `f`
   (M7 part 3). -/
   refs : ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size)
@@ -151,48 +153,55 @@ theorem views_keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {fs : Li
     (hkc : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s s' a ∧ s'.capture.getD a false = true) :
     ViewsOk tys bd s' g fs := by
-  have hcj : ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size),
-      Keeps s s' caps[j] := fun l caps hl j hj => by
-    obtain ⟨-, ⟨w, hw, y, hy⟩ | hc⟩ := h.cells l caps hl caps[j] (by simp)
+  have hcj : ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size)
+      (e : EnvF), envFieldB tys bd j = some e → e.isVec = false →
+      Keeps s s' caps[j] := fun l caps hl j hj e he hnv => by
+    rcases h.cells l caps hl j hj with ⟨e', he'⟩ | ⟨-, ⟨w, hw, y, hy⟩ | hc⟩
+    · rw [he] at he'; cases he'; cases hnv
     · exact hk w hw y _ hy
     · exact (hkc _ hc).1
-  refine ⟨⟨fun l hl => hv ▸ h.vals.has l hl, fun l caps hl => ?_⟩, fun l caps hl a ha => ?_,
+  refine ⟨⟨fun l hl => hv ▸ h.vals.has l hl, fun l caps hl => ?_⟩, fun l caps hl j hj => ?_,
     fun l caps hl j hj k b ps hek hrf hb => ?_⟩
   · rw [hv] at hl
     obtain ⟨hsz, hj⟩ := h.vals.vals l caps hl
     refine ⟨hsz, fun j hjl => ?_⟩
     obtain ⟨e, he, hfv⟩ := hj j hjl
-    have hkj := hcj l caps hl j hjl
     refine ⟨e, he, ?_⟩
     cases e with
     | val k =>
       obtain ⟨v, hv', hvk⟩ := hfv
-      exact keeps_valOk hkj hv' hvk
+      exact keeps_valOk (hcj l caps hl j hjl _ he rfl) hv' hvk
     | ref k =>
+      have hkj := hcj l caps hl j hjl _ he rfl
       obtain ⟨b, ps, w', hv', hw', k0, hk0, hpk, hu⟩ := hfv
       obtain ⟨-, wb, hwb, yb, hyb⟩ := h.refs l caps hl j hjl (.ref k) b ps he rfl hv'
       obtain ⟨w'', hw'', hk0'⟩ := keeps_valOk (hk wb hwb yb _ hyb) hw' hk0
       exact ⟨b, ps, w'', by rw [keeps_ref hkj hv']; exact hv', hw'', k0, hk0', hpk, hu⟩
     | vref k =>
+      have hkj := hcj l caps hl j hjl _ he rfl
       obtain ⟨b, u, hv', hb'⟩ := hfv
       obtain ⟨-, wb, hwb, yb, hyb⟩ := h.refs l caps hl j hjl (.vref k) b [] he rfl hv'
       exact ⟨b, u, by rw [keeps_ref hkj hv']; exact hv',
         keeps_vec (hk wb hwb yb _ hyb) hb'⟩
-    | vec k =>
-      obtain ⟨b, hb'⟩ := hfv
-      exact ⟨b, keeps_vec hkj hb'⟩
+    | vec k => trivial
   · rw [hv] at hl
-    obtain ⟨hnf, hfs⟩ := h.cells l caps hl a ha
-    refine ⟨fun x hx => ?_, hfs.imp id fun hc => (hkc a hc).2⟩
-    rcases hn x a hx with ⟨l', hl'⟩ | hge
+    obtain ⟨-, hjv⟩ := h.vals.vals l caps hl
+    obtain ⟨e, he, hfv⟩ := hjv j hj
+    cases hnv : e.isVec with
+    | true =>
+      cases e with
+      | vec k => exact .inl ⟨k, he⟩
+      | _ => cases hnv
+    | false =>
+    rcases h.cells l caps hl j hj with hve | ⟨hnf, hfs⟩
+    · exact .inl hve
+    refine .inr ⟨fun x hx => ?_, hfs.imp id fun hc => (hkc _ hc).2⟩
+    rcases hn x _ hx with ⟨l', hl'⟩ | hge
     · exact hnf l' hl'
-    · obtain ⟨j, hj, rfl⟩ := Array.mem_toList_iff.mp ha |> Array.mem_iff_getElem.mp
-      obtain ⟨-, hjv⟩ := h.vals.vals l caps hl
-      obtain ⟨e, -, hfv⟩ := hjv j hj
-      obtain ⟨v, hv'⟩ := hfv.has
+    · obtain ⟨v, hv'⟩ := hfv.has hnv
       exact absurd (lt_of_getElem? hv') (Nat.not_lt.mpr hge)
   · rw [hv] at hl
-    have hkj := hcj l caps hl j hj
+    have hkj := hcj l caps hl j hj k hek (by cases k <;> simp_all [EnvF.isRef, EnvF.isVec])
     obtain ⟨-, hjv⟩ := h.vals.vals l caps hl
     obtain ⟨e', he', hfv⟩ := hjv j hj
     rw [hek] at he'; cases he'
@@ -501,7 +510,7 @@ theorem views_entry {tys : Tys} {cb : Body} {s : State} {b : BodyId} {h : HEnv}
     exact ⟨hsz, hval⟩
   · have e := envViews_caps cb caps l c hl
     subst e
-    exact hcell a ha
+    exact .inr (hcell _ (by simp))
   · have e := envViews_caps cb caps l c hl
     subst e
     exact hrefs j hj k a ps hek hrf ha
@@ -803,14 +812,14 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [vecEnv_of_field hev] at hnvc; cases hnvc
       rotate_left
       · -- A cell that a frame below keeps (M7 part 4).
-        obtain ⟨-, hwc, e, hfe, hfv, hrf⟩ := hK
+        obtain ⟨-, hwc, e, hfe, hnv, hfv, hrf⟩ := hK
         rw [hfr] at hwc hrf
         simp only [List.tail_cons] at hwc hrf
         have hka : Keeps s s' vcaps[j] := by
           rcases hwc with ⟨w, hw, y, hy⟩ | hcf
           · exact (hbelow w hw y _ hy).1
           · exact (hcapk _ hcf).1
-        obtain ⟨v0, hv0⟩ := hfv.has
+        obtain ⟨v0, hv0⟩ := hfv.has hnv
         have hal : vcaps[j] < s1.heap.size := Nat.lt_of_lt_of_le (lt_of_getElem? hv0) hs1
         refine ⟨hal, e, by rw [hef]; exact hfe, hfv.keepBy hka fun b ps hr hb => ?_,
           fun b ps hr hb => ?_⟩

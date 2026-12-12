@@ -241,6 +241,11 @@ inductive EnvF where
   | vec (e : VTy)
   deriving DecidableEq, Repr
 
+/-- A field that holds a `Vec` that the closure owns (M7 part 5). -/
+def EnvF.isVec : EnvF → Bool
+  | .vec _ => true
+  | _ => false
+
 /-- A field that holds a reference. -/
 def EnvF.isRef : EnvF → Bool
   | .val _ | .vec _ => false

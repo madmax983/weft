@@ -96,16 +96,16 @@ def FieldVal (s : State) (a : Addr) : EnvF → Prop
       s.heap[b]? = some (some w) ∧ PartOk k ps w
   | .vref _ => ∃ (b u : Addr), s.heap[a]? = some (some (.ref ⟨b, []⟩)) ∧
       s.heap[b]? = some (some (.vec u))
-  | .vec _ => ∃ b : Addr, s.heap[a]? = some (some (.vec b))
+  | .vec _ => True
 
-/-- The view cell of a field has a value. -/
-theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e) :
-    ∃ v, s.heap[a]? = some (some v) := by
+/-- The view cell of a field that is not a `Vec` field has a value. -/
+theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
+    (hn : e.isVec = false) : ∃ v, s.heap[a]? = some (some v) := by
   cases e with
   | val k => obtain ⟨v, hv, -⟩ := h; exact ⟨v, hv⟩
   | ref k => obtain ⟨b, ps, w, hv, -⟩ := h; exact ⟨_, hv⟩
   | vref k => obtain ⟨b, u, hv, -⟩ := h; exact ⟨_, hv⟩
-  | vec k => obtain ⟨b, hv⟩ := h; exact ⟨_, hv⟩
+  | vec k => cases hn
 
 /-- The view cell of a reference field holds a reference to a cell with a value. -/
 theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -120,7 +120,7 @@ theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
 /-- `FieldVal` depends only on the heap. -/
 theorem FieldVal.congr {s s' : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
     (hh : s'.heap = s.heap) : FieldVal s' a e := by
-  cases e <;> simpa only [FieldVal, hh] using h
+  cases e <;> first | trivial | simpa only [FieldVal, hh] using h
 
 /-- Cell `a` is a capture cell of field `j` of closure `c` that a frame below `f` keeps
 (M7 part 4): a closure value that a caller gives as an argument. The cell is not a cell
@@ -129,7 +129,7 @@ shape of the field, and a reference field points to a cell of a frame below `f`.
 def KeptBelow (tys : Tys) (s : State) (f : Frame) (c : ClosureId) (j : Nat) (a : Addr) : Prop :=
   (∀ x : LocalId, f.cells[x]? ≠ some (some a)) ∧
   ((∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some a) ∨ s.capture.getD a false = true) ∧
-  ∃ e : EnvF, envField tys c j = some e ∧ FieldVal s a e ∧
+  ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
         ∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b
@@ -755,14 +755,14 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
       (∃ w, s.heap[b]? = some (some w)) → Keeps s s' b)
     (hcap : s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true) :
     KeptBelow tys s' g c j a := by
-  obtain ⟨hnf, hwc, e, he, hfv, hrf⟩ := h
-  have hav := hfv.has
+  obtain ⟨hnf, hwc, e, he, hnv, hfv, hrf⟩ := h
+  have hav := hfv.has hnv
   have ha : a < s.heap.size := by obtain ⟨v, hv⟩ := hav; exact lt_of_getElem? hv
   have hka : Keeps s s' a := by
     rcases hwc with hw | hcf
     · exact hout a hnf hw hav
     · exact (hcap hcf).1
-  refine ⟨fun x hx => ?_, ?_, e, he, ?_, fun b ps hr hb => ?_⟩
+  refine ⟨fun x hx => ?_, ?_, e, he, hnv, ?_, fun b ps hr hb => ?_⟩
   · rcases hc x a hx with h1 | h1
     · exact hnf x h1
     · exact absurd ha (Nat.not_lt.mpr h1)
@@ -780,7 +780,7 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
       obtain ⟨b, u, hv, hb⟩ := hfv
       obtain ⟨hnb, hwb⟩ := hrf b [] rfl hv
       exact ⟨b, u, by rw [keeps_ref hka hv]; exact hv, keeps_vec (hout b hnb hwb ⟨_, hb⟩) hb⟩
-    | vec k => obtain ⟨b, hv⟩ := hfv; exact ⟨b, keeps_vec hka hv⟩
+    | vec k => trivial
   · obtain ⟨b', ps', w', hv', hw'⟩ := hfv.refVal hr
     have hb0 : s.heap[a]? = some (some (.ref ⟨b, ps⟩)) := by
       rw [← keeps_ref hka hv']; exact hb
@@ -805,7 +805,7 @@ theorem FieldVal.keepBy {s s' : State} {a : Addr} {e : EnvF} (hfv : FieldVal s a
   | vref k =>
     obtain ⟨b, u, hv, hb⟩ := hfv
     exact ⟨b, u, by rw [keeps_ref hka hv]; exact hv, keeps_vec (htg b [] rfl hv) hb⟩
-  | vec k => obtain ⟨b, hv⟩ := hfv; exact ⟨b, keeps_vec hka hv⟩
+  | vec k => trivial
 
 /-- `CapOk` for a function local whose targets include the targets of `l`. -/
 theorem CapOk.retarget {tys : Tys} {bd : Body} {s : State} {f : Frame} {i : Cells}
