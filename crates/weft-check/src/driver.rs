@@ -235,7 +235,7 @@ fn check_pending(
             // proof certificates then read the same facts. Else the result is
             // as before: so no verdict changes, and no diagnostic goes away
             // or moves.
-            if let Some(part) = p.copy_part.take().filter(|_| !ir.ok()) {
+            if let Some(part) = (!ir.ok()).then(|| p.copy_part.take()).flatten() {
                 let mut pv = analysis.clone();
                 pv.bodies = part.bodies;
                 pv.diags = part.diags;
@@ -267,8 +267,23 @@ fn check_pending(
                 let ir = check_bodies(view, files);
                 return ir;
             }
-            // Without Z1 the program is refused (W0708) here.
+            // Without Z1 the program is refused (W0708) here. With Z1 the
+            // program is rejected. The facts of the copies of stage R0k-c1
+            // (`Pending::copy_part`) give the result when they find each
+            // error of the facts without the copies (a rejection is always
+            // sound): so the check and the proof certificates read the same
+            // facts of each function that has full facts with the copies.
             if z1.iter().any(|d| d.severity == Severity::Error) {
+                if let Some(part) = p.copy_part.take() {
+                    let mut pv = analysis.clone();
+                    pv.bodies = part.bodies;
+                    pv.diags = part.diags;
+                    pv.sigs = part.sigs;
+                    let c = check_bodies(pv, files);
+                    if covers_errors(&c, &ir) {
+                        ir = c;
+                    }
+                }
                 add_z1(&mut ir, z1);
                 hidden_refusals(&analysis, &mut ir);
                 return in_scope(ir);

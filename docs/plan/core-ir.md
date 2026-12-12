@@ -13842,13 +13842,9 @@ the facts or of the language:
   (122, a walk through a generic field; alone the program is refused with W0708), the
   `fresh_*` closures of 63 and `kont_twice` of 195 (R-ROW-ONCE; all rejected with
   W0502 or W0503, so not in the gap). The copies of R0k-c1 need these forms.
-- `in_sim` (198): R-RT-TASK refuses the runtime resume node because the program has
-  tasks in other functions. A local form (no task lives while the block runs: no
-  scope body, task or fork branch reaches the function, and the rest and the block
-  start no task) gives full facts; with them the three bodies get both proofs (a
-  probe with no task: 4 of 4 bodies). The local form needs the fact oracle and the
-  gate, and `unwind_can_wait` takes R-RT-TASK as a premise (the `Task` of the
-  prelude).
+- `in_sim` (198): R-RT-TASK refused the runtime resume node because the program has
+  tasks in other functions. Done in stage F16b: the local form of R-RT-TASK (below,
+  "The local form of R-RT-TASK as built").
 - `resume_escapes` (63): R-PB-MULTI. A local form needs the row of each function and
   function value that runs while the clause frames live.
 - `to_outer_operation` (122, W0502): a clause of an outer handler runs the closure.
@@ -14624,6 +14620,56 @@ refused (`GapClass::Refused`).
 
 Test: `a_task_resume_is_correctly_refused_not_a_gap`
 (`crates/weft-check/tests/proof_coverage.rs`) and the corpus.
+
+### The local form of R-RT-TASK as built (track P)
+
+R-RT-TASK refused the runtime resume node (`Inst::resume_run`) in each program
+with a spawn site, a `fork` or a `scope`. Now, in such a program,
+`instantiate::rt_task_free` refuses it only if a task can live while the block
+runs. A program with no spawn site, `fork` or `scope` keeps the node as before.
+The test is fail-closed:
+
+1. The site of the handler is a function body of `f`. Each body that calls `f`,
+   or a caller of `f` through direct calls, is a function body or a test body.
+   A scope body, a handled body, a clause body or a closure body is a refusal.
+   R-REC already refuses a function value of each such function. So no frame
+   below the run of `f` is a scope body or a task, and no clause of another
+   handler can resume the run of `f` from a scope body.
+2. The bodies of the handler (the handled body and the clauses), the bodies
+   inside them, and the bodies of each function that they reach through direct
+   calls have no `scope`, spawn, join, detach or `fork`. They run no function
+   value and name no function. A call of a function with no body takes no
+   function value, but the call of the block, which runs the resumer.
+
+A task ends before its scope ends, and a `fork` waits for its branches. So
+while the block runs, the program has one task: no other task moves the clock,
+and the rest of the handled body starts no task on the scheduler of the
+simulation.
+
+The premise of `unwind_can_wait`: the test leaves out the `Task` of the
+prelude. Before this stage the reason was "no value is a task". The new
+reason: the `on abort` of a `Task` is a cancel (`Machine::cancel` sets a flag,
+wakes a blocked task and does not wait). The parts of the result of a task that
+is done get the `on abort` function of their types, and the test reads each
+type of the type table. An unwinding waits only for the tasks of a scope or
+`fork` frame that it cuts (`children_in`), and rule 2 leaves no such frame in
+the rest. So the premise holds.
+
+The driver: a program that Z1 rejects, with no error of the facts, now reads
+the facts of the copies of stage R0k-c1 (`Pending::copy_part`) when they find
+each error of the facts without the copies. Before, `copy_part` was taken and
+dropped when the facts without the copies found no error. So the check and the
+proof certificates read the same facts of `in_sim` in 198.
+
+Probes: `fixes/f16b/` (t01, t07, t08 get the node; t02 to t06 are refused).
+t07 is a fault (a read of a freed cell under the oracle), and the checker
+rejects it (W0301). Test:
+`a_task_that_ends_before_the_block_keeps_the_runtime_resume_node`
+(`crates/weft-sema/tests/analysis_units.rs`).
+
+Coverage: `in_sim` of 198 gets both proofs (3 bodies). Proved bodies 4630 to
+4633, functions 2258 to 2259, borrowing 4887 to 4890, effects 5200 to 5203. The
+gap stays 86: the bodies of `in_sim` were correctly refused before.
 
 ## 7. Estimates and risks
 

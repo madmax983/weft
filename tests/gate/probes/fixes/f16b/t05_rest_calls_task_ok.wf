@@ -1,0 +1,20 @@
+// Track P F16b (ok, R-RT-TASK local form refuses): the rest of the handled
+// body calls a function that starts a task.
+effect Ask { fn ask() -> u64 }
+fn work() / async {
+    scope { s => s.spawn(|| print("task")) }
+}
+fn in_sim() / async, clock {
+    let r = handle Ask {
+        fn ask() {
+            sim.run(seed: 1) { let v = resume(1); print("in sim {v}") }
+            0
+        }
+    } in {
+        let a = ask()
+        work()
+        a + 1
+    }
+    print(r)
+}
+fn main() / async, clock { in_sim() }

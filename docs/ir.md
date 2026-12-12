@@ -2983,7 +2983,14 @@ As built (plan stage R0z Z4b, runtime resume nodes; `factgen/instantiate.rs`,
     copy the frames of the clause, issues #94 and #95).
   - R-RT-FAIL: a handler of the program handles `Fail` (the failure of the deadline could
     run a clause of a local handler at the call).
-  - R-RT-TASK: the program has a spawn site, a `fork` or a `scope`. For `sim.run` the
+  - R-RT-TASK: the program has a spawn site, a `fork` or a `scope`, and a task can live
+    while the block runs (`instantiate::rt_task_free`, the local form of track P stage
+    F16b). The test is fail-closed. The `handle` must be in
+    a function body, and each body that calls the function, or a caller of it through
+    direct calls, must be a function body or a test body (not a scope, handled, clause
+    or closure body). The bodies of the handler, the bodies inside them and the code
+    that they reach through direct calls must start no task (no `scope`, spawn, join,
+    detach or `fork`), run no function value and name no function. For `sim.run` the
     rest of the handled body would start its tasks on the scheduler of the simulation,
     and for `with_timeout` the deadline can cut the rest while a task that it started
     lives on; the facts of the tasks have one runtime.
@@ -2997,7 +3004,9 @@ As built (plan stage R0z Z4b, runtime resume nodes; `factgen/instantiate.rs`,
     or a callee performs, runs a function value, has a task, scope or handler terminator,
     or calls an extern function whose row is not stated or not empty, as `sleep` with
     `clock`; a type whose `on abort` the runtime gives or whose function is not in the
-    program counts too, but the `Task` of the prelude, as R-RT-TASK leaves no task). A
+    program counts too, but the `Task` of the prelude: its `on abort` is a cancel, which
+    does not wait, and an unwinding waits only for the tasks of a scope or `fork` frame
+    that it cuts, which R-RT-TASK leaves out of the rest). A
     deadline that passes while an unwinding waits does not cut there: the timeout is only
     marked, and the cut comes at the end of the unwinding (`check_interrupt`), at a node
     with no abort edge in the facts (`c01_onabort_sleep` of the review).
