@@ -1103,15 +1103,15 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // body (`resource_temporary` of program 125, W0503) from "accepted"
         // to "out": its error is at a node in no body.
         assert!(
-            inside >= 5376,
+            inside >= 5419,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5165,
+            accepted >= 5207,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 211,
+            rejected >= 212,
             "the coverage fell: {rejected} bodies rejected"
         );
         // The tokens (affine values and `once` values) moved 56 of the 61
@@ -1319,4 +1319,79 @@ fn stopped_aborts_are_in_the_fragment() {
         .expect("the entry body is in the fragment");
     assert_eq!(m.handled.len(), 1);
     assert!(moves_into_a_handle(&m));
+}
+
+/// The copies of a `multi` resume (`Phase::Copy`) on the effects mirror.
+///
+/// - `resume_first`: a later `resume` of `choose` runs the code after the
+///   `handle` again, through a copy of it (`nodes::ROW`). That copy is not
+///   an abort path: the body is in.
+/// - `spent_before`: a `Copy` node binds each variable of the copied
+///   frames, also `t` of the entry body. The `M` capability of the stub call
+///   that runs the clause is the copy: the body is in.
+/// - The guard: in `at_resume_clause` the `choose` of a second run of the
+///   clause copies the frame of the first run, where `t` is live. The
+///   mirror fails the check there, so the clause body stays out with the
+///   reason of before.
+///
+/// The mutations of the corpus test make the check fail on each body that
+/// is in.
+#[test]
+fn the_copies_of_a_multi_resume_are_under_the_m_capability() {
+    let src = "effect Choice { multi fn choose() -> bool }
+effect Log { fn log(msg: String) }
+linear struct Token { id: u64 }
+    on abort = spend
+fn spend(t: Token) { let Token(i) = t }
+fn mint() -> Token { Token { id: 1 } }
+fn resume_first() / Choice {
+    handle Log {
+        fn log(m) {
+            resume(())
+            let b = choose()
+        }
+    } in log(\"x\")
+}
+fn spent_before() / Choice {
+    let t = mint()
+    spend(t)
+    handle Log { fn log(m) { let b = choose() } } in log(\"x\")
+}
+fn at_resume_clause() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+            let b = choose()
+        }
+    } in {
+        log(\"x\")
+        log(\"y\")
+    }
+}
+fn main() {}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for f in ["resume_first", "spent_before"] {
+        let v = of(f);
+        assert!(v.len() > 1, "`{f}`: {v:?}");
+        assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
+    }
+    let v = of("at_resume_clause");
+    assert_eq!(
+        v.iter()
+            .filter(|v| ***v == Verdict::Out("a linear value that another body shares"))
+            .count(),
+        1,
+        "{v:?}"
+    );
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
 }

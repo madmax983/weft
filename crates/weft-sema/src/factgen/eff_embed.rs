@@ -81,7 +81,7 @@ use weft_verified::eff_embed::{EffAnn, EffBlock, EffInstr, EffNode, EffProg, Eff
 
 use super::embed::{islands_extra, Islands, Out};
 use super::frames::Dest;
-use super::nodes::{NodeKey, Phase, NORMAL};
+use super::nodes::{NodeKey, Phase, NORMAL, ROW};
 use super::Component;
 
 /// The effect with one `once` operation.
@@ -472,18 +472,23 @@ fn kont_makes(p: &weft_ir::Program, keys: &[Option<NodeKey>]) -> Vec<bool> {
 ///   the code after a suspension point runs again. The `M` capability of
 ///   the stub call at the suspension point is the copy: the check of a
 ///   `multi` operation (no live linear value, no live `once`
-///   continuation) covers it.
+///   continuation) covers it. A copy of the code after a `handle` for a
+///   later `resume` (`nodes::ROW`, `post_row_edges`) is such a copy too,
+///   not an abort path.
 fn cut_nodes(c: &Component) -> (Vec<bool>, Vec<bool>) {
     let n = c.facts.nodes.len();
     let (mut abort, mut copy) = (vec![false; n], vec![false; n]);
     for (key, node) in c.emitted.table.iter() {
-        let row = if key.dest != super::nodes::NORMAL {
-            &mut abort
-        } else if key.phase == super::nodes::Phase::Copy {
-            &mut copy
-        } else {
-            continue;
-        };
+        let row =
+            if key.phase == super::nodes::Phase::Copy && (key.dest == NORMAL || key.dest == ROW) {
+                &mut copy
+            } else if key.dest != super::nodes::NORMAL {
+                &mut abort
+            } else if key.phase == super::nodes::Phase::Copy {
+                &mut copy
+            } else {
+                continue;
+            };
         if let Some(x) = row.get_mut(node.index()) {
             *x = true;
         }
@@ -1014,6 +1019,21 @@ fn one_body(
             .copied()
             .find(|&s| cfg.sites.get(s).is_some_and(|x| x.landing == r))
     };
+    // A body with an edge to a copy of the code after a `handle` (`ROW`):
+    // before, the glue took the copy for an abort path that comes back to
+    // the normal path. If the check fails on the mirror, the body is out
+    // with that reason.
+    let mut relaxed: Option<Out> = nodes
+        .iter()
+        .flat_map(|&p| at(&cfg.all, p).iter().copied())
+        .any(|q| {
+            cfg.keys
+                .get(q)
+                .copied()
+                .flatten()
+                .is_some_and(|k| k.phase == Phase::Copy && k.dest == ROW)
+        })
+        .then_some("an abort path that comes back to the normal path");
     // The abort paths of the body end out of it, or at the `Landing` of a
     // site of the body.
     let mut work: Vec<usize> = nodes
@@ -1095,9 +1115,25 @@ fn one_body(
                     .any(|&s| cfg.sites.get(s).is_some_and(|x| x.dest == k.dest))
         })
     };
+    // A `Copy` node: a `multi` resume copies the frames there, and each
+    // variable of the copied frames gets its copied value (`rebound_at`).
+    // The frames of the body are in the copy only if a node of the body
+    // can copy them (`multi_at`: the clause or the callee that it runs
+    // waits at a `multi` operation). The `M` capability of the stub call
+    // at that node is the copy ([`cut_nodes`]), so such a binding is not a
+    // change of the value by another body.
+    let copies = nodes.iter().any(|&n| flag(&ix.multi, n));
+    let copy_here = |n: usize| copies && flag(&cfg.copy, n);
     let outside = f
         .rebound_at
         .iter()
+        .filter(|&&(v, n)| {
+            let copied = copy_here(n.index()) && home.contains_key(&v.index());
+            if copied {
+                relaxed = Some(SHARED);
+            }
+            !copied
+        })
         .chain(&f.overwrites)
         .chain(&f.moved_at)
         .chain(&f.uses)
@@ -1112,7 +1148,7 @@ fn one_body(
             }
         });
     if outside {
-        return Err("a linear value that another body shares");
+        return Err(SHARED);
     }
     // The slots: the values that a `handle` moves into the handled body
     // first (a move of them in the handled body), then the values of the
@@ -1443,8 +1479,14 @@ fn one_body(
             (bb, slots)
         })
         .collect();
+    let prog = b.finish(main);
+    // The bindings of the copies need the `M` capability: if the check
+    // fails on the mirror, the body is out with the reason of before.
+    if let (Some(why), Err(_)) = (relaxed, weft_verified::eff_embed::eff_check(&prog)) {
+        return Err(why);
+    }
     Ok(EffMirror {
-        prog: b.finish(main),
+        prog,
         block: body_block,
         first,
         handled,
@@ -1453,6 +1495,10 @@ fn one_body(
         tokens: toks.slot.values().copied().collect(),
     })
 }
+
+/// The reason of a body where a linear value of a frame of the body has a
+/// fact in another body.
+const SHARED: Out = "a linear value that another body shares";
 
 /// Checks that no value that a `handle` moves into its handled body
 /// (`params`) is live at a node inside the handled body where the clause

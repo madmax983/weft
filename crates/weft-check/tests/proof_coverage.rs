@@ -49,7 +49,7 @@ use weft_sema::Options;
 /// with the change of each place brought in 6 more. Split sides as the group
 /// of the elements and inline fields as groups of their own (fine labels)
 /// brought in 19 more.
-const BORROWING_BODIES: usize = 4885;
+const BORROWING_BODIES: usize = 4887;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -65,7 +65,7 @@ const BORROWING_BODIES: usize = 4885;
 /// capture of a continuation into a closure value (`Capture` of the effects
 /// mirror, plan stage F16) brought in 20 clauses that make a closure with
 /// their continuation. Program 269 brought in 7 more.
-const EFFECTS_BODIES: usize = 5193;
+const EFFECTS_BODIES: usize = 5200;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -86,11 +86,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4624;
+const PROVED_BODIES: usize = 4630;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2253;
+const PROVED_FUNCTIONS: usize = 2258;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -103,7 +103,7 @@ const PROVED_FUNCTIONS: usize = 2253;
 /// to correctly refused (W0314 of `122_cont_escape` and `84_task_stores`).
 /// Fine labels moved 8 bodies out of the gap (`01_places` `tick` and
 /// `03_modes` `heal_all` among them).
-const GAP_BODIES: usize = 115;
+const GAP_BODIES: usize = 111;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
