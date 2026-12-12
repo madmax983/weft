@@ -1365,6 +1365,31 @@ first cut.
   `Abortable` (a `Vec`, owning or function local). Parts 4 and 5 (fresh continuations
   and linear values in an unwinding) make `Abortable` weaker.
 
+### Design of step D, part 4 (an unwinding on top of a stack)
+
+`weftir pwhy` gives only one body whose clause returns before a `resume`. The value of
+part 4 is the general form of the unwinding: a part of the stack unwinds, and the frames
+below it go on after it. A clause that ends with a fresh continuation, `with_timeout`
+(`timeoutUnwind`), a cancel and the failure of a child scope (M10) all have this form.
+
+- The state. `deliver` of the result of the clause frame to the clause mark of a fresh
+  continuation `k` takes the parked frames (`takeFrames`), marks `k` dropped (`dropNow`)
+  and pushes `.unwind W [] (.deliver v) false []` on `.code g :: fs`, where `g` waits at
+  the `handle` and `W = f0 :: Q ++ [handle mark]`.
+- The invariant `UnwInvR env after rest s`: `UnwInvA` with the frames `rest` below the
+  unwinding (part 3 is the case `rest = []`). `FramesU` gets the frames of the whole
+  stack: `FramesU env s (W ++ rest)`, so the ownership invariant and `Disj` cover the
+  frames of the unwinding and the frames below together. A step of the unwinding keeps
+  the cells of `rest` (`Keeps`), so `chain_keep` keeps the `Chain` of `rest`.
+- The lemmas of part 2 take the frames of the virtual state apart from the frames of the
+  unwinding (`virt s (.code f :: more ++ rest)`).
+- The end: `unwindStep` with `fs = []` and `.deliver v` pops the unwinding and delivers
+  `v` to `g` (`deliver_handle`/`deliver_code`): the stack is `StackInv0` again. Then
+  `checkInterrupt` runs (no cancel, no timeout, no scope in the one-task run: the task
+  facts of `task_step`).
+- The check: the clause body ends its entry block with `Return` (`ReturnAt`), and the
+  bodies of `B` are `Abortable` (as `FailOk`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
