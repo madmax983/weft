@@ -863,7 +863,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5209, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5262, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -910,7 +910,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped closure use that the check does not see"
     );
     assert!(
-        with_clos >= 487,
+        with_clos >= 512,
         "only {with_clos} bodies with a closure value"
     );
     assert!(clo_uses.0 > 100, "too few runs of a closure value");
@@ -966,13 +966,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2852, "only {inside} components in the fragment");
+    assert!(inside >= 2870, "only {inside} components in the fragment");
     assert!(
-        islands >= 2347,
+        islands >= 2380,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2656,
+        with_refs >= 2674,
         "only {with_refs} components with references"
     );
 }
@@ -2740,5 +2740,73 @@ fn split_sides_and_inline_fields_have_groups_of_their_own() {
     assert!(
         fails(&bad),
         "sides of a split as wildcard groups at the root"
+    );
+}
+
+/// A clause that a `multi` resume runs again (stage R0k-c2): the facts have
+/// an edge from `Post` of the `handle` (in the entry body) to a `Copy` node,
+/// then to the `Ret` of the clause node. The `Copy` node is in no body. It is
+/// an inert node of the refinement of the clause body, and `refines` holds.
+/// Mutation: with the `Copy` node not inert, `refines` fails.
+#[test]
+fn a_reentry_into_a_clause_comes_from_an_inert_node() {
+    let src = "effect Pick { multi fn pick() -> u64 }
+effect Run { multi fn run(g: fn()) }
+fn value_multi_ok(v: &Vec<u64>) / Pick, mut(v) {
+    let r = &v[0]
+    handle Run { fn run(g) { g()
+        print(r)
+        resume(()) } } in { run(|| print(pick())) }
+    print(v.len())
+}
+fn main() {}
+";
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "value_multi_ok")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let mut cover = vec![false; graph.nodes.len()];
+    for p in ms.iter().flat_map(|m| &m.nodes) {
+        cover[p.index()] = true;
+    }
+    let mut entered = 0;
+    for (k, one) in ms.iter().enumerate() {
+        let m = one
+            .mirror
+            .as_ref()
+            .unwrap_or_else(|e| panic!("body {k} is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+        assert!(accepts(m), "body {k}");
+        let r = weft_sema::factgen::embed::refinement(&graph, one).expect("the map");
+        assert!(refines(&graph, m, &r), "body {k}");
+        // The nodes in no body with an edge into this body.
+        let into: Vec<usize> = (0..graph.nodes.len())
+            .filter(|&a| !cover[a] && r.node_of[a].is_none())
+            .filter(|&a| {
+                graph.nodes[a]
+                    .succs
+                    .iter()
+                    .any(|&b| r.node_of.get(b).is_some_and(Option::is_some))
+            })
+            .collect();
+        for a in into {
+            entered += 1;
+            assert!(r.inert[a], "body {k}: node {a}");
+            let mut bad = weft_sema::factgen::embed::refinement(&graph, one).expect("the map");
+            bad.inert[a] = false;
+            assert!(!refines(&graph, m, &bad), "body {k}: node {a} not inert");
+        }
+    }
+    assert!(entered > 0, "no re-entry from a node in no body");
+    assert!(
+        ir_rest(&graph, &cover),
+        "the nodes in no body have no error"
     );
 }

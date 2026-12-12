@@ -628,6 +628,17 @@ changes the new `Alloc`, the fill call, the `Copy` binding, the `perform` bindin
 and the binding of a moved reference: the embedding check finds each.
 
 
+Clauses that a `multi` resume runs again (`docs/plan/core-ir.md` 6, "Clauses that
+a `multi` resume runs again as built"). The re-entry edge into a clause goes from
+`Post` of the `handle` through a `Copy` node to the `Ret` of the clause node. The
+glue now puts that `Copy` node in no body. It is an inert node of the refinement of
+the clause body, so `ir_refine::refines` checks that its predecessors invalidate no
+variable that the clause uses. These are rules that exist, so L2-IR and L2-glue
+apply with no new theorem. In the corpus, 2870 of 3067 components and 5262 of 5464
+bodies are in the fragment. The test `a_reentry_into_a_clause_comes_from_an_inert_node`
+makes each such node not inert: `refines` fails.
+
+
 Joins of part versions and the values of a handle (`docs/plan/core-ir.md` 6,
 "Joins of part versions and the values of a handle as built"). At a join of
 two paths that give a part different versions, the mirror reads a new variable:
