@@ -14569,7 +14569,11 @@ The guard keeps one body out that the checker accepts: `63_suspension`
 copies the frame of the first run, where `t` is live (the first run waits
 in `resume`). The mirror fails the check (W0503), and a run of the program
 under a `Choice` handler that resumes twice consumes `t` twice. The checker
-misses this W0503: it is a fault of the checker, not of the mirror.
+missed this W0503. Now a `resume` of a clause is a `multi_at` node when the
+handled body runs a clause of the same handler after a run of it, and that
+later clause can wait at a `multi` operation of a handler outside it
+(`copied_resumes` in `factgen/handlers.rs`). The checker gives the W0503 at
+the `resume` (`270_rerun_clause_copy`). The body is correctly refused.
 
 Test: `the_copies_of_a_multi_resume_are_under_the_m_capability`
 (`crates/weft-check/tests/eff_embed.rs`). Each body of `resume_first` and

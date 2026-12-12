@@ -50,7 +50,7 @@ use weft_sema::Options;
 /// of the elements and inline fields as groups of their own (fine labels)
 /// brought in 19 more. The local form of R-RT-TASK (the `sim.run` block of
 /// `in_sim` of program 198) brought in 3 more.
-const BORROWING_BODIES: usize = 4890;
+const BORROWING_BODIES: usize = 4915;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -67,7 +67,7 @@ const BORROWING_BODIES: usize = 4890;
 /// mirror, plan stage F16) brought in 20 clauses that make a closure with
 /// their continuation. Program 269 brought in 7 more. The local form of
 /// R-RT-TASK brought in 3 more (`in_sim` of program 198).
-const EFFECTS_BODIES: usize = 5203;
+const EFFECTS_BODIES: usize = 5222;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -78,8 +78,9 @@ const EFFECTS_BODIES: usize = 5203;
 /// uses and the copy rule with `spec_held` moved the last 5 bodies: three
 /// with W0302 or W0502 of a linear value, two with the second and the
 /// third rules of W0503. The capture of a continuation (plan stage F16)
-/// moved one clause with W0502 here.
-const EFFECTS_BY_MODEL: usize = 212;
+/// moved one clause with W0502 here. The bad cases of
+/// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one.
+const EFFECTS_BY_MODEL: usize = 213;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
@@ -89,12 +90,12 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`). The local form of
 /// R-RT-TASK brought in 3 more (`in_sim` of program 198).
-const PROVED_BODIES: usize = 4633;
+const PROVED_BODIES: usize = 4652;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
 /// form of R-RT-TASK).
-const PROVED_FUNCTIONS: usize = 2259;
+const PROVED_FUNCTIONS: usize = 2265;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -109,8 +110,12 @@ const PROVED_FUNCTIONS: usize = 2259;
 /// `03_modes` `heal_all` among them). The W0708 of one function in a
 /// rejected program (`driver::hidden_refusals`: a function whose facts are
 /// not full, where an error of another function hid the refusal) moved 25
-/// bodies to correctly refused.
-const GAP_BODIES: usize = 86;
+/// bodies to correctly refused. The W0503 of a `resume` whose run a later
+/// run of a waiting clause copies (`copied_resumes`) moved `63_suspension`
+/// `at_resume_clause` body 1 to correctly refused; program 270 adds two
+/// clean clause bodies that the effects mirror keeps out (`once_only` and
+/// `local_inner`), so the count is one more.
+const GAP_BODIES: usize = 87;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
