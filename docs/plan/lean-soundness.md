@@ -614,6 +614,50 @@ Mutations m7f (new: the maker body in place of the closure body), m7g (new line)
 m7l. Counts: 356 bodies in the scalar fragment, 278 in the program fragment (73 with a
 call).
 
+### 4.4h M7 design, part 2: kept captures
+
+Of the closures of the corpus programs (3694 in the IR of `tests/programs`), 998 have no
+capture (part 1) and 1296 have only `Kept` captures. Then come `ByRef` (608), `Cap` (320,
+M9), `ByMove` (226) and `Kont` (110, M9). Part 2 takes the `Kept` captures. `ByRef` and
+`ByMove` come after it, with the reference typing of M6 and the `once` rule.
+
+What the machine does (`mkClosure`, `endCell`, `endFrame`, `valueFrame`):
+- `closure c(copy l)` with a `Kept` capture sets the `kept` flag of the cell of `l` and
+  puts that cell in the closure value: `.closure c cells [] h`. The closure owns no cell.
+- `endCell` and `endFrame` do not free a kept cell: `Dead l` takes the cell from the
+  frame, and the cell stays with its value. So a kept cell is never freed, and a closure
+  value never points to a free cell.
+- `dropVal` of a closure value does nothing.
+- A call of the closure gives the frame of the body a view `(env, cells)` for its `Env`
+  local. A read of `copy env.i` reads cell `i` of the view.
+
+The proof:
+- **The value.** `FnVal` takes `.closure c cells [] h` with `clo c` in the sources, all
+  captures of `c` `Kept`, and one cell for each capture. Each cell holds a value of the
+  kind of its capture (`KeptCell`). Step A takes captures of a flat kind (the kinds of
+  M5), so a closure value is data for `dropVal` and `treeBufs`.
+- **The kept local.** The value of a kept cell must keep its kind after the capture. A
+  write to the cell of `l` comes from the frame of `l`: an assignment gives a value of
+  the kind of `l`; `Dead l` keeps the value (the cell is kept). Only a move of `l`
+  (it writes `.moved`) breaks it. So the fragment refuses `move l` of a local that a
+  `Kept` capture of the body names (`keptLocals`), and the capture type is the type of
+  `l`.
+- **The invariant.** `FrameInv.fns` gives, for a closure value, the `KeptCell` facts of
+  its cells in the heap of the state. A step of the frame keeps them: a cell of the frame
+  is written only by an assignment of a value of the kind of its local, and other cells
+  keep their values (`Foot`). A frame below keeps them by `Keeps` on the cells of its
+  closure values (`chain_keep` with the kept cells).
+- **The call.** `valueFrame` with `owned = []` moves no value; the frame of the body has
+  the view `(env, cells)`. `EnvOk` becomes: the view of the `Env` local has one cell for
+  each capture, with a value of the kind of the capture. The body reads `copy env.i` of a
+  flat kind, and does not write, borrow or move an environment place (the check).
+  A view is not a cell of the frame, so `Disj` and the footprint do not change: the
+  callee reads the kept cells and does not write them.
+
+Steps: (A) closure values with kept cells in the frame of the maker (`KeptCell`,
+`keptLocals`, `assign closure` with `Kept` operands); (B) the call and the reads of an
+environment place in the body; (C) counts and mutations.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
