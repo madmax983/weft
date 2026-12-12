@@ -496,6 +496,39 @@ As built (steps A to D):
   environment (`field.deref`, stage M9). `weftir why` now prints all projections of a
   reference rvalue.
 
+### 4.4f M6 design, part 6: values of an owning shape
+
+After part 5, a local whose type is a struct or a tuple with a `Vec` part is the most
+frequent first reason for a body to be out of the fragment that is not a later stage
+(about 15 bodies with no other reason, and a reason in about 110 more). `kindOf` gives
+only flat shapes, and `vecOf` only a whole `Vec`.
+
+- **The shape.** `ownOf l = some k`: the type of `l` gives a tuple or a struct `k` that
+  is not flat, `k.depth ≤ flatDepth`, each `Vec` part of `k` has a flat element shape,
+  and no enum of `k` has a `Vec` part (`k.ownOk`). The value of the cell has shape `k`
+  (`ValOk k v`), and its buffers are the buffers of its `Vec` parts (`treeBufs`, part
+  4). `OwnInv` does not change: it is about the buffers of each cell, of any shape.
+- **The invariant.** `FrameInv.owns`: each local with a value and an owning shape `k`
+  holds a value of shape `k`. `CellVal` gets a third form for these locals. `init`
+  asks `ownOf l = none`, as it asks `vecOf l = none`.
+- **The statements.**
+  - A read `copy x.ps` of a flat part of an owning local: `readOperand_path` gives a
+    value of the part shape, and a flat part has no buffer.
+  - A struct or tuple literal into an owning local: each operand is a flat value, or
+    a move of a whole `Vec` or owning local. The moved values are loose (`Loose`,
+    part 4 E2); the store gives their buffers to the cell of the destination
+    (`own_store`). The old value of the destination is dropped first
+    (`run_dropVal_cell`).
+  - `l = move x` of whole owning locals: as `vec_assign_step`, with `ValOk k`.
+  - `Dead x` and the end of a frame free `treeBufs` of the cell (part 4, no change).
+- **Calls.** `ArgV` and `RetOk` get the owning form, as the `Vec` form of part 4 E1
+  and E2.
+- **Not in this part.** A receiver into a `Vec` part (`&x.v` and `x.v.push(..)`), a
+  write to a part of an owning local, and an enum with a `Vec` payload.
+
+Steps: (A) `ownOf`, `CellVal`, `FrameInv.owns`, with no statement that makes an owning
+value; (B) literals, field reads and moves; (C) call arguments and results.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
