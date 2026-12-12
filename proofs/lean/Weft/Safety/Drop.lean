@@ -411,6 +411,10 @@ theorem heap_dropBufs (h : Array (Option Val)) (t : State) (a x : Addr)
     (hb : x ∉ bufsAt h a) : (dropBufs h t a).heap[x]? = t.heap[x]? := by
   rw [(freed_dropBufs h t a).2.2 x]; simp [not_mem_dropAt hb]
 
+theorem lins_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    (dropBufs h t a).lins = t.lins := by
+  rw [(freed_dropBufs h t a).1]
+
 /-- `dropVal` of the value of a cell frees the buffers of the cell. -/
 theorem run_dropVal_cell (s : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc : IsCell s a)
     (hv : s.heap[a]? = some (some v)) :

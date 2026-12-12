@@ -170,7 +170,7 @@ theorem envMove_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       have : caps[j] ≠ a := fun e => by rw [e, ha] at hcp; cases hcp
       simp [this]), ha⟩), ?_, rfl⟩, b, rfl, loose_storeOut hinv.own hL hva⟩
   refine ⟨by rw [storeCell_size]; exact Nat.le_refl _, fun y _ _ hy => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl,
-    calm_same rfl rfl⟩
+    calm_same rfl rfl, linFoot_of_eq (by lins_eq)⟩
   rw [storeCell_heap]
   have : caps[j] ≠ y := fun e => hy e.symm
   simp [this]
@@ -194,7 +194,7 @@ theorem entryArgs_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
   rintro v s1 ⟨⟨hinv1, hft1, hcp1⟩, b, rfl, hL1⟩
   refine safe_bind _ _ s1 _ _ (mapM_read (O := (· = caps[j])) rest ls [] _ s1 [.vec b] hinv1 hty
     hL1) ?_
-  rintro vs s2 ⟨hinv2, hft2, -, hlen, hall, hL2, hcp2⟩
+  rintro vs s2 ⟨hinv2, hft2, -, hlen, hall, hL2, hcp2, -⟩
   refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
     foot_trans hft1 hft2, by simp [hlen], ?_, by simpa using hL2, hcp2.trans hcp1⟩
   intro y hy

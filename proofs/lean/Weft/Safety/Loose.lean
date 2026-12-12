@@ -109,6 +109,11 @@ def MoveOut (s : State) (v : Val) (s' : State) : Prop :=
   (s' = s ∧ treeBufs s.heap treeDepth v = some [] ∧ linIdOf v = none) ∨
     ∃ c, IsCell s c ∧ c < s.heap.size ∧ s.heap[c]? = some (some v) ∧ s' = storeCell s c .moved
 
+theorem lins_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.lins = s.lins := by
+  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, rfl⟩
+  · rfl
+  · rfl
+
 /-- A read keeps the values so far loose, with the new value at the end. -/
 theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
     (hL : Loose s pre) (hm : MoveOut s v s') : Loose s' (pre ++ [v]) := by

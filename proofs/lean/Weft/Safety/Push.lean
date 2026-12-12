@@ -160,7 +160,7 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :
     Foot f O s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun y _ _ hy => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl⟩
+  refine ⟨by simp [storeCell], fun y _ _ hy => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl, linFoot_of_eq (by lins_eq)⟩
   have : a ≠ y := fun e => hy (e ▸ hO)
   rw [storeCell_heap]; simp [this]
 
@@ -300,7 +300,8 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   have hSz : s'.heap.size = s.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]; exact congrArg Array.size (heap_withTop _ _)
   refine ⟨by rw [hSz]; exact Nat.le_refl _, fun x hx hnf _ => ⟨keeps_of_eq ?_, ?_⟩,
-    by rw [htl, hfr]; rfl, hcm.trans (calm_withTop s g1)⟩
+    by rw [htl, hfr]; rfl, hcm.trans (calm_withTop s g1),
+    linFoot_of_eq (by rw [hli]; exact lins_withTop _ _)⟩
   · have hxb : x ≠ b := fun e' => hnf l (e' ▸ hbc)
     rw [hheap, storeCell_heap]
     simp only [Ne.symm hxb, false_and, ↓reduceIte]

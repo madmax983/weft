@@ -160,7 +160,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
 theorem foot_keptSet {f : Frame} {s : State} {x : LocalId} {a : Addr}
     (hx : f.cells[x]? = some (some a)) : Foot f O s (keptSet s a) :=
   ⟨Nat.le_refl _, fun b _ hb _ => ⟨Or.inl rfl, kept_keptSet s a b (fun e => hb x (e ▸ hx)), rfl⟩, rfl,
-    calm_same rfl rfl⟩
+    calm_same rfl rfl, linFoot_of_eq (by lins_eq)⟩
 
 /-- The state with the capture flag of address `a` set (`mkClosure`, a `ByRef` capture). -/
 def capSet (s : State) (a : Addr) : State := { s with capture := s.capture.set! a true }
@@ -690,7 +690,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         rw [getD_set_other _ _ _ _ (Nat.ne_of_lt (lt_of_capture h1.own hca)), getD_push_false]
         exact hca
     · refine foot_trans hf1 ⟨?_, fun b hb _ _ => ⟨keeps_of_eq ?_, ?_, ?_⟩, ?_, by
-        rw [hS]; exact calm_same rfl rfl⟩
+        rw [hS]; exact calm_same rfl rfl, linFoot_of_eq (by rw [hS]; rfl)⟩
       · rw [hS]; show _ ≤ ((storeCell s ar .moved).heap.push (some v)).size
         rw [Array.size_push]; exact Nat.le_succ _
       · rw [hS]; show ((storeCell s ar .moved).heap.push (some v))[b]? = _
@@ -806,7 +806,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       · show ((storeCell s ar .moved).capture.push false).getD a false = true
         rw [getD_push_false]; exact hca
     · refine foot_trans hf1 ⟨?_, fun b hb _ _ => ⟨keeps_of_eq ?_, ?_, ?_⟩, ?_, by
-        rw [hS]; exact calm_same rfl rfl⟩
+        rw [hS]; exact calm_same rfl rfl, linFoot_of_eq (by rw [hS]; rfl)⟩
       · rw [hS]; show _ ≤ ((storeCell s ar .moved).heap.push (some (.vec u))).size
         rw [Array.size_push]; exact Nat.le_succ _
       · rw [hS]; show ((storeCell s ar .moved).heap.push (some (.vec u)))[b]? = _

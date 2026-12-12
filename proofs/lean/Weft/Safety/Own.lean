@@ -40,6 +40,25 @@ theorem linOk_none {s : State} {a : Addr} {x : Val} (h : linIdOf x = none) : Lin
 
 theorem linOk_moved {s : State} {a : Addr} : LinOk s a .moved := linOk_none rfl
 
+/-- The linear id of `v` (if it has one) has a live record (M8 part 1, step 2). Each
+owning local with a value holds a value with this property (`FrameInv.owns`). -/
+def LinLive (s : State) (v : Val) : Prop :=
+  ∀ n, linIdOf v = some n → ∃ oa, s.lins[n]? = some (.live, oa)
+
+theorem linLive_none {s : State} {v : Val} (h : linIdOf v = none) : LinLive s v :=
+  fun n hn => by rw [h] at hn; cases hn
+
+theorem linLive_of_eq {s s' : State} {v : Val} (e : s'.lins = s.lins) (h : LinLive s v) :
+    LinLive s' v := by
+  intro n hn; rw [e]; exact h n hn
+
+/-- The value in cell `a` stays live from `s` to `s'` (M8). -/
+def LinKeepAt (s s' : State) (a : Addr) : Prop :=
+  ∀ v, s.heap[a]? = some (some v) → LinLive s v → LinLive s' v
+
+theorem linKeepAt_of_eq {s s' : State} {a : Addr} (e : s'.lins = s.lins) : LinKeepAt s s' a :=
+  fun _ _ h => linLive_of_eq e h
+
 /-- A value of a flat shape has no linear id: a linear struct shape is not flat. -/
 theorem linIdOf_flat {k : VTy} {v : Val} (hk : k.flat) (h : ValOk k v) : linIdOf v = none := by
   cases v with
@@ -213,12 +232,22 @@ theorem lins_withTop (s : State) (f : Frame) : (withTop s f).lins = s.lins := by
 /-- The linear table stays the same: the default proof for the state changes of the
 frame lemmas. -/
 macro "lins_eq" : tactic =>
-  `(tactic| first | rfl | simp [lins_withTop, allocState, freeState, storeCell] | simp_all [lins_withTop])
+  `(tactic| first
+    | rfl
+    | (simp [lins_withTop, allocState, freeState, storeCell]; done)
+    | simp_all [lins_withTop])
 
 /-- The linear table does not get smaller: the default proof for the state changes of
 the ownership lemmas. -/
 macro "lins_le" : tactic =>
   `(tactic| first | exact Nat.le_refl _ | simp [lins_withTop, allocState, freeState, storeCell])
+
+/-- The cells keep their live linear ids: the default proof when the linear table stays
+the same. -/
+macro "lin_keep" : tactic =>
+  `(tactic| first
+    | exact fun _ _ _ => linKeepAt_of_eq (by lins_eq)
+    | exact fun _ _ _ _ _ => linKeepAt_of_eq (by lins_eq))
 
 theorem cellId_congr {h h' : Array (Option Val)} {a : Addr} (e : h'[a]? = h[a]?) :
     cellId h' a = cellId h a := by

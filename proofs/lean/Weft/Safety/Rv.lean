@@ -118,7 +118,7 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
             simp only at h
             split at h
             · cases h
-              obtain ⟨a, v, ha, hv, hvk⟩ := hinv.owns l k0 hi ho
+              obtain ⟨a, v, ha, hv, hvk, -⟩ := hinv.owns l k0 hi ho
               exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk hkf
             · cases h
         | none =>

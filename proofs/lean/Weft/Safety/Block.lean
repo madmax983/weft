@@ -49,7 +49,9 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
     vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])) htl
       (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])),
-    fun l k hl ho => by rw [hc, hh]; exact h.owns l k hl ho,
+    fun l k hl ho => by
+      obtain ⟨a, v, ha, hv, hvk, hlv⟩ := h.owns l k hl ho
+      exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, hvk, linLive_of_eq hli hlv⟩,
     fun l hl ho => by
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l hl ho
       exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, hfv,

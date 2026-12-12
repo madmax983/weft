@@ -327,7 +327,8 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     show (withTop (allocState s (.list [])) g1).heap.size = _
     rw [heap_withTop]; simp [allocState]
   refine ⟨by rw [hSz]; exact Nat.le_succ _, fun x hx hnf hnO => ⟨keeps_of_eq ?_, ?_⟩,
-    by rw [htl, hfr]; rfl, hcm.trans ((calm_withTop s1 g1).trans (calm_same rfl rfl))⟩
+    by rw [htl, hfr]; rfl, hcm.trans ((calm_withTop s1 g1).trans (calm_same rfl rfl)),
+    linFoot_of_eq (by rw [hli]; show (withTop s1 g1).lins = s.lins; rw [lins_withTop]; rfl)⟩
   · have hxb : x ≠ b := fun e' => hnf l (e' ▸ hbc)
     have hxB : x ∉ bufsAt W.heap b := by
       rw [hbufW b (isCell_top ⟨fs, hfrW⟩ hbc)]; exact fun hm => hnO (hO l b hbc x hm)

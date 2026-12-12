@@ -120,8 +120,8 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     have ne : x ≠ l := fun e' => by subst e'; rw [ownOf_of_vec he] at ho; cases ho
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, ha, hv, hvk⟩ := h.owns x k hx ho
-    exact ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk⟩
+    obtain ⟨a, v, ha, hv, hvk, hlv⟩ := h.owns x k hx ho
+    exact ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk, linLive_of_eq (by simp [lins_dropBufs, storeCell]) hlv⟩
   · intro x hx ho
     have ne : x ≠ l := fun e' => by subst e'; rw [fnOf_of_vec he] at ho; cases ho
     rw [has_setOps i l x hsz] at hx
@@ -153,7 +153,7 @@ theorem foot_dropBufs (f : Frame) (s : State) (a : Addr) (hO : ∀ b ∈ bufsAt 
     Foot f O s (dropBufs s.heap s a) := by
   have hfr := freed_dropBufs s.heap s a
   refine ⟨by rw [hfr.2.1]; exact Nat.le_refl _, fun b _ _ ho => ⟨keeps_of_eq ?_, by rw [hfr.1], by rw [hfr.1]⟩,
-    by rw [hfr.1], by rw [hfr.1]; exact calm_same rfl rfl⟩
+    by rw [hfr.1], by rw [hfr.1]; exact calm_same rfl rfl, linFoot_of_eq (by rw [hfr.1])⟩
   rw [hfr.2.2 b]
   have : b ∉ bufsAt s.heap a := fun hm => ho (hO b hm)
   simp [not_mem_dropAt this]

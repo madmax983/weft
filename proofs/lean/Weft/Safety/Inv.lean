@@ -400,10 +400,10 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       (VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
   /-- Each local with a value and an owning shape holds a value of the shape (M6 part
-  6). -/
+  6). Its linear id (if it has one) is live (M8). -/
   owns : ∀ (l : LocalId) (k : VTy), i.has l = true → ownOf tys bd l = some k →
     ∃ (a : Addr) (v : Val), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
-      ValOk k v
+      ValOk k v ∧ LinLive s v
   /-- Each function local with a value holds a function value of its sources (M7
   part 1), with its kept cells (M7 part 2). -/
   fns : ∀ l : LocalId, i.has l = true → fnOf tys bd l = true →
@@ -668,6 +668,18 @@ theorem keeps_valOk {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s s
     have e := valOk_uniq_unique k0 k w hs.1 hk0 hk
     subst e
     exact ⟨w1, h1, hk1⟩
+
+/-- A cell that keeps its value or its shape, and its live linear id, keeps a value of
+the shape with a live linear id. -/
+theorem keeps_valLive {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s s' b)
+    (hl : LinKeepAt s s' b) (hw : s.heap[b]? = some (some w)) (hk : ValOk k w)
+    (hlw : LinLive s w) : ∃ w', s'.heap[b]? = some (some w') ∧ ValOk k w' ∧ LinLive s' w' := by
+  rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
+  · exact ⟨w, by rw [h]; exact hw, hk, hl w hw hlw⟩
+  · rw [hw] at h0; cases h0
+    have e := valOk_uniq_unique k0 k w hs.1 hk0 hk
+    subst e
+    exact ⟨w1, h1, hk1, linLive_none (linIdOf_flat hs.2 hk1)⟩
 
 /-- A cell that keeps its value or its shape keeps a flat value. -/
 theorem keeps_flat {s s' : State} {b : Addr} {w : Val} (h : Keeps s s' b)
@@ -934,15 +946,16 @@ theorem owns_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' :
     (hi : ∀ l' : LocalId, i'.has l' = true → l' ≠ l → i.has l' = true) :
     ∀ (l' : LocalId) (k : VTy), i'.has l' = true → ownOf tys bd l' = some k →
       ∃ (a' : Addr) (v : Val), f.cells[l']? = some (some a') ∧
-        (storeCell s a r).heap[a']? = some (some v) ∧ ValOk k v := by
+        (storeCell s a r).heap[a']? = some (some v) ∧ ValOk k v ∧
+          LinLive (storeCell s a r) v := by
   intro l' k hl' hv'
   have hne : l' ≠ l := fun e => by
     subst e
     rcases hvn with hvn | hvn
     · rw [hvn] at hv'; cases hv'
     · rw [hvn] at hl'; cases hl'
-  obtain ⟨a', v, ha', hb, hvk⟩ := hinv.owns l' k (hi l' hl' hne) hv'
-  refine ⟨a', v, ha', ?_, hvk⟩
+  obtain ⟨a', v, ha', hb, hvk, hlv⟩ := hinv.owns l' k (hi l' hl' hne) hv'
+  refine ⟨a', v, ha', ?_, hvk, linLive_of_eq rfl hlv⟩
   rw [heap_storeCell s a a' r hasz]
   have : a ≠ a' := fun e => hne (hinv.distinct l' l a' ha' (by rw [← e]; exact ha))
   simp only [this, ↓reduceIte]; exact hb
@@ -1431,8 +1444,8 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     by_cases he : l = l'
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', ha', hv', hvk⟩ := hinv.owns l' kO hl' ho
-      refine ⟨a', v', ?_, ?_, hvk⟩
+      obtain ⟨a', v', ha', hv', hvk, hlv⟩ := hinv.owns l' kO hl' ho
+      refine ⟨a', v', ?_, ?_, hvk, linLive_of_eq (by lins_eq) hlv⟩
       · rw [cells_set _ _ _ _ hl]; simp [he, ha']
       · rw [heap_withTop]; simp only [allocState]
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_getElem? hv'), hv']
@@ -1498,7 +1511,8 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     (a : Addr) (ha : f.cells[l]? = some (some a)) (D : State) (hDt : TopIs D f)
     (hDh : ∀ b, b ≠ a → b ∉ bufsAt s.heap a → D.heap[b]? = s.heap[b]?)
     (hDk : D.kept = s.kept) (hDs : D.heap.size = s.heap.size) (hDf : D.frames = s.frames)
-    (hDc : D.capture = s.capture) (hDo : OwnInv (withTop D { f with cells := f.cells.set! l none })) :
+    (hDc : D.capture = s.capture) (hDo : OwnInv (withTop D { f with cells := f.cells.set! l none }))
+    (hDl : D.lins = s.lins) :
     FrameInv tys bd (withTop D { f with cells := f.cells.set! l none })
       { f with cells := f.cells.set! l none } (c.run [.kill l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := lt_of_getElem? ha
@@ -1636,9 +1650,9 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     by_cases he : l = l'
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', ha', hv', hvk⟩ := hinv.owns l' kO hl' ho
+      obtain ⟨a', v', ha', hv', hvk, hlv⟩ := hinv.owns l' kO hl' ho
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
-      refine ⟨a', v', ?_, ?_, hvk⟩
+      refine ⟨a', v', ?_, ?_, hvk, linLive_of_eq (by rw [lins_withTop, hDl]) hlv⟩
       · rw [cells_set _ _ _ _ hl]; simp [he, ha']
       · rw [heap_withTop, hDh _ (Ne.symm hne) (hnb l' a' ha')]; exact hv'
   · intro l' hl' ho
@@ -1704,11 +1718,11 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     exact ⟨_, dead_inv_at tys bd s f c i l hinv hc hi hfree hcf a ha _
       (topIs_dropState s.heap s f a hinv.top) (fun b hb hbb => heap_dropState _ _ _ _ hb hbb)
       (kept_dropState _ _ _) (size_dropState _ _ _) (by rw [dropState_eq]) (capture_dropState _ _ _)
-      (own_deadDrop hinv.own hinv.top ha)⟩
+      (own_deadDrop hinv.own hinv.top ha) (lins_dropState _ _ _)⟩
   | true =>
     rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hk]
     exact ⟨_, dead_inv_at tys bd s f c i l hinv hc hi hfree hcf a ha s hinv.top (fun _ _ _ => rfl)
-      rfl rfl rfl rfl (own_deadKept hinv.own hinv.top)⟩
+      rfl rfl rfl rfl (own_deadKept hinv.own hinv.top) rfl⟩
 
 /-- The parts of the state that the scheduler reads: the tasks, the running task,
 the run queues, the simulations, the timers, the scopes, the step count, the state of
@@ -1731,35 +1745,65 @@ theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm
   · rw [e]; exact h1.2
   · exact Or.inr e
 
+/-- The linear part of the footprint of frame `f` (M8): each live linear record stays
+live, or no cell of a frame below `f` holds its id (a cell that is not a cell of `f`
+and not in `O`). A `Consume` in `f` ends the record of an id that only a cell of `f`
+holds. -/
+def LinFoot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
+  ∀ (n : Nat) (oa : Bool), s.lins[n]? = some (LinSt.live, oa) →
+    s'.lins[n]? = some (LinSt.live, oa) ∨
+    ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b → b < s.heap.size →
+      (∀ l' : LocalId, f.cells[l']? ≠ some (some b)) → ¬ O b → cellId s.heap b ≠ some n
+
+theorem linFoot_of_eq {f : Frame} {s s' : State} (e : s'.lins = s.lins) : LinFoot f O s s' :=
+  fun _ _ h => .inl (by rw [e]; exact h)
+
 /-- The footprint of frame `f` from `s` to `s'`: the heap only grows, and each
 address below the old size that is not a cell of `f` and not in `O` keeps its value
 (`Keeps`) and its `kept` flag. `O` holds the buffers that the step may change (the
 buffers of the cells of `f`, M6 part 4); a step that changes no buffer has the
-footprint for each `O`. -/
+footprint for each `O`. The live linear records of the frames below stay live
+(`LinFoot`, M8). -/
 def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
   (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
     Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false ∧
       s'.capture.getD b false = s.capture.getD b false) ∧
-  s'.frames.tail = s.frames.tail ∧ Calm s s'
+  s'.frames.tail = s.frames.tail ∧ Calm s s' ∧ LinFoot f O s s'
 
 theorem foot_refl (f : Frame) (s : State) : Foot f O s s :=
-  ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl, rfl⟩, rfl, calm_same rfl rfl⟩
+  ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl, rfl⟩, rfl, calm_same rfl rfl,
+    linFoot_of_eq rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
     (ha : f.cells[l]? = some (some a)) : Foot f O s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl⟩
+  refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl,
+    linFoot_of_eq rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
+/-- A cell that keeps its value or its shape keeps its linear id. -/
+theorem keeps_cellId {s s' : State} {b : Addr} {n : Nat} (h : Keeps s s' b)
+    (hn : cellId s.heap b = some n) : cellId s'.heap b = some n := by
+  rcases h with h | ⟨k, w, w', hs, h0, -, hk, -⟩
+  · rw [cellId_congr h]; exact hn
+  · rw [cellId_some h0, linIdOf_flat hs.2 hk] at hn; cases hn
+
 theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Foot f O s2 s3) :
     Foot f O s1 s3 := by
   refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn ho => ?_, by rw [h2.2.2.1, h1.2.2.1],
-    h2.2.2.2.trans h1.2.2.2⟩
-  obtain ⟨e1, k1, c1⟩ := h1.2.1 b hb hn ho
-  obtain ⟨e2, k2, c2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
-  exact ⟨keeps_trans e1 e2, by rw [k2, k1], by rw [c2, c1]⟩
+    h2.2.2.2.1.trans h1.2.2.2.1, fun n oa h => ?_⟩
+  · obtain ⟨e1, k1, c1⟩ := h1.2.1 b hb hn ho
+    obtain ⟨e2, k2, c2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
+    exact ⟨keeps_trans e1 e2, by rw [k2, k1], by rw [c2, c1]⟩
+  · rcases h1.2.2.2.2 n oa h with h' | hno
+    · rcases h2.2.2.2.2 n oa h' with h'' | hno2
+      · exact .inl h''
+      · refine .inr fun w hw l b hb hbs hnf hO hid => ?_
+        exact hno2 w (by rw [h1.2.2.1]; exact hw) l b hb (Nat.lt_of_lt_of_le hbs h1.1) hnf hO
+          (keeps_cellId (h1.2.1 b hbs hnf hO).1 hid)
+    · exact .inr hno
 
 /-- The run of a move of a whole plain local: the value, and the cell holds no value
 after it. -/
@@ -1918,10 +1962,10 @@ theorem move_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) {k : VTy}
     (hk : linOf tys bd l = some k) (hfree : freeOf (targets tys bd) i l = true) :
     ∃ (a : Addr) (v : Val), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
-      ValOk k v ∧ FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      ValOk k v ∧ LinLive s v ∧ FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
-  obtain ⟨a, v, ha, hv, hvk⟩ := hinv.owns l k hi (linOf_own hk).1
-  exact ⟨a, v, ha, hv, hvk,
+  obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hi (linOf_own hk).1
+  exact ⟨a, v, ha, hv, hvk, hlv,
     kill_inv hinv l hi a ha hfree (.inl (notFits_of_own (linOf_own hk).1))⟩
 
 /-- A move out of a whole reference local with a value: the value is a good
@@ -2111,7 +2155,9 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
       Keeps s s' b) (hown : OwnInv s')
     (hkc : ∀ a : Addr, s.capture.getD a false = true →
-      Keeps s s' a ∧ s'.capture.getD a false = true) :
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hlk : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → LinKeepAt s s' a := by
+      lin_keep) :
     FrameInv tys bd s' f c i := by
   refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz, hown, fun l hl hv0 => ?_,
     vrefs_keep h rfl (fun _ hr => hr) (fun l a ha => (hh l a ha).1) htl hout, ?_, ?_⟩
@@ -2136,9 +2182,9 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
   · obtain ⟨a, b, ha, hv⟩ := h.vecs l hl hv0
     exact ⟨a, b, ha, keeps_vec (hh l a ha).1 hv⟩
   · intro l k hl ho
-    obtain ⟨a, v, ha, hv, hvk⟩ := h.owns l k hl ho
-    obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a ha).1 hv hvk
-    exact ⟨a, v', ha, hv', hvk'⟩
+    obtain ⟨a, v, ha, hv, hvk, hlv⟩ := h.owns l k hl ho
+    obtain ⟨v', hv', hvk', hlv'⟩ := keeps_valLive (hh l a ha).1 (hlk l a ha) hv hvk hlv
+    exact ⟨a, v', ha, hv', hvk', hlv'⟩
   · intro l hl ho
     obtain ⟨a, v, ha, hv, hvk, hko⟩ := h.fns l hl ho
     refine ⟨a, v, ha, keeps_fnVal (hh l a ha).1 hv hvk, hvk,

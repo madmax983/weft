@@ -274,7 +274,9 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
     (hkc : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s s' a ∧ s'.capture.getD a false = true)
-    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s') (hsub : ∀ w ∈ ws, w ∈ s'.frames) :
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s') (hsub : ∀ w ∈ ws, w ∈ s'.frames)
+    (hlk : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → LinKeepAt s s' a := by
+      lin_keep) :
     Chain env tys B ann s' b ws := by
   induction ws generalizing b with
   | nil => trivial
@@ -287,10 +289,12 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
           (fun w hw y a hy => (hh w (List.mem_cons_of_mem _ hw) y a hy).1) hkc,
         hB, bd, blk, c0, i0, ty, args, l, caps, n, u, cb, h1, h2, h3, h4, h0, h5, h6,
         h6', h7, h8, h11, h12, ?_⟩, ih _ hc (fun w hw => hh w (List.mem_cons_of_mem _ hw))
-          (fun w hw => hsub w (List.mem_cons_of_mem _ hw))⟩
+          (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
+          (fun w hw => hlk w (List.mem_cons_of_mem _ hw))⟩
       refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
         (own_sub hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ => ⟨w, hsub w hw, l, hl⟩)
         (fun a hc => hkc a hc)
+        (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha))
       · intro l' a ha
         exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
       · intro w hw l' b hb
@@ -363,6 +367,27 @@ theorem calm_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest 
     Calm s (callState b cb henv f dest next vs s caps) :=
   (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
 
+theorem lins_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place)
+    (next : Option BlockId) (vs : List Val) (s : State) (caps : Array Addr := #[]) :
+    (callState b cb henv f dest next vs s caps).lins = s.lins := by
+  show (allocState (argCells cb vs _).2 .moved).lins = s.lins
+  simp only [allocState, argCells, foldl_argStep_lins]
+  exact lins_withTop _ _
+
+/-- A cell of a frame below the top frame `f` keeps a live linear id over a step of `f`
+with the linear footprint `LinFoot` (M8). -/
+theorem linKeep_below {f : Frame} {O : Addr → Prop} {s s1 s' : State} {ws : List SFrame}
+    {w : SFrame} {l : LocalId} {b : Addr}
+    (hfr : s.frames = .code f :: ws) (hlf : LinFoot f O s s1) (hl : s'.lins = s1.lins)
+    (hw : w ∈ ws) (hb : w.cellOf l = some b) (hbs : b < s.heap.size)
+    (hnf : ∀ l' : LocalId, f.cells[l']? ≠ some (some b)) (hO : ¬ O b) : LinKeepAt s s' b := by
+  intro v hv hlv n hn
+  obtain ⟨oa, h⟩ := hlv n hn
+  rcases hlf n oa h with e | hno
+  · exact ⟨oa, by rw [hl]; exact e⟩
+  · exact absurd (by rw [cellId_some hv]; exact hn)
+      (hno w (by rw [hfr]; exact hw) l b hb hbs hnf hO)
+
 /-- A capture cell keeps its value and its flag over a step of the top frame whose
 footprint is the cells of the frame and buffers of cells: a capture cell is neither
 (M7 part 3). -/
@@ -417,7 +442,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   refine safe_mono _ s _ _ hstep ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc, hgv⟩, hft⟩
-  refine ⟨?_, hft.2.2.2⟩
+  refine ⟨?_, hft.2.2.2.1⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
   rw [hxs, hfr] at htl
@@ -448,9 +473,14 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inl (by rw [h']; exact h)
       · exact .inr (entryLoose_noVec h)
     · exact .inl fun he => hfe _ _ hblk (he ▸ hs)
-  · exact chain_keep _ f.body hc hbelow hcap hks
+  · refine chain_keep _ f.body hc hbelow hcap hks
       hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
       (fun w hw => by rw [hxs]; exact List.mem_cons_of_mem _ hw)
+      (fun w hw l a ha => linKeep_below hfr hft.2.2.2.2 rfl hw ha (hlt w hw l a ha)
+        (fun l' hl' => hdis w hw l' l a ((cellOf_code f l' a).mpr hl') ha) ?_)
+    rintro ⟨a', ha', hm⟩
+    exact (hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own.out a' a ha' hm).1
+      ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩
   · rw [hxs]
     refine List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp (hfr ▸ hd)).2⟩
     intro w hw l₁ l₂ a h₁ h₂
@@ -653,7 +683,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hrd hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
-  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2⟩
+  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2.1⟩
   have hlt := chain_lt _ f.body hc
   have hs1 : s.heap.size ≤ s1.heap.size := hft.1
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
@@ -713,9 +743,13 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun a hc => ⟨keeps_of_eq (hold a (lt_of_capture hinv1.own hc)).1, by
           show s'.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
+        (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
+        (fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _) hw ha
+          (hlt w hw l' a ha) (fun j hj => hdf w hw j l' a ((cellOf_code f j a).mpr hj) ha)
+          (hO1 a ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l', ha⟩))
   · rw [hfr']
     refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd0).2⟩⟩
     · intro w hw l₁ l₂ a h₁ h₂
@@ -794,7 +828,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     hblk hc0 hi0 hend x args ⟨l, #[]⟩ caps nn u hk v ⟨a, ha, hv⟩ cb_id cb h' vcaps hvc he hty hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
-  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _ vcaps) hft.2.2.2⟩
+  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _ vcaps) hft.2.2.2.1⟩
   have hlt := chain_lt _ f.body hc
   have hs1 : s.heap.size ≤ s1.heap.size := hft.1
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
@@ -855,9 +889,13 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun a hc => ⟨keeps_of_eq (hold a (lt_of_capture hinv1.own hc)).1, by
           show s'.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
+        (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
+        (fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _) hw ha
+          (hlt w hw l' a ha) (fun j hj => hdf w hw j l' a ((cellOf_code f j a).mpr hj) ha)
+          (fun h => h))
   · rw [hfr']
     refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd0).2⟩⟩
     · intro w hw l₁ l₂ a h₁ h₂
@@ -1079,7 +1117,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       s.heap[a]? = some (some v) ∧
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
-        (∃ k, linOf tys bdg l = some k ∧ ValOk k v)) := by
+        (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
         (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
@@ -1087,8 +1125,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
       exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
-    · obtain ⟨a, v, ha, hv, hvk⟩ := hinv.owns _ k hret (linOf_own hkcb).1
-      exact ⟨a, v, ha, hv, Or.inr (Or.inr ⟨k, hkl, hvk⟩)⟩
+    · obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns _ k hret (linOf_own hkcb).1
+      exact ⟨a, v, ha, hv, Or.inr (Or.inr ⟨k, hkl, hvk, hlv⟩)⟩
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
   have hrg := (frag_unique hP g.body bdg hBg hbg).2
   have hltg : g.block < bdg.blocks.size := lt_of_getElem? hblkg
@@ -1270,7 +1308,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       (((i0g.run (stmtsInit blkg blkg.stmts.size)).run
         (args.toList.flatMap Operand.initOps)).run (setOps l)) := by
-    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk⟩
+    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk, hlv⟩
     rotate_right
     · -- A linear struct (M8): the old value of the cell is data, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
@@ -1281,7 +1319,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       -- The id of the result was in the result cell `a` only, which the pop ended.
-      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz fun m hm => ?_
+      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz (fun m hm => ?_)
+        (linLive_of_eq hPl hlv)
       have hma : cellId s.heap a = some m := by rw [cellId_some hv]; exact hm
       refine ⟨by rw [hPl]; exact hinv.own.lid a m hca hma, fun c hc _ hcm => ?_⟩
       obtain ⟨w, hw, l', hl'⟩ := hc
