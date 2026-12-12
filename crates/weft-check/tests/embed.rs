@@ -23,7 +23,7 @@ use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
 use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
-use weft_verified::ir_held::held_ok;
+use weft_verified::ir_held::{held_ok, mirror_homes};
 use weft_verified::ir_rc::{rc_ok, EmbedRc};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph, Refinement};
 
@@ -2015,6 +2015,53 @@ fn bad(w: &World) / mut(w.entities) {
     assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
     assert!(load(&m).is_some());
     assert!(!accepts(&m));
+}
+
+/// The homes of the mirror variables come from the verified
+/// `ir_held::mirror_homes`: a mirror variable has the home of its
+/// variables of the facts (a new parameter that is the held reference of a
+/// load gets the root of the source of the load). Pairs that do not
+/// agree (two homes, or a home and no home, for one mirror variable) or
+/// that name no mirror variable give no homes.
+#[test]
+fn the_homes_of_the_mirror_variables_come_from_the_facts() {
+    let src = "struct E { hp: u64 }
+struct World { entities: Vec<E> }
+fn first(w: &World) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+";
+    let (m, homes) = mirror_homes_of(src, "first");
+    // The held references of the loads that are new parameters.
+    let fresh: BTreeSet<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Load { held, .. } if m.params.contains(&held) => Some(held),
+            _ => None,
+        })
+        .collect();
+    let pairs: Vec<(usize, Option<usize>)> = homes
+        .iter()
+        .enumerate()
+        .filter(|(v, h)| h.is_some() && !fresh.contains(v))
+        .map(|(v, &h)| (v, h))
+        .collect();
+    assert!(!pairs.is_empty(), "{homes:?}");
+    assert_eq!(mirror_homes(&m, &pairs).as_deref(), Some(homes.as_slice()));
+    let (v, h) = pairs[0];
+    let other = h.map(|x| x + 1);
+    let mut two = pairs.clone();
+    two.push((v, other));
+    assert_eq!(mirror_homes(&m, &two), None, "two homes");
+    let mut none = pairs.clone();
+    none.push((v, None));
+    assert_eq!(mirror_homes(&m, &none), None, "a home and no home");
+    let mut out = pairs;
+    out.push((m.groups.len(), h));
+    assert_eq!(mirror_homes(&m, &out), None, "no such mirror variable");
 }
 
 /// Held references (track P, "Held references as built" in
