@@ -136,7 +136,7 @@ pub open spec fn spec_held_ok(b: EmbedBody, homes: Seq<Option<usize>>) -> bool {
 }
 
 /// `spec_root_at`: a group of `v` has the root `x`.
-fn root_at(b: &EmbedBody, v: usize, x: usize) -> (r: bool)
+pub(crate) fn root_at(b: &EmbedBody, v: usize, x: usize) -> (r: bool)
     ensures
         r == spec_root_at(*b, v, x),
 {
@@ -182,7 +182,7 @@ fn mut_root(b: &EmbedBody, a: &[(usize, bool)], x: usize) -> (r: bool)
 }
 
 /// `spec_touches` of node `n`.
-fn touches(b: &EmbedBody, n: usize, x: usize) -> (r: bool)
+pub(crate) fn touches(b: &EmbedBody, n: usize, x: usize) -> (r: bool)
     requires
         n < b.nodes@.len(),
     ensures
@@ -199,7 +199,7 @@ fn touches(b: &EmbedBody, n: usize, x: usize) -> (r: bool)
 }
 
 /// The variable that the instruction binds, if any.
-const fn bound_var(i: &EmbedInstr) -> (r: Option<usize>)
+pub(crate) const fn bound_var(i: &EmbedInstr) -> (r: Option<usize>)
     ensures
         forall|v: usize| #[trigger] crate::ir_embed::spec_binds(*i, v) <==> r == Some(v),
 {
@@ -218,7 +218,7 @@ const fn bound_var(i: &EmbedInstr) -> (r: Option<usize>)
 }
 
 /// `spec_home_is`.
-fn home_is(homes: &[Option<usize>], v: usize, x: usize) -> (r: bool)
+pub(crate) fn home_is(homes: &[Option<usize>], v: usize, x: usize) -> (r: bool)
     ensures
         r == spec_home_is(homes@, v, x),
 {

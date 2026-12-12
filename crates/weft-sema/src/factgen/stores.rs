@@ -51,10 +51,12 @@
 //! these phases gets [`StoreTo::Frames`] for `Copy`, and no store for
 //! `Overwrite`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::NodeId;
-use weft_ir::{BodyId, CaptureMode, LocalId, LocalKind, Place, Program, Proj, StmtKind, TermKind};
+use weft_ir::{
+    BodyId, CaptureMode, DerefKind, LocalId, LocalKind, Place, Program, Proj, StmtKind, TermKind,
+};
 
 use super::embed::Mirrored;
 use super::frames::FIRST_HANDLER;
@@ -388,4 +390,68 @@ fn target(
     roots
         .get(&own)
         .map_or(StoreTo::Untracked(own.0, own.1), |&x| StoreTo::Root(x))
+}
+
+/// The stores of `stores` as the verified check
+/// `weft_verified::ir_stores::stores_ok` reads them for the mirror `m` of
+/// component `c`: the node and the roots that the store can hit.
+///
+/// - A store of a value that can hold a reference (`refs`), an `Alloc` and
+///   a `Free` into a root of the facts give that root.
+/// - A store through a reference in a local of the body (the first step of
+///   the place follows the reference) gives the mirror variable of that
+///   local that the node uses: the store hits a root of the groups of that
+///   variable, as a `Write` of the mirror does. If the node uses no such
+///   variable, or more than one, the store can write each root.
+/// - Other stores through a value of a local, and a copy of frames, can
+///   write each root.
+/// - A store of a value with no reference does not change the reference
+///   that the storage holds, and a local with no root holds no place of the
+///   facts, so a load does not read it. These give nothing.
+pub fn to_verified(
+    p: &Program,
+    c: &Component,
+    m: &Mirrored,
+    stores: &[IrStore],
+) -> Vec<weft_verified::ir_stores::IrStore> {
+    use weft_verified::ir_stores::StoreRoot;
+    let locals = super::embed::locals_of(c);
+    let via = |s: &IrStore, own: (BodyId, LocalId)| -> StoreRoot {
+        let Some((b, place)) = &s.place else {
+            return StoreRoot::Any;
+        };
+        if !matches!(place.proj.first(), Some(Proj::Deref(DerefKind::Ref)))
+            || super::alpha::copy_env_capture(p, *b, place).is_some()
+            || super::alpha::env_capture(p, *b, place).is_some()
+            || super::alpha::owner_local(p, *b, place.local).ok() != Some(own)
+        {
+            return StoreRoot::Any;
+        }
+        let Some(&n) = m.nodes.get(s.node) else {
+            return StoreRoot::Any;
+        };
+        let vs: BTreeSet<usize> = c
+            .facts
+            .uses
+            .iter()
+            .filter(|(v, at)| *at == n && locals.get(v) == Some(&own))
+            .filter_map(|(v, _)| m.vars.get(v).copied())
+            .collect();
+        match (vs.len(), vs.first()) {
+            (1, Some(&v)) => StoreRoot::Via(v),
+            _ => StoreRoot::Any,
+        }
+    };
+    stores
+        .iter()
+        .filter_map(|s| {
+            let to = match s.to {
+                StoreTo::Root(x) if s.refs || s.kind != StoreKind::Value => StoreRoot::Root(x),
+                StoreTo::Through(b, l) if s.refs => via(s, (b, l)),
+                StoreTo::Frames => StoreRoot::Any,
+                _ => return None,
+            };
+            Some(weft_verified::ir_stores::IrStore { node: s.node, to })
+        })
+        .collect()
 }

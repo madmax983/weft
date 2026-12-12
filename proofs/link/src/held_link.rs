@@ -13,7 +13,9 @@
 //! root of `src` (`load_key`), not `held`. A binding of a variable with a
 //! home stores its value into the cell of the home. A node that can change
 //! the storage of a root (`spec_touches`) can put any value into its cell.
-//! Each other cell keeps its value. At the start, the cell of the home of
+//! Each other cell of a root that a load reads keeps its value. The runs
+//! say nothing about the cell of a root that no load reads (no load reads
+//! it). At the start, the cell of the home of
 //! each parameter with a home holds the value of the parameter
 //! (`slot_start`).
 //!
@@ -39,10 +41,11 @@
 //!
 //! What stays glue: the home of each variable of the facts (`homes_of`:
 //! the root of the storage of each version) and the mirror variable of
-//! each variable of the facts, and that each store of the IR into the
-//! storage of a root is a binding of a variable of the facts with that
-//! home or a node that `spec_touches` the root. The homes of the mirror
-//! variables are verified (`mirror_homes`, `thm_homes_faithful`).
+//! each variable of the facts. The homes of the mirror variables are
+//! verified (`mirror_homes`, `thm_homes_faithful`). That the cells of the
+//! IR change as a slot trace says is no premise now: `stores_link.rs`
+//! proves it from the stores of the IR and the verified check
+//! `ir_stores::stores_ok` (`thm_ir_trace_slot_trace`).
 
 use vstd::prelude::*;
 use vstd::pervasive::arbitrary;
@@ -51,6 +54,7 @@ use crate::ir_embed::{
     EmbedBody, EmbedInstr, EmbedNode, EmbedGroup, spec_binds, spec_succ_view, spec_accepts, spec_embed_ok,
     spec_bound_ok,
 };
+use crate::ir_stores::{spec_load_root, spec_load_at};
 use crate::ir_held::{
     spec_held_ok, spec_load_held, spec_home_is, spec_touches, spec_param_home, spec_stores_other, spec_held_gen,
     spec_held_kill, spec_one_root, spec_homes_of, spec_named, spec_fresh_root, spec_pairs_agree,
@@ -120,7 +124,9 @@ pub open spec fn cell_next(
 }
 
 /// One step of a slot trace at node `n`: a load reads the cell of its
-/// root; each other node is a B1 step. Then the cells change (`cell_next`).
+/// root; each other node is a B1 step. Then the cells of the roots that a
+/// load reads change (`cell_next`). No load reads the cell of another
+/// root, so the step says nothing about it.
 pub open spec fn slot_step(
     b: EmbedBody,
     homes: Seq<Option<usize>>,
@@ -134,7 +140,7 @@ pub open spec fn slot_step(
         EmbedInstr::Load { dst, src, .. } => !dangling(s, src as nat) && s2 == read_cell(s, dst, c, load_key(b, src)),
         _ => step(s, embed_instr(b.nodes@[n].instr, n), s2),
     }
-    &&& forall|x: usize| #[trigger] cell_next(b, homes, n, s2, c, c2, x)
+    &&& forall|x: usize| spec_load_root(b, x) ==> #[trigger] cell_next(b, homes, n, s2, c, c2, x)
 }
 
 /// A run of the mirror in which a load reads the cell of its root: node
@@ -297,6 +303,7 @@ pub proof fn lemma_cell_inv(
         is_slot_trace(b, homes, path, trace, cells),
         slot_start(b, homes, trace[0], cells[0]),
         spec_home_is(homes, held, x),
+        spec_load_root(b, x),
         0 <= k < trace.len(),
         !spec_in_lfp(spec_succ_view(b), spec_held_gen(b, homes, x, held), spec_held_kill(b, held), path[k] as int),
         k > 0 || spec_param_home(b, homes, held, x),
@@ -398,6 +405,8 @@ pub proof fn thm_held_slot_trace(
                 if k == 0 {
                     assert(n == 0);
                 }
+                assert(spec_one_root(b, src, x));
+                assert(spec_load_at(b, n, x));
                 lemma_cell_inv(b, homes, path, trace, cells, x, held, k);
                 let s = trace[k];
                 let want = DState {
@@ -520,7 +529,7 @@ pub proof fn thm_glue_w0301_homes(
 
 /// The node of a vacuity guard: the instruction and one successor (or
 /// none).
-fn ex_node(instr: EmbedInstr, next: Option<usize>) -> (r: EmbedNode)
+pub(crate) fn ex_node(instr: EmbedInstr, next: Option<usize>) -> (r: EmbedNode)
     ensures
         r.instr == instr,
         r.kill@.len() == 0,
@@ -541,7 +550,7 @@ fn ex_node(instr: EmbedInstr, next: Option<usize>) -> (r: EmbedNode)
 
 /// The groups of a vacuity guard: `count` variables, each with the one
 /// group with the root `0`.
-fn ex_groups(count: usize) -> (r: Vec<Vec<EmbedGroup>>)
+pub(crate) fn ex_groups(count: usize) -> (r: Vec<Vec<EmbedGroup>>)
     ensures
         r@.len() == count,
         forall|v: int| 0 <= v < count ==> #[trigger] r@[v]@.len() == 1 && r@[v]@[0].root == 0,

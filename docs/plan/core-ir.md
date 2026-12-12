@@ -14908,6 +14908,86 @@ check of each store against the homes (`stores` or `spec_touches` of
 so that `held_link` no longer takes it. Without a consumer, the model of
 part 3 alone has nothing to prove, so it is not in this PR.
 
+### The IR stores of the homes, parts 3 to 5, as built (track P)
+
+Parts 3 to 5 of "The IR stores of the homes: a plan", in one PR. The store
+premise of `thm_glue_w0301_homes` is now a theorem: a verified check of
+the stores of the IR runs on each mirror, and a link theorem gives the
+premise from it.
+
+- **The model (part 3, `crates/weft-verified/src/ir_stores.rs`).** A
+  store is `IrStore { node, to }`. `StoreRoot::Root(x)` writes the storage
+  of root `x`. `StoreRoot::Via(v)` writes through the reference in mirror
+  variable `v`: it can hit each root of the groups of `v`, as a `Write`
+  of B1 through `v` (`spec_root_at`). `StoreRoot::Any` can hit each root.
+  `spec_load_root(b, x)`: a load of the mirror reads the cell of `x` (the
+  root of the first group of its source, `load_key`).
+- **The check (part 4, `ir_stores::stores_ok`).** It decides
+  `spec_stores_ok`: each store is at a node of the mirror; for each root
+  `x` that a load reads and each store that can hit `x`, the node binds a
+  variable with the home `x` or it can change the storage of `x`
+  (`spec_touches`); and each node that binds a variable whose home is a
+  root that a load reads has a store that hits that root.
+  `weft_check::proof` runs it on each mirror after `held_ok`, with the
+  stores of `factgen::stores::to_verified`. On a mismatch the body is out
+  ("a store of the IR into the slot of a load that the mirror does not
+  explain").
+- **The glue (`stores::to_verified`).** A store of a value that can hold
+  a reference into a root, and each `Alloc` and `Free` of a root, give
+  `Root`. A store through a reference in a local of the body (the first
+  step of the place follows a reference, and the local is no capture)
+  gives `Via(v)`, where `v` is the one mirror variable of that local that
+  the node uses (`uses`). Other stores through a value, and `Frames`, give
+  `Any`. A store with no reference, or into a local with no root, gives
+  nothing: no load reads a reference from it.
+- **The link (part 5, `proofs/link/src/stores_link.rs`).** An IR trace
+  (`is_ir_trace`) is a run of the mirror in which the cell of a root that
+  a load reads changes only at a store of the list that hits it, or at a
+  node that can change the root (`ir_cell_next`). At such a store a
+  binding of a variable with that home puts its value into the cell.
+  `thm_ir_trace_slot_trace`: with `spec_stores_ok`, each IR trace is a
+  slot trace. `thm_glue_w0301_stores` is `thm_glue_w0301_homes` for the
+  IR traces. `ex_stores_ok_not_vacuous` is the vacuity guard: the check
+  accepts the stores of the guard of `held_link`, and refuses them with
+  the store of the binding lost, with an `Any` store at a node that does
+  not change the root, and with a `Via` store through a reference to the
+  root at such a node.
+- **The slot traces (`held_link.rs`).** `slot_step` now says how the
+  cells of the roots that a load reads change, and nothing about the other
+  cells: no load reads them. This makes the hypothesis of
+  `thm_held_slot_trace` weaker, so the theorem is stronger.
+  `lemma_cell_inv` asks that a load reads the root.
+
+The open stores. The test of parts 1 and 2 printed 2179 stores of a
+reference value into a root that no binding with that home and no change
+of the root explains (4264 of 6443 covered). Each of them writes a root
+that no load of its mirror reads: the corpus test now asserts this. No
+run of the model reads such a cell, so the check does not look at them,
+and no body leaves the proofs for them. Only 25 of the 5292 mirrors have
+a load.
+
+The `Via` stores. With `Any` for each store through a reference, the
+check refused two bodies of `83_kept_values`: `copy_into_held` and
+`copy_held` write `d.f = src.f` through the reference `d`, at a node
+whose `Call` has a mutable argument of `d`, but an `Any` store hits each
+load root. With `Via`, the store hits only the roots of the groups of `d`,
+which the node changes. The corpus has 13 `Via` stores.
+
+Test: `the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change`
+(`crates/weft-check/tests/ir_stores.rs`): `stores_ok` accepts each of the
+5292 mirrors in the fragment. In the 25 mirrors with a load, it refuses
+each list with the stores at a binding of a variable with the home of a
+load root lost (16 lists), and each list with one more `Any` store at a
+node that does not explain a load root (835 lists).
+
+Mutations `is1` to `is8` (`proofs/link/README.md`). Coverage does not
+change: borrowing 4915, proved 4655, functions 2268, gap 84.
+
+What stays glue: the list of the stores is complete (the corpus test
+compares it with the bindings of the facts and with α), the mirror
+variable of the reference of a `Via` store, and at a store the value of
+the binding is the value that the IR writes (L2-glue).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
