@@ -101,34 +101,35 @@ theorem run_forIn_st_mem' {α β} (xs : List α) (acc : β) (F : α → β → M
     simp only [List.forIn_cons, run_bind, hF a (List.mem_cons_self ..), List.foldl_cons]
     exact ih _ (fun a ha => hF a (List.mem_cons_of_mem _ ha)) _
 
-/-- The views that `mkFrame` gives a frame of body `cb` with no capture cell: one empty view
-for each environment local (M7 part 1). -/
-def envViews (cb : Body) : List (LocalId × Array Addr) :=
-  (List.range cb.locals.size).foldl (fun vs l => if isEnvL cb l then (l, #[]) :: vs else vs) []
+/-- The views that `mkFrame` gives a frame of body `cb` with the capture cells `caps`:
+one view with the cells for each environment local (M7). -/
+def envViews (cb : Body) (caps : Array Addr := #[]) : List (LocalId × Array Addr) :=
+  (List.range cb.locals.size).foldl (fun vs l => if isEnvL cb l then (l, caps) :: vs else vs) []
 
 /-- One step of the loop of `mkFrame` over the locals, on plain and environment locals. -/
-def envStep (cb : Body) (l : LocalId) (p : (Array (Option Addr) × List (LocalId × Array Addr)) × State) :
+def envStep (cb : Body) (caps : Array Addr) (l : LocalId)
+    (p : (Array (Option Addr) × List (LocalId × Array Addr)) × State) :
     (Array (Option Addr) × List (LocalId × Array Addr)) × State :=
-  (if isEnvL cb l then (p.1.1, (l, #[]) :: p.1.2) else p.1, p.2)
+  (if isEnvL cb l then (p.1.1, (l, caps) :: p.1.2) else p.1, p.2)
 
-theorem foldl_envStep (cb : Body) : ∀ (xs : List LocalId) (c : Array (Option Addr))
-    (v : List (LocalId × Array Addr)) (s : State),
-    xs.foldl (fun p l => envStep cb l p) ((c, v), s) =
-      ((c, xs.foldl (fun vs l => if isEnvL cb l then (l, #[]) :: vs else vs) v), s)
+theorem foldl_envStep (cb : Body) (caps : Array Addr) : ∀ (xs : List LocalId)
+    (c : Array (Option Addr)) (v : List (LocalId × Array Addr)) (s : State),
+    xs.foldl (fun p l => envStep cb caps l p) ((c, v), s) =
+      ((c, xs.foldl (fun vs l => if isEnvL cb l then (l, caps) :: vs else vs) v), s)
   | [], _, _, _ => rfl
   | l :: xs, c, v, s => by
     simp only [List.foldl_cons, envStep]
-    split <;> exact foldl_envStep cb xs _ _ _
+    split <;> exact foldl_envStep cb caps xs _ _ _
 
 theorem run_mkFrame (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
-    (s : State) (hb : env.prog.bodies[b]? = some cb)
+    (caps : Array Addr) (s : State) (hb : env.prog.bodies[b]? = some cb)
     (hlen : (parsOf cb).length = args.length) (hcaps : cb.caps = #[]) (hkont : cb.kont = none)
     (hloc : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true ∨ isEnvL cb l = true)
     (hret : cb.ret < cb.locals.size) (hreg : NoRegion env b) :
-    StateT.run (ExceptT.run (mkFrame env b args henv)) s =
+    StateT.run (ExceptT.run (mkFrame env b args henv (envCaps := caps))) s =
       (.ok { body := b, block := cb.entry, stmt := 0,
              cells := (argCells cb args s).1.set! cb.ret (some (argCells cb args s).2.heap.size),
-             views := envViews cb, henv := henv },
+             views := envViews cb caps, henv := henv },
        allocState (argCells cb args s).2 .moved) := by
   unfold mkFrame
   simp only [run_bind, body, hb, run_pure]
@@ -146,7 +147,7 @@ theorem run_mkFrame (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv
         pure (ForInStep.yield __s) : M (ForInStep (Array (Option Addr))))))) s' = (.ok a, s') := fun _ _ => rfl
   rw [he]
   dsimp only
-  rw [run_forIn_st_mem' _ _ _ (envStep cb)]
+  rw [run_forIn_st_mem' _ _ _ (envStep cb caps)]
   · rw [foldl_envStep]
     have hc : List.filterMap (fun r => if (r.body == b) = true then Option.map (fun x => (x, r.value)) r.env_local
         else none) env.prog.regions.toList = [] := by
@@ -398,9 +399,10 @@ theorem entryInit_has (cb : Body) (j : LocalId) (h : cb.entryInit.has j = true) 
 
 /-- The frame that a call of body `b` pushes, from the cells and the state after
 the parameters. -/
-def entryFrame (b : BodyId) (cb : Body) (henv : HEnv) (P : Array (Option Addr) × State) : Frame :=
+def entryFrame (b : BodyId) (cb : Body) (henv : HEnv) (P : Array (Option Addr) × State)
+    (caps : Array Addr := #[]) : Frame :=
   { body := b, block := cb.entry, stmt := 0,
-    cells := P.1.set! cb.ret (some P.2.heap.size), views := envViews cb, henv := henv }
+    cells := P.1.set! cb.ret (some P.2.heap.size), views := envViews cb caps, henv := henv }
 
 theorem lookup_ne_none {β} : ∀ (xs : List (Nat × β)) (l : Nat), xs.lookup l ≠ none → ∃ p ∈ xs, p.1 = l
   | [], _, h => absurd rfl h
@@ -414,10 +416,10 @@ theorem lookup_ne_none {β} : ∀ (xs : List (Nat × β)) (l : Nat), xs.lookup l
       obtain ⟨p, hp, hp1⟩ := lookup_ne_none xs l h
       exact ⟨p, List.mem_cons_of_mem _ hp, hp1⟩
 
-theorem envViews_env (cb : Body) (l : LocalId) (h : (envViews cb).lookup l ≠ none) :
-    isEnvL cb l = true := by
+theorem envViews_env (cb : Body) (caps : Array Addr) (l : LocalId)
+    (h : (envViews cb caps).lookup l ≠ none) : isEnvL cb l = true := by
   have key : ∀ (xs : List LocalId) (v : List (LocalId × Array Addr)), (∀ p ∈ v, isEnvL cb p.1 = true) →
-      ∀ p ∈ xs.foldl (fun vs l => if isEnvL cb l then (l, #[]) :: vs else vs) v, isEnvL cb p.1 = true := by
+      ∀ p ∈ xs.foldl (fun vs l => if isEnvL cb l then (l, caps) :: vs else vs) v, isEnvL cb p.1 = true := by
     intro xs
     induction xs with
     | nil => intro v hv; exact hv
@@ -434,6 +436,78 @@ theorem envViews_env (cb : Body) (l : LocalId) (h : (envViews cb).lookup l ≠ n
       · exact hv
   obtain ⟨p, hp, rfl⟩ := lookup_ne_none _ l h
   exact key _ [] (fun _ h => by cases h) p hp
+
+/-- Each view of `envViews cb caps` has the cells `caps`. -/
+theorem envViews_caps (cb : Body) (caps : Array Addr) (l : LocalId) (c : Array Addr)
+    (h : (envViews cb caps).lookup l = some c) : c = caps := by
+  have key : ∀ (xs : List LocalId) (v : List (LocalId × Array Addr)),
+      (∀ p ∈ v, p.2 = caps) →
+      ∀ p ∈ xs.foldl (fun vs l => if isEnvL cb l then (l, caps) :: vs else vs) v, p.2 = caps := by
+    intro xs
+    induction xs with
+    | nil => intro v hv; exact hv
+    | cons x xs ih =>
+      intro v hv
+      simp only [List.foldl_cons]
+      apply ih
+      split
+      · intro p hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · rfl
+        · exact hv p hp
+      · exact hv
+  have hm : ∀ (xs : List (LocalId × Array Addr)), xs.lookup l = some c → (l, c) ∈ xs := by
+    intro xs
+    induction xs with
+    | nil => intro h; cases h
+    | cons p xs ih =>
+      intro h
+      obtain ⟨k, v⟩ := p
+      by_cases e : l = k
+      · subst e
+        simp only [List.lookup, beq_self_eq_true] at h
+        cases h; exact List.mem_cons_self ..
+      · have hb : (l == k) = false := by simp [e]
+        simp only [List.lookup, hb] at h
+        exact List.mem_cons_of_mem _ (ih h)
+  exact key _ [] (fun _ h => by cases h) _ (hm _ h)
+
+/-- Each environment local has a view in `envViews cb caps`. -/
+theorem envViews_has (cb : Body) (caps : Array Addr) (l : LocalId) (h : isEnvL cb l = true) :
+    (envViews cb caps).lookup l ≠ none := by
+  have hlt : l < cb.locals.size := by
+    unfold isEnvL at h
+    cases e : cb.locals[l]? with
+    | none => rw [e] at h; cases h
+    | some _ => exact lt_of_getElem? e
+  have key : ∀ (xs : List LocalId) (v : List (LocalId × Array Addr)),
+      (l ∈ xs ∨ v.lookup l ≠ none) →
+      (xs.foldl (fun vs l => if isEnvL cb l then (l, caps) :: vs else vs) v).lookup l ≠ none := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro v hv
+      rcases hv with hv | hv
+      · cases hv
+      · exact hv
+    | cons x xs ih =>
+      intro v hv
+      simp only [List.foldl_cons]
+      apply ih
+      by_cases e : x = l
+      · subst e
+        right
+        simp [h]
+      · rcases hv with hv | hv
+        · rcases List.mem_cons.mp hv with rfl | hv
+          · exact absurd rfl e
+          · exact .inl hv
+        · right
+          split
+          · have hb : (l == x) = false := by simp [Ne.symm e]
+            simpa [List.lookup, hb] using hv
+          · exact hv
+  exact key _ [] (.inl (List.mem_range.mpr hlt))
 
 theorem argCells_param (cb : Body) (vs : List Val) (s : State) (l : LocalId) (a : Addr)
     (h : (argCells cb vs s).1[l]? = some (some a)) : l ∈ parsOf cb := by
@@ -468,11 +542,11 @@ theorem argCells_param (cb : Body) (vs : List Val) (s : State) (l : LocalId) (a 
 with a view is an environment local, and the cells are the cells of the parameters and
 of the result. -/
 theorem envOk_entry {env : Env} {b : BodyId} {cb : Body} (henv : HEnv)
-    (P : Array (Option Addr) × State) (he : EntryOk env b cb)
+    (P : Array (Option Addr) × State) (caps : Array Addr) (he : EntryOk env b cb)
     (hP : ∀ l a, P.1[l]? = some (some a) → l ∈ parsOf cb) (hr : cb.ret < P.1.size) :
-    EnvOk cb (entryFrame b cb henv P) := by
-  refine ⟨rfl, fun l hl => ⟨envViews_env cb l hl, fun a ha => ?_⟩⟩
-  have hel := envViews_env cb l hl
+    EnvOk cb (entryFrame b cb henv P caps) := by
+  refine ⟨rfl, fun l hl => ⟨envViews_env cb caps l hl, fun a ha => ?_⟩⟩
+  have hel := envViews_env cb caps l hl
   change (P.1.set! cb.ret (some P.2.heap.size))[l]? = some (some a) at ha
   rw [cells_set _ _ _ _ hr] at ha
   by_cases e : cb.ret = l
@@ -485,16 +559,18 @@ theorem envOk_entry {env : Env} {b : BodyId} {cb : Body} (henv : HEnv)
 
 /-- The state after a call of body `b` from the top frame `f`. -/
 def callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place) (next : Option BlockId)
-    (vs : List Val) (s : State) : State :=
+    (vs : List Val) (s : State) (caps : Array Addr := #[]) : State :=
   let P := argCells cb vs (withTop s { f with pending := some ⟨dest, next⟩ })
   let s2 := allocState P.2 .moved
-  { s2 with frames := .code (entryFrame b cb henv P) :: s2.frames }
+  { s2 with frames := .code (entryFrame b cb henv P caps) :: s2.frames }
 
 theorem run_mkFrame' (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
-    (s : State) (he : EntryOk env b cb) (hlen : (parsOf cb).length = args.length) :
-    StateT.run (ExceptT.run (mkFrame env b args henv)) s =
-      (.ok (entryFrame b cb henv (argCells cb args s)), allocState (argCells cb args s).2 .moved) :=
-  run_mkFrame env b cb args henv s he.body hlen he.caps he.kont he.plain he.ret he.reg
+    (caps : Array Addr) (s : State) (he : EntryOk env b cb)
+    (hlen : (parsOf cb).length = args.length) :
+    StateT.run (ExceptT.run (mkFrame env b args henv (envCaps := caps))) s =
+      (.ok (entryFrame b cb henv (argCells cb args s) caps),
+        allocState (argCells cb args s).2 .moved) :=
+  run_mkFrame env b cb args henv caps s he.body hlen he.caps he.kont he.plain he.ret he.reg
 
 theorem frames_argCells (cb : Body) (args : List Val) (s : State) :
     (argCells cb args s).2.frames = s.frames := by
@@ -522,7 +598,7 @@ theorem run_callFn (env : Env) (fn : FnId) (d : FnDecl) (b : BodyId) (cb : Body)
   simp only [run_bind, hd, hdb, run_top s f ⟨fs, hfs⟩, run_setTop s f _ ⟨fs, hfs⟩]
   rw [run_top _ _ ht1]
   dsimp only
-  rw [run_mkFrame' env b cb vs _ _ he hlen]
+  rw [run_mkFrame' env b cb vs _ #[] _ he hlen]
   dsimp only
   simp only [push, run_modify]
   rw [run_top _ (entryFrame b cb f.henv _) ⟨_, rfl⟩]
@@ -553,21 +629,42 @@ theorem argCells_withTop (cb : Body) (vs : List Val) (s : State) (g : Frame) :
     argCells cb vs (withTop s g) = ((argCells cb vs s).1, withTop (argCells cb vs s).2 g) :=
   foldl_argStep_withTop g _ _ _
 
-/-- A call of a closure value with no capture cell pushes a frame of its body, as a call of
-an item does, with the handlers of the closure value (M7 part 1). -/
+/-- The loop of `valueFrame` over the cells of a closure value that owns no cell: the
+capture cells are the cells, and the state does not change. -/
+theorem run_forIn_caps {β : Type} (cs : List Addr) (acc : Array Addr) (mine : β)
+    (F : Addr → Array Addr × β → M (ForInStep (Array Addr × β)))
+    (hF : ∀ a ∈ cs, ∀ acc s, StateT.run (ExceptT.run (F a acc)) s =
+      (.ok (.yield (acc.1.push a, acc.2)), s))
+    (s : State) :
+    StateT.run (ExceptT.run (forIn cs (acc, mine) F)) s = (.ok (acc ++ cs.toArray, mine), s) := by
+  induction cs generalizing acc s with
+  | nil => simp; rfl
+  | cons a cs ih =>
+    simp only [List.forIn_cons, run_bind, hF a (List.mem_cons_self ..) _ s]
+    rw [ih _ (fun x hx => hF x (List.mem_cons_of_mem _ hx))]
+    simp
+
+/-- A call of a closure value that owns no cell pushes a frame of its body, as a call of
+an item does, with the handlers of the closure value and a view of its cells for the
+environment local (M7). -/
 theorem run_callClosure (env : Env) (c : ClosureId) (d : ClosureDecl) (h : HEnv) (b : BodyId)
-    (cb : Body) (vs : List Val) (dest : Place) (next : Option BlockId) (s : State) (f : Frame)
+    (cb : Body) (cs : List Addr) (vs : List Val) (dest : Place) (next : Option BlockId)
+    (s : State) (f : Frame)
     (ht : TopIs s f) (hd : env.prog.closures[c]? = some d) (hdb : d.body = b)
     (he : EntryOk env b cb) (hlen : (parsOf cb).length = vs.length) :
-    StateT.run (ExceptT.run (callClosure env (.closure c [] [] h) vs dest next)) s =
-      (.ok (), callState b cb h f dest next vs s) := by
+    StateT.run (ExceptT.run (callClosure env (.closure c cs [] h) vs dest next)) s =
+      (.ok (), callState b cb h f dest next vs s cs.toArray) := by
   subst hdb
   unfold callClosure valueFrame enterAt await
-  have hdv : StateT.run (ExceptT.run (derefVal (.closure c [] [] h))) s = (.ok (.closure c [] [] h), s) := rfl
-  simp only [run_bind, hdv, hd, List.forIn_nil, run_pure]
-  rw [run_mkFrame' env d.body cb vs h _ he hlen]
+  have hdv : StateT.run (ExceptT.run (derefVal (.closure c cs [] h))) s =
+      (.ok (.closure c cs [] h), s) := rfl
+  simp only [run_bind, hdv, hd]
+  rw [run_forIn_caps cs #[] [] _ (fun a _ acc s' => by simp; rfl) s]
   dsimp only
-  rw [find_region_none env (entryFrame d.body cb h _) _ he.reg]
+  have e1 : (#[] : Array Addr) ++ cs.toArray = cs.toArray := by simp
+  rw [e1, run_mkFrame' env d.body cb vs h _ _ he hlen]
+  dsimp only
+  rw [find_region_none env (entryFrame d.body cb h _ _) _ he.reg]
   simp only [run_pure]
   have ht2 : TopIs (allocState (argCells cb vs s).2 .moved) f := by
     obtain ⟨fs, hfs⟩ := ht
@@ -666,10 +763,10 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     (hfs : s.frames = .code f :: fs) (he : EntryOk env b cb)
     (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = vs.length)
     (hty : ∀ x ∈ (parsOf cb).zip vs, ArgV tys cb s x.1 x.2) (hown : OwnInv s)
-    (hL : Loose s vs) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+    (hL : Loose s vs) (hlt : ∀ a, IsCell s a → a < s.heap.size) (caps : Array Addr) :
     let s1 := withTop s { f with pending := some ⟨dest, next⟩ }
-    let G := entryFrame b cb henv (argCells cb vs s1)
-    let S := callState b cb henv f dest next vs s
+    let G := entryFrame b cb henv (argCells cb vs s1) caps
+    let S := callState b cb henv f dest next vs s caps
     FrameInv tys cb S G (entryC cb) (entryI cb) ∧
     S.frames = .code G :: .code { f with pending := some ⟨dest, next⟩ } :: fs ∧
     s.heap.size ≤ S.heap.size ∧
@@ -729,7 +826,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   have hPsz : (argCells cb vs s1).2.heap.size = s.heap.size + vs.length := by
     simp only [argCells]
     rw [hA1, hzl, hh1]
-  refine ⟨⟨⟨_, hfr⟩, envOk_entry _ _ he (argCells_param cb vs s1) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  refine ⟨⟨⟨_, hfr⟩, envOk_entry _ _ caps he (argCells_param cb vs s1) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
@@ -1121,14 +1218,18 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   rw [run_callFn env fn d b cb vs dest (some n) s1 f ⟨fs, hfr1⟩ hd hdb he (by simpa using hlen)]
   dsimp only
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f.henv f dest (some n) vs s1 fs hfr1 he hinv1.ksz
-    (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1
+    (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1 #[]
   exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
 
 /-- A function value `v` calls body `b` with the handlers `h`: an item with a body (the
-handlers `fh` of the caller), or a closure with no capture cell (its own handlers). -/
-def ValCall (env : Env) (fh : HEnv) (v : Val) (b : BodyId) (h : HEnv) : Prop :=
-  (∃ fn d, v = .fnItem fn ∧ env.prog.fns[fn]? = some d ∧ d.body = some b ∧ h = fh) ∨
-  (∃ c d, v = .closure c [] [] h ∧ env.prog.closures[c]? = some d ∧ d.body = b)
+handlers `fh` of the caller, no view cells), or a closure with no owned capture (its own
+handlers; its capture cells `caps` are the views of the env local). -/
+def ValCall (env : Env) (fh : HEnv) (v : Val) (b : BodyId) (h : HEnv) (caps : Array Addr) :
+    Prop :=
+  (∃ fn d, v = .fnItem fn ∧ env.prog.fns[fn]? = some d ∧ d.body = some b ∧ h = fh ∧
+    caps = #[]) ∨
+  (∃ c cs d, v = .closure c cs [] h ∧ env.prog.closures[c]? = some d ∧ d.body = b ∧
+    caps = cs.toArray)
 
 /-- The part of a `Call` of a value after the arguments (`execTerm`). -/
 def callMatch (env : Env) (cv : Val) (vs : List Val) (dest : Place) (next : Option BlockId) :
@@ -1142,12 +1243,13 @@ def callMatch (env : Env) (cv : Val) (vs : List Val) (dest : Place) (next : Opti
 
 theorem run_callMatch (env : Env) (cv : Val) (b : BodyId) (cb : Body) (h : HEnv) (vs : List Val)
     (dest : Place) (next : Option BlockId) (s : State) (f : Frame) (ht : TopIs s f)
-    (hc : ValCall env f.henv cv b h) (he : EntryOk env b cb) (hlen : (parsOf cb).length = vs.length) :
+    (caps : Array Addr) (hc : ValCall env f.henv cv b h caps) (he : EntryOk env b cb)
+    (hlen : (parsOf cb).length = vs.length) :
     StateT.run (ExceptT.run (callMatch env cv vs dest next)) s =
-      (.ok (), callState b cb h f dest next vs s) := by
-  rcases hc with ⟨fn, d, rfl, hd, hdb, rfl⟩ | ⟨c, d, rfl, hd, hdb⟩
+      (.ok (), callState b cb h f dest next vs s caps) := by
+  rcases hc with ⟨fn, d, rfl, hd, hdb, rfl, rfl⟩ | ⟨c, cs, d, rfl, hd, hdb, rfl⟩
   · exact run_callFn env fn d b cb vs dest next s f ht hd hdb he hlen
-  · exact run_callClosure env c d h b cb vs dest next s f ht hd hdb he hlen
+  · exact run_callClosure env c d h b cb cs vs dest next s f ht hd hdb he hlen
 
 theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hat : At env tys bd ca ia s f) (blk : Block) (c0 i0 : Cells)
@@ -1157,7 +1259,8 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
     (n : BlockId) (u : Option BlockId)
     (hk : blk.term.kind = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps (some n) u)
     (cv : Val) (hx : ∃ a, f.cells[x]? = some (some a) ∧ s.heap[a]? = some (some cv))
-    (b : BodyId) (cb : Body) (h : HEnv) (hc : ValCall env f.henv cv b h) (he : EntryOk env b cb)
+    (b : BodyId) (cb : Body) (h : HEnv) (vcaps : Array Addr) (hc : ValCall env f.henv cv b h vcaps)
+    (he : EntryOk env b cb)
     (hty : ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
       (parsOf cb)) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (step env) s fun _ s' => ∃ vs s1 fs, s.frames = .code f :: fs ∧
@@ -1165,16 +1268,16 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
       FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
         ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)) ∧
       Foot f O s s1 ∧
-      s' = callState b cb h f dest (some n) vs s1 ∧
+      s' = callState b cb h f dest (some n) vs s1 vcaps ∧
       FrameInv tys cb s' (entryFrame b cb h
-        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))) (entryC cb) (entryI cb) ∧
+        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ })) vcaps) (entryC cb) (entryI cb) ∧
       s'.frames = .code (entryFrame b cb h
-        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))) ::
+        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ })) vcaps) ::
         .code { f with pending := some ⟨dest, some n⟩ } :: fs ∧
       s1.heap.size ≤ s'.heap.size ∧
       (∀ a : Addr, a < s1.heap.size → s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false) ∧
       (∀ (l : LocalId) (a : Addr), (entryFrame b cb h
-        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))).cells[l]? = some (some a) →
+        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ })) vcaps).cells[l]? = some (some a) →
         s1.heap.size ≤ a) := by
   obtain ⟨hb, hr, ⟨blk', c0', i0', hblk', hc0', hi0', -, hle, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -1208,10 +1311,10 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
     rw [hfr1, ← hfr] at hw
     exact Nat.lt_of_lt_of_le (hlt a ⟨w, hw, x, hx⟩) hft.1
   unfold Safe
-  rw [run_callMatch env cv b cb h vs dest (some n) s1 f ⟨fs, hfr1⟩ hc he (by simpa using hlen)]
+  rw [run_callMatch env cv b cb h vs dest (some n) s1 f ⟨fs, hfr1⟩ vcaps hc he (by simpa using hlen)]
   dsimp only
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb h f dest (some n) vs s1 fs hfr1 he hinv1.ksz
-    (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1
+    (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1 vcaps
   exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
 
 end Weft.Safety

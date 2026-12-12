@@ -318,8 +318,10 @@ def itemCallB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
       bs.contains cb_id && entryOkB env cb_id cb &&
         argsTypedB tys bd cb [] i args.toList (parsOf cb) && retB tys cb bd dest.local &&
         (match src with
-         | .clo c => envSize tys c == 0
-         | .item _ => true)
+         | .clo c => (match cb.kind with
+           | .Closure c' => c' == c
+           | _ => false)
+         | .item _ => envSizeB tys cb == 0)
     | none => false
   | none => false
 
@@ -328,7 +330,7 @@ theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {
     (h : itemCallB env tys bs bd i args dest src = true) :
     ∃ cb_id cb, SrcBody env src cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
       ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local ∧
-      ∀ c, src = .clo c → envSize tys c = 0 := by
+      CalleeEnv tys src cb := by
   simp only [itemCallB] at h
   split at h
   · rename_i cb_id hsb
@@ -337,8 +339,11 @@ theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {
       simp only [Bool.and_eq_true, List.contains_iff_mem] at h
       obtain ⟨⟨⟨⟨hm, he⟩, ha⟩, hr⟩, hz⟩ := h
       refine ⟨cb_id, cb, srcBodyB_sound hsb, hm, entryOkB_sound env cb_id cb hcb he,
-        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr, fun c hc => ?_⟩
-      subst hc; simpa using hz
+        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr, fun c hc => ?_, fun fn hc => ?_⟩
+      · subst hc
+        revert hz
+        cases cb.kind <;> simp
+      · subst hc; simpa using hz
     · cases h
   · cases h
 
@@ -354,13 +359,14 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
         | some cb =>
           n.isSome && decide (dest.proj = #[]) && bs.contains cb_id && entryOkB env cb_id cb &&
             argsTypedB tys bd cb [] i args.toList (parsOf cb) &&
-            retB tys cb bd dest.local
+            retB tys cb bd dest.local && envSizeB tys cb == 0
         | none => false
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
           lenB env tys bd i fn d args dest n
     | none => false
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
     n.isSome && px.isEmpty && decide (dest.proj = #[]) && fnOf tys bd x && i.has x &&
+      (args.toList.flatMap Operand.moved).all (fun y => !keptL bd y) &&
       (srcsOf tys bd x).all fun src => itemCallB env tys bs bd i args dest src
   | _ => true
 
@@ -370,7 +376,8 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
     (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
     (∃ d cb_id cb nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local) ∨
+      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local ∧
+      envSizeB tys cb = 0) ∨
     NativeCall env tys bd i fn args dest n := by
   simp only [callB] at h
   split at h
@@ -381,9 +388,9 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · rename_i cb hcb
         simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem,
           Option.isSome_iff_exists] at h
-        obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩, hz⟩ := h
         exact Or.inl ⟨d, cb_id, cb, nn, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
-          argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hd'⟩
+          argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hd', by simpa using hz⟩
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
@@ -486,8 +493,9 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk, callB, Bool.and_eq_true, decide_eq_true_eq,
       Option.isSome_iff_exists, List.all_eq_true, Array.isEmpty_empty] at this
-    obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, -⟩, hp⟩, hfx⟩, hix⟩, hall⟩ := this
-    exact ⟨nn, hn, hp, hfx, hix, fun src hs => itemCallB_sound (hall src hs)⟩
+    obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, -⟩, hp⟩, hfx⟩, hix⟩, hmv⟩, hall⟩ := this
+    exact ⟨nn, hn, hp, hfx, hix, fun y hy => by simpa using hmv y hy,
+      fun src hs => itemCallB_sound (hall src hs)⟩
   · intro b bd hB hbd k t ht l hl
     simp only [anno, hbd] at ht
     rcases ht with ht | ht

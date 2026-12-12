@@ -18,10 +18,11 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hf : s'.frames = s.frames) :
     StackInv env tys B ann s' := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd⟩ := h
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
-    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk (by rw [hf])⟩, htys⟩, hch, ?_, hf ▸ hd⟩
+    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk (by rw [hf])⟩, htys⟩, hch, ?_, hf ▸ hd,
+    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) fun _ _ _ _ _ => keeps_of_eq (by rw [hh])⟩
   exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hf)
     (fun w hw => by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)
@@ -445,7 +446,7 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · have h0 : parsOf cb = [] := List.length_eq_zero_iff.mp hlen
         simp [h0] at hp
       · exact absurd hp.symm e
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ he (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, .inl hf⟩
@@ -534,14 +535,14 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (d : FnDecl) (b : BodyId) (cb : Body)
     (hmain : env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) = some d)
     (hdb : d.body = some b) (hpar : d.params = #[]) (hB : B b) (he : EntryOk env b cb)
-    (hlen : (parsOf cb).length = 0) (htys : env.tys = tys) :
+    (hlen : (parsOf cb).length = 0) (htys : env.tys = tys) (hmz : envSizeB tys cb = 0) :
     Safe (mainProg env fuel) (startState env) fun _ _ => True := by
   have hlen' : (parsOf cb).length = ([] : List Val).length := hlen
   unfold mainProg
   simp only [hmain, hdb, hpar, Array.toList_empty, pure_bind]
   refine safe_bind _ _ _ _ (fun f s1 => f = entryFrame b cb [] (argCells cb [] (startState env)) ∧
     s1 = allocState (argCells cb [] (startState env)).2 .moved) ?_ ?_
-  · unfold Safe; rw [run_mkFrame' env b cb [] [] _ he hlen']; exact ⟨rfl, rfl⟩
+  · unfold Safe; rw [run_mkFrame' env b cb [] [] #[] _ he hlen']; exact ⟨rfl, rfl⟩
   rintro f s1 ⟨rfl, rfl⟩
   refine safe_bind _ _ _ _ (fun _ s2 => s2 = mainState b cb [] (startState env)) ?_ ?_
   · unfold Safe pushCode push enterBlock enterAt
@@ -570,7 +571,8 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun a _ ha => by simp [IsCell] at ha⟩ rfl rfl fun a ha => by simp [IsCell, startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv env tys B ann S := by
-    refine ⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_⟩
+    refine ⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
+      (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)⟩
     · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry
         (fun t ht => hP.envFree b cb hB he.body _ t (.inl ht))
         (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) hinv
@@ -600,9 +602,10 @@ theorem runMain_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (d : FnDecl) (b : BodyId) (cb : Body)
     (hmain : env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) = some d)
     (hdb : d.body = some b) (hpar : d.params = #[]) (hB : B b) (he : EntryOk env b cb)
-    (hlen : (parsOf cb).length = 0) (htys : env.tys = tys) (msg : String) :
+    (hlen : (parsOf cb).length = 0) (htys : env.tys = tys) (hmz : envSizeB tys cb = 0)
+    (msg : String) :
     (runMain env fuel).stop ≠ some (.ub msg) := by
-  have hs := mainProg_safe env tys B ann hP fuel d b cb hmain hdb hpar hB he hlen htys
+  have hs := mainProg_safe env tys B ann hP fuel d b cb hmain hdb hpar hB he hlen htys hmz
   unfold Safe at hs
   unfold runMain
   revert hs

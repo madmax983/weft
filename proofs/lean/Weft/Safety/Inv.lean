@@ -236,6 +236,28 @@ theorem EnvOk.cells {bd : Body} {f g : Frame} (h : EnvOk bd f) (hc : g.copyEnvs 
   · exact hna a h'
   · rw [he] at h'; cases h'
 
+/-- The number of fields of the environment of body `bd`: of its closure, for a closure
+body (M7 part 2). -/
+def envSizeB (tys : Tys) (bd : Body) : Nat :=
+  match bd.kind with
+  | .Closure c => envSize tys c
+  | _ => 0
+
+/-- The kind of field `j` of the environment of body `bd` (M7 part 2). -/
+def envKindB (tys : Tys) (bd : Body) (j : Nat) : Option VTy :=
+  match bd.kind with
+  | .Closure c => envKind tys c j
+  | _ => none
+
+/-- The views of frame `f` of body `bd` in state `s` (M7 part 2): each environment local
+has a view, with one cell for each field of the environment, and the cell of field `j`
+holds a value of the kind of the field. -/
+structure ViewVals (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop where
+  has : ∀ l, isEnvL bd l = true → f.views.lookup l ≠ none
+  vals : ∀ l caps, f.views.lookup l = some caps → caps.size = envSizeB tys bd ∧
+    ∀ (j : Nat) (hj : j < caps.size), ∃ (k : VTy) (v : Val), envKindB tys bd j = some k ∧
+      s.heap[caps[j]]? = some (some v) ∧ ValOk k v
+
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
   top : TopIs s f

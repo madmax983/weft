@@ -659,6 +659,24 @@ Steps: (A) closure values with kept cells in the frame of the maker (`KeptCell`,
 `keptLocals`, `assign closure` with `Kept` operands); (B) the call and the reads of an
 environment place in the body; (C) counts and mutations.
 
+As built (part 2):
+- Step A0: the IR JSON (version 4) has `tys.envs`, the types of the environment fields
+  of each closure (`env_tys` in `weft-sema`); `envSize` and `envKind` read it.
+- Step A: `KeptOk` (in `FrameInv.fns`) gives the cells of a closure value: cell `j` is
+  the cell of a captured local of the frame with a value of kind `envKind c j`. The
+  check refuses a move of a kept local (`opKindM`), `Live` and `Dead` of a local that a
+  closure value of an init function local captures (`capFree`), and an init annotation
+  that loses a captured local of such a value (`keptClosed`, `Frag.closed`).
+- Step B1: the call. `ViewsOk` holds for each frame of the stack (the top frame in
+  `StackInv`, a waiting frame in `Waits.views`): each environment local has a view, the
+  view has `envSizeB` cells, cell `j` holds a value of kind `envKindB j`, and each view
+  cell is a cell of a frame below and not a cell of the frame. A step of a frame keeps
+  it (`views_keep`): the step does not change the cells of the frames below. A call of
+  a closure value gives the callee the cells of the value as its views (`views_entry`,
+  `run_callClosure` with the capture cells); the check gives `cb.kind = .Closure c`
+  (`CalleeEnv`), and the arguments move no kept local (`has_initOps`), so the cells
+  keep their values. An item call needs a callee with no environment field.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

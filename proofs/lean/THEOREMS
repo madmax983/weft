@@ -170,3 +170,7 @@ Weft.Safety.run_mkClosure_kept
 Weft.Safety.inv_keptFold
 Weft.Safety.capFree_ne
 Weft.Safety.keptClosed_has
+Weft.Safety.views_keep
+Weft.Safety.views_entry
+Weft.Safety.envViews_caps
+Weft.Safety.has_initOps
