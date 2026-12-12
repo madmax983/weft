@@ -14453,6 +14453,48 @@ path": the `Copy` node of an abort destination goes back to `Post`), and
 another body shares": a use of a linear value at a `Copy` node that is in no
 frame).
 
+### Copies of a `multi` resume on the effects mirror as built (track P)
+
+The effects mirror leaves out the `Copy` nodes of a `multi` resume
+(`cut_nodes` in `factgen/eff_embed.rs`): the `M` capability of the stub call
+at the suspension point is the copy, and the check of a `multi` operation
+covers it. Two cases put a body out before this stage:
+
+- the copy of the code after a `handle` for a later `resume`
+  (`nodes::post_row_edges`) has the destination `ROW`. `cut_nodes` took
+  each node with a destination other than `NORMAL` for an abort path, so
+  the edge from that copy to `Post` was "an abort path that comes back to
+  the normal path". Now a `Copy` node with the destination `ROW` is a copy;
+- a `Copy` node binds each variable of the copied frames (`rebound_at`),
+  also the linear values of the body. These bindings were "a linear value
+  that another body shares". Now a binding at a `Copy` node is not a fact
+  of another body when a node of the body can copy its frames
+  (`multi_at`).
+
+The guard: in each of these cases the mirror must pass `eff_check`. Else the
+body is out with the reason of before, so no body that was out becomes a
+disagreement. `eff_refines`, `eff_rest` and `eff_moves_rest` check each
+mirror that is in, so L4 applies with no new theorem.
+
+The guard keeps one body out that the checker accepts: `63_suspension`
+`at_resume_clause` body 1. The `choose` of the second run of the clause
+copies the frame of the first run, where `t` is live (the first run waits
+in `resume`). The mirror fails the check (W0503), and a run of the program
+under a `Choice` handler that resumes twice consumes `t` twice. The checker
+misses this W0503: it is a fault of the checker, not of the mirror.
+
+Test: `the_copies_of_a_multi_resume_are_under_the_m_capability`
+(`crates/weft-check/tests/eff_embed.rs`). Each body of `resume_first` and
+`spent_before` is in and accepted, and the mutations of the corpus test make
+the check fail on them. The clause body of `at_resume_clause` stays out with
+the reason of before. With the `ROW` case off, with the copy bindings off,
+or with the guard off (a disagreement), the test fails.
+
+Coverage: effects 5193 to 5198 bodies, both certificates 4624 to 4628,
+functions 2253 to 2256, soundness gap 115 to 111; the effects mirror has 5417
+of 5464 bodies in the fragment (5205 accepted, 212 rejected). The reason "an
+abort path that comes back to the normal path" has no body now.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
