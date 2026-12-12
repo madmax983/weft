@@ -919,6 +919,31 @@ checker rejects) the gain is 67 bodies in each fragment. Mutation m7zze.
   structs (8), or move a linear struct (2, M8).
 
 
+### 4.4m M8 design, part 1: linear structs in the sequential fragment
+
+A struct of a linear type gets a linear id when it is made (`lins`, a table of states:
+live, consumed, aborted). `Consume p` marks the id of the value at `p`.
+
+- The machine as built gives a fault, not UB, for a consume of a value that is consumed
+  or aborted, and `Safe` takes a fault as safe. So a proof of `Safe` says nothing about
+  `ub_linear` (section 3). Part 1 adds an error class for the linear faults
+  (`.linear msg`): `Safe` takes it as UB, and the differential runner takes it as the
+  fault of the interpreter (the output does not change).
+- Shapes: `VTy.lin a ks`, a linear struct with the shapes `ks` of its fields. It is not
+  flat, so a copy of it is refused.
+- Invariant `LinIds s`: each linear id in a value of the heap, of a frame or of an
+  operand that a step holds is less than `s.lins.size`. The table only grows, and a new
+  id is the old size.
+- The state of an id (live or not) needs the facts of E3 (each linear value is consumed
+  exactly once on each path). The Lean form: the init analysis of a linear local is
+  the state of its id (live while the local has a value, consumed after `Consume`),
+  as `Init.lean` does for values; a move hands the id to the new place.
+- Step 1: make, move and read fields of linear structs (no `Consume`): only `LinIds`.
+- Step 2: `Consume` of a linear local with a live id (the init state says the local has
+  a value; each live id belongs to one place: `LinOwn`).
+- Step 3: the unwinder and `on abort` (cleanup blocks, `UnwindExit`, `UnwindValue`),
+  with the owned cells of a frame (part 5 of M7).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
