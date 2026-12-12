@@ -2,7 +2,7 @@
 The value types of the fragment (Track M, stage M5).
 
 `VTy` is the shape of a value that the fragment holds in a cell: an integer, a bool,
-the unit, a tuple, a struct with no linear record, or an enum, with the shapes of
+the unit, a tuple, a struct, a linear struct (M8) or an enum, with the shapes of
 their parts. `vtyOf` gives the shape of a type of the table (with the types of its
 parameters), and `ValOk k v` says that value `v` has shape `k`. A value with a
 shape is data (`Data`): `dropVal` frees nothing and keeps the state.
@@ -29,6 +29,9 @@ inductive VTy where
   /-- A `Vec` with elements of shape `k` (M6 part 4). The value is the address of a
   heap buffer; `ValOk` does not read the heap (see `bufs`). -/
   | vec (k : VTy)
+  /-- A struct of a linear type with fields of shapes `ks` (M8). The value has a linear
+  id. A copy of it is not in the fragment (the shape is not flat). -/
+  | lin (a : AdtId) (ks : List VTy)
   deriving Repr, Inhabited
 
 mutual
@@ -42,6 +45,7 @@ def ValOk : VTy → Val → Prop
   | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
   | .vec _, .vec _ => True
+  | .lin a ks, .strct a' vs l => l.isSome ∧ a' = a ∧ ValOks ks vs
   | _, _ => False
 def ValOks : List VTy → List Val → Prop
   | [], [] => True
@@ -55,7 +59,7 @@ end
 
 mutual
 def VTy.depth : VTy → Nat
-  | .tuple ks | .strct _ ks => depths ks + 1
+  | .tuple ks | .strct _ ks | .lin _ ks => depths ks + 1
   | .enm _ kss => depthss kss + 1
   | .vec k => k.depth + 1
   | _ => 0
@@ -75,6 +79,7 @@ def VTy.eqb : VTy → VTy → Bool
   | .strct a ks, .strct a' ks' => a == a' && eqbs ks ks'
   | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
   | .vec k, .vec k' => k.eqb k'
+  | .lin a ks, .lin a' ks' => a == a' && eqbs ks ks'
   | _, _ => false
 def eqbs : List VTy → List VTy → Bool
   | [], [] => true
@@ -99,6 +104,7 @@ theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
   | .strct a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
   | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
   | .vec k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
+  | .lin a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
 theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
   | [] => rfl
   | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
@@ -184,7 +190,7 @@ mutual
 def VTy.noVec : VTy → Bool
   | .tuple ks | .strct _ ks => noVecs ks
   | .enm _ kss => noVecss kss
-  | .vec _ => false
+  | .vec _ | .lin _ _ => false
   | _ => true
 def noVecs : List VTy → Bool
   | [] => true
@@ -211,7 +217,7 @@ theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v �
     cases v <;> try exact h.elim
     rename_i a' j vs
     exact fun x hx => data_of_variantOk kss j vs hn h.2 x hx
-  | .vec _, _, hn, _ => by simp [VTy.noVec] at hn
+  | .vec _, _, hn, _ | .lin _ _, _, hn, _ => by simp [VTy.noVec] at hn
 theorem data_of_valOks : ∀ (ks : List VTy) (vs : List Val), noVecs ks = true → ValOks ks vs →
     ∀ x ∈ vs, Data (depths ks) x
   | [], [], _, _, x, hx => by cases hx
@@ -253,16 +259,18 @@ def vtyOf : Nat → STy → Option VTy
     | some (.Adt a args, env) =>
       match tys.adts[a]? with
       | some d =>
-        if d.linear then none else
         let argEnv := args.toList.map fun x => STy.mk x env
         match d.kind with
         | .Struct fs =>
           if fs.any (·.place) then none
-          else (fs.toList.mapM fun fd => vtyOf n (.mk fd.ty argEnv)).map (.strct a)
+          else (fs.toList.mapM fun fd => vtyOf n (.mk fd.ty argEnv)).map
+            (if d.linear then .lin a else .strct a)
         | .Enum vs =>
+          if d.linear then none else
           (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
             (.enm a)
         | .Extern .. =>
+          if d.linear then none else
           if d.lang == some .String then some .str
           else if d.lang == some .Duration then some .dur
           else if d.lang == some .Vec then

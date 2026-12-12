@@ -272,7 +272,14 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
         | none => simp [hd] at h
         | some d =>
           cases hl : d.linear with
-          | true => simp [hd, hl] at h
+          | true =>
+            simp only [hd, hl, ↓reduceIte] at h
+            split at h
+            · split at h
+              · cases h
+              · simp [Option.map_eq_some_iff] at h
+            · simp at h
+            · simp at h
           | false =>
             simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
             split at h
@@ -312,7 +319,14 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
         | none => simp [hd] at h
         | some d =>
           cases hl : d.linear with
-          | true => simp [hd, hl] at h
+          | true =>
+            simp only [hd, hl, ↓reduceIte] at h
+            split at h
+            · split at h
+              · cases h
+              · simp [Option.map_eq_some_iff] at h
+            · simp at h
+            · simp at h
           | false =>
             simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
             split at h
