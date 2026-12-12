@@ -88,7 +88,7 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       obtain ⟨b, w, hb, hw, hra⟩ := h.refs l' hl' hrk'
       have hab : a ≠ b := fun e => he (h.distinct r l' a ha (e ▸ hb))
       refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw],
-        refAt_frame hra rfl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
+        refAt_frame hra (.of_eq rfl) (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
       · intro b' _ _ hb' _
         have : a ≠ b' := fun e => hb' r (e ▸ ha)
         refine keeps_of_eq ?_; rw [heap_storeCell s a b' v hasz]; simp [this]

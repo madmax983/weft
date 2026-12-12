@@ -77,7 +77,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     simp only [Ne.symm ne, ↓reduceIte] at hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs r hr hrk
     refine ⟨a, v, ha, by rw [hcell r a ha ne]; exact hv,
-      refAt_frame hra (by rw [hSf]) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_⟩
+      refAt_frame hra (.of_eq (by rw [hSf])) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_⟩
     · intro b' _ _ hnf ⟨w, hw, x, hx⟩
       refine keeps_of_eq (hSo b' (fun e' => hnf l (e' ▸ hb)) (hnB b' ?_))
       exact ⟨w, List.mem_of_mem_tail hw, x, hx⟩
@@ -101,7 +101,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     rcases hra with ⟨e1, x, b1, hre, hxt, hxe, rfl, hxc⟩ | hbl
     rotate_left
     · refine ⟨ar, v, har, by rw [hcell r ar har ne]; exact hv',
-        .inr (hbl.keepAt (by rw [hSf]) (fun x b' hx => .inl hx) ?_)⟩
+        .inr (hbl.keepAt (.of_eq (by rw [hSf])) (fun x b' hx => .inl hx) ?_)⟩
       intro b' u hnf _ ⟨w, hw, y, hy⟩
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
         (hnB b' ⟨w, List.mem_of_mem_tail hw, y, hy⟩)
@@ -130,7 +130,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     refine ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk,
       hko.mono (fun _ y _ _ _ _ hy hya => ⟨hya, has_setOps_mono hsz hy⟩) fun _ _ ac hC =>
         hC.keep (fun hcf => ⟨keeps_of_eq ?_, ?_⟩) (fun y _ _ => ⟨rfl, fun b' hb' hyi hold => ?_⟩)
-          (by rw [hSf]) (fun x b' hx => .inl hx) ?_⟩
+          (.of_eq (by rw [hSf])) (fun x b' hx => .inl hx) ?_⟩
     · refine hSo ac (fun e' => ?_) fun hm => ?_
       · rw [e', h.own.capC b hcb] at hcf; cases hcf
       · rw [h.own.capB b ac hcb hm] at hcf; cases hcf
@@ -329,7 +329,7 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     simp only [hne, ↓reduceIte] at hl'
     obtain ⟨b, w, hb, hw, hra⟩ := h.refs l' hl' hrk'
     have hab : a ≠ b := fun e => hne (h.distinct r l' a ha (e ▸ hb))
-    refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw], refAt_heap hra rfl ?_ ?_⟩
+    refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw], refAt_heap hra (.of_eq rfl) ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' r (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' v hasz]; simp [this]

@@ -47,7 +47,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha))
       (by rw [hli]; exact Nat.le_refl _),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
-    vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])) htl
+    vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])) (.of_eq htl)
       (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])),
     fun l k hl ho => by
       obtain ⟨a, v, ha, hv, hvk, hlv⟩ := h.owns l k hl ho
@@ -58,7 +58,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
         hko.mono (fun _ x _ _ _ _ hx hxa => ⟨by rw [hc]; exact hxa, hx⟩)
           fun _ _ _ hC => hC.keep (fun hcf => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hcf⟩)
             (fun _ _ _ => ⟨by rw [hc], fun _ _ hxi hold => by rw [hh]; exact hold hxi⟩)
-            htl (fun _ _ hb => .inl (by rw [← hc]; exact hb))
+            (.of_eq htl) (fun _ _ hb => .inl (by rw [← hc]; exact hb))
               (fun _ _ _ _ => keeps_of_eq (by rw [hh]))⟩⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
@@ -91,7 +91,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l (has_of_sub hi l hl) ho
       refine ⟨a, v, ha, hv, hfv, hko.mono (fun c x _ hex hcx _ hx hxa => ⟨hxa, ?_⟩)
         fun _ _ _ hC => hC.keep (fun hcf => ⟨keeps_refl _ _, hcf⟩)
-          (fun x _ _ => ⟨rfl, fun _ _ hxi hold => hold (has_of_sub hi x hxi)⟩) rfl
+          (fun x _ _ => ⟨rfl, fun _ _ hxi hold => hold (has_of_sub hi x hxi)⟩) (.of_eq rfl)
           (fun _ _ hb => .inl hb) (fun _ _ _ _ => keeps_refl _ _)⟩
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)

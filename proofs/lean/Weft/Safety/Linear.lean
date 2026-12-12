@@ -173,7 +173,7 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
   simp only [hne, ↓reduceIte] at hr
   obtain ⟨b, v, hb, hv, hra⟩ := hinv.refs r hr hrk
   have hab : a ≠ b := fun hh => hne (hinv.distinct l r a ha (hh ▸ hb))
-  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra rfl ?_ ?_⟩
+  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra (.of_eq rfl) ?_ ?_⟩
   · intro b' _ _ hb' _
     have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
     refine keeps_of_eq ?_; rw [heap_storeCell s a b' new hasz]; simp [this]
@@ -349,7 +349,7 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   · obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns l' (hsub l' hl') ho
     refine ⟨a, v, ha, hv, hfv, hko.mono (fun _ x _ _ _ hkx hx hxa => ⟨hxa, ?_⟩)
       fun _ _ _ hC => hC.keep (fun hcf => ⟨keeps_refl _ _, hcf⟩)
-        (fun x _ _ => ⟨rfl, fun _ _ hxi hold => hold (hsub x hxi)⟩) rfl
+        (fun x _ _ => ⟨rfl, fun _ _ hxi hold => hold (hsub x hxi)⟩) (.of_eq rfl)
         (fun _ _ hb => .inl hb) (fun _ _ _ _ => keeps_refl _ _)⟩
     have hxl : x ≠ l := by
       intro e; subst e

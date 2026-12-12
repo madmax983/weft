@@ -1,0 +1,391 @@
+/-
+`handle` (Track M, stage M9 part 1, step A).
+
+A `handle` terminator pushes a `handle` mark, then a frame of the handled body on top
+of the mark. The mark has no cell, so a frame invariant stays when a mark goes below the
+frame (`inv_marks`).
+-/
+import Weft.Safety.Native
+import Weft.Safety.Entry
+import Weft.Safety.Term
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- Each frame of `ms` has no cell (a `handle` mark). -/
+def NoCells (ms : List SFrame) : Prop := ∀ w ∈ ms, ∀ l : LocalId, w.cellOf l = none
+
+theorem noCells_marks {ms : List SFrame} (h : MarkList ms) : NoCells ms := by
+  rcases h with rfl | ⟨i, c, o, rfl⟩
+  · intro w hw; cases hw
+  · intro w hw l
+    rw [List.mem_singleton.mp hw]
+    rfl
+
+/-- A frame invariant stays when frames with no cell go below the frame. -/
+theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) (rest ms : List SFrame) (hfr : s.frames = .code f :: rest)
+    (hms : NoCells ms) :
+    FrameInv tys bd { s with frames := .code f :: (ms ++ rest) } f c i := by
+  refine inv_keepT h ⟨_, rfl⟩ (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) h.ksz ?_
+    (fun _ _ _ _ _ => keeps_of_eq rfl) ?_ (fun _ hc => ⟨keeps_of_eq rfl, hc⟩)
+    (fun _ _ _ => linKeepAt_of_eq rfl)
+  · intro b ⟨w, hw, y, hy⟩
+    rw [hfr] at hw
+    exact ⟨w, List.mem_append_right ms hw, y, hy⟩
+  · refine own_cells h.own rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => .inl ⟨w, ?_, y, hy⟩)
+      (Nat.le_refl _)
+    rw [hfr]
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact List.mem_cons_self ..
+    rcases List.mem_append.mp hw with hw | hw
+    · rw [hms w hw y] at hy; cases hy
+    · exact List.mem_cons_of_mem _ hw
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- The frame invariant does not read the capability locals of the body. -/
+theorem inv_noCaps {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys { cb with caps := #[] } s f c i) : FrameInv tys cb s f c i :=
+  ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
+    h.vecs, h.vrefs, h.owns, h.fns⟩
+
+/-- `mkFrame` of a body with no parameter and one capability local `capL` (a handled
+body, M9): the result local and the capability local get new cells. -/
+theorem run_mkFrameCap (env : Env) (b : BodyId) (cb : Body) (henv : HEnv) (c : Val) (s : State)
+    (hb : env.prog.bodies[b]? = some cb) (hpar : parsOf cb = []) (e0 : EffectId) (capL : LocalId)
+    (hcaps : cb.caps = #[(e0, capL)]) (hkont : cb.kont = none)
+    (hloc : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true)
+    (hret : cb.ret < cb.locals.size) (hcl : capL < cb.locals.size) (hreg : NoRegion env b) :
+    StateT.run (ExceptT.run (mkFrame env b [] henv (binds := []) (capVal := some c))) s =
+      (.ok { body := b, block := cb.entry, stmt := 0,
+             cells := ((Array.replicate cb.locals.size none).set! cb.ret (some s.heap.size)).set!
+               capL (some (s.heap.size + 1)),
+             views := envViews cb #[], henv := henv },
+       allocState (allocState s .moved) c) := by
+  unfold mkFrame
+  simp only [run_bind, body, hb, run_pure]
+  split
+  · rename_i h; rw [bne_iff_ne] at h; exact absurd (congrArg List.length hpar) h
+  rw [run_bind, run_forIn_st _ _ _ (fun x p => argStep x p) (fun a b s => by
+    unfold argStep; split <;> rfl)]
+  dsimp only
+  rw [foldl_argStep_size, Array.size_replicate]
+  simp only [hret, ↓reduceIte]
+  simp only [run_bind, run_alloc, hcaps, hkont, List.zip_nil_right, List.foldl_nil]
+  have hcap : ∀ (a : Array (Option Addr)) (s' : State), capL < a.size →
+      StateT.run (ExceptT.run (forIn #[(e0, capL)] a (fun x (__s : Array (Option Addr)) =>
+        if x.snd < __s.size then (do
+          let __do_lift ← alloc c
+          pure (ForInStep.yield (__s.set! x.snd (some __do_lift))) : M (ForInStep (Array (Option Addr))))
+        else pure (ForInStep.yield __s)))) s' =
+        (.ok (a.set! capL (some s'.heap.size)), allocState s' c) := by
+    intro a s' h
+    rw [← Array.forIn_toList]
+    simp only [List.forIn_cons, List.forIn_nil, h, ↓reduceIte, run_bind, run_alloc]
+    rfl
+  rw [hcap _ _ (by simp [hcl])]
+  dsimp only
+  rw [run_forIn_st_mem' _ _ _ (envStep cb #[])]
+  · rw [foldl_envStep]
+    have hc : List.filterMap (fun r => if (r.body == b) = true then Option.map (fun x => (x, r.value)) r.env_local
+        else none) env.prog.regions.toList = [] := by
+      rw [List.filterMap_eq_nil_iff]
+      intro r hr
+      simp [hreg r hr]
+    simp only [hc]
+    have hsz : (allocState s Val.moved).heap.size = s.heap.size + 1 := by simp [allocState]
+    rw [hsz]
+    rfl
+  · intro l hl bs st
+    have := hloc l (List.mem_range.mp hl)
+    unfold envStep isEnvL
+    generalize Option.map (fun x => x.kind) cb.locals[l]? = ok at this ⊢
+    rcases ok with _ | k
+    · rfl
+    · cases k <;> first | rfl | simp [plainKind] at this
+
+/-- `bindsFor` of a body with no upvar local: no bind, no change of the state. -/
+theorem run_bindsFor_plain (env : Env) (b : BodyId) (cb : Body) (s : State) (f : Frame)
+    (hb : env.prog.bodies[b]? = some cb) (ht : TopIs s f)
+    (hloc : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true) :
+    StateT.run (ExceptT.run (bindsFor env b)) s = (.ok [], s) := by
+  unfold bindsFor
+  simp only [run_bind, body, hb, run_pure, run_top s f ht]
+  rw [run_forIn_st_mem' _ _ _ (fun _ p => p)]
+  · have : ∀ (xs : List Nat) (p : List (LocalId × Bind) × State),
+        xs.foldl (fun p _ => p) p = p := by
+      intro xs; induction xs with
+      | nil => intro p; rfl
+      | cons x xs ih => intro p; exact ih p
+    rw [this]
+  · intro l hl acc st
+    have := hloc l (List.mem_range.mp hl)
+    generalize Option.map (fun x => x.kind) cb.locals[l]? = ok at this ⊢
+    rcases ok with _ | k
+    · rfl
+    · cases k <;> first | rfl | simp [plainKind] at this
+
+/-- The frame of a handled body `b` at its entry: new cells for the result and for the
+capability local `capL`, at the heap size `n` and the next address. -/
+def hFrame (b : BodyId) (cb : Body) (henv : HEnv) (capL : LocalId) (n : Nat) : Frame :=
+  { body := b, block := cb.entry, stmt := 0,
+    cells := ((Array.replicate cb.locals.size none).set! cb.ret (some n)).set! capL (some (n + 1)),
+    views := envViews cb #[], henv := henv }
+
+/-- The clauses of a `handle` mark when no clause body has an upvar local. -/
+def plainClauses (hd : HandlerDecl) : List Clause :=
+  hd.clauses.toList.foldl (fun acc x => acc ++ [{ op := x.1, body := x.2, binds := [] }]) []
+
+/-- The state after a `handle` of handler `hd` from the top frame `f` (frames below:
+`fs`): the frame waits, a `handle` mark goes on top of it, and the frame of the handled
+body goes on top of the mark (`hFrame`). -/
+def handleState (s : State) (f : Frame) (fs : List SFrame) (dest : Place) (next : BlockId)
+    (hd : HandlerDecl) (cb : Body) (capL : LocalId) : State :=
+  let f1 : Frame := { f with pending := some ⟨dest, some next⟩ }
+  let s2 : State :=
+    { s with nextId := s.nextId + 1
+             frames := .handle s.nextId (plainClauses hd) f.henv :: .code f1 :: fs }
+  let G := hFrame hd.handled cb ((hd.effect, s.nextId) :: f.henv) capL s.heap.size
+  { allocState (allocState s2 .moved) (.cap hd.effect s.nextId) with frames := .code G :: s2.frames }
+
+/-- The conditions on a handled body (M9 part 1, step A): no parameter, one capability
+local `capL` of the effect of the handler, plain locals (no upvar), and no foreign local. -/
+structure HandledOk (env : Env) (tys : Tys) (hd : HandlerDecl) (cb : Body) (capL : LocalId) :
+    Prop where
+  body : env.prog.bodies[hd.handled]? = some cb
+  params : cb.params = #[]
+  caps : ∃ e0, cb.caps = #[(e0, capL)]
+  kont : cb.kont = none
+  plain : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true
+  foreign : ∀ l, cb.foreign l = false
+  ret : cb.ret < cb.locals.size
+  capLt : capL < cb.locals.size
+  capRet : capL ≠ cb.ret
+  kind : kindOf tys cb capL = some (.cap hd.effect)
+  reg : NoRegion env hd.handled
+  entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
+
+theorem run_forIn_fixed {α β} (xs : List α) (acc : β) (F : α → β → M (ForInStep β))
+    (g : α → β → β) (s : State)
+    (hF : ∀ a ∈ xs, ∀ b, StateT.run (ExceptT.run (F a b)) s = (.ok (.yield (g a b)), s)) :
+    StateT.run (ExceptT.run (forIn xs acc F)) s = (.ok (xs.foldl (fun b a => g a b) acc), s) := by
+  induction xs generalizing acc with
+  | nil => rfl
+  | cons a xs ih =>
+    simp only [List.forIn_cons, run_bind, hF a (List.mem_cons_self ..), List.foldl_cons]
+    exact ih _ (fun a ha => hF a (List.mem_cons_of_mem _ ha))
+
+/-- A `handle` of a handled body of `HandledOk` whose clause bodies have no upvar local. -/
+theorem run_handle (env : Env) (bd : Body) (h : HandlerId) (dest : Place) (next : BlockId)
+    (u : Option BlockId) (s : State) (f : Frame) (fs : List SFrame) (hd : HandlerDecl) (cb : Body)
+    (capL : LocalId) (hfr : s.frames = .code f :: fs) (hh : env.prog.handlers[h]? = some hd)
+    (hok : HandledOk env tys hd cb capL)
+    (hcl : ∀ p ∈ hd.clauses.toList, ∃ cbb, env.prog.bodies[p.2]? = some cbb ∧
+      ∀ l < cbb.locals.size, plainKind (cbb.locals[l]?.map (·.kind)) = true) :
+    StateT.run (ExceptT.run (execTerm env bd (.Handle h dest next u))) s =
+      (.ok (), handleState s f fs dest next hd cb capL) := by
+  have ht : TopIs s f := ⟨fs, hfr⟩
+  unfold execTerm
+  simp only [hh, run_bind, run_top s f ht, run_get, run_modify]
+  rw [run_forIn_fixed _ _ _ (fun x acc => acc ++ [{ op := x.1, body := x.2, binds := [] }]) _
+    (fun x hx acc => by
+      obtain ⟨cbb, hcb, hpl⟩ := hcl x hx
+      simp only [run_bind]
+      rw [run_bindsFor_plain env x.2 cbb { s with nextId := s.nextId + 1 } f hcb ⟨fs, hfr⟩ hpl]
+      rfl)]
+  dsimp only
+  rw [run_bindsFor_plain env hd.handled cb { s with nextId := s.nextId + 1 } f hok.body ⟨fs, hfr⟩
+    hok.plain]
+  dsimp only
+  have ht1 : TopIs { s with nextId := s.nextId + 1 } f := ⟨fs, hfr⟩
+  unfold await
+  simp only [run_bind, run_top _ f ht1, run_setTop _ f _ ht1]
+  simp only [push, run_modify]
+  obtain ⟨e0, hcaps⟩ := hok.caps
+  rw [run_mkFrameCap env hd.handled cb _ _ _ hok.body (by simp [parsOf, hok.params]) e0 capL hcaps hok.kont hok.plain hok.ret
+    hok.capLt hok.reg]
+  dsimp only
+  unfold pushCode enterBlock enterAt
+  simp only [push, run_bind, run_modify]
+  rw [run_top _ _ ⟨_, rfl⟩]
+  dsimp only
+  have hr : env.prog.regions.toList.find? (fun r => r.body == hd.handled &&
+      r.blocks.contains cb.entry) = none := by
+    rw [List.find?_eq_none]; intro r hr; simp [hok.reg r hr]
+  rw [hr]
+  simp only [run_pure]
+  rw [run_setTop _ _ _ ⟨_, rfl⟩]
+  simp only [withTop, hfr, handleState, allocState, hFrame, plainClauses]
+
+/-- Body `cb` with no capability local. -/
+def noCaps (cb : Body) : Body := { cb with caps := #[] }
+
+/-- The environment where body `b` is `cb`. -/
+def envWith (env : Env) (b : BodyId) (cb : Body) : Env :=
+  { env with prog := { env.prog with bodies := env.prog.bodies.set! b cb } }
+
+theorem isEnvL_plain {cb : Body}
+    (h : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true) (l : LocalId) :
+    isEnvL cb l = false := by
+  unfold isEnvL
+  by_cases hl : l < cb.locals.size
+  · have := h l hl
+    revert this
+    generalize cb.locals[l]?.map (·.kind) = ok
+    rcases ok with _ | k
+    · simp
+    · cases k <;> simp [plainKind]
+  · rw [Array.getElem?_eq_none (Nat.not_lt.mp hl)]; rfl
+
+/-- The handled body with no capability local is a body of `EntryOk` in the environment
+where it is the body of the handler. -/
+theorem handled_entryOk {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL : LocalId}
+    (hok : HandledOk env tys hd cb capL) :
+    EntryOk (envWith env hd.handled (noCaps cb)) hd.handled (noCaps cb) := by
+  have hlt : hd.handled < env.prog.bodies.size := lt_of_getElem? hok.body
+  refine ⟨?_, ?_, rfl, hok.kont, fun l hl => .inl (hok.plain l hl), isEnvL_plain hok.plain _,
+    fun l h => ?_, hok.ret, hok.reg, hok.entry⟩
+  · simp [envWith, Array.set!_eq_setIfInBounds, hlt]
+  · intro l hl
+    have : l ∈ cb.params.toList := hl
+    rw [hok.params] at this; cases this
+  · have : cb.foreign l = true := h
+    rw [hok.foreign l] at this; cases this
+
+/-- The entry state of the handled body with no capability local has no value. -/
+theorem entryI_noCaps_none {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL : LocalId}
+    (hok : HandledOk env tys hd cb capL) (l : LocalId) : (entryI (noCaps cb)).has l = false := by
+  cases h : (entryI (noCaps cb)).has l with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨hne, hc⟩ := entryInit_has _ l (by
+      have := h; rw [entryI, envClear_has] at this; simp at this; exact this.1)
+    have he := handled_entryOk hok
+    have hcE : (entryC (noCaps cb)).has l = true := by
+      rw [entryC, envClear_has, hc]
+      simp only [Bool.true_and, Bool.not_eq_true']
+      exact isEnvL_plain (cb := noCaps cb) hok.plain l
+    rcases entry_has _ _ _ he l hcE with hp | hp
+    · simp [parsOf, noCaps, hok.params] at hp
+    · exact hne hp
+
+/-- `(a.push x).set! a.size y` is `a.push y`. -/
+theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y = a.push y := by
+  apply Array.ext
+  · simp
+  · intro i h1 h2
+    simp only [Array.set!_eq_setIfInBounds]
+    rw [Array.getElem_setIfInBounds (by simp at h2 ⊢; omega)]
+    by_cases e : a.size = i
+    · subst e; simp
+    · have : i < a.size := by simp at h2; omega
+      simp [e, Array.getElem_push, this]
+
+/-- The frame invariant does not read `nextId`. -/
+theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
+    (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
+  ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
+    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns⟩
+
+/-- The cells at the entry of a handled body: the cells of the analysis with the
+capability local. -/
+def hEntryC (cb : Body) (capL : LocalId) : Cells := (entryC (noCaps cb)).run [.live capL]
+
+/-- The values at the entry of a handled body: only the capability local. -/
+def hEntryI (cb : Body) (capL : LocalId) : Cells :=
+  ((entryI (noCaps cb)).run [.kill capL]).run (setOps capL)
+
+/-- A `handle` (`run_handle`) gives the frame of the handled body the frame invariant
+with the cells and the values at the entry (`hEntryC`, `hEntryI`); only new cells are its
+cells, and the old cells keep their values. -/
+theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List SFrame)
+    (dest : Place) (next : BlockId) (hd : HandlerDecl) (cb : Body) (capL : LocalId)
+    (hfr : s.frames = .code f :: fs) (hok : HandledOk env tys hd cb capL)
+    (hks : s.kept.size ≤ s.heap.size) (hown : OwnInv s) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+    let R := handleState s f fs dest next hd cb capL
+    let G := hFrame hd.handled cb ((hd.effect, s.nextId) :: f.henv) capL s.heap.size
+    FrameInv tys cb R G (hEntryC cb capL) (hEntryI cb capL) ∧
+    R.frames = .code G :: .handle s.nextId (plainClauses hd) f.henv ::
+      .code { f with pending := some ⟨dest, some next⟩ } :: fs ∧
+    s.heap.size ≤ R.heap.size ∧
+    (∀ a : Addr, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧ R.kept.getD a false = s.kept.getD a false ∧
+      R.capture.getD a false = s.capture.getD a false) ∧
+    (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) ∧
+    R.lins = s.lins := by
+  intro R G
+  have he := handled_entryOk hok
+  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv (envWith env hd.handled (noCaps cb)) tys hd.handled
+    (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next) [] s fs hfr he hks
+    (by simp [parsOf, noCaps, hok.params]) (fun _ h => by simp at h) hown (loose_nil s) hlt #[]
+  generalize hS : callState hd.handled (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next)
+    [] s #[] = S at h1 h2 h3 h4 h5
+  generalize hG0 : entryFrame hd.handled (noCaps cb) ((hd.effect, s.nextId) :: f.henv)
+    (argCells (noCaps cb) [] (withTop s { f with pending := some ⟨dest, some next⟩ })) #[] = G0
+    at h1 h2 h5
+  have hI : capL < (entryI (noCaps cb)).size := by rw [size_entryI]; exact hok.capLt
+  have L := live_inv_st tys (noCaps cb) S G0 _ _ capL h1 hI
+    (by simp [freeOf, entryI_noCaps_none hok]) (isEnvL_plain (cb := noCaps cb) hok.plain capL)
+    (by simp [capFree, entryI_noCaps_none hok])
+  have hcl : capL < G0.cells.size := h1.fsz ▸ hI
+  have hcell : ({ G0 with cells := G0.cells.set! capL (some S.heap.size) } : Frame).cells[capL]? =
+      some (some S.heap.size) := by
+    show (G0.cells.set! capL (some S.heap.size))[capL]? = _
+    rw [cells_set _ _ _ _ hcl]; simp
+  have St := store_inv L capL S.heap.size hcell (.cap hd.effect) hok.kind (.cap hd.effect s.nextId) rfl
+    (by rw [size_run]; exact hI)
+  have hfr2 : (storeCell (withTop (allocState S .moved)
+      { G0 with cells := G0.cells.set! capL (some S.heap.size) }) S.heap.size
+      (.cap hd.effect s.nextId)).frames =
+      .code { G0 with cells := G0.cells.set! capL (some S.heap.size) } ::
+        .code { f with pending := some ⟨dest, some next⟩ } :: fs := by
+    simp [storeCell, withTop, allocState, h2]
+  have M := inv_noCaps (inv_nextId (s.nextId + 1) (inv_marks St _ [.handle s.nextId (plainClauses hd) f.henv]
+    hfr2 (noCells_marks (.inr ⟨_, _, _, rfl⟩))))
+  have hSh : S.heap = s.heap.push (some .moved) := by
+    rw [← hS]; simp [callState, argCells, allocState, heap_withTop]
+  have eG : G = { G0 with cells := G0.cells.set! capL (some S.heap.size) } := by
+    rw [← hG0, hSh]
+    simp [G, hFrame, entryFrame, argCells, heap_withTop]
+    exact ⟨rfl, rfl, rfl⟩
+  have eR : R = { { storeCell (withTop (allocState S .moved)
+      { G0 with cells := G0.cells.set! capL (some S.heap.size) }) S.heap.size
+      (.cap hd.effect s.nextId) with
+        frames := .code { G0 with cells := G0.cells.set! capL (some S.heap.size) } ::
+          ([SFrame.handle s.nextId (plainClauses hd) f.henv] ++
+            SFrame.code { f with pending := some ⟨dest, some next⟩ } :: fs) } with
+        nextId := s.nextId + 1 } := by
+    rw [← eG]
+    have hSs : S.heap.size = s.heap.size + 1 := by rw [hSh]; simp
+    rw [hSs]
+    rw [← hS]
+    have hp := push_set_last (s.heap.push (some Val.moved)) (some Val.moved)
+      (some (Val.cap hd.effect s.nextId))
+    simp only [Array.size_push, Array.set!_eq_setIfInBounds] at hp
+    simp [R, handleState, callState, argCells, allocState, withTop, hfr, storeCell, hp]
+    rfl
+  have hRh : R.heap = (s.heap.push (some .moved)).push (some (.cap hd.effect s.nextId)) := by
+    simp [R, handleState, allocState]
+  refine ⟨by rw [eR, eG]; exact M, by rw [eR, eG]; rfl, by rw [hRh]; simp; omega, fun a ha => ?_,
+    fun l a hl => ?_, by simp [R, handleState, allocState]⟩
+  · refine ⟨by rw [hRh]; simp [Array.getElem?_push, Nat.ne_of_lt ha,
+      Nat.ne_of_lt (Nat.lt_succ_of_lt ha)], ?_, ?_⟩
+    · simp only [R, handleState, allocState]
+      rw [getD_push_false, getD_push_false]
+    · simp only [R, handleState, allocState]
+      rw [getD_push_false, getD_push_false]
+  · simp only [G, hFrame] at hl
+    rw [cells_set _ _ _ _ (by simp [hok.capLt])] at hl
+    split at hl
+    · simp at hl; omega
+    rw [cells_set _ _ _ _ (by simp [hok.ret])] at hl
+    split at hl
+    · simp at hl; omega
+    simp [Array.getElem?_replicate] at hl
+
+end Weft.Safety

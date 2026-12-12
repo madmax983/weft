@@ -350,7 +350,7 @@ theorem CapCell.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : 
     refine .inr (.inl ⟨hm, r, v, ho, hc', by rw [hh]; exact hv, ?_⟩)
     rcases hra with hra | hbl
     · exact .inl (hra.heap hvec hi)
-    · exact .inr (hbl.keepAt htl (fun _ _ hx => .inl hx) fun b u hnfb hbu _ => hnf b u hnfb hbu)
+    · exact .inr (hbl.keepAt (.of_eq htl) (fun _ _ hx => .inl hx) fun b u hnfb hbu _ => hnf b u hnfb hbu)
   · exact .inr (.inr h)
 
 /-- The check of capture `p` of a closure aggregate in frame `f` with init state `i`:
@@ -716,7 +716,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       · rcases hra with hra | hbl
         · exact .inl (hra.heap (fun x b hx hb _ => hvh x b hx hb) hki)
         · refine .inr (hbl.keepAt ?_ (fun _ _ hx => .inl hx) fun b u hnf hbu _ => hnfh b u hnf hbu)
-          rw [hS]; rfl
+          exact .of_eq (by rw [hS]; rfl)
     · intro a ha
       rw [hS] at ha ⊢
       show a < ((storeCell s ar .moved).heap.push (some v)).size
@@ -1010,7 +1010,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     obtain ⟨b, v, hb, hv, hra⟩ := h.refs r' hr' hrk
     have hab : a ≠ b := fun hh => hne (h.distinct l r' a ha (hh ▸ hb))
     refine ⟨b, v, hb, by rw [heap_storeCell s a b r hasz]; simp [hab, hv],
-      refAt_heap hra rfl ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' r hasz]; simp [this]
