@@ -4602,6 +4602,86 @@ pub fn map_stored(
     out
 }
 
+/// True if the handled body of handler `h` (capability `cap`, nodes
+/// `nodes`) runs a clause of `h` again after a first run, and a clause of
+/// `h` has a node that can resume a `multi` continuation of a handler
+/// outside the clause.
+///
+/// The first run of the clause waits in its `resume` while the handled body
+/// runs. A second run of the clause runs in the handled body of that
+/// `resume`. If the second run waits at a `multi` operation of a handler
+/// outside the clause, a later resume of that operation copies the frames
+/// of the handled computation, also the frame of the first run. So the
+/// `resume` of the first run can resume more than once (`body_multi`, rule
+/// `multi_at` of the spec, W0503).
+///
+/// A node of the clause is such a node if it is a `multi` node of the facts
+/// (a `multi` operation of a handler of a caller), or if it performs
+/// through a capability whose clause can resume more than once
+/// (`clause_multi`) and whose handled body (`handled`) is not inside the
+/// clause.
+fn reruns_waiting_clause(
+    p: &Program,
+    ix: &Index,
+    facts: &FnFacts,
+    (h, cap): (HandlerId, CapId),
+    nodes: &HashSet<NodeId>,
+    handled: &HashMap<CapId, BodyId>,
+) -> bool {
+    let Some(d) = p.handlers.get(h.index()) else {
+        return false;
+    };
+    // The runs of a clause of `h` in the handled body.
+    let runs: HashSet<NodeId> = facts
+        .performs_at
+        .iter()
+        .filter(|&&(n, c)| c == cap && nodes.contains(&n))
+        .map(|&(n, _)| n)
+        .collect();
+    if runs.is_empty() {
+        return false;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        if nodes.contains(&a) && nodes.contains(&b) {
+            succ.entry(a).or_default().push(b);
+        }
+    }
+    // A run that the handled body reaches after a run.
+    let again = runs.iter().any(|&r| {
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut work: Vec<NodeId> = succ.get(&r).cloned().unwrap_or_default();
+        while let Some(n) = work.pop() {
+            if runs.contains(&n) {
+                return true;
+            }
+            if seen.insert(n) {
+                work.extend(succ.get(&n).into_iter().flatten().copied());
+            }
+        }
+        false
+    });
+    if !again {
+        return false;
+    }
+    d.clauses.iter().any(|&(_, cb)| {
+        let bodies: Vec<BodyId> = ix
+            .subtree(cb)
+            .into_iter()
+            .filter(|&b| splice_root(p, b) == cb)
+            .collect();
+        let waits = ix.nodes(&bodies).any(|&(_, q)| {
+            facts.multi_at.contains(&q)
+                || facts.performs_at.iter().any(|&(x, c)| {
+                    x == q
+                        && facts.clause_multi.contains(&c)
+                        && handled.get(&c).is_none_or(|&hb2| !inside(p, hb2, cb))
+                })
+        });
+        waits
+    })
+}
+
 /// The rest of the handled body at each `Resume` of a clause (see the
 /// module text).
 ///
@@ -4666,12 +4746,19 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     // `body_multi`: a node of the handled body can resume more than once,
     // so a `resume` of a clause is a `multi` point (`multi_at` by the rule of
     // the spec, W0503).
+    let handled: HashMap<CapId, BodyId> = hx
+        .ids
+        .iter()
+        .filter_map(|(&h, &(_, cap))| p.handlers.get(h.index()).map(|d| (cap, d.handled)))
+        .collect();
     for (&h, &(_, cap)) in &hx.ids {
         let Some(hb) = p.handlers.get(h.index()).map(|d| d.handled) else {
             continue;
         };
         let nodes = ix.spliced_nodes(p, hb, false);
-        if multi.iter().any(|n| nodes.contains(n)) {
+        if multi.iter().any(|n| nodes.contains(n))
+            || reruns_waiting_clause(p, &ix, facts, (h, cap), &nodes, &handled)
+        {
             facts.body_multi.push(cap);
         }
     }

@@ -5284,6 +5284,12 @@ preview with `--groups ABCD` until stage F17):
   (`Handlers::frames`).
 - `body_multi` counts a node that runs a clause of a `clause_multi` capability as a
   `multi` point.
+- `body_multi(cap(h))` also holds when the handled body runs a clause of `h` again
+  after a first run, and a clause of `h` has a node that can resume a `multi`
+  continuation of a handler outside the clause (a `multi_at` node, or a perform of a
+  `clause_multi` capability whose handled body is not inside the clause;
+  `reruns_waiting_clause`). The first run waits in its `resume`, and the copy of the
+  second run holds its frame too (W0503 at the `resume`, `270_rerun_clause_copy`).
 - `Post` of a `multi` handler spares the variables outside the handled bodies that
   an abort of a re-run of the handled body unwinds (`Frames::rerun_spares`): a
   `resume` in the clause code after the first one runs the handled body again
