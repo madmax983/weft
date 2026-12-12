@@ -14966,6 +14966,48 @@ re-entered call), not glue.
 Coverage: borrowing 4915 to 4924, both 4655 to 4664, functions 2268 to
 2274, the soundness gap 84 to 78.
 
+### The `Ret` node of a call that a `multi` resume runs again (track P)
+
+`102_wild_instances` `bump` was the last body of the bucket "a place that
+is not a group path" that the one-place wildcard groups did not close. The
+call `choose(boxes)` of a function value can be a `multi` operation
+(`multi_at`). So the re-entry edge of its `Copy` node goes into the `Ret`
+node of the call too, and `call_rets` put the body out: "a result node
+with more than one edge into it". B1 needs the call as the only node
+before its `Ret` node (`spec_ret_node_ok`): the `Ret` node copies the
+hidden result of that call (`hid(n)` of `embed_link.rs`). On the re-entry
+the call returns again, with a new result, so a model where the `Ret` node
+copies the old hidden result would be wrong.
+
+The fix is glue, not a model change (`reentered_rets` in
+`factgen/embed.rs`). `call_rets` takes the `Copy` nodes of a re-entry as
+edges into the `Ret` node. Then a new node before the `Ret` node runs the
+call again: a `CallRet` with the arguments of the call, which gets the
+edges from the `Main` node and from each `Copy` node. The `Main` node
+becomes a `Call` with the same arguments, and the `Ret` node binds the
+result of the new node. The new node uses the arguments and has the `gen`
+of the `Main` node. So the mirror has at least the invalidations of the
+facts. The guard: the body is in only if `embed_errors` and `accepts`
+hold, else it is out with the reason of before. `ir_refine::refines`
+decides as for each mirror (the new node is a node of the mirror with no
+node of the facts, as the new references of `insert_before` are). No model
+change, no new theorem; L2-IR and L2-glue apply as before.
+
+Test: `a_call_that_a_multi_resume_runs_again_returns_again`
+(`crates/weft-check/tests/embed.rs`). Mutations: the `Ret` node of the
+first call with the re-entry edge (`EmbedError::Ret`), and the new node
+with no use of its arguments, make the check fail.
+
+Left: `102_wild_instances` `count`. The change through `b.items` kills
+`b` in B1: both places are in one wildcard group (the one-place wildcard
+place of the result), and B1 has no depth below a wildcard group. The
+checker compares the two places by their steps (`same_one`). That needs a
+B1 change (the depth of a wildcard group), as for `87_stored_refs` `grow`
+and `197_fn_values_across_ops` `clear_picked`.
+
+Coverage: borrowing 4924 to 4925, both 4664 to 4665, functions 2274 to
+2275, the soundness gap 78 to 77.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

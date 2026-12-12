@@ -22,7 +22,9 @@ use weft_check::{bridge, check_source};
 use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
-use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
+use weft_verified::ir_embed::{
+    accepts, embed_errors, EmbedBody, EmbedError, EmbedGroup, EmbedInstr,
+};
 use weft_verified::ir_held::{held_ok, mirror_homes};
 use weft_verified::ir_rc::{rc_ok, EmbedRc};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph, Refinement};
@@ -2919,15 +2921,105 @@ fn one_place_wildcards_are_wildcard_groups_when_the_mirror_holds() {
         assert!(fails(&bad), "{name}: a child group, not a wildcard group");
     }
     // The guard: the checker rejects `kids` (W0301), so its mirror with
-    // wildcard groups fails `accepts` and the body stays out. `bump` and
-    // `count` are clean, but a re-entry edge goes into the `Ret` node of
-    // their call (the call of a function value can be a `multi` operation):
-    // B1 has no such `Ret` node.
-    for name in ["kids", "bump", "count"] {
+    // wildcard groups fails `accepts` and the body stays out. `count` is
+    // clean, but the change through `b.items` kills `b` in B1: the two
+    // places are in one wildcard group, and B1 has no depth below it.
+    for name in ["kids", "count"] {
         assert_eq!(
             body(&wild, name).err(),
             Some("a place that is not a group path"),
             "{name}"
         );
     }
+}
+
+/// A call that a `multi` resume runs again (`docs/plan/core-ir.md` 6, "The
+/// `Ret` node of a call that a `multi` resume runs again"): the call of a
+/// function value can be a `multi` operation, so a re-entry edge from a
+/// `Copy` node goes into the `Ret` node of the call too. B1 needs the call
+/// as the only node before its `Ret` node. The mirror runs the call again
+/// in a new `CallRet` node before the `Ret` node, and the `Main` node is a
+/// `Call` with the same arguments.
+///
+/// Mutations: the `Ret` node of the first call with the re-entry edge, and
+/// the new node with no use of its arguments, each make the check fail.
+#[test]
+fn a_call_that_a_multi_resume_runs_again_returns_again() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/102_wild_instances.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "bump")
+            .expect("`bump`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+            .unwrap_or_else(|e| panic!("`bump` is out: {e}"))
+    };
+    let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    let m = body();
+    assert!(!fails(&m), "{:?}", embed_errors(&m));
+    // The `Ret` node, the new `CallRet` node and the `Main` node.
+    let (ret, again) = (0..m.nodes.len())
+        .find_map(|n| match m.nodes[n].instr {
+            EmbedInstr::Ret { call, .. } => Some((n, call)),
+            _ => None,
+        })
+        .expect("a `Ret` node");
+    assert!(matches!(m.nodes[again].instr, EmbedInstr::CallRet { .. }));
+    let into = |m: &EmbedBody, n: usize| {
+        (0..m.nodes.len())
+            .filter(|&k| m.nodes[k].succs.contains(&n))
+            .collect::<Vec<_>>()
+    };
+    let callers = into(&m, again);
+    assert!(callers.len() >= 2, "the call and a re-entry: {callers:?}");
+    let main = callers
+        .iter()
+        .copied()
+        .find(|&k| matches!(m.nodes[k].instr, EmbedInstr::Call { .. }))
+        .expect("the `Main` node is a `Call`");
+    // Mutation: the `Ret` node of the first call, with the re-entry edge.
+    let mut bad = body();
+    let args = match &bad.nodes[main].instr {
+        EmbedInstr::Call { args } => args.clone(),
+        _ => unreachable!(),
+    };
+    let EmbedInstr::CallRet { arg, up, path, .. } = &bad.nodes[again].instr else {
+        unreachable!()
+    };
+    bad.nodes[main].instr = EmbedInstr::CallRet {
+        args,
+        arg: *arg,
+        up: *up,
+        path: path.clone(),
+    };
+    bad.nodes[again].instr = EmbedInstr::Nop;
+    bad.nodes[again].uses.clear();
+    bad.nodes[again].gen.clear();
+    bad.nodes[again].succs.clear();
+    for &k in &callers {
+        for s in &mut bad.nodes[k].succs {
+            if *s == again {
+                *s = ret;
+            }
+        }
+    }
+    if let EmbedInstr::Ret { call, .. } = &mut bad.nodes[ret].instr {
+        *call = main;
+    }
+    assert!(
+        embed_errors(&bad).contains(&EmbedError::Ret { node: ret }),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    // Mutation: the new node does not use its arguments.
+    let mut bad = body();
+    bad.nodes[again].uses.clear();
+    assert!(fails(&bad), "a new call with no use");
 }

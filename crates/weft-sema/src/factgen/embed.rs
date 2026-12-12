@@ -155,6 +155,13 @@
 //! a group of its own (`group_path`). The body is in if `embed_errors` and
 //! `accepts` hold for that mirror.
 //!
+//! A call that a `multi` resume runs again (`docs/plan/core-ir.md` 6,
+//! "The `Ret` node of a call that a `multi` resume runs again"): a re-entry
+//! edge from a `Copy` node goes into the `Ret` node of the call too. A new
+//! `CallRet` node before the `Ret` node runs the call again, and the `Main`
+//! node is a `Call` (`reentered_rets`). The body is in only if
+//! `embed_errors` and `accepts` hold.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -3387,6 +3394,7 @@ fn one_body(
     if groups.len() > first_new {
         temp_gens(&mut out, &groups, &clos, first_new);
     }
+    let rerun = reentered_rets(&mut out, &rets);
     for &(n, x, sb) in &scope_starts {
         let into_body = |m: usize| {
             nodes
@@ -3482,6 +3490,12 @@ fn one_body(
     if reentered && !embed_errors(&m).is_empty() {
         return Err("locals that differ at a join");
     }
+    // A call that a `multi` resume runs again: the mirror runs the call
+    // again before its `Ret` node (`reentered_rets`). It must hold with
+    // that node.
+    if rerun && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(RET_PREDS);
+    }
     if fresh_end > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
         for (r, dst, x, path) in probe {
@@ -3498,6 +3512,84 @@ fn one_body(
         return Ok((m, index, rc_borrows));
     }
     Ok((m, index, rc_borrows))
+}
+
+/// A `Ret` node with edges from more than its call and the `Copy` nodes of
+/// a re-entry, or a `Ret` node of a re-entry that the mirror does not hold
+/// ([`reentered_rets`]).
+const RET_PREDS: Out = "a result node with more than one edge into it";
+
+/// The `Ret` nodes of the calls that a `multi` resume runs again: a
+/// re-entry edge from a `Copy` node goes into the `Ret` node of the call
+/// too. B1 needs the call as the only node before its `Ret` node
+/// (`spec_ret_node_ok`): the `Ret` node copies the hidden result of that
+/// call. On the re-entry the call returns again, with a new result.
+///
+/// So a new node before the `Ret` node runs the call again: a `CallRet`
+/// with the arguments of the call, with the edges into the `Ret` node (from
+/// the `Main` node and from each `Copy` node). The `Main` node becomes a
+/// `Call` with the same arguments, and the `Ret` node binds the result of
+/// the new node. The new node uses the arguments and invalidates what the
+/// call invalidates (the `gen` of the `Main` node): on the path from the
+/// `Main` node, these invalidations come again, and on the re-entry the
+/// `Copy` node lends the same places. So the mirror has at least the
+/// invalidations of the facts. The caller uses the mirror only if the
+/// check of the embedding and `accepts` hold for it.
+///
+/// Returns true if a node is new.
+fn reentered_rets(out: &mut Vec<EmbedNode>, rets: &BTreeMap<usize, (usize, usize)>) -> bool {
+    let mut any = false;
+    for (&n, &(main, _)) in rets {
+        let into: Vec<usize> = (0..out.len())
+            .filter(|&m| out.get(m).is_some_and(|d| d.succs.contains(&n)))
+            .collect();
+        if into.iter().all(|&m| m == main) {
+            continue;
+        }
+        let Some(call) = out.get(main) else { continue };
+        let EmbedInstr::CallRet {
+            args,
+            arg,
+            up,
+            path,
+        } = &call.instr
+        else {
+            continue;
+        };
+        if !matches!(
+            out.get(n).map(|d| &d.instr),
+            Some(EmbedInstr::Ret { call: c, .. }) if *c == main
+        ) {
+            continue;
+        }
+        let instr = EmbedInstr::CallRet {
+            args: args.clone(),
+            arg: *arg,
+            up: *up,
+            path: path.clone(),
+        };
+        let uses: Vec<usize> = args.iter().map(|a| a.0).collect();
+        let gen = call.gen.clone();
+        let plain = EmbedInstr::Call { args: args.clone() };
+        let k = out.len();
+        insert_before(out, n, instr);
+        if let Some(d) = out.get_mut(k) {
+            d.uses = uses;
+            d.gen = gen;
+        }
+        if let Some(d) = out.get_mut(main) {
+            d.instr = plain;
+        }
+        if let Some(EmbedNode {
+            instr: EmbedInstr::Ret { call, .. },
+            ..
+        }) = out.get_mut(n)
+        {
+            *call = k;
+        }
+        any = true;
+    }
+    any
 }
 
 /// The probe of a new parameter: the `Ret` node, the result, and the root
@@ -4239,7 +4331,8 @@ fn joined_versions(
 /// The `Ret` nodes of the calls of an island (`nodes`, global indices, the
 /// entry first): for each `Ret` node (a local index) whose call binds a
 /// reference, the `Main` node of the call and the bound variable. The
-/// `Main` node must be the only node with an edge into the `Ret` node. The
+/// `Main` node must be the only node with an edge into the `Ret` node,
+/// other than the `Copy` nodes of a re-entry ([`reentered_rets`]). The
 /// bound variable is the one kill of the local of the destination that has
 /// a group. Each other kill there must be the end of a version.
 fn call_rets(
@@ -4312,11 +4405,27 @@ fn call_rets(
             }
             return Err("a result with more than one version");
         };
-        let [main] = preds.get(n).map_or(&[][..], Vec::as_slice) else {
+        // A re-entry edge of a `multi` resume goes from a `Copy` node into
+        // the `Ret` node of the suspension point (`reentry_nodes`): the call
+        // returns again on the copy. The other edges come from the call.
+        let is_copy = |m: usize| {
+            nodes
+                .get(m)
+                .and_then(|g| keys.get(g))
+                .is_some_and(|k| k.phase == Phase::Copy)
+        };
+        let from_call: Vec<usize> = preds
+            .get(n)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .copied()
+            .filter(|&m| !is_copy(m))
+            .collect();
+        let [main] = from_call.as_slice() else {
             if perform {
                 continue;
             }
-            return Err("a result node with more than one edge into it");
+            return Err(RET_PREDS);
         };
         let main_key = nodes.get(*main).and_then(|m| keys.get(m));
         if !main_key.is_some_and(|m| {
