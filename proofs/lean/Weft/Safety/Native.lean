@@ -345,7 +345,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     fun l' a h => Or.inl ⟨l', h⟩, rfl, by simp [hch],
-    ⟨rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩⟩⟩, ?_⟩
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩⟩⟩, ?_⟩
   -- The footprint: the cell of `l`, its old buffers and the new buffer change.
   have hSz : s'.heap.size = s.heap.size + 1 := by
     rw [hheap]

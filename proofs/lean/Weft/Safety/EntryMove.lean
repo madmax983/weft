@@ -188,7 +188,7 @@ theorem entryArgs_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
       FrameInv tys bd s' f c
         (i.run ((Operand.Move ⟨x, #[.Field j]⟩ :: rest).flatMap Operand.initOps)) ∧
       Foot f (· = caps[j]) s s' ∧ (l0 :: ls).length = vs.length ∧
-      (∀ y ∈ (l0 :: ls).zip vs, ArgV tys cb s' y.1 y.2) ∧ Loose s' vs ∧
+      (∀ y ∈ (l0 :: ls).zip vs, ArgV tys cb s' f.henv y.1 y.2) ∧ Loose s' vs ∧
       s'.capture = s.capture := by
   rw [List.mapM_cons]
   refine safe_bind _ _ s _ _ (envMove_safe hinv x caps j hv hj hL hx) ?_

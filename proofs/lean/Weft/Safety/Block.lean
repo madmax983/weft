@@ -31,7 +31,7 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl, rfl⟩
+    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl, rfl, Nat.le_refl _⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
     exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, calm_same rfl rfl⟩
 
@@ -42,7 +42,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
-    (hct : s'.conts = s.conts := by conts_eq) :
+    (hct : s'.conts = s.conts := by conts_eq) (hhv : g.henv = f.henv := by henv_eq) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha hct))
@@ -477,7 +477,7 @@ theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
 /-- The new position `g` of a frame after a step from `f` in body `bd`: the same views
 and owned cells, and the same block or a successor of the block (M7 part 5). -/
 def Moved (bd : Body) (f g : Frame) : Prop :=
-  g.views = f.views ∧ g.owned = f.owned ∧
+  g.views = f.views ∧ g.owned = f.owned ∧ g.henv = f.henv ∧
     (g.block = f.block ∨ ∃ blk, bd.blocks[f.block]? = some blk ∧ g.block ∈ blk.term.kind.succs)
 
 /-- A `Goto` to a successor of a block of the fragment from the end of the block comes
@@ -506,7 +506,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
-    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, ⟨rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
+    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
     foot_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
@@ -583,7 +583,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       · exact Or.inl ⟨l', h'⟩
       · rw [heap_withTop] at h'; exact Or.inr h'
     refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, Or.inl rfl⟩⟩, hfoot⟩
+      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl⟩⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
   · rename_i hk

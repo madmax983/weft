@@ -1825,22 +1825,46 @@ def schedView (s : State) :=
   (s.tasks, s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
 
 /-- The step from `s` to `s'` keeps the parts of the state that the scheduler reads.
-It also keeps the continuations (M9): only `perform` and `resume` change them. -/
+It also keeps the continuations (M9): only `perform` and `resume` change them. The next
+handler id does not get smaller (M9): a new handler gets a new id. -/
 def Calm (s s' : State) : Prop :=
-  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt) ∧ s'.conts = s.conts
+  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt) ∧ s'.conts = s.conts ∧
+    s.nextId ≤ s'.nextId
 
-theorem Calm.conts {s s' : State} (h : Calm s s') : s'.conts = s.conts := h.2.2
+theorem Calm.conts {s s' : State} (h : Calm s s') : s'.conts = s.conts := h.2.2.1
+
+theorem Calm.nextId {s s' : State} (h : Calm s s') : s.nextId ≤ s'.nextId := h.2.2.2
+
+theorem nextId_withTop (s : State) (f : Frame) : (withTop s f).nextId = s.nextId := by
+  unfold withTop; split <;> rfl
+
+theorem nextId_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    (dropBufs h t a).nextId = t.nextId := by
+  rw [(freed_dropBufs h t a).1]
+
+/-- The next handler id does not get smaller: the default proof of `calm_same`. -/
+syntax "nid_le" : tactic
+macro_rules
+  | `(tactic| nid_le) => `(tactic| first
+    | exact Nat.le_refl _
+    | assumption
+    | (apply Nat.le_of_eq; simp (config := { zetaDelta := true }) [nextId_withTop,
+        nextId_dropBufs, allocState, freeState, storeCell]; done)
+    | (apply Nat.le_of_eq; simp_all [nextId_withTop, nextId_dropBufs]; done))
+macro_rules
+  | `(tactic| nid_le) => `(tactic| exact Calm.nextId ‹_›)
 
 macro_rules
   | `(tactic| conts_eq) => `(tactic| exact Calm.conts ‹_›)
 
 /-- A state change that keeps the scheduler state and the flow. -/
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)
-    (hc : s'.conts = s.conts := by first | rfl | simp_all [conts_withTop]) :
-    Calm s s' := ⟨h, Or.inl hf, hc⟩
+    (hc : s'.conts = s.conts := by first | rfl | simp_all [conts_withTop])
+    (hn : s.nextId ≤ s'.nextId := by nid_le) :
+    Calm s s' := ⟨h, Or.inl hf, hc, hn⟩
 
 theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 := by
-  refine ⟨h2.1.trans h1.1, ?_, h2.2.2.trans h1.2.2⟩
+  refine ⟨h2.1.trans h1.1, ?_, h2.2.2.1.trans h1.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
   rcases h2.2.1 with e | e
   · rw [e]; exact h1.2.1
   · exact Or.inr e

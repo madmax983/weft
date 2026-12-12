@@ -1274,7 +1274,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           subst hy; exact hkl
         · simp only [Array.getElem_toList, he, Operand.moved, List.mem_singleton] at hy
           subst hy; exact hkl
-      refine ⟨.inr ⟨cl, _, _, f.henv, rfl, hm⟩, ⟨?_, fun j hj => ?_, fun hve => ?_⟩, hinv', hfoot,
+      refine ⟨.inr ⟨cl, _, _, f.henv, rfl, hm⟩, ⟨?_, fun j hj => ?_, fun hve => ?_, rfl⟩, hinv', hfoot,
         fun c' cs os e' hve => by cases hve; simpa using hol [] (ownLoose_nil s)⟩
       · rw [hlen, hLlen]; exact cloOpsOk_size hops
       · have hjL : j < (d.captures.toList.zip ops.toList).length := hlen ▸ hj

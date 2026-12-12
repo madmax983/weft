@@ -18,18 +18,19 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
-    (hct : s'.conts = s.conts := by conts_eq) :
+    (hct : s'.conts = s.conts := by conts_eq) (hn : s.nextId ≤ s'.nextId := by nid_le) :
     StackInv env tys B ann s' := by
-  obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm⟩, hnc⟩ := h
+  obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩, hnc⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine ⟨⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch, ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
-    hpm.imp id fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf⟩, ?_⟩
+    hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn⟩, ?_⟩
   rotate_left
   · unfold contFrames at hnc ⊢; rw [hct]; exact hnc
-  exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+  exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
     (fun w hw => by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)
@@ -153,10 +154,10 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
 theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId)
-    (h : Chain env tys B ann s b ws) : AllCode ws := by
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId) (he : HEnv)
+    (h : Chain env tys B ann s b he ws) : AllCode ws := by
   intro w hw
-  rcases chain_mem ws b h w hw with ⟨g, -, -, rfl, -⟩ | ⟨i, c, o, rfl⟩
+  rcases chain_mem ws b he h w hw with ⟨g, -, -, rfl, -⟩ | ⟨i, c, o, rfl⟩
   · exact .inl ⟨g, rfl⟩
   · exact .inr ⟨i, c, o, rfl⟩
 
@@ -168,7 +169,7 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   intro w hw
   rcases List.mem_cons.mp hw with rfl | hw
   · exact .inl ⟨f, rfl⟩
-  · exact chain_code ws f.body hc w hw
+  · exact chain_code ws f.body f.henv hc w hw
 
 theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
     Safe (modify g : M Unit) s Q := h
@@ -606,10 +607,10 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hSI : StackInv env tys B ann S := by
     refine ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
       (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
-      (fun j hj => absurd hj (by simp)), .inr fun l c hl j hj e he => by
+      (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
         subst this
-        exact absurd hj (by simp)⟩, ?_⟩
+        exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp⟩, ?_⟩
     rotate_right
     · have e : S.conts = (startState env).conts := by
         show (allocState (argCells cb [] (startState env)).2 .moved).conts = _

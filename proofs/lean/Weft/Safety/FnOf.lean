@@ -298,16 +298,20 @@ theorem noVecSrcs_clo {tys : Tys} {S : List FnSrc} {c : ClosureId} (h : noVecSrc
   have := List.all_eq_true.mp h _ hc
   simpa using this
 
+/-- Proves that two frames have the same handler list. -/
+macro "henv_eq" : tactic => `(tactic| first | rfl | assumption | (simp_all; done))
+
 /-- The cells of a closure value in frame `f` with init state `i` (M7 parts 2 and 3): one
 cell for each field of the environment. Cell `j` is the cell of a local `x` with a value
 that a closure aggregate of the body captures, and `x` has the shape of field `j` (a kept
-capture); or cell `j` satisfies `C c j` (a `ByRef` capture cell, `CapOk`). -/
+capture); or cell `j` satisfies `C c j` (a `ByRef` capture cell, `CapOk`). The handler
+list of the closure is the handler list of `f` (M9). -/
 def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (C : ClosureId → Nat → Addr → Prop) :
     Val → Prop
-  | .closure c cs os _ => cs.length = envSize tys c ∧ (∀ (j : Nat) (hj : j < cs.length),
+  | .closure c cs os h => cs.length = envSize tys c ∧ (∀ (j : Nat) (hj : j < cs.length),
       (∃ (x : LocalId) (e : EnvF), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
         i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e) ∨ C c j cs[j]) ∧
-      (vecEnv tys c = false → os = [])
+      (vecEnv tys c = false → os = []) ∧ h = f.henv
   | _ => True
 
 /-- `KeptOk` holds in a new frame and init state that keep the cells and the values of
@@ -318,17 +322,23 @@ theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells}
     (hk : ∀ (c : ClosureId) (x : LocalId) (a : Addr), (∃ cs os e, v = .closure c cs os e) →
       capL bd c x = true → (∃ e, LocalFits tys bd x e) → i.has x = true →
       f.cells[x]? = some (some a) → f'.cells[x]? = some (some a) ∧ i'.has x = true)
-    (hC : ∀ c j a, C c j a → C' c j a) :
+    (hC : ∀ c j a, C c j a → C' c j a) (hh : f'.henv = f.henv := by henv_eq) :
     KeptOk tys bd f' i' C' v := by
   cases v with
   | closure c cs os e =>
-    obtain ⟨hl, hj, ho⟩ := h
-    refine ⟨hl, fun j hjl => ?_, ho⟩
+    obtain ⟨hl, hj, ho, he⟩ := h
+    refine ⟨hl, fun j hjl => ?_, ho, he.trans hh.symm⟩
     rcases hj j hjl with ⟨x, k, hc, ha, hi, hx, he⟩ | hc
     · obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc ⟨k, hx⟩ hi ha
       exact .inl ⟨x, k, hc, ha', hi', hx, he⟩
     · exact .inr (hC _ _ _ hc)
   | _ => trivial
+
+/-- A closure with `KeptOk` in frame `f` has the handler list of `f` (M9). -/
+theorem KeptOk.henv {tys : Tys} {bd : Body} {f : Frame} {i : Cells}
+    {C : ClosureId → Nat → Addr → Prop} {v : Val} (h : KeptOk tys bd f i C v)
+    {c : ClosureId} {cs os : List Addr} {e : HEnv} (hv : v = .closure c cs os e) : e = f.henv := by
+  subst hv; exact h.2.2.2
 
 /-- A local with a field shape is not a function local. -/
 theorem fnOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
@@ -361,7 +371,7 @@ theorem FnVal.own_nil {tys : Tys} {bd : Body} {f : Frame} {i : Cells}
     (∃ fn, v = .fnItem fn) ∨ ∃ c cs e, v = .closure c cs [] e := by
   rcases h with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, hc⟩
   · exact .inl ⟨fn, rfl⟩
-  · exact .inr ⟨c, cs, e, by rw [hk.2.2 (noVecSrcs_clo hn hc)]⟩
+  · exact .inr ⟨c, cs, e, by rw [hk.2.2.1 (noVecSrcs_clo hn hc)]⟩
 
 /-- A function value of sources with no `Vec` field is data. -/
 theorem FnVal.flat {tys : Tys} {bd : Body} {f : Frame} {i : Cells}
