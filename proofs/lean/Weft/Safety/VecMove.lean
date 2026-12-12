@@ -51,7 +51,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     exact hSo a (fun e' => ne (h.distinct x l a hx (e' ▸ hb))) (hnB a (isCell_top h.top hx))
   have hvl : (vecOf tys bd l).isSome = true := by simp [he]
   refine ⟨?_, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, ?_, by rw [size_run]; exact h.fsz,
-    by rw [size_run]; exact h.csz, ?_, ?_, ?_⟩
+    by rw [size_run]; exact h.csz, ?_, ?_, ?_, ?_⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -59,13 +59,13 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases ex : x = l
     · subst ex
       rw [hb] at hx; cases hx
-      exact ⟨hk, .vec a0, hSb, .inr ⟨hvl, a0, rfl⟩⟩
+      exact ⟨hk, .vec a0, hSb, .inr (.inl ⟨hvl, a0, rfl⟩)⟩
     · exact ⟨hk, v, by rw [hcell x a hx ex]; exact hv, hcv⟩
-  · intro x hx hn hvn hvr
+  · intro x hx hn hvn hvr ho
     have ne : x ≠ l := fun e' => by subst e'; rw [he] at hvn; cases hvn
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn hvr
+    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn hvr ho
     exact ⟨a, v, k, ha, by rw [hcell x a ha ne]; exact hv, hk, hvk⟩
   · intro r hr hrk
     have ne : r ≠ l := fun e' => by
@@ -108,6 +108,12 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         simp only [Ne.symm ex, ↓reduceIte] at hxi
         obtain ⟨a1, h1⟩ := hb1 hxi
         exact ⟨a1, by rw [hcell x b1 hc ex]; exact h1⟩
+  · intro x k hx ho
+    have ne : x ≠ l := fun e' => by subst e'; rw [ownOf_of_vec he] at ho; cases ho
+    rw [has_setOps i l x hsz] at hx
+    simp only [Ne.symm ne, ↓reduceIte] at hx
+    obtain ⟨a, v, ha, hv, hvk⟩ := h.owns x k hx ho
+    exact ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk⟩
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
@@ -260,7 +266,9 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     own_store_flat h.own (isCell_top h.top ha) hasz
       (by obtain ⟨_, _, b, _, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
     vecs_storeCell h ha hasz (.inl (vecOf_of_vref hrv))
-      (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_⟩
+      (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_,
+    owns_storeCell h ha hasz (.inl (ownOf_of_vref hrv))
+      (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -270,12 +278,12 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       obtain ⟨_, _, b, _, _, _, rfl, _⟩ := hv
       exact ⟨.ref ⟨b, []⟩, by simp, .inl (flat_ref _)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr
+  · intro l' hl' hn hvn hvr ho
     have hne : r ≠ l' := by
       intro e; subst e; rw [hvr] at hrv; cases hrv
     rw [has_setOps i r l' hsz] at hl'
     simp only [hne, ↓reduceIte] at hl'
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' v hasz]
     simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'
@@ -356,7 +364,7 @@ theorem vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fr
     unfold Safe
     simp only [run_bind, evalPlace, deepFuel_succ,
       run_evalPlace_local s f r ar 99999 hinv.top (plain_of_inv hinv har),
-      run_load s ar old ho, run_dropVal_flat old s (hflat.flat (vecOf_of_vref he)),
+      run_load s ar old ho, run_dropVal_flat old s (hflat.flat (vecOf_of_vref he) (ownOf_of_vref he)),
       run_store_cell s ar old _ ho]
     exact ⟨vref_store_inv hinv r ar har _
       ⟨e, x, ax, he, List.mem_of_elem_eq_true hxt, hxr, rfl, .inr ⟨hax, fun _ => ⟨b0, hb0⟩⟩⟩ hsz,

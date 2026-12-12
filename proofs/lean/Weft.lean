@@ -28,6 +28,7 @@ import Weft.Safety.Bufs
 import Weft.Safety.Own
 import Weft.Safety.Drop
 import Weft.Safety.Targets
+import Weft.Safety.OwnOf
 import Weft.Safety.Inv
 import Weft.Safety.Path
 import Weft.Safety.Show

@@ -240,7 +240,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     inv_move hinv ⟨fs, hfrW⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (by rw [hfrW]; show fs = s.frames.tail; rw [hfr]; rfl)
   obtain ⟨-, old, ho, hcv⟩ := hinvW.live l b hbc
-  have hold : Flat old := hcv.flat (vecOf_of_kind hkl)
+  have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)
   have hBW : bufsAt W.heap b = [] := by
     simp only [bufsAt, ho, flat_tree _ hold, Option.getD_some]
   have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, hBW]
@@ -320,7 +320,7 @@ theorem opKindM_keep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', -, -, -⟩ :=
         move_inv (O := fun _ => True) hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h)
-          (vrefOf_of_kind h) hfree
+          (vrefOf_of_kind h) (ownOf_of_kind h) hfree
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv]
       intro y hy

@@ -483,7 +483,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
@@ -647,7 +647,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
       have hB : bufsAt P.heap b = [] :=
-        bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl)))
+        bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)))
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, hB]
       rw [hdrop]
       exact store_inv h1 l b hbc k hkl v hvk hlsz
