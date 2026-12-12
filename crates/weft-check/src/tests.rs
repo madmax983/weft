@@ -1579,3 +1579,70 @@ fn a_returned_value_into_a_local_is_w0204_of_a_function_and_w0301_of_a_frame() {
         assert!(got[0].1.contains(&format!("end of the {frame}")), "{got:?}");
     }
 }
+
+/// `2^k` references into the elements of `k` pairs of locals, and the node
+/// of each local changes it. Pair `j` is `(a, b + 31)` or `(a + 1, b)` with
+/// its own `a` and `b`, one bit of the reference each, so
+/// `31 * x + y` is the same for both. The gen nodes and the places of all
+/// references are lists with one value of the hash `h * 31 + x` of the W0301
+/// search before (`w0301_search::Sets`, `Cache`), as the strings of `Aa`
+/// and `BB` for the byte hash: one slot of its tables for all of them. With
+/// `reach`, each change reaches the uses of its references directly (an
+/// error for each reference); with no `reach`, the changes reach no use, so
+/// the searches are empty and only the look-ups of the lists cost work.
+fn colliding_rows(k: u32, reach: bool) -> (B, usize) {
+    let mut b = B::new();
+    let mut elems: Vec<PlaceId> = Vec::new();
+    let mut changes: Vec<NodeId> = Vec::new();
+    for j in 0..34 * k {
+        let x = b.local(&format!("x{j}"));
+        elems.push(b.elem(x));
+        let c = b.start(&format!("x{j}.push(1)"));
+        b.f.mutates_at.push((c, x));
+        changes.push(c);
+    }
+    let n = 1u32 << k;
+    for i in 0..n {
+        let r = b.var(&format!("r{i}"));
+        let u = b.start(&format!("print(r{i})"));
+        for j in 0..k {
+            let base = (34 * j) as usize;
+            let pair = if i >> j & 1 == 1 {
+                [base + 1, base + 2]
+            } else {
+                [base, base + 33]
+            };
+            for p in pair {
+                b.f.points_into.push((r, elems[p]));
+                if reach {
+                    b.edge(changes[p], u);
+                }
+            }
+        }
+        b.use_(r, u);
+    }
+    (b, if reach { n as usize } else { 0 })
+}
+
+/// The facts of [`colliding_rows`] with `reach` give an error for each
+/// reference (W0301), and the checker agrees with the spec.
+#[test]
+fn colliding_rows_give_their_errors() {
+    let (b, n) = colliding_rows(3, true);
+    assert_eq!(check(&b.f).violations.error.len(), n);
+}
+
+/// [`colliding_rows`] with `2^15` references checks in time. The indexes
+/// of the W0301 search are sorted (`sorted::Runs`), so the work does not
+/// depend on hashes of the lists.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn colliding_rows_check_in_time() {
+    let (b, n) = colliding_rows(15, false);
+    let start = std::time::Instant::now();
+    let r = crate::check(&b.f);
+    let time = start.elapsed();
+    eprintln!("colliding rows: {time:?}");
+    assert_eq!(r.violations.error.len(), n);
+    assert!(time.as_millis() < 2000, "{time:?}");
+}

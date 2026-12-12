@@ -14290,10 +14290,48 @@ code, and `sx1` to `sx7` change the sort, the search and the orders. Each is cau
 Counts: weft-verified 998 verified (`sorted` 31, `eff_names` 42, `pair_index` 2,
 `verdict` 11), link 1754 verified.
 
-The W0301 search (`w0301_search`) keeps two caches with open addressing and the byte
-hash of a list of numbers (`hash`, `find`). They change only the work, not the result.
-A program can make keys with equal hashes for them too, so they are the next candidates
-for a sorted index.
+The W0301 search (`w0301_search`) kept two caches with open addressing and the byte
+hash of a list of numbers (`hash`, `find`). They changed only the work, not the result.
+A program can make keys with equal hashes for them too. The next section replaces them
+with sorted indexes.
+
+The caches of the W0301 search as built (track P, 2026-12-11). The two caches of
+`w0301_search` (`Sets`, the gen lists of the variables, and `Cache`, the place lists of
+the references) found a key with the hash `h * 31 + x` of its numbers and open
+addressing. The keys grow while the search runs, so a sorted index that is made one
+time does not fit. Each cache now keeps a growing sorted index (`sorted::Runs`):
+
+- **The order of the lists (`sorted.rs`).** `Vec<usize>` is a `SortKey` with the
+  order of its words (`s_lexw`, the exec `words_le`). Two lists are the same keys
+  exactly when they are equal (`lemma_same_words`).
+- **The growing index (`Runs`).** `Runs` keeps sorted runs of positions, like a binary
+  counter: level `j` is empty or holds `2^j` positions. `runs_add` merges the new
+  position with the full levels into the first empty level. Each position goes into
+  `O(log n)` merges. `runs_find` makes a binary search in each level: `O(log^2 n)`
+  comparisons. `s_runs` says that each level is sorted (`s_sorted`) and holds only
+  positions of the keys. The keys only grow at the end, so `s_runs` stays true when a
+  key is added (Verus proves this step with no lemma). `runs_find` gives `Some(i)`
+  only for a key that is the same, and `None` only when no position in a level holds
+  the same key.
+- **The caches (`w0301_search`).** `find_row` looks up a list with `runs_find`, with
+  the postcondition `keys[i]@ == key@`. `spec_sets_ok` and `spec_cache_ok` have the
+  new conjuncts `s_runs(c.nodes@, c.index)` and `s_runs(c.keys@, c.index)`. The result
+  of `errors` keeps its exact postcondition (`spec_hit == copies::spec_rows_error`).
+
+Release test (bound 2 s): `colliding_rows_check_in_time` has `2^15` references. Each
+reference points into 15 pairs of places, `(34 j, 34 j + 33)` or `(34 j + 1, 34 j + 2)`,
+so all the place lists have one hash. It takes 0.83 s (13.7 s with the caches by hash).
+`colliding_rows_give_their_errors` checks the errors of `2^3` such references against
+the spec.
+
+Mutations: `sx4` and `sx7` name their function now (the new order has the same lines).
+`wh1` to `wh5` change `runs_find`, `runs_add`, `words_le` and `s_lexw`; `wh6` to `wh8`
+change `find_row`, `spec_sets_ok` and `spec_cache_ok`. Each is caught. Counts:
+weft-verified 1025 verified (`sorted` 47, `w0301_search` 48, with no `same`), link 1791
+verified.
+`crates/weft-verified` has no index by hash now. The fact builder of `weft-facts`
+(`place_index`) keeps a `HashMap` with the hash of the standard library (SipHash with
+random keys). It does not make a verified decision.
 
 ### Joins of part versions and the values of a handle as built (track P)
 
@@ -14450,6 +14488,59 @@ Coverage (on main 1b4ecde): borrowing 4817 to 4836 bodies, both certificates
 4576 to 4590, functions 2236 to 2250, soundness gap 136 to 128 (no gap body is
 left in a program with no error); embed 2852 of 3067 components and 5209 of 5406
 bodies.
+
+### Clauses that a `multi` resume runs again as built (track P)
+
+A `multi` resume runs the code after a node again on a copy of the frames
+(stage R0k-c2). The facts have an edge from `Post` of the `handle` to a
+`Copy` node of that node, then to its `Ret` (`reentry_edges`,
+`clause_reentry_edges` in `factgen/nodes.rs`). When the node is in a clause
+body, the `Post` is in the body of the `handle`. Before this stage, the
+search of the entry body went through the `Copy` node into the clause body,
+and the glue put each body of the component out ("bodies that share
+nodes").
+
+The glue now finds the islands in two steps (`islands_extra`,
+`reentry_nodes` in `factgen/embed.rs`):
+
+1. The searches do not go into a re-entry node: a `Copy` node with an edge
+   to the `Ret` of the same node. (The `Copy` node of a `handle` that runs
+   its clause twice has an edge to `Post`. It is not a re-entry node.)
+2. A re-entry node goes into the island of its predecessors when its
+   successors are in that island too, or in no island. This is the case of
+   a node of the entry body, as before. Else the node is in no island.
+
+A re-entry node in no island has an edge into the island of its `Ret`. In
+the refinement of that island, it is an inert node with its predecessors
+(`ir_refine`). The mirror does not run the code after the node again. So
+the glue first checks that no inert node invalidates a variable that the
+island uses (`inert_gens`), and `ir_refine::refines` checks the same rule.
+If a predecessor invalidates such a variable, the body is out ("an edge into
+the body from nodes that invalidate its references"). These are rules that
+exist, so L2-IR and L2-glue apply with no new theorem.
+
+Test: `a_clause_that_a_multi_resume_runs_again_keeps_its_nodes`
+(`crates/weft-check/tests/proof_coverage.rs`). Each body of `resume_first`
+and `value_multi_ok` gets the borrowing proof. In `value_multi` the rest of
+the function clears `v` and the clause reads `r` when it runs again (W0301
+through the `Copy` node only): its clause body is out with the reason of the
+guard. `a_reentry_into_a_clause_comes_from_an_inert_node`
+(`crates/weft-check/tests/embed.rs`): each node in no body with an edge into
+a body of `value_multi_ok` is inert, and with the node not inert `refines`
+fails. With the first step off, the glue puts the bodies out again.
+
+Coverage: the reason "bodies that share nodes" has no body now.
+On main 5e1d61f: borrowing 4836 to 4885 bodies, both certificates 4590 to
+4624, functions 2250 to 2253, soundness gap 128 to 115; embed 2870 of 3067
+components and 5262 of 5464 bodies. Of the gap bodies of the old reason, `221_kont_rows`
+`rest_ok` body 0 stays out with "locals that differ at a join" (a re-entry
+in the entry body, `reentry_starts`). Four stay out with a reason of the
+effects mirror only: `63_suspension` `resume_first` body 0 and
+`at_resume_clause` body 0 ("an abort path that comes back to the normal
+path": the `Copy` node of an abort destination goes back to `Post`), and
+`spent_before` body 0 and `at_resume_clause` body 1 ("a linear value that
+another body shares": a use of a linear value at a `Copy` node that is in no
+frame).
 
 ## 7. Estimates and risks
 

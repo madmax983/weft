@@ -47,12 +47,14 @@
     clippy::nonminimal_bool,
     clippy::single_match,
     clippy::single_match_else,
-    clippy::collapsible_match
+    clippy::collapsible_match,
+    clippy::wildcard_imports
 )]
 
 use crate::copies::{rows_in, FactRows};
 use crate::dataflow::propagate;
 use crate::flows::{check_monotone, falses, group, mark, reach_targets, zeros};
+use crate::sorted::*;
 use crate::w0301::{Witness, W0301};
 use vstd::prelude::*;
 
@@ -461,31 +463,6 @@ fn sat(a: usize, b: usize) -> (r: usize) {
     }
 }
 
-/// The two lists are equal.
-fn same(a: &[usize], b: &[usize]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a@.len(),
-            a@.len() == b@.len(),
-            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
-        decreases a@.len() - i,
-    {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    assert(a@ =~= b@);
-    true
-}
-
 /// A copy of the list.
 fn copy_row(a: &[usize]) -> (r: Vec<usize>)
     ensures
@@ -526,70 +503,23 @@ fn maxes(n: usize) -> (r: Vec<usize>)
     r
 }
 
-/// The hash of a list, below `nb`. It changes only the work.
-fn hash(key: &[usize], nb: usize) -> (h: usize)
+/// The entry of `keys` that is equal to `key`, from the sorted index `x`
+/// of the keys (`sorted::runs_find`). The index changes only the work: an
+/// entry found is equal, and a key not found gets a new entry.
+fn find_row(x: &Runs, keys: &Vec<Vec<usize>>, key: &[usize]) -> (r: Option<usize>)
     requires
-        nb > 0,
+        s_runs(keys@, *x),
     ensures
-        h < nb,
+        r matches Some(i) ==> i < keys@.len() && keys@[i as int]@ == key@,
 {
-    let mut h: usize = 0;
-    let mut i: usize = 0;
-    while i < key.len()
-        invariant
-            i <= key@.len(),
-            nb > 0,
-            h < nb,
-        decreases key@.len() - i,
-    {
-        let a = h % 1_048_573;
-        let b = key[i] % 1_048_573;
-        assert(a * 31 <= 1_048_573 * 31) by (nonlinear_arith)
-            requires
-                a < 1_048_573,
-        ;
-        h = (a * 31 + b) % nb;
-        i += 1;
-    }
-    h
-}
-
-/// The slot of `key` in the hash table `table` of the keys `keys`: the
-/// index of the equal key, or else the free slot where it can go. The table
-/// changes only the work: a key found is equal (`same`), and a key not found
-/// gets a new entry.
-fn find(table: &[usize], keys: &Vec<Vec<usize>>, key: &[usize]) -> (r: (Option<usize>, Option<usize>))
-    ensures
-        r.0 matches Some(i) ==> i < keys@.len() && keys@[i as int]@ == key@,
-        r.1 matches Some(h) ==> h < table@.len(),
-{
-    let nb = table.len();
-    if nb == 0 {
-        return (None, None);
-    }
-    let mut h = hash(key, nb);
-    let mut steps: usize = 0;
-    while steps < nb
-        invariant
-            nb == table@.len(),
-            h < nb,
-        decreases nb - steps,
-    {
-        let k = table[h];
-        if k == usize::MAX {
-            return (None, Some(h));
+    let k = copy_row(key);
+    let r = runs_find(x, keys, &k);
+    proof {
+        if let Some(i) = r {
+            lemma_same_words(keys@[i as int], k);
         }
-        if k < keys.len() && same(keys[k].as_slice(), key) {
-            return (Some(k), None);
-        }
-        h = if h + 1 < nb {
-            h + 1
-        } else {
-            0
-        };
-        steps += 1;
     }
-    (None, None)
+    r
 }
 
 /// Some value of `row` has the root of some place of `ps`.
@@ -1139,13 +1069,14 @@ pub struct Sets {
     pub reach: Vec<Vec<bool>>,
     /// The evidence of `reach`.
     pub first: Vec<Vec<usize>>,
-    /// The hash table of the sets.
-    pub table: Vec<usize>,
+    /// The sorted index of the gen nodes of the sets (`sorted::Runs`).
+    pub index: Runs,
 }
 
 /// The invariant of the sets: the result of each search of the whole graph
 /// is the least fixpoint of the gen nodes of its set with no kill node.
 pub open spec fn spec_sets_ok(c: &Sets, sv: Seq<Seq<usize>>, n: int) -> bool {
+    &&& s_runs(c.nodes@, c.index)
     &&& c.spent@.len() == c.nodes@.len()
     &&& c.whole@.len() == c.nodes@.len()
     &&& c.reach@.len() == c.nodes@.len()
@@ -1309,7 +1240,7 @@ fn var_reach(
     si = match known_si {
         Some(i) => i,
         None => {
-    let (found, slot) = find(c.table.as_slice(), &c.nodes, gn);
+    let found = find_row(&c.index, &c.nodes, gn);
     match found {
         Some(i) => i,
         None => {
@@ -1320,12 +1251,7 @@ fn var_reach(
             c.reach.push(Vec::new());
             c.first.push(Vec::new());
             let i = c.nodes.len() - 1;
-            match slot {
-                Some(h) => {
-                    c.table.set(h, i);
-                },
-                None => {},
-            }
+            runs_add(&mut c.index, &c.nodes, i);
             proof {
                 assert forall|i2: int, j: int| 0 <= i2 < c.nodes@.len() && 0 <= j < c.nodes@[i2]@.len() implies #[trigger] c.nodes@[i2]@[j] < n by {
                     if i2 < old_c.nodes@.len() {
@@ -1547,8 +1473,8 @@ pub struct Cache {
     /// The witnesses of all nodes for a reference into the places of each
     /// entry.
     pub ws: Vec<Vec<Witness>>,
-    /// The hash table of the entries.
-    pub table: Vec<usize>,
+    /// The sorted index of the places of the entries (`sorted::Runs`).
+    pub index: Runs,
     /// The gen nodes of each entry for a reference with no `writes_via`,
     /// when `gok` is true.
     pub gl: Vec<Vec<usize>>,
@@ -1564,6 +1490,7 @@ pub struct Cache {
 
 /// Each entry of the cache has the witnesses of all nodes for its places.
 pub open spec fn spec_cache_ok(c: &Cache, w: crate::w0301::WFacts) -> bool {
+    &&& s_runs(c.keys@, c.index)
     &&& c.keys@.len() == c.ws@.len()
     &&& c.gl@.len() == c.ws@.len()
     &&& c.gw@.len() == c.ws@.len()
@@ -1785,7 +1712,7 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
         return Vec::new();
     }
     // The witnesses.
-    let (found, slot) = find(cache.table.as_slice(), &cache.keys, ps);
+    let found = find_row(&cache.index, &cache.keys, ps);
     let mut fresh: Vec<Witness> = Vec::new();
     let mut idx: usize = 0;
     let mut cached = false;
@@ -1833,12 +1760,7 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
                 cache.gok.push(false);
                 idx = cache.ws.len() - 1;
                 cached = true;
-                match slot {
-                    Some(h) => {
-                        cache.table.set(h, idx);
-                    },
-                    None => {},
-                }
+                runs_add(&mut cache.index, &cache.keys, idx);
                 proof {
                     assert forall|i: int| 0 <= i < cache.ws@.len() implies spec_all_witnesses(w, cache.keys@[i]@, #[trigger] cache.ws@[i]@) by {
                         if i < before.ws@.len() {
@@ -2174,26 +2096,28 @@ pub fn errors<F: Fn(usize) -> Option<Vec<usize>>>(s: &W0301, r: &FactRows, rank:
         viam: falses(n),
         lab: maxes(n),
     };
-    // The hash tables have more slots than the references.
-    let slots = sat(sat(nv, nv), 1);
     let mut c = Sets {
         nodes: Vec::new(),
         spent: Vec::new(),
         whole: Vec::new(),
         reach: Vec::new(),
         first: Vec::new(),
-        table: maxes(slots),
+        index: runs_new(),
     };
     let mut cache = Cache {
         keys: Vec::new(),
         ws: Vec::new(),
-        table: maxes(slots),
+        index: runs_new(),
         gl: Vec::new(),
         gw: Vec::new(),
         gsi: Vec::new(),
         glow: Vec::new(),
         gok: Vec::new(),
     };
+    proof {
+        lemma_runs_empty(c.nodes@, c.index);
+        lemma_runs_empty(cache.keys@, cache.index);
+    }
     let mut t = Tally { searches: 0, region: 0, shared: 0, gens: 0 };
     let mut calls: u64 = 0;
     let mut hits: Vec<WHit> = Vec::new();
