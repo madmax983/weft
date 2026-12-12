@@ -951,6 +951,18 @@ rejected program as a match, so the comparison does not change (160 of 160 the s
 A leak of a live linear value is not a stop of the machine; E3 for leaks needs a
 check at the end of the run (step 2). Mutation m8a.
 
+**As built (part 1, steps 1a and 1b).**
+- `VTy.lin a ks`: `ValOk` asks a linear id; `noVec` is false, so the shape is not flat
+  and no copy reads it. `isAgg` and `ownOk` take it, so a linear local is an owning
+  local (`FrameInv.owns` holds its shape). `linOf` asks that the fields have no `Vec`.
+- A struct with a linear id is data (`Data`, `treeBufs`, `freeBufs`): `dropVal` frees
+  nothing for it. The owning case of `CellVal` asks data (no owning local holds other
+  values yet), so a store to an owning local drops data (`CellVal.flat'`).
+- `l = T { ops }` (`linAssignOk` in `assignOk`): `linRv_safe` (the state changes only
+  in `lins`), `inv_lins`, `storeOwn_inv`, `lin_assign_step`.
+- Yield: 424 bodies in the scalar fragment (up from 413), 308 in the program fragment
+  (90 with a call). 213 theorems. Mutations m8b, m8c.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

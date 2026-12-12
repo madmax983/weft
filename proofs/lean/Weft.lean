@@ -40,6 +40,7 @@ import Weft.Safety.RefStmt
 import Weft.Safety.RefWrite
 import Weft.Safety.FnStmt
 import Weft.Safety.EnvRead
+import Weft.Safety.Linear
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

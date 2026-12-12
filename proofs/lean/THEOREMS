@@ -209,3 +209,8 @@ Weft.Safety.mem_envOps
 Weft.Safety.opsShowV_safe
 Weft.Safety.printV_safe
 Weft.Safety.not_safe_linFault
+Weft.Safety.linRv_safe
+Weft.Safety.storeOwn_inv
+Weft.Safety.lin_assign_step
+Weft.Safety.inv_lins
+Weft.Safety.flat_of_lin
