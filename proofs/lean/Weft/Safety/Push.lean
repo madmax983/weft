@@ -248,7 +248,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)
   have hBW : bufsAt W.heap b = [] := by
     simp only [bufsAt, ho, flat_tree _ hold, Option.getD_some]
-  have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, hBW]
+  have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, dropAt_nil hBW]
   have hst := store_inv hinvW l b hbc k hkl v hv hsz
   have e : StateT.run (ExceptT.run (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env v)) s =
       StateT.run (ExceptT.run (deliver env v)) W := by

@@ -105,13 +105,14 @@ theorem run_endFrame (env : Env) (s : State) (f : Frame) (bd : Body)
     simp only [run_bind, run_get]
     split
     · rename_i v hv
-      obtain ⟨hbt, hnd'⟩ := dropCell_bufs s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
+      obtain ⟨hbt, hnd'⟩ := dropCell_free s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
       simp only [run_bind, run_dropVal_free v t _ hbt hnd', run_free]
       rfl
     · rename_i hv
       have hb0 := dropCell_none s t a ht (fun v e => hv v e)
       simp only [run_bind, run_free]
-      simp only [dropState, hb0, List.foldl_nil]
+      have hd0 : dropAt s.heap a = [] := dropAt_nil hb0
+      simp only [dropState, hd0, List.foldl_nil]
       rfl
   · intro a ys t ⟨hsub, hn, hr⟩
     exact ⟨fun b hb => hsub b (List.mem_cons_of_mem _ hb), (List.nodup_cons.mp hn).2,

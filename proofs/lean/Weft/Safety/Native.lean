@@ -67,7 +67,7 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   have ho2 : (dropBufs (withTop s g1).heap (withTop s g1) b).heap[b]? = some (some old) := by
     rw [hfr1.2.2 b]
     have : b ∉ bufsAt (withTop s g1).heap b := fun hm => (hown1.out b b hcb1 hm).1 hcb1
-    simp [this, ho1]
+    simp [not_mem_dropAt this, ho1]
   have e : StateT.run (ExceptT.run (deliver env v)) s =
       StateT.run (ExceptT.run (goto env n))
         (storeCell (dropBufs (withTop s g1).heap (withTop s g1) b) b v) := by
@@ -321,7 +321,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     have hxB : x ∉ bufsAt W.heap b := by
       rw [hbufW b (isCell_top ⟨fs, hfrW⟩ hbc)]; exact fun hm => hnO (hO l b hbc x hm)
     rw [hheap, storeCell_heap, hfrS.2.2 x]
-    simp only [Ne.symm hxb, false_and, ↓reduceIte, hxB]
+    simp only [Ne.symm hxb, false_and, ↓reduceIte, not_mem_dropAt hxB]
     show (withTop (allocState s (.list [])) g1).heap[x]? = _
     rw [heap_withTop]; simp [allocState, Array.getElem?_push, Nat.ne_of_lt hx]
   · refine ⟨?_, ?_⟩

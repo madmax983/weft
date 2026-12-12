@@ -1092,7 +1092,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hxB : x ∉ bufsAt P.heap b := fun hm => (hownP.out b x hcbP hm).1 hxc
     rw [hheap, storeCell_heap, hfrP.2.2 x]
     have hne : ¬ b = x := fun h => hxb h.symm
-    simp only [hne, hxB, ↓reduceIte]
+    simp only [hne, not_mem_dropAt hxB, ↓reduceIte]
     exact hPh x hx hxa hbx
   have hks : s'.kept.size ≤ s'.heap.size := by
     rw [hkept, hheap]
@@ -1153,7 +1153,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [ho2] at ho'; cases ho'
       have hB : bufsAt P.heap b = [] :=
         bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl)))
-      have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, hB]
+      have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       exact store_inv h1 l b hbc k hkl v hvk hlsz
     · -- A `Vec`: its buffers were the buffers of the result cell `a`.
@@ -1227,7 +1227,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨keeps_of_eq ?_, by rw [hcapt]; exact hx⟩
     rw [hheap, storeCell_heap, hfrP.2.2 x]
     have hne : ¬ b = x := fun h => hxb h.symm
-    simp only [hne, hxB, ↓reduceIte]
+    simp only [hne, not_mem_dropAt hxB, ↓reduceIte]
     refine hPh' x (fun hm => hnc ?_) (fun e => hnc (e ▸ hca)) fun y hy _ hm => ?_
     · obtain ⟨j, hj⟩ := mem_ownList hm; exact isCell_top ⟨_, hfr⟩ hj
     · have hyc : IsCell s y := by

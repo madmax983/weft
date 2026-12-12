@@ -34,7 +34,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (storeCell (dropBufs s.heap s b) b (.vec a0)).heap[y]? = s.heap[y]? := by
     intro y hy hyB
     rw [storeCell_heap, hfr.2.2 y]
-    simp [Ne.symm hy, hyB]
+    simp [Ne.symm hy, not_mem_dropAt hyB]
   have hSb : (storeCell (dropBufs s.heap s b) b (.vec a0)).heap[b]? = some (some (.vec a0)) := by
     rw [storeCell_heap, hfr.2.1]; simp [hbsz]
   have hSk : (storeCell (dropBufs s.heap s b) b (.vec a0)).kept = s.kept := by
@@ -156,7 +156,7 @@ theorem foot_dropBufs (f : Frame) (s : State) (a : Addr) (hO : ∀ b ∈ bufsAt 
     by rw [hfr.1], by rw [hfr.1]; exact calm_same rfl rfl⟩
   rw [hfr.2.2 b]
   have : b ∉ bufsAt s.heap a := fun hm => ho (hO b hm)
-  simp [this]
+  simp [not_mem_dropAt this]
 
 /-- `l = move x` of two `Vec` locals with the same element shape: `x` has a value and no
 reference with a value can point to it. -/
@@ -240,7 +240,7 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     have ho2 : (dropBufs s1.heap s1 al).heap[al]? = some (some old) := by
       rw [hfr.2.2 al]
       have : al ∉ bufsAt s1.heap al := fun hm => (hinv1.own.out al al hcl1 hm).1 hcl1
-      simp [this]
+      simp [not_mem_dropAt this]
       exact ho
     unfold Safe
     simp only [run_bind, evalPlace, deepFuel_succ,
