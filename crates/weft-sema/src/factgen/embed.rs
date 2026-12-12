@@ -145,8 +145,12 @@
 //! invalidations as built"): a change of only some places of a reference
 //! with more places, a change of a part above a reference into another
 //! part, and a capture with more places. The mirror has the larger change
-//! (`coarse`). The body is in only when `embed_errors` and `accepts` hold
-//! with it, else it is out with the reason of the change.
+//! (`coarse`): each node gets the invalidations of its instruction in its
+//! `gen` facts (`coarse_gens`), also where the checker has no such
+//! invalidation. The body is in only when `embed_errors` and `accepts` hold
+//! with it, else it is out with the reason of the change. So two places
+//! below one unknown place (`b` and `b.items` in one wildcard group) are
+//! in when no node reads the place that the larger change kills.
 //!
 //! Split sides and inline fields (`docs/plan/core-ir.md` 6, "Split sides
 //! and inline fields as built"): for a body that is out with a change of a
@@ -3130,7 +3134,8 @@ fn one_body_with(
             // the checker, which compares the places. A wildcard group
             // (an unknown place at or below its base) kills each group that
             // it overlaps. Where the checker does not invalidate such a
-            // reference here, B1 cannot state the change.
+            // reference here, the mirror states the larger change
+            // (`coarse_gens`).
             for &(a, is_mut) in &args {
                 let Some((pas, gas)) = vars.get(a).and_then(|v| gs.get(v)) else {
                     continue;
@@ -3682,7 +3687,7 @@ fn one_body_with(
         temp_gens(&mut out, &groups, &clos, fresh_end);
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
-    let m = EmbedBody {
+    let mut m = EmbedBody {
         nodes: out,
         groups,
         params,
@@ -3690,6 +3695,12 @@ fn one_body_with(
         live,
         clos,
     };
+    // A change that B1 states with more invalidations than the checker
+    // (`coarse`): each node gets the invalidations of its instruction in
+    // its `gen` facts (`coarse_gens`). The guard below decides the body.
+    if coarse.is_some() {
+        coarse_gens(&mut m);
+    }
     // A variable of joined versions has the facts of each version. The
     // checker found no error for each version, but the facts of the joined
     // variable can have more invalidations than one version. Then the body
@@ -4619,6 +4630,75 @@ fn insert_before(out: &mut Vec<EmbedNode>, n: usize, instr: EmbedInstr) {
         uses,
         gen: Vec::new(),
     });
+}
+
+/// The `gen` facts of a change that B1 states with more invalidations than
+/// the checker (`coarse`): each node gets each variable that its
+/// instruction invalidates (`spec_invalidates` of `ir_embed`). A free of a
+/// root invalidates each reference with a group of that root. A mutable
+/// argument of a call, or a mutable capture of a closure value that the
+/// call runs, invalidates each reference with a group below its group
+/// (`group_below`), but not the explicit argument that is the reference
+/// itself (rule 4). A closure value is invalid when one of its captured
+/// references is.
+///
+/// `ir_refine::refines` needs only the invalidations of the facts at a
+/// node, and the mirror can have more. So with these facts the mirror
+/// states the larger change. The caller uses the mirror only if
+/// `embed_errors` and `accepts` hold for it: a use of a reference after
+/// the larger change puts the body out.
+fn coarse_gens(m: &mut EmbedBody) {
+    /// An argument with its `is_mut` flag.
+    type Arg = (usize, bool);
+    let groups = &m.groups;
+    let clos = &m.clos;
+    let caps = |c: usize| clos.get(c).cloned().flatten().unwrap_or_default();
+    for d in &mut m.nodes {
+        // The mutable effective arguments, each with the explicit argument
+        // variable that it is (`None` for a captured reference).
+        let (explicit, captured): (Vec<Arg>, Vec<Arg>) = match &d.instr {
+            EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+                (args.clone(), Vec::new())
+            }
+            EmbedInstr::Invoke { clo, args } => (args.clone(), caps(*clo)),
+            EmbedInstr::CallClo { args, clos: cs } => {
+                (args.clone(), cs.iter().flat_map(|&c| caps(c)).collect())
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        let muts: Vec<(Option<usize>, &EmbedGroup)> = explicit
+            .iter()
+            .map(|a| (Some(a.0), a))
+            .chain(captured.iter().map(|a| (None, a)))
+            .filter(|(_, a)| a.1)
+            .flat_map(|(own, a)| groups.get(a.0).into_iter().flatten().map(move |g| (own, g)))
+            .collect();
+        let free = match d.instr {
+            EmbedInstr::Free { x } => Some(x),
+            _ => None,
+        };
+        // The reference `own` (`None` for a captured reference) has a
+        // group of `gs` that the instruction invalidates.
+        let hit = |own: Option<usize>, gs: &[EmbedGroup]| {
+            gs.iter().any(|g| match free {
+                Some(x) => g.root == x,
+                None => muts
+                    .iter()
+                    .any(|&(arg, mg)| (own.is_none() || arg != own) && group_below(mg, g)),
+            })
+        };
+        for v in 0..groups.len() {
+            let inv = match clos.get(v) {
+                Some(Some(cs)) => cs
+                    .iter()
+                    .any(|&(i, _)| hit(None, groups.get(i).map_or(&[][..], Vec::as_slice))),
+                _ => hit(Some(v), groups.get(v).map_or(&[][..], Vec::as_slice)),
+            };
+            if inv && !d.gen.contains(&v) {
+                d.gen.push(v);
+            }
+        }
+    }
 }
 
 /// The `gen` facts of the new references (the variables from `first` on):
