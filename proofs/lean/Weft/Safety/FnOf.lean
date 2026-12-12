@@ -110,21 +110,32 @@ theorem fnOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   | false => rfl
   | true => rw [vrefOf_of_fn hf] at h; cases h
 
-/-- A source of the value of a function local: a function item or a closure. -/
-inductive FnSrc where
-  | item (f : FnId)
-  | clo (c : ClosureId)
-  deriving DecidableEq, Repr
-
 /-- An edge of the sources: a source, or a copy of the sources of another local. -/
 inductive FnEdge where
   | src (x : FnSrc)
   | copy (l : LocalId)
 
+/-- The sources of the parameters of function type `t` (`Tys.pars`, M7 part 4). -/
+def parSrcs (tys : Tys) (t : TyId) : List FnSrc :=
+  match tys.pars with
+  | some ps => (ps.toList.lookup t).getD []
+  | none => []
+
+/-- The edges of the sources of the function parameters of a body: a `Param` local of
+function type `t` gets the sources of the parameters of `t`. -/
+def parEdges (tys : Tys) (bd : Body) : List (LocalId × FnEdge) :=
+  (List.range bd.locals.size).flatMap fun l =>
+    match bd.locals[l]? with
+    | some d =>
+      if (d.kind matches LocalKind.Param _) && fnOf tys bd l then
+        (parSrcs tys d.ty).map fun x => (l, .src x)
+      else []
+    | none => []
+
 /-- The edges of the sources of the function locals of a body: each assignment of a
 whole function local from a constant function, from a closure aggregate, or from a copy or a move of a whole function local. -/
 def fnEdges (tys : Tys) (bd : Body) : List (LocalId × FnEdge) :=
-  bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
+  parEdges tys bd ++ bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
     match st.kind with
     | .Assign ⟨l, proj⟩ rv =>
       if proj.isEmpty && fnOf tys bd l then

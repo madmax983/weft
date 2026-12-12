@@ -138,6 +138,53 @@ theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List Local
       exact ⟨k, Or.inr ⟨rfl, hkl⟩, h1, h2, h3, h4⟩
   | Const _ => simp [refArgOf] at h
 
+/-- A function argument as a check (M7 part 4): a copy or a move of a whole function
+local whose sources are sources of the parameter and have no capture. -/
+def fnArgB (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : Operand)
+    (l : LocalId) : Bool :=
+  match o with
+  | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ =>
+    px.isEmpty && (o matches .Copy _ || freeOf (targets tys bd) i x) && i.has x &&
+      !prot.contains x && fnOf tys bd x && fnOf tys cb l &&
+      ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) &&
+      ((fnSrcs tys bd).getD x []).all (fun y => match y with
+        | .clo c => envSize tys c == 0
+        | .item _ => true)
+  | _ => false
+
+theorem fnArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId}
+    {o : Operand} {l : LocalId} (h : fnArgB tys bd cb i prot o l = true) :
+    ∃ x : LocalId, (o = .Copy ⟨x, #[]⟩ ∨ (o = .Move ⟨x, #[]⟩ ∧ freeOf (targets tys bd) i x = true)) ∧
+      i.has x = true ∧ x ∉ prot ∧ fnOf tys bd x = true ∧ fnOf tys cb l = true ∧
+      (∀ y ∈ (fnSrcs tys bd).getD x [], y ∈ (fnSrcs tys cb).getD l []) ∧
+      (∀ c, FnSrc.clo c ∈ (fnSrcs tys bd).getD x [] → envSize tys c = 0) := by
+  have tail : ∀ x, ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) = true →
+      ((fnSrcs tys bd).getD x []).all (fun y => match y with
+        | .clo c => envSize tys c == 0
+        | .item _ => true) = true →
+      (∀ y ∈ (fnSrcs tys bd).getD x [], y ∈ (fnSrcs tys cb).getD l []) ∧
+      (∀ c, FnSrc.clo c ∈ (fnSrcs tys bd).getD x [] → envSize tys c = 0) := by
+    intro x h1 h2
+    refine ⟨fun y hy => by simpa using List.all_eq_true.mp h1 y hy, fun c hc => ?_⟩
+    have := List.all_eq_true.mp h2 _ hc
+    simpa using this
+  cases o with
+  | Copy p =>
+    obtain ⟨x, px⟩ := p
+    simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hp, -⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩ := h
+    have hp' : px = #[] := by simpa using hp
+    subst hp'
+    exact ⟨x, .inl rfl, hi, by simpa using hxp, hfx, hfl, tail x h1 h2⟩
+  | Move p =>
+    obtain ⟨x, px⟩ := p
+    simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true', Bool.false_or] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hp, hfree⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩ := h
+    have hp' : px = #[] := by simpa using hp
+    subst hp'
+    exact ⟨x, .inr ⟨rfl, hfree⟩, hi, by simpa using hxp, hfx, hfl, tail x h1 h2⟩
+  | Const _ => simp [fnArgB] at h
+
 /-- `ArgsTyped` as a check. -/
 def argsTypedB (tys : Tys) (bd cb : Body) :
     List LocalId → Cells → List Operand → List LocalId → Bool
@@ -157,7 +204,8 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
           | some e => vecOf tys cb l == some e
           | none => false) &&
          argsTypedB tys bd cb prot (i.run o.initOps) os ls
-     | _ => false)
+     | _ => false) ||
+    (fnArgB tys bd cb i prot o l && argsTypedB tys bd cb prot (i.run o.initOps) os ls)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -168,7 +216,11 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
   | _ :: _, [], _, _, h => by simp [argsTypedB] at h
   | o :: os, l :: ls, prot, i, h => by
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with (⟨⟨h1, hm⟩, h2⟩ | h) | h
+    rcases h with ((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩
+    rotate_right
+    · obtain ⟨x, ho, hx, hxp, hfx, hfl, hsub, hz⟩ := fnArgB_sound hf
+      exact Or.inr (Or.inr (Or.inr ⟨x, ho, hx, hxp, hfx, hfl, hsub, hz,
+        argsTypedB_sound tys bd cb os ls _ _ ht⟩))
     · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
       · revert h1
         generalize opKindM tys bd i o = a
@@ -192,8 +244,8 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
         subst hp'
         split at hv
         · rename_i e he
-          exact Or.inr (Or.inr ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree,
-            argsTypedB_sound tys bd cb os ls _ _ ht⟩)
+          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree,
+            argsTypedB_sound tys bd cb os ls _ _ ht⟩))
         · cases hv
       · cases h
 
@@ -528,5 +580,54 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     obtain ⟨bd', hbd', -, -, hc, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     exact cloB_sound env bd hc k blk hblk j hj
+
+/-! ## The sources of the function parameters (M7 part 4)
+
+`withPars` computes `Tys.pars`: for each function type, the sources of the function
+values that a call of the program gives to a parameter of the type. The checks do not
+trust it: a call checks that the sources of each function argument are sources of its
+parameter (`ArgsTyped`). -/
+
+/-- Add the sources `xs` to the sources of type `t`. -/
+def addPar (acc : List (TyId × List FnSrc)) (t : TyId) (xs : List FnSrc) :
+    List (TyId × List FnSrc) :=
+  match acc.lookup t with
+  | some ys => acc.map fun (u, zs) =>
+      if u == t then (u, zs ++ xs.filter (fun x => !ys.contains x)) else (u, zs)
+  | none => acc ++ [(t, xs)]
+
+/-- The bodies that a call can enter: the body of an item, or a body of a source of the
+called function local. -/
+def calleeBodies (env : Env) (srcs : Array (List FnSrc)) : Callee → List BodyId
+  | .Fn f _ => ((env.prog.fns[f]?).bind (·.body)).toList
+  | .Value (.Copy ⟨x, _⟩) | .Value (.Move ⟨x, _⟩) => (srcs.getD x []).filterMap (srcBodyB env)
+  | _ => []
+
+/-- One round: each function argument of each call adds its sources to the type of its
+parameter. -/
+def parsRound (env : Env) (tys : Tys) (acc : List (TyId × List FnSrc)) :
+    List (TyId × List FnSrc) :=
+  let tys' := { tys with pars := some acc.toArray }
+  env.prog.bodies.toList.foldl (fun acc bd =>
+    let srcs := fnSrcs tys' bd
+    bd.blocks.toList.foldl (fun acc blk =>
+      match blk.term.kind with
+      | .Call callee args _ _ _ _ =>
+        (calleeBodies env srcs callee).foldl (fun acc cb_id =>
+          match env.prog.bodies[cb_id]? with
+          | some cb => ((parsOf cb).zip args.toList).foldl (fun acc (l, o) =>
+              match o, cb.locals[l]? with
+              | .Copy ⟨y, p⟩, some d | .Move ⟨y, p⟩, some d =>
+                if p.isEmpty && fnOf tys' bd y then addPar acc d.ty (srcs.getD y []) else acc
+              | _, _ => acc) acc
+          | none => acc) acc
+      | _ => acc) acc) acc
+
+/-- `Tys.pars` by rounds (a fixed number: the checks do not trust the result). -/
+def withPars (env : Env) (tys : Tys) : Tys :=
+  let rec go : Nat → List (TyId × List FnSrc) → List (TyId × List FnSrc)
+    | 0, acc => acc
+    | k + 1, acc => go k (parsRound env tys acc)
+  { tys with pars := some (go 8 []).toArray }
 
 end Weft.Safety

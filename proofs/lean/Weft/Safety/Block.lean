@@ -158,6 +158,11 @@ def vecArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Move ⟨x, px⟩ => px.isEmpty && (vecOf tys bd x).isSome
   | _ => false
 
+/-- A function argument: a copy or a move of a whole function local (M7 part 4). -/
+def fnArgOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ => px.isEmpty && fnOf tys bd x
+  | _ => false
+
 /-- A call of the fragment in init state `i`: a call of a function item, or of the value
 of a whole function local with a value (M7 part 1), with arguments of the fragment,
 whose result goes to a whole local of a shape or a `Vec` local, and that returns to a
@@ -167,12 +172,12 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
       args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
-        vecArgOk tys bd o)
+        vecArgOk tys bd o || fnArgOk tys bd o)
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ (some _) _ =>
     px.isEmpty && fnOf tys bd x && i.has x && dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
       args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
-        vecArgOk tys bd o)
+        vecArgOk tys bd o || fnArgOk tys bd o)
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/

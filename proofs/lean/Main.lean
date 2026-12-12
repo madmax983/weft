@@ -176,10 +176,12 @@ def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
   match Json.parseDoc text with
   | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 0, 0)
   | .ok d =>
-    let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag d.tys)).length
-    let env : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let env0 : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let tys := Weft.Safety.withPars env0 d.tys
+    let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag tys)).length
+    let env : Weft.Sem.Env := { prog := d.program, tys := tys }
     let bs := progSet env
-    if !Weft.Safety.progFragB env d.tys bs then
+    if !Weft.Safety.progFragB env tys bs then
       IO.eprintln s!"{path}: error: the check refuses the set of bodies it computed"
       return (d.program.bodies.size, n, 0, 0)
     let hasCall (bd : Weft.IR.Body) : Bool :=
@@ -326,8 +328,9 @@ def whyOne (path : String) : IO (List (List String)) := do
   match Json.parseDoc text with
   | .error _ => return []
   | .ok d =>
+    let tys := Weft.Safety.withPars { prog := d.program, tys := d.tys } d.tys
     return d.program.bodies.toList.filterMap fun bd =>
-      if Weft.Safety.bodyFrag d.tys bd then none else some (whyBody d.tys bd)
+      if Weft.Safety.bodyFrag tys bd then none else some (whyBody tys bd)
 
 /-- A histogram of the strings, largest first. -/
 def histogram (xs : List String) : Array (Nat × String) :=

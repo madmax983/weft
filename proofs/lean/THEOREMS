@@ -193,3 +193,5 @@ Weft.Safety.CapOk.keep
 Weft.Safety.CapOk.storeCell
 Weft.Safety.own_capAlloc
 Weft.Safety.foot_capture
+Weft.Safety.fnArg_safe
+Weft.Safety.fnArgB_sound

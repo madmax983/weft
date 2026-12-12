@@ -784,6 +784,38 @@ captures of function values (sources of the env field from the maker).
 - Yield: 376 bodies in the scalar fragment, 296 in the program fragment (86 with a
   call). Mutations m7zf-m7zk; m7c, m7d, m7p and m7zb follow the changed lines.
 
+### 4.4j M7 design, part 4: function values as arguments
+
+A function value goes to a function parameter of a callee (`run(f)` with
+`fn run(f: fn()) { f() }`). The callee calls it as the value of a function local, so
+the parameter needs sources.
+
+- The sources of a parameter come from its function type: `Tys.pars` gives, for each
+  function type, the sources that the calls of the program give to a parameter of the
+  type. `withPars` computes it by rounds (the JSON form has no such field; the machine
+  does not read it). The checks do not trust it: `fnEdges` gives each `Param` local of
+  function type the sources of its type (`parEdges`), and a call checks that the
+  sources of each function argument are sources of the parameter of the callee.
+- Step 1: arguments with no capture cell. `ArgsTyped` gets a fourth form: a copy or a
+  move of a whole function local whose sources are sources of the parameter, and whose
+  closure sources have no environment field (`fnArgB`, `fnArg_safe`). The new frame
+  holds a value of the sources of the parameter with no capture cell (`FnArg`, the
+  fourth form of `ArgV`), so `FrameInv.fns` holds at the entry.
+- Step 2: arguments with capture cells. The capture cells of such a value are cells of
+  a frame below the callee, or capture cells; the callee does not change them. This
+  needs a third form of a capture cell in `KeptOk`, kept by each step of the top frame
+  as `VRefBelow` is.
+
+**As built (part 4, step 1).**
+- `FnSrc` moves to `Weft/IR/Syntax.lean`; `Tys.pars` has a JSON form with no field
+  (`ToJson Tys` leaves it out, so the round trip of `weftir read` holds).
+- The scalar check takes function arguments (`fnArgOk` in `callFrag`).
+- Yield: 408 bodies in the scalar fragment (up from 376), 296 in the program fragment
+  (no change). The calls that the program check still refuses give closures with
+  captures (step 2), or call a function with no body (a native function that runs its
+  argument, such as a task), or call a body that is not in the fragment.
+  Mutations m7zl-m7zp.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
