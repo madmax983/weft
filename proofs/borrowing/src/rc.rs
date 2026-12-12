@@ -46,6 +46,10 @@
 //! (`lemma_call_removed`). An object that no handle holds has no valid
 //! reference, so `gc` is a B1 free with no kill (`lemma_gc`).
 //!
+//! A move of a handle is a call with a mutable argument whose set has only
+//! the root group of the handle: the call can take the object away
+//! (`lemma_cell_fp`, `thm_cell_moves_rc`).
+//!
 //! Main theorem: `cfg_soundness_rc`.
 
 use vstd::prelude::*;
@@ -1965,6 +1969,112 @@ pub proof fn cfg_soundness_rc(
         } else {
             assert(rc_node_ok(hg, cfg, ann, n, rb[n]->0));
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A call that takes the object away from a handle
+// ---------------------------------------------------------------------------
+
+/// **A reference to the handle itself.** If the set of the checker of a
+/// mutable argument of a call has only the root group of handle `h`, then
+/// in each run state of the invariant the argument points to the root of
+/// `h`: the call can take the object away from `h` (`fp_handle`). So a run
+/// of B1rc can follow a program that moves the handle into the call.
+pub proof fn lemma_cell_fp(
+    k: nat,
+    rr: Set<Local>,
+    hg: Map<Local, Local>,
+    rs: RState,
+    ss: SState,
+    ms: MState,
+    args: Seq<(Var, bool)>,
+    ret: Option<Ret>,
+    h: Local,
+    a: int,
+)
+    requires
+        params_ok(k, rr, hg),
+        rc_inv(k, rr, hg, rs, ss, ms),
+        hg.contains_key(h),
+        0 <= a < args.len(),
+        args[a].1,
+        ms.vars.contains_key(args[a].0),
+        forall|g: Group| #[trigger] ms.vars[args[a].0].contains(g) ==> g == root_group(h),
+    ensures
+        fp_handle(rs.v, Instr::Call { args, ret }, h),
+{
+    let w = args[a].0;
+    let s = ms.vars[w];
+    assert(ss.vars.contains_key(w) && tr_g(k, rr, rs, s, ss.vars[w]));
+    if exists|h2: Local, q: Seq<Label>| #[trigger] wit(k, rs, s, ss.vars[w], h2, q) {
+        let (h2, q) = choose|h2: Local, q: Seq<Label>| #[trigger] wit(k, rs, s, ss.vars[w], h2, q);
+        assert(s.contains(Group { root: h2, path: q }));
+        assert(Group { root: h2, path: q } == root_group(h));
+        assert(false);
+    }
+    assert(s.contains(ss.vars[w]));
+    assert(ss.vars[w] == root_group(h));
+    assert(ref_ok(rs.v, ss.vars[w], w));
+    let g = root_group(h);
+    let r = choose|r: Route| labels(r) == g.path && #[trigger] resolve(rs.v.heap, rs.v.locals[g.root], r) == Some(rs.v.vars[w].addr);
+    assert(labels(r).len() == r.len());
+    assert(r.len() == 0);
+    assert(rs.v.vars[w].addr == rs.v.locals[h]);
+    let ps = arg_ptrs(rs.v, args);
+    assert(ps[a].1 && ps[a].0.addr == rs.v.locals[h]);
+    assert(is_mut_root(ps, rs.v.locals[h]));
+}
+
+/// **B1rc, moves of a handle.** On each step of a run at a node whose
+/// instruction is a `Call` with a mutable argument whose set at the node has
+/// only the root group of handle `h`, the call can take the object away
+/// from `h` (`fp_handle`). So the run can follow a program that moves `h`
+/// into the call there: `plain_step` lets the step drop the object of `h`.
+pub proof fn thm_cell_moves_rc(
+    k: nat,
+    rr: Set<Local>,
+    hg: Map<Local, Local>,
+    cfg: Cfg,
+    rb: Seq<Option<Local>>,
+    ss0: SState,
+    ms0: MState,
+    ann: Seq<MState>,
+    path: Seq<nat>,
+    trace: Seq<RState>,
+    j: int,
+    h: Local,
+    a: int,
+)
+    requires
+        params_ok(k, rr, hg),
+        rc_cfg_ok(k, rr, hg, cfg, rb, ann),
+        cfg_check_m(cfg, ms0, ann),
+        rc_inv(k, rr, hg, trace[0], ss0, ms0),
+        is_rc_trace(k, rr, hg, cfg, rb, path, trace),
+        0 <= j < trace.len(),
+        hg.contains_key(h),
+        cfg[path[j] as int].instr is Call,
+        0 <= a < cfg[path[j] as int].instr->Call_args.len(),
+        cfg[path[j] as int].instr->Call_args[a].1,
+        forall|g: Group|
+            ann[path[j] as int].vars.contains_key(cfg[path[j] as int].instr->Call_args[a].0)
+                && #[trigger] ann[path[j] as int].vars[cfg[path[j] as int].instr->Call_args[a].0].contains(g) ==> g
+                == root_group(h),
+    ensures
+        fp_handle(trace[j].v, cfg[path[j] as int].instr, h),
+{
+    let ss = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, path, trace, j as nat);
+    let n = path[j] as int;
+    assert(path[j] < cfg.len());
+    let i = cfg[n].instr;
+    assert(instr_ok_m(ann[n], i));
+    match i {
+        Instr::Call { args, ret } => {
+            assert(ann[n].vars.contains_key(args[a].0));
+            lemma_cell_fp(k, rr, hg, trace[j], ss, ann[n], args, ret, h, a);
+        },
+        _ => {},
     }
 }
 
