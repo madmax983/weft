@@ -206,24 +206,47 @@ def envRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
     | _ => none
   | _ => none
 
-/-- The shape of a field of an environment (M7): a value of a flat kind, or a reference
-to a value of a flat kind. -/
+/-- The element kind of the target of field `j` of the environment of closure `c`, if
+the field is a reference `&Vec<T>` with flat elements, as `vrefOf` (M7 part 3). -/
+def envVRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
+  match (tys.envs[c]?).bind (·[j]?) with
+  | some (some t) =>
+    match STy.unfold tys 64 (.mk t []) with
+    | some (.Ref t', env) =>
+      match vtyOf tys 16 (.mk t' env) with
+      | some (.vec e) => if e.flat ∧ e.depth < flatDepth then some e else none
+      | _ => none
+    | _ => none
+  | _ => none
+
+/-- The shape of a field of an environment (M7): a value of a flat kind, a reference
+to a value of a flat kind, or a reference to a `Vec` with flat elements. -/
 inductive EnvF where
   | val (k : VTy)
   | ref (k : VTy)
+  | vref (e : VTy)
   deriving DecidableEq, Repr
+
+/-- A field that holds a reference. -/
+def EnvF.isRef : EnvF → Bool
+  | .val _ => false
+  | _ => true
 
 /-- The shape of field `j` of the environment of closure `c`. -/
 def envField (tys : Tys) (c : ClosureId) (j : Nat) : Option EnvF :=
   match envKind tys c j with
   | some k => some (.val k)
-  | none => (envRefKind tys c j).map .ref
+  | none =>
+    match envRefKind tys c j with
+    | some k => some (.ref k)
+    | none => (envVRefKind tys c j).map .vref
 
 /-- Local `x` of body `bd` has the shape `e` of a field: the kind of a value local, or
 the target kind of a reference local. -/
 def LocalFits (tys : Tys) (bd : Body) (x : LocalId) : EnvF → Prop
   | .val k => kindOf tys bd x = some k
   | .ref k => refKindOf tys bd x = some k
+  | .vref e => vrefOf tys bd x = some e
 
 /-- The kept cells of a closure value in frame `f` with init state `i` (M7 part 2): one
 cell for each field of the environment; cell `j` is the cell of a local `x` with a value
@@ -257,6 +280,7 @@ theorem fnOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
   cases e with
   | val k => exact fnOf_of_kind h
   | ref k => exact fnOf_of_ref h
+  | vref e => exact fnOf_of_vref h
 
 /-- A local with a field shape is not a `Vec` local. -/
 theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
@@ -264,6 +288,7 @@ theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
   cases e with
   | val k => exact vecOf_of_kind h
   | ref k => exact vecOf_of_ref h
+  | vref e => exact vecOf_of_vref h
 
 theorem FnVal.mono {S S' : List FnSrc} {v : Val} (h : FnVal S v) (hs : ∀ x ∈ S, x ∈ S') :
     FnVal S' v := by

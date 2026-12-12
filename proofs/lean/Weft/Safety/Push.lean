@@ -337,11 +337,41 @@ theorem opKindM_keep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     have h' : opKind tys bd i (.Const cst) = some k := h
     exact safe_mono _ s _ _ (opKind_safe hinv _ k h') fun _ _ ⟨hs, _⟩ => by subst hs; exact fun _ _ => rfl
 
+/-- The target of a receiver with a value: a cell that holds a `Vec`, a cell of the frame
+of a `Vec` local (`VRefAt`, each target has a value) or a cell of a frame below
+(`VRefBelow`, M7 part 3). -/
+theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    {r : LocalId} {e : VTy} {ar : Addr} {v : Val} (hinv : FrameInv tys bd s f c i)
+    (hre : vrefOf tys bd r = some e) (har : f.cells[r]? = some (some ar))
+    (hra : VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
+    (htg : ∀ x ∈ (targets tys bd).getD r [], i.has x = true) :
+    ∃ b a, v = .ref ⟨b, []⟩ ∧ s.heap[b]? = some (some (.vec a)) ∧ IsCell s b ∧ ar ≠ b ∧
+      ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
+  rcases hra with ⟨e', x, b, hre', hxt, hxe, rfl, hxc⟩ | ⟨e', b, a, hre', rfl, hbv, hnf, w, hw, y, hy⟩
+  · rw [hre] at hre'; cases hre'
+    obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x (htg x hxt) (by simp [hxe])
+    have hxb : f.cells[x]? = some (some b) := by
+      rcases hxc with hc | ⟨hc, -⟩
+      · rw [hxb'] at hc; cases hc
+      · exact hc
+    rw [hxb] at hxb'; cases hxb'
+    refine ⟨b, a, rfl, hbv, isCell_top hinv.top hxb, fun e1 => ?_, fun l' hl' => ?_⟩
+    · have := hinv.distinct r x b (e1 ▸ har) hxb
+      subst this; rw [vecOf_of_vref hre] at hxe; cases hxe
+    · have := hinv.distinct l' x b hl' hxb
+      subst this
+      cases hk' : kindOf tys bd l' with
+      | none => rfl
+      | some k' => rw [vecOf_of_kind hk'] at hxe; cases hxe
+  · exact ⟨b, a, rfl, hbv, ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
+      fun l' hl' => absurd hl' (hnf l')⟩
+
 /-- A call `Vec.push(move r, o)` whose result goes to a whole local of kind `unit`. -/
 def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
     freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
-    kindOf tys bd l = some .unit ∧ ∀ x ∈ (targets tys bd).getD r [], i.has x = true
+    kindOf tys bd l = some .unit ∧ (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
+    keptL bd r = false
 
 /-- A step of a frame of the fragment at a call of `Vec.push` has no UB: the element
 goes to the end of the buffer of the `Vec`, and the frame goes on at the next block. -/
@@ -356,7 +386,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     (hn : d.name = "Vec.push") (hch : f.chain = false)
     (hok : ∀ i0, ia[f.block]? = some (some i0) →
       PushOk tys bd (i0.run (stmtsInit blk blk.stmts.size)) args l)
-    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
+    (hO : ∀ a : Addr, IsCell s a → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
         Foot f O s s' := by
@@ -364,28 +394,18 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg⟩ := hok i0 hi0
+  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg, hkr⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
-  obtain ⟨ar, _, har, hvr, e', x, b, hre', hxt, hxe, rfl, hxc⟩ := hinv.vrefs r hir (by simp [hre])
-  rw [hre] at hre'; cases hre'
-  obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x (htg x hxt) (by simp [hxe])
-  have hxb : f.cells[x]? = some (some b) := by
-    rcases hxc with hc | ⟨hc, -⟩
-    · rw [hxb'] at hc; cases hc
-    · exact hc
-  rw [hxb] at hxb'; cases hxb'
-  have hcb : IsCell s b := isCell_top hinv.top hxb
+  obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
+  obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
   obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.tree b hcb _ hbv)
   have hab : a ∈ bufsAt s.heap b := by
     obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
-  have hrb : ar ≠ b := fun e1 => by
-    have := hinv.distinct r x b (e1 ▸ har) hxb
-    subst this; rw [vecOf_of_vref hre] at hxe; cases hxe
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (notFits_of_vref hre))
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inr hkr)
   have harz : ar < s.heap.size := addr_lt hinv har
   have h1b : s1.heap[b]? = some (some (.vec a)) := by
     show (storeCell s ar .moved).heap[b]? = _
@@ -393,13 +413,6 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have h1a : s1.heap[a]? = some (some (.list vs)) := by
     show (storeCell s ar .moved).heap[a]? = _
     rw [heap_storeCell s ar a _ harz]; simp [hra, hav]
-  have hxk : ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
-    intro l' hl'
-    have := hinv.distinct l' x b hl' hxb
-    subst this
-    cases hk' : kindOf tys bd l' with
-    | none => rfl
-    | some k' => rw [vecOf_of_kind hk'] at hxe; cases hxe
   have hak : ∀ l', f.cells[l']? = some (some a) → kindOf tys bd l' = none :=
     fun l' hl' => absurd (isCell_top hinv.top hl') hna
   -- The run of the step.
@@ -426,7 +439,11 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hdepth := vrefOf_depth hre
   have hxt' : treeBufs s2.heap flatDepth xv = some [] :=
     data_tree s2.heap e.depth flatDepth xv (data_of_valOk e xv hdepth.1.2 hxv) hdepth.2
-  have hinv3 := inv_bufStore hinv2 (isCell_top hinv2.top hxb) h2b h2a hxt'
+  have hcb2 : IsCell s2 b := by
+    obtain ⟨w, hw, y, hy⟩ := hcb
+    refine ⟨w, ?_, y, hy⟩
+    rw [hfr2]; rw [hfr] at hw; exact hw
+  have hinv3 := inv_bufStore hinv2 hcb2 h2b h2a hxt'
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]
   have hi3 : ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill r]).run o.initOps =
@@ -445,7 +462,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
         Foot f O s s') ht fun _ s' ⟨⟨g, hg, hgc, hgb, hgch⟩, hf4⟩ =>
       ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h⟩, hgb, hgch⟩,
         foot_trans hf1 (foot_trans hf2 (foot_trans
-          (foot_bufStore f s2 a _ (hO x b hxb a hab)) hf4))⟩
+          (foot_bufStore f s2 a _ (hO b hcb a hab)) hf4))⟩
   unfold Safe at ht' ⊢
   rw [e2]; exact ht'
 
@@ -453,7 +470,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
 def LenOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
     freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .int ∧
-    ∀ x ∈ (targets tys bd).getD r [], i.has x = true
+    (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false
 
 /-- A step of a frame of the fragment at a call of `Vec.len` has no UB: the length of
 the `Vec` goes to the destination, and the frame goes on at the next block. -/
@@ -475,28 +492,18 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg⟩ := hok i0 hi0
+  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
-  obtain ⟨ar, _, har, hvr, e', x, b, hre', hxt, hxe, rfl, hxc⟩ := hinv.vrefs r hir (by simp [hre])
-  rw [hre] at hre'; cases hre'
-  obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x (htg x hxt) (by simp [hxe])
-  have hxb : f.cells[x]? = some (some b) := by
-    rcases hxc with hc | ⟨hc, -⟩
-    · rw [hxb'] at hc; cases hc
-    · exact hc
-  rw [hxb] at hxb'; cases hxb'
-  have hcb : IsCell s b := isCell_top hinv.top hxb
+  obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
+  obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
   obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.tree b hcb _ hbv)
   have hab : a ∈ bufsAt s.heap b := by
     obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
-  have hrb : ar ≠ b := fun e1 => by
-    have := hinv.distinct r x b (e1 ▸ har) hxb
-    subst this; rw [vecOf_of_vref hre] at hxe; cases hxe
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (notFits_of_vref hre))
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inr hkr)
   have harz : ar < s.heap.size := addr_lt hinv har
   have h1b : s1.heap[b]? = some (some (.vec a)) := by
     show (storeCell s ar .moved).heap[b]? = _

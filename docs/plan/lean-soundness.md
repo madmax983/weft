@@ -738,6 +738,29 @@ captures of function values (sources of the env field from the maker).
   step is `ByRef` captures, with a `Vec` target (a receiver form of the view).
 - Mutations m7x-m7za.
 
+**As built (part 3b, steps 1 and 2).**
+- Step 1: `OwnInv` says that a capture cell (`s.capture`) is not a cell of a frame
+  (`capC`) and not a buffer of a cell (`capB`), and that the capture table has a flag for
+  each address (`csz`). Each step that changes the heap keeps these fields. Part 3b
+  step 3 needs them, so that a step keeps the capture cells of a closure value.
+- Step 2: a field of an environment can hold a reference to a `Vec` with flat elements
+  (`EnvF.vref`, `envVRefKind`). Its `FieldVal` is `.ref ⟨b, []⟩` with a `Vec` at `b`.
+  `ViewsOk.refs` and `ViewRefs` now take each field that holds a reference
+  (`EnvF.isRef`). A kept capture of a receiver local fits such a field (`LocalFits`).
+- A call of a function local asks a value in each target of each kept receiver
+  (`ProgFrag.callv`, `callB`), so that the view cell points to a `Vec` at the call.
+  `Vec.push` and `Vec.len` do not move a kept receiver (`pushB`, `lenB`).
+- A receiver can point to a `Vec` cell of a frame below (`VRefBelow`, the second form of
+  `FrameInv.vrefs`). The statement `r = &(*env.j)` makes such a receiver
+  (`envVRefOk`, `env_vref_assign_step`). `vref_target` gives the target cell of a
+  receiver of either form to `push_step` and `len_step`.
+- `Vec.push` through such a receiver changes the buffer of a cell of a frame below. So
+  the footprint of a step of the top frame (`stack_frame`) now lets the step change the
+  buffers of every cell, not only the buffers of the cells of the frame. No invariant of
+  a frame below reads the elements of its buffers (element reads are M11).
+- Yield: 373 bodies in the scalar fragment, 293 in the program fragment (83 with a
+  call), up from 361 and 283. Mutations m7zb-m7ze; m6j follows the new `pushB` line.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

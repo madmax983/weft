@@ -184,3 +184,7 @@ Weft.Safety.env_ref_assign_step
 Weft.Safety.run_evalPlace_viewDeref
 Weft.Safety.ref_assign_of
 Weft.Safety.envFieldB_lt
+Weft.Safety.vref_target
+Weft.Safety.VRefBelow.keepAt
+Weft.Safety.env_vref_rv_step
+Weft.Safety.env_vref_assign_step

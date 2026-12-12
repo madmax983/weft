@@ -45,7 +45,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
-    vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])),
+    vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])) htl
+      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])),
     fun l k hl ho => by rw [hc, hh]; exact h.owns l k hl ho,
     fun l hl ho => by
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l hl ho
@@ -76,7 +77,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
   refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own,
     (fun l hl => h.vecs l (has_of_sub hi l hl)), fun l hl hv => by
       obtain ⟨a, v, ha, hv', hr⟩ := h.vrefs l (has_of_sub hi l hl) hv
-      exact ⟨a, v, ha, hv', hr.mono fun y hy => has_of_sub hi y hy⟩,
+      exact ⟨a, v, ha, hv', hr.imp (fun hr => hr.mono fun y hy => has_of_sub hi y hy) id⟩,
     fun l k hl ho => h.owns l k (has_of_sub hi l hl) ho,
     fun l hl ho => by
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l (has_of_sub hi l hl) ho

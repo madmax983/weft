@@ -97,9 +97,16 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     have ne : r ≠ l := fun e' => by subst e'; rw [vrefOf_of_vec he] at hv; cases hv
     rw [has_setOps i l r hsz] at hr
     simp only [Ne.symm ne, ↓reduceIte] at hr
-    obtain ⟨ar, v, har, hv', e1, x, b1, hre, hxt, hxe, rfl, hxc⟩ := h.vrefs r hr hv
+    obtain ⟨ar, v, har, hv', hra⟩ := h.vrefs r hr hv
+    rcases hra with ⟨e1, x, b1, hre, hxt, hxe, rfl, hxc⟩ | hbl
+    rotate_left
+    · refine ⟨ar, v, har, by rw [hcell r ar har ne]; exact hv',
+        .inr (hbl.keepAt (by rw [hSf]) (fun x b' hx => .inl hx) ?_)⟩
+      intro b' u hnf _ ⟨w, hw, y, hy⟩
+      exact hSo b' (fun e' => hnf l (e' ▸ hb))
+        (hnB b' ⟨w, List.mem_of_mem_tail hw, y, hy⟩)
     refine ⟨ar, .ref ⟨b1, []⟩, har, by rw [hcell r ar har ne]; exact hv',
-      e1, x, b1, hre, hxt, hxe, rfl, ?_⟩
+      .inl ⟨e1, x, b1, hre, hxt, hxe, rfl, ?_⟩⟩
     rcases hxc with hc | ⟨hc, hb1⟩
     · exact .inl hc
     · refine .inr ⟨hc, fun hxi => ?_⟩
@@ -248,11 +255,10 @@ def vrefRvOk (tys : Tys) (bd : Body) (i : Cells) (r : LocalId) : Rvalue → Bool
 invariant, and `r` has a value after it. -/
 theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (r : LocalId) (a : Addr) (ha : f.cells[r]? = some (some a))
-    (v : Val) (hv : VRefAt tys bd s f i r v) (hsz : r < i.size) :
+    (v : Val) (hv : VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v) (hsz : r < i.size) :
     FrameInv tys bd (storeCell s a v) f c (i.run (setOps r)) := by
   have hasz : a < s.heap.size := addr_lt h ha
-  obtain ⟨e0, hrv⟩ : ∃ e0, vrefOf tys bd r = some e0 := by
-    obtain ⟨e0, -, -, hre, -⟩ := hv; exact ⟨e0, hre⟩
+  obtain ⟨e0, b0, hrv, hvb0⟩ := vref_val hv
   -- The cell of a `Vec` local or of a local of a value shape is not `a`.
   have hvec : ∀ (x : LocalId) (b : Addr), (vecOf tys bd x).isSome = true →
       f.cells[x]? = some (some b) → a ≠ b := by
@@ -273,7 +279,7 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz
-      (by obtain ⟨_, _, b, _, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
+      (by rw [hvb0]; exact flat_ref _),
     vecs_storeCell h ha hasz (.inl (vecOf_of_vref hrv))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_,
     owns_storeCell h ha hasz (.inl (ownOf_of_vref hrv))
@@ -287,8 +293,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     rw [heap_storeCell s a a' v hasz]
     by_cases he : a = a'
     · subst he
-      obtain ⟨_, _, b, _, _, _, rfl, _⟩ := hv
-      exact ⟨.ref ⟨b, []⟩, by simp, .inl (flat_ref _)⟩
+      subst hvb0
+      exact ⟨.ref ⟨b0, []⟩, by simp, .inl (flat_ref _)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf
     have hne : r ≠ l' := by
@@ -312,10 +318,13 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     · intro x _ a' k' w' hxa hxk hw' hwk
       rw [heap_storeCell s a a' v hasz]
       simp only [hval x a' k' hxk hxa, ↓reduceIte]; exact ⟨w', hw', hwk⟩
-  · have hT : ∀ (r' : LocalId) (w : Val), VRefAt tys bd s f i r' w →
-        VRefAt tys bd (storeCell s a v) f (i.run (setOps r)) r' w := by
-      rintro r' w ⟨e1, x, b, hre, hxt, hxe, hw, hxc⟩
-      refine ⟨e1, x, b, hre, hxt, hxe, hw, ?_⟩
+  · have hT : ∀ (r' : LocalId) (w : Val), VRefAt tys bd s f i r' w ∨ VRefBelow tys bd s f r' w →
+        VRefAt tys bd (storeCell s a v) f (i.run (setOps r)) r' w ∨
+          VRefBelow tys bd (storeCell s a v) f r' w := by
+      rintro r' w (⟨e1, x, b, hre, hxt, hxe, hw, hxc⟩ | hbl)
+      rotate_left
+      · exact .inr (hbl.storeCell ha hasz)
+      refine .inl ⟨e1, x, b, hre, hxt, hxe, hw, ?_⟩
       rcases hxc with hc | ⟨hc, hb⟩
       · exact .inl hc
       · refine .inr ⟨hc, fun hxi => ?_⟩
@@ -379,7 +388,7 @@ theorem vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fr
       run_load s ar old ho, run_dropVal_flat old s (hflat.flat (vecOf_of_vref he) (ownOf_of_vref he)),
       run_store_cell s ar old _ ho]
     exact ⟨vref_store_inv hinv r ar har _
-      ⟨e, x, ax, he, List.mem_of_elem_eq_true hxt, hxr, rfl, .inr ⟨hax, fun _ => ⟨b0, hb0⟩⟩⟩ hsz,
+      (.inl ⟨e, x, ax, he, List.mem_of_elem_eq_true hxt, hxr, rfl, .inr ⟨hax, fun _ => ⟨b0, hb0⟩⟩⟩) hsz,
       foot_storeCell f s r ar _ har⟩
   | .Use _, h => simp [vrefRvOk] at h
   | .Binary .., h | .Unary .., h | .Aggregate .., h | .Len _, h

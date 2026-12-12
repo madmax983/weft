@@ -45,6 +45,7 @@ def cloOpsOk (tys : Tys) (bd : Body) (i : Cells) (c : ClosureId) (ops : Array Op
         (match envField tys c j with
          | some (.val k) => kindOf tys bd x == some k
          | some (.ref k) => refKindOf tys bd x == some k
+         | some (.vref e) => vrefOf tys bd x == some e
          | none => false)
     | _ => false
 
@@ -69,6 +70,8 @@ theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {c : ClosureId} {ops : A
       exact ⟨x, .val k, Option.some.inj he, hi, hc, (by simpa using hk : kindOf tys bd x = some k), hf⟩
     · rename_i k hf
       exact ⟨x, .ref k, Option.some.inj he, hi, hc, (by simpa using hk : refKindOf tys bd x = some k), hf⟩
+    · rename_i k hf
+      exact ⟨x, .vref k, Option.some.inj he, hi, hc, (by simpa using hk : vrefOf tys bd x = some k), hf⟩
     · cases hk
   · cases hj'
 
@@ -377,6 +380,10 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           have hk' : refKindOf tys bd x = some k := hk
           obtain ⟨a, -, ha, -, -⟩ := hinv.refs x hi (by simp [hk'])
           exact ⟨x, .ref k, a, he, hi, hc, hk, hek, ha⟩
+        | vref k =>
+          have hk' : vrefOf tys bd x = some k := hk
+          obtain ⟨a, -, ha, -, -⟩ := hinv.vrefs x hi (by simp [hk'])
+          exact ⟨x, .vref k, a, he, hi, hc, hk, hek, ha⟩
       have hmem : ∀ o ∈ ops.toList, ∃ (x : LocalId) (a : Addr), o = .Copy ⟨x, #[]⟩ ∧
           f.cells[x]? = some (some a) ∧ keptL bd x = true := by
         intro o ho
