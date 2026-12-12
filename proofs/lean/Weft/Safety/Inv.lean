@@ -1833,6 +1833,21 @@ def Calm (s s' : State) : Prop :=
 
 theorem Calm.conts {s s' : State} (h : Calm s s') : ContsSame s s' := h.2.2.1
 
+/-- The parts of `Calm` that the scheduler reads: a step of a task keeps the view of the
+scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`). -/
+def Steady (s s' : State) : Prop :=
+  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt)
+
+theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' := ⟨h.1, h.2.1⟩
+
+theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) : Steady s1 s3 := by
+  refine ⟨h2.1.trans h1.1, ?_⟩
+  rcases h2.2 with e2 | e2
+  · rcases h1.2 with e1 | e1
+    · exact .inl (e2.trans e1)
+    · exact .inr (e2.trans e1)
+  · exact .inr e2
+
 theorem Calm.nextId {s s' : State} (h : Calm s s') : s.nextId ≤ s'.nextId := h.2.2.2
 
 theorem nextId_withTop (s : State) (f : Frame) : (withTop s f).nextId = s.nextId := by

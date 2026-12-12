@@ -223,3 +223,8 @@ Weft.Safety.run_handle
 Weft.Safety.handle_entry
 Weft.Safety.stack_handle
 Weft.Safety.handleB_sound
+Weft.Safety.stack_fresh_stmt
+Weft.Safety.chain_ins
+Weft.Safety.stack_resume
+Weft.Safety.stack_resume_done
+Weft.Safety.resumesB_sound

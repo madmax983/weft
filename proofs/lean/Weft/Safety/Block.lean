@@ -208,11 +208,16 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
         (linOf tys bd dest.local).isSome)
+  -- A `resume` of a whole continuation local with a value (M9 step B.2): the argument has
+  -- a shape, and the result goes to a whole local.
+  | .Resume ⟨kl, pk⟩ arg dest _ _ =>
+    pk.isEmpty && kontOf tys bd kl && i.has kl && dest.proj.isEmpty &&
+      (opKindM tys bd i arg).isSome
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. | .Handle .. => true
+  | .Return | .Call .. | .Handle .. | .Resume .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

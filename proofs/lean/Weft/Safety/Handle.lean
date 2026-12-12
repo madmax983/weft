@@ -146,6 +146,22 @@ def hFrame (b : BodyId) (cb : Body) (henv : HEnv) (capL : LocalId) (n : Nat) : F
 def plainClauses (hd : HandlerDecl) : List Clause :=
   hd.clauses.toList.foldl (fun acc x => acc ++ [{ op := x.1, body := x.2, binds := [] }]) []
 
+theorem foldl_snoc_map {α β} (g : α → β) (l : List α) (acc : List β) :
+    l.foldl (fun acc x => acc ++ [g x]) acc = acc ++ l.map g := by
+  induction l generalizing acc with
+  | nil => simp
+  | cons x l ih => simp [ih]
+
+/-- A clause of the mark of a handler is a clause of the handler (M9 step B.2). -/
+theorem mem_plainClauses {hd : HandlerDecl} {cl : Clause} (h : cl ∈ plainClauses hd) :
+    (cl.op, cl.body) ∈ hd.clauses.toList := by
+  unfold plainClauses at h
+  rw [foldl_snoc_map (fun x : OpIdx × BodyId => ({ op := x.1, body := x.2, binds := [] } : Clause))]
+    at h
+  simp only [List.nil_append, List.mem_map] at h
+  obtain ⟨⟨op, b⟩, hm, rfl⟩ := h
+  exact hm
+
 /-- The state after a `handle` of handler `hd` from the top frame `f` (frames below:
 `fs`): the frame waits, a `handle` mark goes on top of it, and the frame of the handled
 body goes on top of the mark (`hFrame`). -/

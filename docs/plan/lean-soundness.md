@@ -1156,6 +1156,26 @@ As built (step B.2, part 3):
   `resume` at the end of the block is not yet of the fragment, so `stack_step` has no
   other step in the fresh form.
 
+As built (step B.2, part 4):
+- `callFrag` takes a `resume` of a whole continuation local with a value, whose argument
+  has a shape and whose destination is a whole local. `ProgFrag.handle` adds a check of
+  each `resume` of a clause body (`resumesB`): its destination fits the result of the
+  handled body (`RetOk`). `MarkOk` names the handled body of the mark, and `FreshInv`
+  says that the clause body is a clause of the mark.
+- A step of a task keeps `Steady` (the view of the scheduler and the flow), not `Calm`:
+  a `resume` changes the continuations.
+- `stack_resume`: the `resume` of the fresh continuation in the fresh form. The argument
+  goes to the parked frame at the `perform` (`deliver_drop`), which goes on at its next
+  block. The clause frame waits at its `resume` for the handled body, below the `handle`
+  mark of the parked frames and above its resumed `clause` mark (`chain_ins`). After it
+  no continuation is fresh (`noFresh_resume`). A `resume` of another continuation is a
+  fault (`safe_resume_done`), and so is a `resume` with no fresh continuation
+  (`stack_resume_done`).
+- Mutations m9d (no `RetOk` check of a `resume`), m9e (no `Kont` shape of the
+  continuation local), m9f (no value in the continuation local).
+- Not done yet: the `perform` step (part 5). Until then, no program has a fresh
+  continuation, and the yield does not change.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

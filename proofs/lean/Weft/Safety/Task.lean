@@ -182,7 +182,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
-    Safe (step env) s fun _ s' => (StackInv env tys B ann s' ∧ Calm s s') ∨ Ended s s' := by
+    Safe (step env) s fun _ s' => (StackInv env tys B ann s' ∧ Steady s s') ∨ Ended s s' := by
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb)
       fun _ _ h => Or.inr h
