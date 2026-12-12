@@ -1103,11 +1103,11 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // body (`resource_temporary` of program 125, W0503) from "accepted"
         // to "out": its error is at a node in no body.
         assert!(
-            inside >= 5442,
+            inside >= 5445,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5229,
+            accepted >= 5232,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
@@ -1319,6 +1319,103 @@ fn stopped_aborts_are_in_the_fragment() {
         .expect("the entry body is in the fragment");
     assert_eq!(m.handled.len(), 1);
     assert!(moves_into_a_handle(&m));
+}
+
+/// The handlers whose clauses only resume, on the effects mirror. A local
+/// handler spares the values outside its handled body (`spared_at`). When
+/// the mirror of a body fails for that reason, the handled body of each such
+/// handler gets a frame of its own: a suspension to the handler passes up
+/// its capability, not `A` or `M`, so the model checks only the values of
+/// that frame.
+///
+/// - `quiet_clause`: a `once` handler, and `t` lives outside the handled
+///   body: the body is in.
+/// - `resumed_consumes`: the handled body takes `t`, which has `on abort`.
+///   The `once` operation is an abort point of the frame: the body is in.
+/// - `local_inner`: a `multi` handler inside a clause spares the
+///   continuation of the clause: the clause body is in.
+/// - The guard: in `no_abort` the handled body takes `l`, which has no
+///   `on abort`. The checker spares `l` at the `once` operation, but the
+///   model counts it. The mirror fails the check, so the body stays out
+///   with the reason of before.
+/// - `inline_multi`: `l` has no `on abort` and lives outside the handled
+///   body of a `multi` handler. The `Post` node of the `handle` can abort,
+///   and the validation (`eff_refines`) needs an abort point there for each
+///   live value with a slot. So the body stays out.
+///
+/// The mutations of the corpus test make the check fail on each body that
+/// is in.
+#[test]
+fn the_handled_body_of_a_resuming_local_handler_has_a_frame() {
+    let src = "effect Choice { multi fn choose() -> bool }
+effect Log { fn log(msg: String) }
+effect Op { fn op() }
+effect Pick { multi fn pick() -> bool }
+linear struct Token { id: u64 }
+    on abort = spend
+linear struct Lk { id: u64 }
+fn spend(t: Token) { let Token(i) = t }
+fn unlock(l: Lk) { let Lk(i) = l }
+fn mint() -> Token { Token { id: 1 } }
+fn quiet_clause() {
+    let t = mint()
+    handle Log { fn log(m) { resume(()) } } in log(\"x\")
+    spend(t)
+}
+fn resumed_consumes() {
+    let t = mint()
+    handle Op { fn op() { resume(()) } } in {
+        op()
+        spend(t)
+    }
+}
+fn local_inner() {
+    handle Log {
+        fn log(m) {
+            resume(())
+            handle Choice { fn choose() { resume(true); resume(false) } } in {
+                let b = choose()
+            }
+        }
+    } in log(\"x\")
+}
+fn no_abort() {
+    let l = Lk { id: 2 }
+    handle Op { fn op() { resume(()) } } in {
+        op()
+        unlock(l)
+    }
+}
+fn inline_multi() {
+    let l = Lk { id: 2 }
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let b = pick()
+    }
+    unlock(l)
+}
+fn main() {}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for f in ["quiet_clause", "resumed_consumes", "local_inner"] {
+        let v = of(f);
+        assert!(v.len() > 1, "`{f}`: {v:?}");
+        assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
+    }
+    let spared = Verdict::Out("a value that a local handler spares");
+    assert!(of("no_abort").contains(&&spared), "{:?}", of("no_abort"));
+    assert!(
+        of("inline_multi").contains(&&Verdict::Out(EFF_REFINE_FAILS)),
+        "{:?}",
+        of("inline_multi")
+    );
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
 }
 
 /// The copies of a `multi` resume (`Phase::Copy`) on the effects mirror.
