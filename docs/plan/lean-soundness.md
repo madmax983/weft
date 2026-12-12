@@ -541,6 +541,39 @@ As built (2026-12-12):
   shape: the buffer of a `Vec` part of shape `e` holds values of shape `e`). M11
   needs the same fact for reads of elements, so B2, B3 and C move to M11 with it.
 
+### 4.4g M7 design, part 1: function values with no captures
+
+After M6, `l = closure(..)` is the first reason for 148 bodies to be out of the
+fragment, and a call of a value is the only reason for 37. Of the 1971 closures of the
+corpus, 555 have no capture. Part 1 takes function values that carry no cell: a
+function item (`.fnItem f`) and a closure with no capture (`.closure c [] [] h`).
+
+- **The shape.** `fnOf l`: the type of `l` is a function type `fn(T..) -> R`. A value
+  of such a local is a function value.
+- **The sources.** `fnSrcs l`, a flow-insensitive analysis as `targets`: the items and
+  the closures that the value of `l` can be. A source is a constant `Fn f`, a closure
+  aggregate with no operand, or a copy or a move of another function local (its
+  sources). A closure aggregate with an operand, or a function value from elsewhere (a
+  call result, a field, a parameter), gives the source "any", and the check refuses a
+  call of the local.
+- **The invariant.** `FrameInv.fns`: a function local with a value holds `.fnItem f`
+  with `f` in its sources, or `.closure c [] [] h` with `c` in its sources and no
+  capture. A function value is data for `dropVal` (no buffer, no cell), so the flat
+  rules of `CellVal` hold.
+- **The call.** `Call (Value (copy l)) args dest`: each source of `l` is a body of the
+  program fragment with parameters that take `args` (`ArgsTyped` for each source) and a
+  result for `dest` (`RetOk`). The machine reads the callee, then the arguments, then
+  calls `callFn` (an item) or `valueFrame` (a closure). The frame of a closure with no
+  capture is the frame of a function item with an empty environment
+  (`envCaps = []`), so `entry_inv` holds with `noEnv`.
+- **Program fragment.** The closure bodies that a call can reach join the closed set of
+  `progFragB`, with their parameter types from the closure declaration.
+
+Steps: (A) `fnOf`, `fnSrcs`, `FrameInv.fns`, and the statements that make a function
+value; (B) calls of a function local; (C) closure bodies in the program fragment.
+Captures (`Kept`, `ByRef`, `ByMove`) are part 2: they need the frame invariant for an
+environment (`views`) and the kept cells.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
