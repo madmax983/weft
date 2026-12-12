@@ -66,8 +66,11 @@ const BORROWING_BODIES: usize = 4915;
 /// capture of a continuation into a closure value (`Capture` of the effects
 /// mirror, plan stage F16) brought in 20 clauses that make a closure with
 /// their continuation. Program 269 brought in 7 more. The local form of
-/// R-RT-TASK brought in 3 more (`in_sim` of program 198).
-const EFFECTS_BODIES: usize = 5222;
+/// R-RT-TASK brought in 3 more (`in_sim` of program 198). A frame for the
+/// handled body of a local handler whose clauses only resume brought in 3
+/// more (`63_suspension` `quiet_clause`, `89_abort_paths`
+/// `resumed_consumes`, `270_rerun_clause_copy` `local_inner`).
+const EFFECTS_BODIES: usize = 5225;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -89,13 +92,16 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`). The local form of
-/// R-RT-TASK brought in 3 more (`in_sim` of program 198).
-const PROVED_BODIES: usize = 4652;
+/// R-RT-TASK brought in 3 more (`in_sim` of program 198). A frame for the
+/// handled body of a local handler whose clauses only resume brought in 3
+/// more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4655;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
-/// form of R-RT-TASK).
-const PROVED_FUNCTIONS: usize = 2265;
+/// form of R-RT-TASK, three more with the frames of the local handlers
+/// whose clauses only resume).
+const PROVED_FUNCTIONS: usize = 2268;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -114,8 +120,10 @@ const PROVED_FUNCTIONS: usize = 2265;
 /// run of a waiting clause copies (`copied_resumes`) moved `63_suspension`
 /// `at_resume_clause` body 1 to correctly refused; program 270 adds two
 /// clean clause bodies that the effects mirror keeps out (`once_only` and
-/// `local_inner`), so the count is one more.
-const GAP_BODIES: usize = 87;
+/// `local_inner`), so the count is one more. A frame for the handled body
+/// of a local handler whose clauses only resume moved 3 bodies out of the
+/// gap (`quiet_clause`, `resumed_consumes`, `local_inner`).
+const GAP_BODIES: usize = 84;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
