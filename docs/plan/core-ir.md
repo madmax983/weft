@@ -14779,9 +14779,11 @@ necessary. No part of them exists now:
 Parts 1 and 2 are Rust changes in `irbuild` and `factgen`. Part 3 is a new
 Verus model. Each is one PR, and 4 and 5 are one PR. So this is a plan of at
 least three PRs, not one stage.
+
 ### The IR stores of the homes as built (track P)
 
-Parts 1 and 2 of "The IR stores of the homes: a plan". The new module
+Parts 1 and 2 of "The IR stores of the homes: a plan", in one PR: both
+are in `factgen`, and the IR builder does not change. The new module
 `factgen::stores` gives two inputs for a check of the store premise of
 `thm_glue_w0301_homes`. No check, rule or verdict changes.
 
