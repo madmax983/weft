@@ -40,6 +40,8 @@ pub mod ir_rc;
 pub mod ir_refine;
 #[path = "../../../crates/weft-verified/src/ir_held.rs"]
 pub mod ir_held;
+#[path = "../../../crates/weft-verified/src/ir_stores.rs"]
+pub mod ir_stores;
 #[path = "../../../crates/weft-verified/src/flows.rs"]
 pub mod flows;
 #[path = "../../../crates/weft-verified/src/flows_linear.rs"]
@@ -140,6 +142,7 @@ pub mod rc_link;
 pub mod refine_link;
 /// L2-held: the held reference of each load is the value of its slot.
 pub mod held_link;
+pub mod stores_link;
 /// L2-K: the verified fact kernel at a B1 call.
 pub mod factgen_link;
 /// L2-gen: the verified W0301 gen sets and the B1 facts.

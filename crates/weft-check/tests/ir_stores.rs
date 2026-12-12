@@ -25,9 +25,15 @@
 //!   new root from α.
 //!
 //! The test also prints how many stores the premise of
-//! `thm_glue_w0301_homes` already covers (a binding of a variable with
-//! that home, or a node that changes the root). The check of the premise is
-//! the next part of the plan.
+//! `thm_glue_w0301_homes` covers (a binding of a variable with that home,
+//! or a node that changes the root). Each store that it does not cover (an
+//! open store) writes a root that no load of the mirror reads.
+//!
+//! The second test runs the verified check of the stores
+//! (`weft_verified::ir_stores::stores_ok`) on each mirror in the fragment.
+//! The check must accept each mirror, and it must refuse each mirror after
+//! a change that the mirror does not explain (a lost store, or an added
+//! store that can write each root).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -338,6 +344,15 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                             let i = b.nodes.get(s.node).map(|d| &d.instr);
                             eprintln!("open: {name} `{fname}` body {k}: {s:?} {i:?}");
                         }
+                        // An open store writes a root that no load reads:
+                        // the check of the stores reads only load roots.
+                        if let (false, StoreTo::Root(x)) = (ok, s.to) {
+                            if load_roots(b).contains(&x) {
+                                failures.push(format!(
+                                    "{name} `{fname}` body {k}: open store {s:?} into a load root"
+                                ));
+                            }
+                        }
                         root_refs += 1;
                         root_covered += usize::from(ok);
                         if loads {
@@ -362,5 +377,130 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
     assert!(
         mirrors > 1000 && root_refs > 0,
         "{mirrors} mirrors, {root_refs} stores"
+    );
+}
+
+/// The roots that a load of mirror `b` reads (`spec_load_root` of
+/// `ir_stores`).
+fn load_roots(b: &EmbedBody) -> BTreeSet<usize> {
+    b.nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Load { src, .. } => b.groups.get(src)?.first().map(|g| g.root),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The verified check of the stores (`ir_stores::stores_ok`) accepts each
+/// mirror in the fragment, and it refuses each mirror after a change that
+/// the mirror does not explain:
+///
+/// - the list loses the stores at a node that binds a variable with the
+///   home of a load root;
+/// - the list gets a store at a node that can write each root, at a node
+///   that does not change a load root and binds no variable with that home.
+#[test]
+fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
+    use weft_verified::ir_stores::{stores_ok, IrStore as VStore, StoreRoot};
+    let mut failures: Vec<String> = Vec::new();
+    let (mut mirrors, mut with_loads, mut vias) = (0usize, 0usize, 0usize);
+    let (mut dropped, mut added) = (0usize, 0usize);
+    for path in corpus() {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        if !c
+            .analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope)
+        {
+            continue;
+        }
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, all) = weft_sema::factgen::full_components(&c.analysis, built);
+        let Ok(all) = all else {
+            continue;
+        };
+        for comp in &all {
+            let fname = &comp.facts.name;
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) else {
+                continue;
+            };
+            for (k, m) in ms.iter().enumerate() {
+                let Ok(b) = &m.mirror else {
+                    continue;
+                };
+                mirrors += 1;
+                let raw = ir_stores(&prog.program, comp, &m.keys);
+                let st = weft_sema::factgen::stores::to_verified(&prog.program, comp, m, &raw);
+                vias += st
+                    .iter()
+                    .filter(|s| matches!(s.to, StoreRoot::Via(_)))
+                    .count();
+                if !stores_ok(b, &m.homes, &st) {
+                    failures.push(format!(
+                        "{name} `{fname}` body {k}: the check refuses the stores"
+                    ));
+                    continue;
+                }
+                let roots = load_roots(b);
+                if roots.is_empty() {
+                    continue;
+                }
+                with_loads += 1;
+                let binds_home = |n: usize, x: usize| {
+                    b.nodes
+                        .get(n)
+                        .and_then(|d| bound(&d.instr))
+                        .is_some_and(|v| m.homes.get(v).copied().flatten() == Some(x))
+                };
+                for n in 0..b.nodes.len() {
+                    // Drop the stores at a node that binds a variable with
+                    // the home of a load root.
+                    if roots.iter().any(|&x| binds_home(n, x)) {
+                        let less: Vec<VStore> =
+                            st.iter().filter(|s| s.node != n).copied().collect();
+                        dropped += 1;
+                        if stores_ok(b, &m.homes, &less) {
+                            failures.push(format!(
+                                "{name} `{fname}` body {k}: no store at node {n}, but the check accepts"
+                            ));
+                        }
+                    }
+                    // Add a store that can write each root at a node that
+                    // does not explain a load root.
+                    if roots
+                        .iter()
+                        .any(|&x| !binds_home(n, x) && !touches(b, n, x))
+                    {
+                        let mut more = st.clone();
+                        more.push(VStore {
+                            node: n,
+                            to: StoreRoot::Any,
+                        });
+                        added += 1;
+                        if stores_ok(b, &m.homes, &more) {
+                            failures.push(format!(
+                                "{name} `{fname}` body {k}: a store at node {n}, but the check accepts"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "stores check: {mirrors} mirrors accepted ({with_loads} with a load, {vias} stores through \
+         a reference variable); refused: {dropped} lists with a lost store, {added} with an added store"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        mirrors > 1000 && with_loads > 0 && dropped > 0 && added > 0 && vias > 0,
+        "{mirrors} mirrors, {with_loads} with a load, {dropped} dropped, {added} added, {vias} via"
     );
 }

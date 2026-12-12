@@ -108,6 +108,7 @@ use weft_verified::ir_embed::{accepts, embed_errors};
 use weft_verified::ir_held::held_ok;
 use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
+use weft_verified::ir_stores::stores_ok;
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
@@ -117,6 +118,15 @@ pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the chec
 /// check `ir_held::held_ok` does not find as the value of the last store
 /// into the slot on each path to the load.
 pub const HELD_FAILS: &str = "a load whose held reference is not the last store into its slot";
+
+/// The reason of a body whose stores of the IR do not fit the mirror (the
+/// verified check `ir_stores::stores_ok`).
+///
+/// A store into the storage of a root that a load reads is at a node that
+/// binds no variable with that home and does not change the root, or a
+/// binding of a variable with that home is no store of the IR.
+pub const STORES_FAILS: &str =
+    "a store of the IR into the slot of a load that the mirror does not explain";
 
 /// The reason of a body that moves an `Rc` handle that it borrows through.
 ///
@@ -844,6 +854,12 @@ fn borrowing(
                 // (`ir_held::held_ok`). Else the glue chose a reference that
                 // the load can not read, and the mirror is no proof.
                 return Err(Unproved::Outside(HELD_FAILS.into()));
+            } else if !stores_ok(m, &one.homes, &ir_stores_of(prog, comp, one)) {
+                // The cell of a root that a load reads changes only at a
+                // store of the IR that the mirror explains: a binding of a
+                // variable with that home, or a node that changes the root
+                // (`ir_stores::stores_ok`, theorem `thm_ir_trace_slot_trace`).
+                return Err(Unproved::Outside(STORES_FAILS.into()));
             } else if !rest {
                 return Err(Unproved::Outside(REST_FAILS.into()));
             } else {
@@ -856,6 +872,18 @@ fn borrowing(
             })
         })
         .collect()
+}
+
+/// The stores of the IR at the nodes of mirror `one` of component `comp`,
+/// as the verified check `ir_stores::stores_ok` reads them
+/// (`weft_sema::factgen::stores`).
+fn ir_stores_of(
+    prog: &weft_ir::Program,
+    comp: &weft_sema::factgen::Component,
+    one: &weft_sema::factgen::embed::Mirrored,
+) -> Vec<weft_verified::ir_stores::IrStore> {
+    let stores = weft_sema::factgen::stores::ir_stores(prog, comp, &one.keys);
+    weft_sema::factgen::stores::to_verified(prog, comp, one, &stores)
 }
 
 /// The effects certificate of each body of component `comp`. `pruned` is
