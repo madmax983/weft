@@ -1441,6 +1441,79 @@ below it go on after it. A clause that ends with a fresh continuation, `with_tim
 - Yield: 669 scalar, 417 program (105 with a call); 3 bodies with a `Log` handler in the
   program stay out (`pwhy`: "std effect Log.info handled").
 
+### 4.4o M10 design, part 1: `sleep` in a program with one task
+
+`weftir pwhy` gives `call native sleep` as the first reason of 38 bodies, and a trial
+check that takes each call of `sleep` puts 53 more bodies in the program fragment (412 to
+465 on the accepted corpus). A `multi` operation (M9) needs a stack invariant with nested
+handler segments (the copies of the frames run above the clause frame, and they can
+perform again); it waits for its own design. So M10 starts with one task that sleeps.
+
+The run of `sleep(d)` (`callFn`, native): `await dest next`, then a `perform` of
+`Clock.sleep` if the program declares `Clock`, else `sleepFor`. With no handler of
+`Clock` in the program, the `perform` goes to `rootOp`, which faults with no run time or
+calls `sleepFor`. `sleepFor`: `checkInterrupt` (false: the task is not cancelled and no
+timeout expired), `addTimer (now + ms) (.wake c seq .unit)`, `block .sleep`. The
+scheduler: `quantumRound` ends the quantum at `.block`; `schedRound` finds no ready task
+(`pick` gives none), so `advanceToNextTimer` moves the clock and `fireTimers` wakes the
+task with the value `.unit` (`wake`: ready, `wake := some .unit`, `enqueue`). The next
+quantum (`startQuantum`) gives the value to the top frame (`deliver`), which goes on at
+its next block.
+
+Parts:
+
+1. The run queues in `Run.lean`, made precise: while the task runs, each queue is empty
+   (`QEmpty`); a queued task is the only entry of one queue. (Today `QAll0` says only
+   that each entry is task 0. With a blocked task, `pick` must find no task.)
+   No timer in the states of today (`One.timers : s.timers = []`).
+2. The check (`SleepCall`, Bool check in `callB`): a call of the native `sleep` with one
+   argument of kind `Duration` or `Int`, a next block, and a whole local of kind unit as
+   its destination; if the program declares `Clock`, it is a standard effect with an
+   operation `sleep`, and no handler of the program takes it.
+3. The step (`sleep_step`): from `StackInv0 ∧ NoFresh`, the step at such a call faults
+   or blocks the task. After it: `Slept`: the top frame waits for a unit (`SleepAt`: its
+   pending destination, and `FrameInv` of the frame at the init state after the
+   arguments), the frames below it are as in `StackInv0`, the task is blocked with
+   `wait = some .sleep`, and the only timer is `.wake 0 t.waitSeq .unit`.
+4. The scheduler: `quantumRound` gives `Queued ∨ Fin ∨ Asleep` at the end of a quantum;
+   `schedRound` from `Asleep` fires the timer (`Woken`: the task is queued with
+   `wake = some .unit`); `startQuantum` from `Woken` gives the value to the frame
+   (a tail as `perform_tail`) and the stack is `StackInv0` again.
+
+Not in part 1: a `sleep` in a clause or with a fresh continuation, a handler of `Clock`
+in the program, tasks other than the root task (`spawn`, `run`, `with_timeout`).
+
+### As built (M10 part 1)
+
+- Queues (`Run.lean`): `QEmpty`, `QOne`; `Queued := Ready ∧ QOne`; `InQ` holds `QEmpty`.
+  `One.timers`: no timer while the task runs. `pick_one` gives the queue of the pick;
+  `schedRound` shows that it is the queue `[0]`, so after the pick each queue is empty.
+- The check (`Stack.lean`, `ProgCheck.lean`): `SleepEnv` (Bool check `sleepEnvB`) and
+  `SleepCall` (Bool check `sleepB`), the fourth case of `NativeCall`. `AtSleep`: the top
+  frame is at such a call. `stack_call` and `stack_step0` take `¬ AtSleep`. The part of
+  `stack_frame` that keeps the chain, the disjoint frames and the views is now its own
+  lemma, `frame_keep`.
+- The step (`Sleep.lean`): `run_callFn_sleep`, `run_sleepFor`, `run_durArg`;
+  `sleep_step`: the step faults (no run time) or gives `sleptState W seq ms` (the task
+  blocked with `wait = some .sleep` and one timer `.wake cur seq .unit`) from a state `W`
+  of `SleepInv` (the top frame waits at the call with its pending destination, the frames
+  below it are as in `StackInv0`). `sleep_wake`: `deliver env .unit` from `SleepInv` gives
+  `StackInv0 ∧ NoFresh` (`call_wait_tail`).
+- Task step (`Task.lean`): `task_step` takes `s.timers = []` and gives a third result
+  `Slept`; it tries the call of `sleep` first.
+- The scheduler (`Run.lean`): `Asleep` (the state after the block), `WokenC`/`Woken` (the
+  task is ready, suspended, with `wake = some .unit`, one queue `[0]`, no timer, and
+  `SleepInv`). `quantumRound_safe` ends the quantum at `.block`. `sched_asleep`: from
+  `Asleep`, `pick` finds no task, `advanceToNextTimer` moves the clock, and the timer wakes
+  the task (`run_fireTimers_wake`, `woken_woke`), so the round has no UB and gives `Woken`
+  (no deadlock). `startQuantum_woken`: the next quantum gives `()` to the frame, and the
+  stack is `StackInv0` again. `SchedInv := Queued ∨ Fin ∨ Asleep ∨ Woken` is the
+  invariant of `schedRound_safe` and `runAll_safe`.
+- Mutations m10a (`sleepEnvB` with no check of the handlers of `Clock`), m10b (`sleepB`
+  takes a `bool` argument), m10c (`sleepB` with no check of the kind of the destination),
+  m10d (`fireTimers` with the wrong wait number: the task never wakes, a deadlock).
+- Yield: 669 scalar, 470 program (157 with a call), from 417 (105). 313 theorems.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

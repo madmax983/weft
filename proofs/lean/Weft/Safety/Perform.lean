@@ -704,7 +704,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = []) :
+    (hex : s.expired = [])
+    (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Steady s s' := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu⟩ | hD
   · by_cases hro : RootAt env tys ann s
@@ -714,7 +715,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     by_cases hap : AtPerform env s
     · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht)
         fun _ _ h => ⟨.inr (h.1.imp id .inl), h.2⟩
-    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap) ?_
+    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf)) ?_
     rintro _ s' ⟨h0', hcm⟩
     exact ⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩
   · by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →

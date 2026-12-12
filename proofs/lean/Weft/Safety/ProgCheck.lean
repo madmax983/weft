@@ -408,6 +408,55 @@ theorem lenB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
       List.all_eq_true.mp htg, by simpa using hkr⟩
   · cases ha
 
+/-- The check of `SleepEnv`. -/
+def sleepEnvB (env : Env) : Bool :=
+  match (List.range env.tys.effects.size).find? (fun e =>
+      (env.tys.effects[e]?.map (·.identity)) == some "Clock") with
+  | none => true
+  | some e => match env.tys.effects[e]? with
+    | some d => isStd env e && d.name == "Clock" &&
+        (d.ops.toList.findIdx? (·.name == "sleep")).isSome &&
+        env.prog.handlers.toList.all (fun hd => hd.effect != e)
+    | none => false
+
+theorem sleepEnvB_sound {env : Env} (h : sleepEnvB env = true) : SleepEnv env := by
+  intro e he
+  unfold sleepEnvB at h
+  rw [he] at h
+  dsimp only at h
+  cases hd : env.tys.effects[e]? with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    rw [hd] at h
+    simp only [Bool.and_eq_true, beq_iff_eq, Option.isSome_iff_exists, List.all_eq_true,
+      bne_iff_ne, ne_eq] at h
+    obtain ⟨⟨⟨hstd, hn⟩, j, hj⟩, hh⟩ := h
+    exact ⟨d, j, rfl, hstd, hn, hj, fun hid hd' hg =>
+      hh hd' (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hg))⟩
+
+/-- The check of a call of `sleep(o)` in init state `i` (M10 part 1). -/
+def sleepB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && d.intrinsic.isNone && d.name == "sleep" &&
+    args.size == 1 && kindOf tys bd dest.local == some .unit && sleepEnvB env &&
+    match opsKindM tys bd i args.toList with
+    | some [.dur] | some [.int] => true
+    | _ => false
+
+theorem sleepB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : sleepB env tys bd i d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : SleepCall env tys bd i fn args dest n := by
+  simp only [sleepB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hi⟩, hnm⟩, hsz⟩, hkl⟩, hse⟩, ha⟩ := h
+  split at ha
+  · rename_i hk
+    exact ⟨d, nn, .dur, hn, hp, hd, hdb, hi, hnm, hsz, hk, .inl rfl, hkl, sleepEnvB_sound hse⟩
+  · rename_i hk
+    exact ⟨d, nn, .int, hn, hp, hd, hdb, hi, hnm, hsz, hk, .inr rfl, hkl, sleepEnvB_sound hse⟩
+  · cases ha
+
 /-- The check of `RetOk`. -/
 def retB (tys : Tys) (cb bd : Body) (l : LocalId) : Bool :=
   (match kindOf tys cb cb.ret with
@@ -935,7 +984,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
             retB tys cb bd dest.local && envSizeB tys cb == 0
         | none => false
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
-          lenB env tys bd i fn d args dest n
+          lenB env tys bd i fn d args dest n || sleepB env tys bd i d args dest n
     | none => false
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
     n.isSome && px.isEmpty && decide (dest.proj = #[]) && fnOf tys bd x && i.has x &&
@@ -977,10 +1026,11 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
-      rcases h with (h | h) | h
+      rcases h with ((h | h) | h) | h
       · exact Or.inr (.inl (newB_sound h hd hdb))
       · exact Or.inr (.inr (.inl (pushB_sound h hd hdb)))
-      · exact Or.inr (.inr (.inr (lenB_sound h hd hdb)))
+      · exact Or.inr (.inr (.inr (.inl (lenB_sound h hd hdb))))
+      · exact Or.inr (.inr (.inr (.inr (sleepB_sound h hd hdb))))
   · simp at h
 
 /-- A `ByMove` capture mode. -/

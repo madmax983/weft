@@ -5,7 +5,7 @@ At the `Return` of the last frame, the machine gives the result to no frame, so 
 task ends (`endTask`, `finishTask`). `stack_last`: this step has no UB, leaves no
 frame and stops the task with its result.
 -/
-import Weft.Safety.Perform
+import Weft.Safety.Sleep
 
 namespace Weft.Safety
 
@@ -210,17 +210,31 @@ theorem unwEnd_safe (env : Env) (s : State) (r : TaskRes) (pre : Bool)
     · exact ⟨rfl, rfl, rfl, r, rfl⟩
     · exact hnb'
 
+/-- The step from `s` to `s'` blocked the task at a call of `sleep` (M10 part 1): the
+state `W` before the block has the stack `SleepInv` and the view of the scheduler of `s`. -/
+def Slept (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s s' : State) : Prop :=
+  ∃ W ms t, SleepInv env tys B ann W ∧ s.tasks[s.cur]? = some t ∧
+    s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s
+
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
-of the fragment again, or the task has ended with no frame. -/
+of the fragment again, the task has ended with no frame, or the task sleeps. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
-    (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s) :
-    Safe (step env) s fun _ s' => (StackInv env tys B ann s' ∧ Steady s s') ∨ Ended s s' := by
+    (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s)
+    (htm : s.timers = []) :
+    Safe (step env) s fun _ s' =>
+      (StackInv env tys B ann s' ∧ Steady s s') ∨ Ended s s' ∨ Slept env tys B ann s s' := by
+  by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
+  · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
+    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hcn hex htm) ?_
+    rintro _ s' ⟨W, ms, hW, rfl, hv⟩
+    exact .inr (.inr ⟨W, ms, t, hW, ht, rfl, hv⟩)
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb)
-      fun _ _ h => Or.inr h
+      fun _ _ h => Or.inr (.inl h)
   by_cases he : UnwEnd s
   · obtain ⟨after, pre, hfr⟩ := he
     obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
@@ -230,8 +244,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp at hfr'
       exact ⟨r, hfr'.2.1⟩
     subst hr
-    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb) fun _ _ h => Or.inr h
-  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex)
-    fun _ _ h => Or.inl h
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb) fun _ _ h => Or.inr (.inl h)
+  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex
+    fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) fun _ _ h => Or.inl h
 
 end Weft.Safety
