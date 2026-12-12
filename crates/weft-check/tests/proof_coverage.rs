@@ -52,8 +52,12 @@ use weft_sema::Options;
 /// `in_sim` of program 198) brought in 3 more. A one-place wildcard step
 /// as a wildcard step, where the mirror holds with it, brought in 9 more.
 /// A new `CallRet` before the `Ret` node of a call that a `multi` resume
-/// runs again brought in one more (`102_wild_instances` `bump`).
-const BORROWING_BODIES: usize = 4925;
+/// runs again brought in one more (`102_wild_instances` `bump`). The
+/// references that a callee frame holds across a `multi` row (bound at the
+/// `Ret` node of the call), with new references of a call through the
+/// referent of a reference parameter or through an `Rc` handle, brought in
+/// 5 more.
+const BORROWING_BODIES: usize = 4930;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -103,16 +107,18 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more (as for `EFFECTS_BODIES`), no abort point for a spared value 2
 /// more. A one-place wildcard step as a wildcard step brought in 9 more,
 /// and the call that a `multi` resume runs again one more (as for
-/// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4667;
+/// `BORROWING_BODIES`). The references that a callee frame holds across a
+/// `multi` row brought in 5 more.
+const PROVED_BODIES: usize = 4672;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
 /// form of R-RT-TASK, three more with the frames of the local handlers
 /// whose clauses only resume, two more with no abort point for a spared
 /// value, six more with a one-place wildcard step as a wildcard step, one
-/// more with the call that a `multi` resume runs again).
-const PROVED_FUNCTIONS: usize = 2277;
+/// more with the call that a `multi` resume runs again, five more with the
+/// references that a callee frame holds across a `multi` row).
+const PROVED_FUNCTIONS: usize = 2282;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -140,8 +146,12 @@ const PROVED_FUNCTIONS: usize = 2277;
 /// `split_fields`, `103_wild_lend` `lend_wild_base`, `35_wild_places`
 /// `other_field`, `76_ref_flow` `use_find_ok`). A new `CallRet` before the
 /// `Ret` node of a call that a `multi` resume runs again moved
-/// `102_wild_instances` `bump` out.
-const GAP_BODIES: usize = 75;
+/// `102_wild_instances` `bump` out. The references that a callee frame
+/// holds across a `multi` row (`frame_binds`) moved 5 more out
+/// (`199_rc_across_row` `read_between`, `cleared_after_last` and
+/// `other_field_between`, `166_rebind_then_change`
+/// `rebind_then_change_another`, `47_arg_escape` `keeps_other`).
+const GAP_BODIES: usize = 70;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
