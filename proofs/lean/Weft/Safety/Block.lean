@@ -536,19 +536,18 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
   | Switch on _ _ => exact ⟨usesOnly_operand on, fun _ => rfl⟩
   | _ => simp [termFrag] at h
 
-/-- A step of the machine from a state at a body of the fragment, not at a `Return`,
-has no UB and comes to a state at the body again. -/
-theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
+/-- A statement step of a frame of the fragment (before the terminator of its block):
+no UB, and the frame stays at its block (M9 step B.2). -/
+theorem stmt_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
     (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f)
-    (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
-      blk.term.kind.leaves = false)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
-      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size)
+    (hk0 : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) :
     Safe (step env) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧
+        Moved bd f g ∧ g.block = f.block) ∧ Foot f O s s' := by
   obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
@@ -589,9 +588,35 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       · exact Or.inl ⟨l', h'⟩
       · rw [heap_withTop] at h'; exact Or.inr h'
     refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl⟩⟩, hfoot⟩
+      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl⟩, rfl⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
+  · rename_i hk
+    exact absurd (hk0 blk hblk) hk
+
+/-- A step of the machine from a state at a body of the fragment, not at a `Return`,
+has no UB and comes to a state at the body again. -/
+theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
+    (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
+    (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f)
+    (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
+      blk.term.kind.leaves = false)
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
+    (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
+      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+    Safe (step env) s fun _ s' =>
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
+        Foot f O s s' := by
+  by_cases hk0 : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
+  · exact safe_mono _ s _ _ (stmt_at env tys bd ca ia s f hfrag hat hvw hvr hO hclo hlt hk0)
+      fun _ _ ⟨⟨g, h1, h2, h3, h4, h5, _⟩, hf⟩ => ⟨⟨g, h1, h2, h3, h4, h5⟩, hf⟩
+  obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
+  obtain ⟨fs, hfr⟩ := hinv.top
+  have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
+  refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
+  split
+  · rename_i hk
+    exact absurd (fun blk' h' => by rw [hblk] at h'; cases h'; exact hk) hk0
   · rename_i hk
     have he : f.stmt = blk.stmts.size := by omega
     have htf : termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true := by

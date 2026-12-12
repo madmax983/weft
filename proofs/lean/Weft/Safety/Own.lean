@@ -845,6 +845,18 @@ theorem own_sub {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.k
     · exact .inl (hc a ha)
     · exact isCell_cont hct ha)) hlz
 
+/-- `own_sub` where a cell of a frame of `s'` is a cell of `s` in a frame or in a
+continuation (M9). -/
+theorem own_subC {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
+    (hcp : s'.capture = s.capture)
+    (hc : ∀ a, (∃ w ∈ s'.frames, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a)
+    (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
+    (hct : ContsSame s s' := by conts_same) : OwnInv s' :=
+  own_cells h hh hk hcp (fun a ha => Or.inl (by
+    rcases ha with ha | ha
+    · exact hc a ha
+    · exact isCell_cont hct ha)) hlz
+
 /-- Fewer cells, and a heap that changes only at the cells of `s` that are not cells
 of `s'` and at their buffers (the cells of a frame that ends, a `Dead` cell). -/
 theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → IsCell s a)

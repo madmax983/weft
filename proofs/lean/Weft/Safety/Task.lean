@@ -112,7 +112,14 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
     Safe (step env) s fun _ s' => Ended s s' := by
-  obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ := hs
+  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ | hf
+  rotate_left
+  · -- A clause with a fresh continuation has frames below it.
+    exfalso
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr, hws, -⟩ := hf
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    rw [hfr, hws] at hfr'
+    simp at hfr'
   obtain ⟨f', bd', blk, hfr', hb', hblk, hend, hk⟩ := hl
   rw [hfr] at hfr'
   obtain ⟨⟨⟩, ⟨⟩⟩ := List.cons.inj hfr'

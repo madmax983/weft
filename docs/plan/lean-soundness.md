@@ -1104,6 +1104,58 @@ Design of step B (decided 2026-12-12):
   waits for a value of the shape of its destination; the check compares each `perform`
   of `(e, op)` with each clause of `op` of each handler of `e`.
 
+First cut of step B.2 (decided 2026-12-12). In the corpus, 2 programs have only clauses
+that resume at the start of the clause, and 20 more have clauses with statements before
+the `resume` in the entry block. So the first cut takes these clauses:
+- The entry block of a clause body ends with `resume` of its `Kont` local. Its statements
+  are statements of the fragment (no call: a call is a terminator). So while the
+  continuation of the clause is fresh, the clause frame is the top frame, at its entry
+  block, directly above its `clause` mark. The other continuations of the state hold no
+  frame.
+- The stack invariant has two forms: no fresh continuation (the chain of step A, with
+  the rule for a `clause` mark of a continuation that has resumed), or one fresh
+  continuation `k` whose parked frames `P` give the chain `P ++ fs` (the stack at the
+  `perform`), with the clause frame on top of `.clause k :: fs`.
+- A statement of the clause keeps the parked frames: their cells are cells of the state
+  (`IsCell` reads `contFrames`) and not cells of the top frame.
+- `perform` of a `once` operation of an effect that is not a standard effect, with data
+  arguments; `findHandler` finds the clause from the chain (the ids of the marks go down
+  and are below `nextId`).
+- `resume` of the fresh continuation puts `P` on top of the clause frame, which waits at
+  its `resume` for the result of the handled body (`WTerm`), above the resumed `clause`
+  mark (`ClauseDone`).
+
+As built (step B.2, parts 1 and 2):
+- `Calm` keeps the next handler id from getting smaller, and keeps the continuations up
+  to `ContsSame` (the same frames and kind; the state stays, or a continuation that is
+  not fresh is dropped). The frame lemmas take `ContsSame` (tactic `conts_same`).
+- `Chain` carries the handlers of each frame: a code frame has the handlers of the frame
+  above it; a `handle` mark adds one handler (`MarkOk`: the mark is of a `handle` of the
+  fragment, its id is below `nextId` and above the ids of the outer handlers). A closure
+  keeps the handlers of the frame that made it (`KeptOk`, `FnArg`, `ValCall`), so a call
+  keeps the rule.
+- `Chain` has a rule for a `clause` mark of a continuation that has resumed and holds no
+  frame (`ClauseDone`): the frame below waits at the `handle` for the clause body.
+  `MarkList` has the clause mark; `deliver_clause` drops the continuation, and
+  `stack_return` goes through the mark. `WTerm` has a frame that waits at a `resume` for
+  the handled body.
+
+As built (step B.2, part 3):
+- `StackInv` has two forms: `StackInv0` with no fresh continuation (`NoFresh`: each
+  continuation is resumed or dropped, holds no frame and is `once`), or `FreshInv`. In
+  `FreshInv` the top frame is a clause frame at the entry block of its body, and the
+  block ends with a `resume` whose argument has the shape `vk` (`ResumeAt`). Below it are
+  the clause mark of continuation `k` and the frame that waits at the `handle`. `k` is
+  the only fresh continuation; it holds the parked frames: the frame that waits at the
+  `perform` (`Parked`, a value of shape `vk` goes to its destination), then the frames
+  and the `handle` mark, which make a chain down to the frame at the `handle`. The frames
+  of the stack and of the continuation have no cell in common.
+- `LinFoot` keeps the live linear ids of the cells of the continuation frames too, and
+  `stmt_at` (a statement step, split from `step_at`) keeps the frame at its block. So a
+  statement of the clause keeps `FreshInv` (`stack_fresh_stmt`, `fresh_below`). The
+  `resume` at the end of the block is not yet of the fragment, so `stack_step` has no
+  other step in the fresh form.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

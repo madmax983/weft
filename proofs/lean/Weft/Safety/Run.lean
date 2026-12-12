@@ -12,6 +12,39 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+/-- `FreshInv` does not depend on the parts of the state that the scheduler changes
+(M9 step B.2). -/
+theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : FreshInv env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
+    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
+    (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) :
+    FreshInv env tys B ann s' := by
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid,
+    hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq⟩ := h
+  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
+  have hown' := own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _)
+  have hcfe := hct.frames
+  have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
+  obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
+    fresh_below hwg hcg hkk hrst hoth hpk hcq
+      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+      (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
+      (by rw [hh, hk]; exact hinv.ksz) hown'
+      (fun w hw => (List.mem_append.mp (hLW w hw)).elim
+        (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
+        (fun h => .inr (by rw [hcfe]; exact h)))
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn
+  refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
+    ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
+      inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch,
+    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+      fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
+    hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, by rw [hf, hcfe]; exact hd, hent, hra, hwg',
+    hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
+    hoth', hpk', hcq'⟩
+
 /-- The stack invariant does not depend on the parts of the state that the scheduler
 changes. -/
 theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -20,20 +53,22 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le) :
     StackInv env tys B ann s' := by
-  obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩, hnc⟩ := h
+  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩, hnc⟩ | h
+  rotate_left
+  · exact .inr (freshInv_congr h hh hk hcp hf hli hct hn)
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
-  refine ⟨⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
+  refine .inl ⟨⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch, ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn⟩, ?_⟩
   rotate_left
-  · rw [hct.frames]; exact hnc
+  · exact hnc.keep hct
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
-    (fun w hw => by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)
+    (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
 state of `I`, a round that stops gives a state of `Q`. -/
@@ -165,12 +200,22 @@ theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode s.frames := by
-  obtain ⟨⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩, -⟩ := h
-  rw [hfr]
-  intro w hw
-  rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inl ⟨f, rfl⟩
-  · exact chain_code ws f.body f.henv hc w hw
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩, -⟩ | h
+  · rw [hfr]
+    intro w hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨f, rfl⟩
+    · exact chain_code ws f.body f.henv hc w hw
+  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -, -,
+      -, hcg, -⟩ := h
+    rw [hfr, hws]
+    intro w hw
+    simp only [List.mem_cons] at hw
+    rcases hw with rfl | rfl | rfl | hw
+    · exact .inl ⟨f, rfl⟩
+    · exact .inr (.inr ⟨k, rfl⟩)
+    · exact .inl ⟨g, rfl⟩
+    · exact chain_code fs g.body g.henv hcg w hw
 
 theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
     Safe (modify g : M Unit) s Q := h
@@ -604,14 +649,15 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun a _ _ ha => by simp [IsCell, contFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv env tys B ann S := by
-    refine ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
+    refine .inl ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
       (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
         subst this
         exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp⟩, ?_⟩
     rotate_right
-    · rw [((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl).frames]; rfl
+    · exact NoFresh.keep (fun k r h => by simp [startState] at h)
+        ((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl)
     · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry
         (fun t ht => hP.envFree b cb hB he.body _ t (.inl ht))
         (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) hinv

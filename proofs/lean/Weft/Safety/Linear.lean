@@ -406,7 +406,9 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         have hcb : IsCell s b := by
           obtain ⟨fs, hfs⟩ := hinv.top
           rw [hfs] at hw
-          exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l', hb⟩
+          rcases List.mem_append.mp hw with hw | hw
+          · exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l', hb⟩
+          · exact .inr ⟨w, hw, l', hb⟩
         have := hinv.own.luniq b a m hcb hca hbn hcan
         subst this
         exact hnf l ha

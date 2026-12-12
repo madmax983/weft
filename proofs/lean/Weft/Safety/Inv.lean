@@ -1876,8 +1876,9 @@ holds. -/
 def LinFoot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   ∀ (n : Nat) (oa : Bool), s.lins[n]? = some (LinSt.live, oa) →
     s'.lins[n]? = some (LinSt.live, oa) ∨
-    ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b → b < s.heap.size →
-      (∀ l' : LocalId, f.cells[l']? ≠ some (some b)) → ¬ O b → cellId s.heap b ≠ some n
+    ∀ w ∈ s.frames.tail ++ contFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
+      b < s.heap.size → (∀ l' : LocalId, f.cells[l']? ≠ some (some b)) → ¬ O b →
+      cellId s.heap b ≠ some n
 
 theorem linFoot_of_eq {f : Frame} {s s' : State} (e : s'.lins = s.lins) : LinFoot f O s s' :=
   fun _ _ h => .inl (by rw [e]; exact h)
@@ -1925,7 +1926,7 @@ theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Fo
     · rcases h2.2.2.2.2 n oa h' with h'' | hno2
       · exact .inl h''
       · refine .inr fun w hw l b hb hbs hnf hO hid => ?_
-        exact hno2 w (by rw [h1.2.2.1]; exact hw) l b hb (Nat.lt_of_lt_of_le hbs h1.1) hnf hO
+        exact hno2 w (by rw [h1.2.2.1, h1.2.2.2.1.conts.frames]; exact hw) l b hb (Nat.lt_of_lt_of_le hbs h1.1) hnf hO
           (keeps_cellId (h1.2.1 b hbs hnf hO).1 hid)
     · exact .inr hno
 
