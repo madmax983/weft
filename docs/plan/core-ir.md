@@ -14239,10 +14239,48 @@ code, and `sx1` to `sx7` change the sort, the search and the orders. Each is cau
 Counts: weft-verified 998 verified (`sorted` 31, `eff_names` 42, `pair_index` 2,
 `verdict` 11), link 1754 verified.
 
-The W0301 search (`w0301_search`) keeps two caches with open addressing and the byte
-hash of a list of numbers (`hash`, `find`). They change only the work, not the result.
-A program can make keys with equal hashes for them too, so they are the next candidates
-for a sorted index.
+The W0301 search (`w0301_search`) kept two caches with open addressing and the byte
+hash of a list of numbers (`hash`, `find`). They changed only the work, not the result.
+A program can make keys with equal hashes for them too. The next section replaces them
+with sorted indexes.
+
+The caches of the W0301 search as built (track P, 2026-12-11). The two caches of
+`w0301_search` (`Sets`, the gen lists of the variables, and `Cache`, the place lists of
+the references) found a key with the hash `h * 31 + x` of its numbers and open
+addressing. The keys grow while the search runs, so a sorted index that is made one
+time does not fit. Each cache now keeps a growing sorted index (`sorted::Runs`):
+
+- **The order of the lists (`sorted.rs`).** `Vec<usize>` is a `SortKey` with the
+  order of its words (`s_lexw`, the exec `words_le`). Two lists are the same keys
+  exactly when they are equal (`lemma_same_words`).
+- **The growing index (`Runs`).** `Runs` keeps sorted runs of positions, like a binary
+  counter: level `j` is empty or holds `2^j` positions. `runs_add` merges the new
+  position with the full levels into the first empty level. Each position goes into
+  `O(log n)` merges. `runs_find` makes a binary search in each level: `O(log^2 n)`
+  comparisons. `s_runs` says that each level is sorted (`s_sorted`) and holds only
+  positions of the keys. The keys only grow at the end, so `s_runs` stays true when a
+  key is added (Verus proves this step with no lemma). `runs_find` gives `Some(i)`
+  only for a key that is the same, and `None` only when no position in a level holds
+  the same key.
+- **The caches (`w0301_search`).** `find_row` looks up a list with `runs_find`, with
+  the postcondition `keys[i]@ == key@`. `spec_sets_ok` and `spec_cache_ok` have the
+  new conjuncts `s_runs(c.nodes@, c.index)` and `s_runs(c.keys@, c.index)`. The result
+  of `errors` keeps its exact postcondition (`spec_hit == copies::spec_rows_error`).
+
+Release test (bound 2 s): `colliding_rows_check_in_time` has `2^15` references. Each
+reference points into 15 pairs of places, `(34 j, 34 j + 33)` or `(34 j + 1, 34 j + 2)`,
+so all the place lists have one hash. It takes 0.83 s (13.7 s with the caches by hash).
+`colliding_rows_give_their_errors` checks the errors of `2^3` such references against
+the spec.
+
+Mutations: `sx4` and `sx7` name their function now (the new order has the same lines).
+`wh1` to `wh5` change `runs_find`, `runs_add`, `words_le` and `s_lexw`; `wh6` to `wh8`
+change `find_row`, `spec_sets_ok` and `spec_cache_ok`. Each is caught. Counts:
+weft-verified 1025 verified (`sorted` 47, `w0301_search` 48, with no `same`), link 1791
+verified.
+`crates/weft-verified` has no index by hash now. The fact builder of `weft-facts`
+(`place_index`) keeps a `HashMap` with the hash of the standard library (SipHash with
+random keys). It does not make a verified decision.
 
 ### Joins of part versions and the values of a handle as built (track P)
 
