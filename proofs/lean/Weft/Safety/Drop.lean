@@ -406,6 +406,23 @@ def dropBufs (h : Array (Option Val)) (t : State) (a : Addr) : State :=
 theorem freed_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     Freed t (dropBufs h t a) (dropAt h a) := freed_foldl _ t
 
+theorem conts_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    (dropBufs h t a).conts = t.conts := by
+  rw [(freed_dropBufs h t a).1]
+
+/-- The continuations after a step with a `Calm` hypothesis and a drop of buffers. -/
+macro_rules
+  | `(tactic| conts_eq) => `(tactic| (
+      rw [Calm.conts ‹_›]
+      simp (config := { zetaDelta := true }) [conts_withTop, conts_dropBufs, storeCell,
+        allocState, freeState]
+      done))
+macro_rules
+  | `(tactic| conts_eq) => `(tactic| (
+      simp (config := { zetaDelta := true }) [conts_withTop, conts_dropBufs, storeCell,
+        allocState, freeState]
+      done))
+
 /-- The drop of the buffers of `a` changes only buffers of `a`. -/
 theorem heap_dropBufs (h : Array (Option Val)) (t : State) (a x : Addr)
     (hb : x ∉ bufsAt h a) : (dropBufs h t a).heap[x]? = t.heap[x]? := by

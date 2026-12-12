@@ -34,14 +34,16 @@ theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · intro b ⟨w, hw, y, hy⟩
     rw [hfr] at hw
     exact ⟨w, List.mem_append_right ms hw, y, hy⟩
-  · refine own_cells h.own rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => .inl ⟨w, ?_, y, hy⟩)
-      (Nat.le_refl _)
-    rw [hfr]
-    rcases List.mem_cons.mp hw with rfl | hw
-    · exact List.mem_cons_self ..
-    rcases List.mem_append.mp hw with hw | hw
-    · rw [hms w hw y] at hy; cases hy
-    · exact List.mem_cons_of_mem _ hw
+  · refine own_cells h.own rfl rfl rfl (fun a ha => .inl ?_) (Nat.le_refl _)
+    rcases ha with ⟨w, hw, y, hy⟩ | hk
+    · refine .inl ⟨w, ?_, y, hy⟩
+      rw [hfr]
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact List.mem_cons_self ..
+      rcases List.mem_append.mp hw with hw | hw
+      · rw [hms w hw y] at hy; cases hy
+      · exact List.mem_cons_of_mem _ hw
+    · exact .inr hk
 
 end Weft.Safety
 

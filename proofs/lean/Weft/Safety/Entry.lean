@@ -583,6 +583,25 @@ def callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place) 
   let s2 := allocState P.2 .moved
   { s2 with frames := .code (entryFrame b cb henv P caps) :: s2.frames }
 
+theorem calm_argCells (cb : Body) (args : List Val) (s : State) :
+    Calm s (argCells cb args s).2 := by
+  have : ∀ (xs : List (LocalId × Val)) (p : Array (Option Addr) × State),
+      Calm p.2 (xs.foldl (fun p x => argStep x p) p).2 := by
+    intro xs
+    induction xs with
+    | nil => intro p; exact calm_same rfl rfl
+    | cons x xs ih =>
+      intro p
+      simp only [List.foldl_cons]
+      refine (ih _).trans ?_
+      unfold argStep; split <;> exact calm_same rfl rfl
+  exact this _ _
+
+theorem calm_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place)
+    (next : Option BlockId) (vs : List Val) (s : State) (caps : Array Addr := #[]) :
+    Calm s (callState b cb henv f dest next vs s caps) :=
+  (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
+
 theorem run_mkFrame' (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
     (caps : Array Addr) (s : State) (he : EntryOk env b cb)
     (hlen : (parsOf cb).length = args.length) :
@@ -1029,16 +1048,17 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · have hj' : j = vs.length := by omega
         subst hj'
         simp [hPsz]
-    · obtain ⟨w, hw, x, hx⟩ := ha
-      rw [hfr, List.mem_cons, List.mem_cons] at hw
-      rcases hw with rfl | rfl | hw
-      · right
-        have := (hcell x a ((cellOf_code G x a).mp hx)).1
-        rw [hh1] at this; exact this
-      · left
-        exact isCell_top ⟨fs, hfs⟩ (l := x) ((cellOf_code _ x a).mp hx)
-      · left
-        exact ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, x, hx⟩
+    · rcases ha with ⟨w, hw, x, hx⟩ | hk
+      · rw [hfr, List.mem_cons, List.mem_cons] at hw
+        rcases hw with rfl | rfl | hw
+        · right
+          have := (hcell x a ((cellOf_code G x a).mp hx)).1
+          rw [hh1] at this; exact this
+        · left
+          exact isCell_top ⟨fs, hfs⟩ (l := x) ((cellOf_code _ x a).mp hx)
+        · left
+          exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, x, hx⟩
+      · exact .inl (isCell_cont (calm_callState b cb henv f dest next vs s caps).conts hk)
   · -- A `Vec` parameter with a value holds a `Vec`.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
@@ -1611,9 +1631,8 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   rintro vs s1 ⟨hinv1, hft, hlen, hall, hL⟩
   have hfr1 : s1.frames = .code f :: fs := by rw [frames_of_foot hinv hinv1 hft, hfr]
   have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := by
-    rintro a ⟨w, hw, x, hx⟩
-    rw [hfr1, ← hfr] at hw
-    exact Nat.lt_of_lt_of_le (hlt a ⟨w, hw, x, hx⟩) hft.1
+    intro a ha
+    exact Nat.lt_of_lt_of_le (hlt a (isCell_frames (by rw [hfr1, hfr]) hft.2.2.2.1.conts ha)) hft.1
   unfold Safe
   rw [run_callFn env fn d b cb vs dest (some n) s1 f ⟨fs, hfr1⟩ hd hdb he (by simpa using hlen)]
   dsimp only
@@ -1708,9 +1727,8 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
   rintro vs s1 ⟨hinv1, hft, -, hlen, hall, hL, -⟩
   have hfr1 : s1.frames = .code f :: fs := by rw [frames_of_foot hinv hinv1 hft, hfr]
   have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := by
-    rintro a ⟨w, hw, x, hx⟩
-    rw [hfr1, ← hfr] at hw
-    exact Nat.lt_of_lt_of_le (hlt a ⟨w, hw, x, hx⟩) hft.1
+    intro a ha
+    exact Nat.lt_of_lt_of_le (hlt a (isCell_frames (by rw [hfr1, hfr]) hft.2.2.2.1.conts ha)) hft.1
   unfold Safe
   rw [run_callMatch env cv b cb h vs dest (some n) s1 f ⟨fs, hfr1⟩ vcaps hc he (by simpa using hlen)]
   dsimp only

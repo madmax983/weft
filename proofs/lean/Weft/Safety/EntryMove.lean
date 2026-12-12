@@ -25,9 +25,10 @@ def VecLoose (s : State) (a : Addr) : Prop :=
 
 /-- `VecLoose` depends only on the heap, the flags and the frames. -/
 theorem vecLoose_congr {s s' : State} {a : Addr} (h : VecLoose s a) (hh : s'.heap = s.heap)
-    (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames) :
+    (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames)
+    (hct : s'.conts = s.conts := by conts_eq) :
     VecLoose s' a := by
-  have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, hf]
+  have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, contFrames, hf, hct]
   obtain ⟨b, hv, hnc, hca, hnb, ⟨bx, hbx, hn, hd, ho, hc2, -⟩, hnx⟩ := h
   refine ⟨b, by rw [hh]; exact hv, fun h' => hnc ((hc a).mp h'), by rw [hcp]; exact hca,
     fun c hc' => by rw [hh]; exact hnb c ((hc c).mp hc'),
@@ -162,8 +163,8 @@ theorem envMove_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   refine ⟨⟨inv_keep (s' := storeCell s caps[j] .moved) hinv ⟨fs, hfs⟩
     (fun l a ha => ⟨keeps_of_eq (hne a (isCell_top hinv.top ha)), rfl⟩)
     (by rw [storeCell_size]; exact hinv.ksz) rfl
-    (fun w hw l a ha => keeps_of_eq (hne a ⟨w, by
-      rw [hfs] at hw ⊢; exact List.mem_cons_of_mem _ hw, l, ha⟩))
+    (fun w hw l a ha => keeps_of_eq (hne a (.inl ⟨w, by
+      rw [hfs] at hw ⊢; exact List.mem_cons_of_mem _ hw, l, ha⟩)))
     (own_storeOut hinv.own hnc hnb)
     (fun a ha => ⟨keeps_of_eq (by
       rw [storeCell_heap]

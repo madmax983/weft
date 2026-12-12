@@ -152,7 +152,7 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   refine inv_keep h (topIs_storeCell s f a _ h.top)
     (fun l c' hc' => ⟨keeps_of_eq (hS c' (isCell_top h.top hc')), rfl⟩)
     (by simpa [storeCell] using h.ksz) rfl
-    (fun w hw l c' hc' => keeps_of_eq (hS c' ⟨w, List.mem_of_mem_tail hw, l, hc'⟩))
+    (fun w hw l c' hc' => keeps_of_eq (hS c' (.inl ⟨w, List.mem_of_mem_tail hw, l, hc'⟩)))
     (own_bufStore h.own hb hv ha hx).1 fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
       exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
@@ -377,7 +377,7 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       cases hk' : kindOf tys bd l' with
       | none => rfl
       | some k' => rw [vecOf_of_kind hk'] at hxe; cases hxe
-  · exact ⟨b, a, rfl, hbv, ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
+  · exact ⟨b, a, rfl, hbv, .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
       fun l' hl' => absurd hl' (hnf l')⟩
 
 /-- A call `Vec.push(move r, o)` whose result goes to a whole local of kind `unit`. -/
@@ -454,9 +454,10 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hxt' : treeBufs s2.heap flatDepth xv = some [] :=
     data_tree s2.heap e.depth flatDepth xv (data_of_valOk e xv hdepth.1.2 hxv) hdepth.2
   have hcb2 : IsCell s2 b := by
-    obtain ⟨w, hw, y, hy⟩ := hcb
-    refine ⟨w, ?_, y, hy⟩
-    rw [hfr2]; rw [hfr] at hw; exact hw
+    rcases hcb with ⟨w, hw, y, hy⟩ | hk
+    · refine .inl ⟨w, ?_, y, hy⟩
+      rw [hfr2]; rw [hfr] at hw; exact hw
+    · exact isCell_cont (hf2.2.2.2.1.conts.trans hf1.2.2.2.1.conts).symm hk
   have hinv3 := inv_bufStore hinv2 hcb2 h2b h2a hxt'
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]

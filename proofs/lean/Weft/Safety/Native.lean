@@ -228,8 +228,8 @@ theorem inv_alloc {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} 
   have hkept : ∀ b, (allocState s v).kept.getD b false = s.kept.getD b false := by
     intro b; exact getD_push_false s.kept b
   refine inv_keep h (topIs_alloc s f v h.top) (fun l a ha => ⟨keeps_of_eq (hget a (addr_lt h ha)),
-    hkept a⟩) ?_ rfl (fun w hw l b hb => keeps_of_eq (hget b (hlt0 b ⟨w,
-      List.mem_of_mem_tail hw, l, hb⟩))) (own_alloc_lt h.own hlt0)
+    hkept a⟩) ?_ rfl (fun w hw l b hb => keeps_of_eq (hget b (hlt0 b (.inl ⟨w,
+      List.mem_of_mem_tail hw, l, hb⟩)))) (own_alloc_lt h.own hlt0)
     fun a hc => ⟨keeps_of_eq (hget a (lt_of_capture h.own hc)), by
       show (s.capture.push false).getD a false = true; rw [getD_push_false]; exact hc⟩
   show (s.kept.push false).size ≤ (s.heap.push (some v)).size
@@ -326,6 +326,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (by rw [hcapt]; show W.capture = (dropBufs W.heap W b).capture; rw [hfrS.1])
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
     (by rw [hli]; show W.lins = (dropBufs W.heap W b).lins; rw [hfrS.1])
+    (by rw [hcm.conts]; simp [storeCell, conts_dropBufs])
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0

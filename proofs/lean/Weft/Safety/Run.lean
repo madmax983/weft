@@ -17,15 +17,18 @@ changes. -/
 theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
-    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq) :
+    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
+    (hct : s'.conts = s.conts := by conts_eq) :
     StackInv env tys B ann s' := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm⟩ := h
+  obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm⟩, hnc⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
-  refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
+  refine ⟨⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch, ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
-    hpm.imp id fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf⟩
+    hpm.imp id fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf⟩, ?_⟩
+  rotate_left
+  · unfold contFrames at hnc ⊢; rw [hct]; exact hnc
   exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
@@ -160,7 +163,7 @@ theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode s.frames := by
-  obtain ⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩ := h
+  obtain ⟨⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩, -⟩ := h
   rw [hfr]
   intro w hw
   rcases List.mem_cons.mp hw with rfl | hw
@@ -473,10 +476,14 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   · rw [size_entryC, size_entryI]
   · have hcS : ∀ a, IsCell S a → IsCell s a ∨ s.heap.size ≤ a := by
       intro a ha
-      obtain ⟨w, hw, x, hx⟩ := ha
+      rcases ha with ⟨w, hw, x, hx⟩ | hk
+      rotate_left
+      · refine Or.inl (isCell_cont ?_ hk)
+        show (allocState (argCells cb [] s).2 .moved).conts = _
+        exact (calm_argCells cb [] s).conts
       rcases List.mem_cons.mp hw with rfl | hw
       · exact Or.inr (hcell x a ((cellOf_code G x a).mp hx)).1
-      · refine Or.inl ⟨w, ?_, x, hx⟩
+      · refine Or.inl (.inl ⟨w, ?_, x, hx⟩)
         have : (allocState (argCells cb [] s).2 .moved).frames = s.frames := by
           simp only [allocState]; exact hP2.frames
         rw [this] at hw; exact hw
@@ -583,19 +590,24 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr0]
   have hks : (startState env).kept.size ≤ (startState env).heap.size := Nat.le_refl _
   have hinv := start_inv env tys b cb [] (startState env) he hks hlen
-    (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell] at ha,
-      fun a ha => by simp [IsCell] at ha, fun a _ ha => by simp [IsCell] at ha,
-      fun a _ ha => by simp [IsCell] at ha, fun a ha => by simp [IsCell] at ha,
-      fun a _ ha => by simp [IsCell] at ha, rfl, fun a _ ha => by simp [IsCell] at ha,
-      fun a _ _ ha => by simp [IsCell] at ha⟩ rfl rfl rfl fun a ha => by simp [IsCell, startState] at ha)
+    (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell, contFrames, startState] at ha,
+      fun a ha => by simp [IsCell, contFrames, startState] at ha, fun a _ ha => by simp [IsCell, contFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, contFrames, startState] at ha, fun a ha => by simp [IsCell, contFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, contFrames, startState] at ha, rfl, fun a _ ha => by simp [IsCell, contFrames, startState] at ha,
+      fun a _ _ ha => by simp [IsCell, contFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv env tys B ann S := by
-    refine ⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
+    refine ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
       (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), .inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
         subst this
-        exact absurd hj (by simp)⟩
+        exact absurd hj (by simp)⟩, ?_⟩
+    rotate_right
+    · have e : S.conts = (startState env).conts := by
+        show (allocState (argCells cb [] (startState env)).2 .moved).conts = _
+        exact (calm_argCells cb [] (startState env)).conts
+      unfold contFrames; rw [e]; rfl
     · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry
         (fun t ht => hP.envFree b cb hB he.body _ t (.inl ht))
         (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) hinv

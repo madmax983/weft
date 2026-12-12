@@ -775,9 +775,15 @@ theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
 /-- The depth to which the buffers of the value of a cell are counted. -/
 def treeDepth : Nat := flatDepth + 1
 
-/-- Address `a` is the cell of a local of a frame of `s`. -/
+/-- The frames of the continuations of `s` (M9): a fresh continuation holds the frames
+of a performer until a `resume` puts them back on the stack. -/
+def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
+
+/-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
+frame of a continuation (M9). -/
 def IsCell (s : State) (a : Addr) : Prop :=
-  ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a
+  (∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a) ∨
+    ∃ w ∈ contFrames s, ∃ l : LocalId, w.cellOf l = some a
 
 /-- The buffers of the value at address `a` (none if it has no value, or if its
 value is not a tree). -/

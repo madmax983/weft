@@ -116,7 +116,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   have hcb : IsCell s1 b := by
     rcases hwhere with ⟨x, -, hx, -⟩ | ⟨-, w0, hw0, l0, hl0⟩
     · exact isCell_top hinv1.top hx
-    · exact ⟨w0, List.mem_of_mem_tail hw0, l0, hl0⟩
+    · exact .inl ⟨w0, List.mem_of_mem_tail hw0, l0, hl0⟩
   have hd : k0.flat := refKindOf_depth hk
   -- The root shape is unique and flat.
   have hr : kr.uniq = true ∧ kr.flat := by

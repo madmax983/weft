@@ -1608,7 +1608,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       · intro b' _ _ hb' ⟨w, hw, x, hx⟩
         refine keeps_of_eq (hfr b' (fun e => hb' l (e ▸ ha)) fun hm => ?_)
         exact (hinv.own.out a b' (isCell_top hinv.top ha) hm).1
-          ⟨w, List.mem_of_mem_tail hw, x, hx⟩
+          (.inl ⟨w, List.mem_of_mem_tail hw, x, hx⟩)
       · intro x hx a' _ hxa _
         have hxl : l ≠ x := fun e => not_targetR hfree hr (vref_false_of_ref hrk) (e ▸ hx)
         exact keeps_of_eq (hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa))) (hnb x a' hxa))
@@ -1643,7 +1643,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
           · simp [hlx] at hx
           · simp [hlx] at hx; exact .inl hx
         · intro b u hnf _ ⟨w, hw, y, hy⟩
-          have hcb : IsCell s b := ⟨w, List.mem_of_mem_tail hw, y, hy⟩
+          have hcb : IsCell s b := .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩
           rw [heap_withTop]
           exact hDh b (fun hh => hnf l (hh ▸ ha))
             (fun hm => (hinv.own.out a b (isCell_top hinv.top ha) hm).1 hcb)
@@ -1713,7 +1713,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
           · simp [hlx] at hx
           · simp [hlx] at hx; exact .inl hx
         · intro b hnf ⟨w, hw, y, hy⟩ _
-          have hcb : IsCell s b := ⟨w, List.mem_of_mem_tail hw, y, hy⟩
+          have hcb : IsCell s b := .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩
           refine keeps_of_eq ?_
           rw [heap_withTop]
           exact hDh b (fun hh => hnf l (hh ▸ ha))
@@ -1750,18 +1750,25 @@ change them. -/
 def schedView (s : State) :=
   (s.tasks, s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
 
-/-- The step from `s` to `s'` keeps the parts of the state that the scheduler reads. -/
+/-- The step from `s` to `s'` keeps the parts of the state that the scheduler reads.
+It also keeps the continuations (M9): only `perform` and `resume` change them. -/
 def Calm (s s' : State) : Prop :=
-  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt)
+  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt) ∧ s'.conts = s.conts
+
+theorem Calm.conts {s s' : State} (h : Calm s s') : s'.conts = s.conts := h.2.2
+
+macro_rules
+  | `(tactic| conts_eq) => `(tactic| exact Calm.conts ‹_›)
 
 /-- A state change that keeps the scheduler state and the flow. -/
-theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow) :
-    Calm s s' := ⟨h, Or.inl hf⟩
+theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)
+    (hc : s'.conts = s.conts := by first | rfl | simp_all [conts_withTop]) :
+    Calm s s' := ⟨h, Or.inl hf, hc⟩
 
 theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 := by
-  refine ⟨h2.1.trans h1.1, ?_⟩
-  rcases h2.2 with e | e
-  · rw [e]; exact h1.2
+  refine ⟨h2.1.trans h1.1, ?_, h2.2.2.trans h1.2.2⟩
+  rcases h2.2.1 with e | e
+  · rw [e]; exact h1.2.1
   · exact Or.inr e
 
 /-- The linear part of the footprint of frame `f` (M8): each live linear record stays

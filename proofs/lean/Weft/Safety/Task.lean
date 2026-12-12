@@ -112,7 +112,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
     Safe (step env) s fun _ s' => Ended s s' := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩ := hs
+  obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ := hs
   obtain ⟨f', bd', blk, hfr', hb', hblk, hend, hk⟩ := hl
   rw [hfr] at hfr'
   obtain ⟨⟨⟩, ⟨⟩⟩ := List.cons.inj hfr'

@@ -681,7 +681,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some v))[b]? = _
         rw [Array.getElem?_push]
-        simp [Nat.ne_of_lt (hlt1 b ⟨w, List.mem_of_mem_tail hw, l, hb⟩)]
+        simp [Nat.ne_of_lt (hlt1 b (.inl ⟨w, List.mem_of_mem_tail hw, l, hb⟩))]
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some v))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_capture h1.own hca)]
@@ -799,7 +799,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some (.vec u)))[b]? = _
         rw [Array.getElem?_push]
-        simp [Nat.ne_of_lt (hlt1 b ⟨w, List.mem_of_mem_tail hw, l, hb⟩)]
+        simp [Nat.ne_of_lt (hlt1 b (.inl ⟨w, List.mem_of_mem_tail hw, l, hb⟩))]
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some (.vec u)))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_capture h1.own hca)]

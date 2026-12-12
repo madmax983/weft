@@ -224,7 +224,27 @@ theorem capture_alloc_new {s : State} {v : Val} (h : OwnInv s) :
 theorem isCell_top {s : State} {f : Frame} {l : LocalId} {a : Addr} (ht : TopIs s f)
     (ha : f.cells[l]? = some (some a)) : IsCell s a := by
   obtain ⟨fs, hfs⟩ := ht
-  exact ⟨.code f, by rw [hfs]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr ha⟩
+  exact .inl ⟨.code f, by rw [hfs]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr ha⟩
+
+/-- A cell of a frame of a continuation is a cell of a state with the same
+continuations. -/
+theorem isCell_cont {s s' : State} {a : Addr} (hc : s'.conts = s.conts)
+    (h : ∃ w ∈ contFrames s', ∃ l : LocalId, w.cellOf l = some a) : IsCell s a :=
+  .inr (by unfold contFrames at h ⊢; rw [hc] at h; exact h)
+
+/-- The cells of a state with the same frames and continuations. -/
+theorem isCell_frames {s s' : State} {a : Addr} (hf : s'.frames = s.frames)
+    (hc : s'.conts = s.conts) (h : IsCell s' a) : IsCell s a := by
+  rcases h with ⟨w, hw, l, hl⟩ | h
+  · exact .inl ⟨w, hf ▸ hw, l, hl⟩
+  · exact isCell_cont hc h
+
+/-- With no frame in a continuation, a cell is a cell of a frame of the stack. -/
+theorem IsCell.fr {s : State} {a : Addr} (h : IsCell s a) (hn : contFrames s = []) :
+    ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a := by
+  rcases h with h | ⟨w, hw, -⟩
+  · exact h
+  · rw [hn] at hw; cases hw
 
 theorem lins_withTop (s : State) (f : Frame) : (withTop s f).lins = s.lins := by
   unfold withTop; split <;> rfl
@@ -236,6 +256,20 @@ macro "lins_eq" : tactic =>
     | rfl
     | (simp [lins_withTop, allocState, freeState, storeCell]; done)
     | simp_all [lins_withTop])
+
+theorem conts_withTop (s : State) (f : Frame) : (withTop s f).conts = s.conts := by
+  unfold withTop; split <;> rfl
+
+/-- The continuations stay the same (M9): the default proof for the state changes of
+the frame lemmas. `Inv.lean` adds a rule that reads a `Calm` hypothesis. -/
+syntax "conts_eq" : tactic
+macro_rules
+  | `(tactic| conts_eq) => `(tactic| first
+    | rfl
+    | (simp [conts_withTop, allocState, freeState, storeCell]; done)
+    | (simp (config := { zetaDelta := true }) [conts_withTop, allocState, freeState, storeCell];
+        done)
+    | simp_all [conts_withTop])
 
 /-- The linear table does not get smaller: the default proof for the state changes of
 the ownership lemmas. -/
@@ -539,11 +573,15 @@ theorem isCell_withTop {s : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
     (h : IsCell (withTop s g) a) :
     IsCell s a ∨ ∃ l : LocalId, g.cells[l]? = some (some a) := by
   obtain ⟨fs, hfs⟩ := ht
-  obtain ⟨w, hw, l, hl⟩ := h
-  simp only [withTop, hfs, List.mem_cons] at hw
-  rcases hw with rfl | hw
-  · exact Or.inr ⟨l, (cellOf_code g l a).mp hl⟩
-  · exact Or.inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩
+  rcases h with ⟨w, hw, l, hl⟩ | hk
+  · simp only [withTop, hfs, List.mem_cons] at hw
+    rcases hw with rfl | hw
+    · exact Or.inr ⟨l, (cellOf_code g l a).mp hl⟩
+    · exact Or.inl (.inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩)
+  · refine Or.inl (.inr ?_)
+    have : contFrames (withTop s g) = contFrames s := by
+      unfold withTop; split <;> rfl
+    rw [← this]; exact hk
 
 /-- A cell after a change of the top frame to `g`, whose cells are cells of `f`. -/
 theorem isCell_withTop_sub {s : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
@@ -672,24 +710,29 @@ theorem own_dead {s : State} {f : Frame} {l : LocalId} {a : Addr} (h : OwnInv s)
 /-- The invariant reads only the heap, the `kept` table and the frames. -/
 theorem own_eq {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) : OwnInv s' :=
-  own_cells h hh hk hcp (fun _ ⟨w, hw, l, hl⟩ => Or.inl ⟨w, hf ▸ hw, l, hl⟩) hlz
+    (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
+    (hct : s'.conts = s.conts := by conts_eq) : OwnInv s' :=
+  own_cells h hh hk hcp (fun _ h => Or.inl (by
+    rcases h with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
+    · exact .inl ⟨w, hf ▸ hw, l, hl⟩
+    · exact .inr ⟨w, by unfold contFrames at hw ⊢; rw [← hct]; exact hw, l, hl⟩)) hlz
 
 /-- The cells after a change of the top frame to a frame with the same cells. -/
 theorem isCell_same_top {s s' : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
     (ht' : TopIs s' g) (hc : g.cells = f.cells) (htl : s'.frames.tail = s.frames.tail)
-    (h : IsCell s' a) : IsCell s a := by
+    (h : IsCell s' a) (hct : s'.conts = s.conts := by conts_eq) : IsCell s a := by
   obtain ⟨fs, hfs⟩ := ht
   obtain ⟨gs, hgs⟩ := ht'
   rw [hfs] at htl; rw [hgs] at htl
   simp only [List.tail_cons] at htl
   subst htl
-  obtain ⟨w, hw, l, hl⟩ := h
-  rw [hgs, List.mem_cons] at hw
-  rcases hw with rfl | hw
-  · refine isCell_top ⟨_, hfs⟩ (l := l) ?_
-    rw [← hc]; exact (cellOf_code g l a).mp hl
-  · exact ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩
+  rcases h with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
+  · rw [hgs, List.mem_cons] at hw
+    rcases hw with rfl | hw
+    · refine isCell_top ⟨_, hfs⟩ (l := l) ?_
+      rw [← hc]; exact (cellOf_code g l a).mp hl
+    · exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩
+  · exact .inr ⟨w, by unfold contFrames at hw ⊢; rw [← hct]; exact hw, l, hl⟩
 
 /-- A state that keeps the heap and the `kept` table below the old size, whose new
 allocations hold flat values, and whose new cells are new allocations. -/
@@ -782,9 +825,15 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
 
 /-- Fewer cells, the same heap and `kept` table. -/
 theorem own_sub {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
-    (hcp : s'.capture = s.capture) (hc : ∀ a, IsCell s' a → IsCell s a)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) : OwnInv s' :=
-  own_cells h hh hk hcp (fun a ha => Or.inl (hc a ha)) hlz
+    (hcp : s'.capture = s.capture)
+    (hc : ∀ a, (∃ w ∈ s'.frames, ∃ l : LocalId, w.cellOf l = some a) →
+      ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a)
+    (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
+    (hct : s'.conts = s.conts := by conts_eq) : OwnInv s' :=
+  own_cells h hh hk hcp (fun a ha => Or.inl (by
+    rcases ha with ha | ha
+    · exact .inl (hc a ha)
+    · exact isCell_cont hct ha)) hlz
 
 /-- Fewer cells, and a heap that changes only at the cells of `s` that are not cells
 of `s'` and at their buffers (the cells of a frame that ends, a `Dead` cell). -/

@@ -80,7 +80,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       refAt_frame hra (.of_eq (by rw [hSf])) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_⟩
     · intro b' _ _ hnf ⟨w, hw, x, hx⟩
       refine keeps_of_eq (hSo b' (fun e' => hnf l (e' ▸ hb)) (hnB b' ?_))
-      exact ⟨w, List.mem_of_mem_tail hw, x, hx⟩
+      exact .inl ⟨w, List.mem_of_mem_tail hw, x, hx⟩
     · intro x _ a k hx hk
       have nx : x ≠ l := fun e' => by subst e'; rw [vecOf_of_kind hk] at he; cases he
       exact keeps_of_eq (hcell x a hx nx)
@@ -104,7 +104,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         .inr (hbl.keepAt (.of_eq (by rw [hSf])) (fun x b' hx => .inl hx) ?_)⟩
       intro b' u hnf _ ⟨w, hw, y, hy⟩
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
-        (hnB b' ⟨w, List.mem_of_mem_tail hw, y, hy⟩)
+        (hnB b' (.inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩))
     refine ⟨ar, .ref ⟨b1, []⟩, har, by rw [hcell r ar har ne]; exact hv',
       .inl ⟨e1, x, b1, hre, hxt, hxe, rfl, ?_⟩⟩
     rcases hxc with hc | ⟨hc, hb1⟩
@@ -145,7 +145,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     · intro b' hnf ⟨w, hw, y, hy⟩ _
       refine keeps_of_eq ?_
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
-        (hnB b' ⟨w, List.mem_of_mem_tail hw, y, hy⟩)
+        (hnB b' (.inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩))
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
