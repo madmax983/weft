@@ -84,6 +84,7 @@ theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s
 theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
+    (hvr : ViewRefs tys bd s f)
     (hst : stmtFrag tys bd c i st = true) (hclo : StmtClo env st)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b) :
     Safe (execStmt env bd st) s fun _ s' => Foot f O s s' := by
@@ -95,7 +96,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
       obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
       have hp' : proj = #[] := by simpa using hp
       subst hp'
-      exact safe_mono _ s _ _ (assign_any env htys hinv hvw l rv hcl hsz hm (hclo _ rv rfl) hO) (fun _ _ h => h.2)
+      exact safe_mono _ s _ _ (assign_any env htys hinv hvw hvr l rv hcl hsz hm (hclo _ rv rfl) hO) (fun _ _ h => h.2)
     · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst) (fun _ _ h => h.2)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
@@ -135,6 +136,7 @@ frame before it or a new allocation. -/
 theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
+    (hvr : ViewRefs tys bd s f)
     (hst : stmtFrag tys bd c i st = true) (hclo : StmtClo env st) :
     Safe (execStmt env bd st) s fun _ s' => ∀ g, TopIs s' g → NewCells f g s := by
   match st, hst with
@@ -147,7 +149,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
         have hp' : proj = #[] := by simpa using hp
         subst hp'
-        exact assign_any env htys hinv hvw l rv hcl hsz hm (hclo _ rv rfl) fun _ _ _ _ _ => trivial
+        exact assign_any env htys hinv hvw hvr l rv hcl hsz hm (hclo _ rv rfl) fun _ _ _ _ _ => trivial
       · exact deref_assign_step env htys hinv _ rv hst
     rintro _ _ ⟨h, _⟩ g hg
     have : g = f := topIs_unique hg h.top

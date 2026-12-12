@@ -24,6 +24,32 @@ theorem run_evalPlace_view (s : State) (f : Frame) (e : LocalId) (caps : Array A
   simp only [run_bind, run_top s f ht, hce, List.lookup, hv, Array.getElem?_eq_getElem hj]
   rfl
 
+/-- The place `(*env.j).js` of an environment local with a view, where cell `j` of the
+view holds a reference `⟨b, ps⟩`: the part at `ps ++ js` of cell `b` (M7 part 3). -/
+theorem run_evalPlace_viewDeref (s : State) (f : Frame) (e : LocalId) (caps : Array Addr)
+    (j : Nat) (n : Nat) (ht : TopIs s f) (hce : f.copyEnvs = [])
+    (hv : f.views.lookup e = some caps) (hj : j < caps.size) (b : Addr) (ps : List Nat)
+    (hc : s.heap[caps[j]]? = some (some (.ref ⟨b, ps⟩))) (rest : List Proj) (js : List Nat)
+    (hp : derefPath rest = some js) :
+    StateT.run (ExceptT.run (evalPlace.go (n + 1) ⟨e, (Proj.Field j :: rest).toArray⟩)) s =
+      (.ok ⟨b, ps ++ js⟩, s) := by
+  cases rest with
+  | nil => simp [derefPath] at hp
+  | cons pr rest =>
+    cases pr with
+    | Deref d =>
+      cases d with
+      | Ref =>
+        simp only [derefPath] at hp
+        unfold evalPlace.go
+        simp only [bind_pure, run_bind, run_top s f ht, hce, List.lookup, hv,
+          Array.getElem?_eq_getElem hj]
+        simp only [run_pure, List.forIn_cons]
+        simp only [run_bind, run_load s _ _ hc, run_pure]
+        rw [fields_loop _ s (fun i p => rfl) rest js ⟨b, ps⟩ hp]
+      | _ => simp [derefPath] at hp
+    | _ => simp [derefPath] at hp
+
 /-- A copy of `env.j` reads cell `j` of the view. -/
 theorem run_readOperand_view (s : State) (f : Frame) (e : LocalId) (caps : Array Addr) (j : Nat)
     (ht : TopIs s f) (hce : f.copyEnvs = []) (hv : f.views.lookup e = some caps)
@@ -50,12 +76,48 @@ theorem envKindB_lt {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
       | some _ => simpa using lt_of_getElem? hj
   · cases h
 
+/-- A field of the environment of closure `c` with a type is a field of the
+environment. -/
+theorem envIdx_lt {tys : Tys} {c : ClosureId} {j : Nat} {t : Option TyId}
+    (h : (tys.envs[c]?).bind (·[j]?) = some t) : j < envSize tys c := by
+  unfold envSize
+  cases hc : tys.envs[c]? with
+  | none => simp [hc] at h
+  | some fs =>
+    simp only [hc, Option.bind_some] at h
+    simpa using lt_of_getElem? h
+
+/-- A field of the environment with a shape is a field of the environment. -/
+theorem envFieldB_lt {tys : Tys} {bd : Body} {j : Nat} {e : EnvF}
+    (h : envFieldB tys bd j = some e) : j < envSizeB tys bd := by
+  unfold envFieldB at h
+  unfold envSizeB
+  split at h
+  · unfold envField at h
+    split at h
+    · rename_i k hk
+      unfold envKind at hk
+      split at hk
+      · rename_i t ht; exact envIdx_lt ht
+      · cases hk
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨k, hk, -⟩ := h
+      unfold envRefKind at hk
+      split at hk
+      · rename_i t ht; exact envIdx_lt ht
+      · cases hk
+  · cases h
+
 /-- `ViewVals` depends only on the views of the frame and on the heap. -/
 theorem viewVals_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame}
     (h : ViewVals tys bd s f) (hv : g.views = f.views) (hh : s'.heap = s.heap) :
     ViewVals tys bd s' g :=
   ⟨fun l hl => hv ▸ h.has l hl, fun l caps hl => by
-    rw [hv] at hl; rw [hh]; exact h.vals l caps hl⟩
+    rw [hv] at hl
+    obtain ⟨hsz, hj⟩ := h.vals l caps hl
+    exact ⟨hsz, fun j hjl => by
+      obtain ⟨e, he, hfv⟩ := hj j hjl
+      exact ⟨e, he, hfv.congr hh⟩⟩⟩
 
 /-- The kind of an operand of the fragment in a frame with views: `copy env.j` of an
 environment local has the kind of field `j` (`envKindB`, a flat kind); another operand
@@ -65,6 +127,10 @@ def opKindV (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
     if isEnvL bd e then
       match ps.toList with
       | [.Field j] => envKindB tys bd j
+      | .Field j :: rest =>
+        match envRefB tys bd j, derefPath rest with
+        | some k, some js => pathKind k js
+        | _, _ => none
       | _ => none
     else opKind tys bd i (.Copy ⟨e, ps⟩)
   | o => opKind tys bd i o
@@ -88,11 +154,43 @@ theorem opKindV_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
         obtain ⟨caps, hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.has e he)
         obtain ⟨hcsz, hval⟩ := hvw.vals e caps hcaps
         have hj : j < caps.size := hcsz ▸ envKindB_lt h
-        obtain ⟨k1, w, hk1, hw, hwk⟩ := hval j hj
-        rw [h] at hk1; cases hk1
+        obtain ⟨e1, hk1, hfv⟩ := hval j hj
+        rw [envFieldB_of_kindB h] at hk1; cases hk1
+        obtain ⟨w, hw, hwk⟩ := hfv
         unfold Safe
         rw [run_readOperand_view s f e caps j hinv.top hinv.noEnv.1 hcaps hj w hw]
         exact ⟨rfl, hwk⟩
+      · rename_i j rest _ hps
+        split at h
+        · rename_i kr js hkr hjs
+          have hps' : ps = (Proj.Field j :: rest).toArray := by
+            have := congrArg List.toArray hps
+            simpa using this
+          subst hps'
+          obtain ⟨caps, hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.has e he)
+          obtain ⟨hcsz, hval⟩ := hvw.vals e caps hcaps
+          have hef : envFieldB tys bd j = some (.ref kr) := by
+            unfold envRefB at hkr
+            split at hkr
+            · rename_i k' hk'; cases hkr; exact hk'
+            · cases hkr
+          have hj : j < caps.size := hcsz ▸ envFieldB_lt hef
+          obtain ⟨e1, hk1, hfv⟩ := hval j hj
+          rw [hef] at hk1; cases hk1
+          obtain ⟨b, qs, w, hc, hw, k0, hwk0, hpk, -⟩ := hfv
+          have hpath : pathKind k0 (qs ++ js) = some k := by
+            rw [pathKind_append, hpk]; exact h
+          obtain ⟨x, hx, hxk⟩ := valOk_path _ k0 k w hwk0 hpath
+          unfold Safe
+          have e1 : readOperand (.Copy ⟨e, (Proj.Field j :: rest).toArray⟩) =
+              (evalPlace.go (deepFuel - 1 + 1) ⟨e, (Proj.Field j :: rest).toArray⟩ >>= load) := by
+            simp only [readOperand, evalPlace, deepFuel_succ]
+          rw [e1, run_bind, run_evalPlace_viewDeref s f e caps j _ hinv.top hinv.noEnv.1 hcaps hj
+            b qs hc rest js hjs]
+          dsimp only
+          rw [run_load_path s b w x _ hw hx]
+          exact ⟨rfl, hxk⟩
+        · cases h
       · cases h
     · exact opKind_safe hinv _ k h
   | .Move p, h => exact opKind_safe hinv _ k h
@@ -230,5 +328,149 @@ theorem env_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     rw [hs]
     exact ⟨hv, hinv, foot_refl f s⟩
   · cases h
+
+/-- The targets of the reference fields of the views of the top frame `f` (M7 part 3):
+cells of a frame below `f`, not cells of `f`. -/
+def ViewRefs (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop :=
+  ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size) (k : VTy) (b : Addr)
+    (ps : List Nat), envFieldB tys bd j = some (.ref k) →
+    s.heap[caps[j]]? = some (some (.ref ⟨b, ps⟩)) →
+    (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
+      ∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b
+
+/-- `ViewRefs` depends only on the views and the cells of the frame, the heap and the
+frames below. -/
+theorem viewRefs_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame}
+    (h : ViewRefs tys bd s f) (hv : g.views = f.views) (hc : g.cells = f.cells)
+    (hh : s'.heap = s.heap) (ht : s'.frames.tail = s.frames.tail) : ViewRefs tys bd s' g := by
+  intro l caps hl j hj k b ps hek hb
+  rw [hv] at hl; rw [hh] at hb; rw [hc, ht]
+  exact h l caps hl j hj k b ps hek hb
+
+/-- The target kind of a reference field is flat. -/
+theorem envRefB_flat {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
+    (h : envRefB tys bd j = some k) : k.flat := by
+  unfold envRefB at h
+  split at h
+  · rename_i k' he
+    cases h
+    unfold envFieldB at he
+    split at he
+    · unfold envField at he
+      split at he
+      · cases he
+      · simp only [Option.map_eq_some_iff] at he
+        obtain ⟨k1, hk1, he1⟩ := he
+        cases he1
+        unfold envRefKind at hk1
+        split at hk1
+        · split at hk1
+          · split at hk1
+            · split at hk1
+              · cases hk1; assumption
+              · cases hk1
+            · cases hk1
+          · cases hk1
+        · cases hk1
+    · cases he
+  · cases h
+
+/-- A reborrow of a reference field of the environment (M7 part 3): `&(*env.j).js`, with
+`Field` steps `js` to a part of the target shape of `r`; a non-empty path asks for a
+unique target shape. -/
+def envRefOk (tys : Tys) (bd : Body) (r : LocalId) : Rvalue → Bool
+  | .Ref ⟨e, px⟩ =>
+    isEnvL bd e &&
+      match px.toList with
+      | .Field j :: rest =>
+        match envRefB tys bd j, derefPath rest, refKindOf tys bd r with
+        | some kr, some js, some k => pathKind kr js == some k && (js.isEmpty || kr.uniq)
+        | _, _, _ => false
+      | _ => false
+  | _ => false
+
+/-- An rvalue of `envRefOk` gives a good reference for `r`, with no change of the
+state: a reference to a cell of a frame below. -/
+theorem env_ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
+    {c i : Cells} (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
+    (hvr : ViewRefs tys bd s f) (r : LocalId) (rv : Rvalue) (h : envRefOk tys bd r rv = true) :
+    Safe (evalRvalue env rv) s fun v s' =>
+      RefAt tys bd s' f r v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
+  cases rv with
+  | Ref p =>
+    obtain ⟨e, px⟩ := p
+    have hi : i.run (Rvalue.initOps (.Ref ⟨e, px⟩)) = i := by
+      simp only [Rvalue.initOps]
+      exact run_usesOnly i _ (usesOnly_readOps _)
+    simp only [envRefOk, Bool.and_eq_true] at h
+    obtain ⟨he, h⟩ := h
+    split at h
+    · rename_i j rest hpx
+      split at h
+      · rename_i kr js k hkr hjs hk
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
+        obtain ⟨hpk, hu⟩ := h
+        have hpx' : px = (Proj.Field j :: rest).toArray := by
+          have := congrArg List.toArray hpx
+          simpa using this
+        subst hpx'
+        obtain ⟨caps, hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.has e he)
+        obtain ⟨hcsz, hval⟩ := hvw.vals e caps hcaps
+        have hef : envFieldB tys bd j = some (.ref kr) := by
+          unfold envRefB at hkr
+          split at hkr
+          · rename_i k' hk'; cases hkr; exact hk'
+          · cases hkr
+        have hj : j < caps.size := hcsz ▸ envFieldB_lt hef
+        obtain ⟨e1, hk1, hfv⟩ := hval j hj
+        rw [hef] at hk1; cases hk1
+        obtain ⟨b, qs, w, hc, hw, k0, hwk0, hpq, hu0⟩ := hfv
+        obtain ⟨hnf, hbelow⟩ := hvr e caps hcaps j hj kr b qs hef hc
+        have hb : elemsBase ⟨e, (Proj.Field j :: rest).toArray⟩ = none :=
+          elemsBase_fields e _ (fun pr hq e' => by
+            subst e'
+            simp only [List.mem_cons] at hq
+            rcases hq with h0 | h0
+            · cases h0
+            · cases rest with
+              | nil => simp [derefPath] at hjs
+              | cons p0 rest' =>
+                cases p0 with
+                | Deref d =>
+                  cases d with
+                  | Ref =>
+                    simp only [derefPath] at hjs
+                    rcases List.mem_cons.mp h0 with h1 | h1
+                    · cases h1
+                    · obtain ⟨_, hj'⟩ := fieldPath_last hjs _ h1; cases hj'
+                  | _ => simp [derefPath] at hjs
+                | _ => simp [derefPath] at hjs)
+        unfold Safe
+        simp only [evalRvalue, hb, evalPlace, deepFuel_succ, run_bind,
+          run_evalPlace_viewDeref s f e caps j 99999 hinv.top hinv.noEnv.1 hcaps hj b qs hc rest
+            js hjs, run_pure, hi]
+        refine ⟨⟨k, b, qs ++ js, w, k0, hk, rfl, hw, hwk0, ?_, ?_, Or.inr ⟨hnf, hbelow⟩⟩, hinv,
+          foot_refl f s⟩
+        · rw [pathKind_append, hpq]; exact hpk
+        · rcases hu0 with rfl | h0
+          · simp only [pathKind, Option.some.injEq] at hpq
+            subst hpq
+            rcases hu with hj | hj
+            · left; simpa using hj
+            · right; exact ⟨hj, envRefB_flat hkr⟩
+          · right; exact h0
+      · cases h
+    · cases h
+  | _ => simp [envRefOk] at h
+
+/-- An assignment of an rvalue of `envRefOk` to a whole reference local with a cell. -/
+theorem env_ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
+    {c i : Cells} (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
+    (hvr : ViewRefs tys bd s f) (r : LocalId) (rv : Rvalue) (hcl : c.has r = true)
+    (hsz : r < i.size) (h : envRefOk tys bd r rv = true) :
+    Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
+        Foot f O s s' :=
+  ref_assign_of env r rv hcl hsz (env_ref_rv_step (O := O) env hinv hvw hvr r rv h)
 
 end Weft.Safety

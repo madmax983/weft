@@ -249,14 +249,60 @@ def envKindB (tys : Tys) (bd : Body) (j : Nat) : Option VTy :=
   | .Closure c => envKind tys c j
   | _ => none
 
+/-- The shape of field `j` of the environment of body `bd` (M7 part 3). -/
+def envFieldB (tys : Tys) (bd : Body) (j : Nat) : Option EnvF :=
+  match bd.kind with
+  | .Closure c => envField tys c j
+  | _ => none
+
+/-- A field with a flat kind has that value shape. -/
+theorem envFieldB_of_kindB {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
+    (h : envKindB tys bd j = some k) : envFieldB tys bd j = some (.val k) := by
+  unfold envKindB at h
+  unfold envFieldB
+  split at h
+  · simp [envField, h]
+  · cases h
+
+/-- The target kind of field `j` of the environment of body `bd`, for a reference field
+(M7 part 3). -/
+def envRefB (tys : Tys) (bd : Body) (j : Nat) : Option VTy :=
+  match envFieldB tys bd j with
+  | some (.ref k) => some k
+  | _ => none
+
+/-- Value `w` of a cell has a part of shape `k` at path `ps`: `w` has a root shape
+`k0`, and the path is empty, or `k0` is unique and flat (as in `RefAt`). -/
+def PartOk (k : VTy) (ps : List Nat) (w : Val) : Prop :=
+  ∃ k0, ValOk k0 w ∧ pathKind k0 ps = some k ∧ (ps = [] ∨ (k0.uniq = true ∧ k0.flat))
+
+/-- The value of view cell `a` for a field of shape `e` (M7 part 3): a value of the
+kind, or a reference to a cell with a part of the target kind. -/
+def FieldVal (s : State) (a : Addr) : EnvF → Prop
+  | .val k => ∃ v, s.heap[a]? = some (some v) ∧ ValOk k v
+  | .ref k => ∃ (b : Addr) (ps : List Nat) (w : Val), s.heap[a]? = some (some (.ref ⟨b, ps⟩)) ∧
+      s.heap[b]? = some (some w) ∧ PartOk k ps w
+
+/-- The view cell of a field has a value. -/
+theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e) :
+    ∃ v, s.heap[a]? = some (some v) := by
+  cases e with
+  | val k => obtain ⟨v, hv, -⟩ := h; exact ⟨v, hv⟩
+  | ref k => obtain ⟨b, ps, w, hv, -⟩ := h; exact ⟨_, hv⟩
+
+/-- `FieldVal` depends only on the heap. -/
+theorem FieldVal.congr {s s' : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
+    (hh : s'.heap = s.heap) : FieldVal s' a e := by
+  cases e <;> simpa only [FieldVal, hh] using h
+
 /-- The views of frame `f` of body `bd` in state `s` (M7 part 2): each environment local
 has a view, with one cell for each field of the environment, and the cell of field `j`
-holds a value of the kind of the field. -/
+holds a value of the shape of the field (`FieldVal`). -/
 structure ViewVals (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop where
   has : ∀ l, isEnvL bd l = true → f.views.lookup l ≠ none
   vals : ∀ l caps, f.views.lookup l = some caps → caps.size = envSizeB tys bd ∧
-    ∀ (j : Nat) (hj : j < caps.size), ∃ (k : VTy) (v : Val), envKindB tys bd j = some k ∧
-      s.heap[caps[j]]? = some (some v) ∧ ValOk k v
+    ∀ (j : Nat) (hj : j < caps.size), ∃ e : EnvF, envFieldB tys bd j = some e ∧
+      FieldVal s caps[j] e
 
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
@@ -1334,12 +1380,29 @@ theorem kindOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
   | none => rfl
   | some k => rw [vecOf_of_kind hk] at h; cases h
 
+/-- A function local has no field shape. -/
+theorem notFits_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = true) :
+    ∀ e, ¬ LocalFits tys bd l e := fun e he => by rw [fnOf_of_fits he] at h; cases h
+
+/-- A `Vec` local has no field shape. -/
+theorem notFits_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : ∀ e, ¬ LocalFits tys bd l e := fun e he => by
+  rw [vecOf_of_fits he] at h; cases h
+
+/-- A receiver local has no field shape. -/
+theorem notFits_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : ∀ e, ¬ LocalFits tys bd l e := fun e he => by
+  cases e with
+  | val k' => have he' : kindOf tys bd l = some k' := he; rw [kindOf_of_vref h] at he'; cases he'
+  | ref k' =>
+    have he' : refKindOf tys bd l = some k' := he; rw [refKindOf_of_vref h] at he'; cases he'
+
 /-- A move out of a whole local with a value: the value is of the kind of the local,
 the cell holds no value, the local leaves the init state, and the invariant holds. -/
 theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) (a : Addr)
     (ha : f.cells[l]? = some (some a)) (hfree : freeOf (targets tys bd) i l = true)
-    (hkk : kindOf tys bd l = none ∨ keptL bd l = false) :
+    (hkk : (∀ e, ¬ LocalFits tys bd l e) ∨ keptL bd l = false) :
     FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
   have hasz : a < s.heap.size := addr_lt hinv ha
@@ -1417,7 +1480,7 @@ theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       · have hxl : x ≠ l := by
           intro e; subst e
           rcases hkk with h | h
-          · exact hkx h
+          · obtain ⟨e, he⟩ := hkx; exact h e he
           · simp [keptL_of_capL hc] at h
         rw [has_kill i l x hisz]; simp [Ne.symm hxl, hx]
 
@@ -1445,14 +1508,14 @@ theorem move_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, b, ha, hb⟩ := hinv.vecs l hi hv
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hv
-  exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree (.inl (kindOf_of_vec he))⟩
+  exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree (.inl (notFits_of_vec he))⟩
 
 /-- A move out of a whole reference local with a value: the value is a good
 reference, the cell holds no value, the local leaves the init state, and the
 invariant holds. -/
 theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (r : LocalId) (hi : i.has r = true)
-    (hr : (refKindOf tys bd r).isSome = true) :
+    (hr : (refKindOf tys bd r).isSome = true) (hkl : keptL bd r = false) :
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       RefAt tys bd s f r v ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill r]) ∧
@@ -1527,14 +1590,13 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
       obtain ⟨a', v', ha', hv', hvk', hko⟩ := hinv.fns l' hl' ho
-      refine ⟨a', v', ha', ?_, hvk', hko.mono fun _ x _ _ _ hkx hx hxb => ⟨hxb, ?_⟩⟩
+      refine ⟨a', v', ha', ?_, hvk', hko.mono fun _ x _ _ hc hkx hx hxb => ⟨hxb, ?_⟩⟩
       · rw [heap_storeCell s a a' .moved hasz]
         have : a ≠ a' := fun hh => he (hinv.distinct r l' a ha (hh ▸ ha'))
         simp only [this, ↓reduceIte]; exact hv'
       · have hxr : x ≠ r := by
           rintro rfl
-          obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hr
-          exact hkx (kindOf_of_ref hk)
+          rw [keptL_of_capL hc] at hkl; cases hkl
         rw [has_kill i r x hisz]; simp [Ne.symm hxr, hx]
 
 /-- A store of a value of the kind of local `l` to its cell keeps the frame

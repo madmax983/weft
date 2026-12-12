@@ -465,7 +465,7 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
 has no UB and comes to a state at the body again. -/
 theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
-    (hvw : ViewVals tys bd s f)
+    (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
@@ -486,11 +486,14 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       (tail_withTop' _ _)
     have hvw1 : ViewVals tys bd (withTop s { f with stmt := f.stmt + 1 })
         { f with stmt := f.stmt + 1 } := viewVals_congr hvw rfl (heap_withTop _ _)
-    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hst
+    have hvr1 : ViewRefs tys bd (withTop s { f with stmt := f.stmt + 1 })
+        { f with stmt := f.stmt + 1 } :=
+      viewRefs_congr hvr rfl rfl (heap_withTop _ _) (tail_withTop' _ _)
+    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst
       (hclo blk hblk f.stmt hk))
-      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hst (hclo blk hblk f.stmt hk)
+      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk)
         (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb))))
-      (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hst (hclo blk hblk f.stmt hk))
+      (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk))
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl

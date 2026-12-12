@@ -686,6 +686,58 @@ As built (part 2):
   fragment (278 before). Most closures of the corpus that `assign closure` still refuses
   have `ByMove` or `ByRef` captures; the next parts take them.
 
+### 4.4i M7 design, part 3: captured references
+
+What still stops closures after part 2 (the first refused closure of each body of the
+corpus IR, `weftir why` with the env field types): a `Kept` capture of a reference local
+(about 160 bodies), a `ByRef` capture (about 85), a `Kept` capture of a function value
+(about 50), and `Cap` and `Kont` captures (M9). In the closure bodies the reads are
+`copy (*env.j)` and `&(*env.j)` (`assign ref field.deref`, about 240 bodies).
+
+Part 3a takes `Kept` captures of shared reference locals:
+- **The field.** `envRefKind c j`: field `j` of the environment is a shared reference
+  `&T` with `T` of a flat kind `k` (the kind that `refKindOf` gives a local of type
+  `&T`). `KeptOk` takes a captured reference local `x` with `refKindOf x = envRefKind j`.
+- **The maker.** A kept reference local stays a reference local of the frame: it keeps
+  its value while a closure value can read it (`keptClosed`, `capFree`, no move of a
+  kept local, also not as an argument), and its target keeps its value by the rules of
+  M6 (`freeOf`: no write, move or end of a target while a reference local to it has a
+  value). So `FrameInv.refs` gives `RefAt` for it when the closure is called.
+- **The view.** For a reference field, cell `j` of the view holds `.ref ⟨b, ps⟩` with a
+  value of kind `k` at the path, and `b` is a cell of a frame below the callee (the
+  second form of `RefAt`). `ViewVals` gets this form; `views_keep` keeps it, because a
+  step of the callee does not change the cells of the frames below.
+- **The reads.** `copy (*env.j)` reads through the reference (`opKindV`). `r = &(*env.j)`
+  gives a local reference `r` the same reference: `RefAt` with a target below the
+  frame, as for a reference parameter (M6). A write through such a reference is out of
+  the fragment (`derefAssignOk` takes only targets of the frame).
+
+Part 3b takes `ByRef` captures: `mkClosure` puts a copy of the reference in a new
+capture cell that no frame owns and nothing frees. The reference must stay good while
+the closure value can be called, so a function local whose sources capture references
+counts as a reference holder of their targets (`targets`), and `freeOf` refuses a write,
+a move or an end of a target while such a local has a value. Part 3c takes `Kept`
+captures of function values (sources of the env field from the maker).
+
+**As built (part 3a).**
+- The shape of a field is `EnvF` (`val k` or `ref k`, `envField`); `LocalFits x e` says
+  that local `x` has that shape (`kindOf` or `refKindOf`). `KeptOk` and `cloOpsOk` use
+  them. `kill_inv` takes a local with no field shape, or a local that is not kept.
+- `ViewVals` gives each view cell a `FieldVal`: a value of the kind, or `.ref ⟨b, ps⟩`
+  with `PartOk k ps` at `b`. `ViewsOk.refs` says that `b` is a cell of a frame below and
+  not a cell of the frame. A statement step gets this as `ViewRefs` (with
+  `s.frames.tail`), from `ViewsOk` and the frame list of the stack.
+- `opKindV` reads `copy (*env.j).js` (`run_evalPlace_viewDeref`, `valOk_path`).
+  `envRefOk` takes `r = &(*env.j).js` (`env_ref_rv_step`: the second form of `RefAt`);
+  `ref_assign_of` is the part of `ref_assign_step` that both use.
+- `refArgOf` refuses a move of a kept reference local (`move_ref_inv` needs
+  `keptL r = false`, because a closure value can still read the cell).
+- Yield: +2 bodies (361 scalar, 283 program). In the corpus most reference fields
+  point to a `Vec` (205 reborrows) or to a struct that is not flat (72), and the largest
+  group of refused captures is a `ByRef` capture of a `Vec` (238 operands). So the next
+  step is `ByRef` captures, with a `Vec` target (a receiver form of the view).
+- Mutations m7x-m7za.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

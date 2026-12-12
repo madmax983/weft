@@ -33,16 +33,19 @@ def StmtClo (env : Env) (st : StmtKind) : Prop :=
 /-- The sources of local `l`. -/
 abbrev srcsOf (tys : Tys) (bd : Body) (l : LocalId) : List FnSrc := (fnSrcs tys bd).getD l []
 
-/-- The operands of a closure aggregate of closure `c` with kept captures (M7 part 2):
-one operand for each field of the environment; operand `j` is a copy of a whole local
-`x` with a value, of the kind of field `j`, that a closure aggregate of `c` in the body
-captures. -/
+/-- The operands of a closure aggregate of closure `c` with kept captures (M7 parts 2
+and 3): one operand for each field of the environment; operand `j` is a copy of a whole
+local `x` with a value, of the shape of field `j` (a value of a flat kind, or a reference
+to one), that a closure aggregate of `c` in the body captures. -/
 def cloOpsOk (tys : Tys) (bd : Body) (i : Cells) (c : ClosureId) (ops : Array Operand) : Bool :=
   ops.size == envSize tys c && (List.range ops.size).all fun j =>
     match ops[j]? with
     | some (.Copy ⟨x, p⟩) =>
-      p.isEmpty && i.has x && capL bd c x && (kindOf tys bd x).isSome &&
-        kindOf tys bd x == envKind tys c j
+      p.isEmpty && i.has x && capL bd c x &&
+        (match envField tys c j with
+         | some (.val k) => kindOf tys bd x == some k
+         | some (.ref k) => refKindOf tys bd x == some k
+         | none => false)
     | _ => false
 
 theorem cloOpsOk_size {tys : Tys} {bd : Body} {i : Cells} {c : ClosureId} {ops : Array Operand}
@@ -51,18 +54,22 @@ theorem cloOpsOk_size {tys : Tys} {bd : Body} {i : Cells} {c : ClosureId} {ops :
 
 theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {c : ClosureId} {ops : Array Operand}
     (h : cloOpsOk tys bd i c ops = true) (j : Nat) (hj : j < ops.size) :
-    ∃ (x : LocalId) (k : VTy), ops[j] = .Copy ⟨x, #[]⟩ ∧ i.has x = true ∧ capL bd c x = true ∧
-      kindOf tys bd x = some k ∧ envKind tys c j = some k := by
+    ∃ (x : LocalId) (e : EnvF), ops[j] = .Copy ⟨x, #[]⟩ ∧ i.has x = true ∧ capL bd c x = true ∧
+      LocalFits tys bd x e ∧ envField tys c j = some e := by
   simp only [cloOpsOk, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   have hj' := h.2 j hj
   rw [Array.getElem?_eq_getElem hj] at hj'
   split at hj'
   · rename_i x p he
-    simp only [Bool.and_eq_true, Array.isEmpty_iff, beq_iff_eq] at hj'
-    obtain ⟨⟨⟨⟨hp, hi⟩, hc⟩, hs⟩, hk⟩ := hj'
-    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp hs
+    simp only [Bool.and_eq_true, Array.isEmpty_iff] at hj'
+    obtain ⟨⟨⟨hp, hi⟩, hc⟩, hk⟩ := hj'
     subst hp
-    exact ⟨x, k, Option.some.inj he, hi, hc, hk', by rw [← hk, hk']⟩
+    split at hk
+    · rename_i k hf
+      exact ⟨x, .val k, Option.some.inj he, hi, hc, (by simpa using hk : kindOf tys bd x = some k), hf⟩
+    · rename_i k hf
+      exact ⟨x, .ref k, Option.some.inj he, hi, hc, (by simpa using hk : refKindOf tys bd x = some k), hf⟩
+    · cases hk
   · cases hj'
 
 /-- The state with the `kept` flag of cell `a` set (`mkClosure`, a kept capture). -/
@@ -337,14 +344,16 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       have hp' : px = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns x hi hfx
-      obtain ⟨hinv', hfoot⟩ := kill_inv (O := O) hinv x hi a ha hfree (.inl (kindOf_of_fn hfx))
+      obtain ⟨hinv', hfoot⟩ := kill_inv (O := O) hinv x hi a ha hfree (.inl (notFits_of_fn hfx))
       unfold Safe
       have e : evalRvalue env (.Use (.Move ⟨x, #[]⟩)) = readOperand (.Move ⟨x, #[]⟩) := rfl
       rw [e, run_readOperand_move s f x a v hinv.top (plain_of_inv hinv ha) hv]
       have hops : Rvalue.initOps (.Use (.Move ⟨x, #[]⟩)) = Operand.initOps (.Move ⟨x, #[]⟩) := rfl
       rw [hops, run_kill_use]
       refine ⟨hfv.mono hsub, hko.mono fun _ y _ _ _ hky hy hya => ⟨hya, ?_⟩, hinv', hfoot⟩
-      have hyx : y ≠ x := fun e => hky (e ▸ kindOf_of_fn hfx)
+      have hyx : y ≠ x := by
+        obtain ⟨e', he'⟩ := hky
+        intro e; subst e; rw [fnOf_of_fits he'] at hfx; cases hfx
       rw [has_kill i x y (lt_of_has hi)]; simp [Ne.symm hyx, hy]
   | Aggregate k ops =>
     cases k with
@@ -353,14 +362,20 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       obtain ⟨⟨-, hops⟩, hm⟩ := h
       obtain ⟨d, hd, hz, hkm⟩ := hclo cl ops rfl
       -- Each operand is a copy of a whole local with a cell.
-      have hcell : ∀ (j : Nat) (hj : j < ops.size), ∃ (x : LocalId) (k : VTy) (a : Addr),
+      have hcell : ∀ (j : Nat) (hj : j < ops.size), ∃ (x : LocalId) (k : EnvF) (a : Addr),
           ops[j] = .Copy ⟨x, #[]⟩ ∧ i.has x = true ∧ capL bd cl x = true ∧
-          kindOf tys bd x = some k ∧ envKind tys cl j = some k ∧ f.cells[x]? = some (some a) := by
+          LocalFits tys bd x k ∧ envField tys cl j = some k ∧ f.cells[x]? = some (some a) := by
         intro j hj
         obtain ⟨x, k, he, hi, hc, hk, hek⟩ := cloOpsOk_at hops j hj
-        obtain ⟨a, -, -, ha, -, -, -⟩ := hinv.init x hi (refKindOf_of_kind hk) (vecOf_of_kind hk)
-          (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
-        exact ⟨x, k, a, he, hi, hc, hk, hek, ha⟩
+        cases k with
+        | val k =>
+          obtain ⟨a, -, -, ha, -, -, -⟩ := hinv.init x hi (refKindOf_of_kind hk)
+            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
+          exact ⟨x, .val k, a, he, hi, hc, hk, hek, ha⟩
+        | ref k =>
+          have hk' : refKindOf tys bd x = some k := hk
+          obtain ⟨a, -, ha, -, -⟩ := hinv.refs x hi (by simp [hk'])
+          exact ⟨x, .ref k, a, he, hi, hc, hk, hek, ha⟩
       have hmem : ∀ o ∈ ops.toList, ∃ (x : LocalId) (a : Addr), o = .Copy ⟨x, #[]⟩ ∧
           f.cells[x]? = some (some a) ∧ keptL bd x = true := by
         intro o ho

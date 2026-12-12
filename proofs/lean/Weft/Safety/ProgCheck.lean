@@ -94,15 +94,19 @@ reference parameter `l` of the same target shape: the local `r`. -/
 def refArgOf (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : Operand)
     (l : LocalId) : Option LocalId :=
   match o with
-  | .Copy ⟨r, p⟩ | .Move ⟨r, p⟩ =>
+  | .Copy ⟨r, p⟩ =>
+    if p.isEmpty && i.has r && !prot.contains r && (refKindOf tys bd r).isSome &&
+        refKindOf tys bd r == refKindOf tys cb l then some r else none
+  | .Move ⟨r, p⟩ =>
+    if keptL bd r then none else
     if p.isEmpty && i.has r && !prot.contains r && (refKindOf tys bd r).isSome &&
         refKindOf tys bd r == refKindOf tys cb l then some r else none
   | _ => none
 
 theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId}
     {o : Operand} {l r : LocalId} (h : refArgOf tys bd cb i prot o l = some r) :
-    ∃ k : VTy, (o = .Copy ⟨r, #[]⟩ ∨ o = .Move ⟨r, #[]⟩) ∧ i.has r = true ∧ r ∉ prot ∧
-      refKindOf tys bd r = some k ∧ refKindOf tys cb l = some k := by
+    ∃ k : VTy, (o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false)) ∧
+      i.has r = true ∧ r ∉ prot ∧ refKindOf tys bd r = some k ∧ refKindOf tys cb l = some k := by
   have key : ∀ (r' : LocalId) (p : Array Proj),
       (if p.isEmpty && i.has r' && !prot.contains r' && (refKindOf tys bd r').isSome &&
         refKindOf tys bd r' == refKindOf tys cb l then some r' else none) = some r →
@@ -125,8 +129,13 @@ theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List Local
     exact ⟨k, Or.inl rfl, h1, h2, h3, h4⟩
   | Move p =>
     obtain ⟨r', p⟩ := p
-    obtain ⟨rfl, rfl, k, h1, h2, h3, h4⟩ := key r' p h
-    exact ⟨k, Or.inr rfl, h1, h2, h3, h4⟩
+    simp only [refArgOf] at h
+    cases hkl : keptL bd r' with
+    | true => simp [hkl] at h
+    | false =>
+      simp only [hkl, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨rfl, rfl, k, h1, h2, h3, h4⟩ := key r' p h
+      exact ⟨k, Or.inr ⟨rfl, hkl⟩, h1, h2, h3, h4⟩
   | Const _ => simp [refArgOf] at h
 
 /-- `ArgsTyped` as a check. -/

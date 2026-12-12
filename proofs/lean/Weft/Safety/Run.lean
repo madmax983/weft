@@ -572,7 +572,8 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv env tys B ann S := by
     refine ⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])
-      (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)⟩
+      (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
+      (fun j hj => absurd hj (by simp))⟩
     · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry
         (fun t ht => hP.envFree b cb hB he.body _ t (.inl ht))
         (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) hinv

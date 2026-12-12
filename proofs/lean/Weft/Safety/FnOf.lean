@@ -193,14 +193,45 @@ def envKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
     | none => none
   | _ => none
 
+/-- The kind of the target of field `j` of the environment of closure `c`, if the field
+is a reference `&T` to a value of a flat kind, as `refKindOf` (M7 part 3). -/
+def envRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
+  match (tys.envs[c]?).bind (·[j]?) with
+  | some (some t) =>
+    match STy.unfold tys 64 (.mk t []) with
+    | some (.Ref t', env) =>
+      match vtyOf tys 16 (.mk t' env) with
+      | some k => if k.flat then some k else none
+      | none => none
+    | _ => none
+  | _ => none
+
+/-- The shape of a field of an environment (M7): a value of a flat kind, or a reference
+to a value of a flat kind. -/
+inductive EnvF where
+  | val (k : VTy)
+  | ref (k : VTy)
+  deriving DecidableEq, Repr
+
+/-- The shape of field `j` of the environment of closure `c`. -/
+def envField (tys : Tys) (c : ClosureId) (j : Nat) : Option EnvF :=
+  match envKind tys c j with
+  | some k => some (.val k)
+  | none => (envRefKind tys c j).map .ref
+
+/-- Local `x` of body `bd` has the shape `e` of a field: the kind of a value local, or
+the target kind of a reference local. -/
+def LocalFits (tys : Tys) (bd : Body) (x : LocalId) : EnvF → Prop
+  | .val k => kindOf tys bd x = some k
+  | .ref k => refKindOf tys bd x = some k
+
 /-- The kept cells of a closure value in frame `f` with init state `i` (M7 part 2): one
 cell for each field of the environment; cell `j` is the cell of a local `x` with a value
-that a closure aggregate of the body captures, and the kind of `x` is the kind of field
-`j`. -/
+that a closure aggregate of the body captures, and `x` has the shape of field `j`. -/
 def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) : Val → Prop
   | .closure c cs _ _ => cs.length = envSize tys c ∧ ∀ (j : Nat) (hj : j < cs.length),
-      ∃ (x : LocalId) (k : VTy), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
-        i.has x = true ∧ kindOf tys bd x = some k ∧ envKind tys c j = some k
+      ∃ (x : LocalId) (e : EnvF), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
+        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e
   | _ => True
 
 /-- `KeptOk` holds in a new frame and init state that keep the cells and the values of
@@ -208,7 +239,7 @@ the captured locals. -/
 theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells} {v : Val}
     (h : KeptOk tys bd f i v)
     (hk : ∀ (c : ClosureId) (x : LocalId) (a : Addr), (∃ cs os e, v = .closure c cs os e) →
-      capL bd c x = true → kindOf tys bd x ≠ none → i.has x = true →
+      capL bd c x = true → (∃ e, LocalFits tys bd x e) → i.has x = true →
       f.cells[x]? = some (some a) → f'.cells[x]? = some (some a) ∧ i'.has x = true) :
     KeptOk tys bd f' i' v := by
   cases v with
@@ -216,9 +247,23 @@ theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells} {v : V
     obtain ⟨hl, hj⟩ := h
     refine ⟨hl, fun j hjl => ?_⟩
     obtain ⟨x, k, hc, ha, hi, hx, he⟩ := hj j hjl
-    obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc (by rw [hx]; simp) hi ha
+    obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc ⟨k, hx⟩ hi ha
     exact ⟨x, k, hc, ha', hi', hx, he⟩
   | _ => trivial
+
+/-- A local with a field shape is not a function local. -/
+theorem fnOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
+    (h : LocalFits tys bd x e) : fnOf tys bd x = false := by
+  cases e with
+  | val k => exact fnOf_of_kind h
+  | ref k => exact fnOf_of_ref h
+
+/-- A local with a field shape is not a `Vec` local. -/
+theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
+    (h : LocalFits tys bd x e) : vecOf tys bd x = none := by
+  cases e with
+  | val k => exact vecOf_of_kind h
+  | ref k => exact vecOf_of_ref h
 
 theorem FnVal.mono {S S' : List FnSrc} {v : Val} (h : FnVal S v) (hs : ∀ x ∈ S, x ∈ S') :
     FnVal S' v := by

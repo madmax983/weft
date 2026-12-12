@@ -21,7 +21,8 @@ def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : B
   (match rvKindM tys bd i rv, kindOf tys bd l with
    | some k, some k' => k == k'
    | _, _ => false) || refRvOk tys bd i l rv || vecRvOk tys bd i l rv ||
-    vrefRvOk tys bd i l rv || fnRvOk tys bd i l rv || envRvOk tys bd i l rv
+    vrefRvOk tys bd i l rv || fnRvOk tys bd i l rv || envRvOk tys bd i l rv ||
+    envRefOk tys bd l rv
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
@@ -85,7 +86,7 @@ theorem assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
 init ops of the statement, and a footprint in the frame. -/
 theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
-    (l : LocalId) (rv : Rvalue)
+    (hvr : ViewRefs tys bd s f) (l : LocalId) (rv : Rvalue)
     (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true)
     (hclo : CloOk env rv)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
@@ -93,7 +94,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
   simp only [assignOk, Bool.or_eq_true] at h
-  rcases h with ((((hm | hm) | hm) | hm) | hm) | hm
+  rcases h with (((((hm | hm) | hm) | hm) | hm) | hm) | hm
   · split at hm
     · rename_i k k' hk hk'
       have hkk : k = k' := by simpa using hm
@@ -105,11 +106,12 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   · exact vref_assign_step env hinv l rv hcl hsz hm
   · exact fn_assign_step env hinv l rv hcl hsz hm hclo
   · exact env_assign_step env hinv hvw l rv hcl hsz hm
+  · exact env_ref_assign_step env hinv hvw hvr l rv hcl hsz hm
 
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys) (st : StmtKind) (hinv : FrameInv tys bd s f c i)
-    (hvw : ViewVals tys bd s f) (hst : stmtFrag tys bd c i st = true)
+    (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f) (hst : stmtFrag tys bd c i st = true)
     (hclo : StmtClo env st) :
     Safe (execStmt env bd st) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run (bd.stmtOps st))
@@ -125,7 +127,7 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
       have hp' : proj = #[] := by simpa using hp
       subst hp'
-      exact safe_mono _ s _ _ (assign_any (O := fun _ => True) env htys hinv hvw l rv hcl hsz hm
+      exact safe_mono _ s _ _ (assign_any (O := fun _ => True) env htys hinv hvw hvr l rv hcl hsz hm
         (hclo _ rv rfl) fun _ _ _ _ _ => trivial)
         (fun _ _ h => ⟨f.cells, h.1⟩)
     · exact safe_mono _ s _ _ (deref_assign_step (O := fun _ => False) env htys hinv _ rv hst)

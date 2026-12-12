@@ -721,10 +721,6 @@ value of its kind. -/
 def ArgQ (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
   l = cb.ret ∨ ∃ k, kindOf tys cb l = some k ∧ ValOk k v
 
-/-- Value `w` of a cell has a part of shape `k` at path `ps`: `w` has a root shape
-`k0`, and the path is empty, or `k0` is unique and flat (as in `RefAt`). -/
-def PartOk (k : VTy) (ps : List Nat) (w : Val) : Prop :=
-  ∃ k0, ValOk k0 w ∧ pathKind k0 ps = some k ∧ (ps = [] ∨ (k0.uniq = true ∧ k0.flat))
 
 /-- A reference value for a reference parameter `l` of `cb`: it points to a cell `b`
 of a frame of `s` with a value of the target shape of `l`. -/
@@ -982,7 +978,8 @@ def ArgsTyped (tys : Tys) (bd cb : Body) :
   | prot, i, o :: os, l :: ls =>
     ((∃ k, opKindM tys bd i o = some k ∧ kindOf tys cb l = some k) ∧
         (∀ y ∈ o.moved, y ∉ prot) ∧ ArgsTyped tys bd cb prot (i.run o.initOps) os ls) ∨
-    (∃ (r : LocalId) (k : VTy), (o = .Copy ⟨r, #[]⟩ ∨ o = .Move ⟨r, #[]⟩) ∧
+    (∃ (r : LocalId) (k : VTy),
+        (o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false)) ∧
         i.has r = true ∧ r ∉ prot ∧ refKindOf tys bd r = some k ∧
         refKindOf tys cb l = some k ∧
         ArgsTyped tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls) ∨
@@ -1030,7 +1027,8 @@ is a reference to a cell `b` that is a cell of a target of `r` in `f` (each loca
 shape. -/
 theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (prot : List LocalId) (o : Operand) (r : LocalId)
-    (k : VTy) (ho : o = .Copy ⟨r, #[]⟩ ∨ o = .Move ⟨r, #[]⟩) (hr : i.has r = true)
+    (k : VTy) (ho : o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false))
+    (hr : i.has r = true)
     (hrp : r ∉ prot) (hk : refKindOf tys bd r = some k) :
     Safe (readOperand o) s fun v s' =>
       (FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f O s s' ∧ Pres f prot s s' ∧
@@ -1066,7 +1064,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · refine ⟨b, ps, w, hvb, hw, hwk, ⟨g, List.mem_of_mem_tail hg, x, hgx⟩, ?_, ?_⟩
       · intro y hy; exact absurd hy (hnot y)
       · intro e; subst e; exact hnot r ha
-  rcases ho with rfl | rfl
+  rcases ho with rfl | ⟨rfl, hkl⟩
   · obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs r hr hrs
     unfold Safe
     rw [run_readOperand_copy s f r a v hinv.top (plain_of_inv hinv ha) hv]
@@ -1077,7 +1075,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     obtain ⟨b, ps, w, hvb, hw, hwk, hg, hown, -⟩ := key a v ha hv hra
     exact ⟨⟨hinv, foot_refl f s, pres_refl _ _ _, Or.inl ⟨rfl, by
       rw [hvb]; exact flat_tree _ (flat_ref _)⟩⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
-  · obtain ⟨a, v, ha, hv, hra, hinv', hft⟩ := move_ref_inv hinv r hr hrs
+  · obtain ⟨a, v, ha, hv, hra, hinv', hft⟩ := move_ref_inv hinv r hr hrs hkl
     unfold Safe
     rw [run_readOperand_move s f r a v hinv.top (plain_of_inv hinv ha) hv]
     have hi : i.run (Operand.initOps (.Move ⟨r, #[]⟩)) = i.run [.kill r] := by

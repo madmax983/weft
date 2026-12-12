@@ -382,7 +382,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (kindOf_of_vref hre))
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (notFits_of_vref hre))
   have harz : ar < s.heap.size := addr_lt hinv har
   have h1b : s1.heap[b]? = some (some (.vec a)) := by
     show (storeCell s ar .moved).heap[b]? = _
@@ -493,7 +493,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (kindOf_of_vref hre))
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (notFits_of_vref hre))
   have harz : ar < s.heap.size := addr_lt hinv har
   have h1b : s1.heap[b]? = some (some (.vec a)) := by
     show (storeCell s ar .moved).heap[b]? = _
