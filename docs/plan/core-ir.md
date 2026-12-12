@@ -13846,7 +13846,9 @@ the facts or of the language:
   tasks in other functions. Done in stage F16b: the local form of R-RT-TASK (below,
   "The local form of R-RT-TASK as built").
 - `resume_escapes` (63): R-PB-MULTI. A local form needs the row of each function and
-  function value that runs while the clause frames live.
+  function value that runs while the clause frames live. Done in stage F16o2 by its
+  error, not by a record: the program is bad, and now gets W0313 (below, "A
+  capability that a `resume` gives as built").
 - `to_outer_operation` (122, W0502): a clause of an outer handler runs the closure.
 
 Mutations: effects `mc1` (`Capture` does not need `k`), `mc2` (`Capture` keeps a
@@ -14710,6 +14712,73 @@ Coverage: `in_sim` of 198 gets both proofs (3 bodies). Proved bodies 4630 to
 4633, functions 2258 to 2259, borrowing 4887 to 4890, effects 5200 to 5203. The
 gap stays 86: the bodies of `in_sim` were correctly refused before.
 
+### A capability that a `resume` gives as built (track P)
+
+`resume_escapes` (63) has a `resume` of the continuation of the clause of `get`
+in the handled body of a local `Log` handler inside that clause. The argument is
+a closure that performs `Log`. The `resume` gives the closure to the handled
+computation of `Get`, which is outside the `handle` of `Log`. The old lowering
+gave W0313. The `ir` pipeline gave W0708 (one function): the `resume` has no
+record of Z4 Part B, and a local form of R-PB-MULTI does not help. R-INNER is
+false too, because the closure captures the capability of `Log`, and a clause
+of `Log` can run (`f()`).
+
+The program is bad, so the precise result is its error, not a record. The
+analysis now finds the escape: `clause::resume` calls `check_cap_resumed` for
+a `resume` of the continuation of a clause `cb` in a body that is not `cb`.
+For each local handler `g` whose `handle` is in `cb` and whose handled body
+has the `resume`, a closure of the argument that performs through the
+capability of `g` (`performs_cap`, as for the other carriers of W0313) is an
+escape `Escape::Resumed`. `checks::cap_escapes` gives W0313 at the `handle`
+of `g`: "a closure that performs `Log` escapes its handler: a `resume` gives
+it to the handled computation".
+
+The check does not use the records, so it applies with and without a `multi`
+operation in the program. It only adds errors: no rule, fact or refusal
+changes, and no verified code changes. A closure that does not perform
+through the capability gets no W0313 (`r05`).
+
+Probes: `fixes/f16o2/` (`r01` to `r04` bad, all W0313; `r05` clean, still
+refused by R-INNER). Corpus: the marker of 63 line 232 is now
+`//~ W0313 old: W0313`, and the W0708 of `resume_escapes` goes away.
+
+Open (precision of clean programs, not in the gap): R-INNER refuses a
+closure of the handled body that captures the capability of `g`, also if
+it does not perform through it (`r05`: the IR gives each closure of the
+handled body each capability in scope). A local form of R-PB-MULTI needs the
+row of each function and function value that runs while the clause frames
+live.
+
+### The IR stores of the homes: a plan (track P)
+
+`thm_glue_w0301_homes` (`proofs/link/src/held_link.rs`) still takes two
+trusted premises: `homes_of` (the home of each fact variable, from
+`Emitted.roots`, `parts` and `slots`), and the claim that each IR store into
+the storage of a root is a binding of a fact variable with that home, or a
+node that changes that root. To discharge them with a validator, as
+`ir_refine` does for the mirror against the facts, these parts are
+necessary. No part of them exists now:
+
+1. An extraction of the IR stores: for each IR statement of a body, the root
+   whose storage it writes (`Place` to root through the projections), as a
+   flat list that verified code can read. The IR has no such list now.
+2. A map from each IR statement to the fact node (and the mirror node) that
+   it gives. The fact generator makes this map in its templates, but it does
+   not keep it. `ir_refine` validates the mirror against the facts only, and
+   L2-glue (the mirror against the IR) is not validated anywhere.
+3. A Verus model of the IR stores: the store relation of an IR statement on
+   the cells of B1m (`is_slot_trace`, `cell_next`). The verified code has no
+   model of IR execution now: `ir_cells` and `ir_wf` read small mirrors of
+   IR bodies, not their stores.
+4. The validator: with 1 to 3, an exec function that checks each store of
+   the list against the homes (`mirror_homes`) and the node map, with an
+   exact spec postcondition. The driver refuses a body on a mismatch.
+5. A link theorem: the success of the validator gives the store premise of
+   `thm_glue_w0301_homes`, so `held_link` no longer takes it.
+
+Parts 1 and 2 are Rust changes in `irbuild` and `factgen`. Part 3 is a new
+Verus model. Each is one PR, and 4 and 5 are one PR. So this is a plan of at
+least three PRs, not one stage.
 ### Frames of the local handlers whose clauses only resume (track P)
 
 A local handler spares the values outside its handled body (`spared_at`):

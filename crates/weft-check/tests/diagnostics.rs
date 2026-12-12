@@ -605,3 +605,31 @@ fn cur_literal(v: &Vec<u8>) {
         assert!(d.facts[0].contains(": ref_outside(n"), "{:?}", d.facts);
     }
 }
+
+/// A `resume` in a handled body inside a clause gives its value to the
+/// handled computation of that clause, outside the `handle`. A closure that
+/// performs through the capability of the inner handler leaves it there
+/// (W0313, stage F16o2). A closure that does not perform through it gets no
+/// W0313.
+#[test]
+fn w0313_a_resume_gives_the_capability_to_the_handled_computation() {
+    let body = |arg: &str| {
+        format!(
+            "effect Log {{ fn log(msg: String) }}\neffect Get {{ fn get() -> fn() }}\n\
+             fn esc() {{\n    handle Get {{\n        fn get() {{\n            \
+             handle Log {{ fn log(m) {{ resume(()) }} }} in resume({arg})\n        }}\n    \
+             }} in {{\n        let f = get()\n        f()\n    }}\n}}\n"
+        )
+    };
+    let bad = body("|| log(\"late\")");
+    let d = diags(&bad, "W0313");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        d[0].message,
+        "a closure that performs `Log` escapes its handler: a `resume` gives it to the handled computation"
+    );
+    let at = bad.find("handle Log").unwrap();
+    assert_eq!(d[0].span.lo, u32::try_from(at).unwrap());
+    let ok = body("|| print(\"x\")");
+    assert!(diags(&ok, "W0313").is_empty());
+}
