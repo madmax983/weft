@@ -141,7 +141,7 @@ theorem one_view {s s' : State} {t : Weft.Sem.Task} (h : One s t)
 
 /-- Each frame is a code frame or a `handle` mark. -/
 def AllCode (fs : List SFrame) : Prop :=
-  ∀ w ∈ fs, (∃ g, w = .code g) ∨ ∃ i c o, w = .handle i c o
+  ∀ w ∈ fs, (∃ g, w = .code g) ∨ (∃ i c o, w = .handle i c o) ∨ ∃ k, w = .clause k
 
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by
   induction fs generalizing n with
@@ -150,16 +150,17 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
     cases n with
     | zero => rfl
     | succ n =>
-      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ <;>
+      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;>
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
 theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId) (he : HEnv)
     (h : Chain env tys B ann s b he ws) : AllCode ws := by
   intro w hw
-  rcases chain_mem ws b he h w hw with ⟨g, -, -, rfl, -⟩ | ⟨i, c, o, rfl⟩
+  rcases chain_mem ws b he h w hw with ⟨g, -, -, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩
   · exact .inl ⟨g, rfl⟩
-  · exact .inr ⟨i, c, o, rfl⟩
+  · exact .inr (.inl ⟨i, c, o, rfl⟩)
+  · exact .inr (.inr ⟨k, rfl⟩)
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
@@ -282,7 +283,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl, Or.inl rfl⟩⟩
     · intro x hx
       rcases hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ <;> rfl
+        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
 
 theorem runQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)

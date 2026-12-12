@@ -403,6 +403,22 @@ theorem own_deadDrop {s : State} {f : Frame} {l : LocalId} {a : Addr} (h : OwnIn
 def dropBufs (h : Array (Option Val)) (t : State) (a : Addr) : State :=
   (dropAt h a).foldl freeState t
 
+/-- The heap after a drop of buffers depends only on the heap before it. -/
+theorem heap_dropBufs_congr (h : Array (Option Val)) (t t' : State) (a : Addr)
+    (ht : t'.heap = t.heap) : (dropBufs h t' a).heap = (dropBufs h t a).heap := by
+  unfold dropBufs
+  generalize dropAt h a = xs
+  induction xs generalizing t t' with
+  | nil => exact ht
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    exact ih _ _ (by simp only [freeState, ht])
+
+/-- The heap after a store to a cell depends only on the heap before it. -/
+theorem heap_storeCell_congr {t t' : State} (ht : t'.heap = t.heap) (a : Addr) (v : Val) :
+    (storeCell t' a v).heap = (storeCell t a v).heap := by
+  simp only [storeCell, ht]
+
 theorem freed_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     Freed t (dropBufs h t a) (dropAt h a) := freed_foldl _ t
 

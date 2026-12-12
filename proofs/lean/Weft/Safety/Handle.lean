@@ -16,9 +16,12 @@ open Weft.Sem Weft.IR
 /-- Each frame of `ms` has no cell (a `handle` mark). -/
 def NoCells (ms : List SFrame) : Prop := ∀ w ∈ ms, ∀ l : LocalId, w.cellOf l = none
 
-theorem noCells_marks {ms : List SFrame} (h : MarkList ms) : NoCells ms := by
-  rcases h with rfl | ⟨i, c, o, rfl⟩
+theorem noCells_marks {s : State} {ms : List SFrame} (h : MarkList s ms) : NoCells ms := by
+  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩
   · intro w hw; cases hw
+  · intro w hw l
+    rw [List.mem_singleton.mp hw]
+    rfl
   · intro w hw l
     rw [List.mem_singleton.mp hw]
     rfl
@@ -349,7 +352,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
         .code { f with pending := some ⟨dest, some next⟩ } :: fs := by
     simp [storeCell, withTop, allocState, h2]
   have M := inv_noCaps (inv_nextId (s.nextId + 1) (inv_marks St _ [.handle s.nextId (plainClauses hd) f.henv]
-    hfr2 (noCells_marks (.inr ⟨_, _, _, rfl⟩))))
+    hfr2 (noCells_marks (s := s) (.inr (.inl ⟨_, _, _, rfl⟩)))))
   have hSh : S.heap = s.heap.push (some .moved) := by
     rw [← hS]; simp [callState, argCells, allocState, heap_withTop]
   have eG : G = { G0 with cells := G0.cells.set! capL (some S.heap.size) } := by

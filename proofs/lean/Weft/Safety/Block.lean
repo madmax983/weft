@@ -452,6 +452,12 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   /-- The destination of a `handle` is not an environment local (M9). -/
   hdests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
     ∀ h d n u, blk.term.kind = .Handle h d n u → isEnvL bd d.local = false
+  /-- The destination of a `resume` is not an environment local (M9). -/
+  rdests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
+    ∀ kont arg d n u, blk.term.kind = .Resume kont arg d n u → isEnvL bd d.local = false
+  /-- The destination of a `perform` is not an environment local (M9). -/
+  pdests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
+    ∀ cap op args d n u, blk.term.kind = .Perform cap op args d n u → isEnvL bd d.local = false
   /-- The result local is not an environment local (M7 part 5). -/
   ret : isEnvL bd bd.ret = false
 
@@ -694,7 +700,8 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
     | _ => true) &&
   (bd.blocks.toList.all fun blk => !blk.term.kind.succs.contains bd.entry) &&
   (bd.blocks.toList.all fun blk => match blk.term.kind with
-    | .Call _ _ d _ _ _ | .Handle _ d _ _ => !isEnvL bd d.local
+    | .Call _ _ d _ _ _ | .Handle _ d _ _ | .Resume _ _ d _ _ | .Perform _ _ _ d _ _ =>
+      !isEnvL bd d.local
     | _ => true) &&
   !isEnvL bd bd.ret
 
@@ -704,7 +711,16 @@ theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd 
   obtain ⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩ := h
   refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?blocks, fun b i0 hi0 => ?closed,
     fun b blk hblk hm => ?entry, fun b blk hblk callee args d caps n u hkd => ?dests,
-    fun b blk hblk h d n u hkd => ?hdests, by simpa using hrt⟩
+    fun b blk hblk h d n u hkd => ?hdests, fun b blk hblk kont arg d n u hkd => ?rdests,
+    fun b blk hblk cap op args d n u hkd => ?pdests, by simpa using hrt⟩
+  case rdests =>
+    have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+    rw [hkd] at this
+    simpa using this
+  case pdests =>
+    have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+    rw [hkd] at this
+    simpa using this
   case hdests =>
     have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
     rw [hkd] at this

@@ -137,9 +137,84 @@ theorem deliver_handle (env : Env) (s : State) (i : Nat) (c : List Clause) (o : 
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
-/-- The frames between a frame that returns and the frame that waits for it: none, or
-one `handle` mark (M9). -/
-def MarkList (ms : List SFrame) : Prop := ms = [] ∨ ∃ i c o, ms = [.handle i c o]
+/-- Continuation `k` of `s` has resumed or is dropped, it holds no frame, and it is a
+`once` continuation (M9): the end of its clause only drops it. -/
+def ClauseDone (s : State) (k : Nat) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = [] ∧ r.multi = false
+
+/-- `ClauseDone` holds in a state with the same continuations up to `ContsSame`. -/
+theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
+    ClauseDone s' k := by
+  obtain ⟨r, hr, hst, hfr, hm⟩ := h
+  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2 k r hr
+  refine ⟨r', hr', ?_, hf'.trans hfr, hm'.trans hm⟩
+  rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+  · exact hst
+  · intro h; cases h
+
+/-- The state after the end of the clause of continuation `k` (M9): the continuation
+is dropped. -/
+def dropCont (s : State) (k : Nat) (r : ContRec) : State :=
+  { s with conts := s.conts.set! k { r with st := .dropped } }
+
+/-- The end of a clause keeps the continuations up to `ContsSame`. -/
+theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) : ContsSame s (dropCont s k r) := by
+  refine ⟨by simp [dropCont], fun j q hq => ?_⟩
+  by_cases e : j = k
+  · subst e
+    rw [hr] at hq; cases hq
+    refine ⟨{ r with st := .dropped }, ?_, rfl, rfl, .inr ⟨hst, rfl⟩⟩
+    simp only [dropCont, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+      (lt_of_getElem? hr)]
+  · refine ⟨q, ?_, contSame_refl q⟩
+    simp only [dropCont, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm e)]
+    exact hq
+
+/-- The end of a clause is `Calm`. -/
+theorem calm_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) : Calm s (dropCont s k r) :=
+  ⟨rfl, .inl rfl, contsSame_dropCont hr hst, Nat.le_refl _⟩
+
+/-- `deliver` at a clause mark of a continuation that has resumed (M9): the mark goes,
+the continuation is dropped, and the value goes to the frame below. -/
+theorem deliver_clause (env : Env) (s : State) (k : Nat) (r : ContRec) (g : Frame)
+    (rest : List SFrame) (v : Val) (hfr : s.frames = .clause k :: .code g :: rest)
+    (hr : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hrf : r.frames = []) :
+    StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (deliver env v))
+        (dropCont { s with frames := .code g :: rest } k r) := by
+  unfold deliver
+  rw [deepFuel_succ]
+  conv => lhs; unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+  rw [run_pop _ _ _ hfr]
+  have hr1 : ({ s with frames := .code g :: rest } : State).conts[k]? = some r := hr
+  have hsame : ({ r with frames := [] } : ContRec) = r := by
+    cases r; simp only at hrf; subst hrf; rfl
+  unfold takeFrames dropNow endCont dropFrames
+  simp only [run_bind, run_get, hr1, run_modify, run_pure, hsame]
+  have hk : k < s.conts.size := lt_of_getElem? hr
+  have hrk : s.conts[k] = r := by
+    rw [Array.getElem?_eq_getElem hk] at hr; exact Option.some.inj hr
+  have hset : s.conts.set! k r = s.conts := by
+    simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds, hk, ↓reduceDIte, ← hrk,
+      Array.set_getElem_self]
+  have hst' : (r.st == ContSt.fresh) = false := by
+    cases h : r.st
+    · exact absurd h hst
+    all_goals rfl
+  simp only [hset, hr, hst', Bool.false_eq_true, ↓reduceIte, run_pure, run_bind, run_get, run_modify]
+  have hdf : ∀ t : State, StateT.run (ExceptT.run (dropFrames.go deepFuel env r.frames)) t =
+      (.ok (), t) := by
+    intro t; rw [hrf, deepFuel_succ]; rfl
+  rw [hdf]
+  exact deliver_go_code env _ g rest v rfl 99998 99999
+
+/-- The frames between a frame that returns and the frame that waits for it (M9):
+none, one `handle` mark, or the clause mark of a continuation that has resumed. -/
+def MarkList (s : State) (ms : List SFrame) : Prop :=
+  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ ∃ k, ms = [.clause k] ∧ ClauseDone s k
 
 /-- `Return` of a frame whose result cell holds `v`, to a caller frame that waits in
 a whole plain local of `OwnInv`: the callee's own cells are dropped, the old value of
@@ -147,7 +222,7 @@ the caller's cell is dropped, the result goes to the cell, and the caller goes o
 its next block (M6 part 4). -/
 theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
     (rest : List SFrame) (a : Addr) (v : Val) (l : LocalId) (b : Addr) (old : Val)
-    (n : BlockId) (ms : List SFrame) (hms : MarkList ms)
+    (n : BlockId) (ms : List SFrame) (hms : MarkList s ms)
     (hfr : s.frames = .code f :: (ms ++ .code g :: rest)) (hb : env.prog.bodies[f.body]? = some bd)
     (hret : f.cells[bd.ret]? = some (some a)) (hv : s.heap[a]? = some (some v))
     (hown : OwnInv (storeCell s a .moved))
@@ -166,8 +241,8 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       Calm s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
-  have e : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
-      StateT.run (ExceptT.run (deliver env v)) s2 := by
+  have e0 : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
+      StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } := by
     show StateT.run (ExceptT.run (top >>= fun f => match f.cells[bd.ret]? with
       | some (some a) => load ⟨a, []⟩ >>= fun v => store ⟨a, []⟩ .moved >>= fun _ =>
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
@@ -175,24 +250,39 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
       run_endFrame env _ f bd hb hown hcl hnd]
     rw [run_pop _ (.code f) (ms ++ .code g :: rest) (by rw [frames_endState]; exact hfr)]
-    rcases hms with rfl | ⟨i, c, o, rfl⟩
-    · rfl
-    · exact deliver_handle env _ i c o g rest v rfl
-  have h := deliver_drop env s2 g rest v l b old n rfl hch hp hl ho2 hownP hr
+    rfl
+  -- The marks go: the state `S` at the frame that waits.
+  obtain ⟨S, eS, hSc, hSh, hSk, hScp, hSl, hSf⟩ : ∃ S : State,
+      StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
+        StateT.run (ExceptT.run (deliver env v)) S ∧ Calm s2 S ∧ S.heap = s2.heap ∧
+      S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩
+    · exact ⟨s2, rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact ⟨s2, deliver_handle env _ i c o g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · have hr2 : s2.conts[k]? = some r := by
+        show (endState s1 _).conts[k]? = _
+        rw [endState_eq]; exact hr
+      exact ⟨dropCont s2 k r, deliver_clause env _ k r g rest v rfl hr2 hst hrf,
+        calm_dropCont hr2 hst, rfl, rfl, rfl, rfl, rfl⟩
+  have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by rw [hSl]; exact Nat.le_refl _)
+    hSc.conts
+  have h := deliver_drop env S g rest v l b old n hSf hch hp hl (by rw [hSh]; exact ho2) hownS
+    hr
   unfold Safe at h ⊢
-  rw [e]
+  rw [e0, eS]
   split at h
   · rename_i heq
     rw [heq]
     obtain ⟨ht, hh, hk, hcp, htl, hli, hcm⟩ := h
-    refine ⟨ht, hh, ?_, ?_, htl, ?_, hcm.trans (calm_endState s1 _)⟩
-    · rw [hk]
+    refine ⟨ht, by rw [hh, heap_storeCell_congr (heap_dropBufs_congr _ _ _ _ hSh) b v, hSh], ?_, ?_,
+      htl, ?_, (hcm.trans hSc).trans (calm_endState s1 _)⟩
+    · rw [hk, hSk]
       show (endState s1 (ownList s1 bd f)).kept = s.kept
       rw [kept_endState]; rfl
-    · rw [hcp]
+    · rw [hcp, hScp]
       show (endState s1 (ownList s1 bd f)).capture = s.capture
       rw [capture_endState]; rfl
-    · rw [hli]
+    · rw [hli, hSl]
       show (endState s1 (ownList s1 bd f)).lins = s.lins
       rw [lins_endState]; rfl
   · rename_i heq; rw [heq]; exact h
