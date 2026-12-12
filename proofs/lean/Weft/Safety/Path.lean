@@ -75,6 +75,41 @@ theorem run_load_path (s : State) (a : Addr) (v w : Val) (p : List Nat)
   simp only [run_bind, run_get, hv, hw]
   rfl
 
+/-- The part at a path of `pathKind` of a value of shape `k0` has the shape that
+`pathKind` gives (M6 part 5). -/
+theorem valOk_path : ∀ (ps : List Nat) (k0 k : VTy) (w : Val), ValOk k0 w →
+    pathKind k0 ps = some k → ∃ x, w.get? ps = some x ∧ ValOk k x
+  | [], k0, k, w, hw, hk => by
+    simp only [pathKind, Option.some.injEq] at hk
+    subst hk
+    exact ⟨w, rfl, hw⟩
+  | j :: ps, k0, k, w, hw, hk => by
+    cases k0 with
+    | tuple ks =>
+      cases w with
+      | tuple vs =>
+        simp only [pathKind] at hk
+        split at hk
+        · rename_i k1 hk1
+          obtain ⟨y, hy, hyk⟩ := valOks_get hw hk1
+          obtain ⟨x, hx, hxk⟩ := valOk_path ps k1 k y hyk hk
+          exact ⟨x, by simp [Val.get?, Val.part?, hy, hx], hxk⟩
+        · cases hk
+      | _ => exact hw.elim
+    | strct a ks =>
+      cases w with
+      | strct a' vs l =>
+        obtain ⟨-, -, hvs⟩ := hw
+        simp only [pathKind] at hk
+        split at hk
+        · rename_i k1 hk1
+          obtain ⟨y, hy, hyk⟩ := valOks_get hvs hk1
+          obtain ⟨x, hx, hxk⟩ := valOk_path ps k1 k y hyk hk
+          exact ⟨x, by simp [Val.get?, Val.part?, hy, hx], hxk⟩
+        · cases hk
+      | _ => exact hw.elim
+    | _ => simp [pathKind] at hk
+
 /-- The loop of `evalPlace` on `Field` and `Variant` steps from a value of shape
 `pk`: no UB, the state stays, and the place has a value of the shape at the end. -/
 theorem path_loop (F : Proj → Ptr → M (ForInStep Ptr)) (s : State) (a : Addr) (v : Val)
@@ -181,13 +216,16 @@ theorem evalPlace_path (s : State) (f : Frame) (l : LocalId) (a : Addr) (v : Val
       simp only [this, ↓reduceIte, run_bind]
       trivial
 
-/-- The place `(*r).ps` of a plain reference local `r` that holds a reference to cell
-`b`, with `Field` and `Variant` steps after the dereference: no UB, the state stays,
-and the place is in `b` with a value of the shape that `projKind` gives. -/
-theorem evalPlace_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (w : Val) (n : Nat)
-    (ht : TopIs s f) (hl : PlainLocal f r a) (hv : s.heap[a]? = some (some (.ref ⟨b, []⟩)))
-    (hw : s.heap[b]? = some (some w)) (ps : Array Proj) (rest : List Proj)
-    (hps : ps.toList = .Deref .Ref :: rest) (k0 k : VTy) (hw0 : ValOk k0 w)
+/-- The place `(*r).ps` of a plain reference local `r` that holds a reference to the
+part at path `qs` of cell `b`, with `Field` and `Variant` steps after the dereference:
+no UB, the state stays, and the place is in `b` with a value of the shape that
+`projKind` gives. -/
+theorem evalPlace_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (qs : List Nat)
+    (w x : Val) (n : Nat)
+    (ht : TopIs s f) (hl : PlainLocal f r a) (hv : s.heap[a]? = some (some (.ref ⟨b, qs⟩)))
+    (hw : s.heap[b]? = some (some w)) (hx : w.get? qs = some x) (ps : Array Proj)
+    (rest : List Proj)
+    (hps : ps.toList = .Deref .Ref :: rest) (k0 k : VTy) (hw0 : ValOk k0 x)
     (hk : projKind (.ty k0) rest = some k) :
     Safe (evalPlace.go (n + 1) ⟨r, ps⟩) s fun q s' => s' = s ∧ q.addr = b ∧
       ∃ w', w.get? q.path = some w' ∧ ValOk k w' := by
@@ -197,7 +235,7 @@ theorem evalPlace_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (w : 
   simp only [run_bind, run_top s f ht, hl.copyEnv, hl.view]
   simp only [run_cellOf s f r a ht hl.cell, run_pure, hps, List.forIn_cons]
   simp only [run_bind, run_load s a _ hv]
-  refine path_loop _ s b w hw (fun i p => rfl) ?_ rest ⟨b, []⟩ (.ty k0) w k rfl rfl hw0 hk
+  refine path_loop _ s b w hw (fun i p => rfl) ?_ rest ⟨b, qs⟩ (.ty k0) x k rfl hx hw0 hk
   rintro j p w' hw' ⟨a', j', ws, rfl⟩
   unfold Safe
   simp only [run_bind, hw']
@@ -210,15 +248,17 @@ theorem evalPlace_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (w : 
       trivial
 
 /-- A copy of `(*r).ps` reads a value of the shape that `projKind` gives. -/
-theorem readOperand_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (w : Val)
-    (ht : TopIs s f) (hl : PlainLocal f r a) (hv : s.heap[a]? = some (some (.ref ⟨b, []⟩)))
-    (hw : s.heap[b]? = some (some w)) (ps : Array Proj) (rest : List Proj)
-    (hps : ps.toList = .Deref .Ref :: rest) (k0 k : VTy) (hw0 : ValOk k0 w)
+theorem readOperand_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (qs : List Nat)
+    (w x : Val)
+    (ht : TopIs s f) (hl : PlainLocal f r a) (hv : s.heap[a]? = some (some (.ref ⟨b, qs⟩)))
+    (hw : s.heap[b]? = some (some w)) (hx : w.get? qs = some x) (ps : Array Proj)
+    (rest : List Proj)
+    (hps : ps.toList = .Deref .Ref :: rest) (k0 k : VTy) (hw0 : ValOk k0 x)
     (hk : projKind (.ty k0) rest = some k) :
     Safe (readOperand (.Copy ⟨r, ps⟩)) s fun x s' => s' = s ∧ ValOk k x := by
   refine (safe_congr _ (evalPlace.go (99999 + 1) ⟨r, ps⟩ >>= load) s _ rfl).mpr ?_
   refine safe_bind _ _ s _ _
-    (evalPlace_deref s f r a b w 99999 ht hl hv hw ps rest hps k0 k hw0 hk) ?_
+    (evalPlace_deref s f r a b qs w x 99999 ht hl hv hw hx ps rest hps k0 k hw0 hk) ?_
   rintro ⟨qa, qp⟩ s' ⟨rfl, hqa, w', hw', hwk⟩
   simp only at hqa; subst hqa
   unfold Safe

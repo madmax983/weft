@@ -4,15 +4,20 @@ Writes through references (Track M, stage M6 part 3, `docs/plan/lean-soundness.m
 
 `(*r).ps = rv`: `r` is a whole reference local with a value, its target shape `k0`
 is a unique shape (no enum), `ps` names a part of shape `kf`, and `rv` gives a value
-of shape `kf`. The write changes the target cell `b`, which can be a cell of a frame
-below. The cell keeps a value of shape `k0` (`valOk_set`, `Keeps`), so the frame
-invariant and the footprint hold (`deref_assign_step`).
+of shape `kf`. The value of `r` is a reference to the part at path `qs` of cell `b`
+(M6 part 5: `qs` is not empty for a reference to a part), so the write changes the
+part at path `qs ++ ps` of `b`. Cell `b` can be a cell of a frame below. The root
+shape of `b` is unique and flat (`RefAt`), so the cell keeps a value of the root
+shape (`valOk_set`, `Keeps`), and the frame invariant and the footprint hold
+(`deref_assign_step`).
 -/
 import Weft.Safety.RefStmt
 
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
+
+variable {O : Addr → Prop}
 
 /-- A store to a path of a cell whose value has the path. -/
 theorem run_store_path (s : State) (b : Addr) (w w' v : Val) (p : List Nat)
@@ -22,23 +27,10 @@ theorem run_store_path (s : State) (b : Addr) (w w' v : Val) (p : List Nat)
   simp only [run_bind, run_get, hw, hs]
   rfl
 
-theorem refKindOf_depth {tys : Tys} {bd : Body} {r : LocalId} {k : VTy}
-    (h : refKindOf tys bd r = some k) : k.depth ≤ flatDepth := by
-  unfold refKindOf at h
-  split at h
-  · split at h
-    · split at h
-      · split at h
-        · cases h; assumption
-        · cases h
-      · cases h
-    · cases h
-  · cases h
-
 /-- A store of a value of a unique flat shape `k` to a cell with a value of shape
 `k`: each cell keeps its value or its shape. -/
 theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
-    (hs : k.uniq = true ∧ k.depth ≤ flatDepth)
+    (hs : k.uniq = true ∧ k.flat)
     (hw : s.heap[b]? = some (some w)) (hwk : ValOk k w) (hvk : ValOk k v) (x : Addr) :
     Keeps s (storeCell s b v) x := by
   have hb : b < s.heap.size := lt_of_getElem? hw
@@ -49,9 +41,9 @@ theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
 
 /-- The footprint of a shape-keeping store. -/
 theorem foot_shape (f : Frame) {s : State} {b : Addr} {k : VTy} {w v : Val}
-    (hs : k.uniq = true ∧ k.depth ≤ flatDepth) (hw : s.heap[b]? = some (some w))
-    (hwk : ValOk k w) (hvk : ValOk k v) : Foot f s (storeCell s b v) :=
-  ⟨by simp [storeCell], fun x _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
+    (hs : k.uniq = true ∧ k.flat) (hw : s.heap[b]? = some (some w))
+    (hwk : ValOk k w) (hvk : ValOk k v) : Foot f O s (storeCell s b v) :=
+  ⟨by simp [storeCell], fun x _ _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
     calm_same rfl rfl⟩
 
 /-- The check of a write through a reference: `(*r).ps = rv`, where `r` has a cell
@@ -100,7 +92,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (p : Place)
     (rv : Rvalue) (h : derefAssignOk tys bd c i p rv = true) :
     Safe (execStmt env bd (.Assign p rv)) s fun _ s' =>
-      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign p rv))) ∧ Foot f s s' := by
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign p rv))) ∧ Foot f O s s' := by
   obtain ⟨rest, hp, hcl, hi1, k0, kf, hk, hu, hkf, hrv⟩ := derefAssignOk_spec h
   obtain ⟨r, ps⟩ := p
   simp only at hp hcl hi1 hk
@@ -116,26 +108,37 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     exact run_usesOnly _ _ (usesOnly_readOps _)
   rw [hops]
   refine (safe_congr _ _ s _ e).mpr ?_
-  refine safe_bind _ _ s _ _ (rvKindM_step env htys hinv rv kf hrv) ?_
+  refine safe_bind _ _ s _ _ (rvKindM_step (O := O) env htys hinv rv kf hrv) ?_
   rintro v s1 ⟨hvk, hinv1, hfoot⟩
   obtain ⟨a, u, ha, hu1, hra⟩ := hinv1.refs r hi1 (by rw [hk]; rfl)
-  obtain ⟨k', b, w, hk', rfl, hw, hwk, -⟩ := hra
+  obtain ⟨k', b, ps0, w, kr, hk', rfl, hw, hwk, hpk, hu0, hwhere⟩ := hra
   rw [hk] at hk'; cases hk'
-  have hd : k0.depth ≤ flatDepth := refKindOf_depth hk
-  have hwf : Flat w := flat_of_valOk hwk hd
-  refine safe_bind _ _ s1 _ _ (evalPlace_deref s1 f r a b w 99999 hinv1.top
-    (plain_of_inv hinv1 ha) hu1 hw ps rest hp k0 kf hwk hkf) ?_
+  have hcb : IsCell s1 b := by
+    rcases hwhere with ⟨x, -, hx, -⟩ | ⟨-, w0, hw0, l0, hl0⟩
+    · exact isCell_top hinv1.top hx
+    · exact ⟨w0, List.mem_of_mem_tail hw0, l0, hl0⟩
+  have hd : k0.flat := refKindOf_depth hk
+  -- The root shape is unique and flat.
+  have hr : kr.uniq = true ∧ kr.flat := by
+    rcases hu0 with rfl | h
+    · simp only [pathKind, Option.some.injEq] at hpk; subst hpk; exact ⟨hu, hd⟩
+    · exact h
+  obtain ⟨y, hy, hyk⟩ := valOk_path ps0 kr k0 w hwk hpk
+  have hwf : Flat w := flat_of_valOk hwk hr.2
+  refine safe_bind _ _ s1 _ _ (evalPlace_deref s1 f r a b ps0 w y 99999 hinv1.top
+    (plain_of_inv hinv1 ha) hu1 hw hy ps rest hp k0 kf hyk hkf) ?_
   rintro ⟨qa, qp⟩ s2 ⟨rfl, hqa, x, hx, hxk⟩
   simp only at hqa hx
   subst hqa
-  obtain ⟨w', hset, hw'k⟩ := valOk_set qp k0 w x v kf hu hwk hx hxk hvk
+  obtain ⟨w', hset, hw'k⟩ := valOk_set qp kr w x v kf hr.1 hwk hx hxk hvk
   have hxf : Flat x := data_get qp flatDepth w x hwf hx
   unfold Safe
   simp only [run_bind, run_load_path s2 qa w x qp hw hx, run_dropVal_flat x s2 hxf,
     run_store_path s2 qa w w' v qp hw hset]
-  refine ⟨?_, foot_trans hfoot (foot_shape f ⟨hu, hd⟩ hw hwk hw'k)⟩
-  exact inv_keep hinv1 hinv1.top (fun _ y _ => ⟨keeps_storeCell ⟨hu, hd⟩ hw hwk hw'k y, rfl⟩)
+  refine ⟨?_, foot_trans hfoot (foot_shape f hr hw hwk hw'k)⟩
+  exact inv_keep hinv1 hinv1.top (fun _ y _ => ⟨keeps_storeCell hr hw hwk hw'k y, rfl⟩)
     (by simpa [storeCell] using hinv1.ksz) rfl
-    (fun _ _ _ y _ => keeps_storeCell ⟨hu, hd⟩ hw hwk hw'k y)
+    (fun _ _ _ y _ => keeps_storeCell hr hw hwk hw'k y)
+    (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2))
 
 end Weft.Safety

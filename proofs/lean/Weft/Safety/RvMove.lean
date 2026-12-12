@@ -14,6 +14,8 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 /-- The shape of an operand of the fragment in init state `i`, with moves of whole
 locals. No reference local with a value can point to a local that is moved
 (stage M6, `freeOf`). -/
@@ -65,7 +67,7 @@ invariant with the init state after its ops, and a footprint in the frame. -/
 theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (o : Operand) (k : VTy) (h : opKindM tys bd i o = some k) :
     Safe (readOperand o) s fun v s' =>
-      ValOk k v ∧ FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f s s' := by
+      ValOk k v ∧ FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f O s s' := by
   cases o with
   | Move p =>
     obtain ⟨l, proj⟩ := p
@@ -77,7 +79,7 @@ theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ :=
-        move_inv hinv l hi (refKindOf_of_kind h) hfree
+        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) hfree
       rw [h] at hk'; cases hk'
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv, run_kill_use]
@@ -101,7 +103,7 @@ theorem opsKindM_step {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
     ∀ (os : List Operand) (i : Cells) (s : State) (ks : List VTy),
       FrameInv tys bd s f c i → opsKindM tys bd i os = some ks →
       Safe (os.mapM readOperand) s fun vs s' =>
-        ValOks ks vs ∧ FrameInv tys bd s' f c (i.run (os.flatMap Operand.initOps)) ∧ Foot f s s'
+        ValOks ks vs ∧ FrameInv tys bd s' f c (i.run (os.flatMap Operand.initOps)) ∧ Foot f O s s'
   | [], i, s, ks, hinv, h => by
     simp only [opsKindM, Option.some.injEq] at h
     subst h
@@ -112,7 +114,7 @@ theorem opsKindM_step {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
     · rename_i k ks' hk hks
       cases h
       rw [List.mapM_cons]
-      refine safe_bind _ _ s _ _ (opKindM_step hinv o k hk) ?_
+      refine safe_bind _ _ s _ _ (opKindM_step (O := O) hinv o k hk) ?_
       rintro v s1 ⟨hv, hinv1, hf1⟩
       refine safe_bind _ _ s1 _ _ (opsKindM_step os _ s1 ks' hinv1 hks) ?_
       rintro vs s2 ⟨hvs, hinv2, hf2⟩
@@ -126,7 +128,7 @@ theorem rvKind_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
     (h : rvKind tys bd i rv = some k) :
     Safe (evalRvalue env rv) s fun v s' =>
-      ValOk k v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f s s' := by
+      ValOk k v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
   refine safe_mono _ s _ _ (rvKind_safe env htys hinv rv k h) fun v s' ⟨hs, hv⟩ => ?_
   subst hs
   rw [run_usesOnly i _ (usesOnly_rvInit rv k h)]
@@ -138,7 +140,7 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue)
     (k : VTy) (h : rvKindM tys bd i rv = some k) :
     Safe (evalRvalue env rv) s fun v s' =>
-      ValOk k v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f s s' := by
+      ValOk k v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
   match rv, h with
   | .Use o, h =>
     simp only [rvKindM] at h
@@ -150,7 +152,7 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     · rename_i ho
       cases h
       simp only [evalRvalue]
-      refine safe_bind _ _ s _ _ (opKindM_step hinv o .int ho) ?_
+      refine safe_bind _ _ s _ _ (opKindM_step (O := O) hinv o .int ho) ?_
       rintro a s1 ⟨ha, hinv1, hf1⟩
       obtain ⟨x, rfl⟩ := valOk_int.mp ha
       refine (safe_congr _ (checkInt t (-x)) s1 _ rfl).mpr ?_
@@ -163,7 +165,7 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     · rename_i ho
       cases h
       simp only [evalRvalue]
-      refine safe_bind _ _ s _ _ (opKindM_step hinv o .bool ho) ?_
+      refine safe_bind _ _ s _ _ (opKindM_step (O := O) hinv o .bool ho) ?_
       rintro a s1 ⟨ha, hinv1, hf1⟩
       obtain ⟨x, rfl⟩ := valOk_bool.mp ha
       exact ⟨trivial, hinv1, hf1⟩
@@ -177,9 +179,9 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         have he' : kx = ky := by simpa using he
         subst he'
         simp only [evalRvalue]
-        refine safe_bind _ _ s _ _ (opKindM_step hinv x kx hx) ?_
+        refine safe_bind _ _ s _ _ (opKindM_step (O := O) hinv x kx hx) ?_
         rintro a s1 ⟨ha, hinv1, hf1⟩
-        refine safe_bind _ _ s1 _ _ (opKindM_step hinv1 y kx hy) ?_
+        refine safe_bind _ _ s1 _ _ (opKindM_step (O := O) hinv1 y kx hy) ?_
         rintro b s2 ⟨hb, hinv2, hf2⟩
         refine safe_mono _ s2 _ _ (binary_kind op t kx a b s2 ha hb k h) fun v s3 ⟨h3, hv⟩ => ?_
         subst h3
@@ -194,7 +196,7 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       simp only [rvKindM, Option.map_eq_some_iff] at h
       obtain ⟨ks, hks, rfl⟩ := h
       simp only [evalRvalue]
-      refine safe_bind _ _ s _ _ (opsKindM_step _ i s ks hinv hks) ?_
+      refine safe_bind _ _ s _ _ (opsKindM_step (O := O) _ i s ks hinv hks) ?_
       rintro vs s1 ⟨hvs, hinv1, hf1⟩
       exact safe_pure _ _ _ ⟨hvs, hinv1, hf1⟩
     | Struct t =>
@@ -207,7 +209,7 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
           obtain ⟨args, d, ht, hd, hl⟩ := vtyOf_strct heq
           subst htys
           simp only [evalRvalue]
-          refine safe_bind _ _ s _ _ (opsKindM_step _ i s ks hinv hks) ?_
+          refine safe_bind _ _ s _ _ (opsKindM_step (O := O) _ i s ks hinv hks) ?_
           rintro vs s1 ⟨hvs, hinv1, hf1⟩
           unfold Safe
           simp only [run_bind, adtOf, ht, hd, hl, Bool.false_eq_true, ↓reduceIte, run_pure]
@@ -226,7 +228,7 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
             obtain ⟨args, ht⟩ := vtyOf_enm heq
             subst htys
             simp only [evalRvalue]
-            refine safe_bind _ _ s _ _ (opsKindM_step _ i s ks hinv hks) ?_
+            refine safe_bind _ _ s _ _ (opsKindM_step (O := O) _ i s ks hinv hks) ?_
             rintro vs s1 ⟨hvs, hinv1, hf1⟩
             unfold Safe
             simp only [run_bind, adtOf, ht, run_pure]

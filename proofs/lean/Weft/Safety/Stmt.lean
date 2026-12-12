@@ -7,18 +7,21 @@ an assignment of an rvalue of the fragment to a whole scalar local of the same k
 statement has no UB and keeps the frame invariant, with the cell state moved by the
 cell ops of the statement and the init state moved by its init ops.
 -/
-import Weft.Safety.RefWrite
+import Weft.Safety.VecMove
 
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
+
+variable {O : Addr → Prop}
 
 /-- An assignment of the fragment to a whole local `l`: an rvalue of the shape of `l`,
 or (stage M6) a reference rvalue for a reference local (`refRvOk`). -/
 def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
   (match rvKindM tys bd i rv, kindOf tys bd l with
    | some k, some k' => k == k'
-   | _, _ => false) || refRvOk tys bd i l rv
+   | _, _ => false) || refRvOk tys bd i l rv || vecRvOk tys bd i l rv ||
+    vrefRvOk tys bd i l rv
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
@@ -26,7 +29,8 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
     (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
       assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
   | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l
-  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) && freeOf (targets tys bd) i l
+  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) &&
+    freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l
   | .Print ops => ops.toList.all (showOk tys bd i)
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local
@@ -67,7 +71,7 @@ theorem assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     (hk' : kindOf tys bd l = some k) (hsz : l < i.size) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   have hops : StmtKind.initOps (.Assign ⟨l, #[]⟩ rv) = rv.initOps ++ setOps l := by
     simp [StmtKind.initOps, Place.writeOps]
   have hrun : i.run (rv.initOps ++ setOps l) = (i.run rv.initOps).run (setOps l) := by
@@ -80,12 +84,13 @@ theorem assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
 init ops of the statement, and a footprint in the frame. -/
 theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId) (rv : Rvalue)
-    (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true) :
+    (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true)
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   simp only [assignOk, Bool.or_eq_true] at h
-  rcases h with hm | hm
+  rcases h with ((hm | hm) | hm) | hm
   · split at hm
     · rename_i k k' hk hk'
       have hkk : k = k' := by simpa using hm
@@ -93,6 +98,8 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       exact assign_step env htys hinv l rv k hcl hk hk' hsz
     · cases hm
   · exact ref_assign_step env hinv l rv hcl hsz hm
+  · exact vec_assign_step env hinv l rv hcl hsz hm hO
+  · exact vref_assign_step env hinv l rv hcl hsz hm
 
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
@@ -111,9 +118,10 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
       have hp' : proj = #[] := by simpa using hp
       subst hp'
-      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm)
+      exact safe_mono _ s _ _ (assign_any (O := fun _ => True) env htys hinv l rv hcl hsz hm
+        fun _ _ _ _ _ => trivial)
         (fun _ _ h => ⟨f.cells, h.1⟩)
-    · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst)
+    · exact safe_mono _ s _ _ (deref_assign_step (O := fun _ => False) env htys hinv _ rv hst)
         (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst

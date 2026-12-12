@@ -359,6 +359,143 @@ reference arguments so far (`prot`) are not moved by a later argument (`Pres`,
 Counts: 303 bodies in the scalar fragment, 232 in the program fragment (32 with a
 call).
 
+### 4.4d M6 design, part 4: `Vec` values and their buffers
+
+The corpus uses `Vec` in most bodies that are still out of the fragment: 93 bodies
+stop at a call that gives a `Vec`, and most refused references point to a struct with
+a `Vec` field. A `Vec` value is `.vec a`: the address of a heap buffer that holds
+`.list xs`. The buffer is not the cell of a local. So part 4 adds owned buffers to
+the invariant.
+
+- **The shape.** `VTy.vec k`. `ValOk (.vec k) v` says only that `v` is `.vec a`. It
+  does not read the heap, so each lemma on `ValOk` keeps its form.
+- **The buffers of a value.** `bufs h k v : Option (List Addr)` gives the buffers that
+  value `v` of shape `k` owns in heap `h`: for a `Vec`, its buffer `a`, which holds
+  `.list xs` with each element of shape `k`, and then the buffers of the elements. It
+  is `none` if a buffer is missing. The recursion is on `k`, so it ends.
+- **Tree values.** A cell holds a value that `dropVal` can run on with no fault: data,
+  or a `Vec` and the data in it (`Tree`, in place of `Flat`). `dropVal` on a tree frees
+  each buffer of `bufs` and changes no other cell.
+- **The buffers of a frame.** `FrameInv` gets a field: the buffers of the values of the
+  locals with a value (`frameBufs`) have no repeats, are in the heap, are not kept and
+  are not a cell of a frame. `StackInv` gets the rule that the buffers of two frames
+  are different.
+- **The footprint.** `Foot f B s s'` takes the buffers `B` of frame `f` before the step:
+  a cell that is not a cell of `f` and not in `B` keeps its value (`Keeps`). A step can
+  free a buffer of `B` (a drop) or change it (a push), and can make new buffers.
+- **The statements.** A move of a whole `Vec` local moves the ownership: the buffers
+  stay the same set. `Drop x` of a whole local frees its buffers (`dropVal`). A copy of
+  a `Vec` is not in the fragment (a `Vec` is not `Copy`).
+- **The natives.** A call of `Vec.new` gives a new buffer. `Vec.push(&v, x)` and
+  `Vec.len(&v)`, where `v` is a whole local of the frame, change or read the buffer of
+  `v` only. A call of a native is one step of the frame (no new frame).
+- **Calls.** A `Vec` argument moves its buffers from the caller to the callee, and a
+  `Vec` result moves them back.
+- **Not in part 4.** A write to a `Vec` through a reference parameter (`push` on a
+  `&Vec` of the caller), references to elements (`Vec.get`, `v[i]`), slices, and
+  `Box` and `Rc` (stage M11).
+
+Steps: (A) the shape, `bufs` and `Tree`, with no new body in the fragment; (B) the
+invariant and the footprint with buffers; (C) `Vec.new`, `Drop` and moves; (D) `push`
+and `len`; (E) calls; (F) reads of elements.
+
+As built (steps A to C3). `VTy.vec` and `VTy.flat` (a shape with no `Vec`) are in
+`Weft/Safety/VTy.lean`; `vecOf` gives the element shape of a local of type `Vec<T>`.
+`Weft/Safety/Bufs.lean` has `bufs` and `treeBufs`, and the invariant `OwnInv`: the
+buffers that a cell owns (`bufsAt`) have no repeats, are in the heap, are not cells and
+are not owned by two cells. `Weft/Safety/Own.lean` keeps `OwnInv` over stores, new cells
+and freed cells. `Foot f O` takes the set `O` of buffers that a step can change: the
+stack passes the buffers of the cells of `f`. `FrameInv.live` uses `CellVal` (a flat
+value, or `.vec b` for a `Vec` local) and `FrameInv.vecs` says that a `Vec` local with
+a value holds `.vec b`. `Weft/Safety/Drop.lean`: `Dead x` of any local and the end of a
+frame free the buffers of the dropped cells (`dropState`, `endState`, `run_dead_drop`,
+`run_endFrame`). `Weft/Safety/Native.lean`: a call of `Vec.new` with a whole `Vec`
+local as destination is one step of the frame (`new_step`); `ProgCheck.newB` puts it in
+the program fragment. Step C4 (`Weft/Safety/VecMove.lean`): `l = move x` of whole
+`Vec` locals moves the buffer and kills `x` (`kill_inv`, `vec_assign_step`). Step D:
+a receiver is a local of type `&Vec<T>` (`vrefOf`, with a flat `T`). `r = &x` stores a
+reference to the cell of a `Vec` local `x` (`vref_assign_step`). `FrameInv.vrefs` says
+that a receiver with a value points to one of its targets; the target can be dead, so
+`Dead x` uses `freeOfR` and does not ask that a receiver of `x` has no value. A call of
+`Vec.push` or `Vec.len` (`Weft/Safety/Push.lean`, `push_step`, `len_step`) moves the
+receiver and asks that each target of the receiver has a value; `push` writes only the
+buffer of the target (`inv_bufStore`, `foot_bufStore`). `ProgCheck.pushB` and `lenB` put
+them in the program fragment. Mutations m6j, m6k. Step E1: a call of a body can give a
+`Vec` result to a whole `Vec` local (`RetOk`, `ProgCheck.retB`). At the `Return`, the
+callee's result cell holds `.vec b0`; its buffers go to the caller's cell, and the old
+value of that cell is dropped (`return_drop`, `stack_return`). Mutation m6l. Step E2
+(`Weft/Safety/Loose.lean`): a call argument can be a move of a whole `Vec` local for a
+`Vec` parameter of the same element shape (`ArgsTyped`, `vecArg_safe`). While the
+arguments are read, no cell owns the buffers of the values so far: `Loose` says that
+they are all different, not cells, in the heap and not kept, and each read keeps this
+(`loose_moveOut`). At the entry of the callee, each new cell owns the buffers of its
+argument (`foldl_argStep_heap`, `own_extend_loose`). Mutations m6m, m6n. Counts: 333
+bodies in the scalar fragment, 256 in the program fragment (53 with a call).
+
+Step F moves to M11. A read of an element `copy v[t]` loads the path `[i]` of the
+buffer, and the machine gives UB when `i` is out of range. The IR builder puts
+`Bounds(v, copy t)` (a fault when `i` is out of range) just before the read, so the
+proof needs a flow fact: "`t` is in the range of `v`" from the `Bounds` statement to
+the read, and the element shapes in the buffer. M11 has `Bounds` and iterators, so the
+reads of elements go there. No body of the corpus has a read of an element as its only
+reason to be out of the fragment (2026-12-11).
+
+### 4.4e M6 design, part 5: references to parts of a value
+
+After part 4, the most frequent statement that is the only reason for a body to be out
+of the fragment is `r = &x.ps` (a reference to a field path of a local, 18 bodies) and
+`r = &(*r').ps` (a reference to a part through a reference, 11 bodies).
+
+- **The value of a reference.** A reference is `.ref ⟨b, ps⟩`: cell `b` and the path
+  `ps` of field indexes. `RefAt` gets the path: the value `w` of cell `b` has the root
+  shape `k0`, `projKind k0 ps = some k` (field steps only, no `Variant` step), and
+  `w.get? ps` is a value of shape `k`, the target shape of `r`. Part 1 to part 3 are
+  the case `ps = []`.
+- **Why the root shape.** A write to the root that keeps a value of shape `k0` keeps the
+  path: with field steps only, `projKind` gives the part for each value of shape `k0`
+  (`valOk_get`). So `Keeps` (a cell keeps its value, or a value of one unique shape)
+  keeps each part reference into the cell, also into a frame below.
+- **The statements.** `r = &x.ps` with `x` a whole local of shape `k0` with a value:
+  `r` gets `.ref ⟨b, ps⟩`, and `x` is a target of `r` (`refEdges` adds the root of the
+  place). `r = &(*r').ps` adds `ps` to the path of the value of `r'`. A read
+  `copy (*r).qs` loads `ps ++ qs`. A write `(*r).qs = v` (part 3) writes the path
+  `ps ++ qs`, and the root keeps its shape.
+- **Invalidation.** It is on the root local, as in part 1: a move, a `Dead` or a `Live`
+  of `x` asks that no reference with a value can point to `x` (`freeOf`).
+- **Arguments.** `RefArg` gets the path, so a reference to a part can go to a reference
+  parameter.
+- **Writes and unique shapes.** A write `(*r).qs = v` sets the part at `ps ++ qs`. In
+  the frame of `r`, the root keeps shape `k0` for each `k0` (`pathKind` has field steps
+  only), so the other references into the root stay good. A cell of a frame below must
+  keep its value or a value of one unique shape (`Keeps`), because an enum value has
+  more than one shape. So `RefAt` for a cell of a frame below asks `ps = [] ∨
+  k0.uniq`, and a reference argument whose targets can have a root that is not unique
+  must point to the whole root (the check: each target `x` of `r` has
+  `kindOf x = refKindOf r`, or a unique `kindOf x`).
+
+Steps: (A) the path in `RefAt` and `RefArg`, with only `ps = []` made; (B) `r = &x.ps`;
+(C) `r = &(*r').ps`; (D) reads and writes through a part reference.
+
+As built (steps A to D):
+
+- `RefAt` (`Inv.lean`) holds `.ref ⟨b, ps⟩`, a root shape `k0` with `ValOk k0 w`,
+  `pathKind k0 ps = some k`, and `ps = [] ∨ (k0.uniq ∧ k0.flat)`. The last condition is
+  for each non-empty path, not only for a cell of a frame below: it is simpler, and a
+  local of the fragment has a flat shape (`kindOf`). `RefArg` (`Entry.lean`) carries
+  the same facts (`PartOk`).
+- `refRvOk` (`RefStmt.lean`) accepts `&x.ps` with `fieldPath` (`Field` steps only) and
+  `&(*r').ps` with `derefPath`. A non-empty path asks for a unique root shape. The
+  machine gives `.ref ⟨a, ps⟩` and `.ref ⟨b, qs ++ ps⟩` (`run_ref_path`,
+  `run_reborrow_path`, `fields_loop`); `pathKind_append` gives the shape of the part.
+  `refEdges` adds the root local, or the targets of `r'`.
+- Reads `copy (*r).qs` and writes `(*r).qs = v` use the path `ps ++ qs` of the root
+  (`readOperand_deref`, `deref_assign_step` with `valOk_set` on the root shape).
+- Yield: `tests/programs/268_scalar_refs.wf` has the new forms (2 more bodies). Most
+  other bodies with a reference to a part stay out for other reasons: the root is a
+  struct with a `Vec` field (not flat), or the place is a field of a closure
+  environment (`field.deref`, stage M9). `weftir why` now prints all projections of a
+  reference rvalue.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

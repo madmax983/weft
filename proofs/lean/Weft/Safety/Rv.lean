@@ -54,7 +54,7 @@ def binKind (op : BinOp) (kx : VTy) : Option VTy :=
 /-- An operand of the fragment whose text `showVal` gives with no UB. -/
 def showOk (tys : Tys) (bd : Body) (i : Cells) (o : Operand) : Bool :=
   match opKind tys bd i o with
-  | some k => k.adtsIn tys && decide (k.depth ≤ flatDepth)
+  | some k => k.adtsIn tys && decide k.flat
   | none => false
 
 /-- The kind of an rvalue of the fragment in init state `i`. -/
@@ -102,14 +102,15 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         split at h
         · rename_i k0 rest hr hps
           obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs l hi (by simp [hr])
-          obtain ⟨k1, b, w, hk1, hvb, hw, hwk, -⟩ := hra
+          obtain ⟨k1, b, qs, w, kr, hk1, hvb, hw, hwk, hpk, -, -⟩ := hra
           rw [hr] at hk1; cases hk1; subst hvb
-          exact readOperand_deref s f l a b w hinv.top (plain_of_inv hinv ha) hv hw proj rest
-            hps k0 k hwk h
+          obtain ⟨x, hx, hxk⟩ := valOk_path qs kr k0 w hwk hpk
+          exact readOperand_deref s f l a b qs w x hinv.top (plain_of_inv hinv ha) hv hw hx proj
+            rest hps k0 k hxk h
         · cases h
       | some k0 =>
         rw [hk0] at h
-        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0)
+        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0)
         rw [hk0] at hk'
         cases hk'
         exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk h
@@ -258,7 +259,13 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
             · simp [Option.map_eq_some_iff] at h
             · split at h
               · cases h
-              · split at h <;> cases h
+              · split at h
+                · cases h
+                · split at h
+                  · split at h
+                    · simp [Option.map_eq_some_iff] at h
+                    · cases h
+                  · cases h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
@@ -292,7 +299,13 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
               exact ⟨args, rfl⟩
             · split at h
               · cases h
-              · split at h <;> cases h
+              · split at h
+                · cases h
+                · split at h
+                  · split at h
+                    · simp [Option.map_eq_some_iff] at h
+                    · cases h
+                  · cases h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
