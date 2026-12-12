@@ -66,8 +66,10 @@
 //! places as built"): a place with a wildcard step or a side of a split
 //! gives a wildcard group (`EmbedGroup::wild`): the labels before that step,
 //! and each group at or below them (`group_path`). The mirror takes the two
-//! sides of a split as places that overlap. A one-place wildcard is
-//! still out. A binding covers a wildcard source only with a wildcard group
+//! sides of a split as places that overlap. A one-place wildcard step
+//! (the place of the result of one call) is a wildcard step in a second
+//! mirror (`Labels`, "One-place wildcard places as wildcard groups"): the
+//! mirror is used only if `embed_errors` and `accepts` hold for it. A binding covers a wildcard source only with a wildcard group
 //! at or above it (`from_source`, `covers`). A call does not invalidate a
 //! reference through an explicit argument that is the reference itself
 //! (rule 4 of W0301), and the anchor of a result does not count the
@@ -186,8 +188,11 @@ pub type Out = &'static str;
 /// With `fine` (the second field), a side of a split is the group of the
 /// elements of its collection, and an inline field is a group of its own
 /// ([`group_path`]).
+///
+/// With `one` (the third field), a one-place wildcard step is a wildcard
+/// step ([`group_path`]).
 #[derive(Default)]
-struct Labels(BTreeMap<Vec<Step>, u32>, bool);
+struct Labels(BTreeMap<Vec<Step>, u32>, bool, bool);
 
 impl Labels {
     /// The label of segment `seg`.
@@ -230,8 +235,13 @@ const fn into_kid(s: &Step) -> bool {
 /// a part above a reference, and only if the check of the embedding and
 /// `accepts` hold. A one-place
 /// wildcard step (the place of one reference, such as the result of one
-/// call) is not in the fragment: the checker compares the places inside one
-/// one-place wildcard place by their steps (`same_one`).
+/// call) is not a group path: the checker compares the places inside one
+/// one-place wildcard place by their steps (`same_one`). With the third
+/// flag of [`Labels`], it is a wildcard step: the wildcard group at its
+/// base holds each place that the one-place wildcard place can be, so the
+/// mirror has more invalidations than the checker. [`mirrors`] uses these
+/// groups only for a body that the other groups put out with this reason,
+/// and only if the check of the embedding and `accepts` hold.
 fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<PathOf, Out> {
     let mut full = Vec::new();
     let mut base: Option<Vec<u32>> = None;
@@ -242,8 +252,8 @@ fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<PathOf, Out> {
             StepKind::Variant { .. } => true,
             StepKind::Seg { .. } => false,
         };
-        if is_one_step(s) {
-            return Err("a place that is not a group path");
+        if is_one_step(s) && !labels.2 {
+            return Err(NOT_GROUP_PATH);
         }
         // With fine labels, a side of a split is the group of the elements
         // of its collection: it names some elements, and B1 gives all the
@@ -275,7 +285,7 @@ fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<PathOf, Out> {
             full.push(labels.of(&seg)?);
             seg.clear();
         } else if !inline {
-            return Err("a place that is not a group path");
+            return Err(NOT_GROUP_PATH);
         }
     }
     Ok(match base {
@@ -320,6 +330,7 @@ type PlaceGroup = (PlaceId, usize, Vec<u32>, bool, Vec<u32>);
 fn groups(
     f: &FnFacts,
     fine: bool,
+    one: bool,
 ) -> (
     BTreeMap<VarId, Result<Groups, Out>>,
     PlaceGroups,
@@ -332,7 +343,7 @@ fn groups(
             e.push(p);
         }
     }
-    let mut labels = Labels(BTreeMap::new(), fine);
+    let mut labels = Labels(BTreeMap::new(), fine, one);
     let vars = places
         .into_iter()
         .map(|(v, ps)| (v, group(f, &mut labels, &ps)))
@@ -583,6 +594,10 @@ const COARSE_MORE_PLACES: &str = "a change of one place of a reference with more
 /// group of a reference into another part: B1 changes the whole group, so
 /// it invalidates more than the checker, which compares the places.
 const COARSE_PART_ABOVE: &str = "a change of a part above a reference into another part";
+
+/// A place with a one-place wildcard step, or with a step that is not
+/// inline and not into a child group ([`group_path`]).
+const NOT_GROUP_PATH: &str = "a place that is not a group path";
 
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
@@ -1716,10 +1731,13 @@ pub fn mirrors(
         succs,
         has_pred,
     } = islands(c)?;
-    let (gs, changed, full) = groups(f, false);
+    let (gs, changed, full) = groups(f, false, false);
     // The groups with fine labels ([`Labels`]), for a body that the groups
     // of the facts put out with a change of a part above a reference.
     let mut fine = None;
+    // The groups with one-place wildcard steps as wildcard steps, with the
+    // labels of the facts and with fine labels.
+    let (mut one, mut one_fine) = (None, None);
     let locals = locals_of(c);
     let fact_homes = homes_of(c, &locals);
     let mut out = Vec::with_capacity(entries.len());
@@ -1744,7 +1762,7 @@ pub fn mirrors(
         // of the embedding and `accepts` hold for it.
         let mirror = match mirror {
             Err(why) if why == COARSE_PART_ABOVE => {
-                let (fgs, fchanged, ffull) = fine.get_or_insert_with(|| groups(f, true));
+                let (fgs, fchanged, ffull) = fine.get_or_insert_with(|| groups(f, true, false));
                 match one_body(
                     p,
                     c,
@@ -1757,6 +1775,38 @@ pub fn mirrors(
                     Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => Ok(x),
                     _ => Err(why),
                 }
+            }
+            other => other,
+        };
+        // A one-place wildcard step is not a group path. With `one`, it is
+        // a wildcard step: the mirror then has more invalidations than the
+        // facts (the checker compares the places inside one one-place
+        // wildcard place by their steps, `same_one`). That mirror is used
+        // only if the check of the embedding and `accepts` hold for it. If
+        // that mirror is out or the guard fails, the mirror with fine labels
+        // and `one` is the next try.
+        let mirror = match mirror {
+            Err(why) if why == NOT_GROUP_PATH => {
+                let tries = [false, true].into_iter().map(|fine_one| {
+                    let (ogs, ochanged, ofull) = if fine_one {
+                        one_fine.get_or_insert_with(|| groups(f, true, true))
+                    } else {
+                        one.get_or_insert_with(|| groups(f, false, true))
+                    };
+                    one_body(
+                        p,
+                        c,
+                        gen,
+                        (ogs, &locals, ochanged, ofull),
+                        (b, i == 0),
+                        &nodes,
+                        &succs,
+                    )
+                });
+                tries
+                    .flatten()
+                    .find(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))
+                    .ok_or(why)
             }
             other => other,
         };
