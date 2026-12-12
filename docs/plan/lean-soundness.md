@@ -979,6 +979,26 @@ check at the end of the run (step 2). Mutation m8a.
   call). Most callees that take a linear value read its fields and `Consume` it (step
   2). 215 theorems. Mutations m8d, m8e, m8f.
 
+**As built (part 1, step 2).**
+- Ids in the ownership invariant: `OwnInv.lid` (the id in a cell has a record) and
+  `OwnInv.luniq` (two cells do not hold the same id). A store takes `LinOk` (the id of
+  the new value is in no other cell). The loose values of a call (`Loose`) hold distinct
+  ids that no cell holds (`LooseIds`).
+- Live ids: `FrameInv.owns` says that the id of an owning local with a value is live
+  (`LinLive`). `Foot` gets a linear part, `LinFoot`: a live record stays live, or no
+  cell of a frame below holds its id. `inv_keep` and `chain_keep` take `LinKeepAt` for
+  the cells they keep (by default the linear table is the same); `linKeep_below` gives
+  it from `LinFoot` for the frames below a step. A call reads its arguments with the
+  same table (`mapM_read`), so a linear argument is live at the entry (`LinArg`).
+- `Consume l` of a whole linear local with a value (`stmtFrag`): `consume_step`. The
+  record is live, so there is no linear fault. The machine sets it to consumed and
+  keeps the value in the cell. The init analysis kills the local (`StmtKind.initOps`),
+  so a second `Consume` is not in the fragment. `kill_lin_inv`: no closure keeps a
+  linear local. By `luniq`, the other cells keep live ids.
+- Field reads: `projKind` reads the fields of a linear struct shape.
+- Yield: 476 bodies in the scalar fragment (up from 435), 352 in the program fragment
+  (95 with a call). 217 theorems. Mutations m8g, m8h, m8i.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

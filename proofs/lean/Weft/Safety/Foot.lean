@@ -131,7 +131,13 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
       rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hkept]
       exact foot_withTop f _ s _ (foot_refl f s)
   | .Drop _, hst => cases hst
-  | .Consume _, hst => cases hst
+  | .Consume ⟨l, proj⟩, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨⟨hp, hi⟩, hlk⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hlk
+    exact safe_mono _ s _ _ (consume_step env hinv l hi (lt_of_has hi) hk) (fun _ _ h => h.2)
   | .Uninit p, _ => unfold Safe; rw [run_uninit]; exact foot_refl f s
   | .Mention p, hst =>
     simp only [stmtFrag, Bool.and_eq_true] at hst
@@ -210,7 +216,17 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hkept]
       exact key _ hinv.top
   | .Drop _, hst => cases hst
-  | .Consume _, hst => cases hst
+  | .Consume ⟨l, proj⟩, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨⟨hp, hi⟩, hlk⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hlk
+    refine safe_mono _ s _ _ (consume_step (O := fun _ => True) env hinv l hi (lt_of_has hi) hk)
+      fun _ _ h g hg => ?_
+    have : g = f := topIs_unique hg h.1.top
+    subst this
+    exact fun l a h => Or.inl ⟨l, h⟩
   | .Uninit p, _ =>
     unfold Safe; rw [run_uninit]
     intro g hg

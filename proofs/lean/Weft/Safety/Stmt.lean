@@ -37,6 +37,7 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Print ops => ops.toList.all (showOkV tys bd i)
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local
+  | .Consume p => p.proj.isEmpty && i.has p.local && (linOf tys bd p.local).isSome
   | _ => false
 
 /-- `Uninit` keeps the state: the init analysis ends the value, the machine does
@@ -112,6 +113,12 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   · exact env_vref_assign_step env hinv hvw hvr l rv hcl hsz hm
   · exact lin_assign_any env htys hinv l rv hcl hsz hm
 
+/-- The init ops of `Consume` of a whole local: the use, then the kill. -/
+theorem initOps_consume (i : Cells) (l : LocalId) :
+    i.run (StmtKind.initOps (.Consume ⟨l, #[]⟩)) = i.run [.kill l] := by
+  simp only [StmtKind.initOps, Array.isEmpty_empty, ↓reduceIte, Cells.run, List.foldl_append]
+  exact congrArg (fun u => Cells.run u [.kill l]) (run_usesOnly i _ (usesOnly_readOps _))
+
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys) (st : StmtKind) (hinv : FrameInv tys bd s f c i)
@@ -151,7 +158,16 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz hfree hcf)
       (fun _ _ h => h)
   | .Drop _, hst => cases hst
-  | .Consume _, hst => cases hst
+  | .Consume ⟨l, proj⟩, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨⟨hp, hi⟩, hlk⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hlk
+    have hc : c.run (bd.stmtOps (.Consume ⟨l, #[]⟩)) = c := run_usesOnly c _ (usesOnly_place _)
+    rw [hc, initOps_consume]
+    exact safe_mono _ s _ _ (consume_step (O := fun _ => True) env hinv l hi (lt_of_has hi) hk)
+      (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Uninit p, _ =>
     have hc : c.run (bd.stmtOps (.Uninit p)) = c := run_usesOnly c _ (usesOnly_place p)
     unfold Safe; rw [run_uninit, hc]; exact ⟨f.cells, hinv⟩

@@ -216,3 +216,5 @@ Weft.Safety.inv_lins
 Weft.Safety.flat_of_lin
 Weft.Safety.move_lin_inv
 Weft.Safety.linArg_safe
+Weft.Safety.kill_lin_inv
+Weft.Safety.consume_step
