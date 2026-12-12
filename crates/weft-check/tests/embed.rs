@@ -2707,9 +2707,10 @@ fn main() {}
 /// (`03_modes` `heal_all`), and `world.events.push` kills `e` in
 /// `world.entities[]` (`01_places` `tick`). With fine labels, a side is the
 /// group of the elements, and an inline field is a group below its parent:
-/// the mirrors hold. Two places at or below one unknown place (`WILD`)
-/// stay out (`197_fn_values_across_ops` `clear_picked`): independent
-/// wildcard groups cannot state that one is a field of the other.
+/// the mirrors hold. Two places at or below one unknown place (`WILD`,
+/// `197_fn_values_across_ops` `clear_picked`) are one wildcard group: the
+/// change through one kills the other in the mirror, which then holds
+/// with that larger change (`coarse_gens`).
 #[test]
 fn split_sides_and_inline_fields_have_groups_of_their_own() {
     let read = |name: &str| {
@@ -2733,11 +2734,6 @@ fn split_sides_and_inline_fields_have_groups_of_their_own() {
     let places = read("01_places.wf");
     let modes = read("03_modes.wf");
     let picked = read("197_fn_values_across_ops.wf");
-    // The guard: two places below one unknown place stay out.
-    assert_eq!(
-        body(&picked, "clear_picked").err(),
-        Some("a change of a part above a reference into another part")
-    );
     let get = |src: &str, name: &str| {
         let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
         assert!(
@@ -2749,6 +2745,10 @@ fn split_sides_and_inline_fields_have_groups_of_their_own() {
         m
     };
     let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    // Two places below one unknown place: the mirror states the change
+    // through `r.items` with the larger change, which kills `r`. No node
+    // reads `r` after it, so the mirror holds (`coarse_gens`).
+    get(&picked, "clear_picked");
     // `tick`: the mutable argument of `world.events.push` has a group of
     // its own below the root. With the group of the root, it kills `e`.
     let m = get(&places, "tick");
@@ -2921,16 +2921,96 @@ fn one_place_wildcards_are_wildcard_groups_when_the_mirror_holds() {
         assert!(fails(&bad), "{name}: a child group, not a wildcard group");
     }
     // The guard: the checker rejects `kids` (W0301), so its mirror with
-    // wildcard groups fails `accepts` and the body stays out. `count` is
-    // clean, but the change through `b.items` kills `b` in B1: the two
-    // places are in one wildcard group, and B1 has no depth below it.
-    for name in ["kids", "count"] {
-        assert_eq!(
-            body(&wild, name).err(),
-            Some("a place that is not a group path"),
-            "{name}"
-        );
-    }
+    // wildcard groups fails `accepts` and the body stays out.
+    assert_eq!(
+        body(&wild, "kids").err(),
+        Some("a place that is not a group path")
+    );
+}
+
+/// A change through a place below one unknown place (`docs/plan/core-ir.md`
+/// 6, "Changes below one wildcard group"). In `count`, `b` and `b.items`
+/// are places in one one-place wildcard place: the checker compares them by
+/// their steps (`same_one`), and the change through `b.items` leaves `b`
+/// valid. In the mirror the two references have one wildcard group, so the
+/// change kills `b` (a kill by overlap): B1 states the change with more
+/// invalidations than the checker. The mirror then gets these
+/// invalidations in its `gen` facts (`coarse_gens`), and `ir_refine`
+/// lets the mirror have more. No node reads `b` after the change, so the
+/// mirror holds. `read_after` reads `b` after the change: the checker
+/// accepts it, but the mirror with the larger change does not, so the body
+/// stays out (the guard).
+#[test]
+fn a_change_below_one_wildcard_group_is_in_when_the_mirror_holds() {
+    let src = "struct Inbox { items: Vec<u32>, n: u64 }
+fn count(choose: fn(&Vec<Inbox>) -> &Inbox, boxes: &Vec<Inbox>) / mut(boxes..) {
+    let b = choose(boxes)
+    b.items.push(1)
+    print(boxes.len())
+}
+fn read_after(choose: fn(&Vec<Inbox>) -> &Inbox, boxes: &Vec<Inbox>) / mut(boxes..) {
+    let b = choose(boxes)
+    b.items.push(1)
+    print(b.n)
+}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert!(codes.is_empty(), "the checker accepts both: {codes:?}");
+    let body = |name: &str| {
+        comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .first()
+            .expect("a body")
+            .1
+            .as_ref()
+    };
+    let m = body("count").unwrap_or_else(|e| panic!("`count` is out: {e}"));
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    assert!(accepts(m));
+    // The change through `b.items`: a call with a mutable argument that
+    // has a wildcard group, and a `gen` fact of another reference with a
+    // wildcard group at the same base (`b`).
+    let (at, arg) = (0..m.nodes.len())
+        .find_map(|n| match &m.nodes[n].instr {
+            EmbedInstr::Call { args } => args
+                .iter()
+                .find(|a| a.1 && m.groups[a.0].iter().any(|g| g.wild))
+                .map(|a| (n, a.0)),
+            _ => None,
+        })
+        .expect("a change through a reference with a wildcard group");
+    let extra: Vec<usize> = m.nodes[at]
+        .gen
+        .iter()
+        .copied()
+        .filter(|&v| v != arg && m.clos[v].is_none() && m.groups[v].iter().any(|g| g.wild))
+        .collect();
+    assert!(!extra.is_empty(), "the kill of `b`: {:?}", m.nodes[at]);
+    // Mutation: without the larger change, the mirror does not state what
+    // B1 invalidates (`EmbedError::Gen`).
+    let (comps2, _) = mirrors_of(src);
+    let mut bad = comps2
+        .into_iter()
+        .find(|c| c.0 == "count")
+        .and_then(|c| c.1.into_iter().next())
+        .and_then(|b| b.1.ok())
+        .expect("in");
+    bad.nodes[at].gen.retain(|v| !extra.contains(v));
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Gen { node, .. } if *node == at)),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    // The guard: a read of `b` after the change.
+    assert_eq!(
+        body("read_after").err().copied(),
+        Some("a place that is not a group path")
+    );
 }
 
 /// A call that a `multi` resume runs again (`docs/plan/core-ir.md` 6, "The

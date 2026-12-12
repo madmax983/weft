@@ -15088,6 +15088,69 @@ and `197_fn_values_across_ops` `clear_picked`.
 Coverage: borrowing 4924 to 4925, both 4664 to 4665, functions 2274 to
 2275, the soundness gap 78 to 77.
 
+### Changes below one wildcard group (track P)
+
+Three gap bodies needed, it seemed, a B1 model with a depth below a
+wildcard group: `102_wild_instances` `count`, `87_stored_refs` `grow` and
+`197_fn_values_across_ops` `clear_picked`. In each, a reference `b` and the
+place `b.items` are in one unknown place (a one-place wildcard place, or
+the places at or below `rs..`). The checker compares the two places by
+their steps, so the change through `b.items` leaves `b` valid. In the
+mirror, both references have one wildcard group, and B1 kills by overlap:
+the change kills `b`.
+
+The trace of each refusal shows that `accepts` holds: no node reads `b`
+after the change. The body was out because of `EmbedError::Gen`: B1
+invalidates `b` at the call, and the `gen` facts of the mirror were the
+facts of the checker, which do not invalidate `b`. But
+`ir_refine::refines` needs only the invalidations of the facts at a node,
+and the mirror can have more (`spec_node_ok`). The section "Changes that
+B1 states with more invalidations as built" says this, but the glue did
+not put the larger change in the `gen` facts.
+
+The fix is glue, not a model change (`coarse_gens` in
+`factgen/embed.rs`). For a body with a change that B1 states with more
+invalidations than the checker (`coarse`: a change of a part above a
+reference into another part, a change of one place of a reference with
+more places, a capture with more places), each node of the mirror gets
+each variable that its instruction invalidates (`spec_invalidates` of
+`ir_embed`: a free of the root, a mutable argument or a mutable capture
+above the group, not the explicit argument that is the reference itself)
+in its `gen` facts. The guard is as before: the body is in only if
+`embed_errors` and `accepts` hold, else it is out with the reason of the
+change. `refines` decides as for each mirror. So a use of `b` after the
+change keeps the body out, and no body that was out becomes a
+disagreement. No model change, no new theorem: L2-IR, L2-glue and
+L-glue-in apply as before (`gens_exact` is a rule of the facts of the
+checker, not of the mirror). The model with a depth below a wildcard
+group (an unknown group that two references share) is necessary only for
+a body that reads `b` after the change. No gap body with the reason "a
+change of a part above a reference into another part" is left (the four
+bodies with this reason are in functions with W0301). Two gap bodies with
+a capture with more places stay out (`111_late_capture` `late_ref_valid`,
+`117_late_nested` `nested_valid`): the mirror with the larger change does
+not hold for them.
+
+Test: `a_change_below_one_wildcard_group_is_in_when_the_mirror_holds`
+(`crates/weft-check/tests/embed.rs`). `count` is in; the mirror has the
+`gen` fact of `b` at the change. Mutation: without that fact, the check
+of the embedding fails (`EmbedError::Gen`). The guard: `read_after` reads
+`b` after the change; the checker accepts it, and the body stays out
+("a place that is not a group path"). `clear_picked` is in
+(`split_sides_and_inline_fields_have_groups_of_their_own`), and `count`
+(`one_place_wildcards_are_wildcard_groups_when_the_mirror_holds`).
+
+The same fact closes bodies of the other two cases: `111_late_capture`
+`late_ref_before`, `late_task_after`, `late_uniq`, `late_ref_task`,
+`late_alias`; `116_rc_stores` `fill_self`; `117_late_nested`
+`nested_task`, `store_late`; `184_rc_handle_copy` `copy_of_handle`,
+`same_handle`, `maybe_copy`; `222_param_seeds` `two_sites_ok`;
+`87_stored_refs` `grow_inferred`, `grow_undeclared`.
+
+Coverage (on main dd0e6285): borrowing 4925 to 4942, both 4667 to 4684,
+functions 2277 to 2294 (17 functions), the soundness gap 75 to 64 (11
+bodies; 6 more bodies were correctly refused). 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
