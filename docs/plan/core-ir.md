@@ -15063,6 +15063,12 @@ model change makes this usable:
   the other new references of a call (`embed_errors`, `accepts`). Test
   `a_move_of_a_borrowed_handle_is_a_call_with_the_handle_itself`.
 
+The glue makes the mirror with these new encodings first. If that mirror is out, the
+glue makes the mirror with none of them (`one_body` calls `one_body_with` twice), so
+each body keeps at least the mirror or the reason that it had before. (Without this,
+`two_joins` of the test `two_joins_of_part_versions_on_one_edge_chain_their_copies`
+got a new reference through the referent of a parameter and lost its mirror.)
+
 A move by a copy (`let b = a`) is a `Call` node of the mirror too, so the same
 argument covers it: `moved` of the test
 `a_move_of_a_borrowed_rc_handle_and_a_new_value_get_the_proofs` now gets the

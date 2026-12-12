@@ -2501,16 +2501,41 @@ fn closure_values(
     }
 }
 
+/// The guard of the references that a callee frame holds ([`frame_binds`])
+/// failed.
+const FRAME_FAILS: &str = "a reference that a callee frame holds, which the mirror cannot bind";
+
+/// [`one_body_with`] with the new encodings of track P: the references that
+/// a callee frame holds ([`frame_binds`]), the new references of a call
+/// through the referent of a reference parameter or through an `Rc` handle
+/// ([`handle_temps`]), and the reference to a handle that a call moves. If
+/// that mirror is out, the mirror with none of them is the result, so a body
+/// keeps the mirror (or the reason) that it had before them.
+fn one_body(
+    p: &weft_ir::Program,
+    cf: (&Component, &BTreeMap<NodeId, NodeKey>),
+    gen: &BTreeSet<(VarId, NodeId)>,
+    info: VarInfo<'_>,
+    (body_id, top): (BodyId, bool),
+    nodes: &[usize],
+    succs: &[Vec<usize>],
+) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
+    match one_body_with(p, cf, gen, info, (body_id, top, true), nodes, succs) {
+        Ok(x) => Ok(x),
+        Err(_) => one_body_with(p, cf, gen, info, (body_id, top, false), nodes, succs),
+    }
+}
+
 /// The mirror of one island: `nodes` (global indices, the entry first) of
 /// body `body`. `top` is true for the entry body of the component: its
 /// entry binds only parameters.
 #[allow(clippy::too_many_lines)]
-fn one_body(
+fn one_body_with(
     p: &weft_ir::Program,
     (c, fact_keys): (&Component, &BTreeMap<NodeId, NodeKey>),
     gen: &BTreeSet<(VarId, NodeId)>,
     (all_groups, locals, mut_groups, full): VarInfo<'_>,
-    (body_id, top): (BodyId, bool),
+    (body_id, top, extra): (BodyId, bool, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
 ) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
@@ -3169,6 +3194,7 @@ fn one_body(
                         // object of each handle of an `rc` group root.
                         let made: Vec<NewRef> = match temp_borrow(t, m, mut_groups, &local_roots) {
                             Ok((instr, g)) => vec![(instr, g, None)],
+                            Err(why) if !extra => return Err(why),
                             Err(why) => {
                                 // A referent of a reference parameter
                                 // (`Param`, `Arg`) exists from the entry:
@@ -3238,7 +3264,7 @@ fn one_body(
                 let taken = args
                     .iter()
                     .any(|&(i, _)| group_of(i).is_some_and(|ga| ga.iter().any(|q| q.root == h)));
-                if !depends || missed || taken || n == 0 {
+                if !extra || !depends || missed || taken || n == 0 {
                     continue;
                 }
                 let t = vars.len() + temps.len();
@@ -3453,13 +3479,17 @@ fn one_body(
             _ => None,
         })
         .collect();
-    let frames = frame_binds(
-        &mut out,
-        &mut ends,
-        (&keys, nodes),
-        &group_of,
-        (&rc_roots, &handle_places),
-    );
+    let frames = if extra {
+        frame_binds(
+            &mut out,
+            &mut ends,
+            (&keys, nodes),
+            &group_of,
+            (&rc_roots, &handle_places),
+        )
+    } else {
+        FrameBinds::default()
+    };
     let frame_bound = !frames.bound.is_empty();
     // An end of a variable that is not a version: the node gives the
     // variable a value that the mirror does not follow (for example the
@@ -3661,7 +3691,7 @@ fn one_body(
     // A reference that the frame of a callee holds: the mirror must hold
     // with the new borrows at the `Ret` node.
     if frame_bound && (!embed_errors(&m).is_empty() || !accepts(&m)) {
-        return Err("a kill that is not a binding or the end of a version");
+        return Err(FRAME_FAILS);
     }
     // A new reference through a handle: the handle must exist at the
     // borrow (B1rc borrows from the object that it holds), and the mirror
