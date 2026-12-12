@@ -210,6 +210,40 @@ pub struct Tables<'a> {
     pub clause_multi: &'a [CapId],
     /// `body_multi(Cap)`.
     pub body_multi: &'a [CapId],
+    /// `reads_at(P, A)`.
+    pub reads_at: &'a [(NodeId, PlaceId)],
+    /// `joined_at(T, P)`.
+    pub joined_at: &'a [(TaskId, NodeId)],
+    /// `task_reads(T, A)`.
+    pub task_reads: &'a [(TaskId, PlaceId)],
+    /// `task_writes(T, M)`.
+    pub task_writes: &'a [(TaskId, PlaceId)],
+    /// `mut_through(T, V)`.
+    pub mut_through: &'a [(TaskId, VarId)],
+    /// `kept(T, M)`.
+    pub kept: &'a [(TaskId, PlaceId)],
+    /// `spawns_in(T, U)`.
+    pub spawns_in: &'a [(TaskId, TaskId)],
+    /// `opaque(T)`.
+    pub opaque: &'a [TaskId],
+    /// `declared_mut(D)`.
+    pub declared_mut: &'a [PlaceId],
+    /// `shared_root(Rt)`.
+    pub shared_root: &'a [PlaceId],
+    /// `call_mut(P, M, I)`.
+    pub call_mut: &'a [(NodeId, PlaceId, u32)],
+    /// `arg_at(P, I, A)`.
+    pub arg_at: &'a [(NodeId, u32, PlaceId)],
+    /// `param_in(P, I, D)`.
+    pub param_in: &'a [(NodeId, u32, PlaceId)],
+    /// `uniq_param(P, I)`.
+    pub uniq_param: &'a [(NodeId, u32)],
+    /// `arg_aliased(P, I)`.
+    pub arg_aliased: &'a [(NodeId, u32)],
+    /// `ref_at(P, A)`.
+    pub ref_at: &'a [(NodeId, PlaceId)],
+    /// `ref_in(P, D)`.
+    pub ref_in: &'a [(NodeId, PlaceId)],
 }
 
 /// The place row `q` is the row of the place `p`.
