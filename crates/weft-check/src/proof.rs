@@ -132,7 +132,9 @@ pub const STORES_FAILS: &str =
 ///
 /// The check is `weft_verified::ir_rc::rc_moves_ok`. B1rc has no move of a
 /// handle: in its run the moved handle keeps its object, but the new owner
-/// can free it.
+/// can free it. A move at a call with a mutable argument that is a
+/// reference to the handle itself is in B1rc: the call can take the object
+/// away (`fp_handle`).
 pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
 
 /// The reason of a body whose mirror borrows through an `Rc` handle, when
@@ -836,9 +838,10 @@ fn borrowing(
                 // B1rc: a borrow through an `Rc` handle needs the
                 // conditions of `ir_rc::rc_ok` (theorem `thm_ir_rc_no_ub`).
                 return Err(Unproved::Outside(RC_FAILS.into()));
-            } else if !rc_moves_ok(&rows, map, &one.rc) {
-                // B1rc has no move of a handle (`ir_rc::rc_moves_ok`,
-                // theorem `thm_ir_rc_no_ub_checked`).
+            } else if !rc_moves_ok(m, &rows, map, &one.rc) {
+                // B1rc has no move of a handle, except at a call that
+                // can take the object away (`ir_rc::rc_moves_ok`, theorem
+                // `thm_ir_rc_no_ub_checked`).
                 return Err(Unproved::Outside(RC_MOVED.into()));
             } else if !refines(&graph, m, map) {
                 // Translation validation: the mirror must say at least what

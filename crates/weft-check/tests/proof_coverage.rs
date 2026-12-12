@@ -52,8 +52,14 @@ use weft_sema::Options;
 /// `in_sim` of program 198) brought in 3 more. A one-place wildcard step
 /// as a wildcard step, where the mirror holds with it, brought in 9 more.
 /// A new `CallRet` before the `Ret` node of a call that a `multi` resume
-/// runs again brought in one more (`102_wild_instances` `bump`).
-const BORROWING_BODIES: usize = 4925;
+/// runs again brought in one more (`102_wild_instances` `bump`). The
+/// references that a callee frame holds across a `multi` row (bound at the
+/// `Ret` node of the call), with new references of a call through the
+/// referent of a reference parameter or through an `Rc` handle, brought in
+/// 5 more. A move of an `Rc` handle that the body borrows through, at a call
+/// with a mutable argument that is a reference to the handle itself
+/// (`fp_handle` of B1rc), brought in 3 more.
+const BORROWING_BODIES: usize = 4933;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -101,18 +107,22 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// R-RT-TASK brought in 3 more (`in_sim` of program 198). A frame for the
 /// handled body of a local handler whose clauses only resume brought in 3
 /// more (as for `EFFECTS_BODIES`), no abort point for a spared value 2
-/// more. A one-place wildcard step as a wildcard step brought in 9 more, and
-/// the call that a `multi` resume runs again one more (as for
-/// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4667;
+/// more. A one-place wildcard step as a wildcard step brought in 9 more,
+/// and the call that a `multi` resume runs again one more (as for
+/// `BORROWING_BODIES`). The references that a callee frame holds across a
+/// `multi` row brought in 5 more, a move of a borrowed `Rc` handle at a
+/// call 2 more.
+const PROVED_BODIES: usize = 4674;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
 /// form of R-RT-TASK, three more with the frames of the local handlers
 /// whose clauses only resume, two more with no abort point for a spared
 /// value, six more with a one-place wildcard step as a wildcard step, one
-/// more with the call that a `multi` resume runs again).
-const PROVED_FUNCTIONS: usize = 2277;
+/// more with the call that a `multi` resume runs again, five more with the
+/// references that a callee frame holds across a `multi` row, two more with
+/// a move of a borrowed `Rc` handle at a call).
+const PROVED_FUNCTIONS: usize = 2284;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -135,13 +145,20 @@ const PROVED_FUNCTIONS: usize = 2277;
 /// of a local handler whose clauses only resume moved 3 bodies out of the
 /// gap (`quiet_clause`, `resumed_consumes`, `local_inner`). No abort point
 /// for a spared value in `eff_refines` moved 2 more (`inline_multi`,
-/// `linear_after_multi`). A one-place wildcard step as a wildcard step moved
-/// 6 bodies out of the gap (`102_wild_instances` `hit` and `split_fields`,
-/// `103_wild_lend` `lend_wild_base`, `35_wild_places` `other_field`,
-/// `76_ref_flow` `use_find_ok`). A new `CallRet` before the `Ret` node of a
-/// call that a `multi` resume runs again moved `102_wild_instances` `bump`
-/// out.
-const GAP_BODIES: usize = 75;
+/// `linear_after_multi`). A one-place wildcard step as a wildcard step
+/// moved 6 bodies out of the gap (`102_wild_instances` `hit` and
+/// `split_fields`, `103_wild_lend` `lend_wild_base`, `35_wild_places`
+/// `other_field`, `76_ref_flow` `use_find_ok`). A new `CallRet` before the
+/// `Ret` node of a call that a `multi` resume runs again moved
+/// `102_wild_instances` `bump` out. The references that a callee frame
+/// holds across a `multi` row (`frame_binds`) moved 5 more out
+/// (`199_rc_across_row` `read_between`, `cleared_after_last` and
+/// `other_field_between`, `166_rebind_then_change`
+/// `rebind_then_change_another`, `47_arg_escape` `keeps_other`). A move of
+/// an `Rc` handle that the body borrows through, at a call with a mutable
+/// argument that is a reference to the handle itself, moved 2 more out
+/// (`199_rc_across_row` `own_handle` and `own_handle_cleared`).
+const GAP_BODIES: usize = 68;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -707,13 +724,15 @@ fn a_borrow_through_an_rc_handle_gets_the_proofs() {
     );
 }
 
-/// B1rc does not model a move of a handle: the handle keeps its object in
-/// the model, and the new owner can free the object. So a body that moves a
-/// handle that it borrows through has no proof (`embed::RC_MOVED`), also
-/// where the checker accepts it. A new value of the handle is a change of
-/// its root group, which B1rc models, so that body gets the proofs.
+/// B1rc has no move of a handle. A call with a mutable argument that is a
+/// reference to the handle itself can take the object away (`fp_handle`).
+/// So the glue gives the node that moves a handle that the body borrows
+/// through such an argument, and `ir_rc::rc_moves_ok` accepts the move
+/// there (else the body is out with `proof::RC_MOVED`). A new value of the
+/// handle is a change of its root group, which B1rc models too. Both
+/// bodies get the proofs.
 #[test]
-fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
+fn a_move_of_a_borrowed_rc_handle_and_a_new_value_get_the_proofs() {
     let src = "struct Node { value: u64, tags: Vec<u64> }\n\
         fn take(h: Rc<Node>) { }\n\
         fn moved(a: Rc<Node>) / mut(Node) {\n\
@@ -734,14 +753,7 @@ fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
         }\n\
         fn main() { }\n";
     let p = fn_proof(src, "moved");
-    assert!(
-        matches!(
-            &p.bodies[0].borrowing,
-            Err(weft_check::proof::Unproved::Outside(r))
-                if r.contains(weft_check::proof::RC_MOVED)
-        ),
-        "`moved`: {p:?}"
-    );
+    assert!(p.proved(), "`moved` has no proof: {:?}", p.first_unproved());
     let p = fn_proof(src, "renewed");
     assert!(
         p.proved(),
