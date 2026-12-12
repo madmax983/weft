@@ -104,6 +104,35 @@ def isEnvL (bd : Body) (l : LocalId) : Bool :=
   | some LocalKind.Env => true
   | _ => false
 
+/-- The cell state `c` with no environment local (M7 part 1: the frame of a closure body
+has a view, not a cell, for its environment local). -/
+def envClear (bd : Body) (c : Cells) : Cells := c.mapIdx fun l x => x && !isEnvL bd l
+
+theorem envClear_size (bd : Body) (c : Cells) : (envClear bd c).size = c.size := by
+  simp [envClear]
+
+theorem envClear_has (bd : Body) (c : Cells) (l : LocalId) :
+    (envClear bd c).has l = (c.has l && !isEnvL bd l) := by
+  simp only [envClear, Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]
+  cases c[l]? <;> simp
+
+theorem envClear_noEnv {bd : Body} {c : Cells} {l : LocalId} (h : (envClear bd c).has l = true) :
+    isEnvL bd l = false := by
+  rw [envClear_has] at h; simp at h; exact h.2
+
+theorem sub_envClear {bd : Body} {t c : Cells} (h : Cells.Sub t c)
+    (hn : ∀ l, t.has l = true → isEnvL bd l = false) : Cells.Sub t (envClear bd c) := by
+  refine ⟨by rw [envClear_size]; exact h.1, fun i hi ht => ?_⟩
+  rw [envClear_has, h.2 i hi ht]
+  have : t.has i = true := by simp [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hi, ht]
+  simp [hn i this]
+
+theorem envClear_sub (bd : Body) (c : Cells) : Cells.Sub (envClear bd c) c := by
+  refine ⟨envClear_size bd c, fun i hi ht => ?_⟩
+  have : (envClear bd c).has i = true := by
+    simp [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hi, ht]
+  rw [envClear_has] at this; simp at this; exact this.1
+
 /-- The environments of frame `f` of body `bd`: no copy environment, and a local with a
 view is an environment local with no cell (M7 part 1: the frame of a closure body with
 no capture has a view with no cell for its environment local). -/

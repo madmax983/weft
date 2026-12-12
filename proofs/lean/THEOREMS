@@ -165,3 +165,4 @@ Weft.Safety.ownOf_spec
 Weft.Safety.fn_assign_step
 Weft.Safety.call_step_value
 Weft.Safety.stack_call_value
+Weft.Safety.run_callClosure

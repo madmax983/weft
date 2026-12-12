@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = "            argsTypedB tys bd cb [] i args.toList cb.params.toList && retB tys cb bd dest.local\n"
+old = '        argsTypedB tys bd cb [] i args.toList (parsOf cb) && retB tys cb bd dest.local\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, "            argsTypedB tys bd cb [] i args.toList cb.params.toList\n"))
+p.write_text(s.replace(old, '        argsTypedB tys bd cb [] i args.toList (parsOf cb)\n'))

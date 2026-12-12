@@ -10,10 +10,31 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+/-- The cell analysis of body `bd`, with no environment local (M7 part 1). -/
+def cellA (bd : Body) : CellAnn := (cellFix bd).map (Option.map (envClear bd))
+
+/-- The init analysis of body `bd`, with no environment local (M7 part 1). -/
+def initA (bd : Body) : CellAnn := (initFix bd).map (Option.map (envClear bd))
+
+theorem map_envClear_noEnv {bd : Body} {a : CellAnn} {k : Nat} {t : Cells}
+    (h : (a.map (Option.map (envClear bd)))[k]? = some (some t)) (l : LocalId)
+    (hl : t.has l = true) : isEnvL bd l = false := by
+  rw [Array.getElem?_map] at h
+  cases ha : a[k]? with
+  | none => rw [ha] at h; cases h
+  | some o =>
+    rw [ha] at h
+    cases o with
+    | none => cases h
+    | some t' =>
+      simp only [Option.map_some, Option.some.injEq] at h
+      subst h
+      exact envClear_noEnv hl
+
 /-- The annotations of body `b`: the cell analysis and the init analysis. -/
 def anno (env : Env) (b : BodyId) : CellAnn × CellAnn :=
   match env.prog.bodies[b]? with
-  | some bd => (cellFix bd, initFix bd)
+  | some bd => (cellA bd, initA bd)
   | none => (#[], #[])
 
 /-- `NoRegion` as a check. -/
@@ -26,12 +47,12 @@ theorem noRegionB_sound (env : Env) (b : BodyId) (h : noRegionB env b = true) : 
 
 /-- `EntryOk` as a check, for the body `cb` of `b`. -/
 def entryOkB (env : Env) (b : BodyId) (cb : Body) : Bool :=
-  cb.params.toList.all (fun l => match cb.locals[l]?.map (·.kind) with
+  cb.params.toList.all (fun l => (match cb.locals[l]?.map (·.kind) with
     | some (LocalKind.Param _) => true
-    | _ => false) &&
+    | _ => false) || isEnvL cb l) &&
   cb.caps.isEmpty && cb.kont.isNone &&
   (List.range cb.locals.size).all (fun l =>
-    (plainKind (cb.locals[l]?.map (·.kind)) || isEnvL cb l) && !cb.foreign l) &&
+    (plainKind (cb.locals[l]?.map (·.kind)) || isEnvL cb l) && (!cb.foreign l || isEnvL cb l)) &&
   decide (cb.ret < cb.locals.size) && !isEnvL cb cb.ret && noRegionB env b &&
   (match cb.blocks[cb.entry]? with
     | some blk => !blk.cleanup
@@ -44,22 +65,26 @@ theorem entryOkB_sound (env : Env) (b : BodyId) (cb : Body) (hb : env.prog.bodie
   obtain ⟨⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hl⟩, hr⟩, hre⟩, hreg⟩, hen⟩ := h
   refine ⟨hb, ?_, ?_, ?_, ?_, hre, ?_, hr, noRegionB_sound env b hreg, ?_⟩
   · intro l hl'
-    have := hp l hl'
-    revert this
-    generalize cb.locals[l]?.map (·.kind) = ok
-    rcases ok with _ | k
-    · simp
-    · cases k <;> simp
+    rcases hp l hl' with hp | hp
+    · left
+      revert hp
+      generalize cb.locals[l]?.map (·.kind) = ok
+      rcases ok with _ | k
+      · simp
+      · cases k <;> simp
+    · exact .inr hp
   · simpa using hc
   · simpa using hk
   · intro l hl'
     exact (hl l hl').1
-  · intro l
+  · intro l hf
     by_cases hlt : l < cb.locals.size
-    · simpa using (hl l hlt).2
-    · simp only [Body.foreign, Body.localKind?]
-      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
-      rfl
+    · rcases (hl l hlt).2 with h | h
+      · rw [hf] at h; cases h
+      · exact h
+    · simp only [Body.foreign, Body.localKind?] at hf
+      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)] at hf
+      cases hf
   · intro blk hblk
     rw [hblk] at hen
     simpa using hen
@@ -267,46 +292,50 @@ theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd 
     · rename_i e he; exact Or.inr ⟨e, he, by simpa using h⟩
     · cases h
 
-/-- The check of a call of a source of a function local: an item whose body is in
-`bs`, with arguments of the parameter kinds and a result of the kind of the
+/-- The body that a source of function values calls (`SrcBody`). -/
+def srcBodyB (env : Env) : FnSrc → Option BodyId
+  | .item fn => (env.prog.fns[fn]?).bind (·.body)
+  | .clo c => (env.prog.closures[c]?).map (·.body)
+
+theorem srcBodyB_sound {env : Env} {src : FnSrc} {b : BodyId} (h : srcBodyB env src = some b) :
+    SrcBody env src b := by
+  cases src with
+  | item fn =>
+    simp only [srcBodyB, Option.bind_eq_some_iff] at h
+    exact h
+  | clo c =>
+    simp only [srcBodyB, Option.map_eq_some_iff] at h
+    exact h
+
+/-- The check of a call of a source of a function local: an item or a closure whose
+body is in `bs`, with arguments of the parameter kinds and a result of the kind of the
 destination (M7 part 1). -/
 def itemCallB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
-    (args : Array Operand) (dest : Place) : FnSrc → Bool
-  | .item fn =>
-    match env.prog.fns[fn]? with
-    | some d => match d.body with
-      | some cb_id => match env.prog.bodies[cb_id]? with
-        | some cb =>
-          bs.contains cb_id && entryOkB env cb_id cb &&
-            argsTypedB tys bd cb [] i args.toList cb.params.toList && retB tys cb bd dest.local
-        | none => false
-      | none => false
+    (args : Array Operand) (dest : Place) (src : FnSrc) : Bool :=
+  match srcBodyB env src with
+  | some cb_id => match env.prog.bodies[cb_id]? with
+    | some cb =>
+      bs.contains cb_id && entryOkB env cb_id cb &&
+        argsTypedB tys bd cb [] i args.toList (parsOf cb) && retB tys cb bd dest.local
     | none => false
-  | .clo _ => false
+  | none => false
 
 theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : Cells}
     {args : Array Operand} {dest : Place} {src : FnSrc}
     (h : itemCallB env tys bs bd i args dest src = true) :
-    ∃ fn d cb_id cb, src = .item fn ∧ env.prog.fns[fn]? = some d ∧ d.body = some cb_id ∧
-      cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧ RetOk tys cb bd dest.local := by
-  cases src with
-  | clo _ => simp [itemCallB] at h
-  | item fn =>
-    simp only [itemCallB] at h
+    ∃ cb_id cb, SrcBody env src cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
+      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local := by
+  simp only [itemCallB] at h
+  split at h
+  · rename_i cb_id hsb
     split at h
-    · rename_i d hd
-      split at h
-      · rename_i cb_id hdb
-        split at h
-        · rename_i cb hcb
-          simp only [Bool.and_eq_true, List.contains_iff_mem] at h
-          obtain ⟨⟨⟨hm, he⟩, ha⟩, hr⟩ := h
-          exact ⟨fn, d, cb_id, cb, rfl, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
-            argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr⟩
-        · cases h
-      · cases h
+    · rename_i cb hcb
+      simp only [Bool.and_eq_true, List.contains_iff_mem] at h
+      obtain ⟨⟨⟨hm, he⟩, ha⟩, hr⟩ := h
+      exact ⟨cb_id, cb, srcBodyB_sound hsb, hm, entryOkB_sound env cb_id cb hcb he,
+        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr⟩
     · cases h
+  · cases h
 
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
@@ -319,7 +348,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
       | some cb_id => match env.prog.bodies[cb_id]? with
         | some cb =>
           n.isSome && decide (dest.proj = #[]) && bs.contains cb_id && entryOkB env cb_id cb &&
-            argsTypedB tys bd cb [] i args.toList cb.params.toList &&
+            argsTypedB tys bd cb [] i args.toList (parsOf cb) &&
             retB tys cb bd dest.local
         | none => false
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
@@ -336,7 +365,7 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
     (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
     (∃ d cb_id cb nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧ RetOk tys cb bd dest.local) ∨
+      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local) ∨
     NativeCall env tys bd i fn args dest n := by
   simp only [callB] at h
   split at h
@@ -394,9 +423,9 @@ def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
     | none => false
     | some bd =>
-      fragB tys bd (cellFix bd) (initFix bd) && noRegionB env b && cloB env bd &&
+      fragB tys bd (cellA bd) (initA bd) && noRegionB env b && cloB env bd &&
       (List.range bd.blocks.size).all fun k =>
-        match bd.blocks[k]?, (cellFix bd)[k]?, (initFix bd)[k]? with
+        match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
           callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
         | _, _, _ => true
@@ -407,9 +436,9 @@ def progFragB (env : Env) (tys : Tys) (bs : List BodyId) : Bool := bs.all (bodyP
 theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     (h : progFragB env tys bs = true) : ProgFrag env tys (· ∈ bs) (anno env) := by
   have hb : ∀ b ∈ bs, ∃ bd, env.prog.bodies[b]? = some bd ∧
-      fragB tys bd (cellFix bd) (initFix bd) = true ∧ noRegionB env b = true ∧
+      fragB tys bd (cellA bd) (initA bd) = true ∧ noRegionB env b = true ∧
       cloB env bd = true ∧ (List.range bd.blocks.size).all (fun k =>
-        match bd.blocks[k]?, (cellFix bd)[k]?, (initFix bd)[k]? with
+        match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
           callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
         | _, _, _ => true) = true := by
@@ -423,7 +452,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -447,6 +476,11 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       Option.isSome_iff_exists, List.all_eq_true, Array.isEmpty_empty] at this
     obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, -⟩, hp⟩, hfx⟩, hix⟩, hall⟩ := this
     exact ⟨nn, hn, hp, hfx, hix, fun src hs => itemCallB_sound (hall src hs)⟩
+  · intro b bd hB hbd k t ht l hl
+    simp only [anno, hbd] at ht
+    rcases ht with ht | ht
+    · exact map_envClear_noEnv ht l hl
+    · exact map_envClear_noEnv ht l hl
   · intro b bd hB hbd k blk hblk j hj
     obtain ⟨bd', hbd', -, -, hc, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'

@@ -595,6 +595,25 @@ machine reads the item from the cell of `x` and then runs as a call of the item.
 callee again. Mutations m7e to m7g. Counts: 356 bodies in the scalar fragment, 275 in the
 program fragment (70 with a call).
 
+As built (steps B2 and C, 2026-12-12): a function local can also hold a closure with no
+capture cell. `ProgFrag.callv` takes each source to a body of the fragment (`SrcBody`: the
+body of an item or of a closure). The machine reads the value, then calls the item
+(`callFn`) or the closure (`callClosure`); `run_callMatch` gives the same state
+(`callState`) for both, with the handlers of the closure value for a closure.
+`Waits` no longer keeps the item. Two facts of the IR needed a change:
+- The parameter list of a closure body starts with its `Env` local. `mkFrame` gives an
+  argument only to the `Param` locals of the list (`parsOf`). `argCells`, `ArgsTyped`
+  and `EntryOk` now use `parsOf`; `EntryOk` takes an `Env` local in the list, and the
+  `Env` local is the only foreign local it takes.
+- The cell analysis gives the `Env` local a cell at the entry (`entryLocals` has the
+  foreign locals), but the frame has a view there. The program check uses the analyses
+  with no `Env` local (`cellA`, `initA`, by `envClear`); `ProgFrag.envFree` records it,
+  and the entry frame keeps the invariant with `entryC` and `entryI`. A body that uses its
+  `Env` local fails the check (a closure with captures, part 2).
+Mutations m7f (new: the maker body in place of the closure body), m7g (new line), m7h to
+m7l. Counts: 356 bodies in the scalar fragment, 278 in the program fragment (73 with a
+call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
