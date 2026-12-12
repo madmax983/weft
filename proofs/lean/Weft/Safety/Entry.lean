@@ -898,4 +898,70 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
     (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1
   exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
 
+theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
+    (f : Frame) (hat : At env tys bd ca ia s f) (blk : Block) (c0 i0 : Cells)
+    (hblk : bd.blocks[f.block]? = some blk) (hc0 : ca[f.block]? = some (some c0))
+    (hi0 : ia[f.block]? = some (some i0)) (hend : f.stmt = blk.stmts.size)
+    (x : LocalId) (fn : FnId) (args : Array Operand) (dest : Place) (caps : CapArgs)
+    (n : BlockId) (u : Option BlockId)
+    (hk : blk.term.kind = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps (some n) u)
+    (hx : ∃ a, f.cells[x]? = some (some a) ∧ s.heap[a]? = some (some (.fnItem fn)))
+    (d : FnDecl) (b : BodyId) (cb : Body) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = some b) (he : EntryOk env b cb)
+    (hty : ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
+      cb.params.toList) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+    Safe (step env) s fun _ s' => ∃ vs s1 fs, s.frames = .code f :: fs ∧
+      s1.frames = .code f :: fs ∧
+      FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
+        ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)) ∧
+      Foot f O s s1 ∧
+      s' = callState b cb f dest (some n) vs s1 ∧
+      FrameInv tys cb s' (entryFrame b cb f.henv
+        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))) cb.entryCells cb.entryInit ∧
+      s'.frames = .code (entryFrame b cb f.henv
+        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))) ::
+        .code { f with pending := some ⟨dest, some n⟩ } :: fs ∧
+      s1.heap.size ≤ s'.heap.size ∧
+      (∀ a : Addr, a < s1.heap.size → s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false) ∧
+      (∀ (l : LocalId) (a : Addr), (entryFrame b cb f.henv
+        (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))).cells[l]? = some (some a) →
+        s1.heap.size ≤ a) := by
+  obtain ⟨hb, hr, ⟨blk', c0', i0', hblk', hc0', hi0', -, hle, hinv⟩, -⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  rw [hc0] at hc0'; cases hc0'
+  rw [hi0] at hi0'; cases hi0'
+  rw [hend] at hinv
+  obtain ⟨fs, hfr⟩ := hinv.top
+  refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
+  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
+  obtain ⟨a, ha, hv⟩ := hx
+  have e : StateT.run (ExceptT.run (execTerm env bd
+      (.Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps (some n) u))) s =
+      StateT.run (ExceptT.run (args.toList.mapM readOperand >>= fun vs =>
+        callFn env fn vs dest (some n))) s := by
+    have e1 : execTerm env bd (.Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps (some n) u) =
+        (readOperand (.Copy ⟨x, #[]⟩) >>= fun cv => args.toList.mapM readOperand >>= fun vs =>
+          derefVal cv >>= fun w => match w with
+          | .fnItem f => callFn env f vs dest (some n)
+          | v@(.closure ..) => callClosure env v vs dest (some n)
+          | .kont k => await dest (some n) >>= fun _ => resume env k (vs.headD .unit)
+          | .moved => ub "a call of a moved value"
+          | _ => ub "a call of a value that is not a function") := rfl
+    rw [e1, run_bind, run_readOperand_copy s f x a _ hinv.top (plain_of_inv hinv ha) hv]
+    rfl
+  refine (safe_congr _ _ s _ e).mpr ?_
+  refine safe_bind _ _ s _ _ (mapM_read (O := O) _ _ _ _ s [] hinv hty (loose_nil s)) ?_
+  rintro vs s1 ⟨hinv1, hft, -, hlen, hall, hL⟩
+  have hfr1 : s1.frames = .code f :: fs := by rw [frames_of_foot hinv hinv1 hft, hfr]
+  have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := by
+    rintro a ⟨w, hw, x, hx⟩
+    rw [hfr1, ← hfr] at hw
+    exact Nat.lt_of_lt_of_le (hlt a ⟨w, hw, x, hx⟩) hft.1
+  unfold Safe
+  rw [run_callFn env fn d b cb vs dest (some n) s1 f ⟨fs, hfr1⟩ hd hdb he (by simpa using hlen)]
+  dsimp only
+  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f dest (some n) vs s1 fs hfr1 he hinv1.ksz
+    (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1
+  exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
+
 end Weft.Safety

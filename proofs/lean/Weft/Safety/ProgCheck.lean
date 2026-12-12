@@ -266,6 +266,47 @@ theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd 
     · rename_i e he; exact Or.inr ⟨e, he, by simpa using h⟩
     · cases h
 
+/-- The check of a call of a source of a function local: an item whose body is in
+`bs`, with arguments of the parameter kinds and a result of the kind of the
+destination (M7 part 1). -/
+def itemCallB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
+    (args : Array Operand) (dest : Place) : FnSrc → Bool
+  | .item fn =>
+    match env.prog.fns[fn]? with
+    | some d => match d.body with
+      | some cb_id => match env.prog.bodies[cb_id]? with
+        | some cb =>
+          bs.contains cb_id && entryOkB env cb_id cb &&
+            argsTypedB tys bd cb [] i args.toList cb.params.toList && retB tys cb bd dest.local
+        | none => false
+      | none => false
+    | none => false
+  | .clo _ => false
+
+theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : Cells}
+    {args : Array Operand} {dest : Place} {src : FnSrc}
+    (h : itemCallB env tys bs bd i args dest src = true) :
+    ∃ fn d cb_id cb, src = .item fn ∧ env.prog.fns[fn]? = some d ∧ d.body = some cb_id ∧
+      cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
+      ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧ RetOk tys cb bd dest.local := by
+  cases src with
+  | clo _ => simp [itemCallB] at h
+  | item fn =>
+    simp only [itemCallB] at h
+    split at h
+    · rename_i d hd
+      split at h
+      · rename_i cb_id hdb
+        split at h
+        · rename_i cb hcb
+          simp only [Bool.and_eq_true, List.contains_iff_mem] at h
+          obtain ⟨⟨⟨hm, he⟩, ha⟩, hr⟩ := h
+          exact ⟨fn, d, cb_id, cb, rfl, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
+            argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr⟩
+        · cases h
+      · cases h
+    · cases h
+
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
 kind of the result. -/
@@ -283,6 +324,9 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
           lenB env tys bd i fn d args dest n
     | none => false
+  | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
+    n.isSome && px.isEmpty && decide (dest.proj = #[]) && fnOf tys bd x && i.has x &&
+      (srcsOf tys bd x).all fun src => itemCallB env tys bs bd i args dest src
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
@@ -378,7 +422,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -392,6 +436,16 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk] at this
     exact callB_sound env tys bs bd _ fn ty args dest caps n u this
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 x args dest caps n u hk
+    obtain ⟨bd', hbd', -, -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk, callB, Bool.and_eq_true, decide_eq_true_eq,
+      Option.isSome_iff_exists, List.all_eq_true, Array.isEmpty_empty] at this
+    obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, -⟩, hp⟩, hfx⟩, hix⟩, hall⟩ := this
+    exact ⟨nn, hn, hp, hfx, hix, fun src hs => itemCallB_sound (hall src hs)⟩
   · intro b bd hB hbd k blk hblk j hj
     obtain ⟨bd', hbd', -, -, hc, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'

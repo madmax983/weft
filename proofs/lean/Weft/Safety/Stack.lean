@@ -74,25 +74,43 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         cb.params.toList ∧ RetOk tys cb bd dest.local) ∨
     NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+  /-- Each call of the value of a function local calls items of bodies of `B`, with
+  arguments of the kinds of their parameters (M7 part 1). -/
+  callv : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
+    ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
+    (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
+    ∀ x args dest caps n u, blk.term.kind = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps n u →
+    ∃ nn, n = some nn ∧ dest.proj = #[] ∧ fnOf tys bd x = true ∧
+      (i0.run (stmtsInit blk blk.stmts.size)).has x = true ∧
+      ∀ src ∈ srcsOf tys bd x, ∃ fn d cb_id cb, src = .item fn ∧ env.prog.fns[fn]? = some d ∧
+        d.body = some cb_id ∧ B cb_id ∧ EntryOk env cb_id cb ∧
+        ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
+          cb.params.toList ∧ RetOk tys cb bd dest.local
   /-- Each closure aggregate of a body of `B` has a declaration with one capture for
   each operand (M7 part 1). -/
   clo : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
     bd.blocks[k]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
     StmtClo env blk.stmts[j].kind
 
+/-- The callee of a call that calls function `fn`: the item `fn`, or a copy of a whole
+local (that holds the item `fn`, M7 part 1). -/
+def CalleeOf (callee : Callee) (fn : FnId) : Prop :=
+  (∃ ty, callee = .Fn fn ty) ∨ ∃ x, callee = .Value (.Copy ⟨x, #[]⟩)
+
 /-- Frame `g` (with the frames `fs` below it) waits at a call of the fragment for
 the result of body `b`. -/
 structure Waits (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) : Prop where
   inB : B g.body
-  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (fn : FnId) (ty : Array TyId)
+  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (fn : FnId) (callee : Callee)
       (args : Array Operand) (l : LocalId) (caps : CapArgs) (n : BlockId) (u : Option BlockId)
-      (d : FnDecl),
+      (d : FnDecl) (cb : Body),
     env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
     (ann g.body).1[g.block]? = some (some c0) ∧ (ann g.body).2[g.block]? = some (some i0) ∧
-    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args ⟨l, #[]⟩ caps (some n) u ∧
+    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧
+    blk.term.kind = .Call callee args ⟨l, #[]⟩ caps (some n) u ∧ CalleeOf callee fn ∧
     g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧ g.chain = false ∧
-    env.prog.fns[fn]? = some d ∧ d.body = some b ∧
+    env.prog.fns[fn]? = some d ∧ d.body = some b ∧ EntryOk env b cb ∧ RetOk tys cb bd l ∧
     FrameInv tys bd { s with frames := .code g :: fs } g
       (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps))
@@ -126,10 +144,10 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
   | cons w ws ih =>
     cases w with
     | code g =>
-      obtain ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, h1, h2, h3, h4, h0, h5, h6, h7,
-        h8, h9, h10, hinv⟩, hc⟩ := h
-      refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, h1, h2, h3, h4, h0, h5, h6, h7,
-        h8, h9, h10, ?_⟩, ih _ hc (fun w hw => hh w (List.mem_cons_of_mem _ hw))
+      obtain ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, cb, h1, h2, h3, h4, h0, h5, h6,
+        h6', h7, h8, h9, h10, h11, h12, hinv⟩, hc⟩ := h
+      refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, cb, h1, h2, h3, h4, h0, h5, h6,
+        h6', h7, h8, h9, h10, h11, h12, ?_⟩, ih _ hc (fun w hw => hh w (List.mem_cons_of_mem _ hw))
           (fun w hw => hsub w (List.mem_cons_of_mem _ hw))⟩
       refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
         (own_sub hown rfl rfl fun a ⟨w, hw, l, hl⟩ => ⟨w, hsub w hw, l, hl⟩)
@@ -170,8 +188,8 @@ theorem chain_lt {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId →
   | cons w ws ih =>
     cases w with
     | code g =>
-      obtain ⟨⟨-, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, -, -, -, -, -, -, -, -, -,
-        -, -, hinv⟩, hc⟩ := h
+      obtain ⟨⟨-, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, cb, -, -, -, -, -, -, -, -, -, -,
+        -, -, -, -, hinv⟩, hc⟩ := h
       intro w hw l' a ha
       rcases List.mem_cons.mp hw with rfl | hw
       · exact addr_lt hinv ((cellOf_code g l' a).mp ha)
@@ -308,7 +326,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases List.mem_cons.mp hw with rfl | hw'
     · exact addr_lt hinv ((cellOf_code f x a).mp hx)
     · exact chain_lt _ f.body hc w hw' x a hx
-  obtain ⟨d, cb_id, cb, nn, rfl, hproj, hd', hdb, hBc, he, hty, -⟩ |
+  obtain ⟨d, cb_id, cb, nn, rfl, hproj, hd', hdb, hBc, he, hty, hro⟩ |
       ⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
       ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
@@ -389,8 +407,105 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   · have hfc := (frag_unique hP cb_id cb hBc he.body).1
     exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry hG
-  · refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, d, hb, hblk, hc0, hi0, hcl, hend, hk,
-      rfl, hch, hd', hGb ▸ hdb, ?_⟩, ?_⟩
+  · refine ⟨⟨hB, bd, blk, c0, i0, fn, .Fn fn ty, args, l, caps, nn, u, d, cb, hb, hblk, hc0, hi0,
+      hcl, hend, hk, .inl ⟨ty, rfl⟩, rfl, hch, hd', hGb ▸ hdb, hGb ▸ he, hro, ?_⟩, ?_⟩
+    · have h1 := inv_keep (s' := { s' with frames := .code f :: ws }) hinv1 ⟨ws, rfl⟩
+        (fun l' a ha => ⟨keeps_of_eq (hold a (hfl l' a ha)).1, (hold a (hfl l' a ha)).2⟩) hks
+        (by rw [hfr1])
+        (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le
+          (hlt w (by rw [hfr1] at hw; exact hw) l' b hb) hs1)).1)
+        (own_sub hG.own rfl rfl fun a ⟨w, hw, l', hl⟩ => by
+          rcases List.mem_cons.mp hw with rfl | hw
+          · exact ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
+              by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_self ..), l', hl⟩
+          · exact ⟨w, by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw),
+              l', hl⟩)
+      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl
+    · exact chain_keep _ f.body hc hbelow hks hG.own
+        (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
+  · rw [hfr']
+    refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd0).2⟩⟩
+    · intro w hw l₁ l₂ a h₁ h₂
+      have hge := hnew l₁ a ((cellOf_code G l₁ a).mp h₁)
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact absurd (hfl l₂ a ((cellOf_code _ l₂ a).mp h₂)) (Nat.not_lt.mpr hge)
+      · exact absurd (Nat.lt_of_lt_of_le (hlt w hw l₂ a h₂) hs1) (Nat.not_lt.mpr hge)
+    · exact hdf
+
+/-- A call of the value of a function local (M7 part 1) keeps the stack invariant: the
+local holds an item of a body of the fragment, whose frame is on top at its entry, and
+the caller waits. -/
+theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
+    (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
+    (hch : f.chain = false) (hc : Chain env tys B ann s f.body ws)
+    (hd : List.Pairwise Disj s.frames) (blk : Block)
+    (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
+    (x : LocalId) (args : Array Operand) (dest : Place) (caps : CapArgs)
+    (n : Option BlockId) (u : Option BlockId)
+    (hk : blk.term.kind = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps n u) :
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
+  have htys := hat.tyEq
+  have hat1 := hat
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+    rintro a ⟨w, hw, x, hx⟩
+    rw [hfr] at hw
+    rcases List.mem_cons.mp hw with rfl | hw'
+    · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+    · exact chain_lt _ f.body hc w hw' x a hx
+  obtain ⟨nn, rfl, hproj, hfx, hix, hsrc⟩ :=
+    hP.callv f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 x args dest caps n u hk
+  have hinv2 := hinv
+  rw [hend] at hinv2
+  obtain ⟨a, v, ha, hv, hfv⟩ := hinv2.fns x hix hfx
+  obtain ⟨fn, hvf, hmem⟩ : ∃ fn, v = .fnItem fn ∧ FnSrc.item fn ∈ srcsOf tys bd x := by
+    rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, e, rfl, hm⟩
+    · exact ⟨fn, rfl, hm⟩
+    · obtain ⟨fn, -, -, -, he, -⟩ := hsrc _ hm; cases he
+  subst hvf
+  obtain ⟨fn', d, cb_id, cb, hfe, hd', hdb, hBc, he, hty, hro⟩ := hsrc _ hmem
+  cases hfe
+  obtain ⟨l, pj⟩ := dest
+  simp only at hproj
+  subst hproj
+  have hat0 : At env tys bd (ann f.body).1 (ann f.body).2 s f :=
+    ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
+      htys⟩
+  refine safe_mono _ s _ _ (call_step_value (O := fun _ => False) env tys bd _ _ s f hat0 blk c0 i0
+    hblk hc0 hi0 hend x fn args ⟨l, #[]⟩ caps nn u hk ⟨a, ha, hv⟩ d cb_id cb hd' hdb he hty hlt0) ?_
+  rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
+  rw [hfr] at hfs; cases hfs
+  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _) hft.2.2.2⟩
+  have hlt := chain_lt _ f.body hc
+  have hs1 : s.heap.size ≤ s1.heap.size := hft.1
+  have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
+  have hfl : ∀ (l' : LocalId) (a : Addr), f.cells[l']? = some (some a) → a < s1.heap.size :=
+    fun l' a ha => addr_lt hinv1 ha
+  have hd0 := hfr ▸ hd
+  have hdf : ∀ w ∈ ws, Disj (.code f) w := (List.pairwise_cons.mp hd0).1
+  -- A cell of a frame below keeps its value or its shape from `s` to `s'`.
+  have hbelow : ∀ w ∈ ws, ∀ (l' : LocalId) (a : Addr), w.cellOf l' = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false := by
+    intro w hw l' a ha
+    have hal := hlt w hw l' a ha
+    have hnf : ∀ j : LocalId, f.cells[j]? ≠ some (some a) :=
+      fun j hj => hdf w hw j l' a ((cellOf_code f j a).mpr hj) ha
+    obtain ⟨hk1, hk2⟩ := hft.2.1 a hal hnf id
+    obtain ⟨hk3, hk4⟩ := hold a (Nat.lt_of_lt_of_le hal hs1)
+    exact ⟨keeps_trans hk1 (keeps_of_eq hk3), hk4.trans hk2⟩
+  generalize hGdef : entryFrame cb_id cb f.henv
+    (argCells cb vs (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })) = G at hG hfr' hnew
+  have hGb : G.body = cb_id := by rw [← hGdef]; rfl
+  refine ⟨G, .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws, cb, hfr', hGb ▸ hBc,
+    hGb ▸ he.body, ?_, by rw [← hGdef]; rfl, ?_, ?_⟩
+  · have hfc := (frag_unique hP cb_id cb hBc he.body).1
+    exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
+      (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry hG
+  · refine ⟨⟨hB, bd, blk, c0, i0, fn, .Value (.Copy ⟨x, #[]⟩), args, l, caps, nn, u, d, cb, hb, hblk,
+      hc0, hi0, hcl, hend, hk, .inr ⟨x, rfl⟩, rfl, hch, hd', hGb ▸ hdb, hGb ▸ he, hro, ?_⟩, ?_⟩
     · have h1 := inv_keep (s' := { s' with frames := .code f :: ws }) hinv1 ⟨ws, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfl l' a ha)).1, (hold a (hfl l' a ha)).2⟩) hks
         (by rw [hfr1])
@@ -470,16 +585,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   -- The caller.
-  obtain ⟨⟨hBg, bdg, blkg, c0g, i0g, fn, ty, args, l, caps, n, u, d, hbg, hblkg, hc0g, hi0g,
-    hclg, hendg, hkg, hpg, hchg, hdg, hdbg, hinvg⟩, hcr⟩ := hc
-  obtain ⟨d', cb_id, cb, nn, hnn, -, hd'', hdb', -, he, hty, hro⟩ | hnat :=
-    hP.call g.body bdg hBg hbg g.block blkg c0g i0g hblkg hc0g hi0g fn ty args _ caps _ u hkg
-  rotate_left
-  · -- The caller waits for a body: it is not at a call of a native.
-    obtain ⟨d', hd'', hdb'⟩ := hnat.noBody
-    rw [hdg] at hd''; cases hd''; rw [hdbg] at hdb'; cases hdb'
-  rw [hdg] at hd''; cases hd''
-  rw [hdbg] at hdb'; cases hdb'
+  obtain ⟨⟨hBg, bdg, blkg, c0g, i0g, fn, callee, args, l, caps, n, u, d, cb, hbg, hblkg, hc0g,
+    hi0g, hclg, hendg, hkg, hcal, hpg, hchg, hdg, hdbg, he, hro, hinvg⟩, hcr⟩ := hc
   rw [he.body] at hb; cases hb
   -- The result: a value of the kind of the destination, or a `Vec`.
   obtain ⟨a, v, ha, hv, hV⟩ : ∃ (a : Addr) (v : Val), f.cells[bd.ret]? = some (some a) ∧
@@ -493,7 +600,6 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
       exact ⟨a, _, ha, hv, Or.inr ⟨e, b0, hel, rfl⟩⟩
-  cases hnn
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
   have hrg := (frag_unique hP g.body bdg hBg hbg).2
   have hltg : g.block < bdg.blocks.size := lt_of_getElem? hblkg
@@ -501,8 +607,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hltg] at hblkg; exact Option.some.inj hblkg
   have hug : UsesOnly blkg.term.kind.useOps := by
     rw [hkg]
-    exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
-      (usesOnly_place _)
+    rcases hcal with ⟨ty, rfl⟩ | ⟨x, rfl⟩
+    · exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
+        (usesOnly_place _)
+    · exact usesOnly_append (usesOnly_append (usesOnly_place _) (usesOnly_flatMap _))
+        (usesOnly_place _)
   -- The destination local of the caller has a cell.
   obtain ⟨-, hops, -, hsucc⟩ := (hbeg ▸ hfragg.cells.2.2 g.block hltg) c0g hc0g
   rw [Body.blockOps, opsOk_append, ← stmtsOps_all] at hops
@@ -626,8 +735,13 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hkg] at hsub'
-  simp only [TermKind.initOps, List.nil_append, operandsInit, TermKind.edgeOps, ↓reduceIte,
+  simp only [TermKind.initOps, operandsInit, TermKind.edgeOps, ↓reduceIte,
     Place.writeOps, Array.isEmpty_empty] at hsub'
+  replace hsub' : t'.Sub (((i0g.run (stmtsInit blkg blkg.stmts.size)).run
+      (args.toList.flatMap Operand.initOps)).run (setOps l)) := by
+    rcases hcal with ⟨ty, rfl⟩ | ⟨x, rfl⟩
+    · exact hsub'
+    · exact hsub'
   have h1 : FrameInv tys bdg P g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
     refine inv_keep (s' := P) hinvg ⟨xs, rfl⟩ ?_
@@ -753,8 +867,26 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact stack_call env tys B ann hP s f ws bd hfr hB hb hat hch hc hd blk hblk hst
           fn ty args dest caps n u hkd
       | Value o =>
-        exfalso
-        rcases hbf.2.1 with h | h | h <;> rw [hkd] at h <;> simp [callFrag, termFrag] at h
+        match o, hkd with
+        | .Copy ⟨x, px⟩, hkd =>
+          have hpx : px = #[] := by
+            rcases hbf.2.1 with h | h | h <;> rw [hkd] at h
+            · cases h
+            · cases n with
+              | none => simp [callFrag] at h
+              | some _ =>
+                simp only [callFrag, Bool.and_eq_true, Array.isEmpty_iff] at h
+                exact h.1.1.1.1.1
+            · simp [termFrag] at h
+          subst hpx
+          exact stack_call_value env tys B ann hP s f ws bd hfr hB hb hat hch hc hd blk hblk hst
+            x args dest caps n u hkd
+        | .Move _, hkd =>
+          exfalso
+          rcases hbf.2.1 with h | h | h <;> rw [hkd] at h <;> simp [callFrag, termFrag] at h
+        | .Const _, hkd =>
+          exfalso
+          rcases hbf.2.1 with h | h | h <;> rw [hkd] at h <;> simp [callFrag, termFrag] at h
     | _ =>
       refine stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd ?_
       intro blk' hblk' _

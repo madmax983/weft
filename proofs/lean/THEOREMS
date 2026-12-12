@@ -163,3 +163,5 @@ Weft.Safety.fields_loop
 Weft.Safety.pathKind_append
 Weft.Safety.ownOf_spec
 Weft.Safety.fn_assign_step
+Weft.Safety.call_step_value
+Weft.Safety.stack_call_value

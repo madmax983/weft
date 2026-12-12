@@ -586,6 +586,15 @@ Step B needs one more change: `mkFrame` gives the frame of a closure body a view
 `Env` local, also with no capture. So `noEnv` becomes: a local with a view has no cell
 and is an `Env` local, and the fragment refuses `Live` of an `Env` local.
 
+As built (step B1, 2026-12-12): `callFrag` takes `Call (Value (copy x))` of a whole function
+local with a value. `ProgFrag.callv` (checked by `callB` and `itemCallB`): each source of
+`x` is an item with a body of the fragment, `ArgsTyped` and `RetOk`. `call_step_value`: the
+machine reads the item from the cell of `x` and then runs as a call of the item.
+`Waits` keeps the callee (`CalleeOf`: the item, or a copy of a whole local) and the
+`EntryOk` and `RetOk` of the body it waits for, so the return does not look at the
+callee again. Mutations m7e to m7g. Counts: 356 bodies in the scalar fragment, 275 in the
+program fragment (70 with a call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
