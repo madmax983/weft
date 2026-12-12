@@ -944,6 +944,13 @@ live, consumed, aborted). `Consume p` marks the id of the value at `p`.
 - Step 3: the unwinder and `on abort` (cleanup blocks, `UnwindExit`, `UnwindValue`),
   with the owned cells of a frame (part 5 of M7).
 
+**As built (part 1, step 0).** No new `Stop` class: `linFault` gives UB with a message
+that starts with `linearTag` (a new class changes each proof that splits on `Safe`).
+`not_safe_linFault` says that `Safe` excludes it. The differential runner takes UB on a
+rejected program as a match, so the comparison does not change (160 of 160 the same).
+A leak of a live linear value is not a stop of the machine; E3 for leaks needs a
+check at the end of the run (step 2). Mutation m8a.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

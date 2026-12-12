@@ -268,6 +268,16 @@ structure Env where
 abbrev M := ExceptT Stop (StateM State)
 
 def fault {α} (m : String) : M α := throw (.fault m)
+
+/-- The start of the message of a misuse of a linear value. -/
+def linearTag : String := "linear: "
+
+/-- A misuse of a linear value (`ub_linear`, stage M8): a consume of a value that is not
+live, or an unwinding that meets a live linear value with no `on abort`. It is UB for
+M-SAFE (no checked program comes here). The interpreter reports it as a fault; on a
+program that the checker rejects, the differential runner takes UB as a match of any
+end (the message starts with `linearTag`). -/
+def linFault {α} (m : String) : M α := throw (.ub (linearTag ++ m))
 def ub {α} (m : String) : M α := throw (.ub m)
 
 /-- The bound on the depth of a recursion of the machine over values and frames
@@ -827,7 +837,7 @@ def unwindLin (env : Env) (v : Val) : M Bool := do
       return true
     | some (.live, false) =>
       let ty := (env.tys.adts[a]?.map (·.name)).getD "?"
-      fault s!"a linear value of type `{ty}` has no `on abort`, so the unwinder cannot finish it"
+      linFault s!"a linear value of type `{ty}` has no `on abort`, so the unwinder cannot finish it"
     | _ => return false
   | .task t =>
     -- The runtime cancels the task: that is the `on abort` of a handle.
@@ -907,8 +917,8 @@ def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
     | .strct _ _ (some id) =>
       match (← get).lins[id]? with
       | some (.live, oa) => modify fun s => { s with lins := s.lins.set! id (.consumed, oa) }
-      | some (.aborted, _) => fault "a linear value was consumed after `on abort` finished it"
-      | some (.consumed, _) => fault "a linear value was consumed twice"
+      | some (.aborted, _) => linFault "a linear value was consumed after `on abort` finished it"
+      | some (.consumed, _) => linFault "a linear value was consumed twice"
       | none => ub "no such linear value"
     | _ => pure ()
   | .Uninit _ => pure ()

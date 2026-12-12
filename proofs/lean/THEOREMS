@@ -208,3 +208,4 @@ Weft.Safety.entry_lite
 Weft.Safety.mem_envOps
 Weft.Safety.opsShowV_safe
 Weft.Safety.printV_safe
+Weft.Safety.not_safe_linFault

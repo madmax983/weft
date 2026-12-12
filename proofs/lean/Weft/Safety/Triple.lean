@@ -103,6 +103,11 @@ theorem safe_congr {α} (m m' : M α) (s : State) (Q : α → State → Prop)
 @[simp] theorem run_fault {α} (m : String) (s : State) :
     StateT.run (ExceptT.run (fault m : M α)) s = (.error (.fault m), s) := rfl
 
+/-- A misuse of a linear value is not safe (`ub_linear`, stage M8): the machine gives
+UB for it, so a proof of `Safe` shows that it does not happen. -/
+theorem not_safe_linFault {α} (m : String) (s : State) (Q : α → State → Prop) :
+    ¬ Safe (linFault m : M α) s Q := fun h => h
+
 @[simp] theorem run_bind {α β} (m : M α) (f : α → M β) (s : State) :
     StateT.run (ExceptT.run (m >>= f)) s =
       match StateT.run (ExceptT.run m) s with
