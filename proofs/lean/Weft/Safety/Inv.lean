@@ -26,7 +26,7 @@ mutual
 def VTy.uniq : VTy → Bool
   | .int | .bool | .unit | .str | .dur => true
   | .tuple ks | .strct _ ks => uniqs ks
-  | .enm _ _ | .vec _ | .lin _ _ => false
+  | .enm _ _ | .vec _ | .lin _ _ | .cap _ => false
 def uniqs : List VTy → Bool
   | [] => true
   | k :: ks => k.uniq && uniqs ks
@@ -519,7 +519,8 @@ theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk 
         subst hl; simp at hl'
       | _ => exact h'.elim
     | _ => exact h.elim
-  | .enm _ _, _, _, hu, _, _ | .vec _, _, _, hu, _, _ | .lin _ _, _, _, hu, _, _ => by
+  | .enm _ _, _, _, hu, _, _ | .vec _, _, _, hu, _, _ | .lin _ _, _, _, hu, _, _
+  | .cap _, _, _, hu, _, _ => by
     simp [VTy.uniq] at hu
 theorem valOks_uniq_unique : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
     ValOks ks vs → ValOks ks' vs → ks' = ks
@@ -619,7 +620,7 @@ theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.u
         refine ⟨.strct a' (vs.set j y') l, ?_, hl, ha, valOks_set ks vs j ky y' hvs hky hyk'⟩
         simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
       | _ => exact hw.elim
-    | enm _ _ | vec _ | lin _ _ => simp [VTy.uniq] at hu
+    | enm _ _ | vec _ | lin _ _ | cap _ => simp [VTy.uniq] at hu
     | int => obtain ⟨_, rfl⟩ := valOk_int.mp hw; simp [Val.get?, Val.part?] at hx
     | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp hw; simp [Val.get?, Val.part?] at hx
     | unit => rw [valOk_unit.mp hw] at hx; simp [Val.get?, Val.part?] at hx

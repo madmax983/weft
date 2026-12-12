@@ -32,6 +32,9 @@ inductive VTy where
   /-- A struct of a linear type with fields of shapes `ks` (M8). The value has a linear
   id. A copy of it is not in the fragment (the shape is not flat). -/
   | lin (a : AdtId) (ks : List VTy)
+  /-- A capability of effect `e` (M9): the value `.cap e id` names a handler instance.
+  It is data. -/
+  | cap (e : EffectId)
   deriving Repr, Inhabited
 
 /-- The linear id of a value: the id of a struct with a linear record (M8). -/
@@ -51,6 +54,7 @@ def ValOk : VTy → Val → Prop
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
   | .vec _, .vec _ => True
   | .lin a ks, .strct a' vs l => l.isSome ∧ a' = a ∧ ValOks ks vs
+  | .cap e, .cap e' _ => e' = e
   | _, _ => False
 def ValOks : List VTy → List Val → Prop
   | [], [] => True
@@ -85,6 +89,7 @@ def VTy.eqb : VTy → VTy → Bool
   | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
   | .vec k, .vec k' => k.eqb k'
   | .lin a ks, .lin a' ks' => a == a' && eqbs ks ks'
+  | .cap e, .cap e' => e == e'
   | _, _ => false
 def eqbs : List VTy → List VTy → Bool
   | [], [] => true
@@ -110,6 +115,7 @@ theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
   | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
   | .vec k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
   | .lin a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
+  | .cap e => by simp [VTy.eqb]
 theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
   | [] => rfl
   | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
@@ -127,7 +133,7 @@ or a tuple, a struct (with a linear id or not, M8) or an enum of data, to depth 
 `dropVal` of a linear struct frees nothing: the linear table is not the heap. -/
 def Data : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
-  | _, .fnItem _ | _, .closure _ _ [] _ => True
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ => True
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
 
@@ -201,7 +207,8 @@ end
 
 mutual
 theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → Data k.depth v
-  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h => by
+  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
+  | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [Data]
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
@@ -253,6 +260,7 @@ def vtyOf : Nat → STy → Option VTy
     match STy.unfold tys 64 s with
     | some (.Int _, _) => some .int
     | some (.Bool, _) => some .bool
+    | some (.Cap e, _) => some (.cap e)
     | some (.Unit, _) => some .unit
     | some (.Tuple ts, env) => (ts.toList.mapM fun t => vtyOf n (.mk t env)).map .tuple
     | some (.Adt a args, env) =>
