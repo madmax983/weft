@@ -159,6 +159,16 @@ def vecArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Move ⟨x, px⟩ => px.isEmpty && (vecOf tys bd x).isSome
   | _ => false
 
+/-- The move of a `Vec` field out of an environment local (M7 part 5: the entry call of
+a closure body that owns a `Vec`). -/
+def envVecArgOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Move ⟨x, px⟩ => isEnvL bd x && match px.toList with
+    | [.Field j] => (match envFieldB tys bd j with
+      | some (.vec _) => true
+      | _ => false)
+    | _ => false
+  | _ => false
+
 /-- A function argument: a copy or a move of a whole function local (M7 part 4). -/
 def fnArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ => px.isEmpty && fnOf tys bd x
@@ -173,7 +183,7 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
       args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
-        vecArgOk tys bd o || fnArgOk tys bd o)
+        vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o)
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ (some _) _ =>
     px.isEmpty && fnOf tys bd x && i.has x && dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
