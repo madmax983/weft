@@ -45,6 +45,7 @@ import Weft.Safety.Block
 import Weft.Safety.Return
 import Weft.Safety.Foot
 import Weft.Safety.Entry
+import Weft.Safety.EntryMove
 import Weft.Safety.Stack
 import Weft.Safety.ProgCheck
 import Weft.Safety.Task

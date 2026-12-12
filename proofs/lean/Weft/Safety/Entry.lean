@@ -1510,8 +1510,12 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
     (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps (some n) u)
     (d : FnDecl) (b : BodyId) (cb : Body) (hd : env.prog.fns[fn]? = some d)
     (hdb : d.body = some b) (he : EntryOk env b cb)
-    (hty : ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
-      (parsOf cb)) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+    (hrd : Safe (args.toList.mapM readOperand) s fun vs s1 =>
+      FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
+        ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)) ∧
+      Foot f O s s1 ∧ (parsOf cb).length = vs.length ∧
+      (∀ x ∈ (parsOf cb).zip vs, ArgV tys cb s1 x.1 x.2) ∧ Loose s1 vs)
+    (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (step env) s fun _ s' => ∃ vs s1 fs, s.frames = .code f :: fs ∧
       s1.frames = .code f :: fs ∧
       FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -1538,8 +1542,8 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   show Safe (args.toList.mapM readOperand >>= fun vs => callFn env fn vs dest (some n)) s _
-  refine safe_bind _ _ s _ _ (mapM_read (O := O) _ _ _ _ s [] hinv hty (loose_nil s)) ?_
-  rintro vs s1 ⟨hinv1, hft, -, hlen, hall, hL, -⟩
+  refine safe_bind _ _ s _ _ hrd ?_
+  rintro vs s1 ⟨hinv1, hft, hlen, hall, hL⟩
   have hfr1 : s1.frames = .code f :: fs := by rw [frames_of_foot hinv hinv1 hft, hfr]
   have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := by
     rintro a ⟨w, hw, x, hx⟩

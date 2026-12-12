@@ -268,6 +268,41 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
         · cases hv
       · cases h
 
+/-- The check of the arguments of an entry call that moves a `Vec` field of the
+environment first (`EntryArgs`, M7 part 5). -/
+def entryArgsB (tys : Tys) (bd cb : Body) (i : Cells) : List Operand → List LocalId → Bool
+  | .Move ⟨x, px⟩ :: rest, l0 :: ls =>
+    isEnvL bd x && !i.has x &&
+      (match px.toList with
+       | [.Field j] =>
+         (match envFieldB tys bd j with
+          | some (.vec e) => vecOf tys cb l0 == some e &&
+              argsTypedB tys bd cb [] (i.run (Operand.Move ⟨x, #[.Field j]⟩).initOps) rest ls
+          | _ => false)
+       | _ => false)
+  | _, _ => false
+
+theorem entryArgsB_sound {tys : Tys} {bd cb : Body} {i : Cells} {args : List Operand}
+    {pars : List LocalId} (h : entryArgsB tys bd cb i args pars = true) :
+    EntryArgs tys bd cb i args pars := by
+  match args, pars, h with
+  | .Move ⟨x, px⟩ :: rest, l0 :: ls, h =>
+    simp only [entryArgsB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨⟨hx, hi⟩, h⟩ := h
+    split at h
+    · rename_i j hpx
+      have hpx' : px = #[.Field j] := by
+        have := congrArg List.toArray hpx
+        simpa using this
+      subst hpx'
+      split at h
+      · rename_i e he
+        simp only [Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨x, j, e, rest, l0, ls, rfl, rfl, hx, hi, he, h.1,
+          argsTypedB_sound tys bd cb _ _ _ _ h.2⟩
+      · cases h
+    · cases h
+
 /-- The check of a call of the native function `Vec.new` (M6 part 4): no arguments,
 and the result goes to a whole `Vec` local. -/
 def newB (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (d : FnDecl) (args : Array Operand)
@@ -434,7 +469,7 @@ theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
 kind of the result. -/
-def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
+def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (ent : Bool) :
     TermKind → Bool
   | .Call (.Fn fn _) args dest _ n _ =>
     match env.prog.fns[fn]? with
@@ -442,7 +477,8 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
       | some cb_id => match env.prog.bodies[cb_id]? with
         | some cb =>
           n.isSome && decide (dest.proj = #[]) && bs.contains cb_id && entryOkB env cb_id cb &&
-            argsTypedB tys bd cb [] i args.toList (parsOf cb) &&
+            (argsTypedB tys bd cb [] i args.toList (parsOf cb) ||
+              ent && entryArgsB tys bd cb i args.toList (parsOf cb)) &&
             retB tys cb bd dest.local && envSizeB tys cb == 0
         | none => false
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
@@ -458,13 +494,14 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
-    (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs)
-    (n u : Option BlockId)
-    (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
+    (ent : Bool) (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place)
+    (caps : CapArgs) (n u : Option BlockId)
+    (h : callB env tys bs bd i ent (.Call (.Fn fn ty) args dest caps n u) = true) :
     (∃ d cb_id cb nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local ∧
-      envSizeB tys cb = 0) ∨
+      (ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∨
+        (ent = true ∧ EntryArgs tys bd cb i args.toList (parsOf cb))) ∧
+      RetOk tys cb bd dest.local ∧ envSizeB tys cb = 0) ∨
     NativeCall env tys bd i fn args dest n := by
   simp only [callB] at h
   split at h
@@ -476,8 +513,12 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
         simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem,
           Option.isSome_iff_exists] at h
         obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩, hz⟩ := h
-        exact Or.inl ⟨d, cb_id, cb, nn, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
-          argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hd', by simpa using hz⟩
+        refine Or.inl ⟨d, cb_id, cb, nn, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
+          ?_, retB_sound hd', by simpa using hz⟩
+        simp only [Bool.or_eq_true, Bool.and_eq_true] at ha
+        rcases ha with ha | ⟨he', ha⟩
+        · exact .inl (argsTypedB_sound tys bd cb _ _ _ _ ha)
+        · exact .inr ⟨he', entryArgsB_sound ha⟩
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
@@ -558,16 +599,65 @@ theorem cloB_sound (env : Env) (tys : Tys) (bd : Body) (h : cloB env tys bd = tr
   have h1 := List.all_eq_true.mp h blk hb
   exact List.all_eq_true.mp h1 blk.stmts[j] (by rw [Array.mem_toList_iff]; exact Array.getElem_mem hj)
 
+/-- The check of `ProgFrag.vecEntry` (M7 part 5): a body with a `Vec` field has an entry
+block with no statement that calls an item with a body. -/
+def vecEntryB (env : Env) (tys : Tys) (bd : Body) : Bool :=
+  !((List.range (envSizeB tys bd)).any fun j => fieldVec (envFieldB tys bd j)) ||
+  match bd.blocks[bd.entry]? with
+  | some blk => blk.stmts.size == 0 &&
+    (match blk.term.kind with
+     | .Call (.Fn fn _) _ _ _ _ _ =>
+       (match env.prog.fns[fn]? with
+        | some d => d.body.isSome
+        | none => false)
+     | _ => false)
+  | none => false
+
+theorem vecEntryB_sound {env : Env} {tys : Tys} {bd : Body} (h : vecEntryB env tys bd = true)
+    (j : Nat) (e : VTy) (hje : envFieldB tys bd j = some (.vec e)) :
+    ∃ blk, bd.blocks[bd.entry]? = some blk ∧ blk.stmts.size = 0 ∧
+      ∃ fn ty args dest caps n u d cb, blk.term.kind = .Call (.Fn fn ty) args dest caps n u ∧
+        env.prog.fns[fn]? = some d ∧ d.body = some cb := by
+  simp only [vecEntryB, Bool.or_eq_true, Bool.not_eq_true'] at h
+  rcases h with h | h
+  · have := List.any_eq_false.mp h j (List.mem_range.mpr (envFieldB_lt hje))
+    rw [hje] at this
+    simp [fieldVec] at this
+  · revert h
+    cases hb : bd.blocks[bd.entry]? with
+    | none => simp
+    | some blk =>
+      intro h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨h0, h⟩ := h
+      refine ⟨blk, rfl, h0, ?_⟩
+      revert h
+      cases hk : blk.term.kind with
+      | Call callee args dest caps n u =>
+        cases callee with
+        | Fn fn ty =>
+          intro h
+          simp only at h
+          split at h
+          · rename_i d hd
+            obtain ⟨cb, hcb⟩ := Option.isSome_iff_exists.mp h
+            exact ⟨fn, ty, args, dest, caps, n, u, d, cb, rfl, hd, hcb⟩
+          · cases h
+        | Value o => simp
+      | _ => simp
+
 /-- The check of body `b` in the set of bodies `bs`. -/
 def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
     | none => false
     | some bd =>
       fragB tys bd (cellA bd) (initA bd) && noRegionB env b && cloB env tys bd &&
+      vecEntryB env tys bd &&
       (List.range bd.blocks.size).all fun k =>
         match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
-          callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
+          callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) (k == bd.entry)
+            blk.term.kind
         | _, _, _ => true
 
 /-- The check of the program fragment for the set of bodies `bs`. -/
@@ -577,10 +667,12 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     (h : progFragB env tys bs = true) : ProgFrag env tys (· ∈ bs) (anno env) := by
   have hb : ∀ b ∈ bs, ∃ bd, env.prog.bodies[b]? = some bd ∧
       fragB tys bd (cellA bd) (initA bd) = true ∧ noRegionB env b = true ∧
-      cloB env tys bd = true ∧ (List.range bd.blocks.size).all (fun k =>
+      cloB env tys bd = true ∧ vecEntryB env tys bd = true ∧
+      (List.range bd.blocks.size).all (fun k =>
         match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
-          callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
+          callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) (k == bd.entry)
+            blk.term.kind
         | _, _, _ => true) = true := by
     intro b hb
     have := List.all_eq_true.mp h b hb
@@ -591,23 +683,31 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     | some bd =>
       intro this
       simp only [Bool.and_eq_true] at this
-      exact ⟨bd, rfl, this.1.1.1, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+      exact ⟨bd, rfl, this.1.1.1.1, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro b hB
-    obtain ⟨bd, hbd, hf, hr, -, -⟩ := hb b hB
+    obtain ⟨bd, hbd, hf, hr, -, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
     simp only [anno, hbd]
     exact fragB_sound tys bd _ _ hf
   · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
-    obtain ⟨bd', hbd', -, -, -, hcall⟩ := hb b hB
+    obtain ⟨bd', hbd', -, -, -, -, hcall⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     simp only [anno, hbd] at hc0 hi0
     have hkl : k < bd.blocks.size := lt_of_getElem? hblk
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk] at this
-    exact callB_sound env tys bs bd _ fn ty args dest caps n u this
+    rcases callB_sound env tys bs bd _ _ fn ty args dest caps n u this with
+      ⟨d, cb_id, cb, nn, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ | h
+    · exact .inl ⟨d, cb_id, cb, nn, h1, h2, h3, h4, h5, h6,
+        h7.imp id fun ⟨he, ha⟩ => ⟨by simpa using he, ha⟩, h8, h9⟩
+    · exact .inr h
+  · intro b bd hB hbd j e hje
+    obtain ⟨bd', hbd', -, -, -, hv, -⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    exact vecEntryB_sound hv j e hje
   · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 x args dest caps n u hk
-    obtain ⟨bd', hbd', -, -, -, hcall⟩ := hb b hB
+    obtain ⟨bd', hbd', -, -, -, -, hcall⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     simp only [anno, hbd] at hc0 hi0
     have hkl : k < bd.blocks.size := lt_of_getElem? hblk
@@ -626,7 +726,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     · exact map_envClear_noEnv ht l hl
     · exact map_envClear_noEnv ht l hl
   · intro b bd hB hbd k blk hblk j hj
-    obtain ⟨bd', hbd', -, -, hc, -⟩ := hb b hB
+    obtain ⟨bd', hbd', -, -, hc, -, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     exact cloB_sound env tys bd hc k blk hblk j hj
 
