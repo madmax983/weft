@@ -1390,6 +1390,38 @@ below it go on after it. A clause that ends with a fresh continuation, `with_tim
 - The check: the clause body ends its entry block with `Return` (`ReturnAt`), and the
   bodies of `B` are `Abortable` (as `FailOk`).
 
+### As built (step D, part 4)
+
+- Part 4a (`UnwindInv.lean`). `UnwInvR env after rest s` is the invariant of an
+  unwinding on the frames `rest`; `UnwInvA` is the case `rest = []`. The lemmas of part 2
+  take the frames below (`own_real`, `dead_U`, `run_unwindFrame_free`), and `unw_step`
+  takes `rest`.
+- Part 4b. A step of an unwinding keeps the frames below it (`RestKeep`): the values of
+  their cells and of the capture cells, the heap size, the tables, the continuations up
+  to `ContsSame` and the next handler id (`keep_endState`; `dead_U` gives the heap size).
+- Part 4c (`ClauseRet.lean`). The check: `RetAbort` (Bool check `retAbortB`): the entry
+  block of the clause body ends with `Return`, and each body of `B` is `Abortable`.
+  `ProgFrag.perform` and `FreshInv` take `ResumeAt ∨ RetAbort`. `run_clause_return`: the
+  `Return` of the clause frame moves the result out, ends the frame and gives the result
+  to the clause mark; `deliver_clause_fresh`: `deliver` drops the fresh continuation and
+  pushes the unwinding of its frames (`freshDrop`). `stack_clause_ret`: the state after it
+  has the new case `UnwD` of `StackInv`: `UnwInvR` with the frame `g` at the `handle` and
+  the frames below it, `Waits` and `Chain` for `g`, and the result fits the destination
+  of `g`. `FramesU` of the new unwinding comes from `FramesU` with the clause frame on top
+  (`framesU_pop`). `unwD_step`: a step of the unwinding keeps `UnwD` (`RestKeep`,
+  `waits_keep`, `chain_keep`). `unwD_end`: the last step gives the result to `g`
+  (`deliver_waits`), and `checkInterrupt` does nothing (`safe_checkInterrupt`: the task
+  is not cancelled and no timeout expired); the stack is `StackInv0` again. `stack_step`
+  and `task_step` take the task facts `t.cancel = false` and `s.expired = []`.
+- Mutations m9w (`retAbortB` with no `Abortable` check), m9x (`isRetB` takes any
+  terminator), m9y (`RetAbort` with no `Abortable`), m9z (`unwD_end` with no cancel fact);
+  m9k now changes the `resumeAtB || retAbortB` check.
+- Yield: the corpus has one clause that returns before a `resume`
+  (`clause_no_resume`), in a body with a `Vec` (not `Abortable`). The new interpreter
+  program `clause_return_unwind` has a clause that returns while the handled body waits in
+  a call: its 5 bodies are in the program fragment (now 669 scalar, 415 program, 105 with
+  a call), and the differential test runs it (161 of 161 the same).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

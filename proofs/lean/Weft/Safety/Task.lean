@@ -112,7 +112,13 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
     Safe (step env) s fun _ s' => Ended s s' := by
-  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ | hf | ⟨r, fs, hu⟩
+  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ | hf | ⟨r, fs, hu⟩ | hD
+  rotate_left; rotate_left; rotate_left
+  · -- An unwinding on a frame is not a code frame alone.
+    exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := hD
+    rcases hU with ⟨_, ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left; rotate_left
   · -- An unwinding is not a code frame alone.
     exfalso
@@ -210,7 +216,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
-    (hsc : t.scope = none) (hnb : NoBlocked s) :
+    (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s) :
     Safe (step env) s fun _ s' => (StackInv env tys B ann s' ∧ Steady s s') ∨ Ended s s' := by
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb)
@@ -219,10 +225,13 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · obtain ⟨after, pre, hfr⟩ := he
     obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨r, fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+        ⟨r, fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩ |
+        ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩ <;> rw [hfr] at hfr' <;>
+        simp at hfr'
       exact ⟨r, hfr'.2.1⟩
     subst hr
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb) fun _ _ h => Or.inr h
-  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht) fun _ _ h => Or.inl h
+  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex)
+    fun _ _ h => Or.inl h
 
 end Weft.Safety

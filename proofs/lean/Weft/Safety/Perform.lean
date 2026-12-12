@@ -7,7 +7,7 @@ frame of the clause body goes on top of a clause mark (`stack_perform`). The sta
 has the invariant `FreshInv`. `stack_step` is the main theorem of the stack: each step
 keeps `StackInv`.
 -/
-import Weft.Safety.Fail
+import Weft.Safety.ClauseRet
 
 namespace Weft.Safety
 
@@ -573,11 +573,13 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [hRS.2.2.2, hSn.2.2]
 
 /-- The stack invariant (M5 to M9): `StackInv0` with no fresh continuation, a clause
-runs with a fresh continuation (`FreshInv`), or the task unwinds to its end (`UnwF`, M9
-step D part 3). -/
+runs with a fresh continuation (`FreshInv`), the task unwinds to its end (`UnwF`, M9
+step D part 3), or the parked frames of a dropped continuation unwind on the frame that
+waits at the `handle` (`UnwD`, M9 step D part 4). -/
 def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨ UnwF env s
+  (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨ UnwF env s ∨
+    UnwD env tys B ann s
 
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
@@ -585,12 +587,13 @@ frame, or the end of an unwinding of the task. -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
+    (hex : s.expired = []) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Steady s s' := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu⟩
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu⟩ | hD
   · by_cases hap : AtPerform env s
     · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap t ht)
-        fun _ _ h => ⟨.inr h.1, h.2⟩
+        fun _ _ h => ⟨.inr (h.1.imp id .inl), h.2⟩
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap) ?_
     rintro _ s' ⟨h0', hcm⟩
     exact ⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩
@@ -598,10 +601,19 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
     · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hk0)
         fun _ _ h => ⟨.inr (.inl h.1), h.2.steady⟩
-    -- At the end of its entry block the clause frame is at the `resume`.
-    exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hk0)
-      fun _ _ h => ⟨.inl h.1, h.2⟩
+    -- At the end of its entry block the clause frame is at the `resume` or at a `Return`.
+    by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+        bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
+    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hk0 hR)
+        fun _ _ h => ⟨.inl h.1, h.2⟩
+    · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hk0 hR)
+        fun _ _ h => ⟨.inr (.inr (.inr h.1)), h.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨.inr (.inr ⟨r, h.1⟩), h.2.1⟩
+      fun _ _ h => ⟨.inr (.inr (.inl ⟨r, h.1⟩)), h.2.1⟩
+  · by_cases hE : UnwDEnd s
+    · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex)
+        fun _ _ h => ⟨.inl h.1, h.2⟩
+    · exact safe_mono _ s _ _ (unwD_step env tys B ann s hD hE)
+        fun _ _ h => ⟨.inr (.inr (.inr h.1)), h.2⟩
 
 end Weft.Safety

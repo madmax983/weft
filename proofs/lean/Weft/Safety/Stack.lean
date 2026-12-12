@@ -93,6 +93,13 @@ def plainL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
 its cleanup blocks are light, and each of its locals is plain. -/
 def Abortable (tys : Tys) (bd : Body) : Prop := LightBody bd ∧ ∀ l, plainL tys bd l = true
 
+/-- The entry block of body `bd` ends with `Return`, and each body of `B` is `Abortable`
+(M9 step D part 4): a clause body of this form returns while its continuation is fresh,
+so the parked frames of the continuation unwind. -/
+def RetAbort (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) : Prop :=
+  (∃ blk, bd.blocks[bd.entry]? = some blk ∧ blk.term.kind = .Return) ∧
+    ∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable tys bd'
+
 /-- A `perform` of the standard effect `Fail` (M9 step D part 3): no handler of the
 program takes the effect, so the root handler aborts the task. The text of the argument
 reads only data, and each body of `B` is `Abortable`, so the unwinding of the task has
@@ -190,7 +197,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
-            (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧ ResumeAt tys cbb (ann p.2).2 vk) ∨
+            (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
+            (ResumeAt tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
         FailOk env tys B e d ks)
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
@@ -453,7 +461,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     env.prog.bodies[f.body]? = some bd ∧ At env tys bd (ann f.body).1 (ann f.body).2 s f ∧
     f.chain = false ∧ ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧ List.Pairwise Disj (s.frames ++ contFrames s) ∧
-    f.block = bd.entry ∧ ResumeAt tys bd (ann f.body).2 vk ∧
+    f.block = bd.entry ∧ (ResumeAt tys bd (ann f.body).2 vk ∨ RetAbort env tys B bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
@@ -2609,7 +2617,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : FreshInv env tys B ann s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
-      bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) :
+      bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
+    (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
@@ -2626,6 +2636,10 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hblk] at hblk'; cases hblk'
     exact h
   rw [hst] at hinv
+  rcases hra with hra | ⟨⟨blkR, hblkR, hkR⟩, -⟩
+  rotate_left
+  · rw [← hent, hblk] at hblkR; cases hblkR
+    exact absurd hkR (hnr f ws hfr bd blk hb hblk)
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
   rw [← hent, hblk] at hblk2; cases hblk2
   rw [← hent, hi0] at hi02; cases hi02

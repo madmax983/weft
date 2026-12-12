@@ -53,10 +53,11 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩, hnc⟩ | h | h
+  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩, hnc⟩ | h | h | h
   rotate_left
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn))
-  · exact .inr (.inr (unwF_congr h hh hk hcp hf hli hct))
+  · exact .inr (.inr (.inl (unwF_congr h hh hk hcp hf hli hct)))
+  · exact .inr (.inr (.inr (unwD_congr h hh hk hcp hf hli hct hn)))
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine .inl ⟨⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch, ?_, hf ▸ hd,
@@ -211,7 +212,8 @@ unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ <;>
+  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ |
+      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
     (try simp only [List.append_nil] at hU)
   · exact simIn_code _ _ (stack_code (.inl h))
   · exact simIn_code _ _ (stack_code (.inr h))
@@ -220,12 +222,30 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
   · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
     simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ hw)),
       Option.orElse]
+  · rw [hfr, show deepFuel = 99999 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_append_left _ hw)),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw =>
+      hU.code w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)))
+  · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go,
+      simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw =>
+      hU.code w (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hw))))
 
 /-- The frames of a stack of the fragment above its unwinding are code frames and marks. -/
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
-  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩
+  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ |
+      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
+  rotate_left 4
+  · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
+  · rw [hfr]; intro w hw
+    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
+      List.not_mem_nil, or_false] at hw
+    subst hw; exact .inl ⟨g, rfl⟩
   · exact fun w hw => stack_code (.inl h) w ((List.takeWhile_sublist _).subset hw)
   · exact fun w hw => stack_code (.inr h) w ((List.takeWhile_sublist _).subset hw)
   · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
@@ -258,7 +278,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s1 rfl
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
-        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 ?_) ?_
+        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 hO.ok.2.1
+        (by simp [tick, hO.expired]) ?_) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by

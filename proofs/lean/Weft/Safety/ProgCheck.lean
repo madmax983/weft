@@ -713,6 +713,50 @@ theorem resumeAtB_sound {tys : Tys} {cb : Body} {ia : CellAnn} {vk : VTy}
     · cases h
   · cases h
 
+theorem plainL_none {tys : Tys} {bd : Body} {l : LocalId} (h : bd.locals[l]? = none) :
+    plainL tys bd l = true := by
+  simp [plainL, vecOf, ownOf, fnOf, h]
+
+/-- The check of `Abortable` for body `b`. -/
+def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
+  match env.prog.bodies[b]? with
+  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd)
+  | none => false
+
+theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
+    (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable tys bd := by
+  simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  refine ⟨lightBodyB_sound h.1, fun l => ?_⟩
+  by_cases hl : l < bd.locals.size
+  · exact h.2 l hl
+  · exact plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))
+
+/-- The entry block of body `cb` ends with `Return`. -/
+def isRetB (cb : Body) : Bool :=
+  match cb.blocks[cb.entry]? with
+  | some blk => match blk.term.kind with
+    | .Return => true
+    | _ => false
+  | none => false
+
+/-- The check of `RetAbort` (M9 step D part 4). -/
+def retAbortB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
+  isRetB cb && bs.all (abortB env tys)
+
+theorem retAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
+    (h : retAbortB env tys bs cb = true) : RetAbort env tys (· ∈ bs) cb := by
+  simp only [retAbortB, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨?_, fun b bd hB hb => abortB_sound (h2 b hB) hb⟩
+  unfold isRetB at h1
+  split at h1
+  · rename_i blk hb
+    refine ⟨blk, hb, ?_⟩
+    split at h1
+    · assumption
+    · cases h1
+  · cases h1
+
 /-- The check of a clause of a handler for a `perform` (M9 step B.2): a body of `bs` of
 `ClauseOk` with parameters of the shapes `ks`, whose entry block ends with a `resume`
 of an argument of the shape `vk`. -/
@@ -722,14 +766,15 @@ def performClauseB (env : Env) (tys : Tys) (bs : List BodyId) (ks : List VTy) (v
     | some cbb => match cbb.kont with
       | some (kl, _) => clauseOkB env tys b cbb kl &&
         decide ((parsOf cbb).map (kindOf tys cbb) = ks.map some) &&
-        resumeAtB tys cbb (initA cbb) vk
+        (resumeAtB tys cbb (initA cbb) vk || retAbortB env tys bs cbb)
       | none => false
     | none => false
 
 theorem performClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {ks : List VTy}
     {vk : VTy} {b : BodyId} (h : performClauseB env tys bs ks vk b = true) :
     ∃ cbb kl, b ∈ bs ∧ ClauseOk env tys b cbb kl ∧
-      (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧ ResumeAt tys cbb (anno env b).2 vk := by
+      (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
+      (ResumeAt tys cbb (anno env b).2 vk ∨ RetAbort env tys (· ∈ bs) cbb) := by
   simp only [performClauseB, Bool.and_eq_true, List.contains_iff_mem] at h
   obtain ⟨hm, h⟩ := h
   split at h
@@ -739,7 +784,10 @@ theorem performClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {ks : Li
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       refine ⟨cbb, kl, hm, clauseOkB_sound hcb h.1.1, h.1.2, ?_⟩
       simp only [anno, hcb]
-      exact resumeAtB_sound h.2
+      simp only [Bool.or_eq_true] at h
+      rcases h.2 with h2 | h2
+      · exact .inl (resumeAtB_sound h2)
+      · exact .inr (retAbortB_sound h2)
     · cases h
   · cases h
 
@@ -765,7 +813,8 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
       ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
         hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
         ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
-          (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧ ResumeAt tys cbb (anno env p.2).2 vk := by
+          (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
+          (ResumeAt tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) cbb) := by
   unfold performUserB at h
   obtain ⟨l, pd⟩ := dest
   simp only [Bool.and_eq_true, Array.isEmpty_iff] at h
@@ -783,24 +832,6 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
     · exact absurd hop h2
     exact performClauseB_sound h2
   · cases h
-
-theorem plainL_none {tys : Tys} {bd : Body} {l : LocalId} (h : bd.locals[l]? = none) :
-    plainL tys bd l = true := by
-  simp [plainL, vecOf, ownOf, fnOf, h]
-
-/-- The check of `Abortable` for body `b`. -/
-def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
-  match env.prog.bodies[b]? with
-  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd)
-  | none => false
-
-theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
-    (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable tys bd := by
-  simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  refine ⟨lightBodyB_sound h.1, fun l => ?_⟩
-  by_cases hl : l < bd.locals.size
-  · exact h.2 l hl
-  · exact plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))
 
 /-- The check of `FailOk` (M9 step D part 3). -/
 def failB (env : Env) (tys : Tys) (bs : List BodyId) (e : EffectId) (d : EffectDecl)
@@ -837,7 +868,7 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-            ResumeAt tys cbb (anno env p.2).2 vk) ∨
+            (ResumeAt tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) cbb)) ∨
         FailOk env tys (· ∈ bs) e d ks) := by
   unfold performB at h
   split at h

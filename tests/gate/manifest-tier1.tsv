@@ -243,6 +243,7 @@ d8be21a630663b75799587fa4ad1cbed5810a29df5bfb7b98a4967528a33f97d	crates/weft-int
 469b9e2b27962d4bf08a61a6311eec3e15c12f326e6a0599e1961e2d800f2ed1	crates/weft-interp/tests/programs/child_fail_dropped.wf	interp	file	1	0	
 bf5e2d929f9454fe384c37efe8337c7201ac2c64a4967d3fc596c173c6fb078e	crates/weft-interp/tests/programs/child_fail_lexical.wf	interp	file	1	0	
 c70237fd3df325ef89f938d4a717869fa478ccb50cc92e4e1fad9bbf2bdcde98	crates/weft-interp/tests/programs/clause_abort.wf	interp	file	1	0	
+acfef57116912d12f1c398b2b32d6371fd9041688f5a4984739ce184021fd6fc	crates/weft-interp/tests/programs/clause_return_unwind.wf	interp	file	1	0	
 77ca2111c9334df3e5f1834110512231e993340c63f3d1711cb3d179e4fde756	crates/weft-interp/tests/programs/closure_return.wf	interp	file	1	0	
 6e21fba9ef38348a7100cb5c1e1a0ccaeb92c17d4eee5261953a67cc380d1cf6	crates/weft-interp/tests/programs/control.wf	interp	file	1	0	
 3a11be2ead8312a439c29b6063c0c7576b06e827bbf177c8d4de68f39f7f6603	crates/weft-interp/tests/programs/display.wf	interp	file	1	0	
