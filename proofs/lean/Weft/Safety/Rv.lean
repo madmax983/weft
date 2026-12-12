@@ -18,16 +18,24 @@ def _root_.Weft.IR.BinOp.arith : BinOp → Bool
   | _ => false
 
 /-- The shape of a place of the fragment in init state `i`: a local with a value, then
-`Field` and `Variant` steps; or (stage M6) a reference local with a value, a
-dereference, then `Field` and `Variant` steps. -/
+`Field` and `Variant` steps; a local of an owning shape with a value, then steps to a
+part of a flat shape (M6 part 6: a copy of a part with a `Vec` would copy its buffer);
+or (stage M6) a reference local with a value, a dereference, then `Field` and
+`Variant` steps. -/
 def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
   if i.has p.local then
     match kindOf tys bd p.local with
     | some k0 => projKind (.ty k0) p.proj.toList
     | none =>
-      match refKindOf tys bd p.local, p.proj.toList with
-      | some k0, .Deref .Ref :: rest => projKind (.ty k0) rest
-      | _, _ => none
+      match ownOf tys bd p.local with
+      | some k0 =>
+        match projKind (.ty k0) p.proj.toList with
+        | some k => if k.flat then some k else none
+        | none => none
+      | none =>
+        match refKindOf tys bd p.local, p.proj.toList with
+        | some k0, .Deref .Ref :: rest => projKind (.ty k0) rest
+        | _, _ => none
   else none
 
 /-- The kind of an operand of the fragment in init state `i`. -/
@@ -98,6 +106,23 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       cases hk0 : kindOf tys bd l with
       | none =>
         rw [hk0] at h
+        simp only at h
+        cases ho : ownOf tys bd l with
+        | some k0 =>
+          rw [ho] at h
+          simp only at h
+          cases hkf : projKind (.ty k0) proj.toList with
+          | none => rw [hkf] at h; cases h
+          | some kf =>
+            rw [hkf] at h
+            simp only at h
+            split at h
+            · cases h
+              obtain ⟨a, v, ha, hv, hvk⟩ := hinv.owns l k0 hi ho
+              exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk hkf
+            · cases h
+        | none =>
+        rw [ho] at h
         simp only at h
         split at h
         · rename_i k0 rest hr hps

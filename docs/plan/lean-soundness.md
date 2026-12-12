@@ -529,6 +529,18 @@ only flat shapes, and `vecOf` only a whole `Vec`.
 Steps: (A) `ownOf`, `CellVal`, `FrameInv.owns`, with no statement that makes an owning
 value; (B) literals, field reads and moves; (C) call arguments and results.
 
+As built (2026-12-12):
+
+- Step A as planned (`OwnOf.lean`, `FrameInv.owns`, `init` asks `ownOf l = none`).
+- Step B1: `placeKind` reads a part of a flat shape of an owning local
+  (`opKind_safe`). One more body of the corpus is in the fragment.
+- Step B2 (literals) is blocked by the fuel of `treeBufs`: a struct value at depth
+  `treeDepth` has its parts at `treeDepth - 1`, but a moved `Vec` gives its buffers
+  at `treeDepth` (`Loose`), and nothing bounds the depth of the elements in its
+  buffer. The fix is a shape for the elements of each buffer (a heap-aware value
+  shape: the buffer of a `Vec` part of shape `e` holds values of shape `e`). M11
+  needs the same fact for reads of elements, so B2, B3 and C move to M11 with it.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
