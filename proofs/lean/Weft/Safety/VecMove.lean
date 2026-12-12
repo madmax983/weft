@@ -129,8 +129,8 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     obtain ⟨a, v, ha, hv, hvk, hko⟩ := h.fns x hx ho
     refine ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk,
       hko.mono (fun _ y _ _ _ _ hy hya => ⟨hya, has_setOps_mono hsz hy⟩) fun _ _ ac hC =>
-        hC.keep (fun hcf => ⟨?_, ?_⟩) (fun y _ _ => ⟨rfl, fun b' hb' hyi hold => ?_⟩)
-          fun _ _ hbl => hbl.keepAt (by rw [hSf]) (fun x b' hx => .inl hx) ?_⟩
+        hC.keep (fun hcf => ⟨keeps_of_eq ?_, ?_⟩) (fun y _ _ => ⟨rfl, fun b' hb' hyi hold => ?_⟩)
+          (by rw [hSf]) (fun x b' hx => .inl hx) ?_⟩
     · refine hSo ac (fun e' => ?_) fun hm => ?_
       · rw [e', h.own.capC b hcb] at hcf; cases hcf
       · rw [h.own.capB b ac hcb hm] at hcf; cases hcf
@@ -142,7 +142,8 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         simp only [Ne.symm ey, ↓reduceIte] at hyi
         obtain ⟨u, hu⟩ := hold hyi
         exact ⟨u, by rw [hcell y b' hb' ey]; exact hu⟩
-    · intro b' u hnf _ ⟨w, hw, y, hy⟩
+    · intro b' hnf ⟨w, hw, y, hy⟩ _
+      refine keeps_of_eq ?_
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
         (hnB b' ⟨w, List.mem_of_mem_tail hw, y, hy⟩)
 

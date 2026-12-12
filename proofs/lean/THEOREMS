@@ -136,7 +136,6 @@ Weft.Safety.vecOf_of_kind
 Weft.Safety.run_dropVal_free
 Weft.Safety.own_dropCell
 Weft.Safety.run_dead_drop
-Weft.Safety.run_endFrame
 Weft.Safety.foot_drop
 Weft.Safety.own_store_drop
 Weft.Safety.deliver_drop
@@ -195,3 +194,7 @@ Weft.Safety.own_capAlloc
 Weft.Safety.foot_capture
 Weft.Safety.fnArg_safe
 Weft.Safety.fnArgB_sound
+Weft.Safety.fnCaps
+Weft.Safety.KeptBelow.keep
+Weft.Safety.ArgCapH.pres
+Weft.Safety.FieldVal.keepBy

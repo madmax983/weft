@@ -803,8 +803,8 @@ the parameter needs sources.
   fourth form of `ArgV`), so `FrameInv.fns` holds at the entry.
 - Step 2: arguments with capture cells. The capture cells of such a value are cells of
   a frame below the callee, or capture cells; the callee does not change them. This
-  needs a third form of a capture cell in `KeptOk`, kept by each step of the top frame
-  as `VRefBelow` is.
+  needs a third form of a capture cell in `KeptOk` (`KeptBelow`), kept by each step of
+  the top frame as `VRefBelow` is.
 
 **As built (part 4, step 1).**
 - `FnSrc` moves to `Weft/IR/Syntax.lean`; `Tys.pars` has a JSON form with no field
@@ -815,6 +815,32 @@ the parameter needs sources.
   captures (step 2), or call a function with no body (a native function that runs its
   argument, such as a task), or call a body that is not in the fragment.
   Mutations m7zl-m7zp.
+
+**As built (part 4, step 2).**
+- `KeptBelow tys s f c j a`: cell `a` is not a cell of `f`; it is a cell of a frame
+  below `f` or a capture cell; it holds a value of the shape of field `j`
+  (`FieldVal`), and a reference field points to a cell of a frame below `f`. It is the
+  first form of `CapOk`, so `KeptOk` in `FrameInv.fns` takes it with no new field.
+  `KeptBelow.keep` keeps it when the step keeps each cell with a value of a frame below
+  that is not a cell of the frame, and the capture cells. `CapOk.keep` now asks these
+  facts (`htl`, `hc`, `hout`) in place of a `VRefBelow` keep, and a capture cell keeps
+  its shape (`Keeps`), not only its value.
+- A call of a function local reads `KeptBelow` cells as views (`stack_call_value`).
+- A function argument with capture cells: `fnCaps` gives `ArgCapH` for each capture
+  cell (a cell of a frame or a capture cell, with a value of the field shape, whose
+  cells of the caller frame are cells of protected locals). The protected locals
+  (`fnProt`) are the targets of the argument, each kept local and its targets; the
+  later arguments of the call do not move them (`ArgsTyped` continues with
+  `prot ++ fnProt`). `mapM_read` now says that a read keeps the capture flags, so
+  `ArgCapH.pres` carries `ArgCapH` to the end of the reads. The new frame gets
+  `KeptBelow` from `ArgCap` (`entry_inv`).
+- The check (`fnArgB`) asks: the argument is not protected, the targets of the argument
+  and of each kept receiver have values.
+- Yield: 408 bodies in the scalar fragment, 298 in the program fragment (88 with a
+  call). The function arguments of the corpus now pass the check; the calls that the
+  program check still refuses call a body out of the fragment (a closure body with
+  other features, a handled body) or a function with no body (a task or a test
+  native). Mutations m7zl-m7zs (m7zl, m7zm and m7zp changed for step 2).
 
 ### 4.5 Keeping the two models in step
 

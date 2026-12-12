@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '      ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) &&\n      ((fnSrcs tys bd).getD x []).all (fun y => match y with\n'
+old = '      ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) &&\n      ((targets tys bd).getD x []).all i.has &&\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '      ((fnSrcs tys bd).getD x []).all (fun y => match y with\n'))
+p.write_text(s.replace(old, '      ((targets tys bd).getD x []).all i.has &&\n'))

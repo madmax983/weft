@@ -663,7 +663,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ (j : Nat) (hj : j < vcaps.size), (∃ (y : LocalId) (e : EnvF),
         f.cells[y]? = some (some vcaps[j]) ∧ (i0.run (stmtsInit blk blk.stmts.size)).has y = true ∧
         LocalFits tys bd y e ∧ envFieldB tys cb j = some e ∧ keptL bd y = true) ∨
-        ∃ (c : ClosureId) (e : VTy), envFieldB tys cb j = some (.vref e) ∧
+        ∃ c : ClosureId, envFieldB tys cb j = envField tys c j ∧
           CapOk tys bd s f (i0.run (stmtsInit blk blk.stmts.size)) x c j vcaps[j] := by
     rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, hc', rfl, hm⟩
     · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, -, hz⟩ := hsrc _ hm
@@ -678,8 +678,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rcases hj j (by simpa using hjl) with ⟨y, k, hcap, hya, hyi, hyk, hek⟩ | hC
         · exact .inl ⟨y, k, by simpa using hya, hyi, hyk, by simp [envFieldB, hkind, hek],
             keptL_of_capL hcap⟩
-        · obtain ⟨-, e, -, -, hfe, -⟩ := id hC
-          exact .inr ⟨c, e, by simp [envFieldB, hkind, hfe], by simpa using hC⟩
+        · exact .inr ⟨c, by simp [envFieldB, hkind], by simpa using hC⟩
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
@@ -764,10 +763,31 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
             ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
               ∃ y : LocalId, w.cellOf y = some b := by
       intro j hj
-      rcases hvj j hj with ⟨y, e, hya, hyi, hyf, hef, hkept⟩ | ⟨c, k, hef, hC⟩
+      rcases hvj j hj with ⟨y, e, hya, hyi, hyf, hef, hkept⟩ | ⟨c, hef, hK | hC⟩
       rotate_left
+      · -- A cell that a frame below keeps (M7 part 4).
+        obtain ⟨-, hwc, e, hfe, hfv, hrf⟩ := hK
+        rw [hfr] at hwc hrf
+        simp only [List.tail_cons] at hwc hrf
+        have hka : Keeps s s' vcaps[j] := by
+          rcases hwc with ⟨w, hw, y, hy⟩ | hcf
+          · exact (hbelow w hw y _ hy).1
+          · exact (hcapk _ hcf).1
+        obtain ⟨v0, hv0⟩ := hfv.has
+        have hal : vcaps[j] < s1.heap.size := Nat.lt_of_lt_of_le (lt_of_getElem? hv0) hs1
+        refine ⟨hal, e, by rw [hef]; exact hfe, hfv.keepBy hka fun b ps hr hb => ?_,
+          fun b ps hr hb => ?_⟩
+        · obtain ⟨-, w, hw, y, hy⟩ := hrf b ps hr hb
+          exact (hbelow w hw y b hy).1
+        · obtain ⟨b', ps', w', hv', hw'⟩ := hfv.refVal hr
+          have hb0 : s.heap[vcaps[j]]? = some (some (.ref ⟨b, ps⟩)) := by
+            rw [← keeps_ref hka hv']; exact hb
+          rw [hb0] at hv'; cases hv'
+          obtain ⟨-, w, hw, y, hy⟩ := hrf b ps hr hb0
+          exact ⟨Nat.lt_of_lt_of_le (lt_of_getElem? hw') hs1, w, List.mem_cons_of_mem _ hw, y, hy⟩
       · -- A `ByRef` capture cell: a reference to a `Vec` cell of the caller or below.
-        obtain ⟨hcf, k', r, v0, hfk, -, hsub, hv0, hra⟩ := hC
+        obtain ⟨hcf, k, r, v0, hfk, -, hsub, hv0, hra⟩ := hC
+        have hef : envFieldB tys cb j = some (.vref k) := by rw [hef]; exact hfk
         obtain ⟨-, b, -, rfl⟩ := vref_val hra
         have hal : vcaps[j] < s1.heap.size :=
           Nat.lt_of_lt_of_le (lt_of_capture hinv.own hcf) hs1
@@ -862,9 +882,14 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hge := hnew x' _ hx'
         exact absurd (hcap j hj).1 (Nat.not_lt.mpr hge)
       rw [hGdef]
-      rcases hvj j hj with ⟨y, k, hya, -⟩ | ⟨c, e, -, hC⟩
+      rcases hvj j hj with ⟨y, k, hya, -⟩ | ⟨c, -, hK | hC⟩
       · exact ⟨hnf, .inl ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
           List.mem_cons_self .., y, (cellOf_code _ y _).mpr hya⟩⟩
+      · obtain ⟨-, hwc, -⟩ := hK
+        rw [hfr] at hwc
+        rcases hwc with ⟨w, hw, y, hy⟩ | hcf
+        · exact ⟨hnf, .inl ⟨w, List.mem_cons_of_mem _ hw, y, hy⟩⟩
+        · exact ⟨hnf, .inr (hcapk _ hcf).2⟩
       · exact ⟨hnf, .inr (hcapk _ hC.1).2⟩
     · obtain ⟨-, e, he, -, hr⟩ := hcap j hj
       rw [hek] at he

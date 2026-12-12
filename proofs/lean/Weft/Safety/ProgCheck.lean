@@ -139,50 +139,65 @@ theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List Local
   | Const _ => simp [refArgOf] at h
 
 /-- A function argument as a check (M7 part 4): a copy or a move of a whole function
-local whose sources are sources of the parameter and have no capture. -/
+local whose sources are sources of the parameter. The targets of the local and of each
+kept receiver have values, and the local is not one that a capture cell reads. -/
 def fnArgB (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : Operand)
     (l : LocalId) : Bool :=
   match o with
   | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ =>
     px.isEmpty && (o matches .Copy _ || freeOf (targets tys bd) i x) && i.has x &&
-      !prot.contains x && fnOf tys bd x && fnOf tys cb l &&
+      !(prot ++ fnProt tys bd i x).contains x && fnOf tys bd x && fnOf tys cb l &&
       ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) &&
-      ((fnSrcs tys bd).getD x []).all (fun y => match y with
-        | .clo c => envSize tys c == 0
-        | .item _ => true)
+      ((targets tys bd).getD x []).all i.has &&
+      (List.range i.size).all (fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
+        ((targets tys bd).getD y []).all i.has)
   | _ => false
+
+/-- The locals that a function argument protects (`fnProt`). -/
+def fnArgProt (tys : Tys) (bd : Body) (i : Cells) : Operand → List LocalId
+  | .Copy ⟨x, _⟩ | .Move ⟨x, _⟩ => fnProt tys bd i x
+  | _ => []
 
 theorem fnArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId}
     {o : Operand} {l : LocalId} (h : fnArgB tys bd cb i prot o l = true) :
     ∃ x : LocalId, (o = .Copy ⟨x, #[]⟩ ∨ (o = .Move ⟨x, #[]⟩ ∧ freeOf (targets tys bd) i x = true)) ∧
-      i.has x = true ∧ x ∉ prot ∧ fnOf tys bd x = true ∧ fnOf tys cb l = true ∧
-      (∀ y ∈ (fnSrcs tys bd).getD x [], y ∈ (fnSrcs tys cb).getD l []) ∧
-      (∀ c, FnSrc.clo c ∈ (fnSrcs tys bd).getD x [] → envSize tys c = 0) := by
+      i.has x = true ∧ x ∉ prot ++ fnProt tys bd i x ∧ fnOf tys bd x = true ∧
+      fnOf tys cb l = true ∧ (∀ y ∈ (fnSrcs tys bd).getD x [], y ∈ (fnSrcs tys cb).getD l []) ∧
+      (∀ z ∈ (targets tys bd).getD x [], i.has z = true) ∧
+      (∀ y : LocalId, keptL bd y = true → (vrefOf tys bd y).isSome = true → y < i.size →
+        ∀ z ∈ (targets tys bd).getD y [], i.has z = true) ∧
+      fnArgProt tys bd i o = fnProt tys bd i x := by
   have tail : ∀ x, ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) = true →
-      ((fnSrcs tys bd).getD x []).all (fun y => match y with
-        | .clo c => envSize tys c == 0
-        | .item _ => true) = true →
+      ((targets tys bd).getD x []).all i.has = true →
+      (List.range i.size).all (fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
+        ((targets tys bd).getD y []).all i.has) = true →
       (∀ y ∈ (fnSrcs tys bd).getD x [], y ∈ (fnSrcs tys cb).getD l []) ∧
-      (∀ c, FnSrc.clo c ∈ (fnSrcs tys bd).getD x [] → envSize tys c = 0) := by
-    intro x h1 h2
-    refine ⟨fun y hy => by simpa using List.all_eq_true.mp h1 y hy, fun c hc => ?_⟩
-    have := List.all_eq_true.mp h2 _ hc
-    simpa using this
+      (∀ z ∈ (targets tys bd).getD x [], i.has z = true) ∧
+      (∀ y : LocalId, keptL bd y = true → (vrefOf tys bd y).isSome = true → y < i.size →
+        ∀ z ∈ (targets tys bd).getD y [], i.has z = true) := by
+    intro x h1 h2 h3
+    refine ⟨fun y hy => by simpa using List.all_eq_true.mp h1 y hy,
+      fun z hz => List.all_eq_true.mp h2 z hz, fun y hk hv hy z hz => ?_⟩
+    have := List.all_eq_true.mp h3 y (List.mem_range.mpr hy)
+    simp only [hk, hv, Bool.and_self, Bool.not_true, Bool.false_or] at this
+    exact List.all_eq_true.mp this z hz
   cases o with
   | Copy p =>
     obtain ⟨x, px⟩ := p
     simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨hp, -⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, -⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
-    exact ⟨x, .inl rfl, hi, by simpa using hxp, hfx, hfl, tail x h1 h2⟩
+    exact ⟨x, .inl rfl, hi, by simpa using hxp, hfx, hfl, (tail x h1 h2 h3).1, (tail x h1 h2 h3).2.1,
+      (tail x h1 h2 h3).2.2, rfl⟩
   | Move p =>
     obtain ⟨x, px⟩ := p
     simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true', Bool.false_or] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨hp, hfree⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hfree⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
-    exact ⟨x, .inr ⟨rfl, hfree⟩, hi, by simpa using hxp, hfx, hfl, tail x h1 h2⟩
+    exact ⟨x, .inr ⟨rfl, hfree⟩, hi, by simpa using hxp, hfx, hfl, (tail x h1 h2 h3).1,
+      (tail x h1 h2 h3).2.1, (tail x h1 h2 h3).2.2, rfl⟩
   | Const _ => simp [fnArgB] at h
 
 /-- `ArgsTyped` as a check. -/
@@ -205,7 +220,8 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
           | none => false) &&
          argsTypedB tys bd cb prot (i.run o.initOps) os ls
      | _ => false) ||
-    (fnArgB tys bd cb i prot o l && argsTypedB tys bd cb prot (i.run o.initOps) os ls)
+    (fnArgB tys bd cb i prot o l &&
+      argsTypedB tys bd cb (prot ++ fnArgProt tys bd i o) (i.run o.initOps) os ls)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -218,8 +234,9 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
     rcases h with ((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩
     rotate_right
-    · obtain ⟨x, ho, hx, hxp, hfx, hfl, hsub, hz⟩ := fnArgB_sound hf
-      exact Or.inr (Or.inr (Or.inr ⟨x, ho, hx, hxp, hfx, hfl, hsub, hz,
+    · obtain ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hpr⟩ := fnArgB_sound hf
+      rw [hpr] at ht
+      exact Or.inr (Or.inr (Or.inr ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv,
         argsTypedB_sound tys bd cb os ls _ _ ht⟩))
     · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
       · revert h1

@@ -848,7 +848,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, hf, hre, hsub⟩
           · rw [hr, he] at h2; cases h2
           · rw [hr, he] at h2; cases h2
-            exact .inr ⟨hcp, e, r, v, hf, hre, hsub, hv, hra⟩
+            exact .inr (.inr ⟨hcp, e, r, v, hf, hre, hsub, hv, hra⟩)
     | _ => simp [fnRvOk] at h
   | _ => simp [fnRvOk] at h
 
