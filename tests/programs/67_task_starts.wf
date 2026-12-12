@@ -100,7 +100,7 @@ fn clause_task() / async {
         } in run(|| note(1))   //~ old: W0314
     }
 }
-fn clause_calls() / async {
+fn clause_calls() / async {   //~ W0708
     handle Note { fn note(x) { resume(()) } } in {
         handle Run { fn run(f) { f(); resume(()) } } in run(|| note(1))
     }

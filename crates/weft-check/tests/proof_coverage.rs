@@ -102,8 +102,11 @@ const PROVED_FUNCTIONS: usize = 2258;
 /// Z1 in a program that the check rejects for another error moved 12 bodies
 /// to correctly refused (W0314 of `122_cont_escape` and `84_task_stores`).
 /// Fine labels moved 8 bodies out of the gap (`01_places` `tick` and
-/// `03_modes` `heal_all` among them).
-const GAP_BODIES: usize = 111;
+/// `03_modes` `heal_all` among them). The W0708 of one function in a
+/// rejected program (`driver::hidden_refusals`: a function whose facts are
+/// not full, where an error of another function hid the refusal) moved 25
+/// bodies to correctly refused.
+const GAP_BODIES: usize = 86;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -205,9 +208,10 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
 /// A task or a fork branch that resumes a continuation of this task is a
 /// static error (W0314, rule A of plan stage R0z). Its bodies have no proof
 /// (their facts are not full), but they are correctly refused, not a gap:
-/// the error is in their own function. `in_sim` of the same program has no
-/// error of its own, so it stays in the gap: an error in another function
-/// does not count.
+/// the error is in their own function. In the same program the facts of
+/// `in_sim` are not full either (R-RT-TASK). The program is rejected, so
+/// the driver reports that refusal in `in_sim` (W0708 of one function,
+/// `driver::hidden_refusals`), and `in_sim` is correctly refused too.
 #[test]
 fn a_task_resume_is_correctly_refused_not_a_gap() {
     let src = corpus_program("198_task_resumes.wf");
@@ -232,8 +236,20 @@ fn a_task_resume_is_correctly_refused_not_a_gap() {
     }
     let sim = class_of("in_sim");
     assert!(
-        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::FnCleanProgramRejected),
+        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::Refused),
         "in_sim: {sim:?}"
+    );
+    assert!(
+        c.diags
+            .iter()
+            .any(|d| d.code == weft_syntax::diag::Code::W0708
+                && d.message.starts_with(weft_check::driver::FN_REFUSED)),
+        "{:?}",
+        c.diags
+    );
+    assert!(
+        !c.refused(),
+        "a W0708 of one function is no refusal of the program"
     );
     // In a program with no error, no body is refused.
     let clean = "fn plain() { let v = Vec.new()\n v.push(1)\n print(v.len()) }\n\

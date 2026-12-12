@@ -936,7 +936,7 @@ fn the_rows_of_clauses_stay_with_the_old_pipeline() {
     // pipeline give no error there). Plan stage R0z Z7 keeps the row of the
     // run of `m` pending: `f` runs a function value by itself (`g`), and the
     // value `m` can hold references (`factgen::arg_shadow_gap`).
-    c15_rejects("clause_m.wf", &[("W0503", 6)]);
+    c15_rejects("clause_m.wf", &[("W0503", 6), ("W0708", 8)]);
     c15_rejects("clause_after.wf", &[("W0502", 12), ("W0503", 12)]);
     c15_fallback("clause_after_m.wf", clause);
     c15_check("cap_nested.wf");

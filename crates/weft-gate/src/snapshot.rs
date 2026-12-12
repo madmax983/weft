@@ -207,6 +207,10 @@ pub struct Outcome {
     /// The canonical fact digest (`digest::FactDigest::text`). Empty if the
     /// kind is not [`Kind::Ok`] or the program does not parse.
     pub digest: String,
+    /// True if the `ir` pipeline refuses the program (a W0708 of the
+    /// program, `weft_check::Checked::refused`). A W0708 of one function in
+    /// a rejected program is no refusal of the program.
+    pub refused: bool,
 }
 
 impl Outcome {
@@ -214,6 +218,7 @@ impl Outcome {
         Self {
             record: Record::empty(entry, pipeline, kind, Some(message)),
             digest: String::new(),
+            refused: false,
         }
     }
 }
@@ -325,8 +330,10 @@ fn outcome(
 ) -> Outcome {
     let mut record = Record::empty(entry, pipeline, Kind::Ok, None);
     let mut text = String::new();
+    let mut refused = false;
     match checked {
         Ok((pkg, checked)) => {
+            refused = checked.refused();
             for d in &checked.diags {
                 let (file, line) = pkg.files.get(d.unit).map_or((String::new(), 0), |f| {
                     (
@@ -360,6 +367,7 @@ fn outcome(
     Outcome {
         record,
         digest: text,
+        refused,
     }
 }
 
