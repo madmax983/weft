@@ -18,7 +18,14 @@
 //! The key types are the pairs `(usize, u32)` and the triples
 //! `(usize, u32, usize)` in the order of their fields, and the byte strings
 //! `Vec<u8>` and the names `&String` in the order of their bytes
-//! (`s_lex`).
+//! (`s_lex`), and the lists of numbers `Vec<usize>` in the order of their
+//! words (`s_lexw`).
+//!
+//! [`Runs`] is an index that grows: sorted runs of positions, like a binary
+//! counter. [`runs_add`] adds a position; each position goes into `O(log n)`
+//! merges. [`runs_find`] makes a binary search in each run. The caches of
+//! the W0301 search (`w0301_search`) use it, because their keys grow while
+//! the search runs.
 //!
 //! `proofs/link` includes this file.
 
@@ -34,7 +41,8 @@
     clippy::bool_comparison,
     clippy::int_plus_one,
     clippy::semicolon_if_nothing_returned,
-    clippy::branches_sharing_code
+    clippy::branches_sharing_code,
+    clippy::vec_init_then_push
 )]
 
 use vstd::prelude::*;
@@ -254,6 +262,129 @@ impl SortKey for &String {
 
     fn le(a: &Self, b: &Self) -> (r: bool) {
         bytes_le(a.as_str().as_bytes(), b.as_str().as_bytes())
+    }
+}
+
+/// The lists of numbers `a` and `b` from index `i`, in the order of their
+/// numbers (as `s_lex`).
+pub open spec fn s_lexw(a: Seq<usize>, b: Seq<usize>, i: nat) -> bool
+    decreases a.len() - i,
+{
+    if i >= a.len() {
+        true
+    } else if i >= b.len() {
+        false
+    } else if a[i as int] < b[i as int] {
+        true
+    } else if a[i as int] > b[i as int] {
+        false
+    } else {
+        s_lexw(a, b, i + 1)
+    }
+}
+
+/// Two lists of numbers are in an order.
+pub proof fn lemma_lexw_total(a: Seq<usize>, b: Seq<usize>, i: nat)
+    ensures
+        s_lexw(a, b, i) || s_lexw(b, a, i),
+    decreases a.len() - i,
+{
+    if i < a.len() && i < b.len() && a[i as int] == b[i as int] {
+        lemma_lexw_total(a, b, i + 1);
+    }
+}
+
+/// The order of the lists of numbers is transitive.
+pub proof fn lemma_lexw_trans(a: Seq<usize>, b: Seq<usize>, c: Seq<usize>, i: nat)
+    requires
+        s_lexw(a, b, i),
+        s_lexw(b, c, i),
+    ensures
+        s_lexw(a, c, i),
+    decreases a.len() - i,
+{
+    if i < a.len() && i < b.len() && i < c.len() && a[i as int] == b[i as int] && b[i as int] == c[i as int] {
+        lemma_lexw_trans(a, b, c, i + 1);
+    }
+}
+
+/// Two lists of numbers in the order both ways are equal from index `i`.
+pub proof fn lemma_lexw_same(a: Seq<usize>, b: Seq<usize>, i: nat)
+    requires
+        s_lexw(a, b, i),
+        s_lexw(b, a, i),
+        i <= a.len(),
+        i <= b.len(),
+    ensures
+        a.len() == b.len(),
+        forall|k: int| i <= k < a.len() ==> a[k] == b[k],
+    decreases a.len() - i,
+{
+    if i < a.len() {
+        assert(i < b.len());
+        assert(a[i as int] == b[i as int]);
+        lemma_lexw_same(a, b, i + 1);
+    } else {
+        assert(i >= b.len());
+    }
+}
+
+/// The list of numbers `a` is not after the list `b` (`s_lexw`).
+pub fn words_le(a: &[usize], b: &[usize]) -> (r: bool)
+    ensures
+        r == s_lexw(a@, b@, 0),
+{
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            forall|k: int| 0 <= k < i ==> k < b@.len() && a@[k] == b@[k],
+            s_lexw(a@, b@, 0) == s_lexw(a@, b@, i as nat),
+        decreases a@.len() - i,
+    {
+        if i >= b.len() {
+            return false;
+        }
+        if a[i] < b[i] {
+            return true;
+        }
+        if a[i] > b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+impl SortKey for Vec<usize> {
+    open spec fn s_le(a: Self, b: Self) -> bool {
+        s_lexw(a@, b@, 0)
+    }
+
+    proof fn lemma_total(a: Self, b: Self) {
+        lemma_lexw_total(a@, b@, 0);
+    }
+
+    proof fn lemma_trans(a: Self, b: Self, c: Self) {
+        lemma_lexw_trans(a@, b@, c@, 0);
+    }
+
+    fn le(a: &Self, b: &Self) -> (r: bool) {
+        words_le(a.as_slice(), b.as_slice())
+    }
+}
+
+/// Two lists of numbers are the same keys exactly when they are equal.
+pub proof fn lemma_same_words(a: Vec<usize>, b: Vec<usize>)
+    ensures
+        s_same(a, b) == (a@ == b@),
+{
+    if s_same(a, b) {
+        lemma_lexw_same(a@, b@, 0);
+        assert(a@ =~= b@);
+    }
+    if a@ == b@ {
+        lemma_lexw_total(a@, a@, 0);
     }
 }
 
@@ -626,6 +757,165 @@ pub fn find<K: SortKey>(keys: &Vec<K>, p: &Vec<usize>, k: &K) -> (r: bool)
         }
     }
     false
+}
+
+// ---------------------------------------------------------------------------
+// An index that grows
+// ---------------------------------------------------------------------------
+
+/// A sorted index of keys that grows one key at a time.
+///
+/// It keeps sorted runs of positions (`s_runs`). The run `j` has `2^j` positions or none, as the
+/// digits of a binary counter. A new key merges the full runs from the
+/// first one up (`runs_add`): `O(log n)` merges of each position over all
+/// the keys. A look-up is a binary search in each run (`runs_find`):
+/// `O(log^2 n)` comparisons of keys. The cost does not depend on hashes of
+/// the keys.
+#[derive(Debug)]
+pub struct Runs {
+    /// The sorted runs of positions.
+    pub levels: Vec<Vec<usize>>,
+}
+
+/// Each run of `x` is sorted by the keys `keys` (`s_sorted`).
+pub open spec fn s_runs<K: SortKey>(keys: Seq<K>, x: Runs) -> bool {
+    forall|j: int| 0 <= j < x.levels@.len() ==> s_sorted(keys, #[trigger] x.levels@[j]@)
+}
+
+/// An index with no keys.
+pub fn runs_new() -> (x: Runs)
+    ensures
+        x.levels@.len() == 0,
+{
+    Runs { levels: Vec::new() }
+}
+
+/// An index of no runs is an index of each list of keys.
+pub proof fn lemma_runs_empty<K: SortKey>(keys: Seq<K>, x: Runs)
+    requires
+        x.levels@.len() == 0,
+    ensures
+        s_runs(keys, x),
+{
+}
+
+/// Adds the position `i` of a key to the index.
+pub fn runs_add<K: SortKey>(x: &mut Runs, keys: &Vec<K>, i: usize)
+    requires
+        s_runs(keys@, *old(x)),
+        i < keys@.len(),
+    ensures
+        s_runs(keys@, *final(x)),
+{
+    let mut carry: Vec<usize> = Vec::new();
+    carry.push(i);
+    proof {
+        assert(carry@[0] == i);
+    }
+    let mut j: usize = 0;
+    while j < x.levels.len()
+        invariant
+            s_runs(keys@, *x),
+            s_sorted(keys@, carry@),
+            j <= x.levels@.len(),
+        decreases x.levels@.len() - j,
+    {
+        if x.levels[j].len() == 0 {
+            let ghost old_x = *x;
+            x.levels.set(j, carry);
+            proof {
+                assert forall|y: int| 0 <= y < x.levels@.len() implies s_sorted(keys@, #[trigger] x.levels@[y]@) by {
+                    if y != j as int {
+                        assert(x.levels@[y] == old_x.levels@[y]);
+                    }
+                }
+            }
+            return;
+        }
+        if x.levels[j].len() > usize::MAX - carry.len() {
+            // No run is so long; the key stays out of the index.
+            return;
+        }
+        let merged = merge(keys, &x.levels[j], &carry);
+        let ghost old_x = *x;
+        x.levels.set(j, Vec::new());
+        proof {
+            assert forall|y: int| 0 <= y < x.levels@.len() implies s_sorted(keys@, #[trigger] x.levels@[y]@) by {
+                if y != j as int {
+                    assert(x.levels@[y] == old_x.levels@[y]);
+                }
+            }
+        }
+        carry = merged;
+        j += 1;
+    }
+    let ghost old_x = *x;
+    x.levels.push(carry);
+    proof {
+        assert forall|y: int| 0 <= y < x.levels@.len() implies s_sorted(keys@, #[trigger] x.levels@[y]@) by {
+            if y < old_x.levels@.len() {
+                assert(x.levels@[y] == old_x.levels@[y]);
+            }
+        }
+    }
+}
+
+/// A position of the index with a key that is the same as `k`, or `None`
+/// if the index has no such key.
+pub fn runs_find<K: SortKey>(x: &Runs, keys: &Vec<K>, k: &K) -> (r: Option<usize>)
+    requires
+        s_runs(keys@, *x),
+    ensures
+        r matches Some(i) ==> i < keys@.len() && s_same(keys@[i as int], *k),
+        r is None ==> forall|j: int, q: int| 0 <= j < x.levels@.len() && 0 <= q < x.levels@[j]@.len() ==> !s_same(
+            keys@[#[trigger] x.levels@[j]@[q] as int],
+            *k,
+        ),
+{
+    let mut j: usize = 0;
+    while j < x.levels.len()
+        invariant
+            s_runs(keys@, *x),
+            j <= x.levels@.len(),
+            forall|y: int, q: int| 0 <= y < j && 0 <= q < x.levels@[y]@.len() ==> !s_same(
+                keys@[#[trigger] x.levels@[y]@[q] as int],
+                *k,
+            ),
+        decreases x.levels@.len() - j,
+    {
+        let run = &x.levels[j];
+        proof {
+            assert(s_sorted(keys@, x.levels@[j as int]@));
+        }
+        let lo = lower_bound(keys, run, k);
+        if lo < run.len() && K::le(&keys[run[lo]], k) {
+            proof {
+                assert(K::s_le(*k, keys@[run@[lo as int] as int]));
+            }
+            return Some(run[lo]);
+        }
+        proof {
+            assert forall|q: int| 0 <= q < run@.len() implies !s_same(keys@[#[trigger] run@[q] as int], *k) by {
+                if s_same(keys@[run@[q] as int], *k) {
+                    if q < lo {
+                        assert(!K::s_le(*k, keys@[run@[q] as int]));
+                    } else {
+                        lemma_run(keys@, run@, *k, lo as int, q, lo as int);
+                    }
+                }
+            }
+            assert forall|y: int, q: int| 0 <= y < j + 1 && 0 <= q < x.levels@[y]@.len() implies !s_same(
+                keys@[#[trigger] x.levels@[y]@[q] as int],
+                *k,
+            ) by {
+                if y == j as int {
+                    assert(x.levels@[y]@ == run@);
+                }
+            }
+        }
+        j += 1;
+    }
+    None
 }
 
 } // verus!

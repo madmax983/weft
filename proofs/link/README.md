@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 59 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1781 verified, 0 errors
+verification results:: 1791 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -55,13 +55,13 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `eff_refine` | 73 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, with the rules of the tokens (`spec_tok_ok`) and of the linear values (`spec_lin_use_ok`, `spec_lin_copy_ok`), `eff_rest` for the nodes in no body, `eff_moves_rest` for W0302, W0502 and W0503 on the facts of the pairs that the model does not decide, and `flow_wf`; `weft_check::proof` calls them) |
 | `glue` | 35 | Included from `crates/weft-verified/src/` (track P, the glue inputs: `gens_exact` compares the gen sets of the W0301 facts with `invalidated_at` of the spec on the input relations; `ir_cover` and `eff_cover` compute the nodes in a body from the maps; `ir_same_verdict` and `eff_same_verdict` compare the verdicts of the spec before and after the prune step; `weft_check::proof` calls them) |
 | `copies` | 29 | Included from `crates/weft-verified/src/` (track P, the fact copies: `w_facts`, `flow_facts`, `fact_graph` and `body_map` make the flat forms of the facts from the row form `FactRows`, with exact postconditions `spec_w_of`, `spec_flow_of`, `spec_graph_of` and `spec_map_of`; `lemma_rows_error` gives the W0301 error of the spec on the rows) |
-| `w0301_search` | 54 | Included from `crates/weft-verified/src/` (track P, the W0301 search: `errors` decides `error(R, P)` of the spec on the rows, with the exact postcondition `spec_hit == spec_rows_error`; `rules.rs::invalidation` calls it) |
+| `w0301_search` | 48 | Included from `crates/weft-verified/src/` (track P, the W0301 search: `errors` decides `error(R, P)` of the spec on the rows, with the exact postcondition `spec_hit == spec_rows_error`; the caches use the growing sorted index `Runs`; `rules.rs::invalidation` calls it) |
 | `ids` | 47 | Included from `crates/weft-verified/src/` (track P, the row form: the id types, the trait `Id`, and the verified copies between typed relations and rows: `rows2`, `rows1`, `rows3` (`spec_ix2`, `spec_ix1`, `spec_ix3`), `ids2`, `ids1`, `lemma_rows_are_facts`; `weft-facts`, `flows::check` and `rules::tasks` call them) |
 | `tables` | 16 | Included from `crates/weft-verified/src/` (track P, the row form: `fact_rows` makes `FactRows` from the typed tables of `FnFacts` with the exact postcondition `spec_rows_of`; `is_wild_step`, `is_one_step`; `FnFacts::rows` calls it; the input flags `param_rooted` (`s_param_rooted`) and `task_flags` (`s_task_flags`), which `rules.rs` calls) |
 | `eff_names` | 42 | Included from `crates/weft-verified/src/` (track P: the numbers of the effect names (`names_of`, one sort of all the names; two numbers are equal exactly when the names are equal) and `effect_rules`, which gives W0702, W0705, W0805, W0803, W0801 and W0802 with the exact postcondition `s_hits_exact`; `rules.rs` calls it) |
 | `verdict` | 11 | Included from `crates/weft-verified/src/` (track P, the verdict: `error_ids` gives the typed W0301 errors of the hits, `uncovered` gives exactly the violations that no error diagnostic holds, with a sorted index of the keys; `rules::invalidation` and the driver call them) |
 | `pair_index` | 2 | Included from `crates/weft-verified/src/` (track P, review of PRs #268 and #272: a sorted index of the keys `(a, i)`; `has_pair` gives exactly the membership of a key; `sig_rules` and `task_modes` use it) |
-| `sorted` | 31 | Included from `crates/weft-verified/src/` (track P, review of PR #272: the sorted indexes, a merge sort and a binary search with exact postconditions; `eff_names`, `pair_index` and `verdict` use them) |
+| `sorted` | 47 | Included from `crates/weft-verified/src/` (track P, review of PR #272: the sorted indexes, a merge sort and a binary search with exact postconditions, and the growing index `Runs`; `eff_names`, `pair_index`, `verdict` and `w0301_search` use them) |
 | `sig_rules` | 51 | Included from `crates/weft-verified/src/` (track P: W0402, W0703, W0312, W0203, W0204, W0605 and W0406 with exact postconditions; the Datalog rules of `pointwise`, `within` and `inside_stated`; `rules.rs` calls them) |
 | `task_modes` | 19 | Included from `crates/weft-verified/src/` (track P: W0401, W0403 and `stealable` with exact postconditions; `pinned` as a least relation; `rules.rs::tasks` calls them) |
 | `vrules_link` | 9 | L-vrules: `thm_mutates_on_tables`, `thm_checker_mut_rules`, `thm_checker_call_rules` (the decisions are the relations of the spec on the copy of the row form of the tables), `thm_within_model` and `thm_inside_model` (the place relations in the B3 footprint model), and the vacuity guards `ex_sig_rules_not_vacuous`, `ex_call_rules_not_vacuous`, `ex_task_modes_not_vacuous`; with the input flags: `thm_checker_mut_rules` computes `param_rooted`, `thm_checker_task_rules` and `lemma_task_facts_same` (the task rules with `task_flags`), and the guard `ex_input_flags_not_vacuous` |
@@ -1467,7 +1467,7 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 285 mutations make
+`python3` and `verus`. It takes about three hours. All 293 mutations make
 the link fail. For 125 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -1649,6 +1649,14 @@ that postcondition.
 | sx5 | Sorted index: the order of the pairs does not compare the second value (exec only). | no | `weft-verified sorted.rs` |
 | sx6 | Sorted index: `find` does not check the key at the lower bound (exec only). | no | `weft-verified sorted.rs` |
 | sx7 | Sorted index: `s_lex` puts a string before all strings (spec only). | no | `weft-verified sorted.rs` |
+| wh1 | Growing index: `runs_find` does not compare the key at the lower bound (exec only). | no | `weft-verified sorted.rs` |
+| wh2 | Growing index: `runs_add` puts the position 0 after the new position (exec only). | no | `weft-verified sorted.rs` |
+| wh3 | Growing index: `runs_find` gives the first position of a run (exec only). | no | `weft-verified sorted.rs` |
+| wh4 | Order of the lists: `words_le` puts a list after the lists that it starts (exec only). | no | `weft-verified sorted.rs` |
+| wh5 | Order of the lists: `s_lexw` puts a list before all lists (spec only). | no | `weft-verified sorted.rs` |
+| wh6 | W0301 caches: `find_row` gives position 0 for each found key (exec only). | no | `weft-verified w0301_search.rs` |
+| wh7 | W0301 caches: `spec_sets_ok` drops the sorted index of the gen lists (spec only). | no | `weft-verified w0301_search.rs` |
+| wh8 | W0301 caches: `spec_cache_ok` drops the sorted index of the place lists (spec only). | no | `weft-verified w0301_search.rs` |
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
