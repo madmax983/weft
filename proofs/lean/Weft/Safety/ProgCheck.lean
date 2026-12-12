@@ -550,13 +550,29 @@ theorem clausesB_sound {env : Env} {hd : HandlerDecl} (h : clausesB env hd = tru
     simp only [List.all_eq_true, List.mem_range] at this
     exact ⟨cbb, rfl, this⟩
 
+/-- The check that the result of each clause body of handler `hd` fits local `l` of body
+`bd` (M9 step B.2). -/
+def clauseRetsB (env : Env) (tys : Tys) (hd : HandlerDecl) (bd : Body) (l : LocalId) : Bool :=
+  hd.clauses.toList.all fun q => match env.prog.bodies[q.2]? with
+    | some cq => retB tys cq bd l
+    | none => false
+
+theorem clauseRetsB_sound {env : Env} {tys : Tys} {hd : HandlerDecl} {bd : Body} {l : LocalId}
+    (h : clauseRetsB env tys hd bd l = true) :
+    ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq → RetOk tys cq bd l := by
+  intro q hq cq hcq
+  have h1 := List.all_eq_true.mp h q hq
+  rw [hcq] at h1
+  exact retB_sound h1
+
 /-- The check of the `resume` terminators of the clause bodies of handler `hd` (M9 step
 B.2): each gives its result to a whole local that fits the result of the handled body
-`cb`. -/
+`cb` and the result of each clause body. -/
 def resumesB (env : Env) (tys : Tys) (hd : HandlerDecl) (cb : Body) : Bool :=
   hd.clauses.toList.all fun p => match env.prog.bodies[p.2]? with
     | some cbb => cbb.blocks.toList.all fun blk => match blk.term.kind with
-      | .Resume _ _ dest _ _ => decide (dest.proj = #[]) && retB tys cb cbb dest.local
+      | .Resume _ _ dest _ _ => decide (dest.proj = #[]) && retB tys cb cbb dest.local &&
+        clauseRetsB env tys hd cbb dest.local
       | _ => true
     | none => false
 
@@ -565,14 +581,16 @@ theorem resumesB_sound {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body}
     ∀ p ∈ hd.clauses.toList, ∀ cbb, env.prog.bodies[p.2]? = some cbb →
       ∀ (k : BlockId) (blk : Block), cbb.blocks[k]? = some blk →
       ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u →
-      dest.proj = #[] ∧ RetOk tys cb cbb dest.local := by
+      dest.proj = #[] ∧ RetOk tys cb cbb dest.local ∧
+      ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
+        RetOk tys cq cbb dest.local := by
   intro p hp cbb hcb k blk hblk kont arg dest n u hk
   have h1 := List.all_eq_true.mp h p hp
   rw [hcb] at h1
   have h2 := List.all_eq_true.mp h1 blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
   rw [hk] at h2
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
-  exact ⟨h2.1, retB_sound h2.2⟩
+  exact ⟨h2.1.1, retB_sound h2.1.2, clauseRetsB_sound h2.2⟩
 
 /-- The check of `ProgFrag.handle` for a `handle` terminator (M9 part 1). -/
 def handleB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (h : HandlerId)
@@ -582,7 +600,7 @@ def handleB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (h : HandlerI
     (match env.prog.bodies[hd.handled]? with
       | some cb => match cb.caps.toList with
         | [(_, capL)] => handledB env tys hd cb capL && retB tys cb bd dest.local &&
-          resumesB env tys hd cb
+          resumesB env tys hd cb && clauseRetsB env tys hd bd dest.local
         | _ => false
       | none => false)
   | none => false
@@ -593,10 +611,14 @@ theorem handleB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {h 
       HandledOk env tys hd cb capL ∧ RetOk tys cb bd dest.local ∧
       (∀ p ∈ hd.clauses.toList, ∃ cbb, env.prog.bodies[p.2]? = some cbb ∧
         ∀ l < cbb.locals.size, plainKind (cbb.locals[l]?.map (·.kind)) = true) ∧
-      ∀ p ∈ hd.clauses.toList, ∀ cbb, env.prog.bodies[p.2]? = some cbb →
+      (∀ p ∈ hd.clauses.toList, ∀ cbb, env.prog.bodies[p.2]? = some cbb →
         ∀ (k : BlockId) (blk : Block), cbb.blocks[k]? = some blk →
         ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u →
-        dest.proj = #[] ∧ RetOk tys cb cbb dest.local := by
+        dest.proj = #[] ∧ RetOk tys cb cbb dest.local ∧
+        ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
+          RetOk tys cq cbb dest.local) ∧
+      ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
+        RetOk tys cq bd dest.local := by
   unfold handleB at hh
   split at hh
   · rename_i hd hhd
@@ -612,8 +634,8 @@ theorem handleB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {h 
           rw [hcaps] at hcs
           simp only at hcs
           rw [hcs]
-        exact ⟨hd, cb, capL, hhd, hp, hm, handledB_sound hcb hc hb.1.1, retB_sound hb.1.2,
-          clausesB_sound hcl, resumesB_sound hb.2⟩
+        exact ⟨hd, cb, capL, hhd, hp, hm, handledB_sound hcb hc hb.1.1.1, retB_sound hb.1.1.2,
+          clausesB_sound hcl, resumesB_sound hb.1.2, clauseRetsB_sound hb.2⟩
       · cases hb
     · cases hb
   · cases hh

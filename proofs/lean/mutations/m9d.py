@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '      | .Resume _ _ dest _ _ => decide (dest.proj = #[]) && retB tys cb cbb dest.local\n'
+old = '      | .Resume _ _ dest _ _ => decide (dest.proj = #[]) && retB tys cb cbb dest.local &&\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '      | .Resume _ _ dest _ _ => decide (dest.proj = #[])\n'))
+p.write_text(s.replace(old, '      | .Resume _ _ dest _ _ => decide (dest.proj = #[]) &&\n'))

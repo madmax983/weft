@@ -133,10 +133,15 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
         ∀ l < cbb.locals.size, plainKind (cbb.locals[l]?.map (·.kind)) = true) ∧
       -- Each `resume` of a clause body gives its result to a whole local that fits the
       -- result of the handled body (M9 step B.2).
-      ∀ p ∈ hd.clauses.toList, ∀ cbb, env.prog.bodies[p.2]? = some cbb →
+      (∀ p ∈ hd.clauses.toList, ∀ cbb, env.prog.bodies[p.2]? = some cbb →
         ∀ (k : BlockId) (blk : Block), cbb.blocks[k]? = some blk →
         ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u →
-        dest.proj = #[] ∧ RetOk tys cb cbb dest.local
+        dest.proj = #[] ∧ RetOk tys cb cbb dest.local ∧
+        ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
+          RetOk tys cq cbb dest.local) ∧
+      -- The result of each clause body fits the destination of the `handle`.
+      ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
+        RetOk tys cq bd dest.local
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),
@@ -166,7 +171,7 @@ def WTerm (env : Env) (b gb : BodyId) (k : TermKind) (args : Array Operand) (l :
     (hd.handled = b ∨ ClauseOf hd b) ∧ args = #[]) ∨
   ∃ (kl : LocalId) (arg : Operand) (u : Option BlockId) (h : HandlerId) (hd : HandlerDecl),
     k = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧ args = #[arg] ∧
-    env.prog.handlers[h]? = some hd ∧ hd.handled = b ∧ ClauseOf hd gb
+    env.prog.handlers[h]? = some hd ∧ (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb
 
 /-- The views of frame `f` of body `bd` with the frames `fs` below it (M7 part 2): the
 values of the view cells (`ViewVals`), and each view cell is a cell of a frame of `fs`,
@@ -291,12 +296,16 @@ handler of a `handle` of the fragment, the frame above it has the handlers of th
 and the outer handlers, the outer handlers are the handlers of the frame below, and the
 ids of the outer handlers are below `i`, which is below the next id. So the ids of the
 handlers of a frame are all different, and a mark with one of them is the mark of that
-id (`findHandler`). The frame above the mark is of the handled body `b` of the handler. -/
+id (`findHandler`). The frame above the mark is of the handled body `b` of the handler.
+The frame below the mark waits for the handled body and for each clause body (`W`, M9
+step B.2). -/
 def MarkOk (env : Env) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn) (s : State)
-    (h : HEnv) (i : Nat) (c : List Clause) (o gh : HEnv) (b : BodyId) : Prop :=
+    (h : HEnv) (i : Nat) (c : List Clause) (o gh : HEnv) (b : BodyId) (W : BodyId → Prop) :
+    Prop :=
   ∃ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd ∧
     HandleSite env B ann hid ∧ c = plainClauses hd ∧ h = (hd.effect, i) :: o ∧ o = gh ∧
-    i < s.nextId ∧ (∀ p ∈ o, p.2 < i) ∧ hd.handled = b
+    i < s.nextId ∧ (∀ p ∈ o, p.2 < i) ∧ hd.handled = b ∧
+    ∀ b', (b' = b ∨ ClauseOf hd b') → W b'
 
 /-- Each frame of `ws` waits for the result of the frame above it; the top one waits
 for body `b` and has the handlers `h`. A `handle` mark is on a frame that waits (M9). A
@@ -308,7 +317,7 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
   | b, h, .code g :: fs =>
     Waits env tys B ann s g fs b ∧ h = g.henv ∧ Chain env tys B ann s g.body g.henv fs
   | b, h, .handle i c o :: .code g :: fs =>
-    Waits env tys B ann s g fs b ∧ MarkOk env B ann s h i c o g.henv b ∧
+    MarkOk env B ann s h i c o g.henv b (Waits env tys B ann s g fs) ∧
       Chain env tys B ann s g.body g.henv fs
   | b, h, .clause k :: .code g :: fs =>
     Waits env tys B ann s g fs b ∧ ClauseDone s k ∧ h = g.henv ∧
@@ -507,10 +516,19 @@ theorem waits_mono {env : Env} {tys : Tys} {B : BodyId → Prop}
 /-- A mark keeps `MarkOk` when the next id does not get smaller. -/
 theorem MarkOk.keep {env : Env} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s s' : State} {h : HEnv} {i : Nat} {c : List Clause} {o gh : HEnv} {b : BodyId}
-    (hm : MarkOk env B ann s h i c o gh b) (hn : s.nextId ≤ s'.nextId) :
-    MarkOk env B ann s' h i c o gh b := by
-  obtain ⟨hid, hd, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hm
-  exact ⟨hid, hd, h1, h2, h3, h4, h5, Nat.lt_of_lt_of_le h6 hn, h7, h8⟩
+    {W W' : BodyId → Prop} (hm : MarkOk env B ann s h i c o gh b W) (hn : s.nextId ≤ s'.nextId)
+    (hw : ∀ b', W b' → W' b') :
+    MarkOk env B ann s' h i c o gh b W' := by
+  obtain ⟨hid, hd, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hm
+  exact ⟨hid, hd, h1, h2, h3, h4, h5, Nat.lt_of_lt_of_le h6 hn, h7, h8,
+    fun b' hb' => hw b' (h9 b' hb')⟩
+
+/-- The frame below a mark waits for the handled body. -/
+theorem MarkOk.waits {env : Env} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s : State} {h : HEnv} {i : Nat} {c : List Clause} {o gh : HEnv} {b : BodyId}
+    {W : BodyId → Prop} (hm : MarkOk env B ann s h i c o gh b W) : W b := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, h9⟩ := hm
+  exact h9 b (.inl rfl)
 
 /-- The frames of a chain keep their invariants in a new state where their cells
 have the same contents. -/
@@ -535,10 +553,10 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       chain_keep ws g.body g.henv hc (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hnid hcs⟩
-  | .handle i c o :: .code g :: ws, _, _, ⟨hw, hm, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs =>
-    ⟨waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
-        (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct, hm.keep hnid,
+  | .handle i c o :: .code g :: ws, _, _, ⟨hm, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs =>
+    ⟨hm.keep hnid fun _ hw => waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw))
+        hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
+        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct,
       chain_keep ws g.body g.henv hc
         (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -602,13 +620,14 @@ theorem chain_cases {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
     {s : State} {b : BodyId} {he : HEnv} {ws : List SFrame} (h : Chain env tys B ann s b he ws) :
     ws = [] ∨ ∃ g fs, Waits env tys B ann s g fs b ∧ Chain env tys B ann s g.body g.henv fs ∧
       ((ws = .code g :: fs ∧ he = g.henv) ∨
-        (∃ i c o, ws = .handle i c o :: .code g :: fs ∧ MarkOk env B ann s he i c o g.henv b) ∨
+        (∃ i c o, ws = .handle i c o :: .code g :: fs ∧
+          MarkOk env B ann s he i c o g.henv b (Waits env tys B ann s g fs)) ∨
         ∃ k, ws = .clause k :: .code g :: fs ∧ ClauseDone s k ∧ he = g.henv) := by
   match ws, h with
   | [], _ => exact .inl rfl
   | .code g :: fs, ⟨hw, he, hc⟩ => exact .inr ⟨g, fs, hw, hc, .inl ⟨rfl, he⟩⟩
-  | .handle i c o :: .code g :: fs, ⟨hw, hm, hc⟩ =>
-    exact .inr ⟨g, fs, hw, hc, .inr (.inl ⟨i, c, o, rfl, hm⟩)⟩
+  | .handle i c o :: .code g :: fs, ⟨hm, hc⟩ =>
+    exact .inr ⟨g, fs, hm.waits, hc, .inr (.inl ⟨i, c, o, rfl, hm⟩)⟩
   | .clause k :: .code g :: fs, ⟨hw, hcd, he, hc⟩ =>
     exact .inr ⟨g, fs, hw, hc, .inr (.inr ⟨k, rfl, hcd, he⟩)⟩
   | .handle _ _ _ :: [], h => exact absurd h (by simp [Chain])
@@ -638,9 +657,8 @@ theorem chain_cases {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
 theorem chain_ins {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {i k : Nat} {c : List Clause} {o : HEnv}
     {f' g : Frame} {fs : List SFrame} (hown : OwnInv s)
-    (hW : ∀ b h, MarkOk env B ann s h i c o g.henv b →
-      Waits env tys B ann s f' (.clause k :: .code g :: fs) b)
-    (he : f'.henv = g.henv)
+    (hW : ∀ b h W, MarkOk env B ann s h i c o g.henv b W →
+      MarkOk env B ann s h i c o f'.henv b (Waits env tys B ann s f' (.clause k :: .code g :: fs)))
     (hc : Chain env tys B ann s f'.body f'.henv (.clause k :: .code g :: fs)) :
     ∀ (n : Nat) (Q : List SFrame) (b : BodyId) (h : HEnv), Q.length ≤ n →
       (∀ w ∈ Q ++ .handle i c o :: .code f' :: .clause k :: .code g :: fs,
@@ -662,14 +680,14 @@ theorem chain_ins {env : Env} {tys : Tys} {B : BodyId → Prop}
   | zero =>
     intro Q b h hQ _ hch
     rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hQ)] at hch ⊢
-    obtain ⟨-, hmk, -⟩ := hch
-    exact ⟨hW b h (he ▸ hmk), he ▸ hmk, hc⟩
+    obtain ⟨hmk, -⟩ := hch
+    exact ⟨hW b h _ hmk, hc⟩
   | succ n ih =>
     intro Q b h hQ hsub hch
     match Q, hQ, hsub, hch with
     | [], _, _, hch =>
-      obtain ⟨-, hmk, -⟩ := hch
-      exact ⟨hW b h (he ▸ hmk), he ▸ hmk, hc⟩
+      obtain ⟨hmk, -⟩ := hch
+      exact ⟨hW b h _ hmk, hc⟩
     | x :: Q', hQ, hsub, hch =>
       rcases chain_cases hch with heq | ⟨g1, fs1, hw1, hc1, ⟨heq, hhe⟩ |
           ⟨i', c', o', heq, hmk⟩ | ⟨k', heq, hcd, hhe⟩⟩
@@ -683,8 +701,8 @@ theorem chain_ins {env : Env} {tys : Tys} {B : BodyId → Prop}
         | [], _, _, heq' => cases heq'
         | y :: Q'', hQ, hsub, heq' =>
           obtain ⟨rfl, rfl⟩ := List.cons.inj heq'
-          refine ⟨waits_mono hw1 (hm Q'') hown
-            (fun w hw => hsub w (List.mem_cons_of_mem _ hw)), hmk,
+          refine ⟨hmk.keep (Nat.le_refl _) fun _ hw => waits_mono hw (hm Q'') hown
+            (fun w hw => hsub w (List.mem_cons_of_mem _ hw)),
             ih Q'' g1.body g1.henv (by simp at hQ; omega)
               (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hc1⟩
       · obtain ⟨rfl, heq'⟩ := List.cons.inj heq
@@ -709,11 +727,11 @@ theorem chain_mem {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, ws, b, rfl, hw0⟩
     · exact chain_mem ws g.body g.henv hc w hw
-  | .handle i c o :: .code g :: ws, b, _, ⟨hw0, _, hc⟩, w, hw => by
+  | .handle i c o :: .code g :: ws, b, _, ⟨hm0, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inl ⟨i, c, o, rfl⟩)
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hw0⟩
+    · exact .inl ⟨g, ws, b, rfl, hm0.waits⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .clause k :: .code g :: ws, b, _, ⟨hw0, _, _, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
@@ -2177,7 +2195,7 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
     · rw [hnc] at hw; cases hw
-  obtain ⟨hd', cb, capL, hh, hproj, hBc, hok, hro, hcls, -⟩ :=
+  obtain ⟨hd', cb, capL, hh, hproj, hBc, hok, hro, hcls, -, hcret⟩ :=
     hP.handle f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 h dest n u hk
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
@@ -2222,28 +2240,11 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
   have hGv : G.views = [] := by
     rw [← hG]; exact envViews_plain (isEnvL_plain hok.plain) _
-  refine ⟨G, .handle s.nextId (plainClauses hd') f.henv :: .code f1 :: ws, cb, h2, hGb ▸ hBc,
-    hGb ▸ hok.body, ?_, by rw [← hG]; rfl, ⟨⟨fun bd' hb' => ?_, hB, bd, blk, c0, i0, #[], l, n, cb,
-      hb, hblk, hc0, hi0, hcl, hend, .inr (.inl ⟨h, hd', u, hk, hh, .inl (hGb ▸ rfl), rfl⟩), rfl, hch,
-      hGb ▸ hok.body, hro, ?_⟩,
-      ⟨h, hd', hh, ⟨f.body, bd, f.block, blk, c0, i0, ⟨l, #[]⟩, n, u, hB, hb, hblk, hc0, hi0, hk⟩,
-        rfl, hGh, rfl, by rw [hRn]; exact Nat.lt_succ_self _, hid, hGb.symm⟩, ?_⟩, ?_,
-    viewsOk_nil hGv (isEnvL_plain hok.plain),
-    (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
-    fun p hp => by
-      rw [hGh] at hp; rw [hRn]
-      rcases List.mem_cons.mp hp with rfl | hp
-      · exact Nat.lt_succ_self _
-      · exact Nat.lt_succ_of_lt (hid p hp)⟩
-  · -- The frame of the handled body at its entry.
-    have hfc := (frag_unique hP hd'.handled cb hBc hok.body).1
-    exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
-      (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_hEntryC hok ht)
-      (fun t ht => sub_hEntryI hok ht) h1
-  · rw [hb] at hb'; cases hb'
-    exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
-      hcapk
-  · -- The frame that waits keeps its invariant.
+  -- The frame that waits at the `handle` keeps its invariant.
+  have hf1inv : FrameInv tys bd { R with frames := .code f1 :: ws } f1
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run ((#[] : Array Operand).toList.flatMap
+        Operand.initOps)) := by
     have hf1mem : SFrame.code f1 ∈ R.frames := by
       rw [h2]
       exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self)
@@ -2262,6 +2263,36 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     have h1'' := inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
       rfl rfl rfl rfl rfl rfl rfl
     exact h1''
+  -- It waits for the handled body and for each clause body.
+  have hWb : ∀ b', (b' = G.body ∨ ClauseOf hd' b') → Waits env tys B ann R f1 ws b' := by
+    intro b' hb'
+    obtain ⟨cb', hcb', hro'⟩ : ∃ cb', env.prog.bodies[b']? = some cb' ∧ RetOk tys cb' bd l := by
+      rcases hb' with rfl | ⟨op, hop⟩
+      · exact ⟨cb, hGb ▸ hok.body, hro⟩
+      · obtain ⟨cbb, hcbb, -⟩ := hcls _ hop
+        exact ⟨cbb, hcbb, hcret _ hop cbb hcbb⟩
+    refine ⟨fun bd' hb' => ?_, hB, bd, blk, c0, i0, #[], l, n, cb', hb, hblk, hc0, hi0, hcl, hend,
+      .inr (.inl ⟨h, hd', u, hk, hh, hb'.imp (fun e => (e.trans hGb).symm) id, rfl⟩), rfl, hch, hcb', hro',
+      hf1inv⟩
+    rw [hb] at hb'; cases hb'
+    exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
+      hcapk
+  refine ⟨G, .handle s.nextId (plainClauses hd') f.henv :: .code f1 :: ws, cb, h2, hGb ▸ hBc,
+    hGb ▸ hok.body, ?_, by rw [← hG]; rfl, ⟨
+      ⟨h, hd', hh, ⟨f.body, bd, f.block, blk, c0, i0, ⟨l, #[]⟩, n, u, hB, hb, hblk, hc0, hi0, hk⟩,
+        rfl, hGh, rfl, by rw [hRn]; exact Nat.lt_succ_self _, hid, hGb.symm, hWb⟩, ?_⟩, ?_,
+    viewsOk_nil hGv (isEnvL_plain hok.plain),
+    (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
+    fun p hp => by
+      rw [hGh] at hp; rw [hRn]
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact Nat.lt_succ_self _
+      · exact Nat.lt_succ_of_lt (hid p hp)⟩
+  · -- The frame of the handled body at its entry.
+    have hfc := (frag_unique hP hd'.handled cb hBc hok.body).1
+    exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
+      (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_hEntryC hok ht)
+      (fun t ht => sub_hEntryI hok ht) h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6)
   · -- No two frames have a cell in common.
@@ -2785,22 +2816,30 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun _ _ _ => linKeepAt_of_eq h3lins) (by rw [h3csz, ← _hcm1.conts.size]; exact Nat.le_refl _)
     exact inv_move (s' := { s3 with frames := .code f1 :: ws }) (g := f1) h1 ⟨ws, rfl⟩ hf1c hf1e
       hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl) hf1h
-  have hW : ∀ b h, MarkOk env B ann s3 h i c o g.henv b →
-      Waits env tys B ann s3 f1 (.clause k' :: .code g :: fs) b := by
-    rintro b h ⟨hid1, hd1, hh1, ⟨b2, bd2, k2, blk2, c2, i2, dest2, n2, u2, hB2, hb2, hblk2, hc2,
-      hi2, hterm2⟩, hcc, -, -, -, -, hhb⟩
-    obtain ⟨hd2, cb, capL, hh2, -, -, hok, -, -, hres⟩ :=
+  have hW : ∀ b h W, MarkOk env B ann s3 h i c o g.henv b W →
+      MarkOk env B ann s3 h i c o f1.henv b
+        (Waits env tys B ann s3 f1 (.clause k' :: .code g :: fs)) := by
+    rintro b h W ⟨hid1, hd1, hh1, hsite, hcc, hh, ho, hlt1, hlt2, hhb, -⟩
+    refine ⟨hid1, hd1, hh1, hsite, hcc, hh, ho.trans (hf1h.trans hhe).symm, hlt1, hlt2, hhb,
+      fun b' hb' => ?_⟩
+    obtain ⟨b2, bd2, k2, blk2, c2, i2, dest2, n2, u2, hB2, hb2, hblk2, hc2, hi2, hterm2⟩ := hsite
+    obtain ⟨hd2, cb, capL, hh2, -, -, hok, -, hcls, hres, -⟩ :=
       hP.handle b2 bd2 hB2 hb2 k2 blk2 c2 i2 hblk2 hc2 hi2 hid1 dest2 n2 u2 hterm2
     rw [hh1] at hh2; cases hh2
     obtain ⟨cl, hcl1, hclb⟩ := hcl0
     rw [hcc] at hcl1
     have hmem := mem_plainClauses hcl1
     rw [hclb] at hmem
-    have hbody : env.prog.bodies[b]? = some cb := by rw [← hhb]; exact hok.body
-    obtain ⟨-, hro⟩ := hres _ hmem bd hb f.block blk hblk _ _ _ _ _ hterm
-    refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, bd, blk, c0, i0, #[arg], l, n, cb, hf1b ▸ hb,
+    obtain ⟨-, hroH, hroC⟩ := hres _ hmem bd hb f.block blk hblk _ _ _ _ _ hterm
+    obtain ⟨cb', hbody, hro⟩ : ∃ cb', env.prog.bodies[b']? = some cb' ∧ RetOk tys cb' bd l := by
+      rcases hb' with rfl | ⟨op, hop⟩
+      · exact ⟨cb, by rw [← hhb]; exact hok.body, hroH⟩
+      · obtain ⟨cbb, hcbb, -⟩ := hcls _ hop
+        exact ⟨cbb, hcbb, hroC _ hop cbb hcbb⟩
+    refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, bd, blk, c0, i0, #[arg], l, n, cb', hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
-      .inr (.inr ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1, hhb,
+      .inr (.inr ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,
+        hb'.imp (fun e => hhb.trans e.symm) id,
         ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩), by rw [← hf1], by rw [← hf1]; exact hch, hbody, hro,
       by rw [← hf1] at hf1inv ⊢; exact hf1inv⟩
     rw [hf1b, hb] at hb'; cases hb'
@@ -2813,7 +2852,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact (hbelow w (hgL w hw) y a hy).1
   have hch3 : Chain env tys B ann s3 f0.body f0.henv
       (Q ++ .handle i c o :: .code f1 :: .clause k' :: .code g :: fs) :=
-    chain_ins hown3 hW (hf1h.trans hhe) ⟨hf1b ▸ hwg3, hcdk, hf1h.trans hhe, hcg3⟩ Q.length Q
+    chain_ins hown3 hW ⟨hf1b ▸ hwg3, hcdk, hf1h.trans hhe, hcg3⟩ Q.length Q
       f0.body f0.henv (Nat.le_refl _) (fun w hw => .inl (by rw [h3fr]; exact List.mem_cons_of_mem _ hw))
       hcq3
   -- The parked frame at the `perform`.
