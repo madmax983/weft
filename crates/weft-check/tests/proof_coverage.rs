@@ -102,8 +102,8 @@ const PROVED_FUNCTIONS: usize = 2263;
 /// Z1 in a program that the check rejects for another error moved 12 bodies
 /// to correctly refused (W0314 of `122_cont_escape` and `84_task_stores`).
 /// Fine labels moved 8 bodies out of the gap (`01_places` `tick` and
-/// `03_modes` `heal_all` among them). The W0503 of a `resume` of a clause
-/// that the handled body runs again (`body_multi`) moved
+/// `03_modes` `heal_all` among them). The W0503 of a `resume` whose run a
+/// later run of a waiting clause copies (`copied_resumes`) moved
 /// `63_suspension` `at_resume_clause` body 1 to correctly refused; program
 /// 270 adds two clean clause bodies that the effects mirror keeps out
 /// (`once_only` and `local_inner`), so the count is one more.

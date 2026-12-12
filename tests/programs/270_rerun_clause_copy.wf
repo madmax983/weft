@@ -6,6 +6,8 @@
 // operation (W0503). Under a handler that resumes twice, `t` is spent twice.
 effect Choice { multi fn choose() -> bool }
 effect Log { fn log(msg: String) }
+effect Log2 { fn note(msg: String)
+    fn other() }
 linear struct Token { id: u64 }
     on abort = spend
 fn spend(t: Token) { let Token(i) = t }
@@ -104,10 +106,49 @@ fn local_inner() {
     }
 }
 
+// The second run is of another clause of the handler: the clause of
+// `other` waits at `choose`, and the handled body runs it after `note`.
+fn other_waits() / Choice {
+    handle Log2 {
+        fn note(m) {
+            let t = mint()
+            resume(())   //~ W0503
+            spend(t)
+        }
+        fn other() {
+            resume(())
+            let b = choose()
+        }
+    } in {
+        note("x")
+        other()
+    }
+}
+
+// Clean: the clause of `other` waits at `choose`, but the handled body
+// never runs it. The runs of `note` do not wait.
+fn other_unused() / Choice {
+    handle Log2 {
+        fn note(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+        }
+        fn other() {
+            resume(())
+            let b = choose()
+        }
+    } in {
+        note("x")
+        note("y")
+    }
+}
+
 fn main() {
     handle Choice { fn choose() { resume(true); resume(false) } } in {
         once_only()
         spent_first()
+        other_unused()
     }
     local_inner()
 }

@@ -4602,44 +4602,49 @@ pub fn map_stored(
     out
 }
 
-/// True if the handled body of handler `h` (capability `cap`, nodes
-/// `nodes`) runs a clause of `h` again after a first run, and a clause of
-/// `h` has a node that can resume a `multi` continuation of a handler
-/// outside the clause.
+/// The `resume` nodes of the clauses of handler `h` (capability `cap`,
+/// nodes of the handled body `nodes`) whose run a later run of a waiting
+/// clause copies.
 ///
-/// The first run of the clause waits in its `resume` while the handled body
-/// runs. A second run of the clause runs in the handled body of that
-/// `resume`. If the second run waits at a `multi` operation of a handler
-/// outside the clause, a later resume of that operation copies the frames
-/// of the handled computation, also the frame of the first run. So the
-/// `resume` of the first run can resume more than once (`body_multi`, rule
-/// `multi_at` of the spec, W0503).
+/// A run of clause `X` waits in its `resume` while the handled body runs.
+/// If the handled body then runs clause `Y` of `h` again (a run node of `Y`
+/// that a run node of `X` reaches), and `Y` waits at a `multi` operation of
+/// a handler outside `Y`, a later resume of that operation copies the
+/// frames of the handled computation, also the frame of the run of `X`. So
+/// each `resume` of `X` can resume more than once (`multi_at`, W0503).
 ///
-/// A node of the clause is such a node if it is a `multi` node of the facts
-/// (a `multi` operation of a handler of a caller), or if it performs
-/// through a capability whose clause can resume more than once
-/// (`clause_multi`) and whose handled body (`handled`) is not inside the
-/// clause.
-fn reruns_waiting_clause(
-    p: &Program,
-    ix: &Index,
+/// A node of `Y` waits so if it is a `multi` node of the facts (a `multi`
+/// operation of a handler of a caller), or if it performs through a
+/// capability whose clause can resume more than once (`clause_multi`) and
+/// whose handled body (`handled`) is not inside `Y`. Only the clauses that
+/// a run node runs count ([`ClauseRun`]). A perform of `cap` with no clause
+/// run (a call into a function that performs) counts as a run of each
+/// clause of `h`.
+fn copied_resumes(
+    t: (&Program, &Index, &Handlers),
     facts: &FnFacts,
     (h, cap): (HandlerId, CapId),
     nodes: &HashSet<NodeId>,
     handled: &HashMap<CapId, BodyId>,
-) -> bool {
+) -> Vec<NodeId> {
+    let (p, ix, hx) = t;
     let Some(d) = p.handlers.get(h.index()) else {
-        return false;
+        return Vec::new();
     };
-    // The runs of a clause of `h` in the handled body.
-    let runs: HashSet<NodeId> = facts
-        .performs_at
+    let all: Vec<BodyId> = d.clauses.iter().map(|&(_, c)| c).collect();
+    // The clauses of `h` that each run node in the handled body runs.
+    let mut runs: HashMap<NodeId, BTreeSet<BodyId>> = HashMap::new();
+    for r in hx
+        .runs
         .iter()
-        .filter(|&&(n, c)| c == cap && nodes.contains(&n))
-        .map(|&(n, _)| n)
-        .collect();
-    if runs.is_empty() {
-        return false;
+        .filter(|r| r.handler == h && !r.post && nodes.contains(&r.node))
+    {
+        runs.entry(r.node).or_default().insert(r.clause);
+    }
+    for &(n, c) in &facts.performs_at {
+        if c == cap && nodes.contains(&n) && !runs.contains_key(&n) {
+            runs.insert(n, all.iter().copied().collect());
+        }
     }
     let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     for &(a, b) in &facts.cfg_edge {
@@ -4647,39 +4652,61 @@ fn reruns_waiting_clause(
             succ.entry(a).or_default().push(b);
         }
     }
-    // A run that the handled body reaches after a run.
-    let again = runs.iter().any(|&r| {
-        let mut seen: HashSet<NodeId> = HashSet::new();
-        let mut work: Vec<NodeId> = succ.get(&r).cloned().unwrap_or_default();
-        while let Some(n) = work.pop() {
-            if runs.contains(&n) {
-                return true;
-            }
-            if seen.insert(n) {
-                work.extend(succ.get(&n).into_iter().flatten().copied());
-            }
-        }
-        false
-    });
-    if !again {
-        return false;
-    }
-    d.clauses.iter().any(|&(_, cb)| {
+    // The nodes of each clause body (with the bodies that splice into it).
+    let clause_nodes = |cb: BodyId| -> HashSet<NodeId> {
         let bodies: Vec<BodyId> = ix
             .subtree(cb)
             .into_iter()
             .filter(|&b| splice_root(p, b) == cb)
             .collect();
-        let waits = ix.nodes(&bodies).any(|&(_, q)| {
-            facts.multi_at.contains(&q)
+        let out: HashSet<NodeId> = ix.nodes(&bodies).map(|&(_, n)| n).collect();
+        out
+    };
+    let waits = |cb: BodyId| {
+        clause_nodes(cb).iter().any(|q| {
+            facts.multi_at.contains(q)
                 || facts.performs_at.iter().any(|&(x, c)| {
-                    x == q
+                    x == *q
                         && facts.clause_multi.contains(&c)
                         && handled.get(&c).is_none_or(|&hb2| !inside(p, hb2, cb))
                 })
-        });
-        waits
-    })
+        })
+    };
+    let waiting: BTreeSet<BodyId> = all.iter().copied().filter(|&c| waits(c)).collect();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    // The clauses whose run a later run of a waiting clause copies.
+    let mut copied: BTreeSet<BodyId> = BTreeSet::new();
+    for (&r, xs) in &runs {
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut work: Vec<NodeId> = succ.get(&r).cloned().unwrap_or_default();
+        while let Some(n) = work.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            if runs
+                .get(&n)
+                .is_some_and(|ys| ys.iter().any(|y| waiting.contains(y)))
+            {
+                copied.extend(xs.iter().copied());
+                break;
+            }
+            work.extend(succ.get(&n).into_iter().flatten().copied());
+        }
+    }
+    let mut out = Vec::new();
+    for cb in copied {
+        let ns = clause_nodes(cb);
+        out.extend(
+            facts
+                .resumes_at
+                .iter()
+                .filter(|&&(n, c)| c == cap && ns.contains(&n))
+                .map(|&(n, _)| n),
+        );
+    }
+    out
 }
 
 /// The rest of the handled body at each `Resume` of a clause (see the
@@ -4751,17 +4778,25 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
         .iter()
         .filter_map(|(&h, &(_, cap))| p.handlers.get(h.index()).map(|d| (cap, d.handled)))
         .collect();
+    let mut copied: Vec<NodeId> = Vec::new();
     for (&h, &(_, cap)) in &hx.ids {
         let Some(hb) = p.handlers.get(h.index()).map(|d| d.handled) else {
             continue;
         };
         let nodes = ix.spliced_nodes(p, hb, false);
-        if multi.iter().any(|n| nodes.contains(n))
-            || reruns_waiting_clause(p, &ix, facts, (h, cap), &nodes, &handled)
-        {
+        if multi.iter().any(|n| nodes.contains(n)) {
             facts.body_multi.push(cap);
         }
+        copied.extend(copied_resumes(
+            (p, &ix, hx),
+            facts,
+            (h, cap),
+            &nodes,
+            &handled,
+        ));
     }
+    // The `resume` nodes of the clauses whose run a later run copies.
+    facts.multi_at.extend(copied);
     if hx.resumes.is_empty() {
         return Ok(());
     }

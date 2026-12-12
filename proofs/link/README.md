@@ -1124,8 +1124,8 @@ mirror passes `eff_check`; `eff_refines`, `eff_rest` and `eff_moves_rest` check 
 any other mirror, so L4 applies with no new theorem. In the corpus, 5419 of 5466 bodies
 are in the effects fragment (5207 accepted, 212 rejected). The guard keeps
 `63_suspension` `at_resume_clause` body 1 out: the mirror finds a W0503 there. The
-checker now gives that W0503 too (`body_multi` of a handled body that runs a clause
-again), so the body is correctly refused.
+checker now gives that W0503 too (`multi_at` of a `resume` whose run a later run of a
+waiting clause copies), so the body is correctly refused.
 
 W0302, W0502 and W0503 of the values that the model does not decide (see
 L4-tokens below: the values with no slot in the frame of the node, and
