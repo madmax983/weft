@@ -1,0 +1,17 @@
+// Track P F16o2 (bad): one branch gives a closure that performs `Log`, the
+// other a closure that does not (W0313).
+effect Log { fn log(msg: String) }
+effect Get { fn get() -> fn() }
+fn branch(c: bool) {
+    handle Get {
+        fn get() {
+            handle Log { fn log(m) { resume(()) } } in {
+                if c { resume(|| log("a")) } else { resume(|| print("b")) }
+            }
+        }
+    } in {
+        let f = get()
+        f()
+    }
+}
+fn main() { branch(true) }

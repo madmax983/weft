@@ -146,6 +146,7 @@ pub fn cap_escapes(
             Escape::Value => head,
             Escape::Local(name) => format!("{head}: the local `{name}` keeps it"),
             Escape::Stored => format!("{head}: the body stores it"),
+            Escape::Resumed => format!("{head}: a `resume` gives it to the handled computation"),
             Escape::Given | Escape::Kont(..) => {
                 format!("{head}: the body gives it to code that can keep it")
             }
