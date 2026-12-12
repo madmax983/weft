@@ -1805,7 +1805,7 @@ pub fn mirrors(
                     };
                     one_body(
                         p,
-                        c,
+                        (c, &fact_keys),
                         gen,
                         (ogs, &locals, ochanged, ofull),
                         (b, i == 0),
