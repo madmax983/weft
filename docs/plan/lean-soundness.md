@@ -859,7 +859,10 @@ entry call.
   cell of the callee frame; the environment local views it. The entry block of a body
   with a `Vec` field has no statements and ends with a call whose first argument moves
   the field (`move env.j`) to a `Vec` parameter of the same element type.
-- Step C4: the caller, `call (move f)()` of a function local that owns cells.
+- Step C4: the caller, `call (move f)()` of a function local that owns cells. Deferred:
+  a trial check that takes `move f` as a callee (with no proof) adds no body to the
+  scalar or the program fragment of the corpus. The bodies with such a call have other
+  refused items (mostly kept function values, effects and tasks).
 
 **As built (part 5, steps A to C3).**
 - `StackInv` has a last conjunct `PreMove`: the top frame is not at its entry block, or
@@ -880,7 +883,7 @@ entry call.
   call the cells hold `.moved`, so the drop frees nothing. Unwinding is not in the
   fragment (M8); M8 must keep this fact.
 - Yield: 412 bodies in the scalar fragment (up from 408), 299 in the program fragment
-  (89 with a call). The caller of such a closure (step C4) is the next part.
+  (89 with a call).
   205 theorems. Mutations m7zt-m7zw (step B) and m7zx-m7zzd (step C).
 
 ### 4.5 Keeping the two models in step
