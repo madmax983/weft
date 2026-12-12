@@ -199,11 +199,16 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
       args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
         vecArgOk tys bd o || fnArgOk tys bd o || linArgOk tys bd o)
+  -- A `handle` (M9): the result of the handled body goes to a whole local.
+  | .Handle _ dest _ _ =>
+    dest.proj.isEmpty &&
+      ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
+        (linOf tys bd dest.local).isSome)
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. => true
+  | .Return | .Call .. | .Handle .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

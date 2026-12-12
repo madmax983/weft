@@ -493,6 +493,102 @@ theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {
     · cases h
   · cases h
 
+/-- The check of `HandledOk` (M9 part 1) for the handled body `cb` of handler `hd` with
+the capability local `capL`. -/
+def handledB (env : Env) (tys : Tys) (hd : HandlerDecl) (cb : Body) (capL : LocalId) : Bool :=
+  cb.params.isEmpty && cb.kont.isNone &&
+  (List.range cb.locals.size).all (fun l =>
+    plainKind (cb.locals[l]?.map (·.kind)) && !cb.foreign l) &&
+  decide (cb.ret < cb.locals.size) && decide (capL < cb.locals.size) &&
+  (match kindOf tys cb capL with
+    | some (.cap e) => decide (e = hd.effect)
+    | _ => false) &&
+  noRegionB env hd.handled &&
+  (match cb.blocks[cb.entry]? with
+    | some blk => !blk.cleanup
+    | none => true) &&
+  envSizeB tys cb == 0
+
+theorem handledB_sound {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL : LocalId}
+    {e0 : EffectId} (hb : env.prog.bodies[hd.handled]? = some cb) (hc : cb.caps = #[(e0, capL)])
+    (h : handledB env tys hd cb capL = true) : HandledOk env tys hd cb capL := by
+  simp only [handledB, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq,
+    Bool.not_eq_true', beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hk⟩, hl⟩, hr⟩, hcl⟩, hkd⟩, hreg⟩, hen⟩, hz⟩ := h
+  refine ⟨hb, by simpa using hp, ⟨e0, hc⟩, by simpa using hk, fun l hl' => (hl l hl').1, ?_, hr,
+    hcl, ?_, noRegionB_sound env _ hreg, ?_, hz⟩
+  · intro l
+    by_cases hlt : l < cb.locals.size
+    · exact (hl l hlt).2
+    · simp only [Body.foreign, Body.localKind?]
+      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+      rfl
+  · revert hkd
+    cases kindOf tys cb capL with
+    | none => simp
+    | some k => cases k <;> simp_all
+  · intro blk hblk
+    rw [hblk] at hen
+    simpa using hen
+
+/-- The check of a clause body of the fragment: it has no upvar local. -/
+def clausesB (env : Env) (hd : HandlerDecl) : Bool :=
+  hd.clauses.toList.all fun p => match env.prog.bodies[p.2]? with
+    | some cbb => (List.range cbb.locals.size).all fun l => plainKind (cbb.locals[l]?.map (·.kind))
+    | none => false
+
+theorem clausesB_sound {env : Env} {hd : HandlerDecl} (h : clausesB env hd = true) :
+    ∀ p ∈ hd.clauses.toList, ∃ cbb, env.prog.bodies[p.2]? = some cbb ∧
+      ∀ l < cbb.locals.size, plainKind (cbb.locals[l]?.map (·.kind)) = true := by
+  intro p hp
+  have := List.all_eq_true.mp h p hp
+  revert this
+  cases env.prog.bodies[p.2]? with
+  | none => simp
+  | some cbb =>
+    intro this
+    simp only [List.all_eq_true, List.mem_range] at this
+    exact ⟨cbb, rfl, this⟩
+
+/-- The check of `ProgFrag.handle` for a `handle` terminator (M9 part 1). -/
+def handleB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (h : HandlerId)
+    (dest : Place) : Bool :=
+  match env.prog.handlers[h]? with
+  | some hd => decide (dest.proj = #[]) && bs.contains hd.handled && clausesB env hd &&
+    (match env.prog.bodies[hd.handled]? with
+      | some cb => match cb.caps.toList with
+        | [(_, capL)] => handledB env tys hd cb capL && retB tys cb bd dest.local
+        | _ => false
+      | none => false)
+  | none => false
+
+theorem handleB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {h : HandlerId}
+    {dest : Place} (hh : handleB env tys bs bd h dest = true) :
+    ∃ hd cb capL, env.prog.handlers[h]? = some hd ∧ dest.proj = #[] ∧ hd.handled ∈ bs ∧
+      HandledOk env tys hd cb capL ∧ RetOk tys cb bd dest.local ∧
+      ∀ p ∈ hd.clauses.toList, ∃ cbb, env.prog.bodies[p.2]? = some cbb ∧
+        ∀ l < cbb.locals.size, plainKind (cbb.locals[l]?.map (·.kind)) = true := by
+  unfold handleB at hh
+  split at hh
+  · rename_i hd hhd
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hh
+    obtain ⟨⟨⟨hp, hm⟩, hcl⟩, hb⟩ := hh
+    split at hb
+    · rename_i cb hcb
+      split at hb
+      · rename_i e0 capL hcs
+        simp only [Bool.and_eq_true] at hb
+        have hc : cb.caps = #[(e0, capL)] := by
+          rcases hcaps : cb.caps with ⟨xs⟩
+          rw [hcaps] at hcs
+          simp only at hcs
+          rw [hcs]
+        exact ⟨hd, cb, capL, hhd, hp, hm, handledB_sound hcb hc hb.1, retB_sound hb.2,
+          clausesB_sound hcl⟩
+      · cases hb
+    · cases hb
+  · cases hh
+
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
 kind of the result. -/
@@ -518,6 +614,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
       ((List.range i.size).all fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
         ((targets tys bd).getD y []).all (i.run (args.toList.flatMap Operand.initOps)).has) &&
       ((targets tys bd).getD x []).all (i.run (args.toList.flatMap Operand.initOps)).has
+  | .Handle h dest _ _ => handleB env tys bs bd h dest
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
@@ -711,7 +808,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1.1, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -747,6 +844,14 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have h1 := hkv y (List.mem_range.mpr hy)
     simp only [hky, hvy, Bool.and_self, Bool.not_true, Bool.false_or, List.all_eq_true] at h1
     exact h1 t ht
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 h dest n u hk
+    obtain ⟨bd', hbd', -, -, -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk, callB] at this
+    exact handleB_sound this
   · intro b bd hB hbd k t ht l hl
     simp only [anno, hbd] at ht
     rcases ht with ht | ht

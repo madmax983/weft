@@ -218,3 +218,8 @@ Weft.Safety.move_lin_inv
 Weft.Safety.linArg_safe
 Weft.Safety.kill_lin_inv
 Weft.Safety.consume_step
+Weft.Safety.inv_marks
+Weft.Safety.run_handle
+Weft.Safety.handle_entry
+Weft.Safety.stack_handle
+Weft.Safety.handleB_sound

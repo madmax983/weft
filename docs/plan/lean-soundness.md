@@ -1047,6 +1047,25 @@ Steps:
 - D. Clauses that do not resume (the unwinder, cleanup chains, `UnwindValue`, `on
   abort`, the end of M8). E. `multi` (copies of frames, part 2).
 
+As built (step A):
+- A capability is data of shape `VTy.cap e` (`ValOk`: `.cap e id` with the effect `e`).
+- `Chain` (`Stack.lean`) lets a `handle` mark stand between a frame and the frame that
+  waits below it. The waiting frame is at a `Handle` with no arguments (`WTerm`); the
+  `Return` of the handled body goes through the mark (`deliver_handle`, `stack_return`
+  with a `MarkList` of at most one mark). A mark has no cell (`inv_marks`).
+- `Handle.lean`: `run_handle` gives the state after a `handle` of a handled body of
+  `HandledOk` (no parameter, one `Cap` local, no `Kont` local, no upvar local, no
+  environment) whose clause bodies have no upvar local. `handle_entry` gives the frame
+  invariant of the handled body at its entry: it reuses `entry_inv` on the body with
+  no `Cap` local (`noCaps`), then `live_inv_st` and `store_inv` for the `Cap` local.
+- `stack_handle`: a `handle` keeps `StackInv`. `ProgFrag.handle` is the condition on
+  each `Handle` of the program fragment; `handleB` (`handleB_sound`) checks it.
+- `TailSub` replaces the equality of the frames below the top frame in the keep
+  lemmas of `Inv.lean`: a step can put a mark on the stack.
+- Mutations m9a to m9c. Counts: 570 bodies in the scalar fragment (a `Handle` is a
+  terminator of the fragment), 352 in the program fragment (each handled body performs,
+  so no program body comes in before step B).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -165,10 +165,11 @@ structure HandledOk (env : Env) (tys : Tys) (hd : HandlerDecl) (cb : Body) (capL
   foreign : ∀ l, cb.foreign l = false
   ret : cb.ret < cb.locals.size
   capLt : capL < cb.locals.size
-  capRet : capL ≠ cb.ret
   kind : kindOf tys cb capL = some (.cap hd.effect)
   reg : NoRegion env hd.handled
   entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
+  /-- The handled body has no environment (it is not a closure body). -/
+  envz : envSizeB tys cb = 0
 
 theorem run_forIn_fixed {α β} (xs : List α) (acc : β) (F : α → β → M (ForInStep β))
     (g : α → β → β) (s : State)
@@ -181,7 +182,7 @@ theorem run_forIn_fixed {α β} (xs : List α) (acc : β) (F : α → β → M (
     exact ih _ (fun a ha => hF a (List.mem_cons_of_mem _ ha))
 
 /-- A `handle` of a handled body of `HandledOk` whose clause bodies have no upvar local. -/
-theorem run_handle (env : Env) (bd : Body) (h : HandlerId) (dest : Place) (next : BlockId)
+theorem run_handle {tys : Tys} (env : Env) (bd : Body) (h : HandlerId) (dest : Place) (next : BlockId)
     (u : Option BlockId) (s : State) (f : Frame) (fs : List SFrame) (hd : HandlerDecl) (cb : Body)
     (capL : LocalId) (hfr : s.frames = .code f :: fs) (hh : env.prog.handlers[h]? = some hd)
     (hok : HandledOk env tys hd cb capL)
@@ -387,5 +388,80 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
     split at hl
     · simp at hl; omega
     simp [Array.getElem?_replicate] at hl
+
+theorem has_foldl_set_mem (xs : List LocalId) (u : Cells) (j : LocalId) (hj : j ∈ xs)
+    (hl : j < u.size) : (xs.foldl (fun s l => s.setIfInBounds l true) u).has j = true := by
+  induction xs generalizing u with
+  | nil => cases hj
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hj with rfl | hj
+    · have : ∀ (ys : List LocalId) (v : Cells), j < v.size → v.has j = true →
+          (ys.foldl (fun s l => s.setIfInBounds l true) v).has j = true := by
+        intro ys
+        induction ys with
+        | nil => intro v _ h; exact h
+        | cons y ys ihy =>
+          intro v hv h
+          simp only [List.foldl_cons]
+          refine ihy _ (by simp [hv]) ?_
+          simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds] at h ⊢
+          split <;> simp_all
+      exact this xs _ (by simp [hl]) (by simp [Cells.has, Array.getD_eq_getD_getElem?, hl])
+    · exact ih _ hj (by simp [hl])
+
+/-- A local with a cell at the entry of a handled body is its result or its capability
+local. -/
+theorem handled_entryCells {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL : LocalId}
+    (hok : HandledOk env tys hd cb capL) (l : LocalId) (h : cb.entryCells.has l = true) :
+    l = cb.ret ∨ l = capL := by
+  unfold Body.entryCells at h
+  obtain ⟨e0, hc⟩ := hok.caps
+  rcases has_foldl_set _ _ _ h with h | h
+  · simp only [Body.entryLocals, hok.params, hc, hok.kont] at h
+    simp at h
+    rcases h with h | h | ⟨-, hf⟩
+    · exact .inl h
+    · exact .inr h
+    · rw [hok.foreign] at hf; cases hf
+  · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at h
+    split at h <;> simp at h
+
+theorem size_hEntryC (cb : Body) (capL : LocalId) : (hEntryC cb capL).size = cb.locals.size := by
+  rw [hEntryC, size_run, size_entryC]; rfl
+
+theorem size_hEntryI (cb : Body) (capL : LocalId) : (hEntryI cb capL).size = cb.locals.size := by
+  rw [hEntryI, size_run, size_run, size_entryI]; rfl
+
+/-- The cells of the analysis at the entry of a handled body are cells of `hEntryC`. -/
+theorem sub_hEntryC {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL : LocalId}
+    (hok : HandledOk env tys hd cb capL) {t : Cells} (ht : Cells.Sub t cb.entryCells) :
+    Cells.Sub t (hEntryC cb capL) := by
+  refine ⟨by rw [ht.1, size_entryCells, size_hEntryC], fun i hi hti => ?_⟩
+  have hc := ht.2 i hi hti
+  have hsz : (entryC (noCaps cb)).size = cb.locals.size := size_entryC _
+  rcases handled_entryCells hok i hc with rfl | rfl
+  · have hR : (entryC (noCaps cb)).has cb.ret = true := by
+      rw [entryC, envClear_has]
+      simp only [Bool.and_eq_true, Bool.not_eq_true']
+      exact ⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noCaps]) (by simp [hok.ret, noCaps]),
+        isEnvL_plain (cb := noCaps cb) hok.plain _⟩
+    simp only [hEntryC, Cells.run, List.foldl]
+    rw [Cells.has_step]
+    simp [hR]
+  · simp only [hEntryC, Cells.run, List.foldl]
+    rw [Cells.has_step]
+    simp [hsz, hok.capLt]
+
+/-- The values of the analysis at the entry of a handled body are values of `hEntryI`. -/
+theorem sub_hEntryI {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL : LocalId}
+    (hok : HandledOk env tys hd cb capL) {t : Cells} (ht : Cells.Sub t cb.entryInit) :
+    Cells.Sub t (hEntryI cb capL) := by
+  refine ⟨by rw [ht.1, size_entryInit, size_hEntryI], fun i hi hti => ?_⟩
+  obtain ⟨hne, hc⟩ := entryInit_has cb i (ht.2 i hi hti)
+  rcases handled_entryCells hok i hc with rfl | rfl
+  · exact absurd rfl hne
+  · rw [hEntryI, has_setOps _ _ _ (by rw [size_run, size_entryI]; exact hok.capLt)]
+    simp
 
 end Weft.Safety
