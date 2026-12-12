@@ -195,7 +195,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hap : AtPerform env s) :
     Safe (step env) s fun _ s' => FreshInv env tys B ann s' ∧ Steady s s' := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hap
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -458,7 +458,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       viewsOk_nil hGv (isEnvL_plain hok.plain), (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by
         rw [hGh] at hp; exact Nat.lt_of_lt_of_le (Nat.lt_trans (hlto p hp) hidl) hRn),
-      ?_, by rw [← hG]; rfl, hGb ▸ hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
+      by rw [← hG]; rfl, ?_, by rw [← hG]; rfl, hGb ▸ hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
       fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn, cl, hcm, hGb.symm⟩, ?_⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
@@ -525,7 +525,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hf1v : f1.views = f.views := by rw [← hf1]
       have hf1p : f1.pending = some ⟨⟨l, #[]⟩, some n⟩ := by rw [← hf1]
       have hf1ch : f1.chain = false := by rw [← hf1]; exact hch
-      refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, bd, blk, c0, i0, cap, op, args, l, n, u,
+      refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, bd, blk, c0, i0, cap, op,
+        args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, hpk⟩
       rw [hf1b, hb] at hb'; cases hb'

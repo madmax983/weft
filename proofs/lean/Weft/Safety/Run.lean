@@ -20,7 +20,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
     (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) :
     FreshInv env tys B ann s' := by
-  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid,
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _)
@@ -41,7 +41,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, by rw [hf, hcfe]; exact hd, hent, hra, hwg',
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hf, hcfe]; exact hd, hent, hra, hwg',
     hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
     hoth', hpk', hcq', fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) hn, hcl0⟩
 
@@ -53,7 +53,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩, hnc⟩ | h
+  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩, hnc⟩ | h
   rotate_left
   · exact .inr (freshInv_congr h hh hk hcp hf hli hct hn)
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
@@ -62,7 +62,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn⟩, ?_⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo⟩, ?_⟩
   rotate_left
   · exact hnc.keep hct
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
@@ -194,7 +194,7 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl ⟨f, rfl⟩
     · exact chain_code ws f.body f.henv hc w hw
   · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -, -,
-      -, hcg, -⟩ := h
+      -, -, hcg, -⟩ := h
     rw [hfr, hws]
     intro w hw
     simp only [List.mem_cons] at hw
@@ -641,7 +641,7 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
         subst this
-        exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp⟩, ?_⟩
+        exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp, rfl⟩, ?_⟩
     rotate_right
     · exact NoFresh.keep (fun k r h => by simp [startState] at h)
         ((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl)
