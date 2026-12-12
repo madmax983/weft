@@ -999,6 +999,54 @@ check at the end of the run (step 2). Mutation m8a.
 - Yield: 476 bodies in the scalar fragment (up from 435), 352 in the program fragment
   (95 with a call). 217 theorems. Mutations m8g, m8h, m8i.
 
+### 4.4n M9 design, part 1: `handle`, `perform` and `resume` of `once` operations
+
+The rest of M8 (the unwinder and `on abort`) moves to M9: in one task, only an effect
+abort (a clause that ends with a fresh continuation), a failed task, a timeout or a
+cancel starts an unwinding. A trial that takes `Handle` alone (the handled body in the
+set, no upvar locals) adds 80 bodies to the scalar fragment and none to the program
+fragment: each handled body, or a body that it calls, performs. So part 1 takes the
+three terminators together.
+
+Corpus (the 176 accepted files): 124 handlers (21 `multi`), 125 clauses (61 with a
+`Resume`, 108 with no upvar local), 83 handled bodies with no upvar local.
+
+The machine (section 8 of `docs/ir.md`, `Machine.lean`):
+- `Handle h`: the site waits at the terminator; a `handle id clauses outer` mark goes
+  on the stack, then the frame of the handled body, with `.cap e id` in its `Cap`
+  local. The upvar locals of the handled body take the cells of the site (`bindsFor`).
+- `Perform`: `findHandler` finds the mark of the innermost handler of the effect in the
+  handlers of the frame. The frames from the top to the mark become continuation `k`
+  (state fresh). A `clause k` mark and the frame of the clause go on the stack; the
+  `Kont` local holds `.kont k`.
+- `Resume`: the clause frame waits; the frames of `k` go back on top of it.
+- A value that comes to a `handle` mark passes down (`deliver`). A value that comes to
+  a `clause k` mark ends `k`: if `k` is fresh, the frames of `k` unwind (`.unwind`).
+
+Invariant (`StackInv`, generalized):
+- The stack is a sequence of segments. A segment is a code frame on top, the code
+  frames that wait at a call below it, and at its bottom a `handle` mark over a site
+  that waits at `Handle`, or a `clause k` mark over a site.
+- `ContOk k`: a fresh continuation holds a segment whose top frame waits at `Perform`
+  and whose bottom is the `handle` mark of the handler. Its cells are cells of the
+  state: `IsCell` also reads the frames of the fresh continuations, so the ownership
+  invariant (`OwnInv`) and `luniq` hold for them, and a step of the top frame keeps
+  them (`Foot`, `LinFoot`).
+- The clause of a fresh continuation `k` is on the stack over its `clause k` mark.
+
+Steps:
+- A. `IsCell` and `Chain` with marks and fresh continuations; `Handle` of a handled body
+  with no upvar locals and no `perform` (the frame returns through the mark).
+- B. `Perform` with arguments of the fragment that are data (no reference into a frame
+  of the continuation), `Resume` with data. The clause body must resume on each path to
+  its `Return`: `Resume` kills the `Kont` local (it is `once`), and `Return` needs the
+  `Kont` local out of the init state. So no clause of the fragment ends with a fresh
+  continuation, and no unwinding starts.
+- C. Upvar locals: a site cell that an upvar local names is lent to the handled body
+  (or the clause) while the site waits, as an argument by reference.
+- D. Clauses that do not resume (the unwinder, cleanup chains, `UnwindValue`, `on
+  abort`, the end of M8). E. `multi` (copies of frames, part 2).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
