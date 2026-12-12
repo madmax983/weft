@@ -17,6 +17,8 @@ def VTy.adtsIn (tys : Tys) : VTy → Bool
   | .enm a kss => (tys.adts[a]?).isSome && adtsInLL tys kss
   -- The text of a `Vec` reads its buffer: not in the fragment.
   | .vec _ => false
+  -- A linear struct is not shown (its shape is not flat).
+  | .lin _ _ => false
   | _ => true
 def adtsInL (tys : Tys) : List VTy → Bool
   | [] => true
@@ -129,6 +131,8 @@ theorem showVal_safe (env : Env) : ∀ (fuel : Nat) (k : VTy) (v : Val) (top : B
           rintro _ s1 rfl
           exact safe_pure _ _ _ rfl
       · -- vec: not in the fragment
+        simp [VTy.adtsIn] at ha
+      · -- linear struct: not shown
         simp [VTy.adtsIn] at ha
 
 end Weft.Safety

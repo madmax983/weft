@@ -43,8 +43,8 @@ theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
 theorem foot_shape (f : Frame) {s : State} {b : Addr} {k : VTy} {w v : Val}
     (hs : k.uniq = true ∧ k.flat) (hw : s.heap[b]? = some (some w))
     (hwk : ValOk k w) (hvk : ValOk k v) : Foot f O s (storeCell s b v) :=
-  ⟨by simp [storeCell], fun x _ _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
-    calm_same rfl rfl⟩
+  ⟨by simp [storeCell], fun x _ _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl, rfl⟩, rfl,
+    calm_same rfl rfl, linFoot_of_eq rfl⟩
 
 /-- The check of a write through a reference: `(*r).ps = rv`, where `r` has a cell
 and a value after `rv`, its target shape `k0` is a unique shape, `ps` names a part of
@@ -116,7 +116,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   have hcb : IsCell s1 b := by
     rcases hwhere with ⟨x, -, hx, -⟩ | ⟨-, w0, hw0, l0, hl0⟩
     · exact isCell_top hinv1.top hx
-    · exact ⟨w0, List.mem_of_mem_tail hw0, l0, hl0⟩
+    · exact .inl ⟨w0, List.mem_of_mem_tail hw0, l0, hl0⟩
   have hd : k0.flat := refKindOf_depth hk
   -- The root shape is unique and flat.
   have hr : kr.uniq = true ∧ kr.flat := by
@@ -136,9 +136,12 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   simp only [run_bind, run_load_path s2 qa w x qp hw hx, run_dropVal_flat x s2 hxf,
     run_store_path s2 qa w w' v qp hw hset]
   refine ⟨?_, foot_trans hfoot (foot_shape f hr hw hwk hw'k)⟩
-  exact inv_keep hinv1 hinv1.top (fun _ y _ => ⟨keeps_storeCell hr hw hwk hw'k y, rfl⟩)
+  exact inv_keep (s' := storeCell s2 qa w') hinv1 hinv1.top
+    (fun _ y _ => ⟨keeps_storeCell hr hw hwk hw'k y, rfl⟩)
     (by simpa [storeCell] using hinv1.ksz) rfl
     (fun _ _ _ y _ => keeps_storeCell hr hw hwk hw'k y)
-    (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2))
+    (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2)
+      (linOk_none (linIdOf_flat hr.2 hw'k)))
+    fun y hy => ⟨keeps_storeCell hr hw hwk hw'k y, hy⟩
 
 end Weft.Safety
