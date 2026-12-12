@@ -275,6 +275,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hat.noRegion hfo
     have hgU : FrameU env s1 f1 := by
       rw [← hf1]; exact ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct⟩
+    rw [List.append_nil]
     refine framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hinv1 hft
       (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
         (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
@@ -600,6 +601,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     -- At the end of its entry block the clause frame is at the `resume`.
     exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hk0)
       fun _ _ h => ⟨.inl h.1, h.2⟩
-  · exact safe_mono _ s _ _ (unw_step env _ s hu he) fun _ _ h => ⟨.inr (.inr ⟨r, h.1⟩), h.2⟩
+  · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
+      fun _ _ h => ⟨.inr (.inr ⟨r, h.1⟩), h.2⟩
 
 end Weft.Safety

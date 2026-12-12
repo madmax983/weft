@@ -97,12 +97,12 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
 the frames of the unwinding. -/
 theorem own_real {env : Env} {s : State} {g : Frame} {rest fs : List SFrame}
     (h : FramesU env s (.code g :: fs)) (hs : s.frames = .code g :: rest)
-    (hr : ∀ w ∈ rest, ∀ l, w.cellOf l = none) : OwnInv s := by
+    (hr : ∀ w ∈ rest, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → w ∈ fs) : OwnInv s := by
   refine own_subC h.own rfl rfl rfl (fun a ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
   rw [hs] at hw
   rcases List.mem_cons.mp hw with rfl | hw
   · exact List.mem_cons_self ..
-  · rw [hr w hw l] at hl; cases hl
+  · exact List.mem_cons_of_mem _ (hr w hw l a hl)
 
 theorem dropState_frames (h : Array (Option Val)) (t : State) (a : Addr) (W : List SFrame) :
     dropState h { t with frames := W } a = { dropState h t a with frames := W } := by
@@ -161,7 +161,7 @@ theorem set_none_sub {c : Array (Option Addr)} {l l' : LocalId} {b : Addr}
 of `l` (if it has one), the heap changes, and the frames of the unwinding keep `FramesU`. -/
 theorem dead_U {env : Env} {bd : Body} {s : State} {g : Frame} {rest fs : List SFrame}
     {l : LocalId} (hU : FramesU env s (.code g :: fs)) (hs : s.frames = .code g :: rest)
-    (hr : ∀ w ∈ rest, ∀ l, w.cellOf l = none) :
+    (hr : ∀ w ∈ rest, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → w ∈ fs) :
     ∃ (h' : Array (Option Val)) (cs : Array (Option Addr)),
       StateT.run (ExceptT.run (execStmt env bd (.Dead l))) s =
         (.ok (), { s with heap := h', frames := .code { g with cells := cs } :: rest }) ∧
@@ -345,14 +345,14 @@ def NoPad (bd : Body) (f : Frame) : Prop :=
 and that owns no closure cell: its own cells are dropped (as at a `Return`), and the
 unwinding gets no value. -/
 theorem run_unwindFrame_free (env : Env) (bd : Body) (s : State) (f : Frame) (more : List SFrame)
-    (ab : List Val) (after : After) (pre : Bool) (kids : List Nat) (ws : List SFrame)
+    (ab : List Val) (after : After) (pre : Bool) (kids : List Nat) (ws V : List SFrame)
     (hfr : s.frames = .unwind more ab after pre kids :: ws)
     (hb : env.prog.bodies[f.body]? = some bd) (hpad : NoPad bd f) (hfo : f.owned = [])
-    (hown : OwnInv (virt s (.code f :: more))) (hnd : (ownList s bd f).Nodup)
+    (hown : OwnInv (virt s (.code f :: V))) (hnd : (ownList s bd f).Nodup)
     (hnl : ∀ a ∈ ownList s bd f, ∀ v, s.heap[a]? = some (some v) → NoLin v) :
     StateT.run (ExceptT.run (unwindFrame env (.code f))) s =
       (.ok (), { s with heap := (endState s (ownList s bd f)).heap }) := by
-  have hc : ∀ a ∈ ownList s bd f, IsCell (virt s (.code f :: more)) a := fun a ha => by
+  have hc : ∀ a ∈ ownList s bd f, IsCell (virt s (.code f :: V)) a := fun a ha => by
     obtain ⟨j, hj⟩ := mem_ownList ha
     exact .inl ⟨.code f, List.mem_cons_self .., j, (cellOf_code f j a).mpr hj⟩
   unfold unwindFrame
@@ -373,8 +373,8 @@ theorem run_unwindFrame_free (env : Env) (bd : Body) (s : State) (f : Frame) (mo
     have hol : (List.range f.cells.size).reverse.filterMap (ownPred s bd f) = ownList s bd f := rfl
     simp only [hol, List.append_nil]
     rw [run_forIn_rest_acc _ _ _ (fun a t => dropState s.heap t a)
-      (fun ys t => (∀ a ∈ ys, IsCell (virt s (.code f :: more)) a) ∧ ys.Nodup ∧
-        DropRest (virt s (.code f :: more)) t ys ∧
+      (fun ys t => (∀ a ∈ ys, IsCell (virt s (.code f :: V)) a) ∧ ys.Nodup ∧
+        DropRest (virt s (.code f :: V)) t ys ∧
         ∀ a ∈ ys, ∀ v, s.heap[a]? = some (some v) → NoLin v) ?_ ?_ s
       ⟨hc, hnd, fun a _ => ⟨rfl, fun _ _ => rfl⟩, hnl⟩]
     rotate_left
@@ -567,13 +567,17 @@ def ChainAt (env : Env) (g : Frame) : Prop :=
   g.chain = true ∧ ∃ bd blk, env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
     blk.cleanup = true ∧ g.stmt ≤ blk.stmts.size
 
-/-- The invariant of an unwinding of a task (M9 step D part 2): the stack is the unwinding
-(frames `fs`), or a frame in chain mode on it. -/
-def UnwInvA (env : Env) (after : After) (s : State) : Prop :=
+/-- The invariant of an unwinding (M9 step D parts 2 and 4): the stack is the unwinding
+(frames `fs`) on the frames `rest`, or a frame in chain mode on it. The frames of the
+unwinding and the frames below it have `FramesU` together. -/
+def UnwInvR (env : Env) (after : After) (rest : List SFrame) (s : State) : Prop :=
   ∃ fs : List SFrame,
-    (∃ pre, s.frames = [.unwind fs [] after pre []] ∧ FramesU env s fs) ∨
-    (∃ g, s.frames = [.code g, .unwind fs [] after true []] ∧ ChainAt env g ∧
-      FramesU env s (.code g :: fs))
+    (∃ pre, s.frames = .unwind fs [] after pre [] :: rest ∧ FramesU env s (fs ++ rest)) ∨
+    (∃ g, s.frames = .code g :: .unwind fs [] after true [] :: rest ∧ ChainAt env g ∧
+      FramesU env s (.code g :: (fs ++ rest)))
+
+/-- The invariant of an unwinding of the whole stack of a task. -/
+abbrev UnwInvA (env : Env) (after : After) (s : State) : Prop := UnwInvR env after [] s
 
 /-- The unwinding has no frame left: the next step ends it. -/
 def UnwEnd (s : State) : Prop := ∃ after pre, s.frames = [.unwind [] [] after pre []]
@@ -589,26 +593,27 @@ theorem steady_hf (s : State) (H : Array (Option Val)) (F : List SFrame) :
 
 /-- A step of an unwinding with a frame (the first frame leaves it): no UB, and the
 invariant of the unwinding holds after it. -/
-theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more : List SFrame) (after : After)
-    (pre : Bool) (h : FramesU env s (w :: more))
-    (hfr : s.frames = [.unwind (w :: more) [] after pre []]) :
-    Safe (step env) s fun _ s' => UnwInvA env after s' ∧ Steady s s' := by
+theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more rest : List SFrame) (after : After)
+    (pre : Bool) (h : FramesU env s (w :: (more ++ rest)))
+    (hfr : s.frames = .unwind (w :: more) [] after pre [] :: rest) :
+    Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ Steady s s' := by
   have e0 : StateT.run (ExceptT.run (step env)) s = StateT.run (ExceptT.run (unwindStep env)) s := by
     unfold step; simp only [run_bind, run_get, hfr]
-  have hst : Safe (unwindFrame env w) { s with frames := [.unwind more [] after true []] }
-      (fun _ s' => UnwInvA env after s' ∧ Steady s s') → Safe (step env) s (fun _ s' => UnwInvA env after s' ∧ Steady s s') := by
-    intro hs; unfold Safe at hs ⊢; rw [e0, run_unwindStep_frame env s w more after pre [] hfr h.coh h.nf]; exact hs
+  have hst : Safe (unwindFrame env w) { s with frames := .unwind more [] after true [] :: rest }
+      (fun _ s' => UnwInvR env after rest s' ∧ Steady s s') → Safe (step env) s (fun _ s' => UnwInvR env after rest s' ∧ Steady s s') := by
+    intro hs; unfold Safe at hs ⊢; rw [e0, run_unwindStep_frame env s w more after pre rest hfr
+      (fun x hx => h.coh x (List.mem_append_left _ hx)) h.nf]; exact hs
   refine hst ?_
-  have h1 : FramesU env { s with frames := [.unwind more [] after true []] } (w :: more) :=
+  have h1 : FramesU env { s with frames := .unwind more [] after true [] :: rest } (w :: (more ++ rest)) :=
     framesU_congr h rfl rfl rfl rfl rfl
   rcases h.each w (List.mem_cons_self ..) with ⟨f, rfl, hU⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, hk⟩
   · obtain ⟨bd, hbd, hL, -⟩ := hU.body
     have hfree : NoPad bd f → Safe (unwindFrame env (.code f))
-        { s with frames := [.unwind more [] after true []] }
-        (fun _ s' => UnwInvA env after s' ∧ Steady s s') := by
+        { s with frames := .unwind more [] after true [] :: rest }
+        (fun _ s' => UnwInvR env after rest s' ∧ Steady s s') := by
       intro hpad
       unfold Safe
-      rw [run_unwindFrame_free env bd _ f more [] after true [] [] rfl hbd hpad hU.owned h1.own
+      rw [run_unwindFrame_free env bd _ f more [] after true [] rest _ rfl hbd hpad hU.owned h1.own
         (ownList_nodup hU.distinct) ?_]
       · refine ⟨⟨more, .inl ⟨true, rfl, framesU_pop bd h1⟩⟩, steady_hf _ _ _⟩
       · intro a ha v hv
@@ -632,12 +637,12 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more : List SFrame) (aft
         · exact hfree (.inr fun blk' hb h' => by rw [hbk] at hb; cases hb; exact absurd h' hge)
     · exact hfree (.inl hch)
   · unfold Safe
-    show (fun _ s' => UnwInvA env after s' ∧ Steady s s') ()
-      { s with frames := [.unwind more [] after true []] }
+    show (fun _ s' => UnwInvR env after rest s' ∧ Steady s s') ()
+      { s with frames := .unwind more [] after true [] :: rest }
     exact ⟨⟨more, .inl ⟨true, rfl, framesU_tail h1⟩⟩, ⟨rfl, .inl rfl⟩⟩
   · unfold Safe
     have hr := h.nf k r hk
-    rw [run_unwindFrame_clause env { s with frames := [.unwind more [] after true []] } k r hk
+    rw [run_unwindFrame_clause env { s with frames := .unwind more [] after true [] :: rest } k r hk
       hr.2.1 hr.1]
     refine ⟨⟨more, .inl ⟨true, rfl, ?_⟩⟩, ⟨rfl, .inl rfl⟩⟩
     refine framesU_conts (framesU_tail h1) rfl rfl rfl rfl (noFresh_drop h1.nf hk) ?_
@@ -653,17 +658,21 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more : List SFrame) (aft
 
 /-- A step of a frame in chain mode on an unwinding: no UB, and the invariant of the
 unwinding holds after it. -/
-theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after : After)
-    (hfr : s.frames = [.code g, .unwind fs [] after true []]) (hC : ChainAt env g)
-    (h : FramesU env s (.code g :: fs)) :
-    Safe (step env) s fun _ s' => UnwInvA env after s' ∧ Steady s s' := by
+theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs rest : List SFrame) (after : After)
+    (hfr : s.frames = .code g :: .unwind fs [] after true [] :: rest) (hC : ChainAt env g)
+    (h : FramesU env s (.code g :: (fs ++ rest))) :
+    Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ Steady s s' := by
   obtain ⟨hch, bd, blk, hbd, hblk, hcl, hle⟩ := hC
   have hgU : FrameU env s g := h.top
   have hL : LightBody bd := by
     obtain ⟨bd', hb', hl, -⟩ := hgU.body
     rw [hbd] at hb'; cases hb'; exact hl
-  have hr : ∀ w ∈ [SFrame.unwind fs [] after true []], ∀ l, w.cellOf l = none := by
-    intro w hw l; simp only [List.mem_singleton] at hw; subst hw; rfl
+  have hr : ∀ w ∈ SFrame.unwind fs [] after true [] :: rest, ∀ (l : LocalId) (a : Addr),
+      w.cellOf l = some a → w ∈ fs ++ rest := by
+    intro w hw l a ha
+    rcases List.mem_cons.mp hw with rfl | hw
+    · cases ha
+    · exact List.mem_append_right _ hw
   have ht : TopIs s g := ⟨_, hfr⟩
   unfold Safe
   rw [run_step_code env s g _ bd blk hfr hbd hblk]
@@ -671,8 +680,8 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
   · simp only [hk, ↓reduceDIte, run_bind, run_setTop s g _ ht]
     rw [withTop_eq hfr]
     have hls := hL.stmts g.block blk hblk hcl g.stmt hk
-    have hU2 : FramesU env { s with frames := [.code { g with stmt := g.stmt + 1 },
-        .unwind fs [] after true []] } (.code { g with stmt := g.stmt + 1 } :: fs) :=
+    have hU2 : FramesU env { s with frames := (SFrame.code { g with stmt := g.stmt + 1 } ::
+        SFrame.unwind fs [] after true [] :: rest) } (.code { g with stmt := g.stmt + 1 } :: (fs ++ rest)) :=
       framesU_same h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
     generalize blk.stmts[g.stmt].kind = kd at hls
     cases kd with
@@ -685,8 +694,8 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
       obtain ⟨l, proj⟩ := p
       have hp : proj = #[] := by simpa [lightStmt] using hls
       subst hp
-      have hgU2 : FrameU env { s with frames := [.code { g with stmt := g.stmt + 1 },
-          .unwind fs [] after true []] } { g with stmt := g.stmt + 1 } := by
+      have hgU2 : FrameU env { s with frames := (SFrame.code { g with stmt := g.stmt + 1 } ::
+          SFrame.unwind fs [] after true [] :: rest) } { g with stmt := g.stmt + 1 } := by
         exact hU2.top
       rw [unwindValue_U hgU2 ⟨_, rfl⟩ l act]
       exact ⟨⟨fs, .inr ⟨_, rfl, ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩, hU2⟩⟩, ⟨rfl, .inl rfl⟩⟩
@@ -695,7 +704,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
     have hst : g.stmt = blk.stmts.size := by omega
     rcases hL.term g.block blk hblk hcl with hx | ⟨b', blk', hg, hb', hc'⟩
     · rw [hx]
-      rw [run_unwindExit env bd s g fs [] after true [] [] hfr hbd hgU.owned (own_real h hfr hr)
+      rw [run_unwindExit env bd s g fs [] after true [] rest hfr hbd hgU.owned (own_real h hfr hr)
         (fun a ha => by obtain ⟨j, hj⟩ := mem_ownList ha; exact isCell_top ht hj)
         (ownList_nodup hgU.distinct) ?_]
       · refine ⟨⟨fs, .inl ⟨true, rfl, ?_⟩⟩, ?_⟩
@@ -719,14 +728,14 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
 
 /-- A step of an unwinding that is not at its end: no UB, and the invariant of the
 unwinding holds after it (M9 step D part 2). -/
-theorem unw_step (env : Env) (after : After) (s : State) (h : UnwInvA env after s)
-    (he : ¬ UnwEnd s) :
-    Safe (step env) s fun _ s' => UnwInvA env after s' ∧ Steady s s' := by
+theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
+    (h : UnwInvR env after rest s) (he : ∀ pre, s.frames ≠ .unwind [] [] after pre [] :: rest) :
+    Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ Steady s s' := by
   obtain ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, hC, hU⟩⟩ := h
   · cases fs with
-    | nil => exact absurd ⟨after, pre, hfr⟩ he
-    | cons w more => exact unw_stepA env s w more after pre hU hfr
-  · exact unw_stepB env s g fs after hfr hC hU
+    | nil => exact absurd hfr (he pre)
+    | cons w more => exact unw_stepA env s w more rest after pre hU hfr
+  · exact unw_stepB env s g fs rest after hfr hC hU
 
 
 end Weft.Safety

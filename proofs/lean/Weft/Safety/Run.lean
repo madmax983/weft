@@ -211,7 +211,8 @@ unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩
+  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ <;>
+    (try simp only [List.append_nil] at hU)
   · exact simIn_code _ _ (stack_code (.inl h))
   · exact simIn_code _ _ (stack_code (.inr h))
   · rw [hfr, show deepFuel = 99999 + 1 from rfl]
