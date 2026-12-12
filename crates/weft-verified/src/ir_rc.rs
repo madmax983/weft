@@ -512,12 +512,50 @@ pub fn rc_moves_ok(m: &EmbedBody, rows: &FactRows, map: &Refinement, rc: &EmbedR
     let Some(b) = borrowed_flags(rc, rows.roots) else {
         return false;
     };
+    // The variables that a place below a borrowed handle root owns: only a
+    // move of such a variable needs the scan of the owners below.
+    let mut held: Vec<bool> = Vec::new();
+    let mut k: usize = 0;
+    while k < rows.vars
+        invariant
+            k <= rows.vars,
+            held@.len() == k,
+        decreases rows.vars - k,
+    {
+        held.push(false);
+        k += 1;
+    }
+    let mut j: usize = 0;
+    while j < rows.owner.len()
+        invariant
+            j <= rows.owner@.len(),
+            held@.len() == rows.vars,
+            b@.len() == rows.roots,
+            forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
+            forall|j2: int|
+                0 <= j2 < j && spec_held_place(*rows, *rc, (#[trigger] rows.owner@[j2]).0) ==> rows.owner@[j2].1 < held@.len()
+                    && held@[rows.owner@[j2].1 as int],
+        decreases rows.owner@.len() - j,
+    {
+        let (rt, v) = rows.owner[j];
+        if !free_place(rows, b.as_slice(), rt) {
+            if v >= held.len() {
+                return false;
+            }
+            held.set(v, true);
+        }
+        j += 1;
+    }
     let mut i: usize = 0;
     while i < rows.moved_at.len()
         invariant
             i <= rows.moved_at@.len(),
             b@.len() == rows.roots,
+            held@.len() == rows.vars,
             forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
+            forall|j2: int|
+                0 <= j2 < rows.owner@.len() && spec_held_place(*rows, *rc, (#[trigger] rows.owner@[j2]).0) ==> rows.owner@[j2].1 < held@.len()
+                    && held@[rows.owner@[j2].1 as int],
             forall|i2: int, j2: int|
                 0 <= i2 < i && 0 <= j2 < rows.owner@.len() && spec_in_body(*map, (#[trigger] rows.moved_at@[i2]).1)
                     && (#[trigger] rows.owner@[j2]).1 == rows.moved_at@[i2].0 && spec_held_place(*rows, *rc, rows.owner@[j2].0)
@@ -525,7 +563,7 @@ pub fn rc_moves_ok(m: &EmbedBody, rows: &FactRows, map: &Refinement, rc: &EmbedR
         decreases rows.moved_at@.len() - i,
     {
         let (v, n) = rows.moved_at[i];
-        if in_body(map, n) {
+        if in_body(map, n) && v < held.len() && held[v] {
             let mut j: usize = 0;
             while j < rows.owner.len()
                 invariant
@@ -534,7 +572,11 @@ pub fn rc_moves_ok(m: &EmbedBody, rows: &FactRows, map: &Refinement, rc: &EmbedR
                     (v, n) == rows.moved_at@[i as int],
                     spec_in_body(*map, n),
                     b@.len() == rows.roots,
+                    held@.len() == rows.vars,
                     forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
+                    forall|j2: int|
+                        0 <= j2 < rows.owner@.len() && spec_held_place(*rows, *rc, (#[trigger] rows.owner@[j2]).0) ==> rows.owner@[j2].1 < held@.len()
+                            && held@[rows.owner@[j2].1 as int],
                     forall|j2: int|
                         0 <= j2 < j && (#[trigger] rows.owner@[j2]).1 == v && spec_held_place(*rows, *rc, rows.owner@[j2].0)
                             ==> spec_cell_call(*m, *map, n, rows.places@[rows.owner@[j2].0 as int].root),
