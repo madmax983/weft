@@ -779,6 +779,60 @@ def treeDepth : Nat := flatDepth + 1
 of a performer until a `resume` puts them back on the stack. -/
 def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
 
+/-- A continuation keeps its frames and its kind; its state stays, or a continuation
+that is not fresh is dropped (M9: the end of a clause). -/
+def ContSame (r r' : ContRec) : Prop :=
+  r'.frames = r.frames ∧ r'.multi = r.multi ∧ (r'.st = r.st ∨ (r.st ≠ .fresh ∧ r'.st = .dropped))
+
+/-- The continuations of `s'` are the continuations of `s` up to `ContSame` (M9). -/
+def ContsSame (s s' : State) : Prop :=
+  s'.conts.size = s.conts.size ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+
+theorem contSame_refl (r : ContRec) : ContSame r r := ⟨rfl, rfl, .inl rfl⟩
+
+theorem ContSame.trans {r1 r2 r3 : ContRec} (h1 : ContSame r1 r2) (h2 : ContSame r2 r3) :
+    ContSame r1 r3 := by
+  refine ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, ?_⟩
+  rcases h1.2.2 with e1 | ⟨n1, d1⟩ <;> rcases h2.2.2 with e2 | ⟨n2, d2⟩
+  · exact .inl (e2.trans e1)
+  · exact .inr ⟨e1 ▸ n2, d2⟩
+  · exact .inr ⟨n1, e2.trans d1⟩
+  · exact .inr ⟨n1, d2⟩
+
+theorem contsSame_of_eq {s s' : State} (h : s'.conts = s.conts) : ContsSame s s' :=
+  ⟨by rw [h], fun k r hr => ⟨r, by rw [h]; exact hr, contSame_refl r⟩⟩
+
+theorem contsSame_refl (s : State) : ContsSame s s := contsSame_of_eq rfl
+
+theorem ContsSame.trans {s1 s2 s3 : State} (h1 : ContsSame s1 s2) (h2 : ContsSame s2 s3) :
+    ContsSame s1 s3 := by
+  refine ⟨h2.1.trans h1.1, fun k r hr => ?_⟩
+  obtain ⟨r2, hr2, h12⟩ := h1.2 k r hr
+  obtain ⟨r3, hr3, h23⟩ := h2.2 k r2 hr2
+  exact ⟨r3, hr3, h12.trans h23⟩
+
+theorem ContsSame.eq_right {s s1 s' : State} (h : ContsSame s s1) (e : s'.conts = s1.conts) :
+    ContsSame s s' := h.trans (contsSame_of_eq e)
+
+theorem ContsSame.size {s s' : State} (h : ContsSame s s') : s'.conts.size = s.conts.size := h.1
+
+/-- States with the same continuations up to `ContsSame` have the same continuation
+frames. -/
+theorem ContsSame.frames {s s' : State} (h : ContsSame s s') : contFrames s' = contFrames s := by
+  unfold contFrames
+  have hm : s'.conts.toList.map (·.frames) = s.conts.toList.map (·.frames) := by
+    apply List.ext_getElem
+    · simpa using h.1
+    · intro k h1 h2
+      simp only [List.getElem_map, Array.getElem_toList]
+      have hk : k < s.conts.size := by simpa using h2
+      obtain ⟨r', hr', hs⟩ := h.2 k s.conts[k] (Array.getElem?_eq_getElem hk)
+      rw [Array.getElem?_eq_getElem (by simpa using h1)] at hr'
+      cases hr'
+      exact hs.1
+  simp only [List.flatMap_def, hm]
+
 /-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
 frame of a continuation (M9). -/
 def IsCell (s : State) (a : Addr) : Prop :=

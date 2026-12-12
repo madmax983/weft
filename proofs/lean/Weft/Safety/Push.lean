@@ -457,7 +457,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     rcases hcb with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
       rw [hfr2]; rw [hfr] at hw; exact hw
-    · exact isCell_cont (hf2.2.2.2.1.conts.trans hf1.2.2.2.1.conts).symm hk
+    · exact .inr (by rw [(hf1.2.2.2.1.conts.trans hf2.2.2.2.1.conts).frames]; exact hk)
   have hinv3 := inv_bufStore hinv2 hcb2 h2b h2a hxt'
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]

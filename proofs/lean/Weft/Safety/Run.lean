@@ -18,7 +18,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
-    (hct : s'.conts = s.conts := by conts_eq) (hn : s.nextId ≤ s'.nextId := by nid_le) :
+    (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le) :
     StackInv env tys B ann s' := by
   obtain ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩, hnc⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
@@ -29,7 +29,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn⟩, ?_⟩
   rotate_left
-  · unfold contFrames at hnc ⊢; rw [hct]; exact hnc
+  · rw [hct.frames]; exact hnc
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
@@ -479,9 +479,7 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro a ha
       rcases ha with ⟨w, hw, x, hx⟩ | hk
       rotate_left
-      · refine Or.inl (isCell_cont ?_ hk)
-        show (allocState (argCells cb [] s).2 .moved).conts = _
-        exact (calm_argCells cb [] s).conts
+      · exact Or.inl (isCell_cont ((calm_argCells cb [] s).conts.eq_right rfl) hk)
       rcases List.mem_cons.mp hw with rfl | hw
       · exact Or.inr (hcell x a ((cellOf_code G x a).mp hx)).1
       · refine Or.inl (.inl ⟨w, ?_, x, hx⟩)
@@ -612,10 +610,7 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         subst this
         exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp⟩, ?_⟩
     rotate_right
-    · have e : S.conts = (startState env).conts := by
-        show (allocState (argCells cb [] (startState env)).2 .moved).conts = _
-        exact (calm_argCells cb [] (startState env)).conts
-      unfold contFrames; rw [e]; rfl
+    · rw [((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl).frames]; rfl
     · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry
         (fun t ht => hP.envFree b cb hB he.body _ t (.inl ht))
         (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) hinv

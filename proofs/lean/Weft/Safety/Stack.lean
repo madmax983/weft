@@ -889,7 +889,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
           show s'.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
-        (by show s1.conts.size ≤ s'.conts.size; rw [hs', (calm_callState _ _ _ _ _ _ _ _ _).conts]; exact Nat.le_refl _)
+        (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
@@ -1044,7 +1044,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           show s'.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
-        (by show s1.conts.size ≤ s'.conts.size; rw [hs', (calm_callState _ _ _ _ _ _ _ _ _).conts]; exact Nat.le_refl _)
+        (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
@@ -1575,7 +1575,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (by rw [hcapt, ← hPc]; show _ = (dropBufs P.heap P b).capture; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
     (by rw [hli, ← hPl]; show _ = (dropBufs P.heap P b).lins; rw [hfrP.1])
     (by
-      rw [hcm.conts]
+      refine ContsSame.trans (contsSame_of_eq ?_) hcm.conts
       simp only [storeCell, conts_dropBufs]
       show s.conts = (endState (storeCell s a .moved) _).conts
       rw [endState_eq]; rfl)
@@ -1871,8 +1871,6 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s hs.1 hs.2 hl) ?_
   rintro _ s' ⟨h0, hcm⟩
   refine ⟨⟨h0, ?_⟩, hcm⟩
-  have := hs.2
-  unfold contFrames at this ⊢
-  rw [hcm.conts]; exact this
+  rw [hcm.conts.frames]; exact hs.2
 
 end Weft.Safety

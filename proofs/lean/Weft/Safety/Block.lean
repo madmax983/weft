@@ -31,7 +31,7 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl, rfl, Nat.le_refl _⟩
+    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl, contsSame_refl _, Nat.le_refl _⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
     exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, calm_same rfl rfl⟩
 
@@ -42,7 +42,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
-    (hct : s'.conts = s.conts := by conts_eq) (hhv : g.henv = f.henv := by henv_eq) :
+    (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha hct))
@@ -62,7 +62,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
             (.of_eq htl) (fun _ _ hb => .inl (by rw [← hc]; exact hb))
               (fun _ _ _ _ => keeps_of_eq (by rw [hh]))⟩,
     h.konts.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
-      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) (by rw [hct]; exact Nat.le_refl _)⟩
+      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) (Nat.le_of_eq hct.size.symm)⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl

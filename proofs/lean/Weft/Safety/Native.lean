@@ -326,7 +326,9 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (by rw [hcapt]; show W.capture = (dropBufs W.heap W b).capture; rw [hfrS.1])
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
     (by rw [hli]; show W.lins = (dropBufs W.heap W b).lins; rw [hfrS.1])
-    (by rw [hcm.conts]; simp [storeCell, conts_dropBufs])
+    (by first
+      | exact (contsSame_of_eq (by simp [storeCell, conts_dropBufs])).trans hcm.conts
+      | exact hcm.conts.eq_right (by simp [storeCell, conts_dropBufs]))
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0

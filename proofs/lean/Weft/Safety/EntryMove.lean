@@ -26,9 +26,9 @@ def VecLoose (s : State) (a : Addr) : Prop :=
 /-- `VecLoose` depends only on the heap, the flags and the frames. -/
 theorem vecLoose_congr {s s' : State} {a : Addr} (h : VecLoose s a) (hh : s'.heap = s.heap)
     (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames)
-    (hct : s'.conts = s.conts := by conts_eq) :
+    (hct : ContsSame s s' := by conts_same) :
     VecLoose s' a := by
-  have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, contFrames, hf, hct]
+  have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, hf, hct.frames]
   obtain ⟨b, hv, hnc, hca, hnb, ⟨bx, hbx, hn, hd, ho, hc2, -⟩, hnx⟩ := h
   refine ⟨b, by rw [hh]; exact hv, fun h' => hnc ((hc a).mp h'), by rw [hcp]; exact hca,
     fun c hc' => by rw [hh]; exact hnb c ((hc c).mp hc'),

@@ -602,9 +602,9 @@ theorem calm_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest 
     Calm s (callState b cb henv f dest next vs s caps) :=
   (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
 
-/-- `conts_eq` knows that a call state keeps the continuations. -/
+/-- `conts_same` knows that a call state keeps the continuations. -/
 macro_rules
-  | `(tactic| conts_eq) => `(tactic| exact (calm_callState _ _ _ _ _ _ _ _ _).conts)
+  | `(tactic| conts_same) => `(tactic| exact (calm_callState _ _ _ _ _ _ _ _ _).conts)
 
 theorem run_mkFrame' (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
     (caps : Array Addr) (s : State) (he : EntryOk env b cb)

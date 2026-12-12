@@ -412,8 +412,7 @@ theorem conts_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
 
 /-- The continuations after a step with a `Calm` hypothesis and a drop of buffers. -/
 macro_rules
-  | `(tactic| conts_eq) => `(tactic| (
-      rw [Calm.conts ‹_›]
+  | `(tactic| conts_same) => `(tactic| exact ContsSame.eq_right (Calm.conts ‹_›) (by
       simp (config := { zetaDelta := true }) [conts_withTop, conts_dropBufs, storeCell,
         allocState, freeState]
       done))
