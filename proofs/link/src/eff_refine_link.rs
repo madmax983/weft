@@ -175,8 +175,13 @@ proof fn lemma_one(f: &FlowFacts, p: VProg, r: EffRefinement, v: int, n: int)
             }
         }
     }
-    // W0602: a live value at an abort.
+    // W0602: a live value at an abort. The rule needs that no local handler
+    // spares `v` at `n` (`spared_at`: each handler that `n` suspends to is
+    // local, and `v` lives outside its handled body, so the abort does not
+    // reach `v`). So the validation asks for an abort point only for a value
+    // that is not spared (`spec_live_ok`), and that is the case here.
     if spec_abort_live(f, v, n) {
+        assert(!crate::flows::spec_spared_at(f, v, n));
         if let Some(s) = slot {
             if !at.pre@.contains(v as usize) {
                 let s = s as nat;
