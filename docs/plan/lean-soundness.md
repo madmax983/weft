@@ -1302,6 +1302,36 @@ does nothing; at the end, `after` runs (`finishTask` for an abort of the task). 
 `Fail` (`abortTask`), from a stack of `StackInv0 ∧ NoFresh` whose bodies are of the
 first cut.
 
+### As built (step D, part 2)
+
+- `Weft/Safety/UnwindInv.lean`. `FramesU env s W`: `OwnInv` of the state with the frames
+  `W` on the stack (`virt`), `List.Pairwise Disj W`, each frame a code frame of `FrameU`
+  (a body with light cleanup blocks, `LightBody`; no copy region; `owned = []`; each cell
+  holds a value with no linear id; no two locals with one cell) or a `handle` mark, and no
+  continuation with frames. `FramesU` does not read `s.frames`, so a change of the stack
+  keeps it.
+- `UnwInv`: the stack is `[.unwind fs [] after pre []]` with `FramesU s fs`, or
+  `[.code g, .unwind fs [] after true []]` with `g` in chain mode at a cleanup block
+  (`ChainAt`) and `FramesU s (g :: fs)`.
+- The steps: `dead_U` (`Dead` drops and frees the cell; the real state has `OwnInv`
+  from the virtual one, `own_real`), `unwindValue_U` (no change), `run_goto_chain`,
+  `run_unwindExit` with `framesU_pop` (the frames below keep `FramesU` after the own cells
+  of the frame are dropped), `run_unwindStep_frame` (no child task:
+  `run_childrenIn_nil`), `run_unwindFrame_pad` (a frame with a pad goes on the stack in
+  chain mode, `chainOf`) and `run_unwindFrame_free` (a frame with no pad, `NoPad`, frees
+  its own cells). `unw_stepA`, `unw_stepB` and `unw_step`: each step before the end of
+  the unwinding (`UnwEnd`) has no UB, keeps `UnwInv` and is `Steady`.
+- The Bool check `lightBodyB` (`lightBodyB_sound`). `weftir cwhy` marks the bodies:
+  368 of the 410 bodies of the program fragment are light; the other 42 have
+  `UnwindKont` (part 4).
+- Mutations m9q (`lightBlockB` takes any terminator), m9r (`FramesU` with no `disj`) and
+  m9s (`UnwindValue` of a field is light).
+- A change of the design: `StackInv` gets its third case in part 3, with the entry of the
+  unwinding (`rootOp` of `Fail`, `abortTask`) and its end (`finishTask`), because the end
+  of the task needs the task facts and the scheduler proof (`Run.lean`) reads the stack
+  (`stack_code`). Part 3 also checks that the cells of the stack hold no linear id at the
+  entry (bodies with no owning, `Vec` or function local, or values with no linear id).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

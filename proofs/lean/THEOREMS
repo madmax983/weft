@@ -240,3 +240,15 @@ Weft.Safety.run_extractLinear_noLin
 Weft.Safety.run_unwindExit
 Weft.Safety.stmtC_at
 Weft.Safety.gotoC_step
+Weft.Safety.dead_U
+Weft.Safety.unwindValue_U
+Weft.Safety.framesU_pop
+Weft.Safety.run_goto_chain
+Weft.Safety.run_unwindFrame_free
+Weft.Safety.run_unwindFrame_pad
+Weft.Safety.run_childrenIn_nil
+Weft.Safety.run_unwindStep_frame
+Weft.Safety.unw_stepA
+Weft.Safety.unw_stepB
+Weft.Safety.unw_step
+Weft.Safety.lightBodyB_sound

@@ -674,7 +674,8 @@ def main (args : List String) : IO UInt32 := do
           let hasVec := (List.range bd.locals.size).any fun l => (Weft.Safety.vecOf tys bd l).isSome
           let hasFn := (List.range bd.locals.size).any fun l => Weft.Safety.fnOf tys bd l
           let r := (cleanupWhy tys bd).getD "ok"
-          all := all ++ [r ++ (if hasOwn then " own" else "") ++ (if hasVec then " vec" else "") ++ (if hasFn then " fn" else "")]
+          all := all ++ [r ++ (if Weft.Safety.lightBodyB bd then " light" else " notlight") ++
+            (if hasOwn then " own" else "") ++ (if hasVec then " vec" else "") ++ (if hasFn then " fn" else "")]
     IO.println s!"cwhy: {n} bodies of the program fragment; their cleanup blocks:"
     for (k, r) in histogram all do
       IO.println s!"  {k}  {r}"

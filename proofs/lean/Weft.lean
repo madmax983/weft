@@ -45,6 +45,7 @@ import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return
 import Weft.Safety.Unwind
+import Weft.Safety.UnwindInv
 import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.EntryMove
