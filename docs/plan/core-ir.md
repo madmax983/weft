@@ -14617,6 +14617,45 @@ refused (`GapClass::Refused`).
 Test: `a_task_resume_is_correctly_refused_not_a_gap`
 (`crates/weft-check/tests/proof_coverage.rs`) and the corpus.
 
+### The homes of the mirror variables as built (track P)
+
+The premise of `held_link` (`thm_glue_w0301_held`) was the homes of the mirror
+variables: the glue `mirror_homes` of `factgen::embed` merged the homes of the
+variables of the facts of each mirror variable (`homes_of`), and gave the held
+reference of a load that is a new parameter the root of its source. Now the
+verified `ir_held::mirror_homes` decides these homes, with the exact spec
+`spec_homes_of` as its postcondition. It gives `None` exactly when the pairs do
+not agree (`spec_pairs_agree`). The glue then gives no homes, so `held_ok`
+refuses each load of the mirror.
+
+- A mirror variable that a variable of the facts maps to has the home of its
+  variables of the facts. They must all have the same home.
+- Each other mirror variable has the root `x` when it is a parameter, a load has
+  it as the held reference, and the source of each such load has groups with the
+  one root `x` (`spec_fresh_root`). Else it has no home.
+
+The link: `thm_homes_faithful` proves that a mirror variable has the home `x`
+exactly when its variables of the facts have the home `x`. So a binding of the
+mirror variable stores into the cell of `x` in a slot trace exactly when the IR
+stores into the storage of `x` at the binding of its variables of the facts.
+`thm_glue_w0301_homes` is `thm_glue_w0301_held` with these homes.
+
+A finding: the old glue gave a mirror variable no home when its variables of the
+facts did not agree (two homes, or a home and no home). A slot trace then did not
+store into the cell at a binding of the mirror variable, but the IR stores into
+the storage of the home. That is the direction that is not safe. The corpus has
+no such mirror variable (the counts do not change), and the new code refuses it.
+
+What stays glue: the home of each variable of the facts (`homes_of`), the mirror
+variable of each variable of the facts (`Mirrored::vars`), and that each store of
+the IR into the storage of a root is a binding of a variable of the facts with
+that home, or a node that changes the storage of the root. The records of
+`FnFacts::tables` and `FnFacts::eff_tables` are copies of fields, one line for each
+field, so this step is the smaller trusted piece with a decision in it.
+
+Test: `the_homes_of_the_mirror_variables_come_from_the_facts`
+(`crates/weft-check/tests/embed.rs`). Link mutations `hm1` to `hm6`, all caught.
+
 ### The local form of R-RT-TASK as built (track P)
 
 R-RT-TASK refused the runtime resume node (`Inst::resume_run`) in each program
