@@ -117,14 +117,38 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 
+/-- At a code frame, `deliver` does not use its fuel. -/
+theorem deliver_go_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v : Val)
+    (hfr : s.frames = .code g :: rest) (m k : Nat) :
+    StateT.run (ExceptT.run (deliver.go (m + 1) env v)) s =
+      StateT.run (ExceptT.run (deliver.go (k + 1) env v)) s := by
+  unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+
+/-- `deliver` pops a `handle` mark (M9): it gives the value to the frame below. -/
+theorem deliver_handle (env : Env) (s : State) (i : Nat) (c : List Clause) (o : HEnv) (g : Frame)
+    (rest : List SFrame) (v : Val) (hfr : s.frames = .handle i c o :: .code g :: rest) :
+    StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (deliver env v)) { s with frames := .code g :: rest } := by
+  unfold deliver
+  rw [deepFuel_succ]
+  conv => lhs; unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+  rw [run_pop _ _ _ hfr]
+  exact deliver_go_code env _ g rest v rfl 99998 99999
+
+/-- The frames between a frame that returns and the frame that waits for it: none, or
+one `handle` mark (M9). -/
+def MarkList (ms : List SFrame) : Prop := ms = [] ∨ ∃ i c o, ms = [.handle i c o]
+
 /-- `Return` of a frame whose result cell holds `v`, to a caller frame that waits in
 a whole plain local of `OwnInv`: the callee's own cells are dropped, the old value of
 the caller's cell is dropped, the result goes to the cell, and the caller goes on at
 its next block (M6 part 4). -/
 theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
     (rest : List SFrame) (a : Addr) (v : Val) (l : LocalId) (b : Addr) (old : Val)
-    (n : BlockId)
-    (hfr : s.frames = .code f :: .code g :: rest) (hb : env.prog.bodies[f.body]? = some bd)
+    (n : BlockId) (ms : List SFrame) (hms : MarkList ms)
+    (hfr : s.frames = .code f :: (ms ++ .code g :: rest)) (hb : env.prog.bodies[f.body]? = some bd)
     (hret : f.cells[bd.ret]? = some (some a)) (hv : s.heap[a]? = some (some v))
     (hown : OwnInv (storeCell s a .moved))
     (hcl : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x)
@@ -150,8 +174,10 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
       run_endFrame env _ f bd hb hown hcl hnd]
-    rw [run_pop _ (.code f) (.code g :: rest) (by rw [frames_endState]; exact hfr)]
-    rfl
+    rw [run_pop _ (.code f) (ms ++ .code g :: rest) (by rw [frames_endState]; exact hfr)]
+    rcases hms with rfl | ⟨i, c, o, rfl⟩
+    · rfl
+    · exact deliver_handle env _ i c o g rest v rfl
   have h := deliver_drop env s2 g rest v l b old n rfl hch hp hl ho2 hownP hr
   unfold Safe at h ⊢
   rw [e]

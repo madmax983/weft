@@ -135,31 +135,27 @@ theorem one_view {s s' : State} {t : Weft.Sem.Task} (h : One s t)
   simp only [schedView, tick, Prod.mk.injEq] at hv
   exact one_congr h hv.1 hv.2.1 hv.2.2.2.1 hv.2.2.2.2.2.2.2.2 hv.2.2.1
 
-/-- Each frame is a code frame. -/
-def AllCode (fs : List SFrame) : Prop := ∀ w ∈ fs, ∃ g, w = .code g
+/-- Each frame is a code frame or a `handle` mark. -/
+def AllCode (fs : List SFrame) : Prop :=
+  ∀ w ∈ fs, (∃ g, w = .code g) ∨ ∃ i c o, w = .handle i c o
 
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by
   induction fs generalizing n with
   | nil => cases n <;> rfl
   | cons w fs ih =>
-    obtain ⟨g, rfl⟩ := h w (List.mem_cons_self ..)
     cases n with
     | zero => rfl
-    | succ n => exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
+    | succ n =>
+      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ <;>
+        exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
 theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId)
     (h : Chain env tys B ann s b ws) : AllCode ws := by
-  induction ws generalizing b with
-  | nil => intro w hw; cases hw
-  | cons w ws ih =>
-    cases w with
-    | code g =>
-      intro w' hw'
-      rcases List.mem_cons.mp hw' with rfl | hw'
-      · exact ⟨g, rfl⟩
-      · exact ih g.body h.2 w' hw'
-    | _ => exact absurd h (by simp [Chain])
+  intro w hw
+  rcases chain_mem ws b h w hw with ⟨g, -, -, rfl, -⟩ | ⟨i, c, o, rfl⟩
+  · exact .inl ⟨g, rfl⟩
+  · exact .inr ⟨i, c, o, rfl⟩
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
@@ -168,7 +164,7 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr]
   intro w hw
   rcases List.mem_cons.mp hw with rfl | hw
-  · exact ⟨f, rfl⟩
+  · exact .inl ⟨f, rfl⟩
   · exact chain_code ws f.body hc w hw
 
 theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
@@ -281,8 +277,8 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨_, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize⟩,
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl, Or.inl rfl⟩⟩
     · intro x hx
-      obtain ⟨g, rfl⟩ := hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx))
-      rfl
+      rcases hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
+        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ <;> rfl
 
 theorem runQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
