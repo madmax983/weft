@@ -846,6 +846,40 @@ theorem failB_sound {env : Env} {tys : Tys} {bs : List BodyId} {e : EffectId} {d
   exact ⟨hstd, hn, fun hid hd hg => hh hd (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hg)),
     ha, fun b bd hB hb => abortB_sound (hab b hB) hb⟩
 
+/-- The check of `RootKind`. -/
+def rootKindB (d : EffectDecl) (op : OpIdx) : VTy → Bool
+  | .unit => d.name == "Log"
+  | .dur => d.name == "Clock" && (d.ops[op]?.map (·.name)) == some "now"
+  | _ => false
+
+theorem rootKindB_sound {d : EffectDecl} {op : OpIdx} {k : VTy} (h : rootKindB d op k = true) :
+    RootKind d op k := by
+  unfold RootKind
+  cases k <;> simp_all [rootKindB]
+
+/-- The check of `RootOk`. -/
+def rootB (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (op : OpIdx)
+    (dest : Place) : Bool :=
+  match dest with
+  | ⟨l, pd⟩ =>
+    pd.isEmpty && isStd env e && env.prog.handlers.toList.all (fun hd => hd.effect != e) &&
+      match kindOf tys bd l with
+      | some k => rootKindB d op k
+      | none => false
+
+theorem rootB_sound {env : Env} {tys : Tys} {bd : Body} {e : EffectId} {d : EffectDecl}
+    {op : OpIdx} {dest : Place} (h : rootB env tys bd e d op dest = true) :
+    RootOk env tys bd e d op dest := by
+  unfold rootB at h
+  obtain ⟨l, pd⟩ := dest
+  simp only [Bool.and_eq_true, Array.isEmpty_iff, List.all_eq_true, bne_iff_ne, ne_eq] at h
+  obtain ⟨⟨⟨rfl, hstd⟩, hh⟩, h⟩ := h
+  split at h
+  · rename_i k hk
+    exact ⟨hstd, fun hid hd hg => hh hd (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hg)),
+      l, k, rfl, hk, rootKindB_sound h⟩
+  · cases h
+
 /-- The check of `ProgFrag.perform` for a `perform` terminator (M9 step B.2 and step D
 part 3). -/
 def performB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (cap : CapOperand)
@@ -853,7 +887,8 @@ def performB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) 
   match capEff tys bd i cap, opsKindM tys bd (i.run (capOps cap)) args.toList with
   | some e, some ks =>
     match env.tys.effects[e]? with
-    | some d => performUserB env tys bs bd op dest e ks d || failB env tys bs e d ks
+    | some d => performUserB env tys bs bd op dest e ks d || failB env tys bs e d ks ||
+      rootB env tys bd e d op dest
     | none => false
   | _, _ => false
 
@@ -869,7 +904,7 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
           ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
             (ResumeAt tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) cbb)) ∨
-        FailOk env tys (· ∈ bs) e d ks) := by
+        FailOk env tys (· ∈ bs) e d ks ∨ RootOk env tys bd e d op dest) := by
   unfold performB at h
   split at h
   · rename_i e ks hce hks
@@ -877,9 +912,10 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
     · rename_i d hd
       simp only [Bool.or_eq_true] at h
       refine ⟨e, ks, d, capEff_sound hce, hks, hd, ?_⟩
-      rcases h with h | h
+      rcases h with (h | h) | h
       · exact .inl (performUserB_sound h)
-      · exact .inr (failB_sound h)
+      · exact .inr (.inl (failB_sound h))
+      · exact .inr (.inr (rootB_sound h))
     · cases h
   · cases h
 

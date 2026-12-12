@@ -110,6 +110,20 @@ def FailOk (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : Eff
     (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
     adtsInL tys ks = true ∧ ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd
 
+/-- The value that a root handler gives back for an operation of `Log` or of `Clock.now`
+(M9): a unit or a `Duration`. -/
+def RootKind (d : EffectDecl) (op : OpIdx) (k : VTy) : Prop :=
+  (d.name = "Log" ∧ k = .unit) ∨ (d.name = "Clock" ∧ (d.ops[op]?.map (·.name)) = some "now" ∧ k = .dur)
+
+/-- A `perform` that the root handler takes (M9): an operation of the standard effect
+`Log`, or `Clock.now`, that no handler of the program takes. The result goes to a whole
+local of the kind of the value of the root handler. -/
+def RootOk (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (op : OpIdx)
+    (dest : Place) : Prop :=
+  isStd env e = true ∧
+    (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
+    ∃ l k, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some k ∧ RootKind d op k
+
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/
@@ -179,8 +193,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
         RetOk tys cq bd dest.local
   /-- Each `perform` of a body of `B` (M9 step B.2) is through an effect row or a whole
   capability local with a value, and its arguments have shapes. It is a `perform` of a
-  `once` operation of an effect that is not a standard effect, or a `perform` of `Fail`
-  (`FailOk`, M9 step D part 3).
+  `once` operation of an effect that is not a standard effect, a `perform` of `Fail`
+  (`FailOk`, M9 step D part 3), or a `perform` that the root handler takes (`RootOk`).
   For an effect that is not a standard effect, the result goes to a whole local of a
   shape `vk`. Each clause of a handler of the effect for the operation has a body of `B`
   of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
@@ -199,7 +213,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
             (ResumeAt tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
-        FailOk env tys B e d ks)
+        FailOk env tys B e d ks ∨ RootOk env tys bd e d op dest)
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),

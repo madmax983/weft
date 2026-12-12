@@ -285,3 +285,10 @@ Weft.Safety.unwD_step
 Weft.Safety.safe_checkInterrupt
 Weft.Safety.unwD_end
 Weft.Safety.unwD_congr
+Weft.Safety.perform_tail
+Weft.Safety.safe_rootOp_root
+Weft.Safety.capAt_unique
+Weft.Safety.rootKindB_sound
+Weft.Safety.rootB_sound
+Weft.Safety.findH_noHandler
+Weft.Safety.root_step

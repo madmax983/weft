@@ -1422,6 +1422,25 @@ below it go on after it. A clause that ends with a fresh continuation, `with_tim
   a call: its 5 bodies are in the program fragment (now 669 scalar, 415 program, 105 with
   a call), and the differential test runs it (161 of 161 the same).
 
+### As built (root handler of `Log` and `Clock.now`)
+
+- The check: `RootOk` (Bool check `rootB`) is the third case of `ProgFrag.perform`. The
+  effect is a standard effect, no handler of the program takes it, and the result goes to
+  a whole local of the kind of the value of the root handler (`RootKind`: a unit for
+  `Log`, a `Duration` for `Clock.now`).
+- `Root.lean`: `safe_rootOp_root` (the root handler faults when there is no run time, or
+  gives back a value of the kind) and `perform_tail` (the frame waits, the value goes to
+  its destination, and the frame goes on at its next block; only the cell of the
+  destination changes).
+- `root_step` (`Perform.lean`): a step at a `perform` of `RootAt` keeps `StackInv0`
+  (`stack_frame`). No handler of the chain takes the operation (`findH_noHandler`).
+  `stack_step` takes `root_step` first; `stack_perform` takes `¬ RootAt`.
+- Mutations m9ra (`RootKind` with any `Clock` operation), m9rb (`RootOk` with no check of
+  the handlers), m9rc (`rootKindB` with no check of the name), m9rd (`rootB` with no
+  `isStd` check); m9v now names the `FailOk` line.
+- Yield: 669 scalar, 417 program (105 with a call); 3 bodies with a `Log` handler in the
+  program stay out (`pwhy`: "std effect Log.info handled").
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

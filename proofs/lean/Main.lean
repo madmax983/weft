@@ -392,7 +392,12 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
           let some od := d.ops[op]? | return "perform: no op"
           if od.multi then return "perform: multi op"
           if Weft.Sem.isStd env e then
-            if d.name != "Fail" then return s!"perform: std effect {d.name}.{od.name}"
+            if d.name != "Fail" then
+              if env.prog.handlers.toList.any (·.effect == e) then
+                return s!"perform: std effect {d.name}.{od.name} handled"
+              if !Weft.Safety.rootKindB d op vk then
+                return s!"perform: std effect {d.name}.{od.name}"
+              return "perform: root other"
             if env.prog.handlers.toList.any (·.effect == e) then return "perform Fail: handled"
             if !Weft.Safety.adtsInL tys ks then return "perform Fail: arg text"
             match bs.find? (fun b => !Weft.Safety.abortB env tys b) with
