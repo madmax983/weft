@@ -31,6 +31,10 @@ theorem vtyOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = t
     simp only [vtyOf, hu]
   · cases h
 
+theorem kontOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = true) :
+    kontOf tys bd l = false :=
+  kontOf_false fun d hd hv => by rw [vtyOf_of_fn h d hd] at hv; cases hv
+
 theorem kindOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = true) :
     kindOf tys bd l = none := by
   unfold kindOf

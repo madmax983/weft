@@ -151,7 +151,7 @@ theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl rfl hz, hinv.vecs, hinv.vrefs,
     fun l k hl ho => by
       obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hl ho
-      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns⟩
+      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts⟩
 
 /-- A push to the linear table keeps each live record. -/
 theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat) (oa : Bool)
@@ -202,7 +202,9 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (fun _ _ _ _ hv => by rw [vecOf_of_own hk] at hv; cases hv), ?_, ?_⟩
+      (fun _ _ _ _ hv => by rw [vecOf_of_own hk] at hv; cases hv), ?_, ?_,
+    kontsAt_storeCell h ha hasz (.inl (kontOf_of_own hk)) (fun l' hl' hne => by
+      rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -210,12 +212,12 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     by_cases he : a = a'
     · subst he; exact ⟨r, by simp, .inl hfl⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf
+  · intro l' hl' hn hvn hvr ho hf hkt
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he; rw [hk] at ho; cases ho
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -343,7 +345,8 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     fun l' hl' => hinv.init l' (hsub l' hl'), fun r hr => hinv.refs r (hsub r hr), hinv.ksz,
     by rw [size_run]; exact hinv.fsz, by rw [size_run]; exact hinv.csz, hinv.own,
     fun l' hl' => hinv.vecs l' (hsub l' hl'), fun r hr hv => ?_,
-    fun l' k' hl' ho => hinv.owns l' k' (hsub l' hl') ho, fun l' hl' ho => ?_⟩
+    fun l' k' hl' ho => hinv.owns l' k' (hsub l' hl') ho, fun l' hl' ho => ?_,
+    fun l' hl' hk => hinv.konts l' (hsub l' hl') hk⟩
   · obtain ⟨a, v, ha, hv', hra⟩ := hinv.vrefs r (hsub r hr) hv
     exact ⟨a, v, ha, hv', hra.imp (fun h => h.mono hsub) id⟩
   · obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns l' (hsub l' hl') ho

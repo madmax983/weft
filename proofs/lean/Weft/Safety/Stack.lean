@@ -305,7 +305,8 @@ theorem waits_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
     (hsub : ∀ w ∈ (SFrame.code g :: ws), w ∈ s'.frames)
     (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-      LinKeepAt s s' a) :
+      LinKeepAt s s' a)
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le) :
     Waits env tys B ann s' g ws b := by
   obtain ⟨hvw, hB, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
@@ -316,7 +317,7 @@ theorem waits_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
   refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
     (own_sub hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ => ⟨w, hsub w hw, l, hl⟩)
     (fun a hc => hkc a hc)
-    (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha))
+    (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct
   · intro l' a ha
     exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
   · intro w hw l' b hb
@@ -333,34 +334,35 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hks : s'.kept.size ≤ s'.heap.size) → (hown : OwnInv s') → (hsub : ∀ w ∈ ws, w ∈ s'.frames) →
     (hlk : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → LinKeepAt s s' a := by
       lin_keep) →
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le) →
     Chain env tys B ann s' b ws
-  | [], _, _, _, _, _, _, _, _ => trivial
-  | .code g :: ws, _, ⟨hw, hc⟩, hh, hkc, hks, hown, hsub, hlk =>
-    ⟨waits_keep g ws _ hw hh hkc hks hown hsub hlk,
+  | [], _, _, _, _, _, _, _, _, _ => trivial
+  | .code g :: ws, _, ⟨hw, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct =>
+    ⟨waits_keep g ws _ hw hh hkc hks hown hsub hlk hct,
       chain_keep ws g.body hc (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ hw))⟩
-  | .handle i c o :: .code g :: ws, _, ⟨hw, hc⟩, hh, hkc, hks, hown, hsub, hlk =>
+        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct⟩
+  | .handle i c o :: .code g :: ws, _, ⟨hw, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct =>
     ⟨waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)),
+        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct,
       chain_keep ws g.body hc (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))⟩
-  | .handle _ _ _ :: [], _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .handle _ _ _ :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .clause _ :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .unwind .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .scope _ :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .timeout .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .sim .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .fork .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .unwind .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .timeout .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .sim .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .fork .. :: _, _, h, _, _, _, _, _, _ => absurd h (by simp [Chain])
+        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct⟩
+  | .handle _ _ _ :: [], _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .timeout .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .sim .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .fork .. :: _, _, h, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
 
 theorem readsOk_append (u : Cells) (xs ys : List CellOp) :
     readsOk u (xs ++ ys) = (readsOk u xs && readsOk (u.run xs) ys) := by
@@ -533,6 +535,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => StackInv0 env tys B ann s' ∧ Calm s s' := by
   refine safe_mono _ s _ _ hstep ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc, hgv⟩, hft⟩
+  have _hcm : Calm s s' := hft.2.2.2.1
   refine ⟨?_, hft.2.2.2.1⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
@@ -778,7 +781,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hrd hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
-  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2.1⟩
+  have _hcm : Calm s s' := Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2.1
+  refine ⟨?_, _hcm⟩
   have hlt := chain_lt _ f.body hc
   have hs1 : s.heap.size ≤ s1.heap.size := hft.1
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
@@ -840,6 +844,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
           show s'.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
+        (by show s1.conts.size ≤ s'.conts.size; rw [hs', (calm_callState _ _ _ _ _ _ _ _ _).conts]; exact Nat.le_refl _)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
@@ -926,7 +931,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     hblk hc0 hi0 hend x args ⟨l, #[]⟩ caps nn u hk v ⟨a, ha, hv⟩ cb_id cb h' vcaps hvc he hty hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
-  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _ vcaps) hft.2.2.2.1⟩
+  have _hcm : Calm s s' := Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _ vcaps) hft.2.2.2.1
+  refine ⟨?_, _hcm⟩
   have hlt := chain_lt _ f.body hc
   have hs1 : s.heap.size ≤ s1.heap.size := hft.1
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
@@ -989,6 +995,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           show s'.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
+        (by show s1.conts.size ≤ s'.conts.size; rw [hs', (calm_callState _ _ _ _ _ _ _ _ _).conts]; exact Nat.le_refl _)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
@@ -1074,7 +1081,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       | val k =>
         have hyk : kindOf tys bd y = some k := hyf
         obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv1.init y hyi1 (refKindOf_of_kind hyk)
-          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk)
+          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk)
         rw [hya] at ha'; cases ha'
         rw [hyk] at hk'; cases hk'
         exact ⟨hal, .val k, hef, ⟨v', by rw [(hold _ hal).1]; exact hv', hvk⟩,
@@ -1243,7 +1250,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
@@ -1346,6 +1353,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPl : P.lins = s.lins := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).lins = _
     rw [lins_endState]; rfl
+  have hPct : P.conts = s.conts := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).conts = _
+    rw [endState_eq]; rfl
   have hbP : b < P.heap.size := hPs ▸ addr_lt hinvg hbc
   -- The pop frees only cells of the callee: the buffers of the other cells stay.
   have hownP : OwnInv P := by

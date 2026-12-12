@@ -177,4 +177,38 @@ theorem flat_of_linOf {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {v : Val}
   obtain ⟨ho, a, ks, rfl, hn⟩ := linOf_own h
   exact flat_of_lin hv (ownOf_spec ho).2.2.1 hn
 
+theorem kontOf_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : ownOf tys bd l = some k) : kontOf tys bd l = false := by
+  refine kontOf_false fun d hd hv => ?_
+  unfold ownOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  split at h
+  · rename_i hf; simp [VTy.isAgg] at hf
+  · cases h
+
+theorem kontOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : kontOf tys bd l = false := by
+  refine kontOf_false fun d hd hv => ?_
+  unfold refKindOf at h
+  rw [hd] at h
+  simp only at h
+  split at h
+  · rename_i t env hu
+    simp only [vtyOf, hu] at hv
+    cases hv
+  · cases h
+
+theorem kontOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : kontOf tys bd l = false := by
+  refine kontOf_false fun d hd hv => ?_
+  unfold vrefOf at h
+  rw [hd] at h
+  simp only at h
+  split at h
+  · rename_i t env hu
+    simp only [vtyOf, hu] at hv
+    cases hv
+  · cases h
+
 end Weft.Safety

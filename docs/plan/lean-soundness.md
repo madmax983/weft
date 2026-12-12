@@ -1066,6 +1066,44 @@ As built (step A):
   terminator of the fragment), 352 in the program fragment (each handled body performs,
   so no program body comes in before step B).
 
+As built (step B.0): `IsCell` also reads the frames of the continuations (`contFrames`),
+so `OwnInv` holds for them. `Calm` keeps the continuations; the tactic `conts_eq` is its
+default proof. `StackInv` is `StackInv0` and "no frame in a continuation".
+
+As built (step B.1): the shape `VTy.kont` is the shape of a continuation type. It is not
+flat (`noVec` is false), so a statement does not read, move or write a continuation
+local. A continuation value is data (`dropVal` frees nothing). `kontOf l` tells if `l`
+is a continuation local. The new field `FrameInv.konts` (`KontsAt`): each continuation
+local in the init state holds `.kont k` with `k < s.conts.size`. The field `init` does
+not apply to continuation locals. `inv_keep` and `chain_keep` take the new autoParam
+`s.conts.size ≤ s'.conts.size` (tactic `conts_le`). No change of the fragment counts.
+
+Design of step B (decided 2026-12-12):
+- The virtual stack: the frames of a fresh continuation `k` sit between the `clause k`
+  mark and the frame below it. A parked frame keeps the frame invariant of the state
+  with the virtual frames below it; a step of the clause keeps them (`Foot`: they are
+  not cells of the clause frame, and the clause frame has no reference to them).
+- A `resume` moves the parked frames on top of the clause frame: the frames below each
+  parked frame only grow (`TailSub`).
+- A `Kont` local holds `.kont k` (`VTy.kont`), and `k` is a continuation of the state
+  (a new field of `FrameInv`: the continuations only grow). Only the `Kont` local of a
+  clause body has the kind; no statement reads or writes it.
+- At most one continuation is fresh: a clause body, and each body that it calls, has no
+  `perform` and no `handle`. So a `resume` of a fresh continuation resumes the
+  continuation of its own clause; a `resume` of another one is a fault.
+- A clause resumes on each path to its `Return` (a check on the blocks: no block from
+  which a `Return` is reachable with no `Resume` is the entry). At a block from which a
+  `Return` is reachable with no `Resume`, the continuation of the clause was resumed. So
+  the `Return` of a clause does not abort the continuation (no unwinding).
+- The handlers of a frame (`henv`) and the `handle` marks agree: a mark with id `n` has
+  the clauses of a handler of the fragment, each pair `(e, n)` of an `henv` names the
+  effect of the handler of that mark, and each id is below `nextId`. So `findHandler`
+  finds a clause of the fragment. With no mark, a `perform` of an effect that is not a
+  standard effect is a fault.
+- A `perform` gives data arguments (the shapes of the parameters of the clause) and
+  waits for a value of the shape of its destination; the check compares each `perform`
+  of `(e, op)` with each clause of `op` of each handler of `e`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

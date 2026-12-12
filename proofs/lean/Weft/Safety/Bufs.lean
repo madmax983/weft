@@ -345,7 +345,7 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | n + 1, v =>
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
-    | .fnItem _ | .cap _ _ => some []
+    | .fnItem _ | .cap _ _ | .kont _ => some []
     | .closure _ _ os _ => treeBufsO h n os
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => treeBufsL h n vs
     | .vec b =>
@@ -389,7 +389,7 @@ def freeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | n + 1, v =>
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
-    | .fnItem _ | .closure .. | .cap _ _ => some []
+    | .fnItem _ | .closure .. | .cap _ _ | .kont _ => some []
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => freeBufsL h n vs
     | .vec b =>
       match h[b]? with
