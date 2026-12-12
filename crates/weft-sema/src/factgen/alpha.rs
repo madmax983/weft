@@ -603,6 +603,12 @@ impl Roots {
         r
     }
 
+    /// The `Capture` root of capture `k` of closure body `body`, if this
+    /// table made it ([`Roots::capture`]).
+    pub fn capture_of(&self, body: BodyId, k: u32) -> Option<PlaceId> {
+        self.captures.get(&(body, k)).copied()
+    }
+
     /// The `CaptureHeld` root of capture `k` of closure body `body` (the
     /// text `*name`): what the references in the value of the capture point
     /// into.
