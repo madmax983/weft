@@ -409,14 +409,22 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hd : List.Pairwise Disj s.frames) (hvw : ViewsOk tys bd s f ws)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false) :
-    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' :=
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
+  -- Each cell of the stack is an address of the heap.
+  have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+    obtain ⟨_, _, ⟨_, _, _, _, _, _, _, _, hinv⟩, _⟩ := id hat
+    rintro a ⟨w, hw, x, hx⟩
+    rw [hfr] at hw
+    rcases List.mem_cons.mp hw with rfl | hw'
+    · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+    · exact chain_lt _ f.body hc w hw' x a hx
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
-  stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
+  exact stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
     (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals
       (fun l caps hl j hj k b ps hek hrf hb' => by
         rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb') hnr
       (fun l a h _ hb => ⟨a, ⟨_, by rw [hfr]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr h⟩, hb⟩)
-      (hP.clo f.body bd hB hb f.block))
+      (hP.clo f.body bd hB hb f.block) hlt0)
 
 /-- The state of a frame of the fragment at the entry of its body. -/
 theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : State)
@@ -440,26 +448,6 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact inv_sub hinv (sub_envClear hsub (hce t ht)) (sub_envClear hsub' (hie t' ht'))
       (hfrag.closed cb.entry t' ht')
-
-/-- The reads of operands that move no local `x` keep the value of `x` in the init
-state. -/
-theorem has_initOps (x : LocalId) : ∀ (os : List Operand) (i : Cells),
-    (∀ y ∈ os.flatMap Operand.moved, y ≠ x) → i.has x = true →
-    (i.run (os.flatMap Operand.initOps)).has x = true
-  | [], _, _, h => h
-  | o :: os, i, hm, h => by
-    rw [List.flatMap_cons, run_append]
-    refine has_initOps x os _ (fun y hy => hm y (by
-      rw [List.flatMap_cons]; exact List.mem_append_right _ hy)) ?_
-    cases o with
-    | Copy p => rw [Operand.initOps, run_usesOnly _ _ (usesOnly_readOps p)]; exact h
-    | Move p =>
-      rw [Operand.initOps, run_append, run_usesOnly _ _ (usesOnly_readOps p)]
-      have hne : p.local ≠ x := hm _ (by simp [Operand.moved])
-      simp only [Cells.run, List.foldl]
-      rw [Cells.has_step]
-      simp [hne, h]
-    | Const _ => exact h
 
 /-- The frame of a call at the entry of body `cb` has good views when the capture
 cells `caps` hold values of the kinds of the environment fields of `cb`, and they are

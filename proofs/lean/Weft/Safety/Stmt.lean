@@ -89,7 +89,8 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (hvr : ViewRefs tys bd s f) (l : LocalId) (rv : Rvalue)
     (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true)
     (hclo : CloOk env rv)
-    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x)
+    (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
@@ -104,7 +105,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   · exact ref_assign_step env hinv l rv hcl hsz hm
   · exact vec_assign_step env hinv l rv hcl hsz hm hO
   · exact vref_assign_step env hinv l rv hcl hsz hm
-  · exact fn_assign_step env hinv l rv hcl hsz hm hclo
+  · exact fn_assign_step env hinv hlt l rv hcl hsz hm hclo
   · exact env_assign_step env hinv hvw l rv hcl hsz hm
   · exact env_ref_assign_step env hinv hvw hvr l rv hcl hsz hm
   · exact env_vref_assign_step env hinv hvw hvr l rv hcl hsz hm
@@ -113,7 +114,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys) (st : StmtKind) (hinv : FrameInv tys bd s f c i)
     (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f) (hst : stmtFrag tys bd c i st = true)
-    (hclo : StmtClo env st) :
+    (hclo : StmtClo env st) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (execStmt env bd st) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run (bd.stmtOps st))
         (i.run st.initOps) := by
@@ -129,7 +130,7 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       exact safe_mono _ s _ _ (assign_any (O := fun _ => True) env htys hinv hvw hvr l rv hcl hsz hm
-        (hclo _ rv rfl) fun _ _ _ _ _ => trivial)
+        (hclo _ rv rfl) (fun _ _ _ _ _ => trivial) hlt)
         (fun _ _ h => ⟨f.cells, h.1⟩)
     · exact safe_mono _ s _ _ (deref_assign_step (O := fun _ => False) env htys hinv _ rv hst)
         (fun _ _ h => ⟨f.cells, h.1⟩)

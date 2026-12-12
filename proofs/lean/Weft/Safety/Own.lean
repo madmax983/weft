@@ -455,6 +455,29 @@ theorem bufsAt_alloc_lt {s : State} {v : Val} {a : Addr} (h : OwnInv s)
           hget b (h.out a b ha (hb0 ▸ hb)).2.1
   · exact absurd hlt0 (Nat.not_lt.mpr hge)
 
+
+theorem getD_set_other (xs : Array Bool) (n b : Nat) (x : Bool) (h : b ≠ n) :
+    (xs.set! n x).getD b false = xs.getD b false := by
+  simp only [Array.set!_eq_setIfInBounds, Array.getD_eq_getD_getElem?,
+    Array.getElem?_setIfInBounds]
+  simp [Ne.symm h]
+
+/-- An allocation of a `ByRef` capture cell (`mkClosure`): a new address with the
+capture flag keeps `OwnInv`. -/
+theorem own_capAlloc {s : State} {v : Val} (h : OwnInv s)
+    (hlt0 : ∀ a, IsCell s a → a < s.heap.size) :
+    OwnInv { allocState s v with
+      capture := (allocState s v).capture.set! s.heap.size true } := by
+  have h' := own_alloc_lt (v := v) h hlt0
+  refine ⟨h'.tree, h'.nodup, h'.disj, h'.out, fun a ha => ?_, fun a b ha hb => ?_, ?_⟩
+  · show ((allocState s v).capture.set! s.heap.size true).getD a false = false
+    rw [getD_set_other _ _ _ _ (Nat.ne_of_lt (hlt0 a ha))]; exact h'.capC a ha
+  · show ((allocState s v).capture.set! s.heap.size true).getD b false = false
+    have hb' : b ∈ bufsAt s.heap a := bufsAt_alloc_lt h (hlt0 a ha) ha ▸ hb
+    rw [getD_set_other _ _ _ _ (Nat.ne_of_lt (h.out a b ha hb').2.1)]; exact h'.capB a b ha hb
+  · show ((allocState s v).capture.set! s.heap.size true).size = (allocState s v).heap.size
+    rw [Array.size_set!]; exact h'.csz
+
 /-- `Live l`: an allocation of a cell with no value that the top frame takes as the
 cell of `l` keeps the invariant. -/
 theorem own_live {s : State} {f : Frame} {l : LocalId} (h : OwnInv s) (ht : TopIs s f) :

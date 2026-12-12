@@ -412,14 +412,16 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · exact Or.inr (.inr (.inr (lenB_sound h hd hdb)))
   · simp at h
 
-/-- The check of `CloOk` for each assignment of a body (M7 part 1). -/
+/-- The check of `CloOk` for each assignment of a body (M7 parts 1 to 3): a kept capture
+of a copy of a whole local, or a `ByRef` capture of a move of a whole local. -/
 def stmtCloB (env : Env) : StmtKind → Bool
   | .Assign _ (.Aggregate (.Closure c) ops) =>
     match env.prog.closures[c]? with
-    | some d => d.captures.size == ops.size && d.captures.toList.all fun cap =>
-        match cap.mode with
-        | .Kept => true
-        | _ => false
+    | some d => d.captures.size == ops.size && (d.captures.toList.zip ops.toList).all fun p =>
+        match p.1.mode, p.2 with
+        | .Kept, .Copy q => q.proj.isEmpty
+        | .ByRef, .Move q => q.proj.isEmpty
+        | _, _ => false
     | none => false
   | _ => true
 
@@ -431,9 +433,15 @@ theorem stmtCloB_sound (env : Env) (st : StmtKind) (h : stmtCloB env st = true) 
   split at h
   · rename_i d hd
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-    refine ⟨d, hd, h.1, fun cap hc => ?_⟩
-    have := h.2 cap hc
-    revert this; cases cap.mode <;> simp
+    refine ⟨d, hd, h.1, fun q hq => ?_⟩
+    have := h.2 q hq
+    obtain ⟨cap, o⟩ := q
+    simp only at this ⊢
+    revert this
+    cases cap.mode <;> cases o <;> simp only [imp_self, Bool.false_eq_true, false_imp_iff,
+      reduceCtorEq, false_and, or_false, false_or, true_and, Operand.Copy.injEq,
+      Operand.Move.injEq, Array.isEmpty_iff] <;> rename_i q <;> intro hq <;> exact ⟨q.local, by
+        cases q; simp_all⟩
   · cases h
 
 /-- The check of `CloOk` for each statement of a body. -/

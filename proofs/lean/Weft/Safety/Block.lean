@@ -478,7 +478,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       blk.term.kind.leaves = false)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
-      StmtClo env blk.stmts[j].kind) :
+      StmtClo env blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ g.views = f.views) ∧
         Foot f O s s' := by
@@ -497,11 +497,16 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     have hvr1 : ViewRefs tys bd (withTop s { f with stmt := f.stmt + 1 })
         { f with stmt := f.stmt + 1 } :=
       viewRefs_congr hvr rfl rfl (heap_withTop _ _) (tail_withTop' _ _)
+    have hlt1 : ∀ a, IsCell (withTop s { f with stmt := f.stmt + 1 }) a →
+        a < (withTop s { f with stmt := f.stmt + 1 }).heap.size := fun a ha => by
+      rw [heap_withTop]
+      exact hlt a (isCell_withTop_sub (g := { f with stmt := f.stmt + 1 }) ⟨fs, hfr⟩
+        (fun l b hb => ⟨l, hb⟩) ha)
     have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst
-      (hclo blk hblk f.stmt hk))
+      (hclo blk hblk f.stmt hk) hlt1)
       (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk)
-        (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb))))
-      (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk))
+        (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)) hlt1))
+      (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk) hlt1)
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl
