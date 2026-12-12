@@ -906,6 +906,19 @@ function fields of an environment as arguments (23), writes to environment field
 fragment (89 with a call); over all 420 corpus files (with the programs that the
 checker rejects) the gain is 67 bodies in each fragment. Mutation m7zze.
 
+**What M7 leaves (2026-12-12, single-reason refusals of the accepted programs).**
+- A call result of function type (`let g = m(); g()`, 18 bodies). The returned
+  closures capture cells of the frame that made them, so the kept cells outlive their
+  frame. This needs a typing of kept cells that are not frame cells (a heap typing),
+  which the M7 design kept out.
+- Arguments that read an environment field: an integer field (3 bodies), a non-flat
+  struct (8), a reference to a slice (10). The first needs `opKindV` in `ArgsTyped`
+  (`mapM_read` takes `ViewVals`).
+- `call (move f)()` of a closure that owns no cell (3 bodies).
+- Closure aggregates that capture capabilities (13, M9), references to non-flat
+  structs (8), or move a linear struct (2, M8).
+
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
