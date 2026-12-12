@@ -75,6 +75,14 @@ def CalleeEnv (tys : Tys) (src : FnSrc) (cb : Body) : Prop :=
     -- is not in the fragment yet).
     ∀ c, src = .clo c → vecEnv tys c = false
 
+/-- The entry block of body `bd` ends with a `resume` of a whole local, and the
+argument of the `resume` has the shape `vk` (M9 step B.2). -/
+def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
+  ∃ (blk : Block) (i0 : Cells) (kl : LocalId) (arg : Operand) (l : LocalId) (n : BlockId)
+    (u : Option BlockId), bd.blocks[bd.entry]? = some blk ∧ ia[bd.entry]? = some (some i0) ∧
+    blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
+    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/
@@ -142,6 +150,26 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       -- The result of each clause body fits the destination of the `handle`.
       ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
         RetOk tys cq bd dest.local
+  /-- Each `perform` of a body of `B` (M9 step B.2) is a `perform` of a `once` operation of
+  an effect that is not a standard effect, through a whole capability local with a value.
+  Its arguments have shapes, and its result goes to a whole local of a shape `vk`. Each
+  clause of a handler of the effect for the operation has a body of `B` of `ClauseOk`
+  with parameters of the shapes of the arguments, whose entry block ends with a `resume`
+  of an argument of the shape `vk` (`ResumeAt`). -/
+  perform : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
+    ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
+    (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
+    ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u →
+    ∃ x e l vk ks d od, cap = .Local ⟨x, #[]⟩ ∧ dest = ⟨l, #[]⟩ ∧
+      kindOf tys bd x = some (.cap e) ∧ (i0.run (stmtsInit blk blk.stmts.size)).has x = true ∧
+      kindOf tys bd l = some vk ∧
+      opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run [.use x]) args.toList = some ks ∧
+      env.tys.effects[e]? = some d ∧ d.ops[op]? = some od ∧ od.multi = false ∧
+      isStd env e = false ∧
+      ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
+        hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
+        ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
+          (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧ ResumeAt tys cbb (ann p.2).2 vk
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),
@@ -380,14 +408,6 @@ structure Parked (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId →
     FrameInv tys bd { s with frames := .code g :: fs } g
       (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret))
-
-/-- The entry block of body `bd` ends with a `resume` of a whole local, and the
-argument of the `resume` has the shape `vk` (M9 step B.2). -/
-def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
-  ∃ (blk : Block) (i0 : Cells) (kl : LocalId) (arg : Operand) (l : LocalId) (n : BlockId)
-    (u : Option BlockId), bd.blocks[bd.entry]? = some blk ∧ ia[bd.entry]? = some (some i0) ∧
-    blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
-    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
 
 /-- The stack while a clause runs with a fresh continuation (M9 step B.2). The top
 frame `f` is the frame of the clause, at the entry block of its body, which ends with
@@ -2989,10 +3009,18 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [e, h3flow]; exact _hcm1.2.1
     · exact .inr e
 
-/-- A step of a stack of frames of the fragment with no continuation (`stack_step`). -/
+/-- The top frame is at the `perform` that ends its block (M9 step B.2). -/
+def AtPerform (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk cap op args dest n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Perform cap op args dest n u
+
+/-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
+a `perform`. -/
 theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s) :
+    (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
+    (hnp : ¬ AtPerform env s) :
     Safe (step env) s fun _ s' => StackInv0 env tys B ann s' ∧ Calm s s' := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid⟩ := hs
@@ -3046,6 +3074,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | Resume kont arg dest n u =>
       exact stack_resume_done env tys B ann hP s f ws bd hfr hB hb hat hnf blk hblk hst kont arg
         dest n u hkd _
+    | Perform cap op args dest n u =>
+      exact absurd ⟨f, ws, bd, blk, cap, op, args, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnp
     | _ =>
       refine stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by

@@ -1176,6 +1176,41 @@ As built (step B.2, part 4):
 - Not done yet: the `perform` step (part 5). Until then, no program has a fresh
   continuation, and the yield does not change.
 
+As built (step B.2, part 5):
+- The machine finds the mark of a handler with the pure function `findH` (the old
+  `findHandler` loop, with the same behavior; the differential runner sees no change).
+  `findH_some`: the mark is the first mark with its id on the stack, of a handler of
+  the effect in the handlers of the frame, and the clause is a clause of the mark.
+- `chain_find`: in a chain, the first mark with an id of the handlers of the top frame
+  is the mark of a handler of the effect (`MarkOk`, the ids of the handlers decrease).
+  The frame below the mark waits for each clause body of the handler (part 5a).
+- `Clause.lean`: `ClauseOk` (a clause body with parameters, no capability local, one
+  continuation local `kl` of the continuation shape, plain locals, no reference to `kl`
+  with a value at the entry), `run_mkFrameKont`, `clause_entry` (the frame invariant of
+  the clause frame at its entry, with the cells `cEntryC` and the values `cEntryI`),
+  `run_perform`.
+- `ProgFrag.perform` (check `performB`): a `perform` through a whole capability local
+  with a value, of a `once` operation of an effect that is not a standard effect, with
+  arguments of shapes and a destination of a shape `vk`. Each clause of each handler of
+  the effect for the operation has a body of the fragment of `ClauseOk`, with parameters
+  of the shapes of the arguments, whose entry block ends with a `resume` of an argument
+  of the shape `vk` (`ResumeAt`). `callFrag` takes the `perform`.
+- `stack_perform` (`Perform.lean`): the step from `StackInv0` with no fresh
+  continuation at a `perform`. With no mark, the operation goes to the root handlers:
+  a fault for an effect that is not standard (`safe_rootOp`). A capability whose mark
+  is not on the stack is a fault. Else the frames from the mark up become the fresh
+  continuation (the parked frame `Parked`), and the clause frame goes on top of a clause
+  mark: `FreshInv`. `stack_step` is in `Perform.lean` and takes the `perform` case
+  first.
+- Mutations m9h (a standard effect), m9i (a `multi` operation), m9j (a reference to the
+  continuation local at the entry), m9k (no `resume` at the end of the entry block),
+  m9l (arguments of other shapes).
+- Counts: 629 bodies in the scalar fragment, 398 in the program fragment (98 with a
+  call).
+- What part 5 leaves: a clause body with a call or a branch before its `resume`, a
+  `perform` with no capability local (`.Row`), `multi` operations, upvars of clause
+  bodies (step C), and the unwinder (step D).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

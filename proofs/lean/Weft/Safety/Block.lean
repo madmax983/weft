@@ -213,11 +213,16 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Resume ⟨kl, pk⟩ arg dest _ _ =>
     pk.isEmpty && kontOf tys bd kl && i.has kl && dest.proj.isEmpty &&
       (opKindM tys bd i arg).isSome
+  -- A `perform` through a whole capability local with a value (M9 step B.2): the
+  -- arguments have shapes, and the result goes to a whole local of a shape.
+  | .Perform (.Local ⟨x, px⟩) _ args ⟨l, pd⟩ _ _ =>
+    px.isEmpty && pd.isEmpty && i.has x && (kindOf tys bd l).isSome &&
+      (opsKindM tys bd (i.run [.use x]) args.toList).isSome
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. | .Handle .. | .Resume .. => true
+  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

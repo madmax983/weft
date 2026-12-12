@@ -228,3 +228,9 @@ Weft.Safety.chain_ins
 Weft.Safety.stack_resume
 Weft.Safety.stack_resume_done
 Weft.Safety.resumesB_sound
+Weft.Safety.clause_entry
+Weft.Safety.findH_some
+Weft.Safety.run_perform
+Weft.Safety.chain_find
+Weft.Safety.stack_perform
+Weft.Safety.performB_sound
