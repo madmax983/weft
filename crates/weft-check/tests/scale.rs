@@ -1425,3 +1425,38 @@ fn calls_with_colliding_keys_are_fast() {
     assert_eq!(uniq.len(), n as usize);
     assert!(time.as_millis() < 1000, "{time:?}");
 }
+
+/// The step facts of a struct with many fields: the bridge emits one
+/// `step_alias` fact for each field, with the verified
+/// `input_facts::step_pairs` (a sorted index of the places by root, depth
+/// and class of the last step). A comparison of all pairs of places of one
+/// root and one depth takes about `10^10` comparisons here. Bound 1 s, in a
+/// release build.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn step_facts_of_a_wide_struct_are_fast() {
+    use weft_facts::{FnFacts, RootKind, Step, StepKind};
+    let n: u32 = 100_000;
+    let mut f = FnFacts::default();
+    let s = f.add_root("s", RootKind::Param);
+    for id in 0..n {
+        f.child(
+            s,
+            Step {
+                kind: StepKind::Field { id },
+                unstable: false,
+            },
+            ".f",
+        );
+    }
+    let start = std::time::Instant::now();
+    let mut alias = 0usize;
+    weft_check::bridge::each_fact(&f, &mut |rel, _| {
+        if rel == "step_alias" {
+            alias += 1;
+        }
+    });
+    let took = start.elapsed();
+    assert_eq!(alias, n as usize);
+    assert!(took.as_secs_f64() < 1.0, "the step facts took {took:?}");
+}

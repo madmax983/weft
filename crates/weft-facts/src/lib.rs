@@ -605,7 +605,9 @@ macro_rules! tables {
             moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
             moved_part, rest_linear, releases_at, spared_at, resumes_at, spawned_at,
             captures, lends_mut, writes_via, call_arg, may_abort, multi_at, clause_multi,
-            body_multi)
+            body_multi, reads_at, joined_at, task_reads, task_writes, mut_through, kept,
+            spawns_in, opaque, declared_mut, shared_root, call_mut, arg_at, param_in,
+            uniq_param, arg_aliased, ref_at, ref_in)
     };
     (@rels $f:ident, { $($given:ident: $value:expr,)* }, $($rel:ident),*) => {
         weft_verified::tables::Tables {
