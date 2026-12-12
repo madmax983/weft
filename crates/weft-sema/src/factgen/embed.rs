@@ -2624,18 +2624,27 @@ fn one_body_with(
     let handle_locals: BTreeSet<usize> = rc_handles.values().flatten().map(|x| x.0).collect();
     let mut moved_handles: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let root_of = |q: PlaceId| usize::try_from(f.place(q).root.0).ok();
-    for &(v, n) in &f.moved_at {
+    if extra && !handle_locals.is_empty() {
+        // The handle roots that each variable owns a place of: one pass over
+        // the owners, so the moves cost no scan of the owners each.
+        let mut owned_handles: BTreeMap<VarId, BTreeSet<usize>> = BTreeMap::new();
         for &(q, w) in &f.owner {
-            if w == v {
-                if let Some(h) = root_of(q).filter(|h| handle_locals.contains(h)) {
-                    moved_handles.entry(n.index()).or_default().insert(h);
-                }
+            if let Some(h) = root_of(q).filter(|h| handle_locals.contains(h)) {
+                owned_handles.entry(w).or_default().insert(h);
             }
         }
-    }
-    for &(q, n) in &f.moved_part {
-        if let Some(h) = root_of(q).filter(|h| handle_locals.contains(h)) {
-            moved_handles.entry(n.index()).or_default().insert(h);
+        for &(v, n) in &f.moved_at {
+            if let Some(hs) = owned_handles.get(&v) {
+                moved_handles
+                    .entry(n.index())
+                    .or_default()
+                    .extend(hs.iter().copied());
+            }
+        }
+        for &(q, n) in &f.moved_part {
+            if let Some(h) = root_of(q).filter(|h| handle_locals.contains(h)) {
+                moved_handles.entry(n.index()).or_default().insert(h);
+            }
         }
     }
     // A move of a handle at a call: the call gets a new mutable reference
