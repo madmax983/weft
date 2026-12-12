@@ -377,8 +377,9 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
     n.isSome && px.isEmpty && decide (dest.proj = #[]) && fnOf tys bd x && i.has x &&
       (args.toList.flatMap Operand.moved).all (fun y => !keptL bd y) &&
       ((srcsOf tys bd x).all fun src => itemCallB env tys bs bd i args dest src) &&
-      (List.range i.size).all fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
-        ((targets tys bd).getD y []).all (i.run (args.toList.flatMap Operand.initOps)).has
+      ((List.range i.size).all fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
+        ((targets tys bd).getD y []).all (i.run (args.toList.flatMap Operand.initOps)).has) &&
+      ((targets tys bd).getD x []).all (i.run (args.toList.flatMap Operand.initOps)).has
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
@@ -504,9 +505,9 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk, callB, Bool.and_eq_true, decide_eq_true_eq,
       Option.isSome_iff_exists, List.all_eq_true, Array.isEmpty_empty] at this
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, -⟩, hp⟩, hfx⟩, hix⟩, hmv⟩, hall⟩, hkv⟩ := this
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, -⟩, hp⟩, hfx⟩, hix⟩, hmv⟩, hall⟩, hkv⟩, htx⟩ := this
     refine ⟨nn, hn, hp, hfx, hix, fun y hy => by simpa using hmv y hy,
-      fun src hs => itemCallB_sound (hall src hs), fun y hky hvy hy t ht => ?_⟩
+      fun src hs => itemCallB_sound (hall src hs), fun y hky hvy hy t ht => ?_, htx⟩
     have h1 := hkv y (List.mem_range.mpr hy)
     simp only [hky, hvy, Bool.and_self, Bool.not_true, Bool.false_or, List.all_eq_true] at h1
     exact h1 t ht

@@ -196,6 +196,8 @@ theorem inv_alloc {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} 
   refine inv_keep h (topIs_alloc s f v h.top) (fun l a ha => ⟨keeps_of_eq (hget a (addr_lt h ha)),
     hkept a⟩) ?_ rfl (fun w hw l b hb => keeps_of_eq (hget b (hlt0 b ⟨w,
       List.mem_of_mem_tail hw, l, hb⟩))) (own_alloc_lt h.own hlt0)
+    fun a hc => ⟨keeps_of_eq (hget a (lt_of_capture h.own hc)), by
+      show (s.capture.push false).getD a false = true; rw [getD_push_false]; exact hc⟩
   show (s.kept.push false).size ≤ (s.heap.push (some v)).size
   simp only [Array.size_push]; exact Nat.succ_le_succ h.ksz
 

@@ -146,7 +146,9 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (fun l c' hc' => ⟨keeps_of_eq (hS c' (isCell_top h.top hc')), rfl⟩)
     (by simpa [storeCell] using h.ksz) rfl
     (fun w hw l c' hc' => keeps_of_eq (hS c' ⟨w, List.mem_of_mem_tail hw, l, hc'⟩))
-    (own_bufStore h.own hb hv ha hx).1
+    (own_bufStore h.own hb hv ha hx).1 fun y hy => by
+      have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
+      exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
 
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :

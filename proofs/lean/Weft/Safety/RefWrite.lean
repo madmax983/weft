@@ -136,9 +136,11 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   simp only [run_bind, run_load_path s2 qa w x qp hw hx, run_dropVal_flat x s2 hxf,
     run_store_path s2 qa w w' v qp hw hset]
   refine ⟨?_, foot_trans hfoot (foot_shape f hr hw hwk hw'k)⟩
-  exact inv_keep hinv1 hinv1.top (fun _ y _ => ⟨keeps_storeCell hr hw hwk hw'k y, rfl⟩)
+  exact inv_keep (s' := storeCell s2 qa w') hinv1 hinv1.top
+    (fun _ y _ => ⟨keeps_storeCell hr hw hwk hw'k y, rfl⟩)
     (by simpa [storeCell] using hinv1.ksz) rfl
     (fun _ _ _ y _ => keeps_storeCell hr hw hwk hw'k y)
     (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2))
+    fun y hy => ⟨keeps_storeCell hr hw hwk hw'k y, hy⟩
 
 end Weft.Safety

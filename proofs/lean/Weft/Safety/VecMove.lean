@@ -127,8 +127,24 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
     obtain ⟨a, v, ha, hv, hvk, hko⟩ := h.fns x hx ho
-    exact ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk,
-      hko.mono fun _ y _ _ _ _ hy hya => ⟨hya, has_setOps_mono hsz hy⟩⟩
+    refine ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk,
+      hko.mono (fun _ y _ _ _ _ hy hya => ⟨hya, has_setOps_mono hsz hy⟩) fun _ _ ac hC =>
+        hC.keep (fun hcf => ⟨?_, ?_⟩) (fun y _ _ => ⟨rfl, fun b' hb' hyi hold => ?_⟩)
+          fun _ _ hbl => hbl.keepAt (by rw [hSf]) (fun x b' hx => .inl hx) ?_⟩
+    · refine hSo ac (fun e' => ?_) fun hm => ?_
+      · rw [e', h.own.capC b hcb] at hcf; cases hcf
+      · rw [h.own.capB b ac hcb hm] at hcf; cases hcf
+    · show (dropBufs s.heap s b).capture.getD ac false = true
+      rw [hfr.1]; exact hcf
+    · by_cases ey : y = l
+      · subst ey; rw [hb] at hb'; cases hb'; exact ⟨a0, hSb⟩
+      · rw [has_setOps i l y hsz] at hyi
+        simp only [Ne.symm ey, ↓reduceIte] at hyi
+        obtain ⟨u, hu⟩ := hold hyi
+        exact ⟨u, by rw [hcell y b' hb' ey]; exact hu⟩
+    · intro b' u hnf _ ⟨w, hw, y, hy⟩
+      exact hSo b' (fun e' => hnf l (e' ▸ hb))
+        (hnB b' ⟨w, List.mem_of_mem_tail hw, y, hy⟩)
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
@@ -286,7 +302,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     fns_storeCell h ha hasz (.inl (fnOf_of_vref hrv))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (fun _ hx => has_setOps_mono hsz hx)⟩
+      (fun _ hx => has_setOps_mono hsz hx)
+      (fun hx _ => by rw [vecOf_of_vref hrv] at hx; cases hx)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

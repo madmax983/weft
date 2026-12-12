@@ -143,6 +143,14 @@ theorem kept_withTop' (s : State) (g : Frame) : (withTop s g).kept = s.kept := b
 theorem capture_withTop' (s : State) (g : Frame) : (withTop s g).capture = s.capture := by
   unfold withTop; split <;> rfl
 
+/-- An address with a capture flag is an address of the heap. -/
+theorem lt_of_capture {s : State} {a : Addr} (hown : OwnInv s)
+    (hc : s.capture.getD a false = true) : a < s.heap.size := by
+  rw [← hown.csz]
+  rcases Nat.lt_or_ge a s.capture.size with h | h
+  · exact h
+  · simp [Array.getD, Nat.not_lt.mpr h] at hc
+
 /-- The capture flag of the new address of an allocation is `false`. -/
 theorem capture_alloc_new {s : State} {v : Val} (h : OwnInv s) :
     (allocState s v).capture.getD s.heap.size false = false := by

@@ -51,7 +51,11 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     fun l hl ho => by
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l hl ho
       exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, hfv,
-        hko.mono fun _ x _ _ _ _ hx hxa => ⟨by rw [hc]; exact hxa, hx⟩⟩⟩
+        hko.mono (fun _ x _ _ _ _ hx hxa => ⟨by rw [hc]; exact hxa, hx⟩)
+          fun _ _ _ hC => hC.keep (fun hcf => ⟨by rw [hh], by rw [hcp]; exact hcf⟩)
+            (fun _ _ _ => ⟨by rw [hc], fun _ _ hxi hold => by rw [hh]; exact hold hxi⟩)
+            fun _ _ hbl => hbl.keep htl (fun _ _ hb => .inl (by rw [← hc]; exact hb))
+              (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))⟩⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -81,7 +85,9 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
     fun l k hl ho => h.owns l k (has_of_sub hi l hl) ho,
     fun l hl ho => by
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l (has_of_sub hi l hl) ho
-      refine ⟨a, v, ha, hv, hfv, hko.mono fun c x _ hex hcx _ hx hxa => ⟨hxa, ?_⟩⟩
+      refine ⟨a, v, ha, hv, hfv, hko.mono (fun c x _ hex hcx _ hx hxa => ⟨hxa, ?_⟩)
+        fun _ _ _ hC => hC.keep (fun hcf => ⟨rfl, hcf⟩)
+          (fun x _ _ => ⟨rfl, fun _ _ hxi hold => hold (has_of_sub hi x hxi)⟩) fun _ _ h => h⟩
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)

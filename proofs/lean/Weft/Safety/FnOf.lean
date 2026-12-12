@@ -248,30 +248,35 @@ def LocalFits (tys : Tys) (bd : Body) (x : LocalId) : EnvF → Prop
   | .ref k => refKindOf tys bd x = some k
   | .vref e => vrefOf tys bd x = some e
 
-/-- The kept cells of a closure value in frame `f` with init state `i` (M7 part 2): one
-cell for each field of the environment; cell `j` is the cell of a local `x` with a value
-that a closure aggregate of the body captures, and `x` has the shape of field `j`. -/
-def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) : Val → Prop
+/-- The cells of a closure value in frame `f` with init state `i` (M7 parts 2 and 3): one
+cell for each field of the environment. Cell `j` is the cell of a local `x` with a value
+that a closure aggregate of the body captures, and `x` has the shape of field `j` (a kept
+capture); or cell `j` satisfies `C c j` (a `ByRef` capture cell, `CapOk`). -/
+def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (C : ClosureId → Nat → Addr → Prop) :
+    Val → Prop
   | .closure c cs _ _ => cs.length = envSize tys c ∧ ∀ (j : Nat) (hj : j < cs.length),
-      ∃ (x : LocalId) (e : EnvF), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
-        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e
+      (∃ (x : LocalId) (e : EnvF), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
+        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e) ∨ C c j cs[j]
   | _ => True
 
 /-- `KeptOk` holds in a new frame and init state that keep the cells and the values of
-the captured locals. -/
-theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells} {v : Val}
-    (h : KeptOk tys bd f i v)
+the captured locals, and for a weaker `C`. -/
+theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells}
+    {C C' : ClosureId → Nat → Addr → Prop} {v : Val}
+    (h : KeptOk tys bd f i C v)
     (hk : ∀ (c : ClosureId) (x : LocalId) (a : Addr), (∃ cs os e, v = .closure c cs os e) →
       capL bd c x = true → (∃ e, LocalFits tys bd x e) → i.has x = true →
-      f.cells[x]? = some (some a) → f'.cells[x]? = some (some a) ∧ i'.has x = true) :
-    KeptOk tys bd f' i' v := by
+      f.cells[x]? = some (some a) → f'.cells[x]? = some (some a) ∧ i'.has x = true)
+    (hC : ∀ c j a, C c j a → C' c j a) :
+    KeptOk tys bd f' i' C' v := by
   cases v with
   | closure c cs os e =>
     obtain ⟨hl, hj⟩ := h
     refine ⟨hl, fun j hjl => ?_⟩
-    obtain ⟨x, k, hc, ha, hi, hx, he⟩ := hj j hjl
-    obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc ⟨k, hx⟩ hi ha
-    exact ⟨x, k, hc, ha', hi', hx, he⟩
+    rcases hj j hjl with ⟨x, k, hc, ha, hi, hx, he⟩ | hc
+    · obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc ⟨k, hx⟩ hi ha
+      exact .inl ⟨x, k, hc, ha', hi', hx, he⟩
+    · exact .inr (hC _ _ _ hc)
   | _ => trivial
 
 /-- A local with a field shape is not a function local. -/

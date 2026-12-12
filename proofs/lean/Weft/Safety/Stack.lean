@@ -99,8 +99,12 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
         ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
           (parsOf cb) ∧ RetOk tys cb bd dest.local ∧ CalleeEnv tys src cb) ∧
       -- Each target of a kept receiver has a value after the arguments (M7 part 3).
-      ∀ y, keptL bd y = true → (vrefOf tys bd y).isSome = true →
+      (∀ y, keptL bd y = true → (vrefOf tys bd y).isSome = true →
         y < (i0.run (stmtsInit blk blk.stmts.size)).size → ∀ t ∈ (targets tys bd).getD y [],
+        ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)).has t = true) ∧
+      -- Each target of the callee local has a value after the arguments (the targets of
+      -- its `ByRef` capture cells, M7 part 3).
+      ∀ t ∈ (targets tys bd).getD x [],
         ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)).has t = true
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
@@ -255,6 +259,7 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
           (fun w hw => hsub w (List.mem_cons_of_mem _ hw))⟩
       refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
         (own_sub hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ => ⟨w, hsub w hw, l, hl⟩)
+        (fun a hc => hkc a hc)
       · intro l' a ha
         exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
       · intro w hw l' b hb
@@ -326,13 +331,6 @@ theorem calm_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest 
     (next : Option BlockId) (vs : List Val) (s : State) (caps : Array Addr := #[]) :
     Calm s (callState b cb henv f dest next vs s caps) :=
   (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
-
-theorem lt_of_capture {s : State} {a : Addr} (hown : OwnInv s)
-    (hc : s.capture.getD a false = true) : a < s.heap.size := by
-  rw [← hown.csz]
-  rcases Nat.lt_or_ge a s.capture.size with h | h
-  · exact h
-  · simp [Array.getD, Nat.not_lt.mpr h] at hc
 
 /-- A capture cell keeps its value and its flag over a step of the top frame whose
 footprint is the cells of the frame and buffers of cells: a capture cell is neither
@@ -622,6 +620,9 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
               by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_self ..), l', hl⟩
           · exact ⟨w, by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw),
               l', hl⟩)
+        (fun a hc => ⟨keeps_of_eq (hold a (lt_of_capture hinv1.own hc)).1, by
+          show s'.capture.getD a false = true
+          rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
@@ -661,7 +662,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases List.mem_cons.mp hw with rfl | hw'
     · exact addr_lt hinv ((cellOf_code f x a).mp hx)
     · exact chain_lt _ f.body hc w hw' x a hx
-  obtain ⟨nn, rfl, hproj, hfx, hix, hmv, hsrc, hkv⟩ :=
+  obtain ⟨nn, rfl, hproj, hfx, hix, hmv, hsrc, hkv, htx⟩ :=
     hP.callv f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 x args dest caps n u hk
   have hinv2 := hinv
   rw [hend] at hinv2
@@ -671,9 +672,11 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       B cb_id ∧ EntryOk env cb_id cb ∧
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         (parsOf cb) ∧ RetOk tys cb bd dest.local ∧ vcaps.size = envSizeB tys cb ∧
-      ∀ (j : Nat) (hj : j < vcaps.size), ∃ (y : LocalId) (e : EnvF),
+      ∀ (j : Nat) (hj : j < vcaps.size), (∃ (y : LocalId) (e : EnvF),
         f.cells[y]? = some (some vcaps[j]) ∧ (i0.run (stmtsInit blk blk.stmts.size)).has y = true ∧
-        LocalFits tys bd y e ∧ envFieldB tys cb j = some e ∧ keptL bd y = true := by
+        LocalFits tys bd y e ∧ envFieldB tys cb j = some e ∧ keptL bd y = true) ∨
+        ∃ (c : ClosureId) (e : VTy), envFieldB tys cb j = some (.vref e) ∧
+          CapOk tys bd s f (i0.run (stmtsInit blk blk.stmts.size)) x c j vcaps[j] := by
     rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, hc', rfl, hm⟩
     · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, -, hz⟩ := hsrc _ hm
       exact ⟨cb_id, cb, f.henv, #[], .inl ⟨fn, d, rfl, hd, hdb, rfl, rfl⟩, hBc, he, hty, hro,
@@ -684,9 +687,11 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine ⟨cb_id, cb, hc', cs.toArray, .inr ⟨c, cs, d, rfl, hd, hdb, rfl⟩, hBc, he, hty, hro,
         ?_, fun j hjl => ?_⟩
       · simp [envSizeB, hkind, hl]
-      · obtain ⟨y, k, hcap, hya, hyi, hyk, hek⟩ := hj j (by simpa using hjl)
-        exact ⟨y, k, by simpa using hya, hyi, hyk, by simp [envFieldB, hkind, hek],
-          keptL_of_capL hcap⟩
+      · rcases hj j (by simpa using hjl) with ⟨y, k, hcap, hya, hyi, hyk, hek⟩ | hC
+        · exact .inl ⟨y, k, by simpa using hya, hyi, hyk, by simp [envFieldB, hkind, hek],
+            keptL_of_capL hcap⟩
+        · obtain ⟨-, e, -, -, hfe, -⟩ := id hC
+          exact .inr ⟨c, e, by simp [envFieldB, hkind, hfe], by simpa using hC⟩
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
@@ -748,6 +753,9 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
               by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_self ..), l', hl⟩
           · exact ⟨w, by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw),
               l', hl⟩)
+        (fun a hc => ⟨keeps_of_eq (hold a (lt_of_capture hinv1.own hc)).1, by
+          show s'.capture.getD a false = true
+          rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc hbelow hcapk hks hG.own
         (fun w hw => by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
@@ -768,7 +776,38 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
             ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
               ∃ y : LocalId, w.cellOf y = some b := by
       intro j hj
-      obtain ⟨y, e, hya, hyi, hyf, hef, hkept⟩ := hvj j hj
+      rcases hvj j hj with ⟨y, e, hya, hyi, hyf, hef, hkept⟩ | ⟨c, k, hef, hC⟩
+      rotate_left
+      · -- A `ByRef` capture cell: a reference to a `Vec` cell of the caller or below.
+        obtain ⟨hcf, k', r, v0, hfk, -, hsub, hv0, hra⟩ := hC
+        obtain ⟨-, b, -, rfl⟩ := vref_val hra
+        have hal : vcaps[j] < s1.heap.size :=
+          Nat.lt_of_lt_of_le (lt_of_capture hinv.own hcf) hs1
+        have hv' : s'.heap[vcaps[j]]? = some (some (.ref ⟨b, []⟩)) := by
+          rw [keeps_ref (hcapk _ hcf).1 hv0]; exact hv0
+        rcases hra with ⟨k2, x', b', -, hxt, hxe, hvb, hxc⟩ | ⟨k2, b', u, -, hvb, hbu, -, g, hg, y', hgy⟩
+        · cases hvb
+          have hxi := htx x' (hsub x' hxt)
+          obtain ⟨a2, u, hxa, hau⟩ := hinv1.vecs x' hxi (by simp [hxe])
+          have hb2 : b = a2 := by
+            rcases hxc with hc | ⟨hc, -⟩
+            · rw [hxa] at hc; cases hc
+            · rw [hxa] at hc; cases hc; rfl
+          subst hb2
+          have hbl : b < s1.heap.size := lt_of_getElem? hau
+          refine ⟨hal, .vref k, hef, ⟨b, u, hv', by rw [(hold _ hbl).1]; exact hau⟩,
+            fun b2 ps2 _ hb2 => ?_⟩
+          rw [hv'] at hb2
+          cases hb2
+          exact ⟨hbl, _, List.mem_cons_self .., x', (cellOf_code _ x' _).mpr hxa⟩
+        · cases hvb
+          rw [hfr] at hg
+          have hbl : b < s1.heap.size := Nat.lt_of_lt_of_le (lt_of_getElem? hbu) hs1
+          refine ⟨hal, .vref k, hef, ⟨b, u, hv', keeps_vec (hbelow g hg y' b hgy).1 hbu⟩,
+            fun b2 ps2 _ hb2 => ?_⟩
+          rw [hv'] at hb2
+          cases hb2
+          exact ⟨hbl, g, List.mem_cons_of_mem _ hg, y', hgy⟩
       have hyi1 := has_initOps y args.toList _ (fun y' hy' e => by
         subst e; rw [hmv y' hy'] at hkept; cases hkept) hyi
       have hal := addr_lt hinv1 hya
@@ -831,11 +870,14 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨-, e, he, hfv, -⟩ := hcap j hj
       exact ⟨e, he, hfv⟩
     · obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp ha')
-      obtain ⟨y, k, hya, -⟩ := hvj j hj
-      refine ⟨fun x' hx' => ?_, .inl ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
-        List.mem_cons_self .., y, (cellOf_code _ y _).mpr hya⟩⟩
-      have hge := hnew x' _ (by rw [← hGdef]; exact hx')
-      exact absurd (hcap j hj).1 (Nat.not_lt.mpr hge)
+      have hnf : ∀ x' : LocalId, G.cells[x']? ≠ some (some vcaps[j]) := fun x' hx' => by
+        have hge := hnew x' _ hx'
+        exact absurd (hcap j hj).1 (Nat.not_lt.mpr hge)
+      rw [hGdef]
+      rcases hvj j hj with ⟨y, k, hya, -⟩ | ⟨c, e, -, hC⟩
+      · exact ⟨hnf, .inl ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
+          List.mem_cons_self .., y, (cellOf_code _ y _).mpr hya⟩⟩
+      · exact ⟨hnf, .inr (hcapk _ hC.1).2⟩
     · obtain ⟨-, e, he, -, hr⟩ := hcap j hj
       rw [hek] at he
       cases he
@@ -1065,7 +1107,18 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h1 : FrameInv tys bdg P g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
     refine inv_keep (s' := P) hinvg ⟨xs, rfl⟩ ?_
-      (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP
+      (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP ?_
+    rotate_left 2
+    · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
+      intro x hx
+      have hnc : ¬ IsCell s x := fun h => by rw [hinv.own.capC x h] at hx; cases hx
+      refine ⟨keeps_of_eq ?_, by rw [hPc]; exact hx⟩
+      refine hPh' x (fun hm => hnc ?_) (fun e => hnc (e ▸ hca)) fun y hy _ hm => ?_
+      · obtain ⟨j, hj⟩ := mem_ownList hm; exact isCell_top ⟨_, hfr⟩ hj
+      · have hyc : IsCell s y := by
+          obtain ⟨j, hj⟩ := mem_ownList hy; exact isCell_top ⟨_, hfr⟩ hj
+        have h0 := hinv.own.capB y x hyc hm
+        rw [hx] at h0; cases h0
     · intro l' x hx
       have := hnf (.code g) (List.mem_cons_self ..) l' x ((cellOf_code g l' x).mpr hx)
       exact ⟨keeps_of_eq (hPh x this.1 this.2

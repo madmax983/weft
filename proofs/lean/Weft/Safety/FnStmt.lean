@@ -196,10 +196,12 @@ def fnRvOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) : Rvalue → Bool
     fnOf tys bd l && cloOpsOk tys bd i c ops && (srcsOf tys bd l).contains (.clo c)
   | .Use (.Copy ⟨x, px⟩) =>
     px.isEmpty && fnOf tys bd l && fnOf tys bd x && i.has x &&
-      (srcsOf tys bd x).all (fun y => (srcsOf tys bd l).contains y)
+      (srcsOf tys bd x).all (fun y => (srcsOf tys bd l).contains y) &&
+      ((targets tys bd).getD x []).all (fun y => ((targets tys bd).getD l []).contains y)
   | .Use (.Move ⟨x, px⟩) =>
     px.isEmpty && fnOf tys bd l && fnOf tys bd x && i.has x &&
       (srcsOf tys bd x).all (fun y => (srcsOf tys bd l).contains y) &&
+      ((targets tys bd).getD x []).all (fun y => ((targets tys bd).getD l []).contains y) &&
       freeOf (targets tys bd) i x
   | _ => false
 
@@ -213,8 +215,12 @@ keeps the frame invariant, and `l` has a value after it. -/
 theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
     (hfn : fnOf tys bd l = true) (r : Val) (hr : FnVal (srcsOf tys bd l) r)
-    (hko : KeptOk tys bd f i r) (hsz : l < i.size) :
+    (hko : KeptOk tys bd f i (CapOk tys bd s f i l) r) (hsz : l < i.size) :
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
+  have hiS : ∀ x : LocalId, (i.run (setOps l)).has x = true → x ≠ l → i.has x = true :=
+    fun x hx hne => by rw [has_setOps i l x hsz] at hx; simpa [Ne.symm hne] using hx
+  have hvS : (vecOf tys bd l).isSome = true → (i.run (setOps l)).has l = true →
+      ∃ u, r = .vec u := fun hv => by rw [vecOf_of_fn hfn] at hv; cases hv
   have hasz : a < s.heap.size := addr_lt h ha
   have hrf : Flat r := hr.flat
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
@@ -269,10 +275,12 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     by_cases he : l = l'
     · subst he
       exact ⟨a, r, ha, by simp [heap_storeCell s a a r hasz], hr,
-        hko.mono fun _ x _ _ _ _ hx hxa => ⟨hxa, has_setOps_mono hsz hx⟩⟩
+        hko.mono (fun _ x _ _ _ _ hx hxa => ⟨hxa, has_setOps_mono hsz hx⟩)
+          fun _ _ _ hC => hC.storeCell h ha hasz hiS hvS⟩
     · simp only [he, ↓reduceIte] at hl'
       obtain ⟨a', v', ha', hv', hvk, hko'⟩ := h.fns l' hl' hf'
-      refine ⟨a', v', ha', ?_, hvk, hko'.mono fun _ x _ _ _ _ hx hxa => ⟨hxa, has_setOps_mono hsz hx⟩⟩
+      refine ⟨a', v', ha', ?_, hvk, hko'.mono (fun _ x _ _ _ _ hx hxa =>
+        ⟨hxa, has_setOps_mono hsz hx⟩) fun _ _ _ hC => hC.storeCell h ha hasz hiS hvS⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
       simp only [this, ↓reduceIte]; exact hv'
@@ -284,8 +292,8 @@ theorem assign_fn_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame
     (l : LocalId) (rv : Rvalue) (hcl : c.has l = true)
     (hfn : fnOf tys bd l = true) (hsz : l < i1.size)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
-      FnVal (srcsOf tys bd l) v ∧ KeptOk tys bd f i1 v ∧ FrameInv tys bd s' f c i1 ∧
-        Foot f O s s') :
+      FnVal (srcsOf tys bd l) v ∧ KeptOk tys bd f i1 (CapOk tys bd s' f i1 l) v ∧
+        FrameInv tys bd s' f c i1 ∧ Foot f O s s') :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s'' =>
       FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f O s s'' := by
   have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
@@ -310,7 +318,8 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (rv : Rvalue)
     (h : fnRvOk tys bd i l rv = true) (hclo : CloOk env rv) :
     Safe (evalRvalue env rv) s fun v s' =>
-      FnVal (srcsOf tys bd l) v ∧ KeptOk tys bd f (i.run rv.initOps) v ∧
+      FnVal (srcsOf tys bd l) v ∧
+        KeptOk tys bd f (i.run rv.initOps) (CapOk tys bd s' f (i.run rv.initOps) l) v ∧
         FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
   cases rv with
   | Use o =>
@@ -327,7 +336,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     | Copy p =>
       obtain ⟨x, px⟩ := p
       simp only [fnRvOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
-      obtain ⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩ := h
+      obtain ⟨⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩, htg⟩ := h
       have hp' : px = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns x hi hfx
@@ -340,11 +349,12 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           simp [Rvalue.initOps, Operand.initOps, Place.readOps] at hop
           exact ⟨x, hop⟩)
       rw [hops]
-      exact ⟨hfv.mono hsub, hko, hinv, foot_refl f s⟩
+      exact ⟨hfv.mono hsub, hko.mono (fun _ _ _ _ _ _ hx hxa => ⟨hxa, hx⟩)
+        fun _ _ _ hC => hC.retarget htg, hinv, foot_refl f s⟩
     | Move p =>
       obtain ⟨x, px⟩ := p
       simp only [fnRvOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
-      obtain ⟨⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩, hfree⟩ := h
+      obtain ⟨⟨⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩, htg⟩, hfree⟩ := h
       have hp' : px = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns x hi hfx
@@ -354,7 +364,10 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       rw [e, run_readOperand_move s f x a v hinv.top (plain_of_inv hinv ha) hv]
       have hops : Rvalue.initOps (.Use (.Move ⟨x, #[]⟩)) = Operand.initOps (.Move ⟨x, #[]⟩) := rfl
       rw [hops, run_kill_use]
-      refine ⟨hfv.mono hsub, hko.mono fun _ y _ _ _ hky hy hya => ⟨hya, ?_⟩, hinv', hfoot⟩
+      refine ⟨hfv.mono hsub, hko.mono (fun _ y _ _ _ hky hy hya => ⟨hya, ?_⟩)
+        fun _ _ _ hC => (hC.storeCell hinv ha (addr_lt hinv ha)
+          (fun y hy hne => by rw [has_kill i x y (lt_of_has hi)] at hy; simpa [Ne.symm hne] using hy)
+          (fun hv => by rw [vecOf_of_fn hfx] at hv; cases hv)).retarget htg, hinv', hfoot⟩
       have hyx : y ≠ x := by
         obtain ⟨e', he'⟩ := hky
         intro e; subst e; rw [fnOf_of_fits he'] at hfx; cases hfx
@@ -412,7 +425,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       · simp [cloOpsOk_size hops]
       · have hj' : j < ops.size := by simpa using hj
         obtain ⟨x, k, a, he, hi, hc, hk, hek, ha⟩ := hcell j hj'
-        refine ⟨x, k, hc, ?_, hi, hk, hek⟩
+        refine .inl ⟨x, k, hc, ?_, hi, hk, hek⟩
         have : (ops.toList.map (opCell f))[j] = a := by
           simp only [List.getElem_map, Array.getElem_toList, he]
           simp [opCell, ha]
