@@ -377,10 +377,11 @@ fn groups(
     // The group of each handle place `h.*`: a new reference through a
     // handle has it (`handle_temps`).
     for &hp in handles {
-        if !changed.contains_key(&hp) {
-            let g = group(f, &mut labels, &[hp])
-                .and_then(|(_, gs)| gs.into_iter().next().ok_or("a place with no group"));
-            changed.insert(hp, g);
+        if let std::collections::btree_map::Entry::Vacant(e) = changed.entry(hp) {
+            e.insert(
+                group(f, &mut labels, &[hp])
+                    .and_then(|(_, gs)| gs.into_iter().next().ok_or("a place with no group")),
+            );
         }
     }
     (vars, changed, full)
@@ -1367,6 +1368,10 @@ pub struct Mirrored {
 /// The nodes of a mirror that borrow through an `Rc` handle, each with the
 /// root of the handle.
 type RcBorrows = Vec<(usize, usize)>;
+
+/// A new reference of a call: the borrow, its group, and the handle with the
+/// group of its handle place for a borrow through an `Rc` handle.
+type NewRef = (EmbedInstr, EmbedGroup, Option<(usize, EmbedGroup)>);
 
 /// An empty `rc` table.
 const fn no_rc() -> EmbedRc {
@@ -2589,6 +2594,29 @@ fn one_body(
     // The new references through a handle (an index of `temps`): the handle
     // and the group of its handle place.
     let mut temp_handles: BTreeMap<usize, (usize, EmbedGroup)> = BTreeMap::new();
+    // The handle locals that a node moves (`moved_at` of the value of the
+    // local, or `moved_part` below its root), for each fact node.
+    let handle_locals: BTreeSet<usize> = rc_handles.values().flatten().map(|x| x.0).collect();
+    let mut moved_handles: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let root_of = |q: PlaceId| usize::try_from(f.place(q).root.0).ok();
+    for &(v, n) in &f.moved_at {
+        for &(q, w) in &f.owner {
+            if w == v {
+                if let Some(h) = root_of(q).filter(|h| handle_locals.contains(h)) {
+                    moved_handles.entry(n.index()).or_default().insert(h);
+                }
+            }
+        }
+    }
+    for &(q, n) in &f.moved_part {
+        if let Some(h) = root_of(q).filter(|h| handle_locals.contains(h)) {
+            moved_handles.entry(n.index()).or_default().insert(h);
+        }
+    }
+    // A move of a handle at a call: the call gets a new mutable reference
+    // to the handle (the root group `h`), so B1rc can take the object away
+    // there (`fp_handle`). The mirror must then hold (`cell_temps`).
+    let mut cell_temps = false;
     // The key of each variable.
     let key_of: BTreeMap<VarId, VarKey> = e
         .vars
@@ -3139,30 +3167,28 @@ fn one_body(
                         // The new references: a borrow of a local, of the
                         // referent of a reference parameter, or of the
                         // object of each handle of an `rc` group root.
-                        let made: Vec<(EmbedInstr, EmbedGroup, Option<(usize, EmbedGroup)>)> =
-                            match temp_borrow(t, m, mut_groups, &local_roots) {
-                                Ok((instr, g)) => vec![(instr, g, None)],
-                                Err(why) => {
-                                    // A referent of a reference parameter
-                                    // (`Param`, `Arg`) exists from the entry:
-                                    // the new reference is a borrow of it. The
-                                    // mirror must then hold (`arg_temps`).
-                                    if let Ok((instr, g)) =
-                                        temp_borrow(t, m, mut_groups, &entry_roots)
-                                    {
-                                        arg_temps = true;
-                                        vec![(instr, g, None)]
-                                    } else {
-                                        let made = handle_temps(t, m, mut_groups, &rc_handles);
-                                        if made.is_empty() {
-                                            return Err(why);
-                                        }
-                                        made.into_iter()
-                                            .map(|(instr, g, h, hg)| (instr, g, Some((h, hg))))
-                                            .collect()
+                        let made: Vec<NewRef> = match temp_borrow(t, m, mut_groups, &local_roots) {
+                            Ok((instr, g)) => vec![(instr, g, None)],
+                            Err(why) => {
+                                // A referent of a reference parameter
+                                // (`Param`, `Arg`) exists from the entry:
+                                // the new reference is a borrow of it. The
+                                // mirror must then hold (`arg_temps`).
+                                if let Ok((instr, g)) = temp_borrow(t, m, mut_groups, &entry_roots)
+                                {
+                                    arg_temps = true;
+                                    vec![(instr, g, None)]
+                                } else {
+                                    let made = handle_temps(t, m, mut_groups, &rc_handles);
+                                    if made.is_empty() {
+                                        return Err(why);
                                     }
+                                    made.into_iter()
+                                        .map(|(instr, g, h, hg)| (instr, g, Some((h, hg))))
+                                        .collect()
                                 }
-                            };
+                            }
+                        };
                         for (instr, g, through) in made {
                             let t = vars.len() + temps.len();
                             let instr = match instr {
@@ -3194,6 +3220,32 @@ fn one_body(
                         }
                     }
                 }
+            }
+            // A move of a handle that a reference of the body depends on
+            // (a group of the handle below its root): a new mutable
+            // reference to the handle is an argument of the call. Each
+            // reference that it invalidates must be in `gen` here.
+            for &h in moved_handles.get(&global).into_iter().flatten() {
+                let g = EmbedGroup {
+                    root: h,
+                    path: Vec::new(),
+                    wild: false,
+                };
+                let below =
+                    |w: usize| group_of(w).is_some_and(|gw| gw.iter().any(|q| group_below(&g, q)));
+                let depends = (0..vars.len()).any(below);
+                let missed = (0..vars.len()).any(|w| below(w) && !gen_here.contains(&w));
+                let taken = args
+                    .iter()
+                    .any(|&(i, _)| group_of(i).is_some_and(|ga| ga.iter().any(|q| q.root == h)));
+                if !depends || missed || taken || n == 0 {
+                    continue;
+                }
+                let t = vars.len() + temps.len();
+                temps.push((n, EmbedInstr::Borrow { dst: t, x: h }, g));
+                args.push((t, true));
+                extra_uses.push(t);
+                cell_temps = true;
             }
             // Two new references at one node, one above the other: the call
             // would invalidate one of its own arguments.
@@ -3622,7 +3674,7 @@ fn one_body(
             .unwrap_or(false)
     });
     if (has_temps && !embed_errors(&m).is_empty())
-        || ((arg_temps || !handle_nodes.is_empty())
+        || ((arg_temps || cell_temps || !handle_nodes.is_empty())
             && (!embed_errors(&m).is_empty() || !accepts(&m) || !handle_live))
     {
         return Err("a change of a place with no reference to it");

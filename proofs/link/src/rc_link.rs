@@ -19,21 +19,25 @@
 //!   (`cfg_soundness_rc` on the annotation of the fixpoint of the checker
 //!   facts, `multi_link::thm_lfp_annotation_checks_m`).
 //! * `thm_ir_rc_no_ub_checked`: the same with `accepts`, and with
-//!   `rc_moves_ok` on the rows of the facts: no node of the body moves a
-//!   handle that the body borrows through. B1rc has no move: a handle loses
-//!   its object only at a `Free` of it or at a call that changes its root
-//!   group (`fp_handle`). After a move, the run of B1rc would keep the
-//!   object while the program can free it, so the hypothesis is the part of
-//!   the match of the two runs that the facts can show.
+//!   `rc_moves_ok` on the mirror and the rows of the facts: each node of the
+//!   body that moves a handle that the body borrows through is a `Call` with
+//!   a mutable argument that is a reference to the handle itself. B1rc has
+//!   no move: a handle loses its object only at a `Free` of it or at a call
+//!   that changes its root group (`fp_handle`). The result says that each
+//!   step of the run at such a call can take the object away
+//!   (`thm_cell_moves_rc`), so the run of B1rc can follow the move. After
+//!   another move, the run of B1rc would keep the object while the program
+//!   can free it, so the hypothesis is the part of the match of the two runs
+//!   that the facts can show.
 
 use vstd::prelude::*;
 use crate::copies::{FactRows, RowPlace};
 use crate::ir_refine::Refinement;
-use crate::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_accepts};
+use crate::ir_embed::{EmbedBody, EmbedNode, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_accepts};
 use crate::ir_rc::{
     EmbedRc, spec_rc_ok, spec_rc_node, spec_is_handle, spec_hroot, spec_cell, spec_plain, spec_no_cell,
     spec_args_no_cell, spec_has_handle, spec_rc_moves_ok, spec_moves_handle, spec_borrowed, spec_in_body,
-    spec_held_place, rc_moves_ok,
+    spec_held_place, rc_moves_ok, spec_cell_call, spec_cell_arg,
 };
 use crate::model::{Instr, SState, Group, Var, Local, Label, ub, root_group};
 use crate::cfg::Cfg;
@@ -47,7 +51,7 @@ use crate::embed_link::{
 };
 use crate::rc::{
     RState, params_ok, rc_cfg_ok, rc_node_ok, plain_node_ok, plain_instr, has_ret, eff_sets, no_cell_mut,
-    rc_inv, is_rc_trace, cfg_soundness_rc,
+    rc_inv, is_rc_trace, cfg_soundness_rc, fp_handle, thm_cell_moves_rc,
 };
 
 verus! {
@@ -321,13 +325,33 @@ pub proof fn thm_ir_rc_no_ub(
     cfg_soundness_rc(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), ss0, ms0, ann, path, trace);
 }
 
+/// The set of a reference to handle `h` itself (`spec_cell_arg`) has only
+/// the root group of `h`.
+proof fn lemma_cell_set(b: EmbedBody, w: usize, h: usize)
+    requires
+        spec_cell_arg(b, w, h),
+    ensures
+        forall|g: Group| #[trigger] embed_gset(b.groups@[w as int]@).contains(g) ==> g == root_group(h as nat),
+{
+    let gs = b.groups@[w as int]@;
+    lemma_gset(gs);
+    assert forall|g: Group| #[trigger] embed_gset(gs).contains(g) implies g == root_group(h as nat) by {
+        let k = choose|k: int| 0 <= k < gs.len() && #[trigger] den(gs[k], g);
+        assert(k == 0);
+        assert(embed_path(gs[0].path@) =~= Seq::<Label>::empty());
+    }
+}
+
 /// The same with the verified decisions `accepts` (`spec_accepts`) and
-/// `rc_moves_ok` (`spec_rc_moves_ok` on the rows `rows` of the facts and
-/// the map `map` of the body), as `weft check --proof-coverage` runs them.
-/// The result also says that no node of the body moves a handle that the
-/// body borrows through: B1rc has no move, so a handle of a borrow keeps its
-/// object in the program until a `Free` of it or a call that changes its
-/// root group, as in the run of B1rc.
+/// `rc_moves_ok` (`spec_rc_moves_ok` on the mirror, the rows `rows` of the
+/// facts and the map `map` of the body), as `weft check --proof-coverage`
+/// runs them. B1rc has no move: a handle loses its object only at a `Free`
+/// of it or at a call that can take the object away (`fp_handle`). The
+/// result also says that each node of the body that moves a handle that the
+/// body borrows through is a `Call` of the mirror with a mutable argument
+/// that is a reference to the handle itself, and that each step of the run
+/// at that call can take the object away from the handle (`fp_handle`,
+/// `thm_cell_moves_rc`). So the run of B1rc can follow the move.
 pub proof fn thm_ir_rc_no_ub_checked(
     b: EmbedBody,
     rc: EmbedRc,
@@ -343,48 +367,105 @@ pub proof fn thm_ir_rc_no_ub_checked(
         spec_bound_ok(b, unb),
         spec_accepts(b),
         spec_rc_ok(b, rc),
-        spec_rc_moves_ok(rows, map, rc),
+        spec_rc_moves_ok(b, rows, map, rc),
         rc_inv(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), trace[0], ss0, embed_ms0(b)),
         is_rc_trace(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), path, trace),
     ensures
         forall|j: int| 0 <= j < trace.len() ==> !#[trigger] ub(trace[j].v, embed(b)[path[j] as int].instr),
         forall|i: int, j: int|
             0 <= i < rows.moved_at@.len() && 0 <= j < rows.owner@.len() && spec_in_body(map, (#[trigger] rows.moved_at@[i]).1)
-                && (#[trigger] rows.owner@[j]).1 == rows.moved_at@[i].0 && rows.owner@[j].0 < rows.places@.len() ==> !spec_borrowed(
-                rc,
-                rows.places@[rows.owner@[j].0 as int].root,
-            ),
+                && (#[trigger] rows.owner@[j]).1 == rows.moved_at@[i].0 && spec_held_place(rows, rc, rows.owner@[j].0)
+                ==> spec_cell_call(b, map, rows.moved_at@[i].1, rows.places@[rows.owner@[j].0 as int].root),
         forall|i: int|
-            0 <= i < rows.moved_part@.len() && spec_in_body(map, (#[trigger] rows.moved_part@[i]).1)
-                && rows.moved_part@[i].0 < rows.places@.len() ==> !spec_borrowed(rc, rows.places@[rows.moved_part@[i].0 as int].root),
+            0 <= i < rows.moved_part@.len() && spec_in_body(map, (#[trigger] rows.moved_part@[i]).1) && spec_held_place(
+                rows,
+                rc,
+                rows.moved_part@[i].0,
+            ) ==> spec_cell_call(b, map, rows.moved_part@[i].1, rows.places@[rows.moved_part@[i].0 as int].root),
+        forall|n: usize, h: usize, j: int|
+            #![trigger spec_cell_call(b, map, n, h), path[j]]
+            spec_cell_call(b, map, n, h) && spec_is_handle(rc, h) && 0 <= j < trace.len() && path[j]
+                == map.node_of@[n as int]->0 ==> fp_handle(trace[j].v, embed(b)[path[j] as int].instr, h as nat),
 {
     lemma_accepts(b);
     thm_ir_rc_no_ub(b, rc, unb, ss0, path, trace);
-    assert forall|i: int, j: int|
-        0 <= i < rows.moved_at@.len() && 0 <= j < rows.owner@.len() && spec_in_body(map, (#[trigger] rows.moved_at@[i]).1)
-            && (#[trigger] rows.owner@[j]).1 == rows.moved_at@[i].0 && rows.owner@[j].0 < rows.places@.len() implies !spec_borrowed(
-            rc,
-            rows.places@[rows.owner@[j].0 as int].root,
-        ) by {
-        if spec_borrowed(rc, rows.places@[rows.owner@[j].0 as int].root) {
-            assert(spec_held_place(rows, rc, rows.owner@[j].0));
-            assert(spec_moves_handle(rows, map, rc));
-        }
-    }
-    assert forall|i: int|
-        0 <= i < rows.moved_part@.len() && spec_in_body(map, (#[trigger] rows.moved_part@[i]).1)
-            && rows.moved_part@[i].0 < rows.places@.len() implies !spec_borrowed(rc, rows.places@[rows.moved_part@[i].0 as int].root) by {
-        if spec_borrowed(rc, rows.places@[rows.moved_part@[i].0 as int].root) {
-            assert(spec_held_place(rows, rc, rows.moved_part@[i].0));
-            assert(spec_moves_handle(rows, map, rc));
+    let k = b.nl as nat;
+    let rr = rc_rr(b, rc);
+    let hg = rc_hg(b, rc);
+    let ssm = SState { locals: live_set(b, 0), vars: Map::empty(), clos: Map::empty() };
+    lemma_embed_facts_ok(b, ssm);
+    lemma_embed_bound(b, unb);
+    lemma_embed_w0301(b, unb);
+    let ms0 = embed_ms0(b);
+    let ann = lfp_ann_m(embed(b), embed_ls(b), embed_groups(b), embed_cgroups(b), embed_unb(b, unb), embed_cunb(b, unb));
+    thm_lfp_annotation_checks_m(
+        embed(b),
+        ssm,
+        ms0,
+        embed_ls(b),
+        embed_groups(b),
+        embed_cgroups(b),
+        embed_unb(b, unb),
+        embed_cunb(b, unb),
+    );
+    lemma_lfp_ann_groups(b, unb);
+    lemma_rc_cfg_ok(b, rc, ms0, ann);
+    lemma_rc_params(b, rc);
+    lemma_rc_sets(b, rc);
+    assert forall|n: usize, h: usize, j: int|
+        #![trigger spec_cell_call(b, map, n, h), path[j]]
+        spec_cell_call(b, map, n, h) && spec_is_handle(rc, h) && 0 <= j < trace.len() && path[j]
+            == map.node_of@[n as int]->0 implies fp_handle(trace[j].v, embed(b)[path[j] as int].instr, h as nat) by {
+        let m = map.node_of@[n as int]->0;
+        match b.nodes@[m as int].instr {
+            EmbedInstr::Call { args } => {
+                let a = choose|a: int| 0 <= a < args@.len() && (#[trigger] args@[a]).1 && spec_cell_arg(b, args@[a].0, h);
+                let w = args@[a].0;
+                lemma_cell_set(b, w, h);
+                let i = embed(b)[m as int].instr;
+                assert(i == Instr::Call { args: embed_args(args@), ret: None });
+                assert(embed_args(args@)[a] == (w as nat, true));
+                assert forall|g: Group|
+                    ann[m as int].vars.contains_key(w as nat) && #[trigger] ann[m as int].vars[w as nat].contains(g)
+                        implies g == root_group(h as nat) by {
+                    lemma_ref_set(b, w);
+                }
+                assert(hg.contains_key(h as nat));
+                thm_cell_moves_rc(k, rr, hg, embed(b), embed_rb(b, rc), ss0, ms0, ann, path, trace, j, h as nat, a);
+            },
+            _ => {},
         }
     }
 }
 
+/// A mirror of two nodes: a `Nop`, then node 1 with instruction `i`.
+/// Variable 0 has one group: the root group of local 0.
+fn ex_cell_body(i: EmbedInstr) -> (r: EmbedBody)
+    ensures
+        r.nodes@.len() == 2,
+        r.nodes@[1].instr == i,
+        r.groups@.len() == 1,
+        r.groups@[0]@.len() == 1,
+        r.groups@[0]@[0].root == 0,
+        r.groups@[0]@[0].path@.len() == 0,
+        !r.groups@[0]@[0].wild,
+{
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
+    nodes.push(EmbedNode { instr: i, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
+    let mut g: Vec<EmbedGroup> = Vec::new();
+    g.push(EmbedGroup { root: 0, path: Vec::new(), wild: false });
+    let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
+    groups.push(g);
+    EmbedBody { nodes, groups, params: Vec::new(), nl: 1, live: Vec::new(), clos: Vec::new() }
+}
+
 /// Vacuity guard of `rc_moves_ok`: node 1 of the body moves variable 1,
-/// which the root place 0 owns. With a borrow through handle 0 the check
-/// fails (`spec_rc_moves_ok` does not hold); with no borrow through a
-/// handle, `spec_rc_moves_ok` holds on the same rows.
+/// which the root place 0 owns, and node 1 borrows through handle 0. If
+/// the mirror node is a `Nop`, the check fails (`spec_rc_moves_ok` does not
+/// hold). If it is a `Call` with a mutable argument that is a reference to
+/// handle 0 itself, `spec_rc_moves_ok` holds. With no borrow through a
+/// handle, it holds for the `Nop` mirror too.
 pub fn ex_rc_moves_not_vacuous() {
     let mut r = crate::copies_link::ex_rows(true);
     let mut places: Vec<RowPlace> = Vec::new();
@@ -403,7 +484,11 @@ pub fn ex_rc_moves_not_vacuous() {
     through.push(None);
     through.push(Some(0));
     let rc = EmbedRc { root: Vec::new(), handle: Vec::new(), through };
-    let ok = rc_moves_ok(&r, &map, &rc);
+    let nop = ex_cell_body(EmbedInstr::Nop);
+    let ok = rc_moves_ok(&nop, &r, &map, &rc);
+    let mut args: Vec<(usize, bool)> = Vec::new();
+    args.push((0, true));
+    let call = ex_cell_body(EmbedInstr::Call { args });
     let mut none: Vec<Option<usize>> = Vec::new();
     none.push(None);
     none.push(None);
@@ -415,15 +500,32 @@ pub fn ex_rc_moves_not_vacuous() {
         assert(r.owner@[0] == (0usize, 1usize));
         assert(spec_in_body(map, 1));
         assert(spec_held_place(r, rc, 0));
-        assert(spec_moves_handle(r, map, rc));
+        assert(!spec_cell_call(nop, map, 1, 0));
+        assert(spec_moves_handle(nop, r, map, rc));
         assert(!ok);
+        match call.nodes@[1].instr {
+            EmbedInstr::Call { args: a } => {
+                assert(a@[0] == (0usize, true));
+                assert(spec_cell_arg(call, 0, 0));
+            },
+            _ => {},
+        }
+        assert(spec_cell_call(call, map, 1, 0));
+        assert(r.moved_part@.len() == 0);
+        assert forall|i: int, j: int|
+            0 <= i < r.moved_at@.len() && 0 <= j < r.owner@.len() && spec_in_body(map, (#[trigger] r.moved_at@[i]).1)
+                && (#[trigger] r.owner@[j]).1 == r.moved_at@[i].0 && spec_held_place(r, rc, r.owner@[j].0)
+                implies spec_cell_call(call, map, r.moved_at@[i].1, r.places@[r.owner@[j].0 as int].root) by {
+            assert(i == 0);
+            assert(r.places@[r.owner@[j].0 as int].root == 0);
+        }
+        assert(spec_rc_moves_ok(call, r, map, rc));
         assert forall|h: usize| !spec_borrowed(rc0, h) by {
             assert forall|n: int| 0 <= n < rc0.through@.len() implies rc0.through@[n] != Some(h) by {
                 assert(rc0.through@[n] is None);
             }
         }
-        assert(r.moved_part@.len() == 0);
-        assert(spec_rc_moves_ok(r, map, rc0));
+        assert(spec_rc_moves_ok(nop, r, map, rc0));
     }
 }
 

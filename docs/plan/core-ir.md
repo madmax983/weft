@@ -13921,8 +13921,9 @@ proofs (`RC_MOVED`, "a move of an `Rc` handle that the body borrows through"): 3
 bodies of the corpus, one that the checker accepts. `thm_ir_rc_no_ub_checked` has
 `spec_rc_moves_ok` as a hypothesis, and its result says that no node of the body
 moves such a handle. Vacuity guard `ex_rc_moves_not_vacuous`; link mutations
-`rc6` (spec) and `rc7` (exec). Test
-`a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not`. A handle that the
+`rc6` (spec) and `rc7` (exec). (Later, a move at a call with a mutable reference to
+the handle itself is in B1rc: see "Frame references and moves of `Rc` handles" below.
+The test is now `a_move_of_a_borrowed_rc_handle_and_a_new_value_get_the_proofs`.) A handle that the
 body does not borrow through needs no hold in B1rc (`init` is a choice of the
 run), so its moves are not a problem: the run never gives it the object.
 
@@ -15007,6 +15008,82 @@ and `197_fn_values_across_ops` `clear_picked`.
 
 Coverage: borrowing 4924 to 4925, both 4664 to 4665, functions 2274 to
 2275, the soundness gap 78 to 77.
+
+### Frame references and moves of `Rc` handles (track P)
+
+The bucket "a temporary borrow through an `Rc` handle" (`199_rc_across_row`, 5
+bodies, and `184_rc_handle_copy` `main`) had three causes. Two are closed here.
+
+**A reference that a callee frame holds across a `multi` row.** A callee such as
+`hold(b)` borrows through its handle and waits at a `multi` row. A second run of
+the row comes back to the caller after the call with that reference still in the
+frame of the callee. The facts give the caller a variable for it (the frame of the
+callee), with a kill at the node after the call and a use at each later read. B1
+had no binding for it there. The glue now binds these variables at that node
+(`frame_binds` in `factgen/embed.rs`): each variable that the facts end at a `Nop`
+node of the return phase of the call, and that a later node reads, becomes one
+variable of the mirror (the others are put into it with `subst_var`). Its groups
+are the union of the groups of the variables. A wildcard group at the root of a
+handle local is the group of the handle place (`h.*`), so a mutable call argument
+at the object group does not overlap it. The node is a `Borrow` or `BorrowPath`
+into the first group that is not an `rc` group root and not a handle local. The
+guard: the mirror must pass `embed_errors` and `accepts`, else the body is out
+("a kill that is not a binding or the end of a version"). Translation validation
+(`refines`) then checks the mirror against the facts as for each body. The same
+change lets a call make a new reference through the referent of a reference
+parameter (`entry_roots`) or through an `Rc` handle (`handle_temps`: one
+`BorrowPath` through each handle of the group root, with the group of the handle
+place), behind the same kind of guard. Test
+`a_reference_that_a_callee_frame_holds_is_bound_at_the_ret_node`.
+
+**A move of an `Rc` handle that the body borrows through.** `own_handle` borrows
+through `b` (`b.v.push(4)`) and then moves `b` into `own(b)`. B1rc has no move,
+and `rc_moves_ok` rejected the body. B1rc already lets a call take the object away
+from a handle at a mutable argument at the root of the handle (`fp_handle`). The
+model change makes this usable:
+
+- `lemma_cell_fp` (`proofs/borrowing/src/rc.rs`): if the set of a mutable argument
+  of a `Call` has only the root group of handle `h`, then in each state of the
+  invariant the argument points to the root of `h`, so `fp_handle` holds.
+  `thm_cell_moves_rc` gives this on each step of a run at such a node.
+- `ir_rc::spec_rc_moves_ok` now takes the mirror. A move of a borrowed handle at
+  fact node `n` is allowed if the mirror node of `n` is a `Call` with a mutable
+  argument whose groups are only the root group of the handle (`spec_cell_call`,
+  `spec_cell_arg`). The exec `rc_moves_ok` gives it.
+- `thm_ir_rc_no_ub_checked` (`proofs/link/src/rc_link.rs`) now says that each such
+  move is at such a call, and that each step of the run at that call can take the
+  object away from the handle (`fp_handle`). So the run of B1rc can follow the
+  program. `ex_rc_moves_not_vacuous` checks both sides.
+- The glue gives a call that moves a handle (`moved_at` of a variable that the
+  root of the handle owns, or `moved_part` below it) a new mutable reference to the
+  handle itself: a `Borrow` of the handle before the call, with the root group of
+  the handle. It does this only if a variable of the body has a group of the handle
+  below its root, and only if each such variable is in `gen` at the call (else the
+  mirror would invalidate a variable that the facts keep). The guard is the one of
+  the other new references of a call (`embed_errors`, `accepts`). Test
+  `a_move_of_a_borrowed_handle_is_a_call_with_the_handle_itself`.
+
+A move by a copy (`let b = a`) is a `Call` node of the mirror too, so the same
+argument covers it: `moved` of the test
+`a_move_of_a_borrowed_rc_handle_and_a_new_value_get_the_proofs` now gets the
+proofs. A run of B1rc can drop the object at the move and give the new handle the
+same object again (`init`), which is the run of the program.
+
+Mutations: borrowing `rt1` (the set of the argument can have more groups) and `rt2`
+(a shared argument), link `rh1` to `rh4` (a wildcard group, a group below the
+root, a shared argument in the exec check, a node that is not a `Call`), and `rc7`
+again on the new exec check. Each one is caught.
+
+Left (option 3): `184_rc_handle_copy` `main`. Its handles are locals with no handle
+place in the facts, so the glue has no group for a temporary borrow through them.
+
+Coverage: the frame references and the new references of a call took borrowing
+by 5 (to 4930), both by 5 (to 4672), functions by 5 (to 2282), and the soundness
+gap from 75 to 70 (`199_rc_across_row` `read_between`, `cleared_after_last`,
+`other_field_between`, `166_rebind_then_change` `rebind_then_change_another`,
+`47_arg_escape` `keeps_other`). The moves of a handle took borrowing to 4933, both
+to 4674, functions to 2284, and the gap to 68 (`own_handle`,
+`own_handle_cleared`).
 
 ## 7. Estimates and risks
 

@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 59 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1818 verified, 0 errors
+verification results:: 1824 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 25 (`cell_arg`, `cell_call`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1824.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -107,9 +107,9 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `search_link` | 6 | L-search: `thm_search_decides`, `thm_search_accepts` (a reference with no hit has no W0301 error of the spec on the rows), `thm_search_is_the_facts_relation` (the hits are `spec_f_error` of the facts of the mirror theorems), `thm_search_agrees_all` and `thm_search_agrees_pruned` (where the certificate checks pass, the checker has no hit), with the vacuity guard `ex_search_not_vacuous` |
 | `tables_link` | 8 | L-rows: `thm_rows_are_the_tables` (the rows of a relation are the typed facts of the relation of `FnFacts` with the same name), `thm_error_ids_exact` and `thm_checker_errors` (the typed W0301 errors of the checker, from the tables of `FnFacts`, are exactly the W0301 errors of the spec on their row form), `thm_flow_ids_exact`, `thm_cover` (after the driver adds a diagnostic for each index of `uncovered`, an error diagnostic holds each violation), with the vacuity guards `ex_tables_not_vacuous`, `ex_error_ids_not_vacuous` and `ex_cover_not_vacuous` |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
-| `ir_rc` | 23 | Included from `crates/weft-verified/src/` (track P, B1rc: the side table `EmbedRc` of the borrows through `Rc` handles, its check `rc_ok`, and `rc_moves_ok`, no move of a handle that the body borrows through, on the rows of the facts; `weft_check::proof` calls them) |
+| `ir_rc` | 25 | Included from `crates/weft-verified/src/` (track P, B1rc: the side table `EmbedRc` of the borrows through `Rc` handles, its check `rc_ok`, and `rc_moves_ok`, no move of a handle that the body borrows through except at a call with a mutable reference to the handle itself, on the mirror and the rows of the facts; `weft_check::proof` calls them) |
 | `rc` | 46 | Included from `proofs/borrowing/src/` (B1rc: shared `rc` objects that handles own) |
-| `rc_link` | 11 | L2-rc: `thm_ir_rc_no_ub` and `thm_ir_rc_no_ub_checked` (borrows through `Rc` handles), with the vacuity guard `ex_rc_moves_not_vacuous` |
+| `rc_link` | 13 | L2-rc: `thm_ir_rc_no_ub` and `thm_ir_rc_no_ub_checked` (borrows through `Rc` handles), with the vacuity guard `ex_rc_moves_not_vacuous` |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
@@ -766,8 +766,9 @@ does not cover".
 | `lemma_rc_params` | The table gives the parameters of B1rc (`params_ok`): the roots and the handles are locals below `nl`, and no handle is a root. |
 | `lemma_rc_cfg_ok` | If `spec_rc_ok` holds, `rc_cfg_ok` holds on `embed(b)` for each annotation whose sets for each reference are the group sets of the mirror (`ann_groups`). |
 | `thm_ir_rc_no_ub` | If the mirror passes `embed_errors` and its facts pass the W0301 check, no run of `embed(b)` with shared objects (`is_rc_trace` of B1rc) has UB. The proof uses the annotation of the fixpoint of the checker facts (`multi_link::thm_lfp_annotation_checks_m`) and `cfg_soundness_rc`. |
-| `thm_ir_rc_no_ub_checked` | The same with `accepts` in place of the W0301 check on the facts, and with `spec_rc_moves_ok` on the rows of the facts and the map of the body (`rc_moves_ok`): the result also says that no node of the body moves a handle that the body borrows through (`moved_at` of a variable that the root of the handle owns, or `moved_part` below that root). |
-| `ex_rc_moves_not_vacuous` | Vacuity guard: a body that borrows through handle 0 and moves a variable that root 0 owns fails `rc_moves_ok`; with no borrow through a handle, `spec_rc_moves_ok` holds on the same rows. |
+| `thm_ir_rc_no_ub_checked` | The same with `accepts` in place of the W0301 check on the facts, and with `spec_rc_moves_ok` on the mirror, the rows of the facts and the map of the body (`rc_moves_ok`): the result also says that each node of the body that moves a handle that the body borrows through (`moved_at` of a variable that the root of the handle owns, or `moved_part` below that root) is a `Call` of the mirror with a mutable argument that is a reference to the handle itself (`spec_cell_call`), and that each step of the run at that call can take the object away from the handle (`fp_handle`, from `thm_cell_moves_rc` of B1rc). |
+| `lemma_cell_set` | The set of a reference to a handle itself (`spec_cell_arg`: one group, the root group of the handle, not a wildcard group) has only the root group of the handle. |
+| `ex_rc_moves_not_vacuous` | Vacuity guard: a body that borrows through handle 0 and moves a variable that root 0 owns fails `rc_moves_ok` if the mirror node of the move is a `Nop`; with a `Call` with a mutable reference to handle 0 itself there, `spec_rc_moves_ok` holds; with no borrow through a handle, it holds for the `Nop` mirror too. |
 
 The vacuity guards of B1rc are in `proofs/borrowing/src/rc_examples.rs`: a run
 that `rc_cfg_ok` accepts, a run with a `gc` step that it rejects and that has UB,
@@ -778,10 +779,14 @@ group of the handle (a new value of the handle is such a call in the mirror) or
 at a `Free` of the handle (`fp_handle`), and the check rejects a call with a
 result that can give a handle a new value. B1rc does not model a move of a
 handle: in a run the handle would keep its object while the new owner frees it.
-So the verified check `ir_rc::rc_moves_ok` reads the moves on the rows of the
-facts (`moved_at`, `owner`, `moved_part`) and rejects a body that moves a handle
-that it borrows through; `weft_check::proof` puts such a body outside the proofs
-(`RC_MOVED`), and `thm_ir_rc_no_ub_checked` has `spec_rc_moves_ok` as a hypothesis.
+So the glue gives the node that moves a handle that the body borrows through a
+new mutable reference to the handle itself (a `Borrow` of the handle before the
+call). At that call B1rc can take the object away (`thm_cell_moves_rc`). The
+verified check `ir_rc::rc_moves_ok` reads the moves on the rows of the facts
+(`moved_at`, `owner`, `moved_part`) and the mirror node of each move, and rejects
+a body with a move of such a handle at a node that is not such a call;
+`weft_check::proof` puts such a body outside the proofs (`RC_MOVED`), and
+`thm_ir_rc_no_ub_checked` has `spec_rc_moves_ok` as a hypothesis.
 
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
@@ -1506,8 +1511,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 303 mutations make
-the link fail. For 128 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 307 mutations make
+the link fail. For 130 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1832,6 +1837,10 @@ that postcondition.
 | rc5 | B1rc: a borrow through a handle can borrow from any local (no `x == spec_hroot(rc, h)`; spec and exec). | yes | `rc_link.rs` |
 | rc6 | B1rc: a move of a variable that the root of a borrowed handle owns is not a move of the handle (`spec_moves_handle`; spec only). | yes | `rc_link.rs` (`ex_rc_moves_not_vacuous`) |
 | rc7 | B1rc: `rc_moves_ok` does not look at the moved variables (exec only). | no | `weft-verified ir_rc.rs` |
+| rh1 | B1rc: a reference to a handle itself can have a wildcard group (`spec_cell_arg`, `cell_arg`; spec and exec). | yes | `rc_link.rs` (`lemma_cell_set`) |
+| rh2 | B1rc: a reference to a handle itself can have a group below the root of the handle (`spec_cell_arg`, `cell_arg`; spec and exec). | yes | `rc_link.rs` (`lemma_cell_set`) |
+| rh3 | B1rc: `cell_call` accepts a shared argument that is a reference to the handle (exec only). | no | `weft-verified ir_rc.rs` |
+| rh4 | B1rc: a move of a borrowed handle is in B1rc at each node that is not a `Call` (`spec_cell_call`; spec only). | no | `weft-verified ir_rc.rs`, `rc_link.rs` |
 
 ## What stays only tested
 

@@ -17,6 +17,12 @@
 //!   `Free`), and a call with a result has no mutable argument with the
 //!   root group of a handle (the call cannot give a handle a new value).
 //!
+//! [`rc_moves_ok`] checks the moves of the handles on the rows of the facts
+//! (`spec_rc_moves_ok`): a node that moves a handle that the body borrows
+//! through must be a `Call` of the mirror with a mutable argument that is a
+//! reference to the handle itself (`spec_cell_call`). B1rc can take the
+//! object away from the handle at that call (`fp_handle`).
+//!
 //! `proofs/link` includes this file (`proofs/link/src/rc_link.rs`). The
 //! theorem there (`thm_ir_rc_no_ub`) gives: if `embed_errors`, `accepts`
 //! and `rc_ok` pass, no run of the mirror with shared `rc` objects has UB.
@@ -327,27 +333,54 @@ pub open spec fn spec_held_place(rows: FactRows, rc: EmbedRc, p: usize) -> bool 
     p < rows.places@.len() && spec_borrowed(rc, rows.places@[p as int].root)
 }
 
+/// Variable `w` of the mirror is a reference to handle `h` itself: its one
+/// group is the root group of `h` (not a wildcard group).
+pub open spec fn spec_cell_arg(b: EmbedBody, w: usize, h: usize) -> bool {
+    &&& w < b.groups@.len()
+    &&& b.groups@[w as int]@.len() == 1
+    &&& b.groups@[w as int]@[0].root == h
+    &&& b.groups@[w as int]@[0].path@.len() == 0
+    &&& !b.groups@[w as int]@[0].wild
+}
+
+/// The mirror node of node `n` of the facts is a `Call` with a mutable
+/// argument that is a reference to handle `h` itself. B1rc can take the
+/// object away from `h` at that call (`fp_handle`).
+pub open spec fn spec_cell_call(b: EmbedBody, map: Refinement, n: usize, h: usize) -> bool {
+    &&& spec_in_body(map, n)
+    &&& map.node_of@[n as int]->0 < b.nodes@.len()
+    &&& match b.nodes@[map.node_of@[n as int]->0 as int].instr {
+        EmbedInstr::Call { args } => exists|k: int|
+            0 <= k < args@.len() && (#[trigger] args@[k]).1 && spec_cell_arg(b, args@[k].0, h),
+        _ => false,
+    }
+}
+
 /// A node of the body moves the value of a handle that the body borrows
 /// through: `moved_at(V, P)` with `owner(Rt, V)` at the root of the handle,
-/// or `moved_part(M, P)` with `M` below that root.
-pub open spec fn spec_moves_handle(rows: FactRows, map: Refinement, rc: EmbedRc) -> bool {
+/// or `moved_part(M, P)` with `M` below that root. A move at a call with a
+/// mutable argument that is a reference to the handle itself
+/// (`spec_cell_call`) is not such a move: B1rc takes the object away there.
+pub open spec fn spec_moves_handle(b: EmbedBody, rows: FactRows, map: Refinement, rc: EmbedRc) -> bool {
     ||| exists|i: int, j: int|
         0 <= i < rows.moved_at@.len() && 0 <= j < rows.owner@.len() && spec_in_body(map, (#[trigger] rows.moved_at@[i]).1)
             && (#[trigger] rows.owner@[j]).1 == rows.moved_at@[i].0 && spec_held_place(rows, rc, rows.owner@[j].0)
+            && !spec_cell_call(b, map, rows.moved_at@[i].1, rows.places@[rows.owner@[j].0 as int].root)
     ||| exists|i: int|
         0 <= i < rows.moved_part@.len() && spec_in_body(map, (#[trigger] rows.moved_part@[i]).1) && spec_held_place(
             rows,
             rc,
             rows.moved_part@[i].0,
-        )
+        ) && !spec_cell_call(b, map, rows.moved_part@[i].1, rows.places@[rows.moved_part@[i].0 as int].root)
 }
 
 /// B1rc has no move of a handle: a handle keeps its object until a `Free`
 /// of it or a call that changes its root group (`fp_handle`). The body must
-/// not move a handle that it borrows through, else the run of B1rc keeps an
-/// object that the program frees.
-pub open spec fn spec_rc_moves_ok(rows: FactRows, map: Refinement, rc: EmbedRc) -> bool {
-    !spec_moves_handle(rows, map, rc)
+/// not move a handle that it borrows through, except at a call with a
+/// mutable argument that is a reference to the handle itself. Else the run
+/// of B1rc keeps an object that the program frees.
+pub open spec fn spec_rc_moves_ok(b: EmbedBody, rows: FactRows, map: Refinement, rc: EmbedRc) -> bool {
+    !spec_moves_handle(b, rows, map, rc)
 }
 
 /// The handles that the body borrows through, as flags below `len`; `None`
@@ -410,65 +443,114 @@ fn in_body(map: &Refinement, n: usize) -> (r: bool)
     n < map.node_of.len() && map.node_of[n].is_some()
 }
 
-/// Checks that no node of the body moves a handle that the body borrows
-/// through (`spec_rc_moves_ok`), on the rows of the facts and the map of
-/// the body.
-pub fn rc_moves_ok(rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
+/// True if variable `w` of the mirror is a reference to handle `h` itself.
+fn cell_arg(b: &EmbedBody, w: usize, h: usize) -> (r: bool)
     ensures
-        r ==> spec_rc_moves_ok(*rows, *map, *rc),
+        r == spec_cell_arg(*b, w, h),
+{
+    w < b.groups.len() && b.groups[w].len() == 1 && b.groups[w][0].root == h && b.groups[w][0].path.len() == 0
+        && !b.groups[w][0].wild
+}
+
+/// True if the mirror node of node `n` of the facts is a `Call` with a
+/// mutable argument that is a reference to handle `h` itself.
+fn cell_call(b: &EmbedBody, map: &Refinement, n: usize, h: usize) -> (r: bool)
+    ensures
+        r == spec_cell_call(*b, *map, n, h),
+{
+    if !in_body(map, n) {
+        return false;
+    }
+    let Some(m) = map.node_of[n] else {
+        return false;
+    };
+    if m >= b.nodes.len() {
+        return false;
+    }
+    match &b.nodes[m].instr {
+        EmbedInstr::Call { args } => {
+            let mut k: usize = 0;
+            while k < args.len()
+                invariant
+                    k <= args@.len(),
+                    spec_in_body(*map, n),
+                    map.node_of@[n as int] == Some(m),
+                    m < b.nodes@.len(),
+                    b.nodes@[m as int].instr == (EmbedInstr::Call { args: *args }),
+                    forall|k2: int| 0 <= k2 < k ==> !((#[trigger] args@[k2]).1 && spec_cell_arg(*b, args@[k2].0, h)),
+                decreases args@.len() - k,
+            {
+                if args[k].1 && cell_arg(b, args[k].0, h) {
+                    assert(map.node_of@[n as int]->0 == m);
+                    assert(b.nodes@[m as int].instr == EmbedInstr::Call { args: *args });
+                    assert(args@[k as int].1 && spec_cell_arg(*b, args@[k as int].0, h));
+                    let ghost a = b.nodes@[m as int].instr->Call_args;
+                    assert(a == *args);
+                    assert(a@[k as int].1 && spec_cell_arg(*b, a@[k as int].0, h));
+                    assert(exists|k2: int| 0 <= k2 < a@.len() && (#[trigger] a@[k2]).1 && spec_cell_arg(*b, a@[k2].0, h));
+                    return true;
+                }
+                k += 1;
+            }
+            assert(!exists|k2: int| 0 <= k2 < args@.len() && (#[trigger] args@[k2]).1 && spec_cell_arg(*b, args@[k2].0, h));
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Checks the moves of the handles (`spec_rc_moves_ok`).
+///
+/// No node of the body may move a handle that the body borrows through,
+/// except at a call with a mutable argument that is a reference to the
+/// handle itself. The check reads the mirror `m`, the rows of the facts and
+/// the map of the body.
+pub fn rc_moves_ok(m: &EmbedBody, rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
+    ensures
+        r ==> spec_rc_moves_ok(*m, *rows, *map, *rc),
 {
     let Some(b) = borrowed_flags(rc, rows.roots) else {
         return false;
     };
-    // The variables that a place below a borrowed handle root owns.
-    let mut held: Vec<bool> = Vec::new();
-    let mut k: usize = 0;
-    while k < rows.vars
-        invariant
-            k <= rows.vars,
-            held@.len() == k,
-            forall|i: int| 0 <= i < k ==> !held@[i],
-        decreases rows.vars - k,
-    {
-        held.push(false);
-        k += 1;
-    }
-    let mut j: usize = 0;
-    while j < rows.owner.len()
-        invariant
-            j <= rows.owner@.len(),
-            held@.len() == rows.vars,
-            b@.len() == rows.roots,
-            forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
-            forall|j2: int|
-                0 <= j2 < j && spec_held_place(*rows, *rc, (#[trigger] rows.owner@[j2]).0) ==> rows.owner@[j2].1 < held@.len()
-                    && held@[rows.owner@[j2].1 as int],
-        decreases rows.owner@.len() - j,
-    {
-        let (rt, v) = rows.owner[j];
-        if !free_place(rows, b.as_slice(), rt) {
-            if v >= held.len() {
-                return false;
-            }
-            held.set(v, true);
-        }
-        j += 1;
-    }
     let mut i: usize = 0;
     while i < rows.moved_at.len()
         invariant
             i <= rows.moved_at@.len(),
-            held@.len() == rows.vars,
-            forall|j2: int|
-                0 <= j2 < rows.owner@.len() && spec_held_place(*rows, *rc, (#[trigger] rows.owner@[j2]).0) ==> rows.owner@[j2].1 < held@.len()
-                    && held@[rows.owner@[j2].1 as int],
-            forall|i2: int|
-                0 <= i2 < i && spec_in_body(*map, (#[trigger] rows.moved_at@[i2]).1) ==> rows.moved_at@[i2].0 < held@.len() && !held@[rows.moved_at@[i2].0 as int],
+            b@.len() == rows.roots,
+            forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
+            forall|i2: int, j2: int|
+                0 <= i2 < i && 0 <= j2 < rows.owner@.len() && spec_in_body(*map, (#[trigger] rows.moved_at@[i2]).1)
+                    && (#[trigger] rows.owner@[j2]).1 == rows.moved_at@[i2].0 && spec_held_place(*rows, *rc, rows.owner@[j2].0)
+                    ==> spec_cell_call(*m, *map, rows.moved_at@[i2].1, rows.places@[rows.owner@[j2].0 as int].root),
         decreases rows.moved_at@.len() - i,
     {
         let (v, n) = rows.moved_at[i];
-        if in_body(map, n) && (v >= held.len() || held[v]) {
-            return false;
+        if in_body(map, n) {
+            let mut j: usize = 0;
+            while j < rows.owner.len()
+                invariant
+                    i < rows.moved_at@.len(),
+                    j <= rows.owner@.len(),
+                    (v, n) == rows.moved_at@[i as int],
+                    spec_in_body(*map, n),
+                    b@.len() == rows.roots,
+                    forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
+                    forall|j2: int|
+                        0 <= j2 < j && (#[trigger] rows.owner@[j2]).1 == v && spec_held_place(*rows, *rc, rows.owner@[j2].0)
+                            ==> spec_cell_call(*m, *map, n, rows.places@[rows.owner@[j2].0 as int].root),
+                decreases rows.owner@.len() - j,
+            {
+                let (rt, w) = rows.owner[j];
+                if w == v && !free_place(rows, b.as_slice(), rt) && (rt >= rows.places.len() || !cell_call(
+                    m,
+                    map,
+                    n,
+                    rows.places[rt].root,
+                )) {
+                    return false;
+                }
+                j += 1;
+            }
         }
         i += 1;
     }
@@ -479,20 +561,20 @@ pub fn rc_moves_ok(rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
             b@.len() == rows.roots,
             forall|h: usize| #[trigger] spec_borrowed(*rc, h) ==> h < b@.len() && b@[h as int],
             forall|i2: int|
-                0 <= i2 < i && spec_in_body(*map, (#[trigger] rows.moved_part@[i2]).1) ==> !spec_held_place(*rows, *rc, rows.moved_part@[i2].0),
+                0 <= i2 < i && spec_in_body(*map, (#[trigger] rows.moved_part@[i2]).1) && spec_held_place(*rows, *rc, rows.moved_part@[i2].0)
+                    ==> spec_cell_call(*m, *map, rows.moved_part@[i2].1, rows.places@[rows.moved_part@[i2].0 as int].root),
         decreases rows.moved_part@.len() - i,
     {
-        let (m, n) = rows.moved_part[i];
-        if in_body(map, n) && !free_place(rows, b.as_slice(), m) {
+        let (q, n) = rows.moved_part[i];
+        if in_body(map, n) && !free_place(rows, b.as_slice(), q) && (q >= rows.places.len() || !cell_call(
+            m,
+            map,
+            n,
+            rows.places[q].root,
+        )) {
             return false;
         }
         i += 1;
-    }
-    assert(!spec_moves_handle(*rows, *map, *rc)) by {
-        assert forall|i2: int, j2: int|
-            0 <= i2 < rows.moved_at@.len() && 0 <= j2 < rows.owner@.len() && spec_in_body(*map, (#[trigger] rows.moved_at@[i2]).1)
-                && (#[trigger] rows.owner@[j2]).1 == rows.moved_at@[i2].0 implies !spec_held_place(*rows, *rc, rows.owner@[j2].0) by {
-        }
     }
     true
 }

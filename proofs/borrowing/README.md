@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 429 verified, 0 errors     (about 80 s)
+verification results:: 431 verified, 0 errors     (about 80 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -32,7 +32,7 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B4. Task separation, held groups, straight-line | proved | `task_soundness_held` | `tasks.rs` |
 | B4+. Task separation by accesses, on CFGs, with spawn and join | proved | `task_soundness`, `task_soundness_spawn` | `tasks_cfg.rs` |
 | Gap 4. Callee bodies (modular soundness): a checked body gives a `callee_effect` | proved | `modular_soundness` | `modular.rs` |
-| B1rc. Shared `rc` objects that their handles keep alive (a borrow through an `Rc` handle) | proved | `cfg_soundness_rc`; `lemma_removed`, `lemma_plain_node`, `lemma_rc_node`, `lemma_gc` | `rc.rs`, `rc_examples.rs` |
+| B1rc. Shared `rc` objects that their handles keep alive (a borrow through an `Rc` handle) | proved | `cfg_soundness_rc`, `thm_cell_moves_rc`; `lemma_removed`, `lemma_cell_fp`, `lemma_plain_node`, `lemma_rc_node`, `lemma_gc` | `rc.rs`, `rc_examples.rs` |
 
 Each milestone has examples that guard against vacuity: an accepted program, a rejected
 program, a concrete run of the rejected program that has UB (the rule is necessary), and
@@ -321,13 +321,21 @@ program has UB (the object goes away with `a` by `gc`, then the read hits it); a
 run of the accepted program, with `adopt` and two `init` steps, meets each
 hypothesis of `cfg_soundness_rc`.
 
-Limits. B1rc has no move of a handle: a handle keeps its object until a `Free` of
-it or a mutable call argument at its root group (`fp_handle`). After a move the new
-owner can free the object while the moved handle still holds it in the run, so the
-run of B1rc is not the run of the program. The verified check `ir_rc::rc_moves_ok`
-(on the rows of the facts) puts a body that moves a handle that it borrows through
-outside the proofs, and the link theorem `thm_ir_rc_no_ub_checked` has it as a hypothesis.
-A new value of a handle is a call that changes its root group in the mirror. Handles in fields and behind references are not
+Moves of a handle. B1rc has no move of a handle: a handle keeps its object until a
+`Free` of it or a mutable call argument at its root group (`fp_handle`). After a move
+the new owner can free the object. If the handle still held it in the run, the run of
+B1rc would not be the run of the program. So a move must be at a call that can take
+the object away. `lemma_cell_fp`: if the set of a mutable argument of a `Call` has
+only the root group of handle `h`, then in each state of the invariant (`rc_inv`)
+the argument points to the root of `h`, and `fp_handle` holds. `thm_cell_moves_rc`
+gives this on each step of a run at such a node. So the run can drop the object of
+`h` there, as the program does. The glue gives the node that moves a handle that the
+body borrows through a new mutable reference to the handle itself. The verified check
+`ir_rc::rc_moves_ok` (on the mirror and the rows of the facts) puts a body with each
+other move of such a handle outside the proofs, and the link theorem
+`thm_ir_rc_no_ub_checked` has it as a hypothesis.
+
+Limits. A new value of a handle is a call that changes its root group in the mirror. Handles in fields and behind references are not
 handles of B1rc: a borrow through them is outside the mirror.
 
 ### Load (a reference that a referent holds; track P)
