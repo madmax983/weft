@@ -14823,6 +14823,91 @@ That needs a change of the model.
 Coverage: effects 5222 to 5225, both 4652 to 4655, functions 2265 to 2268,
 the soundness gap 87 to 84.
 
+### The IR stores of the homes as built (track P)
+
+Parts 1 and 2 of "The IR stores of the homes: a plan", in one PR: both
+are in `factgen`, and the IR builder does not change. The new module
+`factgen::stores` gives two inputs for a check of the store premise of
+`thm_glue_w0301_homes`. No check, rule or verdict changes.
+
+- The map from the IR to the nodes. The node table (`Emitted::table`) gives
+  each IR location (body, block, statement or terminator, phase and abort
+  destination) its fact node. `stores::fact_keys` keeps the inverse map,
+  and refuses a table that gives one fact node to two locations.
+  `embed::mirrors` now makes the map one time for each component and gives
+  it to `one_body`, which made it and dropped it before. A table that is not
+  injective puts each body of the component out ("one fact node for two IR
+  locations"). `Mirrored::keys` keeps the IR location of each node of a
+  mirror (`stores::node_keys`). The entry node of an island and a node
+  that the mirror adds have none.
+- The stores. `stores::ir_stores` lists each node of a mirror whose IR
+  location writes a place, from the IR only (not from the bindings of the
+  facts). The module doc gives the list: `Main` of an assignment, of `Live`
+  and of `Dead`; `Ret` of a call, a `perform`, a `resume`, a `join` and a
+  `fork`; `Exit` of a `handle` and of a `scope`; `PostValue` of a
+  `handle`; `Main` of `IterNext` and of a `spawn` with a destination; and
+  `AbortValue` (the destination of the `handle` of the handler). A store
+  goes to the storage of a root of the facts (`StoreTo::Root`), through
+  the value of a local (`Through`: a step through a reference, a `Box`
+  or an `Rc`), or to a local with no root (`Untracked`: no place of the
+  facts is in its storage). A `Copy` node copies frames (`Frames`).
+  `refs` is true when the value can hold a reference.
+
+Test: `the_ir_locations_and_the_stores_of_each_mirror_are_total`
+(`crates/weft-check/tests/ir_stores.rs`). On each component of the
+corpus in scope (3082 components, 5292 mirrors, 115927 fact nodes):
+
+- the table is injective;
+- each fact node of a mirror, but the entry node, has an IR location
+  (total), and each location is at one node of the mirror;
+- `Mirrored::keys` is `node_keys`;
+- each store is at its node, and each `Root` is a root of the facts;
+- the root of each store that is not `Through` or `Frames` is the root
+  that α gives the written place (`alpha::alpha` on copies of the tables):
+  65315 stores. A store into a local with no root gets a new root from α;
+- the list is complete: each binding of the facts (`rebound_at`) of a
+  version of a local at a node of a mirror with an IR location is a store
+  at that node into the storage of the local (22890 bindings). The 44
+  other bindings are of a captured local (`Kept`, `ByRef`) at a call, a
+  `perform`, a `spawn` or a `fork`: other code (the closure) writes it,
+  and the mirror states that change (`spec_touches`), as the B1 step of
+  a call does.
+
+A `Kept` capture (`env.k = v` in a closure body) is the cell of the
+variable of the maker, as in α: in instantiated facts the walk goes on to
+the place of the maker, else the store goes to the `Capture` root of the
+capture (`Roots::capture_of`). A store below a `ByRef` capture is through
+a reference, and a capture of the environment of a copy region can be the
+cell of more than one variable, so both are `Through`. (Review of PR #294:
+before, the store went to the root of the environment local.)
+
+The review of PR #294 also found stores that the first list did not
+have: the wait of a scope gives each task with no handle its result
+(`ScopeWait`). The check of completeness above found more: the start of
+a handled body writes its capability local, the start of a scope body
+its scope capability, and a `spawn` with no handle the result local of
+the task. The list has these now.
+
+The stores: 65650 in all (10386 `Alloc` and 21247 `Free` of a root,
+12034 values into a root, 164 through a local, 171 `Frames`, and 21649
+at a local with no root). The test prints how many stores the premise
+covers now: of the 6443 stores into a root of a value that can hold a
+reference (a reference or a function value: a closure can capture a
+reference; review of PR #294), 4264 are a binding of a variable with
+that home or a node that changes the root. In the mirrors with a load,
+97 of 99 are covered. The others (mostly at a `Nop` node: the mirror
+does not follow a value with no reference variable, as a closure value
+that no node runs) are for part 4: the validator checks the roots that
+a load reads, and it must refuse a mirror where such a store is not
+explained.
+
+Next: parts 3 to 5 in one PR. Part 3 is a Verus model of the stores of a
+mirror (a list of the node and the root of each store). Part 4 is the exec
+check of each store against the homes (`stores` or `spec_touches` of
+`held_link`). Part 5 is a theorem that the check gives the store premise,
+so that `held_link` no longer takes it. Without a consumer, the model of
+part 3 alone has nothing to prove, so it is not in this PR.
+
 ### One-place wildcard places as wildcard groups (track P)
 
 The result of a call with no stated place is a one-place wildcard place

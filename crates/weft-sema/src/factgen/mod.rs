@@ -62,6 +62,7 @@ pub mod nodes;
 pub mod prune;
 pub mod rels;
 pub mod seeds;
+pub mod stores;
 pub mod templates;
 pub mod vars;
 

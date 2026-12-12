@@ -1341,6 +1341,11 @@ pub struct Mirrored {
     /// and the borrows through a handle (`rc_table`). Empty when the body
     /// is not in the fragment.
     pub rc: EmbedRc,
+    /// The IR location of each node of the mirror
+    /// (`super::stores::node_keys`): `None` for the entry node and for a
+    /// node that the mirror adds. Empty when the body is not in the
+    /// fragment.
+    pub keys: Vec<Option<NodeKey>>,
 }
 
 /// The nodes of a mirror that borrow through an `Rc` handle, each with the
@@ -1740,6 +1745,11 @@ pub fn mirrors(
     let (mut one, mut one_fine) = (None, None);
     let locals = locals_of(c);
     let fact_homes = homes_of(c, &locals);
+    // The IR location of each fact node. The node table must give each
+    // fact node at most one location, else the mirror cannot name the IR
+    // statement of a node.
+    let fact_keys =
+        super::stores::fact_keys(c).map_err(|_| "one fact node for two IR locations")?;
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
         let nodes = members.get(i).cloned().unwrap_or_default();
@@ -1748,7 +1758,7 @@ pub fn mirrors(
         } else {
             one_body(
                 p,
-                c,
+                (c, &fact_keys),
                 gen,
                 (&gs, &locals, &changed, &full),
                 (b, i == 0),
@@ -1765,7 +1775,7 @@ pub fn mirrors(
                 let (fgs, fchanged, ffull) = fine.get_or_insert_with(|| groups(f, true, false));
                 match one_body(
                     p,
-                    c,
+                    (c, &fact_keys),
                     gen,
                     (fgs, &locals, fchanged, ffull),
                     (b, i == 0),
@@ -1829,7 +1839,7 @@ pub fn mirrors(
             }
             Err(why) => (Err(why), VarMap::new(), Vec::new(), Vec::new(), no_rc()),
         };
-        out.push(Mirrored {
+        let mut one = Mirrored {
             vars,
             landings,
             homes,
@@ -1840,7 +1850,10 @@ pub fn mirrors(
                 .filter_map(|n| u32::try_from(n).ok().map(NodeId))
                 .collect(),
             mirror,
-        });
+            keys: Vec::new(),
+        };
+        one.keys = super::stores::node_keys(&fact_keys, &one);
+        out.push(one);
     }
     Ok(out)
 }
@@ -2469,7 +2482,7 @@ fn closure_values(
 #[allow(clippy::too_many_lines)]
 fn one_body(
     p: &weft_ir::Program,
-    c: &Component,
+    (c, fact_keys): (&Component, &BTreeMap<NodeId, NodeKey>),
     gen: &BTreeSet<(VarId, NodeId)>,
     (all_groups, locals, mut_groups, full): VarInfo<'_>,
     (body_id, top): (BodyId, bool),
@@ -2480,12 +2493,11 @@ fn one_body(
     let e = &c.emitted;
     let body = p.bodies.get(body_id.index()).ok_or("no body")?;
     let local: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
-    let mut keys: BTreeMap<usize, NodeKey> = BTreeMap::new();
-    for (k, n) in e.table.iter() {
-        if local.contains_key(&n.index()) {
-            keys.insert(n.index(), *k);
-        }
-    }
+    let keys: BTreeMap<usize, NodeKey> = fact_keys
+        .iter()
+        .filter(|(n, _)| local.contains_key(&n.index()))
+        .map(|(n, k)| (n.index(), *k))
+        .collect();
     // The variables that the facts touch in the island, with a group.
     let mut touched: BTreeSet<VarId> = BTreeSet::new();
     for &(v, n) in f.rebound_at.iter().chain(&f.uses).chain(gen) {
