@@ -1,0 +1,17 @@
+// Track P F16o2 (bad): a `resume` in the handled body of `Log`, inside the
+// clause of `get`, gives the handled computation of `Get` a closure that
+// performs `Log`. The closure leaves its handler (W0313, as the old
+// pipeline).
+effect Log { fn log(msg: String) }
+effect Get { fn get() -> fn() }
+fn resume_escapes() {
+    handle Get {
+        fn get() {
+            handle Log { fn log(m) { resume(()) } } in resume(|| log("late"))
+        }
+    } in {
+        let f = get()
+        f()
+    }
+}
+fn main() { resume_escapes() }
