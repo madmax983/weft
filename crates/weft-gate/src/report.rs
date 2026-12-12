@@ -10,7 +10,7 @@
 //! (`crate::snapshot::check_both`). From plan stage R3 the old pipeline is
 //! gone: the `old` record is a copy of the `ir` record, or the record of a
 //! committed baseline. The report gives the coverage: the share of the
-//! programs of each set in scope (not refused, W0708).
+//! programs of each set in scope (not refused: no W0708 of the program).
 //!
 //! From stage G6 on, the report also compares the old records with the
 //! baseline of the tier ([`Report::compare_baseline`], `crate::baseline`), and
@@ -819,7 +819,7 @@ pub fn run_with_old(
                 }
                 _ => o.record.pipeline = Pipeline::Old.name().to_string(),
             }
-            let in_scope = !ir.record.diagnostics.iter().any(|d| d.0 == REFUSED);
+            let in_scope = !ir.refused;
             let b = snapshot::Both {
                 old: o,
                 ir,
@@ -894,10 +894,6 @@ pub fn run_with_old(
     }
     Ok(report)
 }
-
-/// The code of the refusal of the `ir` pipeline (W0708, ADR 0016): a program
-/// with it is not in scope.
-const REFUSED: &str = "W0708";
 
 /// Runs the gate on tier 1 of the repository `repo`: the manifest of the
 /// tier-1 roots, the committed oracle cache (`tests/gate/oracle-ir.tsv`), and

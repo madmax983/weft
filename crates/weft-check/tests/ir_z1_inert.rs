@@ -70,6 +70,29 @@ fn result(src: &str) -> Run {
     }
 }
 
+/// The unit and the span of a diagnostic as [`text`] gives it.
+fn place(d: &str) -> Option<(&str, usize, usize)> {
+    let mut w = d.split(' ');
+    let _code = w.next()?;
+    let unit = w.next()?;
+    let (lo, hi) = w.next()?.split_once("..")?;
+    Some((unit, lo.parse().ok()?, hi.parse().ok()?))
+}
+
+/// True if `d` is a W0708 of one function (`weft_check::driver::FN_REFUSED`)
+/// and a note of Z1 in `notes` is inside the span of that function.
+fn own_note(d: &str, notes: &[String]) -> bool {
+    if !d.contains(weft_check::driver::FN_REFUSED) {
+        return false;
+    }
+    let Some((unit, lo, hi)) = place(d) else {
+        return false;
+    };
+    notes
+        .iter()
+        .any(|n| place(n).is_some_and(|(u, a, b)| u == unit && lo <= a && b <= hi))
+}
+
 #[test]
 fn the_rules_of_z1_change_no_program_that_is_in_scope_without_them() {
     let files = [
@@ -101,8 +124,13 @@ fn the_rules_of_z1_change_no_program_that_is_in_scope_without_them() {
         assert!(off.notes.is_empty(), "{f}: Z1 is off");
         // No diagnostic goes away or moves, and each new one is a note of
         // Z1.
+        // A W0708 of one function (`driver::hidden_refusals`) goes away when
+        // Z1 gives that function an error of its own.
         for d in &off.diags {
-            assert!(on.diags.contains(d), "{f}: Z1 removes {d}");
+            assert!(
+                on.diags.contains(d) || own_note(d, &on.notes),
+                "{f}: Z1 removes {d}"
+            );
         }
         for d in &on.diags {
             assert!(

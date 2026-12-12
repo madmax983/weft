@@ -14591,6 +14591,40 @@ effects mirror has 5419 of 5466 bodies in the fragment (5207 accepted, 212
 rejected). The reason "an
 abort path that comes back to the normal path" has no body now.
 
+### Refusals of one function in a rejected program as built (track P)
+
+A program with a construct that the facts do not model goes to
+`check_pending` (stage R0g). When the facts find an error, the driver
+rejects the program with these errors. Before this stage the refusal of a
+function with no full facts went away: an error of another function hid
+it. This is the pattern of the W0314 fix of #280. The soundness gap counted
+these functions, because no diagnostic named them.
+
+Now `driver::hidden_refusals` gives W0708 at the declaration of each such
+function, at each return of `check_pending` that rejects the program. The
+message starts with `driver::FN_REFUSED` ("the checker does not support a
+construct of this function") and gives the reason of
+`factgen::components_split`. The rules:
+
+- The driver adds the diagnostic only to a program that it rejects
+  (`!ir.ok()`). It removes no diagnostic, and the verdict does not change.
+- A function that has an error of its own gets no W0708.
+- A W0708 of one function is no refusal of the program:
+  `Checked::refused` is false, the gate keeps the program in scope
+  (`snapshot::Outcome::refused`), and `weft check` writes no note of the
+  refusal.
+
+Tier 1: 157 programs get 200 such diagnostics. The ledger accepts the 123
+probes that change (stage F16b). The gate puts 7729 of 8262 programs in
+scope: 533 programs are refused. The corpus markers of 122, 123, 207, 62,
+63, 67, 71, 84 and 198 name the 13 functions.
+
+Coverage: soundness gap 111 to 86 bodies. The 25 bodies are now correctly
+refused (`GapClass::Refused`).
+
+Test: `a_task_resume_is_correctly_refused_not_a_gap`
+(`crates/weft-check/tests/proof_coverage.rs`) and the corpus.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

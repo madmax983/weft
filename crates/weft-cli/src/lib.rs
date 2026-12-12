@@ -411,11 +411,14 @@ fn finish_diags(pkg: &Package, checked: &mut Checked) {
 fn check_flags(f: &Flags) -> Result<(Package, Checked, String)> {
     let path = Path::new(path_arg(f)?);
     let (pkg, c) = check_path_with(path, f.profile, f.groups)?;
+    // A rejected program with a construct that the facts do not model gets
+    // a W0708 of the function, with the reason in its message, and no note.
     let note = c
         .analysis
         .ir_scope
         .as_ref()
         .and_then(|s| s.fallback.as_ref())
+        .filter(|_| c.refused())
         .map_or_else(String::new, |why| {
             format!("note: the checker refuses the program (W0708): {why}\n")
         });

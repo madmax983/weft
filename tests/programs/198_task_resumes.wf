@@ -24,7 +24,7 @@ fn in_fork() / par {
     print(r)
 }
 
-fn in_sim() / clock {
+fn in_sim() / clock {   //~ W0708
     let r = handle Ask {
         fn ask() {
             sim.run(seed: 1) { let v = resume(1); print("in sim {v}") }
@@ -37,7 +37,7 @@ fn in_sim() / clock {
     print(r)
 }
 
-fn main() / par, clock {
+fn main() / par, clock {   //~ W0708
     in_task()
     in_fork()
     in_sim()

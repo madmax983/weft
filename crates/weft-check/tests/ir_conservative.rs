@@ -149,7 +149,7 @@ fn rule_d_a_capability_closure_cannot_leave_its_handler() {
 fn rule_e_a_nested_task_run_cannot_run_a_once_value_twice() {
     twins(
         "e1_nested_once_bad.wf",
-        &[("W0502", 8)],
+        &[("W0502", 8), ("W0708", 5)],
         "e1_nested_once_ok.wf",
         false,
     );
@@ -175,7 +175,7 @@ fn rule_f_a_once_continuation_cannot_resume_twice_in_a_scope_body() {
 fn rule_g_an_error_that_does_not_need_the_failed_body_is_final() {
     twins(
         "g1_other_body_bad.wf",
-        &[("W0301", 11)],
+        &[("W0301", 11), ("W0708", 13)],
         "g1_other_body_ok.wf",
         false,
     );
@@ -266,13 +266,33 @@ fn the_review_probes_of_z1_keep_the_verdict_of_the_old_pipeline() {
     // `reg` as a task, after `f` frees `x` (W0405). ADR 0012, map N2: a
     // later run of code of a caller (a `fail` of `join`, a second run of
     // `m`) can change the places that a result of code of a caller points
-    // into (W0301).
+    // into (W0301). A function with no full facts in these rejected programs
+    // gets its own W0708 (`driver::hidden_refusals`).
     for (name, want) in [
-        ("rv_g01_fp_a01_ok.wf", vec![("W0405".to_string(), 7)]),
-        ("rv_g02_fp_a03_ok.wf", vec![("W0301".to_string(), 14)]),
+        (
+            "rv_g01_fp_a01_ok.wf",
+            vec![
+                ("W0405".to_string(), 7),
+                ("W0708".to_string(), 9),
+                ("W0708".to_string(), 16),
+            ],
+        ),
+        (
+            "rv_g02_fp_a03_ok.wf",
+            vec![
+                ("W0301".to_string(), 14),
+                ("W0708".to_string(), 16),
+                ("W0708".to_string(), 19),
+            ],
+        ),
         (
             "rv_g03_fp_tw_ok.wf",
-            vec![("W0301".to_string(), 3), ("W0301".to_string(), 3)],
+            vec![
+                ("W0301".to_string(), 3),
+                ("W0301".to_string(), 3),
+                ("W0708".to_string(), 4),
+                ("W0708".to_string(), 10),
+            ],
         ),
     ] {
         let (got, fallback) = codes(name);
@@ -293,8 +313,12 @@ fn the_review_probes_of_z1_keep_the_verdict_of_the_old_pipeline() {
     }
     // Round 2: the true W0502 of the check at the call of `two` stays, also
     // with the W0502 of rule E at the same span with the same text: the
-    // program is in scope without Z1, as in main.
+    // program is in scope without Z1, as in main. The function with no full
+    // facts gets its own W0708 (`driver::hidden_refusals`).
     let (got, fallback) = codes("rv2_n06_collide_e_bad.wf");
     assert!(fallback.is_none(), "{fallback:?}");
-    assert_eq!(got, vec![("W0502".to_string(), 20)]);
+    assert_eq!(
+        got,
+        vec![("W0502".to_string(), 20), ("W0708".to_string(), 13)]
+    );
 }

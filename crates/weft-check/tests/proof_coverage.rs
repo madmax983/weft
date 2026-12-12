@@ -49,7 +49,7 @@ use weft_sema::Options;
 /// with the change of each place brought in 6 more. Split sides as the group
 /// of the elements and inline fields as groups of their own (fine labels)
 /// brought in 19 more.
-const BORROWING_BODIES: usize = 4906;
+const BORROWING_BODIES: usize = 4912;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -65,7 +65,7 @@ const BORROWING_BODIES: usize = 4906;
 /// capture of a continuation into a closure value (`Capture` of the effects
 /// mirror, plan stage F16) brought in 20 clauses that make a closure with
 /// their continuation. Program 269 brought in 7 more.
-const EFFECTS_BODIES: usize = 5214;
+const EFFECTS_BODIES: usize = 5219;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -76,8 +76,9 @@ const EFFECTS_BODIES: usize = 5214;
 /// uses and the copy rule with `spec_held` moved the last 5 bodies: three
 /// with W0302 or W0502 of a linear value, two with the second and the
 /// third rules of W0503. The capture of a continuation (plan stage F16)
-/// moved one clause with W0502 here.
-const EFFECTS_BY_MODEL: usize = 212;
+/// moved one clause with W0502 here. The bad cases of
+/// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one.
+const EFFECTS_BY_MODEL: usize = 213;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
@@ -86,11 +87,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4644;
+const PROVED_BODIES: usize = 4649;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2263;
+const PROVED_FUNCTIONS: usize = 2264;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -102,12 +103,15 @@ const PROVED_FUNCTIONS: usize = 2263;
 /// Z1 in a program that the check rejects for another error moved 12 bodies
 /// to correctly refused (W0314 of `122_cont_escape` and `84_task_stores`).
 /// Fine labels moved 8 bodies out of the gap (`01_places` `tick` and
-/// `03_modes` `heal_all` among them). The W0503 of a `resume` whose run a
-/// later run of a waiting clause copies (`copied_resumes`) moved
-/// `63_suspension` `at_resume_clause` body 1 to correctly refused; program
-/// 270 adds two clean clause bodies that the effects mirror keeps out
-/// (`once_only` and `local_inner`), so the count is one more.
-const GAP_BODIES: usize = 112;
+/// `03_modes` `heal_all` among them). The W0708 of one function in a
+/// rejected program (`driver::hidden_refusals`: a function whose facts are
+/// not full, where an error of another function hid the refusal) moved 25
+/// bodies to correctly refused. The W0503 of a `resume` whose run a later
+/// run of a waiting clause copies (`copied_resumes`) moved `63_suspension`
+/// `at_resume_clause` body 1 to correctly refused; program 270 adds two
+/// clean clause bodies that the effects mirror keeps out (`once_only` and
+/// `local_inner`), so the count is one more.
+const GAP_BODIES: usize = 87;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -209,9 +213,10 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
 /// A task or a fork branch that resumes a continuation of this task is a
 /// static error (W0314, rule A of plan stage R0z). Its bodies have no proof
 /// (their facts are not full), but they are correctly refused, not a gap:
-/// the error is in their own function. `in_sim` of the same program has no
-/// error of its own, so it stays in the gap: an error in another function
-/// does not count.
+/// the error is in their own function. In the same program the facts of
+/// `in_sim` are not full either (R-RT-TASK). The program is rejected, so
+/// the driver reports that refusal in `in_sim` (W0708 of one function,
+/// `driver::hidden_refusals`), and `in_sim` is correctly refused too.
 #[test]
 fn a_task_resume_is_correctly_refused_not_a_gap() {
     let src = corpus_program("198_task_resumes.wf");
@@ -236,8 +241,20 @@ fn a_task_resume_is_correctly_refused_not_a_gap() {
     }
     let sim = class_of("in_sim");
     assert!(
-        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::FnCleanProgramRejected),
+        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::Refused),
         "in_sim: {sim:?}"
+    );
+    assert!(
+        c.diags
+            .iter()
+            .any(|d| d.code == weft_syntax::diag::Code::W0708
+                && d.message.starts_with(weft_check::driver::FN_REFUSED)),
+        "{:?}",
+        c.diags
+    );
+    assert!(
+        !c.refused(),
+        "a W0708 of one function is no refusal of the program"
     );
     // In a program with no error, no body is refused.
     let clean = "fn plain() { let v = Vec.new()\n v.push(1)\n print(v.len()) }\n\

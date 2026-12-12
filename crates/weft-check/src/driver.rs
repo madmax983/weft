@@ -32,9 +32,13 @@ impl Checked {
 
     /// Returns true if the `ir` pipeline refuses the program (W0708, ADR
     /// 0016): the checker did not run on its facts, so [`Checked::reports`]
-    /// is empty.
+    /// is empty. A W0708 of one function (`hidden_refusals`) is not a
+    /// refusal of the program: the checker ran on the program, and rejects
+    /// it.
     pub fn refused(&self) -> bool {
-        self.diags.iter().any(|d| d.code == Code::W0708)
+        self.diags
+            .iter()
+            .any(|d| d.code == Code::W0708 && !d.message.starts_with(FN_REFUSED))
     }
 
     /// Returns the codes of all diagnostics, in order.
@@ -83,6 +87,73 @@ fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why:
     let mut c = check_bodies(view, files);
     c.analysis = analysis.clone();
     c
+}
+
+/// The start of the message of a W0708 of one function (`hidden_refusals`).
+pub const FN_REFUSED: &str = "the checker does not support a construct of this function";
+
+/// The span of the declaration of body `i` of `a`, with its unit: the item
+/// of a function or the block of a test. `None` if the declaration is not
+/// found.
+pub(crate) fn decl_span(a: &Analysis, i: usize) -> Option<(usize, weft_syntax::ast::Span)> {
+    let decl = a.decls.get(i)?;
+    let prog = &a.program;
+    let span = if let Some(f) = decl.func {
+        prog.fns.get(f.0)?.span
+    } else {
+        // The tests come after the functions, in the order of
+        // `Program::tests`.
+        let fns = a.decls.iter().filter(|d| d.func.is_some()).count();
+        prog.tests.get(i.checked_sub(fns)?)?.span
+    };
+    Some((decl.unit, span))
+}
+
+/// Adds a W0708 to each function of a rejected program whose facts are not
+/// full, if the function has no error of its own.
+///
+/// A program with a construct that the facts do not model (stage R0g) is
+/// refused (W0708) only if the check of its facts finds no error. If the
+/// check finds an error in another function, the program is rejected, and
+/// the refusal does not show. Then a function with no full facts would
+/// look clean, but the checker does not accept it alone either. The
+/// components with no full facts ([`weft_sema::factgen::components_split`])
+/// show which functions: a function whose body has a construct with no full
+/// facts, and a function that reaches one through a call. Each gets an
+/// error W0708 at its declaration, with the reason. The program stays
+/// rejected, and no other diagnostic changes. A program with no split (a
+/// note of the whole program) gets no such error.
+fn hidden_refusals(analysis: &Analysis, ir: &mut Checked) {
+    if ir.ok() {
+        return;
+    }
+    let Some(split) = weft_sema::factgen::components_split(analysis) else {
+        return;
+    };
+    let mut add = Vec::new();
+    for (&i, why) in &split.outside {
+        let Some((unit, span)) = decl_span(analysis, i) else {
+            continue;
+        };
+        let own = ir.diags.iter().any(|d| {
+            d.severity == Severity::Error
+                && d.unit == unit
+                && span.lo <= d.span.lo
+                && d.span.lo < span.hi
+        });
+        if own {
+            continue;
+        }
+        let mut d = Diagnostic::error(Code::W0708, format!("{FN_REFUSED}: {why}"), span);
+        d.unit = unit;
+        add.push(d);
+    }
+    if add.is_empty() {
+        return;
+    }
+    ir.diags.extend(add);
+    ir.diags
+        .sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
 }
 
 /// Checks a program with a construct that the facts of the `ir` pipeline
@@ -152,6 +223,7 @@ fn check_pending(
             let mut ir = check_bodies(view, files);
             add_z1(&mut ir, z1);
             if !ir.ok() && z1_on {
+                hidden_refusals(&analysis, &mut ir);
                 return in_scope(ir);
             }
         } else {
@@ -171,6 +243,7 @@ fn check_pending(
                 let mut c = check_bodies(pv, files);
                 if !c.ok() && covers_errors(&c, &ir) {
                     add_z1(&mut c, z1);
+                    hidden_refusals(&analysis, &mut c);
                     return c;
                 }
             }
@@ -179,6 +252,7 @@ fn check_pending(
             // must not hide it (`tests/programs/269_z1_beside_error.wf`).
             if !ir.ok() {
                 add_z1(&mut ir, z1);
+                hidden_refusals(&analysis, &mut ir);
                 return ir;
             }
             // The facts without the copies find no error: the facts of the
@@ -196,6 +270,7 @@ fn check_pending(
             // Without Z1 the program is refused (W0708) here.
             if z1.iter().any(|d| d.severity == Severity::Error) {
                 add_z1(&mut ir, z1);
+                hidden_refusals(&analysis, &mut ir);
                 return in_scope(ir);
             }
             // The marker forms of plan stages R0z C10, NREF and RCODE-P3: the

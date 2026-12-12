@@ -9,7 +9,8 @@ fn f7 spent_first() -> () / main.Choice: b17
 fn f8 local_inner() -> (): b20
 fn f9 other_waits() -> () / main.Choice: b25
 fn f10 other_unused() -> () / main.Choice: b29
-fn f11 main() -> (): b33
+fn f11 other_first() -> () / main.Choice: b33
+fn f12 main() -> (): b37
 handler h0 main.Log: handled b3, site b2, clauses [log: b4]
 handler h1 main.Log: handled b7, site b6, clauses [log: b8]
 handler h2 main.Choice: handled b10, site b9, clauses [choose: b11], multi
@@ -20,7 +21,8 @@ handler h6 main.Log: handled b21, site b20, clauses [log: b22]
 handler h7 main.Choice: handled b23, site b22, clauses [choose: b24], multi
 handler h8 main.Log2: handled b26, site b25, clauses [note: b27, other: b28]
 handler h9 main.Log2: handled b30, site b29, clauses [note: b31, other: b32]
-handler h10 main.Choice: handled b34, site b33, clauses [choose: b35], multi
+handler h10 main.Log2: handled b34, site b33, clauses [note: b35, other: b36]
+handler h11 main.Choice: handled b38, site b37, clauses [choose: b39], multi
 cap_env e0
 cap_env e1: parent e0, main.Log _1
 cap_env e2: parent e0, main.Log _1
@@ -32,7 +34,8 @@ cap_env e7: parent e0, main.Log _1
 cap_env e8: parent e0, main.Choice _1
 cap_env e9: parent e0, main.Log2 _1
 cap_env e10: parent e0, main.Log2 _1
-cap_env e11: parent e0, main.Choice _1
+cap_env e11: parent e0, main.Log2 _1
+cap_env e12: parent e0, main.Choice _1
 
 body b0: fn spend; cap_env e0; unwind_exit bb1
   _0: () (Return)
@@ -976,41 +979,33 @@ body b32: clause h9 other; parent b29; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b33: fn main; cap_env e0; unwind_exit bb5
+body b33: fn other_first; cap_env e0; unwind_exit bb3
   _0: () (Return)
-  _1: () (Temp(Discarded))
   bb0:
-    Live(_1)
-    _1 = handle h10 -> [bb1, unwind: bb3]
+    _0 = handle h10 -> [bb1, unwind: bb2]
   bb1:
-    Dead(_1)
-    _0 = call local_inner() / e0 -> [bb2, unwind: bb4]
-  bb2:
     Return
-  bb3 (cleanup):
-    Dead(_1)
-    Goto(bb4)
-  bb4 (cleanup):
+  bb2 (cleanup):
     Dead(_0)
-    Goto(bb5)
-  bb5 (cleanup):
+    Goto(bb3)
+  bb3 (cleanup):
     UnwindExit
 
 body b34: handled h10; parent b33; cap_env e11; unwind_exit bb7
   _0: () (Return)
-  _1: Cap<main.Choice> (Cap(main.Choice) `Choice`)
+  _1: Cap<main.Log2> (Cap(main.Log2) `Log2`)
   _2: () (Temp(Discarded))
   _3: () (Temp(Discarded))
   bb0:
     Live(_2)
-    _2 = call once_only() / e11 -> [bb1, unwind: bb5]
+    _2 = perform Local(_1).other() -> [bb1, unwind: bb5]
   bb1:
     Dead(_2)
     Live(_3)
-    _3 = call spent_first() / e11 -> [bb2, unwind: bb4]
+    _3 = perform Local(_1).note(const "x") -> [bb2, unwind: bb4]
   bb2:
     Dead(_3)
-    _0 = call other_unused() / e11 -> [bb3, unwind: bb6]
+    _0 = perform Local(_1).note(const "y") -> [bb3, unwind: bb6]
   bb3:
     Dead(_1)
     Return
@@ -1027,7 +1022,137 @@ body b34: handled h10; parent b33; cap_env e11; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b35: clause h10 choose; parent b33; cap_env e0; unwind_exit bb7
+body b35: clause h10 note; parent b33; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: Token (User `t`)
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = call mint() / e0 -> [bb1, unwind: bb6]
+  bb1:
+    Live(_4)
+    _4 = resume _2(const ()) -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_4)
+    _0 = call spend(move _3) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb6 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_3, OnAbort(spend))
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b36: clause h10 other; parent b33; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: bool (User `b`)
+  bb0:
+    Live(_2)
+    _2 = resume _1(const ()) -> [bb1, unwind: bb5]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = perform Row(main.Choice).choose() -> [bb2, unwind: bb3]
+  bb2:
+    _0 = const ()
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_3)
+    Goto(bb7)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b37: fn main; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = handle h11 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_1)
+    _0 = call local_inner() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Return
+  bb3 (cleanup):
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b38: handled h11; parent b37; cap_env e12; unwind_exit bb7
+  _0: () (Return)
+  _1: Cap<main.Choice> (Cap(main.Choice) `Choice`)
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call once_only() / e12 -> [bb1, unwind: bb5]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = call spent_first() / e12 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_3)
+    _0 = call other_first() / e12 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_3)
+    Goto(bb6)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b39: clause h11 choose; parent b37; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(bool) -> () (Kont(multi) `resume`)
   _2: () (Temp(Discarded))

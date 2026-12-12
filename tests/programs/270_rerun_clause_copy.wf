@@ -125,9 +125,11 @@ fn other_waits() / Choice {
     }
 }
 
-// Clean: the clause of `other` waits at `choose`, but the handled body
-// never runs it. The runs of `note` do not wait.
-fn other_unused() / Choice {
+// The clause of `other` waits at `choose`, but the handled body never runs
+// it. The runs of `note` do not wait, so the `resume` of `note` is not a
+// W0503 point. The facts have no re-entry for the clause that does not run
+// (stage F16), so the checker refuses the function with W0708.
+fn other_unused() / Choice {   //~ W0708
     handle Log2 {
         fn note(m) {
             let t = mint()
@@ -144,11 +146,31 @@ fn other_unused() / Choice {
     }
 }
 
+// Clean: the handled body runs the clause of `other` before the runs of
+// `note`. The copy at `choose` holds no frame of a run of `note`.
+fn other_first() / Choice {
+    handle Log2 {
+        fn note(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+        }
+        fn other() {
+            resume(())
+            let b = choose()
+        }
+    } in {
+        other()
+        note("x")
+        note("y")
+    }
+}
+
 fn main() {
     handle Choice { fn choose() { resume(true); resume(false) } } in {
         once_only()
         spent_first()
-        other_unused()
+        other_first()
     }
     local_inner()
 }

@@ -5291,7 +5291,10 @@ preview with `--groups ABCD` until stage F17):
   capability whose handled body is not inside `Y`; `copied_resumes`). The run of `X`
   waits in its `resume`, and the copy of the run of `Y` holds its frame too (W0503 at
   the `resume`, `270_rerun_clause_copy`). A clause that no later run runs does not
-  count.
+  count. The tables of the facts (`CopyCx`) are made one time for each function,
+  and one search back from the run nodes of the waiting clauses finds the run nodes
+  that a later run follows. So the work for each handler is linear in its handled
+  body (the `handlers` shape of `scale.rs`).
 - `Post` of a `multi` handler spares the variables outside the handled bodies that
   an abort of a re-run of the handled body unwinds (`Frames::rerun_spares`): a
   `resume` in the clause code after the first one runs the handled body again
