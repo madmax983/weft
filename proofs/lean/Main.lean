@@ -317,6 +317,20 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                 s!"term call fn: arg {operandName o}{base}"
               | none => "term call fn"
           | .Switch on _ _ => s!"term switch on {operandName on}"
+          | .Perform cap _ args dest _ _ =>
+              if (match cap with | .Local p => !p.proj.isEmpty | .Row _ => false) then
+                "term perform: capability field"
+              else if !dest.proj.isEmpty then s!"term perform: dest {projName dest}"
+              else if (Weft.Safety.kindOf tys bd dest.local).isNone then
+                s!"term perform: dest of type {tyName tys bd dest.local}"
+              else match args.toList.find? (fun o =>
+                  (Weft.Safety.opKindM tys bd i1 o).isNone) with
+                | some o =>
+                  let base := match o with
+                    | .Copy q | .Move q => s!" (base of type {tyName tys bd q.local})"
+                    | _ => ""
+                  s!"term perform: arg {operandName o}{base}"
+                | none => "term perform"
           | _ => s!"term {termName t}"
       if !(t.normalSuccs.all fun k => match bd.blocks[k]? with
           | some b' => !b'.cleanup

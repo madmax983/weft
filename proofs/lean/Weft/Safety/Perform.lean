@@ -112,20 +112,22 @@ theorem isCell_performState {t : State} {idx : Nat} {a : Addr}
     · exact .inr ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, List.mem_of_mem_take hw, l, hl⟩
 
-/-- The rest of a `perform` through capability `.cap e id`, after the arguments `vs`:
-the check that the mark of the capability is on the stack, the wait, and `perform`. -/
-def performRest (env : Env) (e : EffectId) (id : Nat) (op : OpIdx) (vs : List Val)
+/-- The rest of a `perform` of the effect `e`, after the arguments `vs`: the check that
+the mark of the capability `viaCap` (if the `perform` goes through a capability) is on the
+stack, the wait, and `perform`. -/
+def performRest (env : Env) (e : EffectId) (viaCap : Option Nat) (op : OpIdx) (vs : List Val)
     (dest : Place) (n : BlockId) : M Unit := do
   let f ← top
-  let strict := env.prog.first_copy.all (f.body < ·)
-  let onStack := (← get).frames.any fun x => match x with
-    | .handle i _ _ => i == id
-    | _ => false
-  if strict && !isStd env e && !onStack then
-    let d := env.tys.effects[e]?
-    let en := (d.map (·.name)).getD ""
-    let on := ((d.bind (·.ops[op]?)).map (·.name)).getD ""
-    fault s!"a capability left its handler: the handler of `{en}.{on}` is not on this task"
+  if let some id := viaCap then
+    let strict := env.prog.first_copy.all (f.body < ·)
+    let onStack := (← get).frames.any fun x => match x with
+      | .handle i _ _ => i == id
+      | _ => false
+    if strict && !isStd env e && !onStack then
+      let d := env.tys.effects[e]?
+      let en := (d.map (·.name)).getD ""
+      let on := ((d.bind (·.ops[op]?)).map (·.name)).getD ""
+      fault s!"a capability left its handler: the handler of `{en}.{on}` is not on this task"
   await dest (some n)
   perform env e op vs f.henv
 
@@ -135,31 +137,46 @@ theorem run_perform_term (env : Env) (bd : Body) (s : State) (f : Frame) (ws : L
     (hpl : PlainLocal f x a) (hv : s.heap[a]? = some (some (.cap e id))) :
     StateT.run (ExceptT.run (execTerm env bd (.Perform (.Local ⟨x, #[]⟩) op args dest n u))) s =
       StateT.run (ExceptT.run (args.toList.mapM readOperand >>= fun vs =>
-        performRest env e id op vs dest n)) s := by
+        performRest env e (some id) op vs dest n)) s := by
   unfold execTerm
   simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f x a 99999 ⟨ws, hfr⟩ hpl,
     run_load s a _ hv]
   simp only [run_derefVal_cap, run_bind, run_pure, performRest, run_get]
   rfl
 
+theorem run_perform_row (env : Env) (bd : Body) (s : State) (e : EffectId) (op : OpIdx)
+    (args : Array Operand) (dest : Place) (n : BlockId) (u : Option BlockId) :
+    StateT.run (ExceptT.run (execTerm env bd (.Perform (.Row e) op args dest n u))) s =
+      StateT.run (ExceptT.run (args.toList.mapM readOperand >>= fun vs =>
+        performRest env e none op vs dest n)) s := by
+  unfold execTerm
+  simp only [run_bind, run_pure, performRest]
+
 /-- The rest of a `perform` has no UB when the `perform` from the state after the wait
 has no UB: the check of the mark of the capability faults or does nothing. -/
-theorem safe_performRest (env : Env) (e : EffectId) (id : Nat) (op : OpIdx) (vs : List Val)
+theorem safe_performRest (env : Env) (e : EffectId) (viaCap : Option Nat) (op : OpIdx) (vs : List Val)
     (dest : Place) (n : BlockId) (s : State) (f : Frame) (ht : TopIs s f)
     (Q : Unit → State → Prop)
     (h : Safe (perform env e op vs f.henv) (withTop s { f with pending := some ⟨dest, some n⟩ }) Q) :
-    Safe (performRest env e id op vs dest n) s Q := by
+    Safe (performRest env e viaCap op vs dest n) s Q := by
   unfold performRest
   refine safe_bind _ _ s _ (fun f' s' => f = f' ∧ s = s') (by unfold Safe; rw [run_top s f ht]; simp) ?_
   intro f' s' hh; obtain ⟨e1, e2⟩ := hh; subst e1; subst e2
-  refine safe_bind _ _ s _ (fun t s' => s = t ∧ s = s') (by unfold Safe; simp) ?_
-  intro t s' hh; obtain ⟨e1, e2⟩ := hh; subst e1; subst e2
-  dsimp only
-  split
-  · exact safe_bind _ _ s _ (fun _ _ => False) (safe_fault _ _ _) fun _ _ h => h.elim
-  · unfold await Safe
+  have hw : Safe (do await dest (some n); perform env e op vs f.henv) s Q := by
+    unfold await Safe
     simp only [run_bind, run_top s f ht, run_setTop s f _ ht]
     exact h
+  cases viaCap with
+  | none => exact hw
+  | some id =>
+      refine safe_bind _ _ s _ (fun t s' => s = t ∧ s = s') (by unfold Safe; simp) ?_
+      intro t s' hh; obtain ⟨e1, e2⟩ := hh; subst e1; subst e2
+      dsimp only
+      split
+      · exact safe_bind _ _ s _ (fun _ _ => False) (safe_fault _ _ _) fun _ _ h => h.elim
+      · unfold await Safe
+        simp only [run_bind, run_top s f ht, run_setTop s f _ ht]
+        exact h
 
 /-- An operation that no handler takes, of an effect that is not a standard effect: a
 fault, not UB. -/
@@ -189,16 +206,27 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := id hat
   rw [hblk] at hblk'; cases hblk'
   rw [hst] at hinv
-  obtain ⟨x, e, l, vk, ks, d, od, rfl, rfl, hkx, hix, hkl, hks, hdE, hod, hmul, hstd, hcls⟩ :=
+  obtain ⟨e, l, vk, ks, d, od, hcap, rfl, hkl, hks, hdE, hod, hmul, hstd, hcls⟩ :=
     hP.perform f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 _ op args _ n u hkd
-  obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
-    (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-    (kontOf_of_kind hkx)
-  rw [hkx] at hk0; cases hk0
-  obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
-    cases v <;> simp [ValOk] at hvk
-    rename_i e' id
-    exact ⟨id, by rw [hvk]⟩
+  -- The run of the terminator up to the arguments: the load of the capability, if any.
+  obtain ⟨via, hrun, hinvC⟩ : ∃ via : Option Nat,
+      StateT.run (ExceptT.run (execTerm env bd (.Perform cap op args ⟨l, #[]⟩ n u))) s =
+        StateT.run (ExceptT.run (args.toList.mapM readOperand >>= fun vs =>
+          performRest env e via op vs ⟨l, #[]⟩ n)) s ∧
+      FrameInv tys bd s f (c0.run (stmtsOps bd blk blk.stmts.size))
+        ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) := by
+    rcases hcap with rfl | ⟨x, rfl, hkx, hix⟩
+    · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
+    obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
+      (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
+      (kontOf_of_kind hkx)
+    rw [hkx] at hk0; cases hk0
+    obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
+      cases v <;> simp [ValOk] at hvk
+      rename_i e' id
+      exact ⟨id, by rw [hvk]⟩
+    exact ⟨some id, run_perform_term env bd s f ws x op args ⟨l, #[]⟩ n u a e id hfr
+      (plain_of_inv hinv ha) hv, hinv⟩
   have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
     rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, -⟩)
     · rw [hfr] at hw
@@ -208,12 +236,11 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hnc] at hw; cases hw
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
-  refine (safe_congr _ _ s _ (run_perform_term env bd s f ws x op args ⟨l, #[]⟩ n u a e id hfr
-    (plain_of_inv hinv ha) hv)).mpr ?_
+  refine (safe_congr _ _ s _ hrun).mpr ?_
   refine safe_bind _ _ s _ _ (opsKindM_step
-    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) args.toList _ s ks hinv hks) ?_
+    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) args.toList _ s ks hinvC hks) ?_
   rintro vs s1 ⟨hvs, hinv1, hft⟩
-  refine safe_performRest env e id op vs ⟨l, #[]⟩ n s1 f hinv1.top _ ?_
+  refine safe_performRest env e via op vs ⟨l, #[]⟩ n s1 f hinv1.top _ ?_
   have hs1f : s1.frames = .code f :: ws := by
     obtain ⟨xs, hxs⟩ := hinv1.top
     have htl := hft.2.2.1
@@ -418,7 +445,12 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp)
       have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]
-      rw [hkd]
+      have hio : (i0.run (stmtsInit blk blk.stmts.size)).run
+          (TermKind.initOps bd.ret (TermKind.Perform cap op args ⟨l, #[]⟩ n u)) =
+          ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)).run
+            (List.flatMap Operand.initOps args.toList) := by
+        cases cap <;> simp only [TermKind.initOps, capOps, operandsInit, run_append, List.nil_append] <;> rfl
+      rw [hkd, hio]
       exact inv_move h1 ⟨_, rfl⟩ hf1c hf1e hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl) hf1h
     refine ⟨⟨G, .clause k :: .code g :: fs, cbb, k,
       (⟨false, .fresh, .code f1 :: (Q ++ [.handle id' (plainClauses hd') o'])⟩ : ContRec), f1, Q, id', plainClauses hd', o', g, fs, vk,
@@ -493,7 +525,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hf1v : f1.views = f.views := by rw [← hf1]
       have hf1p : f1.pending = some ⟨⟨l, #[]⟩, some n⟩ := by rw [← hf1]
       have hf1ch : f1.chain = false := by rw [← hf1]; exact hch
-      refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, bd, blk, c0, i0, .Local ⟨x, #[]⟩, op, args, l, n, u,
+      refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, bd, blk, c0, i0, cap, op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, hpk⟩
       rw [hf1b, hb] at hb'; cases hb'

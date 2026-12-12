@@ -151,7 +151,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
         RetOk tys cq bd dest.local
   /-- Each `perform` of a body of `B` (M9 step B.2) is a `perform` of a `once` operation of
-  an effect that is not a standard effect, through a whole capability local with a value.
+  an effect that is not a standard effect, through an effect row or a whole capability
+  local with a value.
   Its arguments have shapes, and its result goes to a whole local of a shape `vk`. Each
   clause of a handler of the effect for the operation has a body of `B` of `ClauseOk`
   with parameters of the shapes of the arguments, whose entry block ends with a `resume`
@@ -160,10 +161,10 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
     ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u →
-    ∃ x e l vk ks d od, cap = .Local ⟨x, #[]⟩ ∧ dest = ⟨l, #[]⟩ ∧
-      kindOf tys bd x = some (.cap e) ∧ (i0.run (stmtsInit blk blk.stmts.size)).has x = true ∧
-      kindOf tys bd l = some vk ∧
-      opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run [.use x]) args.toList = some ks ∧
+    ∃ e l vk ks d od, CapAt tys bd (i0.run (stmtsInit blk blk.stmts.size)) cap e ∧
+      dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧
+      opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) args.toList =
+        some ks ∧
       env.tys.effects[e]? = some d ∧ d.ops[op]? = some od ∧ od.multi = false ∧
       isStd env e = false ∧
       ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →

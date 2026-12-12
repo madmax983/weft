@@ -1211,6 +1211,21 @@ As built (step B.2, part 5):
   `perform` with no capability local (`.Row`), `multi` operations, upvars of clause
   bodies (step C), and the unwinder (step D).
 
+### As built (step B.2, part 6: a `perform` through an effect row)
+
+- A `perform` can name its effect with an effect row (`CapOperand.Row e`), with no
+  capability local. `capEff` (`Block.lean`) gives the effect of the operand: the row, or
+  the effect of a whole capability local with a value. `CapAt` is its meaning, and
+  `capEff_sound` proves it. `capOps` gives the cell operations of the operand.
+  `callFrag`, `ProgFrag.perform` and `performB` use them.
+- `performRest` takes the capability id as an `Option`, as the machine does: with no
+  capability, there is no check of the mark. `run_perform_row` is the run of the
+  terminator for a row. `stack_perform` does the two cases first, then goes on as before.
+- Mutations m9m (a field of a capability local) and m9n (a result into a field).
+- Counts: 664 bodies in the scalar fragment, 410 in the program fragment (103 with a
+  call). `weftir why` now gives the `perform` reasons: 17 bodies first stop at a
+  capability field.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

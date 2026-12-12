@@ -187,6 +187,47 @@ def fnArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ => px.isEmpty && fnOf tys bd x
   | _ => false
 
+/-- The cell operations of the capability operand of a `perform` (as `TermKind.initOps`). -/
+def capOps : CapOperand → List CellOp
+  | .Local p => p.readOps
+  | .Row _ => []
+
+/-- The effect of the capability operand of a `perform` of the fragment in init state
+`i` (M9 step B.2): an effect row, or a whole capability local with a value. -/
+def capEff (tys : Tys) (bd : Body) (i : Cells) : CapOperand → Option EffectId
+  | .Row e => some e
+  | .Local ⟨x, px⟩ =>
+    if px.isEmpty && i.has x then
+      match kindOf tys bd x with
+      | some (.cap e) => some e
+      | _ => none
+    else none
+
+/-- The capability operand `cap` gives the effect `e`: it is the effect row `e`, or a
+whole capability local of the effect `e` with a value. -/
+def CapAt (tys : Tys) (bd : Body) (i : Cells) (cap : CapOperand) (e : EffectId) : Prop :=
+  cap = .Row e ∨ ∃ x, cap = .Local ⟨x, #[]⟩ ∧ kindOf tys bd x = some (.cap e) ∧ i.has x = true
+
+theorem capEff_sound {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e : EffectId}
+    (h : capEff tys bd i cap = some e) : CapAt tys bd i cap e := by
+  unfold CapAt
+  cases cap with
+  | Row e' => simp only [capEff, Option.some.injEq] at h; exact .inl (by rw [h])
+  | Local p =>
+    obtain ⟨x, px⟩ := p
+    simp only [capEff] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, Array.isEmpty_iff] at hc
+      obtain ⟨rfl, hx⟩ := hc
+      split at h
+      · rename_i e' hk
+        simp only [Option.some.injEq] at h
+        subst h
+        exact .inr ⟨x, rfl, hk, hx⟩
+      · cases h
+    · cases h
+
 /-- A call of the fragment in init state `i`: a call of a function item, or of the value
 of a whole function local with a value (M7 part 1), with arguments of the fragment,
 whose result goes to a whole local of a shape or a `Vec` local, and that returns to a
@@ -213,11 +254,11 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Resume ⟨kl, pk⟩ arg dest _ _ =>
     pk.isEmpty && kontOf tys bd kl && i.has kl && dest.proj.isEmpty &&
       (opKindM tys bd i arg).isSome
-  -- A `perform` through a whole capability local with a value (M9 step B.2): the
-  -- arguments have shapes, and the result goes to a whole local of a shape.
-  | .Perform (.Local ⟨x, px⟩) _ args ⟨l, pd⟩ _ _ =>
-    px.isEmpty && pd.isEmpty && i.has x && (kindOf tys bd l).isSome &&
-      (opsKindM tys bd (i.run [.use x]) args.toList).isSome
+  -- A `perform` through an effect row or a whole capability local with a value (M9 step
+  -- B.2): the arguments have shapes, and the result goes to a whole local of a shape.
+  | .Perform cap _ args ⟨l, pd⟩ _ _ =>
+    pd.isEmpty && (capEff tys bd i cap).isSome && (kindOf tys bd l).isSome &&
+      (opsKindM tys bd (i.run (capOps cap)) args.toList).isSome
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
