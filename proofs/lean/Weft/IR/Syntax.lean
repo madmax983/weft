@@ -11,6 +11,7 @@ forms of `serde`. An id is a number. The source origins are not in the JSON form
 `Weft.IR.Json.version` must equal `weft_ir::json::VERSION`.
 -/
 import Lean.Data.Json
+import Weft.IR.FnSrc
 
 namespace Weft.IR
 
@@ -136,12 +137,6 @@ structure Props where
   generic : Bool
   holds_refs : Bool
   deriving Repr, BEq, ToJson, FromJson
-
-/-- A source of the value of a function local: a function item or a closure. -/
-inductive FnSrc where
-  | item (f : FnId)
-  | clo (c : ClosureId)
-  deriving DecidableEq, Repr, ToJson, FromJson
 
 /-- The type table: the type of each `TyId`, in order. -/
 structure Tys where
