@@ -51,7 +51,11 @@ const fn bound(i: &EmbedInstr) -> Option<usize> {
 /// Node `n` of `b` can change the storage of root `x` (`spec_touches` of
 /// `ir_held`).
 fn touches(b: &EmbedBody, n: usize, x: usize) -> bool {
-    let root_at = |v: usize| b.groups.get(v).is_some_and(|g| g.iter().any(|y| y.root == x));
+    let root_at = |v: usize| {
+        b.groups
+            .get(v)
+            .is_some_and(|g| g.iter().any(|y| y.root == x))
+    };
     let caps = |c: usize| b.clos.get(c).cloned().flatten().unwrap_or_default();
     let Some(d) = b.nodes.get(n) else {
         return false;
@@ -171,7 +175,9 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                     .any(|d| matches!(d.instr, EmbedInstr::Load { .. }));
                 for s in ir_stores(&prog.program, comp, &at) {
                     if at.get(s.node).copied().flatten() != Some(s.key) {
-                        failures.push(format!("{name} `{fname}` body {k}: store {s:?} off its node"));
+                        failures.push(format!(
+                            "{name} `{fname}` body {k}: store {s:?} off its node"
+                        ));
                     }
                     let to = match s.to {
                         StoreTo::Root(x) => {
@@ -221,5 +227,8 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
          in mirrors with a load: {load_covered} of {load_refs}"
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(mirrors > 1000 && root_refs > 0, "{mirrors} mirrors, {root_refs} stores");
+    assert!(
+        mirrors > 1000 && root_refs > 0,
+        "{mirrors} mirrors, {root_refs} stores"
+    );
 }

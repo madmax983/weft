@@ -42,7 +42,7 @@
 use std::collections::BTreeMap;
 
 use weft_facts::NodeId;
-use weft_ir::{BodyId, LocalId, Place, Proj, Program, StmtKind, TermKind};
+use weft_ir::{BodyId, LocalId, Place, Program, Proj, StmtKind, TermKind};
 
 use super::embed::Mirrored;
 use super::frames::FIRST_HANDLER;
@@ -112,8 +112,10 @@ pub fn fact_keys(c: &Component) -> Result<BTreeMap<NodeId, NodeKey>, (NodeKey, N
     Ok(out)
 }
 
-/// The IR location of each node of mirror `m` of component `c`: one entry
-/// for each node of the mirror. A fact node of the mirror (`Mirrored::nodes`
+/// The IR location of each node of mirror `m`, from the map `keys` of
+/// [`fact_keys`].
+///
+/// The result has one entry for each node of the mirror. A fact node of the mirror (`Mirrored::nodes`
 /// and `Mirrored::landings`) has the key of the node table. A node that the
 /// mirror adds (a new borrow before a call) has none.
 pub fn node_keys(keys: &BTreeMap<NodeId, NodeKey>, m: &Mirrored) -> Vec<Option<NodeKey>> {
@@ -140,7 +142,11 @@ pub fn ir_stores(p: &Program, c: &Component, keys: &[Option<NodeKey>]) -> Vec<Ir
         .emitted
         .roots
         .local_roots()
-        .filter_map(|(k, r)| usize::try_from(c.facts.place(r).root.0).ok().map(|x| (k, x)))
+        .filter_map(|(k, r)| {
+            usize::try_from(c.facts.place(r).root.0)
+                .ok()
+                .map(|x| (k, x))
+        })
         .collect();
     let mut out = Vec::new();
     for (node, key) in keys.iter().enumerate() {
@@ -197,10 +203,14 @@ fn written(p: &Program, key: NodeKey) -> Option<(BodyId, StoreKind, Place)> {
     if key.phase == Phase::AbortValue {
         let h = key.dest.checked_sub(FIRST_HANDLER)?;
         let site = p.handlers.get(h as usize)?.site;
-        let dest = p.body(site)?.blocks.iter().find_map(|b| match &b.term.kind {
-            TermKind::Handle { handler, dest, .. } if handler.0 == h => Some(dest.clone()),
-            _ => None,
-        })?;
+        let dest = p
+            .body(site)?
+            .blocks
+            .iter()
+            .find_map(|b| match &b.term.kind {
+                TermKind::Handle { handler, dest, .. } if handler.0 == h => Some(dest.clone()),
+                _ => None,
+            })?;
         return Some((site, StoreKind::Value, dest));
     }
     let dest = match (&blk.term.kind, key.phase) {
@@ -214,8 +224,13 @@ fn written(p: &Program, key: NodeKey) -> Option<(BodyId, StoreKind, Place)> {
         )
         | (TermKind::Handle { dest, .. }, Phase::Exit | Phase::PostValue)
         | (TermKind::Scope { dest, .. }, Phase::Exit)
-        | (TermKind::IterNext { dest, .. }, Phase::Main) => dest.clone(),
-        (TermKind::Spawn { dest: Some(dest), .. }, Phase::Main) => dest.clone(),
+        | (
+            TermKind::IterNext { dest, .. }
+            | TermKind::Spawn {
+                dest: Some(dest), ..
+            },
+            Phase::Main,
+        ) => dest.clone(),
         _ => return None,
     };
     Some((key.body, StoreKind::Value, dest))
