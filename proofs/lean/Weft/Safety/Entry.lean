@@ -732,7 +732,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   refine ⟨⟨⟨_, hfr⟩, envOk_entry _ _ he (argCells_param cb vs s1) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
-    refine ⟨?_, v, hv, hq.cellVal⟩
+    refine ⟨.inl ?_, v, hv, hq.cellVal⟩
     rw [hSk]
     exact hP2.newk a hge
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
@@ -910,7 +910,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     split at hk
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨⟨hp, hi⟩, -⟩ := hc
+      obtain ⟨⟨⟨hp, hi⟩, -⟩, -⟩ := hc
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       have hn : refKindOf tys bd y = none := refKindOf_of_kind hk

@@ -166,3 +166,7 @@ Weft.Safety.fn_assign_step
 Weft.Safety.call_step_value
 Weft.Safety.stack_call_value
 Weft.Safety.run_callClosure
+Weft.Safety.run_mkClosure_kept
+Weft.Safety.inv_keptFold
+Weft.Safety.capFree_ne
+Weft.Safety.keptClosed_has

@@ -142,6 +142,9 @@ structure Tys where
   tys : Array Ty
   adts : Array AdtDecl
   effects : Array EffectDecl
+  /-- The type of each field of the environment of each closure, where the IR verifier
+  finds it (`weft_ir::verify::env_tys`). -/
+  envs : Array (Array (Option TyId))
   deriving Repr, BEq, ToJson, FromJson
 
 /-! ## Places and operands (`place.rs`) -/

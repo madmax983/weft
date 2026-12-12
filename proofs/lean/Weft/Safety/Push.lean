@@ -276,7 +276,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hk] at hsub'
   simp only [TermKind.initOps, List.nil_append, TermKind.edgeOps, ↓reduceIte,
     Place.writeOps, Array.isEmpty_empty] at hsub'
-  have h4 := inv_sub h3 hsub hsub'
+  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht')
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
@@ -315,12 +315,12 @@ theorem opKindM_keep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨⟨hp, hi⟩, hfree⟩ := hc
+      obtain ⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩ := hc
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', -, -, -⟩ :=
         move_inv (O := fun _ => True) hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h)
-          (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) hfree
+          (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) hfree (by simpa using hkp)
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv]
       intro y hy
@@ -382,7 +382,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (kindOf_of_vref hre))
   have harz : ar < s.heap.size := addr_lt hinv har
   have h1b : s1.heap[b]? = some (some (.vec a)) := by
     show (storeCell s ar .moved).heap[b]? = _
@@ -493,7 +493,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inl (kindOf_of_vref hre))
   have harz : ar < s.heap.size := addr_lt hinv har
   have h1b : s1.heap[b]? = some (some (.vec a)) := by
     show (storeCell s ar .moved).heap[b]? = _

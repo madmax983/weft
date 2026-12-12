@@ -16,7 +16,7 @@ use crate::{
 
 /// The version of the JSON form. A change of the IR types that changes the
 /// form must increase it, and `proofs/lean/Weft/IR/Syntax.lean` must follow.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The type table of the JSON form: the type of each [`TyId`], in order.
 #[derive(Serialize)]
@@ -24,6 +24,9 @@ struct TyView<'a> {
     tys: Vec<&'a Ty>,
     adts: &'a [AdtDecl],
     effects: &'a [EffectDecl],
+    /// The type of each field of the environment of each closure
+    /// ([`crate::verify::env_tys`]).
+    envs: Vec<Vec<Option<TyId>>>,
 }
 
 /// A user `extern fn` (not of the standard library). The runtime has no code for
@@ -81,6 +84,7 @@ pub fn to_json(
             tys: all,
             adts: tys.adts(),
             effects: tys.effects(),
+            envs: crate::verify::env_tys(program, tys),
         },
         program,
     };

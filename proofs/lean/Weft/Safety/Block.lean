@@ -46,7 +46,10 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
     vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])),
     fun l k hl ho => by rw [hc, hh]; exact h.owns l k hl ho,
-    fun l hl ho => by rw [hc, hh]; exact h.fns l hl ho⟩
+    fun l hl ho => by
+      obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l hl ho
+      exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, hfv,
+        hko.mono fun _ x _ _ _ _ hx hxa => ⟨by rw [hc]; exact hxa, hx⟩⟩⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -66,14 +69,18 @@ theorem has_of_sub {a c : Cells} (h : Cells.Sub a c) (l : LocalId) (hl : a.has l
 
 /-- The frame invariant holds for smaller cell and init states of the same size. -/
 theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cells}
-    (h : FrameInv tys bd s f c i) (hc : Cells.Sub c' c) (hi : Cells.Sub i' i) :
+    (h : FrameInv tys bd s f c i) (hc : Cells.Sub c' c) (hi : Cells.Sub i' i)
+    (hkc : keptClosed tys bd i' = true) :
     FrameInv tys bd s f c' i' := by
   refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own,
     (fun l hl => h.vecs l (has_of_sub hi l hl)), fun l hl hv => by
       obtain ⟨a, v, ha, hv', hr⟩ := h.vrefs l (has_of_sub hi l hl) hv
       exact ⟨a, v, ha, hv', hr.mono fun y hy => has_of_sub hi y hy⟩,
     fun l k hl ho => h.owns l k (has_of_sub hi l hl) ho,
-    fun l hl ho => h.fns l (has_of_sub hi l hl) ho⟩
+    fun l hl ho => by
+      obtain ⟨a, v, ha, hv, hfv, hko⟩ := h.fns l (has_of_sub hi l hl) ho
+      refine ⟨a, v, ha, hv, hfv, hko.mono fun c x _ hex hcx _ hx hxa => ⟨hxa, ?_⟩⟩
+      exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -190,6 +197,9 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   blocks : ∀ (b : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[b]? = some blk →
     ca[b]? = some (some c0) → ia[b]? = some (some i0) → blk.cleanup = false →
     BlockFrag tys bd c0 i0 blk
+  /-- Each init annotation keeps the captured locals of its closure values (M7 part
+  2). -/
+  closed : ∀ (b : BlockId) (i0 : Cells), ia[b]? = some (some i0) → keptClosed tys bd i0 = true
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -238,7 +248,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Nat.zero_le _, ?_⟩, htys⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk htl
-  exact inv_sub h1 hsub hsub'
+  exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
 
 theorem run_step_code (env : Env) (s : State) (f : Frame) (fs : List SFrame) (bd : Body)
     (blk : Block) (hfr : s.frames = .code f :: fs) (hb : env.prog.bodies[f.body]? = some bd)
@@ -402,16 +412,23 @@ theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
 /-- `Frag` as a check, with given annotations. -/
 def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
   cellsOkB bd ca && initOkB bd ia &&
-  (List.range bd.blocks.size).all fun b =>
+  ((List.range bd.blocks.size).all fun b =>
     match bd.blocks[b]?, ca[b]?, ia[b]? with
     | some blk, some (some c0), some (some i0) => blk.cleanup || blockFragB tys bd c0 i0 blk
-    | _, _, _ => true
+    | _, _, _ => true) &&
+  (List.range ia.size).all fun b =>
+    match ia[b]? with
+    | some (some i0) => keptClosed tys bd i0
+    | _ => true
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨hc, hi⟩, hb⟩ := h
-  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_⟩
+  obtain ⟨⟨⟨hc, hi⟩, hb⟩, hk⟩ := h
+  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_, fun b i0 hi0 => ?_⟩
+  rotate_left
+  · have := hk b (lt_of_getElem? hi0)
+    rw [hi0] at this; exact this
   intro b blk c0 i0 hblk hc0 hi0 hcl
   have := hb b (lt_of_getElem? hblk)
   rw [hblk, hc0, hi0] at this

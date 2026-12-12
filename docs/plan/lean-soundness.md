@@ -633,20 +633,21 @@ What the machine does (`mkClosure`, `endCell`, `endFrame`, `valueFrame`):
 
 The proof:
 - **The value.** `FnVal` takes `.closure c cells [] h` with `clo c` in the sources, all
-  captures of `c` `Kept`, and one cell for each capture. Each cell holds a value of the
-  kind of its capture (`KeptCell`). Step A takes captures of a flat kind (the kinds of
-  M5), so a closure value is data for `dropVal` and `treeBufs`.
-- **The kept local.** The value of a kept cell must keep its kind after the capture. A
-  write to the cell of `l` comes from the frame of `l`: an assignment gives a value of
-  the kind of `l`; `Dead l` keeps the value (the cell is kept). Only a move of `l`
-  (it writes `.moved`) breaks it. So the fragment refuses `move l` of a local that a
-  `Kept` capture of the body names (`keptLocals`), and the capture type is the type of
-  `l`.
-- **The invariant.** `FrameInv.fns` gives, for a closure value, the `KeptCell` facts of
-  its cells in the heap of the state. A step of the frame keeps them: a cell of the frame
-  is written only by an assignment of a value of the kind of its local, and other cells
-  keep their values (`Foot`). A frame below keeps them by `Keeps` on the cells of its
-  closure values (`chain_keep` with the kept cells).
+  captures of `c` `Kept` of a whole local `x_j` of the maker, and one cell for each
+  capture: cell `j` is the cell of `x_j` in the frame, `x_j` has a value, and the kind of
+  `x_j` is the kind of field `j` of the environment (`envKind`, from `tys.envs`). Step A
+  takes captures of a flat kind (the kinds of M5), so a closure value is data for
+  `dropVal` and `treeBufs`.
+- **The kept local.** So the value of a kept cell has the kind of the field while a
+  closure value can read it. A write to the cell of `x_j` comes from the frame: an
+  assignment gives a value of the kind of `x_j`. The fragment refuses the steps that
+  break it: a move of a kept local (`keptL`, it writes `.moved`), a borrow of a kept
+  local, and `Dead x` while a local with a value can hold a closure that captures `x`
+  (by the sources of `fnSrcs`). A kept cell that `Dead` takes from the frame is then a
+  cell that no closure value of the frame names.
+- **The invariant.** `FrameInv.fns` gives these facts. They are facts on the frame and
+  the init state, not on the heap, because the values come from `FrameInv.init`. So the
+  frames below keep them as they keep their cells (`chain_keep`).
 - **The call.** `valueFrame` with `owned = []` moves no value; the frame of the body has
   the view `(env, cells)`. `EnvOk` becomes: the view of the `Env` local has one cell for
   each capture, with a value of the kind of the capture. The body reads `copy env.i` of a

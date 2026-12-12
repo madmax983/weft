@@ -316,7 +316,10 @@ def itemCallB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
   | some cb_id => match env.prog.bodies[cb_id]? with
     | some cb =>
       bs.contains cb_id && entryOkB env cb_id cb &&
-        argsTypedB tys bd cb [] i args.toList (parsOf cb) && retB tys cb bd dest.local
+        argsTypedB tys bd cb [] i args.toList (parsOf cb) && retB tys cb bd dest.local &&
+        (match src with
+         | .clo c => envSize tys c == 0
+         | .item _ => true)
     | none => false
   | none => false
 
@@ -324,16 +327,18 @@ theorem itemCallB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {
     {args : Array Operand} {dest : Place} {src : FnSrc}
     (h : itemCallB env tys bs bd i args dest src = true) :
     ∃ cb_id cb, SrcBody env src cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local := by
+      ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∧ RetOk tys cb bd dest.local ∧
+      ∀ c, src = .clo c → envSize tys c = 0 := by
   simp only [itemCallB] at h
   split at h
   · rename_i cb_id hsb
     split at h
     · rename_i cb hcb
       simp only [Bool.and_eq_true, List.contains_iff_mem] at h
-      obtain ⟨⟨⟨hm, he⟩, ha⟩, hr⟩ := h
-      exact ⟨cb_id, cb, srcBodyB_sound hsb, hm, entryOkB_sound env cb_id cb hcb he,
-        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr⟩
+      obtain ⟨⟨⟨⟨hm, he⟩, ha⟩, hr⟩, hz⟩ := h
+      refine ⟨cb_id, cb, srcBodyB_sound hsb, hm, entryOkB_sound env cb_id cb hcb he,
+        argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hr, fun c hc => ?_⟩
+      subst hc; simpa using hz
     · cases h
   · cases h
 
@@ -392,7 +397,10 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
 def stmtCloB (env : Env) : StmtKind → Bool
   | .Assign _ (.Aggregate (.Closure c) ops) =>
     match env.prog.closures[c]? with
-    | some d => d.captures.size == ops.size
+    | some d => d.captures.size == ops.size && d.captures.toList.all fun cap =>
+        match cap.mode with
+        | .Kept => true
+        | _ => false
     | none => false
   | _ => true
 
@@ -402,7 +410,11 @@ theorem stmtCloB_sound (env : Env) (st : StmtKind) (h : stmtCloB env st = true) 
   subst hst; subst hrv
   simp only [stmtCloB] at h
   split at h
-  · rename_i d hd; exact ⟨d, hd, by simpa using h⟩
+  · rename_i d hd
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+    refine ⟨d, hd, h.1, fun cap hc => ?_⟩
+    have := h.2 cap hc
+    revert this; cases cap.mode <;> simp
   · cases h
 
 /-- The check of `CloOk` for each statement of a body. -/

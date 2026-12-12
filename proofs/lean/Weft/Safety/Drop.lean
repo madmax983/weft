@@ -266,6 +266,35 @@ theorem run_dead_drop (env : Env) (bd : Body) (s : State) (f : Frame) (l : Local
     ↓reduceIte, hv, run_dropVal_free v s _ hbt hnd, run_free]
   exact run_setCell _ f l none (topIs_dropState _ s f a ht) hsz
 
+/-- `Dead l` of a kept cell (a kept capture, M7 part 2): the frame drops the cell, and
+the cell keeps its value. -/
+theorem run_dead_kept (env : Env) (bd : Body) (s : State) (f : Frame) (l : LocalId) (a : Addr)
+    (ht : TopIs s f) (hl : PlainLocal f l a) (hfor : bd.foreign l = false)
+    (hk : s.kept.getD a false = true) :
+    StateT.run (ExceptT.run (execStmt env bd (.Dead l))) s =
+      (.ok (), withTop s { f with cells := f.cells.set! l none }) := by
+  have hsz : l < f.cells.size := by
+    have := hl.cell
+    rcases Nat.lt_or_ge l f.cells.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at this; cases this
+  show StateT.run (ExceptT.run (if bd.foreign l then pure () else endCell l)) s = _
+  rw [hfor]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  unfold endCell isKept
+  simp only [run_bind, run_top s f ht, hl.cell, run_get, run_pure, hk, ↓reduceIte]
+  rw [run_setCell _ f l none ht hsz]
+
+/-- `Dead l` of a kept cell keeps the ownership invariant: the cell leaves the frame. -/
+theorem own_deadKept {s : State} {f : Frame} {l : LocalId} (h : OwnInv s) (ht : TopIs s f) :
+    OwnInv (withTop s { f with cells := f.cells.set! l none }) := by
+  refine own_cells h (heap_withTop' _ _) (kept_withTop' _ _) fun b hb => Or.inl ?_
+  refine isCell_withTop_sub ht (fun l' b hb' => ⟨l', ?_⟩) hb
+  simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hb'
+  split at hb'
+  · split at hb' <;> simp_all
+  · exact hb'
+
 /-- `Dead l`: the drop of the cell of `l`, which the top frame then drops, keeps the
 invariant. -/
 theorem own_deadDrop {s : State} {f : Frame} {l : LocalId} {a : Addr} (h : OwnInv s)

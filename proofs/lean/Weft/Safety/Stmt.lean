@@ -28,9 +28,10 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Assign p rv =>
     (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
       assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
-  | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l && !isEnvL bd l
+  | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l && !isEnvL bd l &&
+    capFree tys bd i l
   | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) &&
-    freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l
+    freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l && capFree tys bd i l
   | .Print ops => ops.toList.all (showOk tys bd i)
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local
@@ -128,17 +129,17 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hst
-    exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1.1 hst.1.2 hst.2)
+    exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1.1.1 hst.1.1.2 hst.1.2 hst.2)
       (fun _ _ h => h)
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hfor, hcl⟩, hsz⟩, hfree⟩ := hst
+    obtain ⟨⟨⟨⟨hfor, hcl⟩, hsz⟩, hfree⟩, hcf⟩ := hst
     have hc : l < c.size := hinv.csz ▸ hsz
     have hops : c.run (bd.stmtOps (.Dead l)) = c.run [.kill l] := by
       simp only [Body.stmtOps, hfor, Bool.false_eq_true, ↓reduceIte]
       split <;> rfl
     rw [hops]
-    exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz hfree)
+    exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz hfree hcf)
       (fun _ _ h => h)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst

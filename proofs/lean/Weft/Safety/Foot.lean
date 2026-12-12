@@ -99,18 +99,23 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst) (fun _ _ h => h.2)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    have hl : l < f.cells.size := hinv.fsz ▸ hst.1.1
+    have hl : l < f.cells.size := hinv.fsz ▸ hst.1.1.1
     unfold Safe
     rw [run_live env bd s f l hinv.top hl]
     exact foot_withTop f _ s _ (foot_alloc f s _)
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hfor, hcl⟩, _⟩, _⟩ := hst
+    obtain ⟨⟨⟨⟨hfor, hcl⟩, _⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
-    obtain ⟨hkept, v, hv, -⟩ := hinv.live l a ha
+    obtain ⟨-, v, hv, -⟩ := hinv.live l a ha
     unfold Safe
-    rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
-    exact foot_withTop f _ s _ (foot_drop f s l a ha (hO l a ha))
+    cases hkept : s.kept.getD a false with
+    | false =>
+      rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
+      exact foot_withTop f _ s _ (foot_drop f s l a ha (hO l a ha))
+    | true =>
+      rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hkept]
+      exact foot_withTop f _ s _ (foot_refl f s)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
   | .Uninit p, _ => unfold Safe; rw [run_uninit]; exact foot_refl f s
@@ -150,7 +155,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     exact fun l' a' h' => Or.inl ⟨l', h'⟩
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    have hl : l < f.cells.size := hinv.fsz ▸ hst.1.1
+    have hl : l < f.cells.size := hinv.fsz ▸ hst.1.1.1
     unfold Safe
     rw [run_live env bd s f l hinv.top hl]
     intro g hg
@@ -165,21 +170,29 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       exact Or.inl ⟨l', h'⟩
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hfor, hcl⟩, _⟩, _⟩ := hst
+    obtain ⟨⟨⟨⟨hfor, hcl⟩, _⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
-    obtain ⟨hkept, v, hv, -⟩ := hinv.live l a ha
+    obtain ⟨-, v, hv, -⟩ := hinv.live l a ha
     have hl : l < f.cells.size := lt_of_getElem? ha
     unfold Safe
-    rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
-    intro g hg
-    have := topIs_unique hg (topIs_withTop _ f _ (topIs_dropState _ s f a hinv.top))
-    subst this
-    intro l' a' h'
-    rw [cells_set _ _ _ _ hl] at h'
-    by_cases he : l = l'
-    · simp [he] at h'
-    · simp only [he, ↓reduceIte] at h'
-      exact Or.inl ⟨l', h'⟩
+    have key : ∀ D : State, TopIs D f → ∀ g, TopIs (withTop D { f with cells := f.cells.set! l none }) g →
+        NewCells f g s := by
+      intro D hD g hg
+      have := topIs_unique hg (topIs_withTop _ f _ hD)
+      subst this
+      intro l' a' h'
+      rw [cells_set _ _ _ _ hl] at h'
+      by_cases he : l = l'
+      · simp [he] at h'
+      · simp only [he, ↓reduceIte] at h'
+        exact Or.inl ⟨l', h'⟩
+    cases hkept : s.kept.getD a false with
+    | false =>
+      rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
+      exact key _ (topIs_dropState _ s f a hinv.top)
+    | true =>
+      rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hkept]
+      exact key _ hinv.top
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
   | .Uninit p, _ =>

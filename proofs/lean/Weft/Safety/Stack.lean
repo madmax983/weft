@@ -90,7 +90,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       (i0.run (stmtsInit blk blk.stmts.size)).has x = true ∧
       ∀ src ∈ srcsOf tys bd x, ∃ cb_id cb, SrcBody env src cb_id ∧ B cb_id ∧ EntryOk env cb_id cb ∧
         ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
-          (parsOf cb) ∧ RetOk tys cb bd dest.local
+          (parsOf cb) ∧ RetOk tys cb bd dest.local ∧ ∀ c, src = .clo c → envSize tys c = 0
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),
@@ -313,6 +313,7 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
   · rw [hst]
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact inv_sub hinv (sub_envClear hsub (hce t ht)) (sub_envClear hsub' (hie t' ht'))
+      (hfrag.closed cb.entry t' ht')
 
 /-- A call of the fragment keeps the stack invariant: the callee frame is on top at
 its entry, and the caller waits. -/
@@ -473,15 +474,17 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     hP.callv f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 x args dest caps n u hk
   have hinv2 := hinv
   rw [hend] at hinv2
-  obtain ⟨a, v, ha, hv, hfv⟩ := hinv2.fns x hix hfx
+  obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv2.fns x hix hfx
   obtain ⟨cb_id, cb, h', hvc, hBc, he, hty, hro⟩ : ∃ cb_id cb h', ValCall env f.henv v cb_id h' ∧
       B cb_id ∧ EntryOk env cb_id cb ∧
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         (parsOf cb) ∧ RetOk tys cb bd dest.local := by
-    rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, hc', rfl, hm⟩
-    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro⟩ := hsrc _ hm
+    rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, hc', rfl, hm⟩
+    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, -⟩ := hsrc _ hm
       exact ⟨cb_id, cb, f.henv, .inl ⟨fn, d, rfl, hd, hdb, rfl⟩, hBc, he, hty, hro⟩
-    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro⟩ := hsrc _ hm
+    · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, hz⟩ := hsrc _ hm
+      have hcs : cs = [] := List.eq_nil_of_length_eq_zero (hko.1.trans (hz c rfl))
+      subst hcs
       exact ⟨cb_id, cb, hc', .inr ⟨c, d, rfl, hd, hdb⟩, hBc, he, hty, hro⟩
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
@@ -834,7 +837,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
-  have h4 := inv_sub h3 hsub hsub'
+  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
       Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_⟩

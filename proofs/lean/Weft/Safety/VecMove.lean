@@ -118,8 +118,9 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     have ne : x ≠ l := fun e' => by subst e'; rw [fnOf_of_vec he] at ho; cases ho
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, ha, hv, hvk⟩ := h.fns x hx ho
-    exact ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk⟩
+    obtain ⟨a, v, ha, hv, hvk, hko⟩ := h.fns x hx ho
+    exact ⟨a, v, ha, by rw [hcell x a ha ne]; exact hv, hvk,
+      hko.mono fun _ y _ _ _ _ hy hya => ⟨hya, has_setOps_mono hsz hy⟩⟩
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
@@ -276,7 +277,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     owns_storeCell h ha hasz (.inl (ownOf_of_vref hrv))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     fns_storeCell h ha hasz (.inl (fnOf_of_vref hrv))
-      (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')⟩
+      (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
+      (fun _ hx => has_setOps_mono hsz hx)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

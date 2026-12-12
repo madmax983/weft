@@ -20,10 +20,11 @@ open Weft.Sem Weft.IR
 variable {O : Addr → Prop}
 
 /-- Each closure aggregate of rvalue `rv` has a declaration with one capture for each
-operand. -/
+operand, and each capture is `Kept` (M7 part 2). -/
 def CloOk (env : Env) (rv : Rvalue) : Prop :=
   ∀ c ops, rv = .Aggregate (.Closure c) ops →
-    ∃ d, env.prog.closures[c]? = some d ∧ d.captures.size = ops.size
+    ∃ d, env.prog.closures[c]? = some d ∧ d.captures.size = ops.size ∧
+      ∀ cap ∈ d.captures.toList, cap.mode = .Kept
 
 /-- Each assignment of statement `st` has an rvalue of `CloOk`. -/
 def StmtClo (env : Env) (st : StmtKind) : Prop :=
@@ -32,11 +33,156 @@ def StmtClo (env : Env) (st : StmtKind) : Prop :=
 /-- The sources of local `l`. -/
 abbrev srcsOf (tys : Tys) (bd : Body) (l : LocalId) : List FnSrc := (fnSrcs tys bd).getD l []
 
+/-- The operands of a closure aggregate of closure `c` with kept captures (M7 part 2):
+one operand for each field of the environment; operand `j` is a copy of a whole local
+`x` with a value, of the kind of field `j`, that a closure aggregate of `c` in the body
+captures. -/
+def cloOpsOk (tys : Tys) (bd : Body) (i : Cells) (c : ClosureId) (ops : Array Operand) : Bool :=
+  ops.size == envSize tys c && (List.range ops.size).all fun j =>
+    match ops[j]? with
+    | some (.Copy ⟨x, p⟩) =>
+      p.isEmpty && i.has x && capL bd c x && (kindOf tys bd x).isSome &&
+        kindOf tys bd x == envKind tys c j
+    | _ => false
+
+theorem cloOpsOk_size {tys : Tys} {bd : Body} {i : Cells} {c : ClosureId} {ops : Array Operand}
+    (h : cloOpsOk tys bd i c ops = true) : ops.size = envSize tys c := by
+  simp only [cloOpsOk, Bool.and_eq_true, beq_iff_eq] at h; exact h.1
+
+theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {c : ClosureId} {ops : Array Operand}
+    (h : cloOpsOk tys bd i c ops = true) (j : Nat) (hj : j < ops.size) :
+    ∃ (x : LocalId) (k : VTy), ops[j] = .Copy ⟨x, #[]⟩ ∧ i.has x = true ∧ capL bd c x = true ∧
+      kindOf tys bd x = some k ∧ envKind tys c j = some k := by
+  simp only [cloOpsOk, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  have hj' := h.2 j hj
+  rw [Array.getElem?_eq_getElem hj] at hj'
+  split at hj'
+  · rename_i x p he
+    simp only [Bool.and_eq_true, Array.isEmpty_iff, beq_iff_eq] at hj'
+    obtain ⟨⟨⟨⟨hp, hi⟩, hc⟩, hs⟩, hk⟩ := hj'
+    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp hs
+    subst hp
+    exact ⟨x, k, Option.some.inj he, hi, hc, hk', by rw [← hk, hk']⟩
+  · cases hj'
+
+/-- The state with the `kept` flag of cell `a` set (`mkClosure`, a kept capture). -/
+def keptSet (s : State) (a : Addr) : State := { s with kept := s.kept.set! a true }
+
+/-- The cell of the whole local of a copy operand in frame `f` (0 for other operands). -/
+def opCell (f : Frame) : Operand → Addr
+  | .Copy ⟨l, _⟩ => ((f.cells[l]?).bind id).getD 0
+  | _ => 0
+
+theorem topIs_keptSet {s : State} {f : Frame} (h : TopIs s f) (a : Addr) :
+    TopIs (keptSet s a) f := h
+
+theorem run_forIn_kept {α : Type} (f : Frame) (L : List α) (acc : Array Addr × Array Addr)
+    (F : α → Array Addr × Array Addr → M (ForInStep (Array Addr × Array Addr)))
+    (P : α → Addr)
+    (hF : ∀ x ∈ L, ∀ acc s, TopIs s f → StateT.run (ExceptT.run (F x acc)) s =
+      (.ok (.yield (acc.1.push (P x), acc.2)), keptSet s (P x)))
+    (s : State) (ht : TopIs s f) :
+    StateT.run (ExceptT.run (forIn L acc F)) s =
+      (.ok (acc.1 ++ (L.map P).toArray, acc.2), L.foldl (fun s x => keptSet s (P x)) s) := by
+  induction L generalizing acc s with
+  | nil => rfl
+  | cons x L ih =>
+    simp only [List.forIn_cons, run_bind, hF x (List.mem_cons_self ..) acc s ht, List.foldl_cons]
+    rw [ih _ (fun y hy => hF y (List.mem_cons_of_mem _ hy)) _ (topIs_keptSet ht _)]
+    simp
+
+theorem topIs_keptFold {f : Frame} (xs : List Operand) (s : State) (h : TopIs s f) :
+    TopIs (xs.foldl (fun s o => keptSet s (opCell f o)) s) f := by
+  induction xs generalizing s with
+  | nil => exact h
+  | cons o xs ih => exact ih _ (topIs_keptSet h _)
+
+/-- A closure aggregate of kept captures of whole plain locals: the closure value with
+the cells of the locals, and each cell is kept. -/
+theorem run_mkClosure_kept (env : Env) (s : State) (f : Frame) (c : ClosureId) (d : ClosureDecl)
+    (ops : List Operand) (ht : TopIs s f) (hd : env.prog.closures[c]? = some d)
+    (hz : d.captures.size = ops.length) (hm : ∀ cap ∈ d.captures.toList, cap.mode = .Kept)
+    (ho : ∀ o ∈ ops, ∃ x a, o = .Copy ⟨x, #[]⟩ ∧ PlainLocal f x a) :
+    StateT.run (ExceptT.run (mkClosure env c ops)) s =
+      (.ok (.closure c (ops.map (opCell f)) [] f.henv),
+        ops.foldl (fun s o => keptSet s (opCell f o)) s) := by
+  have hlen : d.captures.toList.length = ops.length := by simpa using hz
+  simp only [mkClosure, hd, hz, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, run_bind]
+  rw [run_forIn_kept f _ _ _ (fun x => opCell f x.2) ?hF s ht]
+  case hF =>
+    rintro ⟨cap, o⟩ hx acc s' ht'
+    have hcm : cap.mode = .Kept := hm cap (List.of_mem_zip hx).1
+    obtain ⟨x, a, rfl, hpl⟩ := ho o (List.of_mem_zip hx).2
+    simp only [hcm, evalPlace, deepFuel_succ, run_bind, run_evalPlace_local s' f x a 99999 ht' hpl]
+    have hc : opCell f (.Copy ⟨x, #[]⟩) = a := by simp [opCell, hpl.cell]
+    simp only [List.isEmpty, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hc]
+    rfl
+  have hsnd : (d.captures.toList.zip ops).map Prod.snd = ops := List.map_snd_zip (by omega)
+  have hmap : List.map (fun x => opCell f x.snd) (d.captures.toList.zip ops) =
+      ops.map (opCell f) := by
+    conv => rhs; rw [← hsnd]
+    rw [List.map_map]; rfl
+  have hfold : List.foldl (fun s x => keptSet s (opCell f x.snd)) s (d.captures.toList.zip ops) =
+      ops.foldl (fun s o => keptSet s (opCell f o)) s := by
+    conv => rhs; rw [← hsnd]
+    rw [List.foldl_map]
+  simp only [hmap, hfold, run_top _ f (topIs_keptFold ops s ht)]
+  simp
+  rfl
+
+theorem kept_keptSet (s : State) (a b : Addr) (h : b ≠ a) :
+    (keptSet s a).kept.getD b false = s.kept.getD b false := by
+  simp only [keptSet, Array.set!_eq_setIfInBounds, Array.getD_eq_getD_getElem?,
+    Array.getElem?_setIfInBounds]
+  simp [Ne.symm h]
+
+theorem own_keptSet {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
+    OwnInv (keptSet s a) :=
+  ⟨h.tree, h.nodup, h.disj, fun a' b ha' hb => by
+    obtain ⟨h1, h2, h3⟩ := h.out a' b ha' hb
+    have hne : b ≠ a := fun e => h1 (e ▸ ha)
+    exact ⟨h1, h2, by rw [kept_keptSet s a b hne]; exact h3⟩⟩
+
+/-- Setting the `kept` flag of the cell of a local that a closure aggregate of the body
+captures keeps the frame invariant. -/
+theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) {x : LocalId} {a : Addr} (hx : f.cells[x]? = some (some a))
+    (hk : keptL bd x = true) : FrameInv tys bd (keptSet s a) f c i := by
+  refine ⟨h.top, h.noEnv, fun l b hb => ?_, h.distinct, h.cell, h.init, h.refs,
+    by simpa [keptSet] using h.ksz, h.fsz, h.csz, own_keptSet h.own (isCell_top h.top hx),
+    h.vecs, h.vrefs, h.owns, h.fns⟩
+  obtain ⟨hk', hv⟩ := h.live l b hb
+  refine ⟨?_, hv⟩
+  by_cases e : b = a
+  · subst e; exact .inr (h.distinct l x b hb hx ▸ hk)
+  · rw [kept_keptSet s a b e]; exact hk'
+
+theorem foot_keptSet {f : Frame} {s : State} {x : LocalId} {a : Addr}
+    (hx : f.cells[x]? = some (some a)) : Foot f O s (keptSet s a) :=
+  ⟨Nat.le_refl _, fun b _ hb _ => ⟨Or.inl rfl, kept_keptSet s a b (fun e => hb x (e ▸ hx))⟩, rfl,
+    calm_same rfl rfl⟩
+
+/-- The kept flags of a list of copies of whole locals that closure aggregates of the
+body capture: the frame invariant holds, and the footprint is the frame. -/
+theorem inv_keptFold {tys : Tys} {bd : Body} {f : Frame} {c i : Cells} (L : List Operand)
+    (hL : ∀ o ∈ L, ∃ x a, o = .Copy ⟨x, #[]⟩ ∧ f.cells[x]? = some (some a) ∧ keptL bd x = true)
+    (s : State) (h : FrameInv tys bd s f c i) :
+    FrameInv tys bd (L.foldl (fun s o => keptSet s (opCell f o)) s) f c i ∧
+      Foot f O s (L.foldl (fun s o => keptSet s (opCell f o)) s) := by
+  induction L generalizing s with
+  | nil => exact ⟨h, foot_refl f s⟩
+  | cons o L ih =>
+    obtain ⟨x, a, rfl, hx, hk⟩ := hL o (List.mem_cons_self ..)
+    have hc : opCell f (.Copy ⟨x, #[]⟩) = a := by simp [opCell, hx]
+    simp only [List.foldl_cons, hc]
+    obtain ⟨h1, h2⟩ := ih (fun o ho => hL o (List.mem_cons_of_mem _ ho)) _ (inv_keptSet h hx hk)
+    exact ⟨h1, foot_trans (foot_keptSet hx) h2⟩
+
 /-- An rvalue that gives a function value of the sources of the function local `l`. -/
 def fnRvOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) : Rvalue → Bool
   | .Use (.Const (.Fn f _)) => fnOf tys bd l && (srcsOf tys bd l).contains (.item f)
   | .Aggregate (.Closure c) ops =>
-    fnOf tys bd l && ops.isEmpty && (srcsOf tys bd l).contains (.clo c)
+    fnOf tys bd l && cloOpsOk tys bd i c ops && (srcsOf tys bd l).contains (.clo c)
   | .Use (.Copy ⟨x, px⟩) =>
     px.isEmpty && fnOf tys bd l && fnOf tys bd x && i.has x &&
       (srcsOf tys bd x).all (fun y => (srcsOf tys bd l).contains y)
@@ -55,7 +201,8 @@ theorem fnRvOk_fn {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {rv : Rvalue
 keeps the frame invariant, and `l` has a value after it. -/
 theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (hfn : fnOf tys bd l = true) (r : Val) (hr : FnVal (srcsOf tys bd l) r) (hsz : l < i.size) :
+    (hfn : fnOf tys bd l = true) (r : Val) (hr : FnVal (srcsOf tys bd l) r)
+    (hko : KeptOk tys bd f i r) (hsz : l < i.size) :
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hrf : Flat r := hr.flat
@@ -110,10 +257,11 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he
-      exact ⟨a, r, ha, by simp [heap_storeCell s a a r hasz], hr⟩
+      exact ⟨a, r, ha, by simp [heap_storeCell s a a r hasz], hr,
+        hko.mono fun _ x _ _ _ _ hx hxa => ⟨hxa, has_setOps_mono hsz hx⟩⟩
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', ha', hv', hvk⟩ := h.fns l' hl' hf'
-      refine ⟨a', v', ha', ?_, hvk⟩
+      obtain ⟨a', v', ha', hv', hvk, hko'⟩ := h.fns l' hl' hf'
+      refine ⟨a', v', ha', ?_, hvk, hko'.mono fun _ x _ _ _ _ hx hxa => ⟨hxa, has_setOps_mono hsz hx⟩⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
       simp only [this, ↓reduceIte]; exact hv'
@@ -125,7 +273,8 @@ theorem assign_fn_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame
     (l : LocalId) (rv : Rvalue) (hcl : c.has l = true)
     (hfn : fnOf tys bd l = true) (hsz : l < i1.size)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
-      FnVal (srcsOf tys bd l) v ∧ FrameInv tys bd s' f c i1 ∧ Foot f O s s') :
+      FnVal (srcsOf tys bd l) v ∧ KeptOk tys bd f i1 v ∧ FrameInv tys bd s' f c i1 ∧
+        Foot f O s s') :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s'' =>
       FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f O s s'' := by
   have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
@@ -134,7 +283,7 @@ theorem assign_fn_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame
           store p v)) s := rfl
   refine (safe_congr _ _ s _ e).mpr ?_
   refine safe_bind _ _ s _ _ hrv ?_
-  rintro v s' ⟨hv, hinv, hfoot⟩
+  rintro v s' ⟨hv, hko, hinv, hfoot⟩
   obtain ⟨a, ha⟩ := hinv.cell l hcl
   obtain ⟨-, old, ho, hflat⟩ := hinv.live l a ha
   unfold Safe
@@ -142,17 +291,7 @@ theorem assign_fn_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame
     run_evalPlace_local s' f l a 99999 hinv.top (plain_of_inv hinv ha),
     run_load s' a old ho, run_dropVal_flat old s' (hflat.flat (vecOf_of_fn hfn) (ownOf_of_fn hfn)),
     run_store_cell s' a old v ho]
-  exact ⟨fn_store_inv hinv l a ha hfn v hv hsz, foot_trans hfoot (foot_storeCell f s' l a v ha)⟩
-
-/-- A closure aggregate with no operand of a closure with no capture: the closure
-value with no cell, and no change of the state. -/
-theorem run_mkClosure_nil (env : Env) (s : State) (f : Frame) (c : ClosureId) (d : ClosureDecl)
-    (ht : TopIs s f) (hd : env.prog.closures[c]? = some d) (hz : d.captures.size = 0) :
-    StateT.run (ExceptT.run (mkClosure env c [])) s = (.ok (.closure c [] [] f.henv), s) := by
-  have hnil : d.captures.toList = [] := by
-    rw [← Array.length_toList] at hz; exact List.eq_nil_of_length_eq_zero hz
-  simp only [mkClosure, hd, hz, List.length_nil, bne_self_eq_false, Bool.false_eq_true,
-    ↓reduceIte, hnil, List.zip_nil_left, List.forIn_nil, run_bind, run_pure, run_top s f ht]
+  exact ⟨fn_store_inv hinv l a ha hfn v hv hko hsz, foot_trans hfoot (foot_storeCell f s' l a v ha)⟩
 
 /-- An rvalue of `fnRvOk`: no UB, a function value of the sources of `l`, the invariant
 with the init ops of the rvalue, and a footprint in the frame. -/
@@ -160,7 +299,8 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (rv : Rvalue)
     (h : fnRvOk tys bd i l rv = true) (hclo : CloOk env rv) :
     Safe (evalRvalue env rv) s fun v s' =>
-      FnVal (srcsOf tys bd l) v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
+      FnVal (srcsOf tys bd l) v ∧ KeptOk tys bd f (i.run rv.initOps) v ∧
+        FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
   cases rv with
   | Use o =>
     cases o with
@@ -170,8 +310,8 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         simp only [fnRvOk, Bool.and_eq_true, List.contains_iff_mem] at h
         unfold Safe
         simp only [evalRvalue, readOperand, run_pure]
-        exact ⟨.inl ⟨fn, rfl, h.2⟩, by simpa [Rvalue.initOps, Operand.initOps, Cells.run] using hinv,
-          foot_refl f s⟩
+        exact ⟨.inl ⟨fn, rfl, h.2⟩, trivial,
+          by simpa [Rvalue.initOps, Operand.initOps, Cells.run] using hinv, foot_refl f s⟩
       | _ => simp [fnRvOk] at h
     | Copy p =>
       obtain ⟨x, px⟩ := p
@@ -179,7 +319,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       obtain ⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩ := h
       have hp' : px = #[] := by simpa using hp
       subst hp'
-      obtain ⟨a, v, ha, hv, hfv⟩ := hinv.fns x hi hfx
+      obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns x hi hfx
       unfold Safe
       have e : evalRvalue env (.Use (.Copy ⟨x, #[]⟩)) = readOperand (.Copy ⟨x, #[]⟩) := rfl
       rw [e, run_readOperand_copy s f x a v hinv.top (plain_of_inv hinv ha) hv]
@@ -189,33 +329,71 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           simp [Rvalue.initOps, Operand.initOps, Place.readOps] at hop
           exact ⟨x, hop⟩)
       rw [hops]
-      exact ⟨hfv.mono hsub, hinv, foot_refl f s⟩
+      exact ⟨hfv.mono hsub, hko, hinv, foot_refl f s⟩
     | Move p =>
       obtain ⟨x, px⟩ := p
       simp only [fnRvOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
       obtain ⟨⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩, hfree⟩ := h
       have hp' : px = #[] := by simpa using hp
       subst hp'
-      obtain ⟨a, v, ha, hv, hfv⟩ := hinv.fns x hi hfx
-      obtain ⟨hinv', hfoot⟩ := kill_inv (O := O) hinv x hi a ha hfree
+      obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns x hi hfx
+      obtain ⟨hinv', hfoot⟩ := kill_inv (O := O) hinv x hi a ha hfree (.inl (kindOf_of_fn hfx))
       unfold Safe
       have e : evalRvalue env (.Use (.Move ⟨x, #[]⟩)) = readOperand (.Move ⟨x, #[]⟩) := rfl
       rw [e, run_readOperand_move s f x a v hinv.top (plain_of_inv hinv ha) hv]
       have hops : Rvalue.initOps (.Use (.Move ⟨x, #[]⟩)) = Operand.initOps (.Move ⟨x, #[]⟩) := rfl
       rw [hops, run_kill_use]
-      exact ⟨hfv.mono hsub, hinv', hfoot⟩
+      refine ⟨hfv.mono hsub, hko.mono fun _ y _ _ _ hky hy hya => ⟨hya, ?_⟩, hinv', hfoot⟩
+      have hyx : y ≠ x := fun e => hky (e ▸ kindOf_of_fn hfx)
+      rw [has_kill i x y (lt_of_has hi)]; simp [Ne.symm hyx, hy]
   | Aggregate k ops =>
     cases k with
     | Closure cl =>
-      simp only [fnRvOk, Bool.and_eq_true, List.contains_iff_mem, Array.isEmpty_iff] at h
+      simp only [fnRvOk, Bool.and_eq_true, List.contains_iff_mem] at h
       obtain ⟨⟨-, hops⟩, hm⟩ := h
-      subst hops
-      obtain ⟨d, hd, hz⟩ := hclo cl #[] rfl
+      obtain ⟨d, hd, hz, hkm⟩ := hclo cl ops rfl
+      -- Each operand is a copy of a whole local with a cell.
+      have hcell : ∀ (j : Nat) (hj : j < ops.size), ∃ (x : LocalId) (k : VTy) (a : Addr),
+          ops[j] = .Copy ⟨x, #[]⟩ ∧ i.has x = true ∧ capL bd cl x = true ∧
+          kindOf tys bd x = some k ∧ envKind tys cl j = some k ∧ f.cells[x]? = some (some a) := by
+        intro j hj
+        obtain ⟨x, k, he, hi, hc, hk, hek⟩ := cloOpsOk_at hops j hj
+        obtain ⟨a, -, -, ha, -, -, -⟩ := hinv.init x hi (refKindOf_of_kind hk) (vecOf_of_kind hk)
+          (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
+        exact ⟨x, k, a, he, hi, hc, hk, hek, ha⟩
+      have hmem : ∀ o ∈ ops.toList, ∃ (x : LocalId) (a : Addr), o = .Copy ⟨x, #[]⟩ ∧
+          f.cells[x]? = some (some a) ∧ keptL bd x = true := by
+        intro o ho
+        obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp ho
+        rw [Array.length_toList] at hj
+        obtain ⟨x, k, a, he, -, hc, -, -, ha⟩ := hcell j hj
+        exact ⟨x, a, by rw [Array.getElem_toList]; exact he, ha, keptL_of_capL hc⟩
+      have hpl : ∀ o ∈ ops.toList, ∃ (x : LocalId) (a : Addr), o = .Copy ⟨x, #[]⟩ ∧
+          PlainLocal f x a := by
+        intro o ho
+        obtain ⟨x, a, he, ha, -⟩ := hmem o ho
+        exact ⟨x, a, he, plain_of_inv hinv ha⟩
+      have hinit : i.run (Rvalue.initOps (.Aggregate (.Closure cl) ops)) = i := by
+        refine run_usesOnly i _ fun op hop => ?_
+        simp only [Rvalue.initOps, operandsInit, List.mem_flatMap] at hop
+        obtain ⟨o, ho, hop⟩ := hop
+        obtain ⟨x, a, rfl, -⟩ := hmem o ho
+        simp [Operand.initOps, Place.readOps] at hop
+        exact ⟨x, hop⟩
       unfold Safe
-      have e : evalRvalue env (.Aggregate (.Closure cl) #[]) = mkClosure env cl [] := rfl
-      rw [e, run_mkClosure_nil env s f cl d hinv.top hd hz]
-      exact ⟨.inr ⟨cl, f.henv, rfl, hm⟩,
-        by simpa [Rvalue.initOps, operandsInit, Cells.run] using hinv, foot_refl f s⟩
+      have e : evalRvalue env (.Aggregate (.Closure cl) ops) = mkClosure env cl ops.toList := rfl
+      rw [e, run_mkClosure_kept env s f cl d ops.toList hinv.top hd (by simpa using hz) hkm hpl,
+        hinit]
+      obtain ⟨hinv', hfoot⟩ := inv_keptFold (O := O) ops.toList hmem s hinv
+      refine ⟨.inr ⟨cl, _, f.henv, rfl, hm⟩, ⟨?_, fun j hj => ?_⟩, hinv', hfoot⟩
+      · simp [cloOpsOk_size hops]
+      · have hj' : j < ops.size := by simpa using hj
+        obtain ⟨x, k, a, he, hi, hc, hk, hek, ha⟩ := hcell j hj'
+        refine ⟨x, k, hc, ?_, hi, hk, hek⟩
+        have : (ops.toList.map (opCell f))[j] = a := by
+          simp only [List.getElem_map, Array.getElem_toList, he]
+          simp [opCell, ha]
+        rw [this]; exact ha
     | _ => simp [fnRvOk] at h
   | _ => simp [fnRvOk] at h
 

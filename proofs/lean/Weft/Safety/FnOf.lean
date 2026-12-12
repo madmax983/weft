@@ -131,8 +131,7 @@ inductive FnEdge where
   | copy (l : LocalId)
 
 /-- The edges of the sources of the function locals of a body: each assignment of a
-whole function local from a constant function, from a closure aggregate with no
-operand, or from a copy or a move of a whole function local. -/
+whole function local from a constant function, from a closure aggregate, or from a copy or a move of a whole function local. -/
 def fnEdges (tys : Tys) (bd : Body) : List (LocalId × FnEdge) :=
   bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
     match st.kind with
@@ -140,7 +139,7 @@ def fnEdges (tys : Tys) (bd : Body) : List (LocalId × FnEdge) :=
       if proj.isEmpty && fnOf tys bd l then
         match rv with
         | .Use (.Const (.Fn f _)) => some (l, .src (.item f))
-        | .Aggregate (.Closure c) ops => if ops.isEmpty then some (l, .src (.clo c)) else none
+        | .Aggregate (.Closure c) _ => some (l, .src (.clo c))
         | .Use (.Copy ⟨l', p'⟩) | .Use (.Move ⟨l', p'⟩) =>
           if p'.isEmpty then some (l, .copy l') else none
         | _ => none
@@ -164,23 +163,75 @@ def fnSrcs (tys : Tys) (bd : Body) : Array (List FnSrc) :=
     | k + 1, t => go k (fnRound es t)
   go (n + 1) (Array.replicate n [])
 
-/-- A function value of the sources `S`: an item of `S`, or a closure of `S` with no
-capture. -/
+/-- A function value of the sources `S`: an item of `S`, or a closure of `S` that owns
+no cell. -/
 def FnVal (S : List FnSrc) (v : Val) : Prop :=
-  (∃ f, v = .fnItem f ∧ FnSrc.item f ∈ S) ∨ (∃ c h, v = .closure c [] [] h ∧ FnSrc.clo c ∈ S)
+  (∃ f, v = .fnItem f ∧ FnSrc.item f ∈ S) ∨
+    (∃ c cs h, v = .closure c cs [] h ∧ FnSrc.clo c ∈ S)
+
+/-- Some closure aggregate of body `bd` for closure `c` has the operand `copy x`: a kept
+capture of `x` (M7 part 2). -/
+def capL (bd : Body) (c : ClosureId) (x : LocalId) : Bool :=
+  bd.blocks.any fun blk => blk.stmts.any fun st =>
+    match st.kind with
+    | .Assign _ (.Aggregate (.Closure c') ops) =>
+      c' == c && ops.any fun o => match o with
+        | .Copy p => p.local == x
+        | _ => false
+    | _ => false
+
+/-- The number of fields of the environment of closure `c` (`tys.envs`, M7 part 2). -/
+def envSize (tys : Tys) (c : ClosureId) : Nat := ((tys.envs[c]?).map (·.size)).getD 0
+
+/-- The kind of field `j` of the environment of closure `c`: a flat kind, as `kindOf`
+(M7 part 2). -/
+def envKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
+  match (tys.envs[c]?).bind (·[j]?) with
+  | some (some t) =>
+    match vtyOf tys 16 (.mk t []) with
+    | some k => if k.flat then some k else none
+    | none => none
+  | _ => none
+
+/-- The kept cells of a closure value in frame `f` with init state `i` (M7 part 2): one
+cell for each field of the environment; cell `j` is the cell of a local `x` with a value
+that a closure aggregate of the body captures, and the kind of `x` is the kind of field
+`j`. -/
+def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) : Val → Prop
+  | .closure c cs _ _ => cs.length = envSize tys c ∧ ∀ (j : Nat) (hj : j < cs.length),
+      ∃ (x : LocalId) (k : VTy), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
+        i.has x = true ∧ kindOf tys bd x = some k ∧ envKind tys c j = some k
+  | _ => True
+
+/-- `KeptOk` holds in a new frame and init state that keep the cells and the values of
+the captured locals. -/
+theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells} {v : Val}
+    (h : KeptOk tys bd f i v)
+    (hk : ∀ (c : ClosureId) (x : LocalId) (a : Addr), (∃ cs os e, v = .closure c cs os e) →
+      capL bd c x = true → kindOf tys bd x ≠ none → i.has x = true →
+      f.cells[x]? = some (some a) → f'.cells[x]? = some (some a) ∧ i'.has x = true) :
+    KeptOk tys bd f' i' v := by
+  cases v with
+  | closure c cs os e =>
+    obtain ⟨hl, hj⟩ := h
+    refine ⟨hl, fun j hjl => ?_⟩
+    obtain ⟨x, k, hc, ha, hi, hx, he⟩ := hj j hjl
+    obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc (by rw [hx]; simp) hi ha
+    exact ⟨x, k, hc, ha', hi', hx, he⟩
+  | _ => trivial
 
 theorem FnVal.mono {S S' : List FnSrc} {v : Val} (h : FnVal S v) (hs : ∀ x ∈ S, x ∈ S') :
     FnVal S' v := by
-  rcases h with ⟨f, rfl, hf⟩ | ⟨c, e, rfl, hc⟩
+  rcases h with ⟨f, rfl, hf⟩ | ⟨c, cs, e, rfl, hc⟩
   · exact .inl ⟨f, rfl, hs _ hf⟩
-  · exact .inr ⟨c, e, rfl, hs _ hc⟩
+  · exact .inr ⟨c, cs, e, rfl, hs _ hc⟩
 
 /-- A function value is data. -/
 theorem FnVal.flat {S : List FnSrc} {v : Val} (h : FnVal S v) : Flat v := by
-  rcases h with ⟨f, rfl, -⟩ | ⟨c, e, rfl, -⟩ <;> simp [Flat, Data]
+  rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, e, rfl, -⟩ <;> simp [Flat, Data]
 
 /-- A function value has no value shape. -/
 theorem FnVal.not_valOk {S : List FnSrc} {v : Val} (h : FnVal S v) (k : VTy) : ¬ ValOk k v := by
-  rcases h with ⟨f, rfl, -⟩ | ⟨c, e, rfl, -⟩ <;> cases k <;> simp [ValOk]
+  rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, e, rfl, -⟩ <;> cases k <;> simp [ValOk]
 
 end Weft.Safety
