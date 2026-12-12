@@ -3103,3 +3103,108 @@ fn a_call_that_a_multi_resume_runs_again_returns_again() {
     bad.nodes[again].uses.clear();
     assert!(fails(&bad), "a new call with no use");
 }
+
+/// The mirrors of the function `name` of `199_rc_across_row`, with the
+/// graph of the facts, the map of each body and the rows of the facts.
+fn rc_row_body(
+    name: &str,
+) -> (
+    EmbedBody,
+    EmbedRc,
+    Refinement,
+    weft_verified::copies::FactRows,
+) {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/199_rc_across_row.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == name)
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.into_iter().next().expect("a body");
+    let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+    assert!(
+        refines(&graph, &m, &r),
+        "`{name}`: the mirror refines the facts"
+    );
+    (m, one.rc, r, comp.facts.rows())
+}
+
+/// Track P, B1rc: `own_handle` of `199_rc_across_row` borrows through the
+/// handle `b` (`b.v.push(4)`) and then moves `b` into the call `own(b)`.
+/// The glue gives that call a new mutable reference to `b` itself (a
+/// `Borrow` of `b` with the root group of `b`), so B1rc can take the
+/// object away there (`fp_handle`), and `ir_rc::rc_moves_ok` accepts the
+/// move. Mutation: with the group of a handle place in place of the root
+/// group, `rc_moves_ok` rejects the move.
+#[test]
+fn a_move_of_a_borrowed_handle_is_a_call_with_the_handle_itself() {
+    use weft_verified::ir_rc::rc_moves_ok;
+    let (m, rc, r, rows) = rc_row_body("own_handle");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(rc_ok(&m, &rc));
+    assert!(rc_moves_ok(&m, &rows, &r, &rc));
+    // The call with the reference to the handle, and the borrow before it.
+    let (call, t, h) = (0..m.nodes.len())
+        .find_map(|n| match &m.nodes[n].instr {
+            EmbedInstr::Call { args } => args.iter().find_map(|&(t, is_mut)| {
+                let g = m.groups.get(t)?;
+                let cell = g.len() == 1
+                    && g[0].path.is_empty()
+                    && !g[0].wild
+                    && rc.handle.get(g[0].root).is_some_and(Option::is_some);
+                (is_mut && cell).then_some((n, t, g[0].root))
+            }),
+            _ => None,
+        })
+        .expect("a call with a reference to a handle");
+    assert!(
+        (0..m.nodes.len()).any(|k| m.nodes[k].succs.contains(&call)
+            && matches!(m.nodes[k].instr, EmbedInstr::Borrow { dst, x } if dst == t && x == h)),
+        "a `Borrow` of the handle before the call"
+    );
+    let (mut bad, _, _, _) = rc_row_body("own_handle");
+    bad.groups[t][0].path = vec![0];
+    assert!(!rc_moves_ok(&bad, &rows, &r, &rc));
+}
+
+/// Track P: `read_between` of `199_rc_across_row` calls `hold`, whose frame
+/// holds a reference into the object across the `multi` row. The glue binds
+/// that reference at the return of the call (`frame_binds`): the node after
+/// the call, which the re-entry of the row enters too, borrows into the
+/// groups of the reference, and the later reads use it. Mutation: with no borrow there, the mirror reads a
+/// variable that no node binds, and the embedding check fails.
+#[test]
+fn a_reference_that_a_callee_frame_holds_is_bound_at_the_ret_node() {
+    let (m, rc, _, _) = rc_row_body("read_between");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(rc_ok(&m, &rc));
+    let bound = (0..m.nodes.len())
+        .find(|&n| {
+            matches!(
+                m.nodes[n].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            ) && (0..m.nodes.len()).any(|k| {
+                m.nodes[k].succs.contains(&n) && matches!(m.nodes[k].instr, EmbedInstr::Call { .. })
+            }) && (0..m.nodes.len())
+                .filter(|&k| m.nodes[k].succs.contains(&n))
+                .count()
+                >= 2
+        })
+        .expect("a borrow after the call, which the re-entry enters too");
+    let (mut bad, _, _, _) = rc_row_body("read_between");
+    bad.nodes[bound].instr = EmbedInstr::Nop;
+    assert!(!embed_errors(&bad).is_empty() || !accepts(&bad));
+}
