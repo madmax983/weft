@@ -587,6 +587,63 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
   | Switch on _ _ => exact ⟨usesOnly_operand on, fun _ => rfl⟩
   | _ => simp [termFrag] at h
 
+/-- A statement step of a frame at block `blk` of body `bd` whose statements are of the
+fragment: no UB, and the frame invariant holds at the next statement (M9 step D: for a
+block and a cleanup block). -/
+theorem stmt_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame)
+    (hb : env.prog.bodies[f.body]? = some bd) (htys : env.tys = tys) (blk : Block) (c0 i0 : Cells)
+    (hblk : bd.blocks[f.block]? = some blk)
+    (hsf : ∀ k (hk : k < blk.stmts.size), stmtFrag tys bd (c0.run (stmtsOps bd blk k))
+      (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true)
+    (hinv : FrameInv tys bd s f (c0.run (stmtsOps bd blk f.stmt)) (i0.run (stmtsInit blk f.stmt)))
+    (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f)
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
+    (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
+      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size)
+    (hk : f.stmt < blk.stmts.size) :
+    Safe (step env) s fun _ s' =>
+      (∃ cs, FrameInv tys bd s' { f with stmt := f.stmt + 1, cells := cs }
+          (c0.run (stmtsOps bd blk (f.stmt + 1))) (i0.run (stmtsInit blk (f.stmt + 1))) ∧
+        NewCells f { f with stmt := f.stmt + 1, cells := cs } s) ∧ Foot f O s s' := by
+  obtain ⟨fs, hfr⟩ := hinv.top
+  refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
+  simp only [hk, ↓reduceDIte]
+  have hst := hsf f.stmt hk
+  have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
+    (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
+    (capture_withTop _ _) (tail_withTop' _ _)
+  have hvw1 : ViewVals tys bd (withTop s { f with stmt := f.stmt + 1 })
+      { f with stmt := f.stmt + 1 } := viewVals_congr hvw rfl (heap_withTop _ _)
+  have hvr1 : ViewRefs tys bd (withTop s { f with stmt := f.stmt + 1 })
+      { f with stmt := f.stmt + 1 } :=
+    viewRefs_congr hvr rfl rfl (heap_withTop _ _) (tail_withTop' _ _)
+  have hlt1 : ∀ a, IsCell (withTop s { f with stmt := f.stmt + 1 }) a →
+      a < (withTop s { f with stmt := f.stmt + 1 }).heap.size := fun a ha => by
+    rw [heap_withTop]
+    exact hlt a (isCell_withTop_sub (g := { f with stmt := f.stmt + 1 }) ⟨fs, hfr⟩
+      (fun l b hb => ⟨l, hb⟩) ha)
+  have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst
+    (hclo blk hblk f.stmt hk) hlt1)
+    (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk)
+      (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)) hlt1))
+    (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk) hlt1)
+  refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
+    (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
+  rintro _ s1 rfl
+  refine safe_mono _ _ _ _ h2 ?_
+  rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
+  have hfoot : Foot f O s s' :=
+    foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (capture_withTop' _ _) (tail_withTop _ _)
+      (calm_withTop _ _) rfl hft
+  have hnc : NewCells f { f with stmt := f.stmt + 1, cells := cs } s := by
+    intro l a h
+    rcases hnew _ h3.top l a h with ⟨l', h'⟩ | h'
+    · exact Or.inl ⟨l', h'⟩
+    · rw [heap_withTop] at h'; exact Or.inr h'
+  refine ⟨⟨cs, ?_, hnc⟩, hfoot⟩
+  rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
+  exact h3
+
 /-- A statement step of a frame of the fragment (before the terminator of its block):
 no UB, and the frame stays at its block (M9 step B.2). -/
 theorem stmt_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
@@ -600,50 +657,13 @@ theorem stmt_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧
         Moved bd f g ∧ g.block = f.block) ∧ Foot f O s s' := by
   obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
-  obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
-  refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
-  split
-  · rename_i hk
-    have hst := hbf.1 f.stmt hk
-    have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
-      (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
-      (capture_withTop _ _) (tail_withTop' _ _)
-    have hvw1 : ViewVals tys bd (withTop s { f with stmt := f.stmt + 1 })
-        { f with stmt := f.stmt + 1 } := viewVals_congr hvw rfl (heap_withTop _ _)
-    have hvr1 : ViewRefs tys bd (withTop s { f with stmt := f.stmt + 1 })
-        { f with stmt := f.stmt + 1 } :=
-      viewRefs_congr hvr rfl rfl (heap_withTop _ _) (tail_withTop' _ _)
-    have hlt1 : ∀ a, IsCell (withTop s { f with stmt := f.stmt + 1 }) a →
-        a < (withTop s { f with stmt := f.stmt + 1 }).heap.size := fun a ha => by
-      rw [heap_withTop]
-      exact hlt a (isCell_withTop_sub (g := { f with stmt := f.stmt + 1 }) ⟨fs, hfr⟩
-        (fun l b hb => ⟨l, hb⟩) ha)
-    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst
-      (hclo blk hblk f.stmt hk) hlt1)
-      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk)
-        (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)) hlt1))
-      (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk) hlt1)
-    refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
-      (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
-    rintro _ s1 rfl
-    refine safe_mono _ _ _ _ h2 ?_
-    rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
-    have hpos : f.stmt + 1 ≤ blk.stmts.size := hk
-    have hfoot : Foot f O s s' :=
-      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (capture_withTop' _ _) (tail_withTop _ _)
-        (calm_withTop _ _) rfl hft
-    have hnc : NewCells f { f with stmt := f.stmt + 1, cells := cs } s := by
-      intro l a h
-      rcases hnew _ h3.top l a h with ⟨l', h'⟩ | h'
-      · exact Or.inl ⟨l', h'⟩
-      · rw [heap_withTop] at h'; exact Or.inr h'
-    refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl⟩, rfl⟩, hfoot⟩
-    rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
-    exact h3
-  · rename_i hk
-    exact absurd (hk0 blk hblk) hk
+  have hk := hk0 blk hblk
+  refine safe_mono _ s _ _ (stmt_gen env tys bd s f hb htys blk c0 i0 hblk hbf.1 hinv hvw hvr hO
+    hclo hlt hk) ?_
+  rintro _ s' ⟨⟨cs, h3, hnc⟩, hfoot⟩
+  exact ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
+    hcl, hk, h3⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl⟩, rfl⟩, hfoot⟩
 
 /-- A step of the machine from a state at a body of the fragment, not at a `Return`,
 has no UB and comes to a state at the body again. -/

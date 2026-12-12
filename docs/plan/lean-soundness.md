@@ -1250,6 +1250,27 @@ successor. So each unwinding runs cleanup chains. Parts:
    UB is excluded by a check that each linear local live at an unwind successor has an
    `on abort` function.
 
+### As built (step D, part 1)
+
+- `CellVal` says more: the cell of a local that is not an owning local, a `Vec` local or a
+  function local holds data with no linear id (`NoLin`). Only an owning local holds a
+  linear id. So `extractLinear` takes nothing out of such a value
+  (`run_extractLinear_noLin`).
+- `UnwindValue` of a whole local of a flat shape with a value is in `stmtFrag`; it keeps
+  the state (`run_unwindValue`).
+- `Unwind.lean`: `CFrag` (the cleanup blocks of a body are of the fragment, and, as a first
+  cut, the body has no `Vec`, owning or function local), `AtC` (a frame in chain mode at a
+  cleanup block), `stmtC_at` and `gotoC_step` (the steps of such a frame; the statement
+  step is `stmt_gen` in `Block.lean`, which `stmt_at` also uses), and `run_unwindExit`
+  (`UnwindExit` ends the frame as a `Return` does, `popState`, and the unwinding below it
+  gets no value).
+- `weftir cwhy`: the cleanup blocks of the bodies of the program fragment. Of 410 bodies,
+  355 have cleanup blocks of the fragment; 204 of them also have no `Vec`, owning or
+  function local.
+- Mutations m9o (an `UnwindValue` of a local with no value) and m9p (`NoLinD` with a
+  linear id).
+- Not yet: a check of `CFrag` in `progFragB` (it comes with part 2, with its mutations).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

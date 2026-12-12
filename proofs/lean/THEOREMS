@@ -237,3 +237,6 @@ Weft.Safety.performB_sound
 Weft.Safety.capEff_sound
 Weft.Safety.run_unwindValue
 Weft.Safety.run_extractLinear_noLin
+Weft.Safety.run_unwindExit
+Weft.Safety.stmtC_at
+Weft.Safety.gotoC_step
