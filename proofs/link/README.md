@@ -1541,8 +1541,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 315 mutations make
-the link fail. For 134 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 317 mutations make
+the link fail. For 135 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1861,6 +1861,8 @@ that postcondition.
 | is6 | IR stores link: in an IR trace, a cell with no store and no change of its root does not keep its value (`ir_cell_next`). | yes | `stores_link.rs` (`lemma_cell_next`) |
 | is7 | IR stores link: `thm_glue_w0301_stores` does not ask for `spec_stores_ok`. | yes | `stores_link.rs` (`thm_glue_w0301_stores`) |
 | is8 | Held link: `lemma_cell_inv` does not ask that a load reads the root. | yes | `held_link.rs` (`lemma_cell_inv`) |
+| sp1 | Spared values: `spec_live_ok` asks for no abort point at a node that can abort, for any value (spec only). | yes | `eff_refine_link.rs` (`lemma_one`) |
+| sp2 | Spared values: `live_ok` skips the abort point of a value with `on abort` instead of a spared value (exec only). | no | `weft-verified eff_refine.rs` |
 | fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
 | fk2 | F16 spec: the state after a `capture` keeps a `once` `k` (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
 | fk3 | F16 embedding: `e_instr` maps a `capture` of the mirror to a `resume` of the model. | yes | `eff_link.rs` |

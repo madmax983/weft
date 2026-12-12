@@ -14823,6 +14823,27 @@ That needs a change of the model.
 Coverage: effects 5222 to 5225, both 4652 to 4655, functions 2265 to 2268,
 the soundness gap 87 to 84.
 
+### No abort point for a spared value in the effects validation (track P)
+
+`eff_refines` (`spec_live_ok`) asked for an abort point in the chain for
+each live value with a slot at a node that can abort. Now it asks for one
+only when no local handler spares the value at the node (`spared_at`). The
+reason, in the proof (`eff_refine_link.rs`, `lemma_one`): the abort point
+is the step of W0602 (`abort_unhandled`), and that rule needs
+`!spared_at(v, n)` (`spec_abort_live`). A spared value cannot have that
+error at the node, so the abort point is not necessary. The other rules
+(`unconsumed`, `overwritten`, the continuation rules) do not use it.
+`thm_eff_refines_sound` keeps its statement.
+
+Mutations: sp1 (the spec asks for no abort point for any value: the link
+fails in `lemma_one`; the core still verifies) and sp2 (the exec skips the
+abort point of a value with `on abort`, not of a spared value: the core
+fails).
+
+Result: `124_local_suspends` `inline_multi` and `201_once_spared`
+`linear_after_multi` get both proofs. Effects 5225 to 5227, both 4655 to
+4657, functions 2268 to 2270, the soundness gap 84 to 82.
+
 ### The IR stores of the homes as built (track P)
 
 Parts 1 and 2 of "The IR stores of the homes: a plan", in one PR: both
@@ -14987,6 +15008,43 @@ What stays glue: the list of the stores is complete (the corpus test
 compares it with the bindings of the facts and with α), the mirror
 variable of the reference of a `Via` store, and at a store the value of
 the binding is the value that the IR writes (L2-glue).
+
+### One-place wildcard places as wildcard groups (track P)
+
+The result of a call with no stated place is a one-place wildcard place
+(`wild_one`, ADR 0003): one place at or below the places of its arguments.
+The checker compares two places inside one such place by their steps
+(`same_one`), so the glue had no group path for it, and the body was out:
+"a place that is not a group path" (8 bodies in the soundness gap).
+
+A one-place wildcard place is one of the places that a wildcard place at
+the same base names. So a wildcard group at the base holds each place that
+it can be (`den_at` of `embed_link.rs`). The glue now builds a second mirror
+for a body that is out with this reason: a one-place wildcard step is a
+wildcard step (the third flag of `Labels`, `group_path`), first with the
+labels of the facts, then with fine labels. The mirror then has more
+invalidations than the checker (B1 kills by overlap, not by the steps below
+the one place). The guard: the glue uses the mirror only if `embed_errors`
+and `accepts` hold for it. Else the body is out with the reason of before.
+`ir_refine::refines` decides as for each mirror. No model change, no new
+theorem: L2-IR and L2-glue apply as before.
+
+Test: `one_place_wildcards_are_wildcard_groups_when_the_mirror_holds`
+(`crates/weft-check/tests/embed.rs`). `102_wild_instances` `hit` and
+`split_fields`, `103_wild_lend` `lend_wild_base`, `35_wild_places`
+`other_field` and `76_ref_flow` `use_find_ok` are in. Mutation: with the
+result as a child group of its base (no wildcard), the check fails.
+`kids` (W0301) stays out with the reason (the guard).
+
+Left out (2 bodies in the gap): `102_wild_instances` `bump` and `count`.
+The call of a function value can be a `multi` operation (`multi_at`), so a
+re-entry edge from its `Copy` node also goes into the `Ret` node of the
+call. B1 has no `Ret` node with another edge into it ("a result node with
+more than one edge into it"). That needs a change of B1 (the `Ret` of a
+re-entered call), not glue.
+
+Coverage: borrowing 4915 to 4924, both 4655 to 4664, functions 2268 to
+2274, the soundness gap 84 to 78.
 
 ## 7. Estimates and risks
 
