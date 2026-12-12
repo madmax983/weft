@@ -560,7 +560,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
     have hcl' : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
       simp only [Bool.and_eq_true] at hops
-      refine opsOk_uses bd _ _ hug hops.2 l ?_
+      refine opsOk_uses bd _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
+        (mem_envOps ?_ (hfrag.dests _ _ hblk _ _ _ _ _ _ hk))
       rw [hk]; simp [TermKind.useOps, Place.useOps]
     rw [hend] at hinv
     obtain ⟨b, hbc⟩ := hinv.cell l hcl'
@@ -999,6 +1000,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The result of the frame has a value.
   obtain ⟨-, hrd, -⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
   rw [initBlockOpsE, readsOk_append, run_envOps, ← stmtsInit_all, hk] at hrd
+  have hre : envOps bd (TermKind.initOps bd.ret .Return) = [.use bd.ret] := by
+    simp [envOps, TermKind.initOps, hfrag.ret]
+  rw [hre] at hrd
   have hret : (i0.run (stmtsInit blk blk.stmts.size)).has bd.ret = true := by
     simp only [Bool.and_eq_true] at hrd
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
@@ -1036,7 +1040,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
   have hcl : (c0g.run (stmtsOps bdg blkg blkg.stmts.size)).has l = true := by
     simp only [Bool.and_eq_true] at hops
-    refine opsOk_uses bdg _ _ hug hops.2 l ?_
+    refine opsOk_uses bdg _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
+      (mem_envOps ?_ (hfragg.dests _ _ hblkg _ _ _ _ _ _ hkg))
     rw [hkg]; simp [TermKind.useOps, Place.useOps]
   obtain ⟨b, hbc⟩ := hinvg.cell l hcl
   obtain ⟨-, old, ho, -⟩ := hinvg.live l b hbc

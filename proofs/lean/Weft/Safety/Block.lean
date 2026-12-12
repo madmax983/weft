@@ -239,22 +239,29 @@ theorem run_envOps (bd : Body) (u : Cells) (ops : List CellOp) :
       rw [List.filter_cons]
       rfl
 
-/-- The cell ops of a block for the check of the fragment: the statements with no use of
-an environment local, then the uses of the terminator. -/
+/-- A use of a local that is not an environment local stays in `envOps`. -/
+theorem mem_envOps {bd : Body} {ops : List CellOp} {l : LocalId} (h : CellOp.use l ∈ ops)
+    (hn : isEnvL bd l = false) : CellOp.use l ∈ envOps bd ops :=
+  List.mem_filter.mpr ⟨h, by simp [hn]⟩
+
+/-- The cell ops of a block for the check of the fragment: the statements and the
+terminator, with no use of an environment local. -/
 def blockOpsE (bd : Body) (blk : Block) : List CellOp :=
-  envOps bd (blk.stmts.toList.flatMap (fun s => bd.stmtOps s.kind)) ++ blk.term.kind.useOps
+  envOps bd (blk.stmts.toList.flatMap (fun s => bd.stmtOps s.kind)) ++
+    envOps bd blk.term.kind.useOps
 
 /-- The init ops of a block for the check of the fragment. -/
 def initBlockOpsE (bd : Body) (blk : Block) : List CellOp :=
-  envOps bd (blk.stmts.toList.flatMap (fun s => s.kind.initOps)) ++ blk.term.kind.initOps bd.ret
+  envOps bd (blk.stmts.toList.flatMap (fun s => s.kind.initOps)) ++
+    envOps bd (blk.term.kind.initOps bd.ret)
 
 theorem run_blockOpsE (bd : Body) (blk : Block) (u : Cells) :
     u.run (blockOpsE bd blk) = u.run (bd.blockOps blk) := by
-  rw [blockOpsE, Body.blockOps, run_append, run_append, run_envOps]
+  rw [blockOpsE, Body.blockOps, run_append, run_append, run_envOps, run_envOps]
 
 theorem run_initBlockOpsE (bd : Body) (blk : Block) (u : Cells) :
     u.run (initBlockOpsE bd blk) = u.run (bd.initBlockOps blk) := by
-  rw [initBlockOpsE, Body.initBlockOps, run_append, run_append, run_envOps]
+  rw [initBlockOpsE, Body.initBlockOps, run_append, run_append, run_envOps, run_envOps]
 
 /-- `CellBlockOk` with the ops of `blockOpsE`. -/
 def CellBlockOkE (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block) : Prop :=
@@ -409,6 +416,12 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   /-- No block jumps to the entry block (M7 part 5: a frame is at its entry block only
   before its first step out of it). -/
   entry : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs
+  /-- The destination of a call is not an environment local (M7 part 5). -/
+  dests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
+    ∀ callee args d caps n u, blk.term.kind = .Call callee args d caps n u →
+      isEnvL bd d.local = false
+  /-- The result local is not an environment local (M7 part 5). -/
+  ret : isEnvL bd bd.ret = false
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -647,26 +660,37 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
     match ia[b]? with
     | some (some i0) => keptClosed tys bd i0
     | _ => true) &&
-  bd.blocks.toList.all fun blk => !blk.term.kind.succs.contains bd.entry
+  (bd.blocks.toList.all fun blk => !blk.term.kind.succs.contains bd.entry) &&
+  (bd.blocks.toList.all fun blk => match blk.term.kind with
+    | .Call _ _ d _ _ _ => !isEnvL bd d.local
+    | _ => true) &&
+  !isEnvL bd bd.ret
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩ := h
-  refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?_, fun b i0 hi0 => ?_,
-    fun b blk hblk hm => ?_⟩
-  rotate_left
-  · have := hk b (lt_of_getElem? hi0)
+  obtain ⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩ := h
+  refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?blocks, fun b i0 hi0 => ?closed,
+    fun b blk hblk hm => ?entry, fun b blk hblk callee args d caps n u hkd => ?dests,
+    by simpa using hrt⟩
+  case closed =>
+    have := hk b (lt_of_getElem? hi0)
     rw [hi0] at this; exact this
-  · have := he blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+  case entry =>
+    have := he blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
     simp only [Bool.not_eq_true'] at this
     rw [List.contains_iff_mem.mpr hm] at this
     cases this
-  intro b blk c0 i0 hblk hc0 hi0 hcl
-  have := hb b (lt_of_getElem? hblk)
-  rw [hblk, hc0, hi0] at this
-  simp only [hcl, Bool.false_or] at this
-  exact blockFragB_sound tys bd c0 i0 blk this
+  case dests =>
+    have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+    rw [hkd] at this
+    simpa using this
+  case blocks =>
+    intro b blk c0 i0 hblk hc0 hi0 hcl
+    have := hb b (lt_of_getElem? hblk)
+    rw [hblk, hc0, hi0] at this
+    simp only [hcl, Bool.false_or] at this
+    exact blockFragB_sound tys bd c0 i0 blk this
 
 /-- The check of body `bd` with the annotations of the two analyses. -/
 def bodyFrag (tys : Tys) (bd : Body) : Bool := fragB tys bd (cellFix bd) (initFix bd)

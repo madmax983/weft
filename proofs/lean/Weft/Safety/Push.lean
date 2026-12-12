@@ -229,7 +229,8 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
   have hcl' : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
     simp only [Bool.and_eq_true] at hops
-    refine opsOk_uses bd _ _ hug hops.2 l ?_
+    refine opsOk_uses bd _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
+      (mem_envOps ?_ (hfrag.dests _ _ hblk _ _ _ _ _ _ hk))
     rw [hk]; simp [TermKind.useOps, Place.useOps]
   obtain ⟨b, hbc⟩ := hinv.cell l hcl'
   have hsz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)).size := by

@@ -127,6 +127,9 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The result of the frame has a value.
   obtain ⟨-, hrd, -⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
   rw [initBlockOpsE, readsOk_append, run_envOps, ← stmtsInit_all, hk] at hrd
+  have hre : envOps bd (TermKind.initOps bd.ret .Return) = [.use bd.ret] := by
+    simp [envOps, TermKind.initOps, hfrag.ret]
+  rw [hre] at hrd
   have hret : (i0.run (stmtsInit blk blk.stmts.size)).has bd.ret = true := by
     simp only [Bool.and_eq_true] at hrd
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
