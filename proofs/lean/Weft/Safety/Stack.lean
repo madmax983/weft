@@ -341,7 +341,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' :=
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
   stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
-    (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hnr
+    (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals hnr
       (fun l a h _ hb => ⟨l, a, h, hb⟩) (hP.clo f.body bd hB hb f.block))
 
 /-- The state of a frame of the fragment at the entry of its body. -/
@@ -447,7 +447,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
         (usesOnly_place _)
     obtain ⟨-, hops, -, -⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt') c0 hc0
-    rw [Body.blockOps, opsOk_append, ← stmtsOps_all] at hops
+    rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
     have hcl' : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
       simp only [Bool.and_eq_true] at hops
       refine opsOk_uses bd _ _ hug hops.2 l ?_
@@ -730,7 +730,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
   -- The result of the frame has a value.
   obtain ⟨-, hrd, -⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
-  rw [Body.initBlockOps, readsOk_append, ← stmtsInit_all, hk] at hrd
+  rw [initBlockOpsE, readsOk_append, run_envOps, ← stmtsInit_all, hk] at hrd
   have hret : (i0.run (stmtsInit blk blk.stmts.size)).has bd.ret = true := by
     simp only [Bool.and_eq_true] at hrd
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
@@ -765,7 +765,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         (usesOnly_place _)
   -- The destination local of the caller has a cell.
   obtain ⟨-, hops, -, hsucc⟩ := (hbeg ▸ hfragg.cells.2.2 g.block hltg) c0g hc0g
-  rw [Body.blockOps, opsOk_append, ← stmtsOps_all] at hops
+  rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
   have hcl : (c0g.run (stmtsOps bdg blkg blkg.stmts.size)).has l = true := by
     simp only [Bool.and_eq_true] at hops
     refine opsOk_uses bdg _ _ hug hops.2 l ?_

@@ -174,3 +174,8 @@ Weft.Safety.views_keep
 Weft.Safety.views_entry
 Weft.Safety.envViews_caps
 Weft.Safety.has_initOps
+Weft.Safety.run_envOps
+Weft.Safety.opKindV_safe
+Weft.Safety.rvKindV_safe
+Weft.Safety.env_assign_step
+Weft.Safety.run_readOperand_view

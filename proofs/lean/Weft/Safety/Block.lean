@@ -189,11 +189,203 @@ def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true) ∧
   NormalOk bd blk
 
+/-- The cell ops `ops` with no use of an environment local (M7 part 2). A frame has no
+cell and no value for its environment local: it has a view, and a statement of the
+fragment reads an environment field only through the view (`envRvOk`). So the checks of
+the analyses do not ask for a cell or a value of an environment local at a statement.
+The ops of a terminator keep their uses. -/
+def envOps (bd : Body) (ops : List CellOp) : List CellOp :=
+  ops.filter fun op => match op with
+    | .use l => !isEnvL bd l
+    | _ => true
+
+theorem run_envOps (bd : Body) (u : Cells) (ops : List CellOp) :
+    u.run (envOps bd ops) = u.run ops := by
+  induction ops generalizing u with
+  | nil => rfl
+  | cons op ops ih =>
+    have e : ∀ (xs : List CellOp), u.run (op :: xs) = (u.step op).run xs := fun _ => rfl
+    cases op with
+    | use l =>
+      have hst : u.step (.use l) = u := rfl
+      rw [e, hst, ← ih u]
+      unfold envOps
+      rw [List.filter_cons]
+      cases hl : isEnvL bd l
+      · simp only [hl, Bool.not_false, ↓reduceIte]; rw [e, hst]
+      · simp only [hl, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    | live l =>
+      rw [e, ← ih]
+      unfold envOps
+      rw [List.filter_cons]
+      rfl
+    | kill l =>
+      rw [e, ← ih]
+      unfold envOps
+      rw [List.filter_cons]
+      rfl
+
+/-- The cell ops of a block for the check of the fragment: the statements with no use of
+an environment local, then the uses of the terminator. -/
+def blockOpsE (bd : Body) (blk : Block) : List CellOp :=
+  envOps bd (blk.stmts.toList.flatMap (fun s => bd.stmtOps s.kind)) ++ blk.term.kind.useOps
+
+/-- The init ops of a block for the check of the fragment. -/
+def initBlockOpsE (bd : Body) (blk : Block) : List CellOp :=
+  envOps bd (blk.stmts.toList.flatMap (fun s => s.kind.initOps)) ++ blk.term.kind.initOps bd.ret
+
+theorem run_blockOpsE (bd : Body) (blk : Block) (u : Cells) :
+    u.run (blockOpsE bd blk) = u.run (bd.blockOps blk) := by
+  rw [blockOpsE, Body.blockOps, run_append, run_append, run_envOps]
+
+theorem run_initBlockOpsE (bd : Body) (blk : Block) (u : Cells) :
+    u.run (initBlockOpsE bd blk) = u.run (bd.initBlockOps blk) := by
+  rw [initBlockOpsE, Body.initBlockOps, run_append, run_append, run_envOps]
+
+/-- `CellBlockOk` with the ops of `blockOpsE`. -/
+def CellBlockOkE (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block) : Prop :=
+  ∀ s, ann[i]? = some (some s) →
+    s.size = bd.locals.size ∧ bd.opsOk s (blockOpsE bd blk) = true ∧
+    bd.exitOk (s.run (bd.blockOps blk)) blk.term.kind.exitClass = true ∧
+    ∀ k ∈ blk.term.kind.succs, ∃ t, ann[k]? = some (some t) ∧
+      Cells.Sub t (s.run (bd.blockOps blk))
+
+/-- `CellsOk` with the ops of `blockOpsE`. -/
+def CellsOkE (bd : Body) (ann : CellAnn) : Prop :=
+  ann.size = bd.blocks.size ∧
+  (∃ t, ann[bd.entry]? = some (some t) ∧ Cells.Sub t bd.entryCells) ∧
+  ∀ i (h : i < bd.blocks.size), CellBlockOkE bd ann i bd.blocks[i]
+
+/-- `InitBlockOk` with the ops of `initBlockOpsE`. -/
+def InitBlockOkE (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block) : Prop :=
+  ∀ s, ann[i]? = some (some s) →
+    s.size = bd.locals.size ∧ readsOk s (initBlockOpsE bd blk) = true ∧
+    ∀ k ∈ blk.term.kind.succs, ∃ t, ann[k]? = some (some t) ∧
+      readsOk (s.run (bd.initBlockOps blk)) (blk.term.kind.edgeOps k) = true ∧
+      Cells.Sub t ((s.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps k))
+
+/-- `InitOk` with the ops of `initBlockOpsE`. -/
+def InitOkE (bd : Body) (ann : CellAnn) : Prop :=
+  ann.size = bd.blocks.size ∧
+  (∃ t, ann[bd.entry]? = some (some t) ∧ Cells.Sub t bd.entryInit) ∧
+  ∀ i (h : i < bd.blocks.size), InitBlockOkE bd ann i bd.blocks[i]
+
+def cellBlockOkBE (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block) : Bool :=
+  match ann[i]? with
+  | some (some s) =>
+    let out := s.run (bd.blockOps blk)
+    s.size == bd.locals.size && bd.opsOk s (blockOpsE bd blk) &&
+    bd.exitOk out blk.term.kind.exitClass &&
+    blk.term.kind.succs.all (fun k => match ann[k]? with
+      | some (some t) => Cells.subB t out
+      | _ => false)
+  | _ => true
+
+theorem cellBlockOkBE_sound (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block)
+    (h : cellBlockOkBE bd ann i blk = true) : CellBlockOkE bd ann i blk := by
+  intro s hs
+  unfold cellBlockOkBE at h
+  rw [hs] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨hsz, hops⟩, hexit⟩, hsucc⟩ := h
+  refine ⟨hsz, hops, hexit, fun k hk => ?_⟩
+  have := hsucc k hk
+  revert this
+  cases hk' : ann[k]? with
+  | none => simp
+  | some o =>
+    cases o with
+    | none => simp
+    | some t => intro ht; exact ⟨t, rfl, Cells.subB_sound _ _ ht⟩
+
+def cellsOkBE (bd : Body) (ann : CellAnn) : Bool :=
+  ann.size == bd.blocks.size &&
+  (match ann[bd.entry]? with
+    | some (some t) => Cells.subB t bd.entryCells
+    | _ => false) &&
+  (List.range bd.blocks.size).all (fun i => match bd.blocks[i]? with
+    | some blk => cellBlockOkBE bd ann i blk
+    | none => false)
+
+theorem cellsOkBE_sound (bd : Body) (ann : CellAnn) (h : cellsOkBE bd ann = true) :
+    CellsOkE bd ann := by
+  unfold cellsOkBE at h
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+  obtain ⟨⟨hsz, hentry⟩, hall⟩ := h
+  refine ⟨hsz, ?_, fun i hi => ?_⟩
+  · revert hentry
+    cases he : ann[bd.entry]? with
+    | none => simp
+    | some o =>
+      cases o with
+      | none => simp
+      | some t => intro ht; exact ⟨t, rfl, Cells.subB_sound _ _ ht⟩
+  · have := hall i hi
+    rw [Array.getElem?_eq_getElem hi] at this
+    exact cellBlockOkBE_sound bd ann i _ this
+
+def initBlockOkBE (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block) : Bool :=
+  match ann[i]? with
+  | some (some s) =>
+    let out := s.run (bd.initBlockOps blk)
+    s.size == bd.locals.size && readsOk s (initBlockOpsE bd blk) &&
+    blk.term.kind.succs.all (fun k => match ann[k]? with
+      | some (some t) =>
+        readsOk out (blk.term.kind.edgeOps k) && Cells.subB t (out.run (blk.term.kind.edgeOps k))
+      | _ => false)
+  | _ => true
+
+theorem initBlockOkBE_sound (bd : Body) (ann : CellAnn) (i : Nat) (blk : Block)
+    (h : initBlockOkBE bd ann i blk = true) : InitBlockOkE bd ann i blk := by
+  intro s hs
+  unfold initBlockOkBE at h
+  rw [hs] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨hsz, hops⟩, hsucc⟩ := h
+  refine ⟨hsz, hops, fun k hk => ?_⟩
+  have := hsucc k hk
+  revert this
+  cases hk' : ann[k]? with
+  | none => simp
+  | some o =>
+    cases o with
+    | none => simp
+    | some t =>
+      intro ht
+      simp only [Bool.and_eq_true] at ht
+      exact ⟨t, rfl, ht.1, Cells.subB_sound _ _ ht.2⟩
+
+def initOkBE (bd : Body) (ann : CellAnn) : Bool :=
+  ann.size == bd.blocks.size &&
+  (match ann[bd.entry]? with
+    | some (some t) => Cells.subB t bd.entryInit
+    | _ => false) &&
+  (List.range bd.blocks.size).all (fun i => match bd.blocks[i]? with
+    | some blk => initBlockOkBE bd ann i blk
+    | none => false)
+
+theorem initOkBE_sound (bd : Body) (ann : CellAnn) (h : initOkBE bd ann = true) :
+    InitOkE bd ann := by
+  unfold initOkBE at h
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+  obtain ⟨⟨hsz, hentry⟩, hall⟩ := h
+  refine ⟨hsz, ?_, fun i hi => ?_⟩
+  · revert hentry
+    cases he : ann[bd.entry]? with
+    | none => simp
+    | some o =>
+      cases o with
+      | none => simp
+      | some t => intro ht; exact ⟨t, rfl, Cells.subB_sound _ _ ht⟩
+  · have := hall i hi
+    rw [Array.getElem?_eq_getElem hi] at this
+    exact initBlockOkBE_sound bd ann i _ this
+
 /-- Body `bd` is of the fragment with the cell annotation `ca` and the init
 annotation `ia`: each block that is not a cleanup block is of the fragment. -/
 structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
-  cells : CellsOk bd ca
-  init : InitOk bd ia
+  cells : CellsOkE bd ca
+  init : InitOkE bd ia
   blocks : ∀ (b : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[b]? = some blk →
     ca[b]? = some (some c0) → ia[b]? = some (some i0) → blk.cleanup = false →
     BlockFrag tys bd c0 i0 blk
@@ -273,6 +465,7 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
 has no UB and comes to a state at the body again. -/
 theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
+    (hvw : ViewVals tys bd s f)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
@@ -291,11 +484,13 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (tail_withTop' _ _)
-    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst
+    have hvw1 : ViewVals tys bd (withTop s { f with stmt := f.stmt + 1 })
+        { f with stmt := f.stmt + 1 } := viewVals_congr hvw rfl (heap_withTop _ _)
+    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hst
       (hclo blk hblk f.stmt hk))
-      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hst (hclo blk hblk f.stmt hk)
+      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hst (hclo blk hblk f.stmt hk)
         (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb))))
-      (stmt_new env tys bd _ _ _ _ htys _ h1 hst (hclo blk hblk f.stmt hk))
+      (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hst (hclo blk hblk f.stmt hk))
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl
@@ -411,7 +606,7 @@ theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
 
 /-- `Frag` as a check, with given annotations. -/
 def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
-  cellsOkB bd ca && initOkB bd ia &&
+  cellsOkBE bd ca && initOkBE bd ia &&
   ((List.range bd.blocks.size).all fun b =>
     match bd.blocks[b]?, ca[b]?, ia[b]? with
     | some blk, some (some c0), some (some i0) => blk.cleanup || blockFragB tys bd c0 i0 blk
@@ -425,7 +620,7 @@ theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd 
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨⟨hc, hi⟩, hb⟩, hk⟩ := h
-  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_, fun b i0 hi0 => ?_⟩
+  refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?_, fun b i0 hi0 => ?_⟩
   rotate_left
   · have := hk b (lt_of_getElem? hi0)
     rw [hi0] at this; exact this

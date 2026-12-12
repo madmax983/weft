@@ -126,7 +126,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
   -- The result of the frame has a value.
   obtain ⟨-, hrd, -⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
-  rw [Body.initBlockOps, readsOk_append, ← stmtsInit_all, hk] at hrd
+  rw [initBlockOpsE, readsOk_append, run_envOps, ← stmtsInit_all, hk] at hrd
   have hret : (i0.run (stmtsInit blk blk.stmts.size)).has bd.ret = true := by
     simp only [Bool.and_eq_true] at hrd
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret

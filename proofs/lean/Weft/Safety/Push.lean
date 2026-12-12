@@ -221,7 +221,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
       (usesOnly_place _)
   -- The cell of the destination.
   obtain ⟨-, hops, -, -⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
-  rw [Body.blockOps, opsOk_append, ← stmtsOps_all] at hops
+  rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
   have hcl' : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
     simp only [Bool.and_eq_true] at hops
     refine opsOk_uses bd _ _ hug hops.2 l ?_

@@ -676,6 +676,15 @@ As built (part 2):
   `run_callClosure` with the capture cells); the check gives `cb.kind = .Closure c`
   (`CalleeEnv`), and the arguments move no kept local (`has_initOps`), so the cells
   keep their values. An item call needs a callee with no environment field.
+- Step B2: the reads. `l = copy env.j` reads cell `j` of the view
+  (`run_readOperand_view`); `opKindV` gives it the kind `envKindB j`, and `rvKindV`
+  takes it in a use, a unary and a binary rvalue (`env_assign_step`). The frame has no
+  cell and no value for the environment local, so the checks of the analyses in `Frag`
+  (`CellsOkE`, `InitOkE`) skip the uses of the environment local at a statement
+  (`envOps`); the terminators keep their uses.
+- Counts after part 2: 359 bodies in the scalar fragment (356 before), 281 in the program
+  fragment (278 before). Most closures of the corpus that `assign closure` still refuses
+  have `ByMove` or `ByRef` captures; the next parts take them.
 
 ### 4.5 Keeping the two models in step
 
