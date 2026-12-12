@@ -8,6 +8,7 @@ to a waiting frame.
 import Weft.Safety.EntryMove
 import Weft.Safety.Push
 import Weft.Safety.Clause
+import Weft.Safety.Unwind
 
 namespace Weft.Safety
 
@@ -83,6 +84,25 @@ def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
     blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
     opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
 
+/-- Local `l` of body `bd` is not a `Vec`, has no owning shape and is not a function
+local: the value of its cell has no linear id (M9 step D). -/
+def plainL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l
+
+/-- A body whose frames an unwinding of the first cut of step D drops (M9 step D part 3):
+its cleanup blocks are light, and each of its locals is plain. -/
+def Abortable (tys : Tys) (bd : Body) : Prop := LightBody bd ∧ ∀ l, plainL tys bd l = true
+
+/-- A `perform` of the standard effect `Fail` (M9 step D part 3): no handler of the
+program takes the effect, so the root handler aborts the task. The text of the argument
+reads only data, and each body of `B` is `Abortable`, so the unwinding of the task has
+the invariant `UnwInvA`. -/
+def FailOk (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : EffectDecl)
+    (ks : List VTy) : Prop :=
+  isStd env e = true ∧ d.name = "Fail" ∧
+    (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
+    adtsInL tys ks = true ∧ ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd
+
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/
@@ -150,27 +170,28 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       -- The result of each clause body fits the destination of the `handle`.
       ∀ q ∈ hd.clauses.toList, ∀ cq, env.prog.bodies[q.2]? = some cq →
         RetOk tys cq bd dest.local
-  /-- Each `perform` of a body of `B` (M9 step B.2) is a `perform` of a `once` operation of
-  an effect that is not a standard effect, through an effect row or a whole capability
-  local with a value.
-  Its arguments have shapes, and its result goes to a whole local of a shape `vk`. Each
-  clause of a handler of the effect for the operation has a body of `B` of `ClauseOk`
-  with parameters of the shapes of the arguments, whose entry block ends with a `resume`
-  of an argument of the shape `vk` (`ResumeAt`). -/
+  /-- Each `perform` of a body of `B` (M9 step B.2) is through an effect row or a whole
+  capability local with a value, and its arguments have shapes. It is a `perform` of a
+  `once` operation of an effect that is not a standard effect, or a `perform` of `Fail`
+  (`FailOk`, M9 step D part 3).
+  For an effect that is not a standard effect, the result goes to a whole local of a
+  shape `vk`. Each clause of a handler of the effect for the operation has a body of `B`
+  of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
+  with a `resume` of an argument of the shape `vk` (`ResumeAt`). -/
   perform : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
     ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u →
-    ∃ e l vk ks d od, CapAt tys bd (i0.run (stmtsInit blk blk.stmts.size)) cap e ∧
-      dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧
+    ∃ e ks d, CapAt tys bd (i0.run (stmtsInit blk blk.stmts.size)) cap e ∧
       opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) args.toList =
-        some ks ∧
-      env.tys.effects[e]? = some d ∧ d.ops[op]? = some od ∧ od.multi = false ∧
-      isStd env e = false ∧
-      ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
-        hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
-        ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
-          (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧ ResumeAt tys cbb (ann p.2).2 vk
+        some ks ∧ env.tys.effects[e]? = some d ∧
+      ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
+        od.multi = false ∧ isStd env e = false ∧
+        ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
+          hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
+          ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
+            (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧ ResumeAt tys cbb (ann p.2).2 vk) ∨
+        FailOk env tys B e d ks)
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),
@@ -442,12 +463,6 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∀ p ∈ f0.henv, p.2 < s.nextId) ∧ ∃ cl ∈ c, cl.body = f.body
-
-/-- The stack invariant (M5 to M9): `StackInv0` with no fresh continuation, or a clause
-runs with a fresh continuation (`FreshInv`). -/
-def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
-    (s : State) : Prop :=
-  (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s
 
 /-- A frame that waits keeps its invariant in a new state where its cells and the
 cells of the frames below it have the same contents. -/

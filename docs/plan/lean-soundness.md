@@ -1332,6 +1332,39 @@ first cut.
   (`stack_code`). Part 3 also checks that the cells of the stack hold no linear id at the
   entry (bodies with no owning, `Vec` or function local, or values with no linear id).
 
+### As built (step D, part 3)
+
+- The clause mark of a continuation that is not fresh is a mark of an unwinding
+  (`MarkU`; `run_unwindFrame_clause`: the unwinder drops the continuation). Each frame of
+  the stack owns no closure cell: `Waits`, `Parked`, `StackInv0` and `FreshInv` have
+  `owned = []` (the frames of the fragment come from item calls and calls of closures
+  with no owned cell).
+- `UnwInv` is now `UnwInvA env after s`: the `after` of the unwinding is a parameter, and
+  the steps keep it. `UnwF env s`: an unwinding that ends the task (`.finish r`).
+- The entry (`Fail.lean`). `ProgFrag.perform` is a disjunction: a `once` operation of an
+  effect that is not standard (as before), or `FailOk`: a `perform` of the standard
+  effect `Fail` that no handler of the program takes, whose argument shapes have their
+  definitions in the type table (`adtsInL`), in a program whose bodies are all
+  `Abortable` (light cleanup blocks, and no `Vec`, owning or function local: `plainL`).
+  The Bool checks are `performUserB`, `failB` and `abortB`. `safe_rootOp_fail`: the root
+  handler makes the text of the argument (`showVal_safe`) and aborts the task.
+  `chain_U` and `waits_U` give `FrameU` for the frames that wait, `frameInv_U` for the
+  top frame, and `fail_framesU` gives `FramesU` for the whole stack. `stack_perform` now
+  ends in `FreshInv` or `UnwF`.
+- The end (`Task.lean`). `unwEnd_safe`: the last step of an unwinding with `.finish r`
+  ends the task (`finishTask`, a task with no scope); `Ended` has any task result.
+- `StackInv` (now in `Perform.lean`) has a third case, `UnwF`. `stack_step` takes the task
+  facts and `¬ UnwEnd s`; `task_step` takes `t.scope = none` and does the end. In
+  `Run.lean`, `stack_sim` and `stack_live` replace `stack_code` (an unwinding holds code
+  frames and marks), and `Fin` and `InQ` accept each task result (`mainProg` faults on a
+  failed task: no UB).
+- Mutations m9t (`FailOk` with no `Abortable`), m9u (no `adtsInL`) and m9v (no check of
+  the handlers); m9h, m9i and m9n now change `performUserB`.
+- Yield: no new body yet. `weftir pwhy` gives the `Fail` reasons: 5 bodies perform `Fail`
+  in a program that handles `Fail`, and 5 in a program with a body that is not
+  `Abortable` (a `Vec`, owning or function local). Parts 4 and 5 (fresh continuations
+  and linear values in an unwinding) make `Abortable` weaker.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

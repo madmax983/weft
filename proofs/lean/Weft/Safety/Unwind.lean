@@ -214,4 +214,73 @@ theorem gotoC_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : St
   rw [Body.blockOps, Body.initBlockOps, run_append, run_append, ← stmtsOps_all, ← stmtsInit_all, hg]
   exact hinv
 
+/-- A statement of a cleanup block of the first cut of step D: `Dead`, or `UnwindValue`
+of a whole local. -/
+def lightStmt : StmtKind → Bool
+  | .Dead _ => true
+  | .UnwindValue p _ => p.proj.isEmpty
+  | _ => false
+
+/-- The cleanup blocks of body `bd` are of the first cut of step D: their statements are
+`lightStmt`, and each ends with `UnwindExit` or a `Goto` to a cleanup block. Each unwind
+successor of a block is a cleanup block. -/
+structure LightBody (bd : Body) : Prop where
+  stmts : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → blk.cleanup = true →
+    ∀ (j : Nat) (hj : j < blk.stmts.size), lightStmt blk.stmts[j].kind = true
+  term : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → blk.cleanup = true →
+    blk.term.kind = .UnwindExit ∨
+      ∃ b' blk', blk.term.kind = .Goto b' ∧ bd.blocks[b']? = some blk' ∧ blk'.cleanup = true
+  pads : ∀ (b : BlockId) (blk : Block) (p : BlockId), bd.blocks[b]? = some blk →
+    blk.term.kind.unwindSucc = some p → ∃ blk', bd.blocks[p]? = some blk' ∧ blk'.cleanup = true
+
+/-- Block `b` of body `bd` is a cleanup block. -/
+def isCleanupB (bd : Body) (b : BlockId) : Bool := (bd.blocks[b]?.map (·.cleanup)).getD false
+
+/-- The Bool check of `LightBody` for one block. -/
+def lightBlockB (bd : Body) (blk : Block) : Bool :=
+  (!blk.cleanup || (blk.stmts.all (fun st => lightStmt st.kind) &&
+    match blk.term.kind with
+    | .UnwindExit => true
+    | .Goto b' => isCleanupB bd b'
+    | _ => false)) &&
+  match blk.term.kind.unwindSucc with
+  | some p => isCleanupB bd p
+  | none => true
+
+/-- The Bool check of `LightBody`: the cleanup blocks of the body are of the first cut of
+step D. -/
+def lightBodyB (bd : Body) : Bool := bd.blocks.all (lightBlockB bd)
+
+theorem isCleanupB_sound {bd : Body} {b : BlockId} (h : isCleanupB bd b = true) :
+    ∃ blk, bd.blocks[b]? = some blk ∧ blk.cleanup = true := by
+  unfold isCleanupB at h
+  cases hb : bd.blocks[b]? with
+  | none => rw [hb] at h; cases h
+  | some blk => rw [hb] at h; exact ⟨blk, rfl, h⟩
+
+theorem lightBodyB_sound {bd : Body} (h : lightBodyB bd = true) : LightBody bd := by
+  have hb : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → lightBlockB bd blk = true := by
+    intro b blk hblk
+    have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+    rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+    exact (Array.all_eq_true.mp h) b hlt
+  refine ⟨fun b blk hblk hc j hj => ?_, fun b blk hblk hc => ?_, fun b blk p hblk hp => ?_⟩
+  · have h1 := hb b blk hblk
+    simp only [lightBlockB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h1
+    exact (Array.all_eq_true.mp h1.1.1) j hj
+  · have h1 := hb b blk hblk
+    simp only [lightBlockB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h1
+    have h2 := h1.1.2
+    revert h2
+    cases blk.term.kind with
+    | UnwindExit => intro _; exact .inl rfl
+    | Goto b' =>
+      intro h2
+      obtain ⟨blk', h3, h4⟩ := isCleanupB_sound h2
+      exact .inr ⟨b', blk', rfl, h3, h4⟩
+    | _ => intro h2; cases h2
+  · have h1 := hb b blk hblk
+    simp only [lightBlockB, hp, Bool.and_eq_true] at h1
+    exact isCleanupB_sound h1.2
+
 end Weft.Safety

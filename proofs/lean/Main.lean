@@ -391,7 +391,17 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
           let some d := env.tys.effects[e]? | return "perform: no effect"
           let some od := d.ops[op]? | return "perform: no op"
           if od.multi then return "perform: multi op"
-          if Weft.Sem.isStd env e then return s!"perform: std effect {d.name}.{od.name}"
+          if Weft.Sem.isStd env e then
+            if d.name != "Fail" then return s!"perform: std effect {d.name}.{od.name}"
+            if env.prog.handlers.toList.any (·.effect == e) then return "perform Fail: handled"
+            if !Weft.Safety.adtsInL tys ks then return "perform Fail: arg text"
+            match bs.find? (fun b => !Weft.Safety.abortB env tys b) with
+            | some b' => match env.prog.bodies[b']? with
+              | some bd' =>
+                if !Weft.Safety.lightBodyB bd' then return "perform Fail: a body not light"
+                return "perform Fail: a body with a vec, owning or fn local"
+              | none => return "perform Fail: no body"
+            | none => return "perform Fail: other"
           for hd in env.prog.handlers.toList do
             if hd.effect != e then continue
             for p in hd.clauses.toList do

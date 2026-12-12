@@ -254,3 +254,17 @@ Weft.Safety.unw_step
 Weft.Safety.lightBodyB_sound
 Weft.Safety.run_unwindFrame_clause
 Weft.Safety.framesU_conts
+Weft.Safety.abortB_sound
+Weft.Safety.failB_sound
+Weft.Safety.performUserB_sound
+Weft.Safety.frameInv_U
+Weft.Safety.waits_U
+Weft.Safety.chain_U
+Weft.Safety.frameU_keep
+Weft.Safety.fail_framesU
+Weft.Safety.safe_rootOp_fail
+Weft.Safety.framesU_keepC
+Weft.Safety.unwF_congr
+Weft.Safety.unwEnd_safe
+Weft.Safety.stack_sim
+Weft.Safety.stack_live

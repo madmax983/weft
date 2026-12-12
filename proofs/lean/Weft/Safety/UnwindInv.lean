@@ -9,11 +9,11 @@ unwinding on the stack, no two frames with a common cell, and cells with values 
 no linear id. A reference is not read in an unwinding of the first cut, so the invariant
 has no reference facts.
 
-`UnwInv`: the stack is the unwinding, or a frame in chain mode (at a cleanup block of its
+`UnwInvA`: the stack is the unwinding, or a frame in chain mode (at a cleanup block of its
 body) on it. The cleanup blocks of the first cut (`LightBody`, Bool check `lightBodyB`)
 have only `Dead` and `UnwindValue` of a whole local, and end with a `Goto` to a cleanup
 block or with `UnwindExit`. `unw_step`: each step of an unwinding before its end has no UB
-and keeps `UnwInv`.
+and keeps `UnwInvA`.
 -/
 import Weft.Safety.Unwind
 import Weft.Safety.Stack
@@ -21,25 +21,6 @@ import Weft.Safety.Stack
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
-
-/-- A statement of a cleanup block of the first cut of step D: `Dead`, or `UnwindValue`
-of a whole local. -/
-def lightStmt : StmtKind → Bool
-  | .Dead _ => true
-  | .UnwindValue p _ => p.proj.isEmpty
-  | _ => false
-
-/-- The cleanup blocks of body `bd` are of the first cut of step D: their statements are
-`lightStmt`, and each ends with `UnwindExit` or a `Goto` to a cleanup block. Each unwind
-successor of a block is a cleanup block. -/
-structure LightBody (bd : Body) : Prop where
-  stmts : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → blk.cleanup = true →
-    ∀ (j : Nat) (hj : j < blk.stmts.size), lightStmt blk.stmts[j].kind = true
-  term : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → blk.cleanup = true →
-    blk.term.kind = .UnwindExit ∨
-      ∃ b' blk', blk.term.kind = .Goto b' ∧ bd.blocks[b']? = some blk' ∧ blk'.cleanup = true
-  pads : ∀ (b : BlockId) (blk : Block) (p : BlockId), bd.blocks[b]? = some blk →
-    blk.term.kind.unwindSucc = some p → ∃ blk', bd.blocks[p]? = some blk' ∧ blk'.cleanup = true
 
 /-- Each cell of frame `f` has a value with no linear id. -/
 def CellsNoLin (s : State) (f : Frame) : Prop :=
@@ -588,8 +569,8 @@ def ChainAt (env : Env) (g : Frame) : Prop :=
 
 /-- The invariant of an unwinding of a task (M9 step D part 2): the stack is the unwinding
 (frames `fs`), or a frame in chain mode on it. -/
-def UnwInv (env : Env) (s : State) : Prop :=
-  ∃ (fs : List SFrame) (after : After),
+def UnwInvA (env : Env) (after : After) (s : State) : Prop :=
+  ∃ fs : List SFrame,
     (∃ pre, s.frames = [.unwind fs [] after pre []] ∧ FramesU env s fs) ∨
     (∃ g, s.frames = [.code g, .unwind fs [] after true []] ∧ ChainAt env g ∧
       FramesU env s (.code g :: fs))
@@ -611,11 +592,11 @@ invariant of the unwinding holds after it. -/
 theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more : List SFrame) (after : After)
     (pre : Bool) (h : FramesU env s (w :: more))
     (hfr : s.frames = [.unwind (w :: more) [] after pre []]) :
-    Safe (step env) s fun _ s' => UnwInv env s' ∧ Steady s s' := by
+    Safe (step env) s fun _ s' => UnwInvA env after s' ∧ Steady s s' := by
   have e0 : StateT.run (ExceptT.run (step env)) s = StateT.run (ExceptT.run (unwindStep env)) s := by
     unfold step; simp only [run_bind, run_get, hfr]
   have hst : Safe (unwindFrame env w) { s with frames := [.unwind more [] after true []] }
-      (fun _ s' => UnwInv env s' ∧ Steady s s') → Safe (step env) s (fun _ s' => UnwInv env s' ∧ Steady s s') := by
+      (fun _ s' => UnwInvA env after s' ∧ Steady s s') → Safe (step env) s (fun _ s' => UnwInvA env after s' ∧ Steady s s') := by
     intro hs; unfold Safe at hs ⊢; rw [e0, run_unwindStep_frame env s w more after pre [] hfr h.coh h.nf]; exact hs
   refine hst ?_
   have h1 : FramesU env { s with frames := [.unwind more [] after true []] } (w :: more) :=
@@ -624,12 +605,12 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more : List SFrame) (aft
   · obtain ⟨bd, hbd, hL, -⟩ := hU.body
     have hfree : NoPad bd f → Safe (unwindFrame env (.code f))
         { s with frames := [.unwind more [] after true []] }
-        (fun _ s' => UnwInv env s' ∧ Steady s s') := by
+        (fun _ s' => UnwInvA env after s' ∧ Steady s s') := by
       intro hpad
       unfold Safe
       rw [run_unwindFrame_free env bd _ f more [] after true [] [] rfl hbd hpad hU.owned h1.own
         (ownList_nodup hU.distinct) ?_]
-      · refine ⟨⟨more, after, .inl ⟨true, rfl, framesU_pop bd h1⟩⟩, steady_hf _ _ _⟩
+      · refine ⟨⟨more, .inl ⟨true, rfl, framesU_pop bd h1⟩⟩, steady_hf _ _ _⟩
       · intro a ha v hv
         obtain ⟨j, hj⟩ := mem_ownList ha
         obtain ⟨v', hv', hn⟩ := hU.cells j a hj
@@ -645,20 +626,20 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more : List SFrame) (aft
             unfold Safe
             rw [run_unwindFrame_pad env bd _ f blk p hbd hch hbk hge hp]
             obtain ⟨blk', hb', hc'⟩ := hL.pads f.block blk p hbk hp
-            refine ⟨⟨more, after, .inr ⟨chainOf f p, rfl, ⟨rfl, bd, blk', hbd, hb', hc',
+            refine ⟨⟨more, .inr ⟨chainOf f p, rfl, ⟨rfl, bd, blk', hbd, hb', hc',
               Nat.zero_le _⟩, ?_⟩⟩, ⟨rfl, .inl rfl⟩⟩
             exact framesU_same h1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
         · exact hfree (.inr fun blk' hb h' => by rw [hbk] at hb; cases hb; exact absurd h' hge)
     · exact hfree (.inl hch)
   · unfold Safe
-    show (fun _ s' => UnwInv env s' ∧ Steady s s') ()
+    show (fun _ s' => UnwInvA env after s' ∧ Steady s s') ()
       { s with frames := [.unwind more [] after true []] }
-    exact ⟨⟨more, after, .inl ⟨true, rfl, framesU_tail h1⟩⟩, ⟨rfl, .inl rfl⟩⟩
+    exact ⟨⟨more, .inl ⟨true, rfl, framesU_tail h1⟩⟩, ⟨rfl, .inl rfl⟩⟩
   · unfold Safe
     have hr := h.nf k r hk
     rw [run_unwindFrame_clause env { s with frames := [.unwind more [] after true []] } k r hk
       hr.2.1 hr.1]
-    refine ⟨⟨more, after, .inl ⟨true, rfl, ?_⟩⟩, ⟨rfl, .inl rfl⟩⟩
+    refine ⟨⟨more, .inl ⟨true, rfl, ?_⟩⟩, ⟨rfl, .inl rfl⟩⟩
     refine framesU_conts (framesU_tail h1) rfl rfl rfl rfl (noFresh_drop h1.nf hk) ?_
     intro j r' hj
     show ∃ r'', (s.conts.set! k { r with st := .dropped })[j]? = some r''
@@ -675,7 +656,7 @@ unwinding holds after it. -/
 theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after : After)
     (hfr : s.frames = [.code g, .unwind fs [] after true []]) (hC : ChainAt env g)
     (h : FramesU env s (.code g :: fs)) :
-    Safe (step env) s fun _ s' => UnwInv env s' ∧ Steady s s' := by
+    Safe (step env) s fun _ s' => UnwInvA env after s' ∧ Steady s s' := by
   obtain ⟨hch, bd, blk, hbd, hblk, hcl, hle⟩ := hC
   have hgU : FrameU env s g := h.top
   have hL : LightBody bd := by
@@ -698,7 +679,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
     | Dead l =>
       obtain ⟨h', cs, hrun, -, -, hF⟩ := dead_U (l := l) (bd := bd) hU2 rfl hr
       rw [hrun]
-      refine ⟨⟨fs, after, .inr ⟨_, rfl, ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩,
+      refine ⟨⟨fs, .inr ⟨_, rfl, ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩,
         framesU_congr hF rfl rfl rfl rfl rfl⟩⟩, ⟨rfl, .inl rfl⟩⟩
     | UnwindValue p act =>
       obtain ⟨l, proj⟩ := p
@@ -708,7 +689,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
           .unwind fs [] after true []] } { g with stmt := g.stmt + 1 } := by
         exact hU2.top
       rw [unwindValue_U hgU2 ⟨_, rfl⟩ l act]
-      exact ⟨⟨fs, after, .inr ⟨_, rfl, ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩, hU2⟩⟩, ⟨rfl, .inl rfl⟩⟩
+      exact ⟨⟨fs, .inr ⟨_, rfl, ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩, hU2⟩⟩, ⟨rfl, .inl rfl⟩⟩
     | _ => simp [lightStmt] at hls
   · simp only [hk, ↓reduceDIte]
     have hst : g.stmt = blk.stmts.size := by omega
@@ -717,7 +698,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
       rw [run_unwindExit env bd s g fs [] after true [] [] hfr hbd hgU.owned (own_real h hfr hr)
         (fun a ha => by obtain ⟨j, hj⟩ := mem_ownList ha; exact isCell_top ht hj)
         (ownList_nodup hgU.distinct) ?_]
-      · refine ⟨⟨fs, after, .inl ⟨true, rfl, ?_⟩⟩, ?_⟩
+      · refine ⟨⟨fs, .inl ⟨true, rfl, ?_⟩⟩, ?_⟩
         · refine framesU_congr (framesU_pop bd h) rfl (kept_endState _ _) (capture_endState _ _)
             (lins_endState _ _) ?_
           show (endState s _).conts = s.conts
@@ -731,70 +712,21 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs : List SFrame) (after 
     · rw [hg]
       rw [show StateT.run (ExceptT.run (execTerm env bd (.Goto b'))) s = _ from
         run_goto_chain env s g b' ht hgU.noRegion hch, withTop_eq hfr]
-      refine ⟨⟨fs, after, .inr ⟨_, rfl, ⟨hch, bd, blk', hbd, hb', hc', Nat.zero_le _⟩, ?_⟩⟩,
+      refine ⟨⟨fs, .inr ⟨_, rfl, ⟨hch, bd, blk', hbd, hb', hc', Nat.zero_le _⟩, ?_⟩⟩,
         ⟨rfl, .inl rfl⟩⟩
       exact framesU_same h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 
 /-- A step of an unwinding that is not at its end: no UB, and the invariant of the
 unwinding holds after it (M9 step D part 2). -/
-theorem unw_step (env : Env) (s : State) (h : UnwInv env s) (he : ¬ UnwEnd s) :
-    Safe (step env) s fun _ s' => UnwInv env s' ∧ Steady s s' := by
-  obtain ⟨fs, after, ⟨pre, hfr, hU⟩ | ⟨g, hfr, hC, hU⟩⟩ := h
+theorem unw_step (env : Env) (after : After) (s : State) (h : UnwInvA env after s)
+    (he : ¬ UnwEnd s) :
+    Safe (step env) s fun _ s' => UnwInvA env after s' ∧ Steady s s' := by
+  obtain ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, hC, hU⟩⟩ := h
   · cases fs with
     | nil => exact absurd ⟨after, pre, hfr⟩ he
     | cons w more => exact unw_stepA env s w more after pre hU hfr
   · exact unw_stepB env s g fs after hfr hC hU
 
-
-/-- Block `b` of body `bd` is a cleanup block. -/
-def isCleanupB (bd : Body) (b : BlockId) : Bool := (bd.blocks[b]?.map (·.cleanup)).getD false
-
-/-- The Bool check of `LightBody` for one block. -/
-def lightBlockB (bd : Body) (blk : Block) : Bool :=
-  (!blk.cleanup || (blk.stmts.all (fun st => lightStmt st.kind) &&
-    match blk.term.kind with
-    | .UnwindExit => true
-    | .Goto b' => isCleanupB bd b'
-    | _ => false)) &&
-  match blk.term.kind.unwindSucc with
-  | some p => isCleanupB bd p
-  | none => true
-
-/-- The Bool check of `LightBody`: the cleanup blocks of the body are of the first cut of
-step D. -/
-def lightBodyB (bd : Body) : Bool := bd.blocks.all (lightBlockB bd)
-
-theorem isCleanupB_sound {bd : Body} {b : BlockId} (h : isCleanupB bd b = true) :
-    ∃ blk, bd.blocks[b]? = some blk ∧ blk.cleanup = true := by
-  unfold isCleanupB at h
-  cases hb : bd.blocks[b]? with
-  | none => rw [hb] at h; cases h
-  | some blk => rw [hb] at h; exact ⟨blk, rfl, h⟩
-
-theorem lightBodyB_sound {bd : Body} (h : lightBodyB bd = true) : LightBody bd := by
-  have hb : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → lightBlockB bd blk = true := by
-    intro b blk hblk
-    have hlt : b < bd.blocks.size := lt_of_getElem? hblk
-    rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
-    exact (Array.all_eq_true.mp h) b hlt
-  refine ⟨fun b blk hblk hc j hj => ?_, fun b blk hblk hc => ?_, fun b blk p hblk hp => ?_⟩
-  · have h1 := hb b blk hblk
-    simp only [lightBlockB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h1
-    exact (Array.all_eq_true.mp h1.1.1) j hj
-  · have h1 := hb b blk hblk
-    simp only [lightBlockB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h1
-    have h2 := h1.1.2
-    revert h2
-    cases blk.term.kind with
-    | UnwindExit => intro _; exact .inl rfl
-    | Goto b' =>
-      intro h2
-      obtain ⟨blk', h3, h4⟩ := isCleanupB_sound h2
-      exact .inr ⟨b', blk', rfl, h3, h4⟩
-    | _ => intro h2; cases h2
-  · have h1 := hb b blk hblk
-    simp only [lightBlockB, hp, Bool.and_eq_true] at h1
-    exact isCleanupB_sound h1.2
 
 end Weft.Safety

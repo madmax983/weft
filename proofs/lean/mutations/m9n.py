@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '    pd.isEmpty &&\n    match capEff tys bd i cap, kindOf tys bd l'
+old = '    pd.isEmpty &&\n    match kindOf tys bd l, d.ops[op]? with'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '    match capEff tys bd i cap, kindOf tys bd l'))
+p.write_text(s.replace(old, '    match kindOf tys bd l, d.ops[op]? with'))

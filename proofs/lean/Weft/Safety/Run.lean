@@ -53,9 +53,10 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩, hnc⟩ | h
+  rcases h with ⟨⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩, hnc⟩ | h | h
   rotate_left
-  · exact .inr (freshInv_congr h hh hk hcp hf hli hct hn)
+  · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn))
+  · exact .inr (.inr (unwF_congr h hh hk hcp hf hli hct))
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine .inl ⟨⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch, ?_, hf ▸ hd,
@@ -108,7 +109,7 @@ structure One (s : State) (t : Weft.Sem.Task) : Prop where
 
 /-- The task is done with a result. -/
 def Fin (s : State) : Prop :=
-  ∃ (t : Weft.Sem.Task) (v : Val), s.tasks = #[t] ∧ t.st = .done ∧ t.result = some (.ok v)
+  ∃ (t : Weft.Sem.Task) (r : TaskRes), s.tasks = #[t] ∧ t.st = .done ∧ t.result = some r
 
 /-- The task is ready, and its stack is of the fragment. -/
 def Ready (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -126,7 +127,7 @@ def InQ (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn 
     (s : State) : Prop :=
   ∃ t, One s t ∧
     ((t.st = .running ∧ StackInv env tys B ann s ∧ (s.flow = .cont ∨ s.flow = .preempt)) ∨
-     (t.st = .done ∧ (∃ v, t.result = some (.ok v)) ∧ s.flow = .done))
+     (t.st = .done ∧ (∃ r, t.result = some r) ∧ s.flow = .done))
 
 /-- The state change of a round of a quantum before its step. -/
 def tick (s : State) : State :=
@@ -185,7 +186,8 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s) :
     AllCode s.frames := by
   rcases h with ⟨⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩, -⟩ | h
   · rw [hfr]
@@ -203,6 +205,33 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inr (.inr ⟨k, rfl⟩)
     · exact .inl ⟨g, rfl⟩
     · exact chain_code fs g.body g.henv hcg w hw
+
+/-- No frame of a stack of the fragment is a simulation frame (M9 step D part 3: an
+unwinding holds code frames and marks). -/
+theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    simIn.go deepFuel s.frames = none := by
+  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩
+  · exact simIn_code _ _ (stack_code (.inl h))
+  · exact simIn_code _ _ (stack_code (.inr h))
+  · rw [hfr, show deepFuel = 99999 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ hU.code, Option.orElse]
+  · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ hw)),
+      Option.orElse]
+
+/-- The frames of a stack of the fragment above its unwinding are code frames and marks. -/
+theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
+  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩
+  · exact fun w hw => stack_code (.inl h) w ((List.takeWhile_sublist _).subset hw)
+  · exact fun w hw => stack_code (.inr h) w ((List.takeWhile_sublist _).subset hw)
+  · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
+  · rw [hfr]; intro w hw
+    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
+      List.not_mem_nil, or_false] at hw
+    subst hw; exact .inl ⟨g, rfl⟩
 
 theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
     Safe (modify g : M Unit) s Q := h
@@ -228,7 +257,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s1 rfl
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
-        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) ?_) ?_
+        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 ?_) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -254,7 +283,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- The task is preempted: it goes back to its run queue.
     unfold quantumRound enqueue taskOf setTask simOf framesOf simIn
     have h0 : (#[t] : Array Weft.Sem.Task)[0]? = some t := rfl
-    have hsim := simIn_code deepFuel s.frames (stack_code hS)
+    have hsim := stack_sim hS
     obtain ⟨-, -, -, hsm, -⟩ := hO.ok
     have hb : (TState.running == TState.running) = true := rfl
     have hc : ((0 : Nat) == s.cur) = true := by rw [hO.cur]; rfl
@@ -308,13 +337,13 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, h2, Bool.false_and, hO.expired,
       List.isEmpty_nil, Bool.false_eq_true]
-    have hcode := stack_code hS
+    have hcode := stack_live hS
     rw [List.findSome?_eq_none_iff.mpr ?_]
     · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
       exact ⟨_, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize⟩,
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl, Or.inl rfl⟩⟩
     · intro x hx
-      rcases hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
+      rcases hcode x (List.mem_reverse.mp hx) with
         ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
 
 theorem runQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -580,7 +609,7 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsims : s.sims = #[]) (hexp : s.expired = []) (hQ : QAll0 s) (hqs : 0 < s.queues.size)
     (hS : StackInv env tys B ann s) :
     Safe (enqueue 0) s fun _ s' => Queued env tys B ann s' := by
-  have hsim := simIn_code deepFuel s.frames (stack_code hS)
+  have hsim := stack_sim hS
   obtain ⟨h1, h2, h3, hsm, h5⟩ := hok
   have hc' : ((0 : Nat) == s.cur) = true := by rw [hc]; rfl
   unfold enqueue taskOf setTask simOf framesOf simIn
@@ -662,9 +691,10 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hvq]; simp only [startState, Array.size_replicate]; omega
   rintro _ s3 hq3
   refine safe_bind _ _ _ _ (fun _ s4 => Fin s4) (runAll_safe env tys B ann hP fuel s3 (Or.inl hq3)) ?_
-  rintro _ s4 ⟨t, v, ht, -, hv⟩
+  rintro _ s4 ⟨t, r, ht, -, hv⟩
   unfold Safe taskOf
   simp only [run_bind, run_get, ht, get0_one, run_pure, hv]
+  cases r <;> exact trivial
 
 /-- The main theorem of stage M5. A run of a program whose `main` is a body of the
 fragment with no parameters does not stop with UB, for each seed, number of workers and

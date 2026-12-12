@@ -75,9 +75,9 @@ theorem noBlocked_done (s : State) (c : Nat) (h : NoBlocked s) (g : Weft.Sem.Tas
     rw [hg]; intro e; cases e
   · simp only [he, ↓reduceIte] at hi; exact h i t hi
 
-/-- The running task after its end with value `v`. -/
-def doneTask (v : Val) (x : Weft.Sem.Task) : Weft.Sem.Task :=
-  { x with frames := [], st := .done, result := some (.ok v) }
+/-- The running task after its end with result `r`. -/
+def doneTask (r : TaskRes) (x : Weft.Sem.Task) : Weft.Sem.Task :=
+  { x with frames := [], st := .done, result := some r }
 
 /-- The parts of the scheduler state that the end of a task keeps. -/
 def endView (s : State) :=
@@ -87,7 +87,7 @@ def endView (s : State) :=
 result, and the rest of the scheduler state is the same. -/
 def Ended (s s' : State) : Prop :=
   s'.frames = [] ∧ s'.flow = .done ∧ endView s' = endView s ∧
-    ∃ v, s'.tasks = s.tasks.modify s.cur (doneTask v)
+    ∃ r, s'.tasks = s.tasks.modify s.cur (doneTask r)
 
 /-- The end of the running task with a value: no UB, and the task ended. -/
 theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
@@ -100,7 +100,7 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
   simp only [run_bind, run_get, ht, run_pure, hh, ↓reduceIte, run_modify, beq_self_eq_true]
   cases sc <;>
   · rw [run_wakeWaiters]
-    · exact ⟨rfl, rfl, rfl, v, rfl⟩
+    · exact ⟨rfl, rfl, rfl, .ok v, rfl⟩
     · exact hnb'
 
 /-- The end of the task (the end of stage M5): at the `Return` of the last frame, a
@@ -112,7 +112,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
     Safe (step env) s fun _ s' => Ended s s' := by
-  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ | hf
+  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, -⟩ | hf | ⟨r, fs, hu⟩
+  rotate_left; rotate_left
+  · -- An unwinding is not a code frame alone.
+    exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    rcases hu with ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left
   · -- A clause with a fresh continuation has frames below it.
     exfalso
@@ -175,17 +180,49 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   rintro _ s' ⟨h1, h2, h3, w, h4⟩
   exact ⟨h1, h2, h3.trans he2, w, by rw [h4, ht2, hc2]⟩
 
+/-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
+with the result of the unwinding. -/
+theorem unwEnd_safe (env : Env) (s : State) (r : TaskRes) (pre : Bool)
+    (hfr : s.frames = [.unwind [] [] (.finish r) pre []]) (t : Weft.Sem.Task)
+    (ht : s.tasks[s.cur]? = some t) (hsc : t.scope = none) (hnb : NoBlocked s) :
+    Safe (step env) s fun _ s' => Ended s s' := by
+  have hnb' := noBlocked_done { s with frames := [] } s.cur hnb
+    (fun x => { x with frames := [], st := .done, result := some r }) fun _ => rfl
+  rcases t with ⟨fr, st, w, sw, sc, res, hd, cn, wk, wt, ws, sus, sm⟩
+  simp only at hsc; subst hsc
+  have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
+      let x ← isDone t
+      pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
+  have hch : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
+    unfold childrenIn; rw [show deepFuel = 99999 + 1 from rfl]; exact childrenIn_go_nil _ _
+  unfold Safe step unwindStep finishTask taskOf setTask
+  simp only [run_bind, run_get, hfr]
+  cases pre <;>
+  · simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hch, hfm,
+      List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get, ht, beq_self_eq_true]
+    rw [run_wakeWaiters]
+    · exact ⟨rfl, rfl, rfl, r, rfl⟩
+    · exact hnb'
+
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
 of the fragment again, or the task has ended with no frame. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
-    (hnb : NoBlocked s) :
+    (hsc : t.scope = none) (hnb : NoBlocked s) :
     Safe (step env) s fun _ s' => (StackInv env tys B ann s' ∧ Steady s s') ∨ Ended s s' := by
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb)
       fun _ _ h => Or.inr h
-  · exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl) fun _ _ h => Or.inl h
+  by_cases he : UnwEnd s
+  · obtain ⟨after, pre, hfr⟩ := he
+    obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
+      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+        ⟨r, fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+      exact ⟨r, hfr'.2.1⟩
+    subst hr
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb) fun _ _ h => Or.inr h
+  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht) fun _ _ h => Or.inl h
 
 end Weft.Safety
