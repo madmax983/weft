@@ -56,7 +56,8 @@ theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : 
 both are `Vec`s of one element shape (M6 part 4). -/
 def RetOk (tys : Tys) (cb bd : Body) (l : LocalId) : Prop :=
   (∃ k, kindOf tys cb cb.ret = some k ∧ kindOf tys bd l = some k) ∨
-    (∃ e, vecOf tys cb cb.ret = some e ∧ vecOf tys bd l = some e)
+    (∃ e, vecOf tys cb cb.ret = some e ∧ vecOf tys bd l = some e) ∨
+    (∃ k, linOf tys cb cb.ret = some k ∧ linOf tys bd l = some k)
 
 /-- The body that a source of function values calls: the body of an item, or the body of
 a closure (M7 part 1). -/
@@ -1077,14 +1078,17 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨a, v, ha, hv, hV⟩ : ∃ (a : Addr) (v : Val), f.cells[bd.ret]? = some (some a) ∧
       s.heap[a]? = some (some v) ∧
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
-        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0)) := by
-    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩
+        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
+        (∃ k, linOf tys bdg l = some k ∧ ValOk k v)) := by
+    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
         (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
-      exact ⟨a, _, ha, hv, Or.inr ⟨e, b0, hel, rfl⟩⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
+    · obtain ⟨a, v, ha, hv, hvk⟩ := hinv.owns _ k hret (linOf_own hkcb).1
+      exact ⟨a, v, ha, hv, Or.inr (Or.inr ⟨k, hkl, hvk⟩)⟩
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
   have hrg := (frag_unique hP g.body bdg hBg hbg).2
   have hltg : g.block < bdg.blocks.size := lt_of_getElem? hblkg
@@ -1263,7 +1267,17 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       (((i0g.run (stmtsInit blkg blkg.stmts.size)).run
         (args.toList.flatMap Operand.initOps)).run (setOps l)) := by
-    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩
+    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk⟩
+    rotate_right
+    · -- A linear struct (M8): the old value of the cell is data, so nothing is freed.
+      obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
+      rw [ho2] at ho'; cases ho'
+      have hown := (linOf_own hkl).1
+      have hB : bufsAt P.heap b = [] :=
+        bufsAt_some ho2 (flat_tree _ (hcv.flat' (vecOf_of_own hown) (fnOf_of_own hown)))
+      have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
+      rw [hdrop]
+      exact storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz
     · -- A value of a kind: the old value of the cell is flat, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'

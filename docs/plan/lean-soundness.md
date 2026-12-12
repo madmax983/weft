@@ -963,6 +963,22 @@ check at the end of the run (step 2). Mutation m8a.
 - Yield: 424 bodies in the scalar fragment (up from 413), 308 in the program fragment
   (90 with a call). 213 theorems. Mutations m8b, m8c.
 
+**As built (part 1, step 1c).**
+- `linOf` and its lemmas move to `OwnOf.lean`, so that `Entry.lean` can use them.
+- Arguments: `ArgsTyped` gets a fifth form, a move of a whole linear local for a linear
+  parameter of the same shape, with `freeOf` (no reference with a value points to the
+  local). `ArgV` gets `LinArg`. `move_lin_inv` (from `FrameInv.owns` and `kill_inv`
+  with `notFits_of_own`) and `linArg_safe` read it. At the entry, a linear parameter
+  holds a value of its shape (`FrameInv.owns`).
+- Results: `RetOk` gets a third form, a linear result into a linear local of the same
+  shape. `stack_return` stores it with `storeOwn_inv`: the old value of the local is
+  data, so the store frees nothing.
+- `callFrag` takes linear arguments (`linArgOk`) and linear destinations.
+- Not done: `l = move x` of a linear local. No accepted body needs it alone.
+- Yield: 435 bodies in the scalar fragment, 309 in the program fragment (91 with a
+  call). Most callees that take a linear value read its fields and `Consume` it (step
+  2). 215 theorems. Mutations m8d, m8e, m8f.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

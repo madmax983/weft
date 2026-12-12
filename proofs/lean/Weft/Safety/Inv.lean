@@ -1900,6 +1900,29 @@ theorem move_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hv
   exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree (.inl (notFits_of_vec he))⟩
 
+/-- An owning local has no field shape (M8). -/
+theorem notFits_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : ownOf tys bd l = some k) : ∀ e, ¬ LocalFits tys bd l e := by
+  intro e he
+  cases e with
+  | val k' => simp only [LocalFits] at he; rw [kindOf_of_own h] at he; cases he
+  | ref k' => simp only [LocalFits] at he; rw [refKindOf_of_own h] at he; cases he
+  | vref k' => simp only [LocalFits] at he; rw [vrefOf_of_own h] at he; cases he
+  | vec _ => exact he
+
+/-- A move out of a whole linear local with a value (M8): the value has the shape of
+the local, the cell holds no value, the local leaves the init state, and the invariant
+holds. -/
+theorem move_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) {k : VTy}
+    (hk : linOf tys bd l = some k) (hfree : freeOf (targets tys bd) i l = true) :
+    ∃ (a : Addr) (v : Val), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
+      ValOk k v ∧ FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f O s (storeCell s a .moved) := by
+  obtain ⟨a, v, ha, hv, hvk⟩ := hinv.owns l k hi (linOf_own hk).1
+  exact ⟨a, v, ha, hv, hvk,
+    kill_inv hinv l hi a ha hfree (.inl (notFits_of_own (linOf_own hk).1))⟩
+
 /-- A move out of a whole reference local with a value: the value is a good
 reference, the cell holds no value, the local leaves the init state, and the
 invariant holds. -/

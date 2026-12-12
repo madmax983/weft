@@ -299,10 +299,14 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
         out := out.push <| match t with
           | .Call (.Fn _ _) args dest _ (some _) _ =>
             if !dest.proj.isEmpty then s!"term call fn: dest {projName dest}"
-            else if (Weft.Safety.kindOf tys bd dest.local).isNone then
+            else if (Weft.Safety.kindOf tys bd dest.local).isNone &&
+                (Weft.Safety.vecOf tys bd dest.local).isNone &&
+                (Weft.Safety.linOf tys bd dest.local).isNone then
               s!"term call fn: dest of type {tyName tys bd dest.local}"
             else match args.toList.find? (fun o => (Weft.Safety.opKindM tys bd i1 o).isNone &&
-                !Weft.Safety.refCopyOk tys bd i1 o) with
+                !Weft.Safety.refCopyOk tys bd i1 o &&
+                !Weft.Safety.vrefArgOk tys bd o && !Weft.Safety.vecArgOk tys bd o &&
+                !Weft.Safety.fnArgOk tys bd o && !Weft.Safety.linArgOk tys bd o) with
               | some o =>
                 let base := match o with
                   | .Copy p | .Move p =>

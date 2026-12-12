@@ -214,3 +214,5 @@ Weft.Safety.storeOwn_inv
 Weft.Safety.lin_assign_step
 Weft.Safety.inv_lins
 Weft.Safety.flat_of_lin
+Weft.Safety.move_lin_inv
+Weft.Safety.linArg_safe

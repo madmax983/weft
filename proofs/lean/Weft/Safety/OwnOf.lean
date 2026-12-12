@@ -140,4 +140,41 @@ theorem vrefOf_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   | none => rfl
   | some _ => rw [ownOf_of_vref hk] at h; cases h
 
+/-- The linear struct shape of local `l`: an owning local whose shape is a linear struct
+with no `Vec` part (M8). -/
+def linOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match ownOf tys bd l with
+  | some (.lin a ks) => if noVecs ks then some (.lin a ks) else none
+  | _ => none
+
+theorem linOf_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : linOf tys bd l = some k) :
+    ownOf tys bd l = some k ∧ ∃ a ks, k = .lin a ks ∧ noVecs ks = true := by
+  unfold linOf at h
+  split at h
+  · rename_i a ks ho
+    split at h
+    · rename_i hn
+      cases h
+      exact ⟨ho, a, ks, rfl, hn⟩
+    · cases h
+  · cases h
+
+/-- A value of a linear struct shape with no `Vec` part and a bounded depth is data. -/
+theorem flat_of_lin {a : AdtId} {ks : List VTy} {v : Val} (h : ValOk (.lin a ks) v)
+    (hd : (VTy.lin a ks).depth ≤ flatDepth) (hn : noVecs ks = true) : Flat v := by
+  cases v <;> try exact h.elim
+  rename_i a' vs l
+  obtain ⟨-, -, hvs⟩ := h
+  have hD : Data (VTy.lin a ks).depth (.strct a' vs l) := by
+    simp only [VTy.depth, Data]
+    exact fun x hx => data_of_valOks ks vs hn hvs x hx
+  exact data_mono _ _ _ hD hd
+
+/-- The value of a linear local of shape `k` is data. -/
+theorem flat_of_linOf {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {v : Val}
+    (h : linOf tys bd l = some k) (hv : ValOk k v) : Flat v := by
+  obtain ⟨ho, a, ks, rfl, hn⟩ := linOf_own h
+  exact flat_of_lin hv (ownOf_spec ho).2.2.1 hn
+
 end Weft.Safety

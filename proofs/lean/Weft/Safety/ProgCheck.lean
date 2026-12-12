@@ -223,7 +223,15 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
          argsTypedB tys bd cb prot (i.run o.initOps) os ls
      | _ => false) ||
     (fnArgB tys bd cb i prot o l &&
-      argsTypedB tys bd cb (prot ++ fnArgProt tys bd i o) (i.run o.initOps) os ls)
+      argsTypedB tys bd cb (prot ++ fnArgProt tys bd i o) (i.run o.initOps) os ls) ||
+    (match o with
+     | .Move ⟨x, px⟩ =>
+       px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
+         (match linOf tys bd x with
+          | some k => linOf tys cb l == some k
+          | none => false) &&
+         argsTypedB tys bd cb prot (i.run o.initOps) os ls
+     | _ => false)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -234,12 +242,25 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
   | _ :: _, [], _, _, h => by simp [argsTypedB] at h
   | o :: os, l :: ls, prot, i, h => by
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with ((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩
+    rcases h with (((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩) | h
+    rotate_right
+    · split at h
+      · rename_i x px
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+        obtain ⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hv⟩, ht⟩ := h
+        have hp' : px = #[] := by simpa using hp
+        subst hp'
+        split at hv
+        · rename_i k hk
+          exact Or.inr (Or.inr (Or.inr (Or.inr ⟨x, k, rfl, hx, by simpa using hxp, hk,
+            by simpa using hv, hfree, argsTypedB_sound tys bd cb os ls _ _ ht⟩)))
+        · cases hv
+      · cases h
     rotate_right
     · obtain ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv, hpr⟩ := fnArgB_sound hf
       rw [hpr] at ht
-      exact Or.inr (Or.inr (Or.inr ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv,
-        argsTypedB_sound tys bd cb os ls _ _ ht⟩))
+      exact Or.inr (Or.inr (Or.inr (Or.inl ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv,
+        argsTypedB_sound tys bd cb os ls _ _ ht⟩)))
     · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
       · revert h1
         generalize opKindM tys bd i o = a
@@ -394,17 +415,23 @@ def retB (tys : Tys) (cb bd : Body) (l : LocalId) : Bool :=
     | none => false) ||
   (match vecOf tys cb cb.ret with
     | some e => vecOf tys bd l == some e
+    | none => false) ||
+  (match linOf tys cb cb.ret with
+    | some k => linOf tys bd l == some k
     | none => false)
 
 theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd l = true) :
     RetOk tys cb bd l := by
   simp only [retB, Bool.or_eq_true] at h
-  rcases h with h | h
+  rcases h with (h | h) | h
   · split at h
     · rename_i k hk; exact Or.inl ⟨k, hk, by simpa using h⟩
     · cases h
   · split at h
-    · rename_i e he; exact Or.inr ⟨e, he, by simpa using h⟩
+    · rename_i e he; exact Or.inr (Or.inl ⟨e, he, by simpa using h⟩)
+    · cases h
+  · split at h
+    · rename_i k hk; exact Or.inr (Or.inr ⟨k, hk, by simpa using h⟩)
     · cases h
 
 /-- The body that a source of function values calls (`SrcBody`). -/
