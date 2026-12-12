@@ -45,11 +45,12 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     own_cells h.own hh hk (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
     vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])),
-    fun l k hl ho => by rw [hc, hh]; exact h.owns l k hl ho⟩
+    fun l k hl ho => by rw [hc, hh]; exact h.owns l k hl ho,
+    fun l hl ho => by rw [hc, hh]; exact h.fns l hl ho⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn hvr ho; rw [hc, hh]; exact h.init l hl hn hvn hvr ho
+  · intro l hl hn hvn hvr ho hf; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
@@ -71,7 +72,8 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
     (fun l hl => h.vecs l (has_of_sub hi l hl)), fun l hl hv => by
       obtain ⟨a, v, ha, hv', hr⟩ := h.vrefs l (has_of_sub hi l hl) hv
       exact ⟨a, v, ha, hv', hr.mono fun y hy => has_of_sub hi y hy⟩,
-    fun l k hl ho => h.owns l k (has_of_sub hi l hl) ho⟩
+    fun l k hl ho => h.owns l k (has_of_sub hi l hl) ho,
+    fun l hl ho => h.fns l (has_of_sub hi l hl) ho⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -256,7 +258,9 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
-    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b) :
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
+    (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
+      StmtClo env blk.stmts[j].kind) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
         Foot f O s s' := by
@@ -270,9 +274,11 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (tail_withTop' _ _)
-    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst)
-      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hst
-        (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)))) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
+    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst
+      (hclo blk hblk f.stmt hk))
+      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hst (hclo blk hblk f.stmt hk)
+        (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb))))
+      (stmt_new env tys bd _ _ _ _ htys _ h1 hst (hclo blk hblk f.stmt hk))
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl

@@ -574,6 +574,18 @@ value; (B) calls of a function local; (C) closure bodies in the program fragment
 Captures (`Kept`, `ByRef`, `ByMove`) are part 2: they need the frame invariant for an
 environment (`views`) and the kept cells.
 
+As built (step A, 2026-12-12): `Data` takes `.fnItem f` and `.closure c [] [] h`, so the
+flat rules of `CellVal` and `dropVal` hold for function values. `FnOf.lean` gives `fnOf`,
+`fnSrcs` (sources `item f` and `clo c`) and `FnVal`; the `init` field of the frame
+invariant takes `fnOf l = false`, and the new field `fns` gives the value of each function
+local with a value. `FnStmt.lean`: `fnRvOk` and `fn_assign_step`. A closure aggregate needs
+a declaration with one capture for each operand (`CloOk`); `progFragB` checks it for each
+body (`cloB`, `ProgFrag.clo`). Mutations m7a to m7d. The first refusal `assign closure`
+goes from 148 to 79 bodies; the bodies come into the fragment with step B.
+Step B needs one more change: `mkFrame` gives the frame of a closure body a view for its
+`Env` local, also with no capture. So `noEnv` becomes: a local with a view has no cell
+and is an `Env` local, and the fragment refuses `Live` of an `Env` local.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

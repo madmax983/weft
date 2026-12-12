@@ -74,6 +74,11 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         cb.params.toList ∧ RetOk tys cb bd dest.local) ∨
     NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+  /-- Each closure aggregate of a body of `B` has a declaration with one capture for
+  each operand (M7 part 1). -/
+  clo : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
+    bd.blocks[k]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
+    StmtClo env blk.stmts[j].kind
 
 /-- Frame `g` (with the frames `fs` below it) waits at a call of the fragment for
 the result of body `b`. -/
@@ -258,7 +263,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
   stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd
     (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hnr
-      fun l a h _ hb => ⟨l, a, h, hb⟩)
+      (fun l a h _ hb => ⟨l, a, h, hb⟩) (hP.clo f.body bd hB hb f.block))
 
 /-- The state of a frame of the fragment at the entry of its body. -/
 theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : State)
@@ -483,7 +488,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)

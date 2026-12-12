@@ -503,14 +503,14 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
   have hPsz : (argCells cb vs s1).2.heap.size = s.heap.size + vs.length := by
     simp only [argCells]
     rw [hA1, hzl, hh1]
-  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨?_, v, hv, hq.cellVal⟩
     rw [hSk]
     exact hP2.newk a hge
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl hn hvn _ _
+  · intro l hl hn hvn _ _ _
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
     rcases hq with ⟨k, hk, hvk⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, -, he', -⟩
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
@@ -597,6 +597,13 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
     · rw [ownOf_of_kind hk] at ho; cases ho
     · rw [ownOf_of_ref hk] at ho; cases ho
     · rw [ownOf_of_vec he'] at ho; cases ho
+  · -- No parameter is a function local yet (M7 part 1).
+    intro l hl ho
+    obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
+    rcases hq with ⟨k', hk, -⟩ | ⟨k', -, -, -, hk, -⟩ | ⟨e, -, he', -⟩
+    · rw [fnOf_of_kind hk] at ho; cases ho
+    · rw [fnOf_of_ref hk] at ho; cases ho
+    · rw [fnOf_of_vec he'] at ho; cases ho
   · rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this
   · intro a ha
     rw [hSh, hSk]
@@ -681,7 +688,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
-      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk)
+      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
       unfold Safe
       rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
       exact ⟨pres_store _ ha (hm y (by simp [Operand.moved])) (lt_of_getElem? hv),

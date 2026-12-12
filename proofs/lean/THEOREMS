@@ -162,3 +162,4 @@ Weft.Safety.run_ref_path
 Weft.Safety.fields_loop
 Weft.Safety.pathKind_append
 Weft.Safety.ownOf_spec
+Weft.Safety.fn_assign_step

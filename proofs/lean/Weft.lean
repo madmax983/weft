@@ -29,6 +29,7 @@ import Weft.Safety.Own
 import Weft.Safety.Drop
 import Weft.Safety.Targets
 import Weft.Safety.OwnOf
+import Weft.Safety.FnOf
 import Weft.Safety.Inv
 import Weft.Safety.Path
 import Weft.Safety.Show
@@ -37,6 +38,7 @@ import Weft.Safety.Uses
 import Weft.Safety.RvMove
 import Weft.Safety.RefStmt
 import Weft.Safety.RefWrite
+import Weft.Safety.FnStmt
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

@@ -111,12 +111,19 @@ instance : DecidableEq VTy := fun a b =>
   if h : a.eqb b then isTrue (VTy.eqb_eq a b h) else isFalse (by
     intro e; subst e; exact h (VTy.eqb_refl a))
 
-/-- Data: a scalar, a reference, no value, or a tuple, a struct with no linear record or an enum
+/-- Data: a scalar, a reference, no value, a function value with no captures (M7 part 1),
+or a tuple, a struct with no linear record or an enum
 of data, to depth `n`. -/
 def Data : Nat → Val → Prop
-  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _ => True
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
+  | _, .fnItem _ | _, .closure _ [] [] _ => True
   | n + 1, .tuple vs | n + 1, .strct _ vs none | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
+
+/-- A closure value is data when it has no capture cells. -/
+@[simp] theorem data_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
+    Data n (.closure c cs os h) ↔ cs = [] ∧ os = [] := by
+  cases n <;> cases cs <;> cases os <;> simp [Data]
 
 theorem run_forIn_noop {α β} (s : State) (xs : List α) (acc : β)
     (F : α → β → M (ForInStep β))

@@ -344,7 +344,8 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | 0, _ => none
   | n + 1, v =>
     match v with
-    | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _ => some []
+    | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
+    | .fnItem _ | .closure _ [] [] _ => some []
     | .tuple vs | .strct _ vs none | .enm _ _ vs => treeBufsL h n vs
     | .vec b =>
       match h[b]? with
@@ -361,6 +362,12 @@ def treeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Add
     | _, _ => none
   termination_by xs => (n, xs.length + 1)
 end
+
+/-- The buffers of a closure value: none when it has no capture cells. -/
+theorem treeBufs_closure (h : Array (Option Val)) (n : Nat) (c : ClosureId) (cs os : List Addr)
+    (e : HEnv) :
+    treeBufs h (n + 1) (.closure c cs os e) = if cs = [] ∧ os = [] then some [] else none := by
+  cases cs <;> cases os <;> simp [treeBufs]
 
 theorem treeBufsL_cons (h : Array (Option Val)) (n : Nat) (x : Val) (xs : List Val)
     (bs : List Addr) (hb : treeBufsL h n (x :: xs) = some bs) :
@@ -379,6 +386,7 @@ theorem treeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
     all_goals first
       | (simp only [treeBufs] at hb ⊢; exact hb)
       | skip
+    case closure c cs os e => rw [treeBufs_closure] at hb ⊢; exact hb
     case tuple vs =>
       simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case strct a vs l =>
@@ -456,6 +464,10 @@ theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List A
       | (simp only [treeBufs, Option.some.injEq] at hb; subst hb
          exact ⟨_, by simp only [dropVal.go]; rfl, freed_refl _⟩)
       | skip
+    case closure c cs os e =>
+      rw [treeBufs_closure] at hb
+      split at hb <;> cases hb
+      exact ⟨_, by simp only [dropVal.go]; rfl, freed_refl _⟩
     case tuple vs =>
       simp only [treeBufs] at hb
       obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
@@ -502,6 +514,8 @@ theorem data_tree (h : Array (Option Val)) : ∀ (m n : Nat) (v : Val), Data m v
     all_goals first
       | (cases m <;> simp [Data] at hv; done)
       | skip
+    case closure c cs os e =>
+      rw [data_closure] at hv; obtain ⟨rfl, rfl⟩ := hv; simp [treeBufs_closure]
     case tuple vs =>
       cases m with
       | zero => simp [Data] at hv

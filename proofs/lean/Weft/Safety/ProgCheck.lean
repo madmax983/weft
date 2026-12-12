@@ -314,12 +314,42 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · exact Or.inr (.inr (.inr (lenB_sound h hd hdb)))
   · simp at h
 
+/-- The check of `CloOk` for each assignment of a body (M7 part 1). -/
+def stmtCloB (env : Env) : StmtKind → Bool
+  | .Assign _ (.Aggregate (.Closure c) ops) =>
+    match env.prog.closures[c]? with
+    | some d => d.captures.size == ops.size
+    | none => false
+  | _ => true
+
+theorem stmtCloB_sound (env : Env) (st : StmtKind) (h : stmtCloB env st = true) :
+    StmtClo env st := by
+  intro p rv hst c ops hrv
+  subst hst; subst hrv
+  simp only [stmtCloB] at h
+  split at h
+  · rename_i d hd; exact ⟨d, hd, by simpa using h⟩
+  · cases h
+
+/-- The check of `CloOk` for each statement of a body. -/
+def cloB (env : Env) (bd : Body) : Bool :=
+  bd.blocks.toList.all fun blk => blk.stmts.toList.all fun st => stmtCloB env st.kind
+
+theorem cloB_sound (env : Env) (bd : Body) (h : cloB env bd = true) (k : BlockId) (blk : Block)
+    (hblk : bd.blocks[k]? = some blk) (j : Nat) (hj : j < blk.stmts.size) :
+    StmtClo env blk.stmts[j].kind := by
+  apply stmtCloB_sound
+  have hb : blk ∈ bd.blocks.toList := by
+    rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hblk
+  have h1 := List.all_eq_true.mp h blk hb
+  exact List.all_eq_true.mp h1 blk.stmts[j] (by rw [Array.mem_toList_iff]; exact Array.getElem_mem hj)
+
 /-- The check of body `b` in the set of bodies `bs`. -/
 def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
     | none => false
     | some bd =>
-      fragB tys bd (cellFix bd) (initFix bd) && noRegionB env b &&
+      fragB tys bd (cellFix bd) (initFix bd) && noRegionB env b && cloB env bd &&
       (List.range bd.blocks.size).all fun k =>
         match bd.blocks[k]?, (cellFix bd)[k]?, (initFix bd)[k]? with
         | some blk, some (some _), some (some i0) =>
@@ -333,7 +363,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     (h : progFragB env tys bs = true) : ProgFrag env tys (· ∈ bs) (anno env) := by
   have hb : ∀ b ∈ bs, ∃ bd, env.prog.bodies[b]? = some bd ∧
       fragB tys bd (cellFix bd) (initFix bd) = true ∧ noRegionB env b = true ∧
-      (List.range bd.blocks.size).all (fun k =>
+      cloB env bd = true ∧ (List.range bd.blocks.size).all (fun k =>
         match bd.blocks[k]?, (cellFix bd)[k]?, (initFix bd)[k]? with
         | some blk, some (some _), some (some i0) =>
           callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
@@ -347,20 +377,24 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     | some bd =>
       intro this
       simp only [Bool.and_eq_true] at this
-      exact ⟨bd, rfl, this.1.1, this.1.2, this.2⟩
-  refine ⟨?_, ?_⟩
+      exact ⟨bd, rfl, this.1.1.1, this.1.1.2, this.1.2, this.2⟩
+  refine ⟨?_, ?_, ?_⟩
   · intro b hB
-    obtain ⟨bd, hbd, hf, hr, -⟩ := hb b hB
+    obtain ⟨bd, hbd, hf, hr, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
     simp only [anno, hbd]
     exact fragB_sound tys bd _ _ hf
   · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
-    obtain ⟨bd', hbd', -, -, hcall⟩ := hb b hB
+    obtain ⟨bd', hbd', -, -, -, hcall⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     simp only [anno, hbd] at hc0 hi0
     have hkl : k < bd.blocks.size := lt_of_getElem? hblk
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk] at this
     exact callB_sound env tys bs bd _ fn ty args dest caps n u this
+  · intro b bd hB hbd k blk hblk j hj
+    obtain ⟨bd', hbd', -, -, hc, -⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    exact cloB_sound env bd hc k blk hblk j hj
 
 end Weft.Safety
