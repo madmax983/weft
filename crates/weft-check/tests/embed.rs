@@ -863,7 +863,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5292, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5301, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -882,7 +882,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         overlaps.0, overlaps.1,
         "a dropped invalidation by overlap that the check does not see"
     );
-    assert!(wild >= 37, "only {wild} bodies with a wildcard group");
+    assert!(wild >= 102, "only {wild} bodies with a wildcard group");
     assert_eq!(
         rcs.0, rcs.1,
         "a mirror with a borrow through a handle fails `rc_ok`"
@@ -896,7 +896,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "only {} bodies with a borrow through a handle",
         rcs.0
     );
-    assert!(overlaps.0 >= 3, "too few invalidations by overlap");
+    assert!(overlaps.0 >= 11, "too few invalidations by overlap");
     assert_eq!(
         dropped.0, dropped.1,
         "a dropped group of a binding that the check does not see"
@@ -966,13 +966,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2885, "only {inside} components in the fragment");
+    assert!(inside >= 2891, "only {inside} components in the fragment");
     assert!(
-        islands >= 2395,
+        islands >= 2398,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2676,
+        with_refs >= 2685,
         "only {with_refs} components with references"
     );
 }
@@ -2856,4 +2856,78 @@ fn main() {}
         ir_rest(&graph, &cover),
         "the nodes in no body have no error"
     );
+}
+
+/// One-place wildcard places (`docs/plan/core-ir.md` 6, "One-place
+/// wildcard places as wildcard groups"): the result of one call is a
+/// one-place wildcard place. Its group path does not exist, so the mirror
+/// takes the step as a wildcard step: a wildcard group at its base. That
+/// mirror has more invalidations than the checker, so the glue uses it only
+/// if the check of the embedding and `accepts` hold for it.
+#[test]
+fn one_place_wildcards_are_wildcard_groups_when_the_mirror_holds() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let wild = read("102_wild_instances.wf");
+    let lend = read("103_wild_lend.wf");
+    let places = read("35_wild_places.wf");
+    let flow = read("76_ref_flow.wf");
+    let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    for (src, name) in [
+        (&wild, "hit"),
+        (&wild, "split_fields"),
+        (&lend, "lend_wild_base"),
+        (&places, "other_field"),
+        (&flow, "use_find_ok"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(!fails(&m), "{name}: {:?}", embed_errors(&m));
+        let wilds: Vec<usize> = (0..m.groups.len())
+            .filter(|&v| m.clos[v].is_none() && m.groups[v].iter().any(|g| g.wild))
+            .collect();
+        assert!(
+            !wilds.is_empty(),
+            "{name}: no wildcard group: {:?}",
+            m.groups
+        );
+        // Mutation: the one-place wildcard place as a child group of its
+        // base (a new label, no wildcard). The call gives a reference
+        // anywhere below its argument, so the binding does not cover it.
+        let mut bad = body(src, name).expect("in");
+        for &v in &wilds {
+            for g in &mut bad.groups[v] {
+                g.path.push(u32::MAX - 1);
+                g.wild = false;
+            }
+        }
+        assert!(fails(&bad), "{name}: a child group, not a wildcard group");
+    }
+    // The guard: the checker rejects `kids` (W0301), so its mirror with
+    // wildcard groups fails `accepts` and the body stays out. `bump` and
+    // `count` are clean, but a re-entry edge goes into the `Ret` node of
+    // their call (the call of a function value can be a `multi` operation):
+    // B1 has no such `Ret` node.
+    for name in ["kids", "bump", "count"] {
+        assert_eq!(
+            body(&wild, name).err(),
+            Some("a place that is not a group path"),
+            "{name}"
+        );
+    }
 }
