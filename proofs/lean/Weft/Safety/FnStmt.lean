@@ -141,7 +141,7 @@ theorem own_keptSet {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     obtain ⟨h1, h2, h3⟩ := h.out a' b ha' hb
     have hne : b ≠ a := fun e => h1 (e ▸ ha)
     exact ⟨h1, h2, by rw [kept_keptSet s a b hne]; exact h3⟩,
-    h.capC, h.capB, h.csz⟩
+    h.capC, h.capB, h.csz, h.lid, h.luniq⟩
 
 /-- Setting the `kept` flag of the cell of a local that a closure aggregate of the body
 captures keeps the frame invariant. -/
@@ -972,7 +972,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     · obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := hol c' cs os e rfl
       exact own_store h.own (isCell_top h.top ha) hasz
         (by simp only [treeDepth, treeBufs_closure]; exact hbx) hn
-        (fun a' ha' _ => hd a' ha') ho hcf
+        (fun a' ha' _ => hd a' ha') ho hcf (linOk_none rfl)
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz, hown,

@@ -85,7 +85,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       have nx : x ≠ l := fun e' => by subst e'; rw [vecOf_of_kind hk] at he; cases he
       exact keeps_of_eq (hcell x a hx nx)
   · rw [hSk, hSz]; exact h.ksz
-  · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp
+  · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none rfl)
   · intro x hx hvx
     by_cases ex : x = l
     · subst ex; exact ⟨b, a0, hb, hSb⟩
@@ -296,7 +296,7 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz
-      (by rw [hvb0]; exact flat_ref _),
+      (by rw [hvb0]; exact flat_ref _) (linOk_none (by rw [hvb0]; rfl)),
     vecs_storeCell h ha hasz (.inl (vecOf_of_vref hrv))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_,
     owns_storeCell h ha hasz (.inl (ownOf_of_vref hrv))

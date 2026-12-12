@@ -17,17 +17,18 @@ changes. -/
 theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
-    (hf : s'.frames = s.frames) : StackInv env tys B ann s' := by
+    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq) :
+    StackInv env tys B ann s' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
-    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf])⟩, htys⟩, hch, ?_, hf ▸ hd,
+    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli⟩, htys⟩, hch, ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf⟩
   exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
-    (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf)
+    (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
     (fun w hw => by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
@@ -487,6 +488,14 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
         rw [hSh, hSk]; exact hP2.old a ha)
       (fun a ha v hv => by rw [hSh] at hv; exact hP2.newflat a ha v hv) hcS (fun a ha => ?_)
       (fun a ha => hP2.oldc a ha) hP2.csz
+      (fun a n _ hge hn => by
+        have hA : (argCells cb [] s).2 = s := by simp [argCells]
+        rw [hSh, cellId_alloc _ _ rfl, hA] at hn
+        simp [cellId, Array.getElem?_eq_none hge] at hn)
+      (by
+        have hA : (argCells cb [] s).2 = s := by simp [argCells]
+        show s.lins.size ≤ (allocState (argCells cb [] s).2 .moved).lins.size
+        rw [hA]; exact Nat.le_refl _)
     by_cases hlt : a < s.heap.size
     · rcases hcS a ha with hc | hc
       · rw [show S.capture.getD a false = s.capture.getD a false from hP2.oldc a hlt]
@@ -581,7 +590,8 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell] at ha,
       fun a ha => by simp [IsCell] at ha, fun a _ ha => by simp [IsCell] at ha,
       fun a _ ha => by simp [IsCell] at ha, fun a ha => by simp [IsCell] at ha,
-      fun a _ ha => by simp [IsCell] at ha, rfl⟩ rfl rfl rfl fun a ha => by simp [IsCell, startState] at ha)
+      fun a _ ha => by simp [IsCell] at ha, rfl, fun a _ ha => by simp [IsCell] at ha,
+      fun a _ _ ha => by simp [IsCell] at ha⟩ rfl rfl rfl fun a ha => by simp [IsCell, startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv env tys B ann S := by
     refine ⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])

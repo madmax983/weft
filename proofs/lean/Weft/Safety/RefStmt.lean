@@ -37,7 +37,8 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz
-      (by obtain ⟨_, b, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
+      (by obtain ⟨_, b, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _)
+      (linOk_none (by obtain ⟨_, b, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; rfl)),
     vecs_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (vecOf_of_ref hk))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (vrefOf_of_ref hk))

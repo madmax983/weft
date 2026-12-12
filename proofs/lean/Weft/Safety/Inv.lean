@@ -1206,7 +1206,8 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   refine ⟨topIs_storeCell s f a r hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_, ?_,
     by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
     by rw [size_run]; exact hinv.csz,
-    own_store_flat hinv.own (isCell_top hinv.top ha) hasz (flat_of_valOk hr (kindOf_depth hk)),
+    own_store_flat hinv.own (isCell_top hinv.top ha) hasz (flat_of_valOk hr (kindOf_depth hk))
+      (linOk_none (linIdOf_flat (kindOf_depth hk) hr)),
     vecs_storeCell hinv ha hasz (.inl (vecOf_of_kind hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell hinv ha hasz (.inl (vrefOf_of_kind hk)) (fun l' hl' hne => by
@@ -2025,7 +2026,8 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
     refs_store h ha hk hr hasz hsz, by simpa [storeCell] using h.ksz,
     by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
-    own_store_flat h.own (isCell_top h.top ha) hasz (flat_of_valOk hr (kindOf_depth hk)),
+    own_store_flat h.own (isCell_top h.top ha) hasz (flat_of_valOk hr (kindOf_depth hk))
+      (linOk_none (linIdOf_flat (kindOf_depth hk) hr)),
     vecs_storeCell h ha hasz (.inl (vecOf_of_kind hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_kind hk)) (fun l' hl' hne => by

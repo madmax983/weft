@@ -786,6 +786,16 @@ def bufsAt (h : Array (Option Val)) (a : Addr) : List Addr :=
   | some (some v) => (treeBufs h treeDepth v).getD []
   | _ => []
 
+/-- The linear id of the value at address `a` (M8). -/
+def cellId (h : Array (Option Val)) (a : Addr) : Option Nat :=
+  match h[a]? with
+  | some (some v) => linIdOf v
+  | _ => none
+
+theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = some (some v)) :
+    cellId h a = linIdOf v := by
+  simp [cellId, hv]
+
 /-- The ownership invariant of the buffers. -/
 structure OwnInv (s : State) : Prop where
   /-- The value of each cell is a tree: its buffers are known. -/
@@ -802,6 +812,12 @@ structure OwnInv (s : State) : Prop where
   capB : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → s.capture.getD b false = false
   /-- The capture table has a flag for each address of the heap. -/
   csz : s.capture.size = s.heap.size
+  /-- The linear id in a cell has a record in the linear table (M8). -/
+  lid : ∀ a n, IsCell s a → cellId s.heap a = some n → n < s.lins.size
+  /-- Two cells do not hold the same linear id (M8): a linear value is moved, never
+  copied. -/
+  luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →
+    cellId s.heap b = some n → a = b
 
 theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
     (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by

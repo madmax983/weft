@@ -22,7 +22,8 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
     (hr : NoRegion env f.body) :
     Safe (goto env b) s fun _ s' =>
       TopIs s' { f with block := b, stmt := 0 } ∧ s'.heap = s.heap ∧ s'.kept = s.kept ∧
-      s'.capture = s.capture ∧ s'.frames.tail = s.frames.tail ∧ Calm s s' := by
+      s'.capture = s.capture ∧ s'.frames.tail = s.frames.tail ∧ s'.lins = s.lins ∧
+        Calm s s' := by
   obtain ⟨fs, hfs⟩ := ht
   unfold Safe goto enterBlock enterAt
   simp only [run_bind, run_top s f ⟨fs, hfs⟩, find_region_none env f f.block hr,
@@ -30,9 +31,9 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, rfl, Or.inr rfl⟩
+    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, calm_same rfl rfl⟩
+    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, calm_same rfl rfl⟩
 
 /-- The frame invariant holds for a frame with the same cells in a state with the
 same heap. -/
@@ -40,10 +41,11 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (h : FrameInv tys bd s f c i) (ht : TopIs s' g) (hc : g.cells = f.cells)
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
-    (htl : s'.frames.tail = s.frames.tail) :
+    (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
-    own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
+    own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha))
+      (by rw [hli]; exact Nat.le_refl _),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
     vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])) htl
       (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])),
@@ -486,13 +488,13 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   obtain ⟨t', ht', -, hsub'⟩ := his b hs
   have hbl : b < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine safe_mono _ s _ _ (goto_post env s f b hinv.top hr) ?_
-  rintro _ s' ⟨htop, hh, hk, hcp, htl, hcm⟩
+  rintro _ s' ⟨htop, hh, hk, hcp, htl, hli, hcm⟩
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, ⟨rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
     foot_frames f s s' hh hk hcp htl hcm⟩
-  have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl
+  have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
 
 theorem run_step_code (env : Env) (s : State) (f : Frame) (fs : List SFrame) (bd : Body)

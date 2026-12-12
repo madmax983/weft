@@ -74,6 +74,13 @@ theorem foldl_argStep_size (xs : List (LocalId × Val)) (p : Array (Option Addr)
   | nil => rfl
   | cons x xs ih => simp only [List.foldl_cons]; rw [ih, argStep_size]
 
+theorem foldl_argStep_lins (xs : List (LocalId × Val)) (p : Array (Option Addr) × State) :
+    (xs.foldl (fun p x => argStep x p) p).2.lins = p.2.lins := by
+  induction xs generalizing p with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.foldl_cons]; rw [ih]; unfold argStep; split <;> rfl
+
 theorem argCells_size (cb : Body) (args : List Val) (s : State) :
     (argCells cb args s).1.size = cb.locals.size := by
   simp [argCells, foldl_argStep_size]
@@ -990,10 +997,16 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   · rw [size_entryC, size_entryI]
   · -- The new cells own the buffers of the arguments.
     have hL' : Loose s (vs ++ [.moved]) :=
-      loose_moveOut hown hL (Or.inl ⟨rfl, flat_tree _ flat_moved⟩)
+      loose_moveOut hown hL (Or.inl ⟨rfl, flat_tree _ flat_moved, rfl⟩)
     have hc1 : s1.capture = s.capture := capture_withTop _ _
     refine own_extend_loose hown (vs ++ [.moved]) hL' ?_ (fun a ha => ?_) (fun j hj => ?_)
       (fun a ha => ?_) hlt (fun a ha => ?_) (fun a ha => ?_) hP2.csz
+      (by
+        have e : S.lins = s.lins := by
+          show (allocState (argCells cb vs s1).2 .moved).lins = s.lins
+          simp only [allocState, argCells, foldl_argStep_lins]
+          exact lins_withTop _ _
+        rw [e]; exact Nat.le_refl _)
     rotate_left 4
     · have := hP2.oldc a (hh1 ▸ ha); rw [hc1] at this; exact this
     · exact hP2.newc a (hh1 ▸ ha)
@@ -1194,10 +1207,10 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · cases hk
   | Copy p =>
     exact safe_mono _ s _ _ (opKind_safe hinv (.Copy p) k hk) (fun _ _ h => h.1 ▸
-      ⟨pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (flat_of_valOk h.2 hkf)⟩⟩)
+      ⟨pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (flat_of_valOk h.2 hkf), linIdOf_flat hkf h.2⟩⟩)
   | Const x =>
     exact safe_mono _ s _ _ (opKind_safe hinv (.Const x) k hk) (fun _ _ h => h.1 ▸
-      ⟨pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (flat_of_valOk h.2 hkf)⟩⟩)
+      ⟨pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (flat_of_valOk h.2 hkf), linIdOf_flat hkf h.2⟩⟩)
 
 /-- A reference argument: a copy or a move of a whole reference local `r`. The value
 is a reference to a cell `b` that is a cell of a target of `r` in `f` (each local of
@@ -1252,7 +1265,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     rw [hi]
     obtain ⟨b, ps, w, hvb, hw, hwk, hg, hown, -⟩ := key a v ha hv hra
     exact ⟨⟨hinv, foot_refl f s, pres_refl _ _ _, Or.inl ⟨rfl, by
-      rw [hvb]; exact flat_tree _ (flat_ref _)⟩⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
+      rw [hvb]; exact flat_tree _ (flat_ref _), by rw [hvb]; rfl⟩⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
   · obtain ⟨a, v, ha, hv, hra, hinv', hft⟩ := move_ref_inv hinv r hr hrs hkl
     unfold Safe
     rw [run_readOperand_move s f r a v hinv.top (plain_of_inv hinv ha) hv]
@@ -1440,7 +1453,7 @@ theorem fnArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         simp [Operand.initOps, Place.readOps] at hop
         exact ⟨x, hop⟩)
     rw [hops]
-    exact ⟨⟨hinv, foot_refl f s, pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (hfv.flat hko hnv)⟩⟩,
+    exact ⟨⟨hinv, foot_refl f s, pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (hfv.flat hko hnv), hfv.linId⟩⟩,
       hfv.mono hsub, fun cl cs os e hve => ⟨hos cl cs os e hve, hcs cl cs os e hve⟩⟩
   · obtain ⟨hinv', hfoot⟩ := kill_inv (O := O) hinv x hi a ha hfree (.inl (notFits_of_fn hfx))
     unfold Safe

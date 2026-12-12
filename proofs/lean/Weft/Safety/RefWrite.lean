@@ -140,7 +140,8 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     (fun _ y _ => ⟨keeps_storeCell hr hw hwk hw'k y, rfl⟩)
     (by simpa [storeCell] using hinv1.ksz) rfl
     (fun _ _ _ y _ => keeps_storeCell hr hw hwk hw'k y)
-    (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2))
+    (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2)
+      (linOk_none (linIdOf_flat hr.2 hw'k)))
     fun y hy => ⟨keeps_storeCell hr hw hwk hw'k y, hy⟩
 
 end Weft.Safety

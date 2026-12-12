@@ -54,7 +54,7 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
-      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ Calm s s' := by
+      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ Calm s s' := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -103,13 +103,17 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, hcp, htl', hcm⟩ := h
+    obtain ⟨ht, hh, hk, hcp, htl', hli, hcm⟩ := h
     have hcap : (storeCell (dropBufs (withTop s g1).heap (withTop s g1) b) b v).capture =
         s.capture := by
       show (dropBufs _ _ b).capture = _
       rw [hfr1.1]; exact capture_withTop _ _
+    have hlins : (storeCell (dropBufs (withTop s g1).heap (withTop s g1) b) b v).lins =
+        s.lins := by
+      show (dropBufs _ _ b).lins = _
+      rw [hfr1.1]; exact lins_withTop _ _
     exact ⟨ht, by rw [hh, hheap], by rw [hk, hkept], by rw [hcp, hcap], by rw [htl', htl],
-      hcm.trans hcalm⟩
+      by rw [hli, hlins], hcm.trans hcalm⟩
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 
@@ -134,7 +138,8 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
         (popState (storeCell s a .moved) bd f (.code g :: rest)) b) b v).heap ∧
-      s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ Calm s s' := by
+      s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧
+      Calm s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have e : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
@@ -153,14 +158,17 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, hcp, htl, hcm⟩ := h
-    refine ⟨ht, hh, ?_, ?_, htl, hcm.trans (calm_endState s1 _)⟩
+    obtain ⟨ht, hh, hk, hcp, htl, hli, hcm⟩ := h
+    refine ⟨ht, hh, ?_, ?_, htl, ?_, hcm.trans (calm_endState s1 _)⟩
     · rw [hk]
       show (endState s1 (ownList s1 bd f)).kept = s.kept
       rw [kept_endState]; rfl
     · rw [hcp]
       show (endState s1 (ownList s1 bd f)).capture = s.capture
       rw [capture_endState]; rfl
+    · rw [hli]
+      show (endState s1 (ownList s1 bd f)).lins = s.lins
+      rw [lins_endState]; rfl
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 
@@ -244,6 +252,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     inv_move hinv1 ⟨fs, hfrW⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (capture_withTop _ _)
       (by rw [hfrW]; show fs = (allocState s (.list [])).frames.tail; simp [allocState, hfr])
+      (lins_withTop _ _)
   obtain ⟨hkb, old, ho, -⟩ := hinvW.live l b hbc
   have hlt1 : ∀ a, IsCell s1 a → a < s.heap.size := hlt0
   have ha0 : W.heap[s.heap.size]? = some (some (.list [])) := by
@@ -282,7 +291,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   rw [run_callFn_new env fn d _ _ s f ⟨fs, hfr⟩ hd hdb hi hx hn]
   show Safe (deliver env (.vec s.heap.size)) W _
   refine safe_mono _ _ _ _ hd2 ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   have hfrS := freed_dropBufs W.heap W b
   -- The frame at the next block.
   have h3 := inv_move (s' := s')
@@ -290,6 +299,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     hst htop rfl rfl rfl hheap (by rw [hkept]; show W.kept = (dropBufs W.heap W b).kept; rw [hfrS.1])
     (by rw [hcapt]; show W.capture = (dropBufs W.heap W b).capture; rw [hfrS.1])
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
+    (by rw [hli]; show W.lins = (dropBufs W.heap W b).lins; rw [hfrS.1])
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0

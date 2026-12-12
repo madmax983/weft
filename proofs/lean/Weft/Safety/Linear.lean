@@ -85,7 +85,8 @@ theorem linRv_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
     (h : linRvKind tys bd i rv = some k) :
     Safe (evalRvalue env rv) s fun v s' =>
-      (∃ e, s' = { s with lins := s.lins.push e }) ∧ ValOk k v := by
+      (∃ oa, s' = { s with lins := s.lins.push (.live, oa) }) ∧ ValOk k v ∧
+        linIdOf v = some s.lins.size := by
   cases rv <;> try (simp [linRvKind] at h; done)
   rename_i ak ops
   cases ak <;> try (simp [linRvKind] at h; done)
@@ -104,7 +105,7 @@ theorem linRv_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       subst hs1
       unfold Safe
       simp only [run_bind, adtOf, ht, hd, hl, ↓reduceIte, run_get, run_modify, run_pure]
-      exact ⟨⟨_, rfl⟩, rfl, rfl, hvs⟩
+      exact ⟨⟨_, rfl⟩, ⟨rfl, rfl, hvs⟩, rfl⟩
     · cases h
   · cases h
 
@@ -141,10 +142,10 @@ theorem usesOnly_linRv {tys : Tys} {bd : Body} {i : Cells} {rv : Rvalue} {k : VT
 
 /-- A change of the linear table keeps the frame invariant. -/
 theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (e : Array (LinSt × Bool)) :
+    (hinv : FrameInv tys bd s f c i) (e : Array (LinSt × Bool)) (hz : s.lins.size ≤ e.size) :
     FrameInv tys bd { s with lins := e } f c i :=
   ⟨hinv.top, hinv.noEnv, hinv.live, hinv.distinct, hinv.cell, hinv.init, hinv.refs, hinv.ksz,
-    hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl rfl, hinv.vecs, hinv.vrefs, hinv.owns, hinv.fns⟩
+    hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl rfl hz, hinv.vecs, hinv.vrefs, hinv.owns, hinv.fns⟩
 
 /-- A store of data to the cell of an owning local keeps the good references. -/
 theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -179,13 +180,13 @@ invariant, and the local has a value after it. -/
 theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
     (k : VTy) (hk : ownOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hfl : Flat r)
-    (hsz : l < i.size) :
+    (hsz : l < i.size) (hl : LinOk s a r) :
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
     refs_storeOwn h ha hk hasz hsz, by simpa [storeCell] using h.ksz,
     by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
-    own_store_flat h.own (isCell_top h.top ha) hasz hfl,
+    own_store_flat h.own (isCell_top h.top ha) hasz hfl hl,
     vecs_storeCell h ha hasz (.inl (vecOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_own hk)) (fun l' hl' hne => by
@@ -257,19 +258,25 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
           store p v)) s := rfl
   refine (safe_congr _ _ s _ e).mpr ?_
   refine safe_bind _ _ s _ _ (linRv_safe env htys hinv rv k hrv) ?_
-  rintro v s1 ⟨⟨en, rfl⟩, hv⟩
-  have hinv1 := inv_lins hinv (s.lins.push en)
+  rintro v s1 ⟨⟨oa, rfl⟩, hv, hid⟩
+  have hinv1 := inv_lins hinv (s.lins.push (.live, oa)) (by simp)
   obtain ⟨a, ha⟩ := hinv1.cell l hcl
   obtain ⟨-, old, hold, hcv⟩ := hinv1.live l a ha
   have hfo : Flat old := hcv.flat' (vecOf_of_own ho) (fnOf_of_own ho)
   unfold Safe
   simp only [run_bind, evalPlace, deepFuel_succ,
-    run_evalPlace_local { s with lins := s.lins.push en } f l a 99999 hinv1.top
+    run_evalPlace_local { s with lins := s.lins.push (.live, oa) } f l a 99999 hinv1.top
       (plain_of_inv hinv1 ha),
-    run_load { s with lins := s.lins.push en } a old hold,
-    run_dropVal_flat old { s with lins := s.lins.push en } hfo,
-    run_store_cell { s with lins := s.lins.push en } a old v hold]
-  refine ⟨storeOwn_inv hinv1 l a ha k ho v hv (flat_of_linOf hk hv) hsz, ?_⟩
+    run_load { s with lins := s.lins.push (.live, oa) } a old hold,
+    run_dropVal_flat old { s with lins := s.lins.push (.live, oa) } hfo,
+    run_store_cell { s with lins := s.lins.push (.live, oa) } a old v hold]
+  -- The id of the literal is new: no cell holds it.
+  have hl : LinOk { s with lins := s.lins.push (.live, oa) } a v := by
+    intro n hn
+    rw [hid] at hn; cases hn
+    refine ⟨by simp, fun b hb _ hbn => ?_⟩
+    exact Nat.lt_irrefl _ (hinv.own.lid b _ hb hbn)
+  refine ⟨storeOwn_inv hinv1 l a ha k ho v hv (flat_of_linOf hk hv) hsz hl, ?_⟩
   exact foot_trans ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_of_eq rfl, rfl, rfl⟩, rfl,
       calm_same rfl rfl⟩
     (foot_storeCell f _ l a v ha)

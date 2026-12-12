@@ -235,6 +235,10 @@ theorem capture_dropState (h : Array (Option Val)) (s : State) (a : Addr) :
     (dropState h s a).capture = s.capture := by
   rw [dropState_eq]
 
+theorem lins_dropState (h : Array (Option Val)) (s : State) (a : Addr) :
+    (dropState h s a).lins = s.lins := by
+  rw [dropState_eq]
+
 /-- The drop of a cell keeps the invariant: the cell has no value after it and owns
 no buffer, and the buffers and values of the other cells stay. -/
 theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
@@ -281,7 +285,23 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
         exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt c hc' hne b (hb0 ▸ hb)
   refine ⟨fun c hc' v hv => ?_, fun c hc' => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
     fun c b hc' hb => ?_, fun c hc' => ?_, fun c b hc' hb => ?_,
-    by rw [capture_dropState, size_dropState]; exact h.csz⟩
+    by rw [capture_dropState, size_dropState]; exact h.csz, fun c n hc' hn => ?_,
+    fun c c' n hc1 hc2 hn hn' => ?_⟩
+  rotate_left 6
+  · have hc1 := (hc c).mp hc'
+    have hne : c ≠ a := fun e => by
+      subst e; unfold cellId at hn; split at hn
+      · rename_i v hv; exact hnone v hv
+      · cases hn
+    rw [cellId_congr (same c hc1 hne)] at hn
+    rw [lins_dropState]; exact h.lid c n hc1 hn
+  · have hne : ∀ c, cellId (dropState s.heap s a).heap c = some n → c ≠ a := fun c hn e => by
+      subst e; unfold cellId at hn; split at hn
+      · rename_i v hv; exact hnone v hv
+      · cases hn
+    rw [cellId_congr (same c ((hc c).mp hc1) (hne c hn))] at hn
+    rw [cellId_congr (same c' ((hc c').mp hc2) (hne c' hn'))] at hn'
+    exact h.luniq c c' n ((hc c).mp hc1) ((hc c').mp hc2) hn hn' 
   · have hc1 := (hc c).mp hc'
     have hne : c ≠ a := fun e => by subst e; exact hnone v hv
     rw [same c hc1 hne] at hv
@@ -403,7 +423,8 @@ keeps the invariant. -/
 theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → IsCell s a)
     (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hsz : s'.heap.size = s.heap.size)
     (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧
-      ∀ a, IsCell s' a → x ∉ bufsAt s.heap a) : OwnInv s' := by
+      ∀ a, IsCell s' a → x ∉ bufsAt s.heap a)
+    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) : OwnInv s' := by
   have same : ∀ x : Addr, IsCell s' x → s'.heap[x]? = s.heap[x]? := by
     intro x hx
     by_cases e : s'.heap[x]? = s.heap[x]?
@@ -431,7 +452,13 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a (hc a ha),
     fun a b ha hb => by rw [keepB a ha] at hb; rw [hcp]; exact h.capB a b (hc a ha) hb,
-    by rw [hcp, hsz]; exact h.csz⟩
+    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_⟩
+  rotate_left 4
+  · rw [cellId_congr (same a ha)] at hn
+    exact Nat.lt_of_lt_of_le (h.lid a n (hc a ha) hn) hlz
+  · rw [cellId_congr (same a ha)] at hna
+    rw [cellId_congr (same b hb)] at hnb
+    exact h.luniq a b n (hc a ha) (hc b hb) hna hnb
   · have ha' := hc a ha
     rw [same a ha] at hv
     obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
@@ -481,9 +508,9 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     (hb : IsCell s b) (hsz : b < s.heap.size) (hx : treeBufs s.heap treeDepth x = some bx)
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
-    (hcp : ∀ y ∈ bx, s.capture.getD y false = false) :
+    (hcp : ∀ y ∈ bx, s.capture.getD y false = false) (hl : LinOk s b x) :
     OwnInv (storeCell (dropBufs s.heap s b) b x) := by
-  have hT := own_store h hb hsz hx hn (fun a' ha' _ => hd a' ha') ho hcp
+  have hT := own_store h hb hsz hx hn (fun a' ha' _ => hd a' ha') ho hcp hl
   have hfr := freed_dropBufs s.heap s b
   have hcS : ∀ y, IsCell (storeCell (dropBufs s.heap s b) b x) y ↔ IsCell s y := by
     intro y
@@ -495,6 +522,7 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     rw [storeCell_heap, storeCell_heap, hfr.2.2 y, hfr.2.1]
     simp [not_mem_dropAt hy]
   refine own_change2 hT (fun a ha => (hcS a).mp ha) ?_ ?_ ?_ ?_
+    (by show s.lins.size ≤ (dropBufs s.heap s b).lins.size; rw [hfr.1]; exact Nat.le_refl _)
   · show (dropBufs s.heap s b).kept = s.kept
     rw [hfr.1]
   · show (dropBufs s.heap s b).capture = s.capture

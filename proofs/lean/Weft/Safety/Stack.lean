@@ -1179,6 +1179,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).heap.size = _
     rw [size_endState, storeCell_size]
   have hPf : P.frames = .code g :: rest := rfl
+  have hPl : P.lins = s.lins := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).lins = _
+    rw [lins_endState]; rfl
   have hbP : b < P.heap.size := hPs ▸ addr_lt hinvg hbc
   -- The pop frees only cells of the callee: the buffers of the other cells stay.
   have hownP : OwnInv P := by
@@ -1186,7 +1189,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       ⟨w, by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw, l', hl'⟩)
       (by rw [hPk]; rfl)
       (by show (endState (storeCell s a .moved) _).capture = _; rw [capture_endState])
-      (by rw [hPs, storeCell_size]) fun x hx => ?_
+      (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by rw [hPl]; exact Nat.le_refl _)
     rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
     · refine ⟨fun ⟨w, hw, l', hl'⟩ => (hnf w hw l' x hl').1 h, Or.inl (hcl1 x h)⟩
     · refine ⟨fun ⟨w, hw, l', hl'⟩ => hcb x (hcs w hw l' x hl') y hy hm,
@@ -1200,7 +1203,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n hfr he.body ha hv hown1 hcl1
     hnd1 hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   refine ⟨?_, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
@@ -1277,7 +1280,16 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         bufsAt_some ho2 (flat_tree _ (hcv.flat' (vecOf_of_own hown) (fnOf_of_own hown)))
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
-      exact storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz
+      -- The id of the result was in the result cell `a` only, which the pop ended.
+      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz fun m hm => ?_
+      have hma : cellId s.heap a = some m := by rw [cellId_some hv]; exact hm
+      refine ⟨by rw [hPl]; exact hinv.own.lid a m hca hma, fun c hc _ hcm => ?_⟩
+      obtain ⟨w, hw, l', hl'⟩ := hc
+      rw [hPf] at hw
+      have hn := hnf w hw l' c hl'
+      have e : P.heap[c]? = s.heap[c]? := hPh c hn.1 hn.2 (hcb c (hcs w hw l' c hl'))
+      rw [cellId_congr e] at hcm
+      exact hn.2 (hinv.own.luniq c a m (hcs w hw l' c hl') hca hcm hma)
     · -- A value of a kind: the old value of the cell is flat, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
@@ -1335,6 +1347,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1])
     (by rw [hcapt, ← hPc]; show _ = (dropBufs P.heap P b).capture; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
+    (by rw [hli, ← hPl]; show _ = (dropBufs P.heap P b).lins; rw [hfrP.1])
   have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
   -- A cell of a frame below the caller keeps its value.
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →

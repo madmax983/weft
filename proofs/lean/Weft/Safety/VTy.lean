@@ -34,6 +34,11 @@ inductive VTy where
   | lin (a : AdtId) (ks : List VTy)
   deriving Repr, Inhabited
 
+/-- The linear id of a value: the id of a struct with a linear record (M8). -/
+def linIdOf : Val → Option Nat
+  | .strct _ _ l => l
+  | _ => none
+
 mutual
 def ValOk : VTy → Val → Prop
   | .int, .int _ => True

@@ -28,30 +28,96 @@ theorem treeBufsL_snoc' (h : Array (Option Val)) (n : Nat) :
     have := treeBufsL_snoc' h n ys x b cs hb' hx
     simp only [List.cons_append, treeBufsL, ha, this, List.append_assoc]
 
-/-- The buffers of the values `vs` are all different and no cell owns them. -/
+/-- The linear ids of the values `vs` (M8). -/
+def linIds (vs : List Val) : List Nat := vs.filterMap linIdOf
+
+/-- The linear ids of the values `vs` are all different, have a record, and no cell
+holds them (M8). -/
+def LooseIds (s : State) (vs : List Val) : Prop :=
+  (linIds vs).Nodup ∧ ∀ n ∈ linIds vs, n < s.lins.size ∧ ∀ a, IsCell s a → cellId s.heap a ≠ some n
+
+/-- The buffers of the values `vs` are all different and no cell owns them; their linear
+ids are in no cell. -/
 def Loose (s : State) (vs : List Val) : Prop :=
   ∃ bx, treeBufsL s.heap treeDepth vs = some bx ∧ bx.Nodup ∧
     (∀ a, IsCell s a → ∀ y ∈ bx, y ∉ bufsAt s.heap a) ∧
     (∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) ∧
-    ∀ y ∈ bx, s.capture.getD y false = false
+    (∀ y ∈ bx, s.capture.getD y false = false) ∧ LooseIds s vs
 
 theorem loose_nil (s : State) : Loose s [] := by
-  refine ⟨[], by simp [treeBufsL], List.nodup_nil, ?_, ?_, ?_⟩ <;> simp
+  refine ⟨[], by simp [treeBufsL], List.nodup_nil, ?_, ?_, ?_, ?_⟩ <;> simp [LooseIds, linIds]
+
+/-- A list with no linear id has loose ids. -/
+theorem looseIds_nil_ids {s : State} {vs : List Val} (h : linIds vs = []) : LooseIds s vs :=
+  ⟨by rw [h]; exact List.nodup_nil, fun n hn => by rw [h] at hn; cases hn⟩
+
+theorem looseIds_vec {s : State} {b : Addr} : LooseIds s [.vec b] := looseIds_nil_ids rfl
+
+theorem linIds_snoc (vs : List Val) (v : Val) :
+    linIds (vs ++ [v]) = linIds vs ++ (match linIdOf v with | some n => [n] | none => []) := by
+  simp only [linIds, List.filterMap_append, List.filterMap_cons, List.filterMap_nil]
+  cases linIdOf v <;> rfl
+
+/-- The linear id of the value at index `j` is one of the ids of the list. -/
+theorem mem_linIds : ∀ (L : List Val) (j : Nat) (hj : j < L.length) (n : Nat),
+    linIdOf L[j] = some n → n ∈ linIds L
+  | [], _, hj, _, _ => by simp at hj
+  | v :: L, 0, _, n, h => by
+    simp only [List.getElem_cons_zero] at h
+    simp [linIds, h]
+  | v :: L, j + 1, hj, n, h => by
+    simp only [List.getElem_cons_succ] at h
+    have := mem_linIds L j (by simpa using hj) n h
+    simp only [linIds, List.filterMap_cons] at this ⊢
+    cases linIdOf v <;> simp_all
+
+/-- Two values of a list with all-different ids and the same id are at one index. -/
+theorem linIds_inj : ∀ (L : List Val), (linIds L).Nodup → ∀ (j j' : Nat) (hj : j < L.length)
+    (hj' : j' < L.length) (n : Nat), linIdOf L[j] = some n → linIdOf L[j'] = some n → j = j'
+  | [], _, _, _, hj, _, _, _, _ => by simp at hj
+  | v :: L, hn, j, j', hj, hj', n, h, h' => by
+    have hn' : (linIds L).Nodup := by
+      simp only [linIds, List.filterMap_cons] at hn
+      cases e : linIdOf v <;> simp only [e] at hn
+      · exact hn
+      · exact (List.nodup_cons.mp hn).2
+    cases j with
+    | zero =>
+      cases j' with
+      | zero => rfl
+      | succ j' =>
+        simp only [List.getElem_cons_zero] at h
+        simp only [List.getElem_cons_succ] at h'
+        have hm := mem_linIds L j' (by simpa using hj') n h'
+        simp only [linIds, List.filterMap_cons, h] at hn
+        exact absurd hm (List.nodup_cons.mp hn).1
+    | succ j =>
+      cases j' with
+      | zero =>
+        simp only [List.getElem_cons_zero] at h'
+        simp only [List.getElem_cons_succ] at h
+        have hm := mem_linIds L j (by simpa using hj) n h
+        simp only [linIds, List.filterMap_cons, h'] at hn
+        exact absurd hm (List.nodup_cons.mp hn).1
+      | succ j' =>
+        simp only [List.getElem_cons_succ] at h h'
+        exact congrArg (· + 1) (linIds_inj L hn' j j' (by simpa using hj) (by simpa using hj') n h h')
 
 /-- A read of an operand from `s` to `s'` with value `v`: the state is the same and `v`
 has no buffers, or `v` is the value of a cell, and the cell holds `.moved` after it. -/
 def MoveOut (s : State) (v : Val) (s' : State) : Prop :=
-  (s' = s ∧ treeBufs s.heap treeDepth v = some []) ∨
+  (s' = s ∧ treeBufs s.heap treeDepth v = some [] ∧ linIdOf v = none) ∨
     ∃ c, IsCell s c ∧ c < s.heap.size ∧ s.heap[c]? = some (some v) ∧ s' = storeCell s c .moved
 
 /-- A read keeps the values so far loose, with the new value at the end. -/
 theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
     (hL : Loose s pre) (hm : MoveOut s v s') : Loose s' (pre ++ [v]) := by
-  obtain ⟨bx, hbx, hn, hd, ho, hcp⟩ := hL
-  rcases hm with ⟨rfl, hv⟩ | ⟨c, hc, hcz, hv, rfl⟩
+  obtain ⟨bx, hbx, hn, hd, ho, hcp, hids, hidc⟩ := hL
+  rcases hm with ⟨rfl, hv, hvl⟩ | ⟨c, hc, hcz, hv, rfl⟩
   · exact ⟨bx ++ [], treeBufsL_snoc' _ _ _ _ _ _ hbx hv, by simpa using hn,
       fun a ha y hy => hd a ha y (by simpa using hy), fun y hy => ho y (by simpa using hy),
-      fun y hy => hcp y (by simpa using hy)⟩
+      fun y hy => hcp y (by simpa using hy), by rw [linIds_snoc, hvl]; simpa using hids,
+      fun n hn' => hidc n (by rw [linIds_snoc, hvl] at hn'; simpa using hn')⟩
   · obtain ⟨bc, hbc⟩ := Option.isSome_iff_exists.mp (h.tree c hc v hv)
     have hB : bufsAt s.heap c = bc := bufsAt_some hv hbc
     have hcO : ∀ y ∈ bc, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
@@ -68,7 +134,40 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
       rcases List.mem_append.mp hy with hy | hy
       · exact (ho y hy).1
       · exact (hcO y hy).1
-    refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_⟩
+    -- The id of `v` was in cell `c` only; after the move no cell holds it.
+    have hcid : ∀ a n, IsCell s a → cellId (storeCell s c .moved).heap a = some n →
+        cellId s.heap a = some n ∧ a ≠ c := by
+      intro a n ha hn
+      rw [cellId_store s c a _ hcz] at hn
+      by_cases e : a = c
+      · simp [e, linIdOf] at hn
+      · simp only [e, ↓reduceIte] at hn; exact ⟨hn, e⟩
+    refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    rotate_left 5
+    · rw [linIds_snoc]
+      cases e : linIdOf v with
+      | none => simpa using hids
+      | some n =>
+        refine List.nodup_append.mpr ⟨hids, (by simp), ?_⟩
+        intro x hx y hy exy
+        simp only [List.mem_singleton] at hy
+        subst hy; subst exy
+        exact hidc x hx |>.2 c hc (by rw [cellId_some hv]; exact e)
+    · intro n hn'
+      rw [linIds_snoc] at hn'
+      rcases List.mem_append.mp hn' with hn' | hn'
+      · obtain ⟨h1, h2⟩ := hidc n hn'
+        exact ⟨h1, fun a ha ha' => h2 a ha (hcid a n ha ha').1⟩
+      · cases e : linIdOf v with
+        | none => rw [e] at hn'; cases hn'
+        | some m =>
+          rw [e] at hn'
+          simp only [List.mem_singleton] at hn'
+          subst hn'
+          have hcm : cellId s.heap c = some n := by rw [cellId_some hv]; exact e
+          refine ⟨h.lid c n hc hcm, fun a ha ha' => ?_⟩
+          obtain ⟨h1, h2⟩ := hcid a n ha ha'
+          exact h2 (h.luniq a c n ha hc h1 hcm)
     · have hbx' : treeBufsL (storeCell s c .moved).heap treeDepth pre = some bx :=
         treeBufsL_congr _ _ _ _ _ hbx fun y hy => hs1 y fun e => (ho y hy).1 (e ▸ hc)
       have hbc' : treeBufs (storeCell s c .moved).heap treeDepth v = some bc :=
@@ -161,8 +260,8 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
     (hlt : ∀ a, IsCell s a → a < s.heap.size)
     (hcO : ∀ a : Addr, a < s.heap.size → S.capture.getD a false = s.capture.getD a false)
     (hcN : ∀ a : Addr, s.heap.size ≤ a → S.capture.getD a false = false)
-    (hcsz : S.capture.size = S.heap.size) : OwnInv S := by
-  obtain ⟨bx, hbx, hn, hd, ho, hcp⟩ := hL
+    (hcsz : S.capture.size = S.heap.size) (hlz : s.lins.size ≤ S.lins.size) : OwnInv S := by
+  obtain ⟨bx, hbx, hn, hd, ho, hcp, hids, hidc⟩ := hL
   -- The buffers of the loose values are old addresses: they keep their values.
   have hsame : ∀ y ∈ bx, S.heap[y]? = s.heap[y]? := fun y hy => (hold y (ho y hy).2.1).1
   -- The buffers of a new allocation: those of its value.
@@ -207,8 +306,31 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
         rw [ea, hB] at hy
         exact Or.inr ⟨_, hj, ea, bs, hbs, hy, hsub⟩
       · simp [bufsAt, Array.getElem?_eq_none h3] at hy
+  -- The linear id of a cell of `S`: that of an old cell, or of a loose value.
+  have idC : ∀ a n, IsCell S a → cellId S.heap a = some n →
+      (IsCell s a ∧ cellId s.heap a = some n) ∨
+        (∃ j, ∃ hj : j < L.length, a = s.heap.size + j ∧ linIdOf L[j] = some n) := by
+    intro a n ha hn
+    rcases hc a ha with h1 | h2
+    · exact Or.inl ⟨h1, by rw [← cellId_congr (hold a (hlt a h1)).1]; exact hn⟩
+    · rcases Nat.lt_or_ge a S.heap.size with h3 | h3
+      · obtain ⟨hj, ea⟩ := arith a h2 h3
+        refine Or.inr ⟨_, hj, ea, ?_⟩
+        rw [ea, cellId_some (hnew _ hj)] at hn; exact hn
+      · simp [cellId, Array.getElem?_eq_none h3] at hn
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne y hy hy' => ?_,
-    fun a y ha hy => ?_, fun a ha => ?_, fun a y ha hy => ?_, hcsz⟩
+    fun a y ha hy => ?_, fun a ha => ?_, fun a y ha hy => ?_, hcsz, fun a n ha hn => ?_,
+    fun a b n ha hb hna hnb => ?_⟩
+  rotate_left 6
+  · rcases idC a n ha hn with ⟨h1, h2⟩ | ⟨j, hj, -, h2⟩
+    · exact Nat.lt_of_lt_of_le (h.lid a n h1 h2) hlz
+    · exact Nat.lt_of_lt_of_le (hidc n (mem_linIds L j hj n h2)).1 hlz
+  · rcases idC a n ha hna with ⟨h1, h2⟩ | ⟨j, hj, ea, h2⟩ <;>
+      rcases idC b n hb hnb with ⟨h1', h2'⟩ | ⟨j', hj', eb, h2'⟩
+    · exact h.luniq a b n h1 h1' h2 h2'
+    · exact absurd h2 ((hidc n (mem_linIds L j' hj' n h2')).2 a h1)
+    · exact absurd h2' ((hidc n (mem_linIds L j hj n h2)).2 b h1')
+    · rw [ea, eb, linIds_inj L hids j j' hj hj' n h2 h2']
   · rcases hc a ha with h1 | h2
     · have hla := hlt a h1
       rw [(hold a hla).1] at hv

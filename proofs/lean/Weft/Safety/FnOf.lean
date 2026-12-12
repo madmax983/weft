@@ -365,6 +365,10 @@ theorem FnVal.flat {tys : Tys} {bd : Body} {f : Frame} {i : Cells}
     (hk : KeptOk tys bd f i C v) (hn : noVecSrcs tys S = true) : Flat v := by
   rcases h.own_nil hk hn with ⟨fn, rfl⟩ | ⟨c, cs, e, rfl⟩ <;> simp [Flat, Data]
 
+/-- A function value has no linear id. -/
+theorem FnVal.linId {S : List FnSrc} {v : Val} (h : FnVal S v) : linIdOf v = none := by
+  rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩ <;> rfl
+
 /-- A function value has no value shape. -/
 theorem FnVal.not_valOk {S : List FnSrc} {v : Val} (h : FnVal S v) (k : VTy) : ¬ ValOk k v := by
   rcases h with ⟨f, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩ <;> cases k <;> simp [ValOk]
