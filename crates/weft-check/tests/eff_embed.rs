@@ -1103,11 +1103,11 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // body (`resource_temporary` of program 125, W0503) from "accepted"
         // to "out": its error is at a node in no body.
         assert!(
-            inside >= 5445,
+            inside >= 5447,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5232,
+            accepted >= 5234,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
@@ -1340,8 +1340,8 @@ fn stopped_aborts_are_in_the_fragment() {
 ///   with the reason of before.
 /// - `inline_multi`: `l` has no `on abort` and lives outside the handled
 ///   body of a `multi` handler. The `Post` node of the `handle` can abort,
-///   and the validation (`eff_refines`) needs an abort point there for each
-///   live value with a slot. So the body stays out.
+///   but the handler spares `l` there (`spared_at`), so the validation
+///   (`eff_refines`) needs no abort point for it: the body is in.
 ///
 /// The mutations of the corpus test make the check fail on each body that
 /// is in.
@@ -1399,18 +1399,18 @@ fn main() {}
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
-    for f in ["quiet_clause", "resumed_consumes", "local_inner"] {
+    for f in [
+        "quiet_clause",
+        "resumed_consumes",
+        "local_inner",
+        "inline_multi",
+    ] {
         let v = of(f);
         assert!(v.len() > 1, "`{f}`: {v:?}");
         assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
     }
     let spared = Verdict::Out("a value that a local handler spares");
     assert!(of("no_abort").contains(&&spared), "{:?}", of("no_abort"));
-    assert!(
-        of("inline_multi").contains(&&Verdict::Out(EFF_REFINE_FAILS)),
-        "{:?}",
-        of("inline_multi")
-    );
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
     assert!(
         mu.iter().all(|m| m.0 == m.1),

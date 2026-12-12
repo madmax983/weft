@@ -72,8 +72,11 @@ const BORROWING_BODIES: usize = 4925;
 /// R-RT-TASK brought in 3 more (`in_sim` of program 198). A frame for the
 /// handled body of a local handler whose clauses only resume brought in 3
 /// more (`63_suspension` `quiet_clause`, `89_abort_paths`
-/// `resumed_consumes`, `270_rerun_clause_copy` `local_inner`).
-const EFFECTS_BODIES: usize = 5225;
+/// `resumed_consumes`, `270_rerun_clause_copy` `local_inner`). No abort
+/// point for a spared value in `eff_refines` brought in 2 more
+/// (`124_local_suspends` `inline_multi`, `201_once_spared`
+/// `linear_after_multi`).
+const EFFECTS_BODIES: usize = 5227;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -97,18 +100,19 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// references moved one out (as for `BORROWING_BODIES`). The local form of
 /// R-RT-TASK brought in 3 more (`in_sim` of program 198). A frame for the
 /// handled body of a local handler whose clauses only resume brought in 3
-/// more (as for `EFFECTS_BODIES`). A one-place wildcard step as a wildcard
-/// step brought in 9 more, and the call that a `multi` resume runs again
-/// one more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4665;
+/// more (as for `EFFECTS_BODIES`), no abort point for a spared value 2
+/// more. A one-place wildcard step as a wildcard step brought in 9 more, and
+/// the call that a `multi` resume runs again one more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4667;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
 /// form of R-RT-TASK, three more with the frames of the local handlers
-/// whose clauses only resume, six more with a one-place wildcard step as a
-/// wildcard step, one more with the call that a `multi` resume runs
-/// again).
-const PROVED_FUNCTIONS: usize = 2275;
+/// whose clauses only resume, two more with no abort point for a spared
+/// value, six more with a one-place wildcard step as a wildcard step, one
+/// more with the call that a `multi` resume runs again).
+const PROVED_FUNCTIONS: usize = 2277;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -129,13 +133,15 @@ const PROVED_FUNCTIONS: usize = 2275;
 /// clean clause bodies that the effects mirror keeps out (`once_only` and
 /// `local_inner`), so the count is one more. A frame for the handled body
 /// of a local handler whose clauses only resume moved 3 bodies out of the
-/// gap (`quiet_clause`, `resumed_consumes`, `local_inner`). A one-place
-/// wildcard step as a wildcard step moved 6 bodies out of the gap
-/// (`102_wild_instances` `hit` and `split_fields`, `103_wild_lend`
-/// `lend_wild_base`, `35_wild_places` `other_field`, `76_ref_flow`
-/// `use_find_ok`). A new `CallRet` before the `Ret` node of a call that a
-/// `multi` resume runs again moved `102_wild_instances` `bump` out.
-const GAP_BODIES: usize = 77;
+/// gap (`quiet_clause`, `resumed_consumes`, `local_inner`). No abort point
+/// for a spared value in `eff_refines` moved 2 more (`inline_multi`,
+/// `linear_after_multi`). A one-place wildcard step as a wildcard step moved
+/// 6 bodies out of the gap (`102_wild_instances` `hit` and `split_fields`,
+/// `103_wild_lend` `lend_wild_base`, `35_wild_places` `other_field`,
+/// `76_ref_flow` `use_find_ok`). A new `CallRet` before the `Ret` node of a
+/// call that a `multi` resume runs again moved `102_wild_instances` `bump`
+/// out.
+const GAP_BODIES: usize = 75;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
