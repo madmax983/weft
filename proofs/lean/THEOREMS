@@ -198,3 +198,11 @@ Weft.Safety.fnCaps
 Weft.Safety.KeptBelow.keep
 Weft.Safety.ArgCapH.pres
 Weft.Safety.FieldVal.keepBy
+Weft.Safety.envMove_safe
+Weft.Safety.entryArgs_read
+Weft.Safety.loose_storeOut
+Weft.Safety.own_storeOut
+Weft.Safety.entryArgsB_sound
+Weft.Safety.vecEntryB_sound
+Weft.Safety.entry_lite
+Weft.Safety.mem_envOps

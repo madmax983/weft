@@ -842,6 +842,47 @@ the parameter needs sources.
   other features, a handled body) or a function with no body (a task or a test
   native). Mutations m7zl-m7zs (m7zl, m7zm and m7zp changed for step 2).
 
+### 4.4k M7 design, part 5: closures that own a moved `Vec`
+
+A `ByMove` capture moves a `Vec` into the closure value (`move || consume(v)`). The
+closure value owns the buffer; the closure body moves it out of its environment in its
+entry call.
+
+- Step A: a closure value can own cells. `treeBufsO` gives the buffers of an owned cell
+  that holds a `Vec`; `dropVal` frees them (`freeBufs`, `dropAt` in `Drop.lean`).
+- Step B: `ByMove` captures. `EnvF.vec` is the field form of a moved `Vec`; `vecEnv`
+  says that a closure source has such a field. The capture step allocates a cell with
+  no capture flag; the cell is owned by the function local (`OwnLoose`). A copy of
+  such a value, a function argument with it, and a call of a function local with it
+  are refused (`fnRvOk`, `fnArgB`, `CalleeEnv`).
+- Step C: the closure body. The machine (`valueFrame`) moves each owned cell to a new
+  cell of the callee frame; the environment local views it. The entry block of a body
+  with a `Vec` field has no statements and ends with a call whose first argument moves
+  the field (`move env.j`) to a `Vec` parameter of the same element type.
+- Step C4: the caller, `call (move f)()` of a function local that owns cells.
+
+**As built (part 5, steps A to C3).**
+- `StackInv` has a last conjunct `PreMove`: the top frame is not at its entry block, or
+  each `Vec` field view of its environment is a loose `Vec` cell (`EntryLoose`,
+  `VecLoose` in `EntryMove.lean`: not a cell of a frame, not a capture cell, in no
+  buffer list of a cell, and `Loose` as a value).
+- `Frag` has three new fields: no block jumps to the entry block (`entry`); a call
+  destination is not an environment local (`dests`); the return local is not an
+  environment local (`ret`). Terminator uses of environment locals leave the cell check
+  (`envOps` filters them as it filters statement uses).
+- `EntryArgs` is the second form of the arguments of a call in the program check: the
+  entry call moves field `j` (`entryArgsB`, `envMove_safe`, `entryArgs_read`).
+  `ProgFrag.vecEntry` (`vecEntryB`) gives the shape of the entry block. `callFrag`
+  takes the move (`envVecArgOk`).
+- `FieldVal .vec` is `True`; `KeptBelow`, `ArgCap` and `ArgCapH` ask that the field is
+  not a `Vec`. `ViewsOk.cells` is per view: a `Vec` field, or a view of no frame cell.
+- Limit: the unwinder (`UnwindExit`) drops the owned cells of a frame. After the entry
+  call the cells hold `.moved`, so the drop frees nothing. Unwinding is not in the
+  fragment (M8); M8 must keep this fact.
+- Yield: 412 bodies in the scalar fragment (up from 408), 299 in the program fragment
+  (89 with a call). The caller of such a closure (step C4) is the next part.
+  205 theorems. Mutations m7zt-m7zw (step B) and m7zx-m7zzd (step C).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
