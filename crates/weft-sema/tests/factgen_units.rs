@@ -1669,10 +1669,13 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
             &[],
         ),
         // A `resume`: its operand, the continuation, and the rest of the
-        // handled body (`factgen::handlers::continuations`).
+        // handled body (`factgen::handlers::continuations`). A `resume` whose
+        // run a later run of a waiting clause copies is a `multi_at` node
+        // (`factgen::handlers::copied_resumes`).
         "resume" => (
             &[
                 "cfg_edge",
+                "multi_at",
                 "reads_at",
                 "uses",
                 "moved_at",

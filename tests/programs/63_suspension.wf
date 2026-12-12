@@ -94,7 +94,7 @@ fn at_resume_clause() / Choice {
     handle Log {
         fn log(m) {
             let t = mint()
-            resume(())   //~ old: W0503
+            resume(())   //~ W0503
             spend(t)
             let b = choose()
         }

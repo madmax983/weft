@@ -1481,9 +1481,12 @@ fn one_body(
         .collect();
     let prog = b.finish(main);
     // The bindings of the copies need the `M` capability: if the check
-    // fails on the mirror, the body is out with the reason of before.
-    if let (Some(why), Err(_)) = (relaxed, weft_verified::eff_embed::eff_check(&prog)) {
-        return Err(why);
+    // fails on the mirror, the body is out with the reason of before. The
+    // check runs only for such a body.
+    if let Some(why) = relaxed {
+        if weft_verified::eff_embed::eff_check(&prog).is_err() {
+            return Err(why);
+        }
     }
     Ok(EffMirror {
         prog,

@@ -1,0 +1,176 @@
+// A clause waits in its `resume` while the handled body runs. If the handled
+// body runs the clause again, and the second run waits at a `multi`
+// operation of a handler outside the clause, a later resume of that
+// operation copies the frame of the first run too. So a `once` value of the
+// first run that is live across its `resume` is live across a `multi`
+// operation (W0503). Under a handler that resumes twice, `t` is spent twice.
+effect Choice { multi fn choose() -> bool }
+effect Log { fn log(msg: String) }
+effect Log2 { fn note(msg: String)
+    fn other() }
+linear struct Token { id: u64 }
+    on abort = spend
+fn spend(t: Token) { let Token(i) = t }
+fn mint() -> Token { Token { id: 7 } }
+
+// The second run of the clause waits at `choose` after its `resume`.
+fn twice() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())   //~ W0503
+            spend(t)
+            let b = choose()
+        }
+    } in {
+        log("x")
+        log("y")
+    }
+}
+
+// A callee runs the clause the second time.
+fn log_y() / Log { log("y") }
+fn by_callee() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())   //~ W0503
+            spend(t)
+            let b = choose()
+        }
+    } in {
+        log("x")
+        log_y()
+    }
+}
+
+// A local handler outside the `handle` resumes `choose` twice.
+fn local_outer() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        handle Log {
+            fn log(m) {
+                let t = mint()
+                resume(())   //~ W0503
+                spend(t)
+                let b = choose()
+            }
+        } in {
+            log("x")
+            log("y")
+        }
+    }
+}
+
+// Clean: the handled body runs the clause once.
+fn once_only() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+            let b = choose()
+        }
+    } in log("x")
+}
+
+// Clean: `t` is not live across the `resume`.
+fn spent_first() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            spend(t)
+            resume(())
+            let b = choose()
+        }
+    } in {
+        log("x")
+        log("y")
+    }
+}
+
+// Clean: the handler of `choose` is inside the clause, so its copy does not
+// hold the frame of the first run.
+fn local_inner() {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+            handle Choice { fn choose() { resume(true); resume(false) } } in {
+                let b = choose()
+            }
+        }
+    } in {
+        log("x")
+        log("y")
+    }
+}
+
+// The second run is of another clause of the handler: the clause of
+// `other` waits at `choose`, and the handled body runs it after `note`.
+fn other_waits() / Choice {
+    handle Log2 {
+        fn note(m) {
+            let t = mint()
+            resume(())   //~ W0503
+            spend(t)
+        }
+        fn other() {
+            resume(())
+            let b = choose()
+        }
+    } in {
+        note("x")
+        other()
+    }
+}
+
+// The clause of `other` waits at `choose`, but the handled body never runs
+// it. The runs of `note` do not wait, so the `resume` of `note` is not a
+// W0503 point. The facts have no re-entry for the clause that does not run
+// (stage F16), so the checker refuses the function with W0708.
+fn other_unused() / Choice {   //~ W0708
+    handle Log2 {
+        fn note(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+        }
+        fn other() {
+            resume(())
+            let b = choose()
+        }
+    } in {
+        note("x")
+        note("y")
+    }
+}
+
+// Clean: the handled body runs the clause of `other` before the runs of
+// `note`. The copy at `choose` holds no frame of a run of `note`.
+fn other_first() / Choice {
+    handle Log2 {
+        fn note(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+        }
+        fn other() {
+            resume(())
+            let b = choose()
+        }
+    } in {
+        other()
+        note("x")
+        note("y")
+    }
+}
+
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        once_only()
+        spent_first()
+        other_first()
+    }
+    local_inner()
+}

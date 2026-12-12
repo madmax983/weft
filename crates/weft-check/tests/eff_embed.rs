@@ -1103,11 +1103,11 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // body (`resource_temporary` of program 125, W0503) from "accepted"
         // to "out": its error is at a node in no body.
         assert!(
-            inside >= 5419,
+            inside >= 5442,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5207,
+            accepted >= 5229,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
