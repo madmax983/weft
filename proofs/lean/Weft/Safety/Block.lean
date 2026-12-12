@@ -41,7 +41,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (htl : s'.frames.tail = s.frames.tail) :
     FrameInv tys bd s' g c i := by
-  refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
+  refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
     vrefs_keep h hc (fun _ hr => hr) (fun _ a _ => keeps_of_eq (by rw [hh])),

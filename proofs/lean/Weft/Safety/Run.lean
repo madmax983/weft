@@ -445,7 +445,7 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · have h0 : cb.params = #[] := Array.size_eq_zero_iff.mp hlen
         simp [h0] at hp
       · exact absurd hp.symm e
-  refine ⟨⟨_, rfl⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ he (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨?_, v, hv, .inl hf⟩

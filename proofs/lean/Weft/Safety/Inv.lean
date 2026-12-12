@@ -98,10 +98,40 @@ theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
   · rw [hn] at h; cases h
   · rw [ho] at h; cases h
 
+/-- Local `l` of body `bd` is the environment local of a closure body. -/
+def isEnvL (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]?.map (·.kind) with
+  | some LocalKind.Env => true
+  | _ => false
+
+/-- The environments of frame `f` of body `bd`: no copy environment, and a local with a
+view is an environment local with no cell (M7 part 1: the frame of a closure body with
+no capture has a view with no cell for its environment local). -/
+def EnvOk (bd : Body) (f : Frame) : Prop :=
+  f.copyEnvs = [] ∧ ∀ l, f.views.lookup l ≠ none → isEnvL bd l = true ∧
+    ∀ a, f.cells[l]? ≠ some (some a)
+
+theorem EnvOk.nil {bd : Body} {f : Frame} (hc : f.copyEnvs = []) (hv : f.views = []) :
+    EnvOk bd f :=
+  ⟨hc, fun l h => by rw [hv] at h; exact absurd rfl h⟩
+
+/-- A change of the cells that gives no cell to a local with a view keeps `EnvOk`. -/
+theorem EnvOk.cells {bd : Body} {f g : Frame} (h : EnvOk bd f) (hc : g.copyEnvs = f.copyEnvs)
+    (hv : g.views = f.views)
+    (hn : ∀ l a, g.cells[l]? = some (some a) → f.views.lookup l ≠ none →
+      f.cells[l]? = some (some a) ∨ isEnvL bd l = false) : EnvOk bd g := by
+  refine ⟨hc ▸ h.1, fun l hl => ?_⟩
+  rw [hv] at hl
+  obtain ⟨he, hna⟩ := h.2 l hl
+  refine ⟨he, fun a ha => ?_⟩
+  rcases hn l a ha hl with h' | h'
+  · exact hna a h'
+  · rw [he] at h'; cases h'
+
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
   top : TopIs s f
-  noEnv : f.copyEnvs = [] ∧ f.views = []
+  noEnv : EnvOk bd f
   live : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
     s.kept.getD a false = false ∧ ∃ v, s.heap[a]? = some (some v) ∧ CellVal tys bd l v
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) → f.cells[l₂]? = some (some a) → l₁ = l₂
@@ -163,7 +193,10 @@ theorem FrameInv.val {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
 theorem plain_of_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) {l : LocalId} {a : Addr}
     (hc : f.cells[l]? = some (some a)) : PlainLocal f l a :=
-  ⟨by rw [h.noEnv.1]; rfl, by rw [h.noEnv.2]; rfl, hc⟩
+  ⟨by rw [h.noEnv.1]; rfl, by
+    cases hv : f.views.lookup l with
+    | none => rfl
+    | some _ => exact absurd hc ((h.noEnv.2 l (by rw [hv]; simp)).2 a), hc⟩
 
 theorem topIs_storeCell (s : State) (f : Frame) (a : Addr) (x : Val) (ht : TopIs s f) :
     TopIs (storeCell s a x) f := ht
@@ -748,7 +781,7 @@ theorem addr_lt {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
 /-- `Live l` keeps the frame invariant: the local has a new cell with no value. -/
 theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hi : l < i.size)
-    (hfree : freeOf (targets tys bd) i l = true) :
+    (hfree : freeOf (targets tys bd) i l = true) (henv : isEnvL bd l = false) :
     Safe (execStmt env bd (.Live l)) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run [.live l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := hinv.fsz ▸ hi
@@ -758,7 +791,13 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   have hN : ∀ (j : LocalId) (b : Addr), f.cells[j]? = some (some b) → b < s.heap.size :=
     fun j b hb => addr_lt hinv hb
   refine ⟨f.cells.set! l (some s.heap.size), ?_⟩
-  refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv.cells rfl rfl
+    (fun l' a' ha' _ => by
+      change (f.cells.set! l (some s.heap.size))[l']? = some (some a') at ha'
+      rw [cells_set _ _ _ _ hl] at ha'
+      by_cases he : l = l'
+      · subst he; exact .inr henv
+      · simp only [he, ↓reduceIte] at ha'; exact .inl ha'), ?_, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_live hinv.own hinv.top, ?_, ?_, ?_, ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
@@ -930,7 +969,12 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   -- A cell of the frame is not a buffer of the cell of `l`.
   have hnb : ∀ (x : LocalId) (b : Addr), f.cells[x]? = some (some b) → b ∉ bufsAt s.heap a :=
     fun x b hb hm => (hinv.own.out a b (isCell_top hinv.top ha) hm).1 (isCell_top hinv.top hb)
-  refine ⟨_, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨_, tp, hinv.noEnv.cells rfl rfl (fun l' a' ha' _ => by
+      change (f.cells.set! l none)[l']? = some (some a') at ha'
+      rw [cells_set _ _ _ _ hl] at ha'
+      by_cases he : l = l'
+      · simp [he] at ha'
+      · simp only [he, ↓reduceIte] at ha'; exact .inl ha'), ?_, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_deadDrop hinv.own hinv.top ha, ?_, ?_, ?_, ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'

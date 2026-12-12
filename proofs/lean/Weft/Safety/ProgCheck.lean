@@ -31,17 +31,18 @@ def entryOkB (env : Env) (b : BodyId) (cb : Body) : Bool :=
     | _ => false) &&
   cb.caps.isEmpty && cb.kont.isNone &&
   (List.range cb.locals.size).all (fun l =>
-    plainKind (cb.locals[l]?.map (·.kind)) && !cb.foreign l) &&
-  decide (cb.ret < cb.locals.size) && noRegionB env b &&
+    (plainKind (cb.locals[l]?.map (·.kind)) || isEnvL cb l) && !cb.foreign l) &&
+  decide (cb.ret < cb.locals.size) && !isEnvL cb cb.ret && noRegionB env b &&
   (match cb.blocks[cb.entry]? with
     | some blk => !blk.cleanup
     | none => true)
 
 theorem entryOkB_sound (env : Env) (b : BodyId) (cb : Body) (hb : env.prog.bodies[b]? = some cb)
     (h : entryOkB env b cb = true) : EntryOk env b cb := by
-  simp only [entryOkB, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hl⟩, hr⟩, hreg⟩, hen⟩ := h
-  refine ⟨hb, ?_, ?_, ?_, ?_, ?_, hr, noRegionB_sound env b hreg, ?_⟩
+  simp only [entryOkB, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq,
+    Bool.or_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hl⟩, hr⟩, hre⟩, hreg⟩, hen⟩ := h
+  refine ⟨hb, ?_, ?_, ?_, ?_, hre, ?_, hr, noRegionB_sound env b hreg, ?_⟩
   · intro l hl'
     have := hp l hl'
     revert this

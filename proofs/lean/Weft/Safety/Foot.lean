@@ -99,7 +99,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst) (fun _ _ h => h.2)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    have hl : l < f.cells.size := hinv.fsz ▸ hst.1
+    have hl : l < f.cells.size := hinv.fsz ▸ hst.1.1
     unfold Safe
     rw [run_live env bd s f l hinv.top hl]
     exact foot_withTop f _ s _ (foot_alloc f s _)
@@ -150,7 +150,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     exact fun l' a' h' => Or.inl ⟨l', h'⟩
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    have hl : l < f.cells.size := hinv.fsz ▸ hst.1
+    have hl : l < f.cells.size := hinv.fsz ▸ hst.1.1
     unfold Safe
     rw [run_live env bd s f l hinv.top hl]
     intro g hg

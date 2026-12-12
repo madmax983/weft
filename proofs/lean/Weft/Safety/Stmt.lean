@@ -28,7 +28,7 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Assign p rv =>
     (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
       assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
-  | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l
+  | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l && !isEnvL bd l
   | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) &&
     freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l
   | .Print ops => ops.toList.all (showOk tys bd i)
@@ -127,8 +127,8 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     · exact safe_mono _ s _ _ (deref_assign_step (O := fun _ => False) env htys hinv _ rv hst)
         (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Live l, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1 hst.2)
+    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hst
+    exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1.1 hst.1.2 hst.2)
       (fun _ _ h => h)
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst

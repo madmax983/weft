@@ -218,9 +218,9 @@ theorem calm_argCells (cb : Body) (args : List Val) (s : State) :
       unfold argStep; split <;> exact calm_same rfl rfl
   exact this _ _
 
-theorem calm_callState (b : BodyId) (cb : Body) (f : Frame) (dest : Place)
+theorem calm_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place)
     (next : Option BlockId) (vs : List Val) (s : State) :
-    Calm s (callState b cb f dest next vs s) :=
+    Calm s (callState b cb henv f dest next vs s) :=
   (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
 
 /-- A step of the top frame that keeps it in its body, with the cells of the frame
@@ -381,7 +381,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hty hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
-  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _) hft.2.2.2⟩
+  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2⟩
   have hlt := chain_lt _ f.body hc
   have hs1 : s.heap.size ≤ s1.heap.size := hft.1
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
@@ -478,7 +478,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     hblk hc0 hi0 hend x fn args ⟨l, #[]⟩ caps nn u hk ⟨a, ha, hv⟩ d cb_id cb hd' hdb he hty hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
-  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _) hft.2.2.2⟩
+  refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2⟩
   have hlt := chain_lt _ f.body hc
   have hs1 : s.heap.size ≤ s1.heap.size := hft.1
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
