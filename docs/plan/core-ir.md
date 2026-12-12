@@ -14812,24 +14812,35 @@ are in `factgen`, and the IR builder does not change. The new module
 
 Test: `the_ir_locations_and_the_stores_of_each_mirror_are_total`
 (`crates/weft-check/tests/ir_stores.rs`). On each component of the
-corpus in scope (3070 components, 5267 mirrors, 115256 fact nodes):
+corpus in scope (3082 components, 5292 mirrors, 115927 fact nodes):
 
 - the table is injective;
 - each fact node of a mirror, but the entry node, has an IR location
   (total), and each location is at one node of the mirror;
 - `Mirrored::keys` is `node_keys`;
-- each store is at its node, and each `Root` is a root of the facts.
+- each store is at its node, and each `Root` is a root of the facts;
+- the root of each store that is not `Through` or `Frames` is the root
+  that α gives the written place (`alpha::alpha` on copies of the tables):
+  63901 stores. A store into a local with no root gets a new root from α.
 
-The stores: 63901 in all (10378 `Alloc` and 21162 `Free` of a root,
-10926 values into a root, 164 through a local, 152 `Frames`, and 21119
+A `Kept` capture (`env.k = v` in a closure body) is the cell of the
+variable of the maker, as in α: in instantiated facts the walk goes on to
+the place of the maker, else the store goes to the `Capture` root of the
+capture (`Roots::capture_of`). A store below a `ByRef` capture is through
+a reference, and a capture of the environment of a copy region can be the
+cell of more than one variable, so both are `Through`. (Review of PR #294:
+before, the store went to the root of the environment local.)
+
+The stores: 64236 in all (10386 `Alloc` and 21247 `Free` of a root,
+11026 values into a root, 164 through a local, 171 `Frames`, and 21242
 at a local with no root). The test prints how many stores the premise
-covers now: of the 3441 stores of a value with a reference into a root,
+covers now: of the 3449 stores of a value with a reference into a root,
 3321 are a binding of a variable with that home or a node that changes
 the root. Each of the 95 such stores in a mirror with a load is covered.
-The 120 that are not covered (115 at a `Nop` node, 5 at a `Call` node)
-are in mirrors with no load, where `held_ok` reads no home. Part 4
-(the validator) must refuse them or explain them: a `Nop` node binds no
-variable, so the mirror does not follow the value.
+The 128 that are not covered (at a `Nop` or a `Call` node) are in mirrors
+with no load, where `held_ok` reads no home. Part 4 (the validator) must
+refuse them or explain them: a `Nop` node binds no variable, so the
+mirror does not follow the value.
 
 Next: parts 3 to 5 in one PR. Part 3 is a Verus model of the stores of a
 mirror (a list of the node and the root of each store). Part 4 is the exec

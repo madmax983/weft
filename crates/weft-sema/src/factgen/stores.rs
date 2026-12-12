@@ -42,7 +42,7 @@
 use std::collections::BTreeMap;
 
 use weft_facts::NodeId;
-use weft_ir::{BodyId, LocalId, Place, Program, Proj, StmtKind, TermKind};
+use weft_ir::{BodyId, CaptureMode, LocalId, Place, Program, Proj, StmtKind, TermKind};
 
 use super::embed::Mirrored;
 use super::frames::FIRST_HANDLER;
@@ -65,11 +65,14 @@ pub enum StoreKind {
 pub enum StoreTo {
     /// The storage of a root of the facts (the index of the root, as in
     /// the groups of the mirror): a place of a local with no step through a
-    /// reference, a `Box` or an `Rc`.
+    /// reference, a `Box` or an `Rc`, or the cell of a `Kept` capture
+    /// ([`ir_stores`] follows it as α does).
     Root(usize),
     /// A place through the value of a local (the body and the local that
     /// owns it): the root is the target of the reference, of the `Box` or
-    /// of the `Rc` in the local.
+    /// of the `Rc` in the local, or one of the cells that a capture of the
+    /// environment of a copy region shares. The place does not name one
+    /// root.
     Through(BodyId, LocalId),
     /// A place of a local that has no root in the facts (the fact generator
     /// made none, so no place of the facts is in its storage).
@@ -79,12 +82,15 @@ pub enum StoreTo {
 }
 
 /// A store of the IR at a node of a mirror.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IrStore {
     /// The node of the mirror.
     pub node: usize,
     /// The IR location and the phase of the node.
     pub key: NodeKey,
+    /// The body and the place that the IR writes (`None` for
+    /// [`StoreTo::Frames`]).
+    pub place: Option<(BodyId, Place)>,
     /// What the store writes.
     pub kind: StoreKind,
     /// Where the store writes.
@@ -160,13 +166,14 @@ pub fn ir_stores(p: &Program, c: &Component, keys: &[Option<NodeKey>]) -> Vec<Ir
                 kind: StoreKind::Value,
                 to: StoreTo::Frames,
                 refs: false,
+                place: None,
             });
             continue;
         }
         let Some((body, kind, place)) = written(p, key) else {
             continue;
         };
-        let to = target(p, &roots, body, &place);
+        let to = target(p, c, &roots, body, &place);
         let refs = kind == StoreKind::Value
             && super::alpha::place_ty(p, &mut tys, body, &place)
                 .is_none_or(|t| crate::props::ir_has_refs(&tys, t));
@@ -176,6 +183,7 @@ pub fn ir_stores(p: &Program, c: &Component, keys: &[Option<NodeKey>]) -> Vec<Ir
             kind,
             to,
             refs,
+            place: Some((body, place)),
         });
     }
     out
@@ -236,16 +244,72 @@ fn written(p: &Program, key: NodeKey) -> Option<(BodyId, StoreKind, Place)> {
     Some((key.body, StoreKind::Value, dest))
 }
 
-/// Where a write of `place` of body `body` goes: the root of its local, or
-/// through the value of its local ([`StoreTo`]).
+/// Where a write of `place` of body `body` goes ([`StoreTo`]), as α of
+/// the place (`super::alpha::alpha_with`) names its root.
+///
+/// - A place of the environment of a closure body (`env.k`, also through
+///   an upvar local of a nested body): a `Kept` capture is the cell of the
+///   variable of the maker. In instantiated facts that is the place of the
+///   maker (the walk goes on there), else the `Capture` root of the
+///   capture. A `ByRef` capture is a reference, so a place below it is
+///   through a reference. Each other capture is a field of the root of the
+///   environment local.
+/// - A capture of the environment of a copy region can be the cell of more
+///   than one variable, so it is [`StoreTo::Through`].
+/// - A place with a step through a reference, a `Box` or an `Rc` is
+///   [`StoreTo::Through`].
+/// - Else it is the root of the local, or [`StoreTo::Untracked`] if the
+///   local has no root.
 fn target(
     p: &Program,
+    c: &Component,
     roots: &BTreeMap<(BodyId, LocalId), usize>,
     body: BodyId,
     place: &Place,
 ) -> StoreTo {
     let own = super::alpha::owner_local(p, body, place.local).unwrap_or((body, place.local));
-    if place.proj.iter().any(|x| matches!(x, Proj::Deref(_))) {
+    let through = |q: &[Proj]| q.iter().any(|x| matches!(x, Proj::Deref(_)));
+    let root_of = |r: weft_facts::PlaceId| usize::try_from(c.facts.place(r).root.0).ok();
+    let (mut b, mut q) = (body, place.clone());
+    // A maker has a lower id than its closures, so the walk ends.
+    for _ in 0..=p.bodies.len() {
+        if super::alpha::copy_env_capture(p, b, &q).is_some() {
+            return StoreTo::Through(own.0, own.1);
+        }
+        let Some((ci, k, mode)) = super::alpha::env_capture(p, b, &q) else {
+            break;
+        };
+        let rest = q.proj.get(1..).unwrap_or(&[]).to_vec();
+        match mode {
+            CaptureMode::Kept => {
+                let Some(d) = p.closures.get(ci.index()) else {
+                    return StoreTo::Through(own.0, own.1);
+                };
+                if !c.emitted.roots.is_instantiated(d.body) {
+                    if through(&rest) {
+                        return StoreTo::Through(own.0, own.1);
+                    }
+                    return c
+                        .emitted
+                        .roots
+                        .capture_of(d.body, k)
+                        .and_then(root_of)
+                        .map_or(StoreTo::Untracked(own.0, own.1), StoreTo::Root);
+                }
+                let Some(cap) = d.captures.get(k as usize) else {
+                    return StoreTo::Through(own.0, own.1);
+                };
+                let mut src = cap.source.clone();
+                src.proj.extend(rest);
+                b = d.maker;
+                q = src;
+            }
+            CaptureMode::ByRef => return StoreTo::Through(own.0, own.1),
+            CaptureMode::ByMove | CaptureMode::Cap | CaptureMode::Kont => break,
+        }
+    }
+    let own = super::alpha::owner_local(p, b, q.local).unwrap_or((b, q.local));
+    if through(&q.proj) {
         return StoreTo::Through(own.0, own.1);
     }
     roots

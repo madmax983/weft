@@ -13,7 +13,11 @@
 //!   total);
 //! - each IR location of a mirror is at one node of the mirror;
 //! - each store is at a node with an IR location, and a store into the
-//!   storage of a root names a root of the facts.
+//!   storage of a root names a root of the facts;
+//! - the root of each store (not through a reference) is the root that α
+//!   (`weft_sema::factgen::alpha::alpha`) gives the written place, also for
+//!   the cell of a `Kept` capture; a store into a local with no root gets a
+//!   new root from α.
 //!
 //! The test also prints how many stores the premise of
 //! `thm_glue_w0301_homes` already covers (a binding of a variable with
@@ -27,6 +31,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_source;
+use weft_sema::factgen::alpha::alpha;
 use weft_sema::factgen::nodes::{NodeKey, Phase};
 use weft_sema::factgen::stores::{fact_keys, ir_stores, node_keys, IrStore, StoreKind, StoreTo};
 use weft_sema::Options;
@@ -113,6 +118,8 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
     // The same, in the mirrors with a load (the check `held_ok` reads the
     // homes only there).
     let (mut load_refs, mut load_covered) = (0usize, 0usize);
+    // The stores whose root the test compares with α.
+    let mut alpha_checked = 0usize;
     for path in corpus() {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
@@ -146,6 +153,12 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
             let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) else {
                 continue;
             };
+            // The oracle of the roots: α of the written place, on copies of
+            // the tables (α adds the places that it needs).
+            let mut tys = comp.emitted.tys.clone();
+            let mut facts = comp.facts.clone();
+            let mut roots = comp.emitted.roots.clone();
+            let old_roots = comp.facts.roots.len();
             for (k, m) in ms.iter().enumerate() {
                 let Ok(b) = &m.mirror else {
                     continue;
@@ -174,6 +187,28 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                     .iter()
                     .any(|d| matches!(d.instr, EmbedInstr::Load { .. }));
                 for s in ir_stores(&prog.program, comp, &at) {
+                    // The root of a store is the root that α gives the place.
+                    // A local with no root gets a new root from α.
+                    if let Some((sb, sp)) = &s.place {
+                        let a = alpha(&prog.program, &mut tys, &mut facts, &mut roots, *sb, sp);
+                        if let (Ok(a), false) = (a, matches!(s.to, StoreTo::Through(..))) {
+                            let got: BTreeSet<usize> = a
+                                .places
+                                .iter()
+                                .map(|&q| facts.place(q).root.0 as usize)
+                                .collect();
+                            let fits = match s.to {
+                                StoreTo::Root(x) => got.len() == 1 && got.contains(&x),
+                                _ => got.iter().all(|&r| r >= old_roots),
+                            };
+                            alpha_checked += 1;
+                            if !fits {
+                                failures.push(format!(
+                                    "{name} `{fname}` body {k}: {s:?}, but α gives the roots {got:?}"
+                                ));
+                            }
+                        }
+                    }
                     if at.get(s.node).copied().flatten() != Some(s.key) {
                         failures.push(format!(
                             "{name} `{fname}` body {k}: store {s:?} off its node"
@@ -226,6 +261,7 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
         "  stores of a reference value into a root: {root_covered} of {root_refs} covered; \
          in mirrors with a load: {load_covered} of {load_refs}"
     );
+    eprintln!("  stores with the root of α: {alpha_checked}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
         mirrors > 1000 && root_refs > 0,
