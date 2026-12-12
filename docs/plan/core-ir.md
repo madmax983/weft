@@ -14490,9 +14490,11 @@ the check fail on them. The clause body of `at_resume_clause` stays out with
 the reason of before. With the `ROW` case off, with the copy bindings off,
 or with the guard off (a disagreement), the test fails.
 
-Coverage: effects 5193 to 5198 bodies, both certificates 4624 to 4628,
-functions 2253 to 2256, soundness gap 115 to 111; the effects mirror has 5417
-of 5464 bodies in the fragment (5205 accepted, 212 rejected). The reason "an
+Coverage (on main 5e1d61f with #283): effects 5193 to 5198 bodies, both
+certificates 4624 to 4628, functions 2253 to 2256, soundness gap 115 to 111.
+On main 3fa4481: effects 5200, both 4630, functions 2258, gap 111; the
+effects mirror has 5419 of 5466 bodies in the fragment (5207 accepted, 212
+rejected). The reason "an
 abort path that comes back to the normal path" has no body now.
 
 ## 7. Estimates and risks

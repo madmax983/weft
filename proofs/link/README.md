@@ -1119,8 +1119,8 @@ on the effects mirror as built"): the copy of the code after a `handle` (`ROW`) 
 copy, not an abort path, and a binding at a `Copy` node is not a fact of another body
 when a node of the body can copy its frames. The glue keeps such a body only if the
 mirror passes `eff_check`; `eff_refines`, `eff_rest` and `eff_moves_rest` check it as
-any other mirror, so L4 applies with no new theorem. In the corpus, 5417 of 5464 bodies
-are in the effects fragment (5205 accepted, 212 rejected). The guard keeps
+any other mirror, so L4 applies with no new theorem. In the corpus, 5419 of 5466 bodies
+are in the effects fragment (5207 accepted, 212 rejected). The guard keeps
 `63_suspension` `at_resume_clause` body 1 out: the mirror finds a W0503 there that the
 checker misses.
 
