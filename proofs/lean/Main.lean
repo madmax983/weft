@@ -176,10 +176,12 @@ def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
   match Json.parseDoc text with
   | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 0, 0)
   | .ok d =>
-    let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag d.tys)).length
-    let env : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let env0 : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let tys := Weft.Safety.withPars env0 d.tys
+    let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag tys)).length
+    let env : Weft.Sem.Env := { prog := d.program, tys := tys }
     let bs := progSet env
-    if !Weft.Safety.progFragB env d.tys bs then
+    if !Weft.Safety.progFragB env tys bs then
       IO.eprintln s!"{path}: error: the check refuses the set of bodies it computed"
       return (d.program.bodies.size, n, 0, 0)
     let hasCall (bd : Weft.IR.Body) : Bool :=
@@ -283,7 +285,7 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
             | .Assign p (.Aggregate (.Struct _) _) => s!" into {tyName tys bd p.local}"
             | .Assign p (.Use o) =>
               s!" {(repr (Weft.Safety.opKindM tys bd i o)).pretty} into {tyName tys bd p.local} {(repr (Weft.Safety.kindOf tys bd p.local)).pretty} cell {c0.run (Weft.Safety.stmtsOps bd blk k) |>.has p.local}"
-            | .Print ops => match ops.toList.find? (fun o => !Weft.Safety.showOk tys bd i o) with
+            | .Print ops => match ops.toList.find? (fun o => !Weft.Safety.showOkV tys bd i o) with
               | some o => s!" {operandName o}" ++ (match o with
                 | .Copy q | .Move q => s!" of type {tyName tys bd q.local}"
                 | _ => "")
@@ -297,10 +299,14 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
         out := out.push <| match t with
           | .Call (.Fn _ _) args dest _ (some _) _ =>
             if !dest.proj.isEmpty then s!"term call fn: dest {projName dest}"
-            else if (Weft.Safety.kindOf tys bd dest.local).isNone then
+            else if (Weft.Safety.kindOf tys bd dest.local).isNone &&
+                (Weft.Safety.vecOf tys bd dest.local).isNone &&
+                (Weft.Safety.linOf tys bd dest.local).isNone then
               s!"term call fn: dest of type {tyName tys bd dest.local}"
             else match args.toList.find? (fun o => (Weft.Safety.opKindM tys bd i1 o).isNone &&
-                !Weft.Safety.refCopyOk tys bd i1 o) with
+                !Weft.Safety.refCopyOk tys bd i1 o &&
+                !Weft.Safety.vrefArgOk tys bd o && !Weft.Safety.vecArgOk tys bd o &&
+                !Weft.Safety.fnArgOk tys bd o && !Weft.Safety.linArgOk tys bd o) with
               | some o =>
                 let base := match o with
                   | .Copy p | .Move p =>
@@ -311,6 +317,20 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                 s!"term call fn: arg {operandName o}{base}"
               | none => "term call fn"
           | .Switch on _ _ => s!"term switch on {operandName on}"
+          | .Perform cap _ args dest _ _ =>
+              if (match cap with | .Local p => !p.proj.isEmpty | .Row _ => false) then
+                "term perform: capability field"
+              else if !dest.proj.isEmpty then s!"term perform: dest {projName dest}"
+              else if (Weft.Safety.kindOf tys bd dest.local).isNone then
+                s!"term perform: dest of type {tyName tys bd dest.local}"
+              else match args.toList.find? (fun o =>
+                  (Weft.Safety.opKindM tys bd i1 o).isNone) with
+                | some o =>
+                  let base := match o with
+                    | .Copy q | .Move q => s!" (base of type {tyName tys bd q.local})"
+                    | _ => ""
+                  s!"term perform: arg {operandName o}{base}"
+                | none => "term perform"
           | _ => s!"term {termName t}"
       if !(t.normalSuccs.all fun k => match bd.blocks[k]? with
           | some b' => !b'.cleanup
@@ -326,8 +346,137 @@ def whyOne (path : String) : IO (List (List String)) := do
   match Json.parseDoc text with
   | .error _ => return []
   | .ok d =>
+    let tys := Weft.Safety.withPars { prog := d.program, tys := d.tys } d.tys
     return d.program.bodies.toList.filterMap fun bd =>
-      if Weft.Safety.bodyFrag d.tys bd then none else some (whyBody d.tys bd)
+      if Weft.Safety.bodyFrag tys bd then none else some (whyBody tys bd)
+
+/-- The first reason why the check of the program fragment refuses body `b` of the set
+`bs` (a body of the scalar fragment). -/
+def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String := Id.run do
+  let some bd := env.prog.bodies[b]? | return "no body"
+  if !Weft.Safety.noRegionB env b then return "region body"
+  if !Weft.Safety.cloB env tys bd then return "closure"
+  if !Weft.Safety.vecEntryB env tys bd then return "vec entry"
+  for k in List.range bd.blocks.size do
+    match bd.blocks[k]?, (Weft.Safety.cellA bd)[k]?, (Weft.Safety.initA bd)[k]? with
+    | some blk, some (some _), some (some i0) =>
+      let i := i0.run (Weft.Safety.stmtsInit blk blk.stmts.size)
+      if Weft.Safety.callB env tys bs bd i (k == bd.entry) blk.term.kind then continue
+      match blk.term.kind with
+      | .Call (.Fn fn _) .. => match env.prog.fns[fn]? with
+        | some d => match d.body with
+          | some cb => return if bs.contains cb then "call fn: args or result" else "call fn: callee out"
+          | none => return s!"call native {d.name}"
+        | none => return "call: no fn"
+      | .Call .. => return "call value"
+      | .Handle h dest _ _ => match env.prog.handlers[h]? with
+        | some hd =>
+          if !dest.proj.isEmpty then return "handle: dest field"
+          if !bs.contains hd.handled then return "handle: handled body out"
+          if !Weft.Safety.clausesB env hd then return "handle: clauses"
+          match env.prog.bodies[hd.handled]? with
+          | some cb => match cb.caps.toList with
+            | [(_, capL)] =>
+              if !Weft.Safety.handledB env tys hd cb capL then return "handle: handled"
+              if !Weft.Safety.retB tys cb bd dest.local then return "handle: ret"
+              if !Weft.Safety.resumesB env tys hd cb then return "handle: resumes"
+              return "handle: clause rets"
+            | cs => return s!"handle: {cs.length} caps"
+          | none => return "handle: no body"
+        | none => return "handle: no handler"
+      | .Perform cap op args ⟨l, _⟩ _ _ =>
+        match Weft.Safety.capEff tys bd i cap, Weft.Safety.kindOf tys bd l,
+          Weft.Safety.opsKindM tys bd (i.run (Weft.Safety.capOps cap)) args.toList with
+        | some e, some vk, some ks =>
+          let some d := env.tys.effects[e]? | return "perform: no effect"
+          let some od := d.ops[op]? | return "perform: no op"
+          if od.multi then return "perform: multi op"
+          if Weft.Sem.isStd env e then
+            if d.name != "Fail" then return s!"perform: std effect {d.name}.{od.name}"
+            if env.prog.handlers.toList.any (·.effect == e) then return "perform Fail: handled"
+            if !Weft.Safety.adtsInL tys ks then return "perform Fail: arg text"
+            match bs.find? (fun b => !Weft.Safety.abortB env tys b) with
+            | some b' => match env.prog.bodies[b']? with
+              | some bd' =>
+                if !Weft.Safety.lightBodyB bd' then return "perform Fail: a body not light"
+                return "perform Fail: a body with a vec, owning or fn local"
+              | none => return "perform Fail: no body"
+            | none => return "perform Fail: other"
+          for hd in env.prog.handlers.toList do
+            if hd.effect != e then continue
+            for p in hd.clauses.toList do
+              if p.1 != op then continue
+              if !bs.contains p.2 then return "perform: clause body out"
+              let some cbb := env.prog.bodies[p.2]? | return "perform: no clause body"
+              let some (kl, _) := cbb.kont | return "perform: clause with no kont"
+              if !Weft.Safety.clauseOkB env tys p.2 cbb kl then return "perform: clause not ClauseOk"
+              if (Weft.Safety.parsOf cbb).map (Weft.Safety.kindOf tys cbb) != ks.map some then
+                return "perform: clause params"
+              if !Weft.Safety.resumeAtB tys cbb (Weft.Safety.initA cbb) vk &&
+                  !Weft.Safety.retAbortB env tys bs cbb then
+                if Weft.Safety.isRetB cbb then return "perform: clause returns, a body not abortable"
+                let t := match cbb.blocks[cbb.entry]? with
+                  | some eb => termName eb.term.kind
+                  | none => "none"
+                return s!"perform: clause entry ends with {t}"
+          return "perform: other"
+        | _, _, _ => return "perform: shapes"
+      | t => return s!"term {termName t}"
+    | _, _, _ => continue
+  return "other"
+
+/-- The reasons of `pwhyBody` for the bodies of the scalar fragment of one file that are
+not in the program fragment, each at the round of `progSet` that drops it. -/
+def pwhyOne (path : String) : IO (List String) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error _ => return []
+  | .ok d =>
+    let env0 : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let tys := Weft.Safety.withPars env0 d.tys
+    let env : Weft.Sem.Env := { prog := d.program, tys := tys }
+    let n := env.prog.bodies.size
+    let mut out : List String := []
+    let mut bs := (List.range n).filter fun b => match env.prog.bodies[b]? with
+      | some bd => Weft.Safety.bodyFrag env.tys bd
+      | none => false
+    let mut round := 0
+    for _ in [0:n + 2] do
+      let next := bs.filter fun b =>
+        Weft.Safety.noRegionB env b && Weft.Safety.bodyProgB env env.tys bs b
+      for b in bs do
+        if !next.contains b then
+          out := ((if round == 0 then "" else "(later) ") ++ pwhyBody env tys bs b) :: out
+      round := round + 1
+      if next.length == bs.length then break
+      bs := next
+    return out
+
+/-- A trial check of the cleanup blocks of a body (step D part 1, a measure only): the
+first reason a cleanup block is refused, or none. -/
+def cleanupWhy (tys : Tys) (bd : Body) : Option String := Id.run do
+  for k in List.range bd.blocks.size do
+    match bd.blocks[k]?, (Weft.Safety.cellA bd)[k]?, (Weft.Safety.initA bd)[k]? with
+    | some blk, some (some c0), some (some i0) =>
+      if !blk.cleanup then continue
+      for j in List.range blk.stmts.size do
+        let some st := blk.stmts[j]? | continue
+        let c := c0.run (Weft.Safety.stmtsOps bd blk j)
+        let i := i0.run (Weft.Safety.stmtsInit blk j)
+        match st.kind with
+        | .UnwindValue pl _ =>
+          if !pl.proj.isEmpty then return some "unwind value: field"
+          if (Weft.Safety.kindOf tys bd pl.local).isNone then
+            return some s!"unwind value: type {tyName tys bd pl.local}"
+          if !i.has pl.local then return some "unwind value: no value"
+        | .UnwindKont _ => return some "unwind kont"
+        | k => if !Weft.Safety.stmtFrag tys bd c i k then return some s!"stmt {stmtName k}"
+      match blk.term.kind with
+      | .Goto _ | .UnwindExit => continue
+      | t => return some s!"term {termName t}"
+    | some blk, _, _ => if blk.cleanup then continue else continue
+    | _, _, _ => continue
+  return none
 
 /-- A histogram of the strings, largest first. -/
 def histogram (xs : List String) : Array (Nat × String) :=
@@ -517,6 +666,38 @@ def main (args : List String) : IO UInt32 := do
       | _ => none
     IO.println s!"why: {only.length} bodies with one reason only:"
     for (n, k) in histogram only do
+      IO.println s!"  {n}  {k}"
+    return 0
+  | "cwhy" :: files@(_ :: _) =>
+    let mut all : List String := []
+    let mut n := 0
+    for f in files do
+      let text ← IO.FS.readFile f
+      match Json.parseDoc text with
+      | .error _ => pure ()
+      | .ok d =>
+        let env0 : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+        let tys := Weft.Safety.withPars env0 d.tys
+        let env : Weft.Sem.Env := { prog := d.program, tys := tys }
+        for b in progSet env do
+          let some bd := d.program.bodies[b]? | continue
+          n := n + 1
+          let hasOwn := (List.range bd.locals.size).any fun l => (Weft.Safety.ownOf tys bd l).isSome
+          let hasVec := (List.range bd.locals.size).any fun l => (Weft.Safety.vecOf tys bd l).isSome
+          let hasFn := (List.range bd.locals.size).any fun l => Weft.Safety.fnOf tys bd l
+          let r := (cleanupWhy tys bd).getD "ok"
+          all := all ++ [r ++ (if Weft.Safety.lightBodyB bd then " light" else " notlight") ++
+            (if hasOwn then " own" else "") ++ (if hasVec then " vec" else "") ++ (if hasFn then " fn" else "")]
+    IO.println s!"cwhy: {n} bodies of the program fragment; their cleanup blocks:"
+    for (k, r) in histogram all do
+      IO.println s!"  {k}  {r}"
+    return 0
+  | "pwhy" :: files@(_ :: _) =>
+    let mut all : List String := []
+    for f in files do
+      all := all ++ (← pwhyOne f)
+    IO.println s!"pwhy: {all.length} bodies of the scalar fragment out of the program fragment; the first reason:"
+    for (n, k) in histogram all do
       IO.println s!"  {n}  {k}"
     return 0
   | "factsof" :: files@(_ :: _) =>

@@ -21,7 +21,7 @@ inductive PK where
 def projKind : PK → List Proj → Option VTy
   | .ty k, [] => some k
   | .ty (.tuple ks), .Field j :: r | .ty (.strct _ ks), .Field j :: r
-  | .var ks, .Field j :: r =>
+  | .ty (.lin _ ks), .Field j :: r | .var ks, .Field j :: r =>
     match ks[j]? with
     | some k => projKind (.ty k) r
     | none => none
@@ -158,6 +158,10 @@ theorem path_loop (F : Proj → Ptr → M (ForInStep Ptr)) (s : State) (a : Addr
           | tuple ws => exact hfield ks ws j hpk rfl hk
           | _ => exact hpk.elim
         | strct a0 ks =>
+          cases w with
+          | strct a' ws l => exact hfield ks ws j hpk.2.2 rfl hk
+          | _ => exact hpk.elim
+        | lin a0 ks =>
           cases w with
           | strct a' ws l => exact hfield ks ws j hpk.2.2 rfl hk
           | _ => exact hpk.elim

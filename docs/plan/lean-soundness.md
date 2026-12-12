@@ -496,6 +496,932 @@ As built (steps A to D):
   environment (`field.deref`, stage M9). `weftir why` now prints all projections of a
   reference rvalue.
 
+### 4.4f M6 design, part 6: values of an owning shape
+
+After part 5, a local whose type is a struct or a tuple with a `Vec` part is the most
+frequent first reason for a body to be out of the fragment that is not a later stage
+(about 15 bodies with no other reason, and a reason in about 110 more). `kindOf` gives
+only flat shapes, and `vecOf` only a whole `Vec`.
+
+- **The shape.** `ownOf l = some k`: the type of `l` gives a tuple or a struct `k` that
+  is not flat, `k.depth ≤ flatDepth`, each `Vec` part of `k` has a flat element shape,
+  and no enum of `k` has a `Vec` part (`k.ownOk`). The value of the cell has shape `k`
+  (`ValOk k v`), and its buffers are the buffers of its `Vec` parts (`treeBufs`, part
+  4). `OwnInv` does not change: it is about the buffers of each cell, of any shape.
+- **The invariant.** `FrameInv.owns`: each local with a value and an owning shape `k`
+  holds a value of shape `k`. `CellVal` gets a third form for these locals. `init`
+  asks `ownOf l = none`, as it asks `vecOf l = none`.
+- **The statements.**
+  - A read `copy x.ps` of a flat part of an owning local: `readOperand_path` gives a
+    value of the part shape, and a flat part has no buffer.
+  - A struct or tuple literal into an owning local: each operand is a flat value, or
+    a move of a whole `Vec` or owning local. The moved values are loose (`Loose`,
+    part 4 E2); the store gives their buffers to the cell of the destination
+    (`own_store`). The old value of the destination is dropped first
+    (`run_dropVal_cell`).
+  - `l = move x` of whole owning locals: as `vec_assign_step`, with `ValOk k`.
+  - `Dead x` and the end of a frame free `treeBufs` of the cell (part 4, no change).
+- **Calls.** `ArgV` and `RetOk` get the owning form, as the `Vec` form of part 4 E1
+  and E2.
+- **Not in this part.** A receiver into a `Vec` part (`&x.v` and `x.v.push(..)`), a
+  write to a part of an owning local, and an enum with a `Vec` payload.
+
+Steps: (A) `ownOf`, `CellVal`, `FrameInv.owns`, with no statement that makes an owning
+value; (B) literals, field reads and moves; (C) call arguments and results.
+
+As built (2026-12-12):
+
+- Step A as planned (`OwnOf.lean`, `FrameInv.owns`, `init` asks `ownOf l = none`).
+- Step B1: `placeKind` reads a part of a flat shape of an owning local
+  (`opKind_safe`). One more body of the corpus is in the fragment.
+- Step B2 (literals) is blocked by the fuel of `treeBufs`: a struct value at depth
+  `treeDepth` has its parts at `treeDepth - 1`, but a moved `Vec` gives its buffers
+  at `treeDepth` (`Loose`), and nothing bounds the depth of the elements in its
+  buffer. The fix is a shape for the elements of each buffer (a heap-aware value
+  shape: the buffer of a `Vec` part of shape `e` holds values of shape `e`). M11
+  needs the same fact for reads of elements, so B2, B3 and C move to M11 with it.
+
+### 4.4g M7 design, part 1: function values with no captures
+
+After M6, `l = closure(..)` is the first reason for 148 bodies to be out of the
+fragment, and a call of a value is the only reason for 37. Of the 1971 closures of the
+corpus, 555 have no capture. Part 1 takes function values that carry no cell: a
+function item (`.fnItem f`) and a closure with no capture (`.closure c [] [] h`).
+
+- **The shape.** `fnOf l`: the type of `l` is a function type `fn(T..) -> R`. A value
+  of such a local is a function value.
+- **The sources.** `fnSrcs l`, a flow-insensitive analysis as `targets`: the items and
+  the closures that the value of `l` can be. A source is a constant `Fn f`, a closure
+  aggregate with no operand, or a copy or a move of another function local (its
+  sources). A closure aggregate with an operand, or a function value from elsewhere (a
+  call result, a field, a parameter), gives the source "any", and the check refuses a
+  call of the local.
+- **The invariant.** `FrameInv.fns`: a function local with a value holds `.fnItem f`
+  with `f` in its sources, or `.closure c [] [] h` with `c` in its sources and no
+  capture. A function value is data for `dropVal` (no buffer, no cell), so the flat
+  rules of `CellVal` hold.
+- **The call.** `Call (Value (copy l)) args dest`: each source of `l` is a body of the
+  program fragment with parameters that take `args` (`ArgsTyped` for each source) and a
+  result for `dest` (`RetOk`). The machine reads the callee, then the arguments, then
+  calls `callFn` (an item) or `valueFrame` (a closure). The frame of a closure with no
+  capture is the frame of a function item with an empty environment
+  (`envCaps = []`), so `entry_inv` holds with `noEnv`.
+- **Program fragment.** The closure bodies that a call can reach join the closed set of
+  `progFragB`, with their parameter types from the closure declaration.
+
+Steps: (A) `fnOf`, `fnSrcs`, `FrameInv.fns`, and the statements that make a function
+value; (B) calls of a function local; (C) closure bodies in the program fragment.
+Captures (`Kept`, `ByRef`, `ByMove`) are part 2: they need the frame invariant for an
+environment (`views`) and the kept cells.
+
+As built (step A, 2026-12-12): `Data` takes `.fnItem f` and `.closure c [] [] h`, so the
+flat rules of `CellVal` and `dropVal` hold for function values. `FnOf.lean` gives `fnOf`,
+`fnSrcs` (sources `item f` and `clo c`) and `FnVal`; the `init` field of the frame
+invariant takes `fnOf l = false`, and the new field `fns` gives the value of each function
+local with a value. `FnStmt.lean`: `fnRvOk` and `fn_assign_step`. A closure aggregate needs
+a declaration with one capture for each operand (`CloOk`); `progFragB` checks it for each
+body (`cloB`, `ProgFrag.clo`). Mutations m7a to m7d. The first refusal `assign closure`
+goes from 148 to 79 bodies; the bodies come into the fragment with step B.
+Step B needs one more change: `mkFrame` gives the frame of a closure body a view for its
+`Env` local, also with no capture. So `noEnv` becomes: a local with a view has no cell
+and is an `Env` local, and the fragment refuses `Live` of an `Env` local.
+
+As built (step B1, 2026-12-12): `callFrag` takes `Call (Value (copy x))` of a whole function
+local with a value. `ProgFrag.callv` (checked by `callB` and `itemCallB`): each source of
+`x` is an item with a body of the fragment, `ArgsTyped` and `RetOk`. `call_step_value`: the
+machine reads the item from the cell of `x` and then runs as a call of the item.
+`Waits` keeps the callee (`CalleeOf`: the item, or a copy of a whole local) and the
+`EntryOk` and `RetOk` of the body it waits for, so the return does not look at the
+callee again. Mutations m7e to m7g. Counts: 356 bodies in the scalar fragment, 275 in the
+program fragment (70 with a call).
+
+As built (steps B2 and C, 2026-12-12): a function local can also hold a closure with no
+capture cell. `ProgFrag.callv` takes each source to a body of the fragment (`SrcBody`: the
+body of an item or of a closure). The machine reads the value, then calls the item
+(`callFn`) or the closure (`callClosure`); `run_callMatch` gives the same state
+(`callState`) for both, with the handlers of the closure value for a closure.
+`Waits` no longer keeps the item. Two facts of the IR needed a change:
+- The parameter list of a closure body starts with its `Env` local. `mkFrame` gives an
+  argument only to the `Param` locals of the list (`parsOf`). `argCells`, `ArgsTyped`
+  and `EntryOk` now use `parsOf`; `EntryOk` takes an `Env` local in the list, and the
+  `Env` local is the only foreign local it takes.
+- The cell analysis gives the `Env` local a cell at the entry (`entryLocals` has the
+  foreign locals), but the frame has a view there. The program check uses the analyses
+  with no `Env` local (`cellA`, `initA`, by `envClear`); `ProgFrag.envFree` records it,
+  and the entry frame keeps the invariant with `entryC` and `entryI`. A body that uses its
+  `Env` local fails the check (a closure with captures, part 2).
+Mutations m7f (new: the maker body in place of the closure body), m7g (new line), m7h to
+m7l. Counts: 356 bodies in the scalar fragment, 278 in the program fragment (73 with a
+call).
+
+### 4.4h M7 design, part 2: kept captures
+
+Of the closures of the corpus programs (3694 in the IR of `tests/programs`), 998 have no
+capture (part 1) and 1296 have only `Kept` captures. Then come `ByRef` (608), `Cap` (320,
+M9), `ByMove` (226) and `Kont` (110, M9). Part 2 takes the `Kept` captures. `ByRef` and
+`ByMove` come after it, with the reference typing of M6 and the `once` rule.
+
+What the machine does (`mkClosure`, `endCell`, `endFrame`, `valueFrame`):
+- `closure c(copy l)` with a `Kept` capture sets the `kept` flag of the cell of `l` and
+  puts that cell in the closure value: `.closure c cells [] h`. The closure owns no cell.
+- `endCell` and `endFrame` do not free a kept cell: `Dead l` takes the cell from the
+  frame, and the cell stays with its value. So a kept cell is never freed, and a closure
+  value never points to a free cell.
+- `dropVal` of a closure value does nothing.
+- A call of the closure gives the frame of the body a view `(env, cells)` for its `Env`
+  local. A read of `copy env.i` reads cell `i` of the view.
+
+The proof:
+- **The value.** `FnVal` takes `.closure c cells [] h` with `clo c` in the sources, all
+  captures of `c` `Kept` of a whole local `x_j` of the maker, and one cell for each
+  capture: cell `j` is the cell of `x_j` in the frame, `x_j` has a value, and the kind of
+  `x_j` is the kind of field `j` of the environment (`envKind`, from `tys.envs`). Step A
+  takes captures of a flat kind (the kinds of M5), so a closure value is data for
+  `dropVal` and `treeBufs`.
+- **The kept local.** So the value of a kept cell has the kind of the field while a
+  closure value can read it. A write to the cell of `x_j` comes from the frame: an
+  assignment gives a value of the kind of `x_j`. The fragment refuses the steps that
+  break it: a move of a kept local (`keptL`, it writes `.moved`), a borrow of a kept
+  local, and `Dead x` while a local with a value can hold a closure that captures `x`
+  (by the sources of `fnSrcs`). A kept cell that `Dead` takes from the frame is then a
+  cell that no closure value of the frame names.
+- **The invariant.** `FrameInv.fns` gives these facts. They are facts on the frame and
+  the init state, not on the heap, because the values come from `FrameInv.init`. So the
+  frames below keep them as they keep their cells (`chain_keep`).
+- **The call.** `valueFrame` with `owned = []` moves no value; the frame of the body has
+  the view `(env, cells)`. `EnvOk` becomes: the view of the `Env` local has one cell for
+  each capture, with a value of the kind of the capture. The body reads `copy env.i` of a
+  flat kind, and does not write, borrow or move an environment place (the check).
+  A view is not a cell of the frame, so `Disj` and the footprint do not change: the
+  callee reads the kept cells and does not write them.
+
+Steps: (A) closure values with kept cells in the frame of the maker (`KeptCell`,
+`keptLocals`, `assign closure` with `Kept` operands); (B) the call and the reads of an
+environment place in the body; (C) counts and mutations.
+
+As built (part 2):
+- Step A0: the IR JSON (version 4) has `tys.envs`, the types of the environment fields
+  of each closure (`env_tys` in `weft-sema`); `envSize` and `envKind` read it.
+- Step A: `KeptOk` (in `FrameInv.fns`) gives the cells of a closure value: cell `j` is
+  the cell of a captured local of the frame with a value of kind `envKind c j`. The
+  check refuses a move of a kept local (`opKindM`), `Live` and `Dead` of a local that a
+  closure value of an init function local captures (`capFree`), and an init annotation
+  that loses a captured local of such a value (`keptClosed`, `Frag.closed`).
+- Step B1: the call. `ViewsOk` holds for each frame of the stack (the top frame in
+  `StackInv`, a waiting frame in `Waits.views`): each environment local has a view, the
+  view has `envSizeB` cells, cell `j` holds a value of kind `envKindB j`, and each view
+  cell is a cell of a frame below and not a cell of the frame. A step of a frame keeps
+  it (`views_keep`): the step does not change the cells of the frames below. A call of
+  a closure value gives the callee the cells of the value as its views (`views_entry`,
+  `run_callClosure` with the capture cells); the check gives `cb.kind = .Closure c`
+  (`CalleeEnv`), and the arguments move no kept local (`has_initOps`), so the cells
+  keep their values. An item call needs a callee with no environment field.
+- Step B2: the reads. `l = copy env.j` reads cell `j` of the view
+  (`run_readOperand_view`); `opKindV` gives it the kind `envKindB j`, and `rvKindV`
+  takes it in a use, a unary and a binary rvalue (`env_assign_step`). The frame has no
+  cell and no value for the environment local, so the checks of the analyses in `Frag`
+  (`CellsOkE`, `InitOkE`) skip the uses of the environment local at a statement
+  (`envOps`); the terminators keep their uses.
+- Counts after part 2: 359 bodies in the scalar fragment (356 before), 281 in the program
+  fragment (278 before). Most closures of the corpus that `assign closure` still refuses
+  have `ByMove` or `ByRef` captures; the next parts take them.
+
+### 4.4i M7 design, part 3: captured references
+
+What still stops closures after part 2 (the first refused closure of each body of the
+corpus IR, `weftir why` with the env field types): a `Kept` capture of a reference local
+(about 160 bodies), a `ByRef` capture (about 85), a `Kept` capture of a function value
+(about 50), and `Cap` and `Kont` captures (M9). In the closure bodies the reads are
+`copy (*env.j)` and `&(*env.j)` (`assign ref field.deref`, about 240 bodies).
+
+Part 3a takes `Kept` captures of shared reference locals:
+- **The field.** `envRefKind c j`: field `j` of the environment is a shared reference
+  `&T` with `T` of a flat kind `k` (the kind that `refKindOf` gives a local of type
+  `&T`). `KeptOk` takes a captured reference local `x` with `refKindOf x = envRefKind j`.
+- **The maker.** A kept reference local stays a reference local of the frame: it keeps
+  its value while a closure value can read it (`keptClosed`, `capFree`, no move of a
+  kept local, also not as an argument), and its target keeps its value by the rules of
+  M6 (`freeOf`: no write, move or end of a target while a reference local to it has a
+  value). So `FrameInv.refs` gives `RefAt` for it when the closure is called.
+- **The view.** For a reference field, cell `j` of the view holds `.ref ⟨b, ps⟩` with a
+  value of kind `k` at the path, and `b` is a cell of a frame below the callee (the
+  second form of `RefAt`). `ViewVals` gets this form; `views_keep` keeps it, because a
+  step of the callee does not change the cells of the frames below.
+- **The reads.** `copy (*env.j)` reads through the reference (`opKindV`). `r = &(*env.j)`
+  gives a local reference `r` the same reference: `RefAt` with a target below the
+  frame, as for a reference parameter (M6). A write through such a reference is out of
+  the fragment (`derefAssignOk` takes only targets of the frame).
+
+Part 3b takes `ByRef` captures: `mkClosure` puts a copy of the reference in a new
+capture cell that no frame owns and nothing frees. The reference must stay good while
+the closure value can be called, so a function local whose sources capture references
+counts as a reference holder of their targets (`targets`), and `freeOf` refuses a write,
+a move or an end of a target while such a local has a value. Part 3c takes `Kept`
+captures of function values (sources of the env field from the maker).
+
+**As built (part 3a).**
+- The shape of a field is `EnvF` (`val k` or `ref k`, `envField`); `LocalFits x e` says
+  that local `x` has that shape (`kindOf` or `refKindOf`). `KeptOk` and `cloOpsOk` use
+  them. `kill_inv` takes a local with no field shape, or a local that is not kept.
+- `ViewVals` gives each view cell a `FieldVal`: a value of the kind, or `.ref ⟨b, ps⟩`
+  with `PartOk k ps` at `b`. `ViewsOk.refs` says that `b` is a cell of a frame below and
+  not a cell of the frame. A statement step gets this as `ViewRefs` (with
+  `s.frames.tail`), from `ViewsOk` and the frame list of the stack.
+- `opKindV` reads `copy (*env.j).js` (`run_evalPlace_viewDeref`, `valOk_path`).
+  `envRefOk` takes `r = &(*env.j).js` (`env_ref_rv_step`: the second form of `RefAt`);
+  `ref_assign_of` is the part of `ref_assign_step` that both use.
+- `refArgOf` refuses a move of a kept reference local (`move_ref_inv` needs
+  `keptL r = false`, because a closure value can still read the cell).
+- Yield: +2 bodies (361 scalar, 283 program). In the corpus most reference fields
+  point to a `Vec` (205 reborrows) or to a struct that is not flat (72), and the largest
+  group of refused captures is a `ByRef` capture of a `Vec` (238 operands). So the next
+  step is `ByRef` captures, with a `Vec` target (a receiver form of the view).
+- Mutations m7x-m7za.
+
+**As built (part 3b, steps 1 and 2).**
+- Step 1: `OwnInv` says that a capture cell (`s.capture`) is not a cell of a frame
+  (`capC`) and not a buffer of a cell (`capB`), and that the capture table has a flag for
+  each address (`csz`). Each step that changes the heap keeps these fields. Part 3b
+  step 3 needs them, so that a step keeps the capture cells of a closure value.
+- Step 2: a field of an environment can hold a reference to a `Vec` with flat elements
+  (`EnvF.vref`, `envVRefKind`). Its `FieldVal` is `.ref ⟨b, []⟩` with a `Vec` at `b`.
+  `ViewsOk.refs` and `ViewRefs` now take each field that holds a reference
+  (`EnvF.isRef`). A kept capture of a receiver local fits such a field (`LocalFits`).
+- A call of a function local asks a value in each target of each kept receiver
+  (`ProgFrag.callv`, `callB`), so that the view cell points to a `Vec` at the call.
+  `Vec.push` and `Vec.len` do not move a kept receiver (`pushB`, `lenB`).
+- A receiver can point to a `Vec` cell of a frame below (`VRefBelow`, the second form of
+  `FrameInv.vrefs`). The statement `r = &(*env.j)` makes such a receiver
+  (`envVRefOk`, `env_vref_assign_step`). `vref_target` gives the target cell of a
+  receiver of either form to `push_step` and `len_step`.
+- `Vec.push` through such a receiver changes the buffer of a cell of a frame below. So
+  the footprint of a step of the top frame (`stack_frame`) now lets the step change the
+  buffers of every cell, not only the buffers of the cells of the frame. No invariant of
+  a frame below reads the elements of its buffers (element reads are M11).
+- Yield: 373 bodies in the scalar fragment, 293 in the program fragment (83 with a
+  call), up from 361 and 283. Mutations m7zb-m7ze; m6j follows the new `pushB` line.
+
+**As built (part 3b, step 3).**
+- The IR makes a `ByRef` capture of a `Vec` as `_3 = &_1; _2 = closure c0(move _3)`.
+  The machine puts the value of `_3` (the address of the `Vec`) in a new capture cell.
+- A closure value keeps, for each `ByRef` field, a capture cell that holds the value of
+  a receiver to the `Vec` (`CapOk`, the second form of each field in `KeptOk`). The
+  receiver has the targets of the moved local, and they are targets of the function
+  local. `CapOk` is kept by each step (`CapOk.keep`, `CapOk.storeCell`); `inv_keep`,
+  `views_keep` and `chain_keep` now also keep the capture flags.
+- `targets` now has edges into function locals: from the function local or the
+  receivers that the assignment copies, moves or captures (`refEdges`). So `freeOf`
+  refuses a `Live`, a `Dead` or a move of a target while the function local has a
+  value, and a copy or a move of a function local must keep its targets.
+- `cloOpsOk` takes a `Move` of a whole receiver for a `ByRef` field: the receiver has a
+  value, is not kept, is free (`freeOf`), has the type of the field, and its targets are
+  targets of the function local. The moved locals are distinct.
+  `run_mkClosure_cap` and `inv_capFold` give the closure value and the invariant.
+  `own_capAlloc` keeps `OwnInv` when a capture cell is made.
+- A call of a function local asks a value in each target of the callee local (`callB`,
+  `ProgFrag.callv`), so a `ByRef` capture cell points to a `Vec` at the call
+  (`ViewsOk.cells` takes a capture cell).
+- Yield: 376 bodies in the scalar fragment, 296 in the program fragment (86 with a
+  call). Mutations m7zf-m7zk; m7c, m7d, m7p and m7zb follow the changed lines.
+
+### 4.4j M7 design, part 4: function values as arguments
+
+A function value goes to a function parameter of a callee (`run(f)` with
+`fn run(f: fn()) { f() }`). The callee calls it as the value of a function local, so
+the parameter needs sources.
+
+- The sources of a parameter come from its function type: `Tys.pars` gives, for each
+  function type, the sources that the calls of the program give to a parameter of the
+  type. `withPars` computes it by rounds (the JSON form has no such field; the machine
+  does not read it). The checks do not trust it: `fnEdges` gives each `Param` local of
+  function type the sources of its type (`parEdges`), and a call checks that the
+  sources of each function argument are sources of the parameter of the callee.
+- Step 1: arguments with no capture cell. `ArgsTyped` gets a fourth form: a copy or a
+  move of a whole function local whose sources are sources of the parameter, and whose
+  closure sources have no environment field (`fnArgB`, `fnArg_safe`). The new frame
+  holds a value of the sources of the parameter with no capture cell (`FnArg`, the
+  fourth form of `ArgV`), so `FrameInv.fns` holds at the entry.
+- Step 2: arguments with capture cells. The capture cells of such a value are cells of
+  a frame below the callee, or capture cells; the callee does not change them. This
+  needs a third form of a capture cell in `KeptOk` (`KeptBelow`), kept by each step of
+  the top frame as `VRefBelow` is.
+
+**As built (part 4, step 1).**
+- `FnSrc` moves to `Weft/IR/Syntax.lean`; `Tys.pars` has a JSON form with no field
+  (`ToJson Tys` leaves it out, so the round trip of `weftir read` holds).
+- The scalar check takes function arguments (`fnArgOk` in `callFrag`).
+- Yield: 408 bodies in the scalar fragment (up from 376), 296 in the program fragment
+  (no change). The calls that the program check still refuses give closures with
+  captures (step 2), or call a function with no body (a native function that runs its
+  argument, such as a task), or call a body that is not in the fragment.
+  Mutations m7zl-m7zp.
+
+**As built (part 4, step 2).**
+- `KeptBelow tys s f c j a`: cell `a` is not a cell of `f`; it is a cell of a frame
+  below `f` or a capture cell; it holds a value of the shape of field `j`
+  (`FieldVal`), and a reference field points to a cell of a frame below `f`. It is the
+  first form of `CapOk`, so `KeptOk` in `FrameInv.fns` takes it with no new field.
+  `KeptBelow.keep` keeps it when the step keeps each cell with a value of a frame below
+  that is not a cell of the frame, and the capture cells. `CapOk.keep` now asks these
+  facts (`htl`, `hc`, `hout`) in place of a `VRefBelow` keep, and a capture cell keeps
+  its shape (`Keeps`), not only its value.
+- A call of a function local reads `KeptBelow` cells as views (`stack_call_value`).
+- A function argument with capture cells: `fnCaps` gives `ArgCapH` for each capture
+  cell (a cell of a frame or a capture cell, with a value of the field shape, whose
+  cells of the caller frame are cells of protected locals). The protected locals
+  (`fnProt`) are the targets of the argument, each kept local and its targets; the
+  later arguments of the call do not move them (`ArgsTyped` continues with
+  `prot ++ fnProt`). `mapM_read` now says that a read keeps the capture flags, so
+  `ArgCapH.pres` carries `ArgCapH` to the end of the reads. The new frame gets
+  `KeptBelow` from `ArgCap` (`entry_inv`).
+- The check (`fnArgB`) asks: the argument is not protected, the targets of the argument
+  and of each kept receiver have values.
+- Yield: 408 bodies in the scalar fragment, 298 in the program fragment (88 with a
+  call). The function arguments of the corpus now pass the check; the calls that the
+  program check still refuses call a body out of the fragment (a closure body with
+  other features, a handled body) or a function with no body (a task or a test
+  native). Mutations m7zl-m7zs (m7zl, m7zm and m7zp changed for step 2).
+
+### 4.4k M7 design, part 5: closures that own a moved `Vec`
+
+A `ByMove` capture moves a `Vec` into the closure value (`move || consume(v)`). The
+closure value owns the buffer; the closure body moves it out of its environment in its
+entry call.
+
+- Step A: a closure value can own cells. `treeBufsO` gives the buffers of an owned cell
+  that holds a `Vec`; `dropVal` frees them (`freeBufs`, `dropAt` in `Drop.lean`).
+- Step B: `ByMove` captures. `EnvF.vec` is the field form of a moved `Vec`; `vecEnv`
+  says that a closure source has such a field. The capture step allocates a cell with
+  no capture flag; the cell is owned by the function local (`OwnLoose`). A copy of
+  such a value, a function argument with it, and a call of a function local with it
+  are refused (`fnRvOk`, `fnArgB`, `CalleeEnv`).
+- Step C: the closure body. The machine (`valueFrame`) moves each owned cell to a new
+  cell of the callee frame; the environment local views it. The entry block of a body
+  with a `Vec` field has no statements and ends with a call whose first argument moves
+  the field (`move env.j`) to a `Vec` parameter of the same element type.
+- Step C4: the caller, `call (move f)()` of a function local that owns cells. Deferred:
+  a trial check that takes `move f` as a callee (with no proof) adds no body to the
+  scalar or the program fragment of the corpus. The bodies with such a call have other
+  refused items (mostly kept function values, effects and tasks).
+
+**As built (part 5, steps A to C3).**
+- `StackInv` has a last conjunct `PreMove`: the top frame is not at its entry block, or
+  each `Vec` field view of its environment is a loose `Vec` cell (`EntryLoose`,
+  `VecLoose` in `EntryMove.lean`: not a cell of a frame, not a capture cell, in no
+  buffer list of a cell, and `Loose` as a value).
+- `Frag` has three new fields: no block jumps to the entry block (`entry`); a call
+  destination is not an environment local (`dests`); the return local is not an
+  environment local (`ret`). Terminator uses of environment locals leave the cell check
+  (`envOps` filters them as it filters statement uses).
+- `EntryArgs` is the second form of the arguments of a call in the program check: the
+  entry call moves field `j` (`entryArgsB`, `envMove_safe`, `entryArgs_read`).
+  `ProgFrag.vecEntry` (`vecEntryB`) gives the shape of the entry block. `callFrag`
+  takes the move (`envVecArgOk`).
+- `FieldVal .vec` is `True`; `KeptBelow`, `ArgCap` and `ArgCapH` ask that the field is
+  not a `Vec`. `ViewsOk.cells` is per view: a `Vec` field, or a view of no frame cell.
+- Limit: the unwinder (`UnwindExit`) drops the owned cells of a frame. After the entry
+  call the cells hold `.moved`, so the drop frees nothing. Unwinding is not in the
+  fragment (M8); M8 must keep this fact.
+- Yield: 412 bodies in the scalar fragment (up from 408), 299 in the program fragment
+  (89 with a call).
+  205 theorems. Mutations m7zt-m7zw (step B) and m7zx-m7zzd (step C).
+
+### 4.4l M7 design, part 6: captured values in more places
+
+The single-reason refusals of the accepted corpus programs (`weftir why`) that are
+closures or function values: calls of values (27 bodies), closure aggregates (24),
+function fields of an environment as arguments (23), writes to environment fields (7),
+`print` of environment fields (3).
+
+- Step 1: `print` reads environment fields (`showOkV`: an operand of `opKindV` of a
+  flat kind; `printV_safe` takes `ViewVals`).
+- Step 2: kept function values. A field of function type gets the sources of the
+  captured local (a table in `Tys`, computed by rounds and checked at each closure
+  aggregate). Reads `l = copy env.j`, calls `call (copy env.j)(..)`, and function
+  arguments `copy env.j`.
+- Step 3: `call (move f)()` of a closure that owns no cell (a trial with no proof adds
+  3 bodies).
+
+**As built (part 6, step 1).** 413 bodies in the scalar fragment, 300 in the program
+fragment (89 with a call); over all 420 corpus files (with the programs that the
+checker rejects) the gain is 67 bodies in each fragment. Mutation m7zze.
+
+**What M7 leaves (2026-12-12, single-reason refusals of the accepted programs).**
+- A call result of function type (`let g = m(); g()`, 18 bodies). The returned
+  closures capture cells of the frame that made them, so the kept cells outlive their
+  frame. This needs a typing of kept cells that are not frame cells (a heap typing),
+  which the M7 design kept out.
+- Arguments that read an environment field: an integer field (3 bodies), a non-flat
+  struct (8), a reference to a slice (10). The first needs `opKindV` in `ArgsTyped`
+  (`mapM_read` takes `ViewVals`).
+- `call (move f)()` of a closure that owns no cell (3 bodies).
+- Closure aggregates that capture capabilities (13, M9), references to non-flat
+  structs (8), or move a linear struct (2, M8).
+
+
+### 4.4m M8 design, part 1: linear structs in the sequential fragment
+
+A struct of a linear type gets a linear id when it is made (`lins`, a table of states:
+live, consumed, aborted). `Consume p` marks the id of the value at `p`.
+
+- The machine as built gives a fault, not UB, for a consume of a value that is consumed
+  or aborted, and `Safe` takes a fault as safe. So a proof of `Safe` says nothing about
+  `ub_linear` (section 3). Part 1 adds an error class for the linear faults
+  (`.linear msg`): `Safe` takes it as UB, and the differential runner takes it as the
+  fault of the interpreter (the output does not change).
+- Shapes: `VTy.lin a ks`, a linear struct with the shapes `ks` of its fields. It is not
+  flat, so a copy of it is refused.
+- Invariant `LinIds s`: each linear id in a value of the heap, of a frame or of an
+  operand that a step holds is less than `s.lins.size`. The table only grows, and a new
+  id is the old size.
+- The state of an id (live or not) needs the facts of E3 (each linear value is consumed
+  exactly once on each path). The Lean form: the init analysis of a linear local is
+  the state of its id (live while the local has a value, consumed after `Consume`),
+  as `Init.lean` does for values; a move hands the id to the new place.
+- Step 1: make, move and read fields of linear structs (no `Consume`): only `LinIds`.
+- Step 2: `Consume` of a linear local with a live id (the init state says the local has
+  a value; each live id belongs to one place: `LinOwn`).
+- Step 3: the unwinder and `on abort` (cleanup blocks, `UnwindExit`, `UnwindValue`),
+  with the owned cells of a frame (part 5 of M7).
+
+**As built (part 1, step 0).** No new `Stop` class: `linFault` gives UB with a message
+that starts with `linearTag` (a new class changes each proof that splits on `Safe`).
+`not_safe_linFault` says that `Safe` excludes it. The differential runner takes UB on a
+rejected program as a match, so the comparison does not change (160 of 160 the same).
+A leak of a live linear value is not a stop of the machine; E3 for leaks needs a
+check at the end of the run (step 2). Mutation m8a.
+
+**As built (part 1, steps 1a and 1b).**
+- `VTy.lin a ks`: `ValOk` asks a linear id; `noVec` is false, so the shape is not flat
+  and no copy reads it. `isAgg` and `ownOk` take it, so a linear local is an owning
+  local (`FrameInv.owns` holds its shape). `linOf` asks that the fields have no `Vec`.
+- A struct with a linear id is data (`Data`, `treeBufs`, `freeBufs`): `dropVal` frees
+  nothing for it. The owning case of `CellVal` asks data (no owning local holds other
+  values yet), so a store to an owning local drops data (`CellVal.flat'`).
+- `l = T { ops }` (`linAssignOk` in `assignOk`): `linRv_safe` (the state changes only
+  in `lins`), `inv_lins`, `storeOwn_inv`, `lin_assign_step`.
+- Yield: 424 bodies in the scalar fragment (up from 413), 308 in the program fragment
+  (90 with a call). 213 theorems. Mutations m8b, m8c.
+
+**As built (part 1, step 1c).**
+- `linOf` and its lemmas move to `OwnOf.lean`, so that `Entry.lean` can use them.
+- Arguments: `ArgsTyped` gets a fifth form, a move of a whole linear local for a linear
+  parameter of the same shape, with `freeOf` (no reference with a value points to the
+  local). `ArgV` gets `LinArg`. `move_lin_inv` (from `FrameInv.owns` and `kill_inv`
+  with `notFits_of_own`) and `linArg_safe` read it. At the entry, a linear parameter
+  holds a value of its shape (`FrameInv.owns`).
+- Results: `RetOk` gets a third form, a linear result into a linear local of the same
+  shape. `stack_return` stores it with `storeOwn_inv`: the old value of the local is
+  data, so the store frees nothing.
+- `callFrag` takes linear arguments (`linArgOk`) and linear destinations.
+- Not done: `l = move x` of a linear local. No accepted body needs it alone.
+- Yield: 435 bodies in the scalar fragment, 309 in the program fragment (91 with a
+  call). Most callees that take a linear value read its fields and `Consume` it (step
+  2). 215 theorems. Mutations m8d, m8e, m8f.
+
+**As built (part 1, step 2).**
+- Ids in the ownership invariant: `OwnInv.lid` (the id in a cell has a record) and
+  `OwnInv.luniq` (two cells do not hold the same id). A store takes `LinOk` (the id of
+  the new value is in no other cell). The loose values of a call (`Loose`) hold distinct
+  ids that no cell holds (`LooseIds`).
+- Live ids: `FrameInv.owns` says that the id of an owning local with a value is live
+  (`LinLive`). `Foot` gets a linear part, `LinFoot`: a live record stays live, or no
+  cell of a frame below holds its id. `inv_keep` and `chain_keep` take `LinKeepAt` for
+  the cells they keep (by default the linear table is the same); `linKeep_below` gives
+  it from `LinFoot` for the frames below a step. A call reads its arguments with the
+  same table (`mapM_read`), so a linear argument is live at the entry (`LinArg`).
+- `Consume l` of a whole linear local with a value (`stmtFrag`): `consume_step`. The
+  record is live, so there is no linear fault. The machine sets it to consumed and
+  keeps the value in the cell. The init analysis kills the local (`StmtKind.initOps`),
+  so a second `Consume` is not in the fragment. `kill_lin_inv`: no closure keeps a
+  linear local. By `luniq`, the other cells keep live ids.
+- Field reads: `projKind` reads the fields of a linear struct shape.
+- Yield: 476 bodies in the scalar fragment (up from 435), 352 in the program fragment
+  (95 with a call). 217 theorems. Mutations m8g, m8h, m8i.
+
+### 4.4n M9 design, part 1: `handle`, `perform` and `resume` of `once` operations
+
+The rest of M8 (the unwinder and `on abort`) moves to M9: in one task, only an effect
+abort (a clause that ends with a fresh continuation), a failed task, a timeout or a
+cancel starts an unwinding. A trial that takes `Handle` alone (the handled body in the
+set, no upvar locals) adds 80 bodies to the scalar fragment and none to the program
+fragment: each handled body, or a body that it calls, performs. So part 1 takes the
+three terminators together.
+
+Corpus (the 176 accepted files): 124 handlers (21 `multi`), 125 clauses (61 with a
+`Resume`, 108 with no upvar local), 83 handled bodies with no upvar local.
+
+The machine (section 8 of `docs/ir.md`, `Machine.lean`):
+- `Handle h`: the site waits at the terminator; a `handle id clauses outer` mark goes
+  on the stack, then the frame of the handled body, with `.cap e id` in its `Cap`
+  local. The upvar locals of the handled body take the cells of the site (`bindsFor`).
+- `Perform`: `findHandler` finds the mark of the innermost handler of the effect in the
+  handlers of the frame. The frames from the top to the mark become continuation `k`
+  (state fresh). A `clause k` mark and the frame of the clause go on the stack; the
+  `Kont` local holds `.kont k`.
+- `Resume`: the clause frame waits; the frames of `k` go back on top of it.
+- A value that comes to a `handle` mark passes down (`deliver`). A value that comes to
+  a `clause k` mark ends `k`: if `k` is fresh, the frames of `k` unwind (`.unwind`).
+
+Invariant (`StackInv`, generalized):
+- The stack is a sequence of segments. A segment is a code frame on top, the code
+  frames that wait at a call below it, and at its bottom a `handle` mark over a site
+  that waits at `Handle`, or a `clause k` mark over a site.
+- `ContOk k`: a fresh continuation holds a segment whose top frame waits at `Perform`
+  and whose bottom is the `handle` mark of the handler. Its cells are cells of the
+  state: `IsCell` also reads the frames of the fresh continuations, so the ownership
+  invariant (`OwnInv`) and `luniq` hold for them, and a step of the top frame keeps
+  them (`Foot`, `LinFoot`).
+- The clause of a fresh continuation `k` is on the stack over its `clause k` mark.
+
+Steps:
+- A. `IsCell` and `Chain` with marks and fresh continuations; `Handle` of a handled body
+  with no upvar locals and no `perform` (the frame returns through the mark).
+- B. `Perform` with arguments of the fragment that are data (no reference into a frame
+  of the continuation), `Resume` with data. The clause body must resume on each path to
+  its `Return`: `Resume` kills the `Kont` local (it is `once`), and `Return` needs the
+  `Kont` local out of the init state. So no clause of the fragment ends with a fresh
+  continuation, and no unwinding starts.
+- C. Upvar locals: a site cell that an upvar local names is lent to the handled body
+  (or the clause) while the site waits, as an argument by reference.
+- D. Clauses that do not resume (the unwinder, cleanup chains, `UnwindValue`, `on
+  abort`, the end of M8). E. `multi` (copies of frames, part 2).
+
+As built (step A):
+- A capability is data of shape `VTy.cap e` (`ValOk`: `.cap e id` with the effect `e`).
+- `Chain` (`Stack.lean`) lets a `handle` mark stand between a frame and the frame that
+  waits below it. The waiting frame is at a `Handle` with no arguments (`WTerm`); the
+  `Return` of the handled body goes through the mark (`deliver_handle`, `stack_return`
+  with a `MarkList` of at most one mark). A mark has no cell (`inv_marks`).
+- `Handle.lean`: `run_handle` gives the state after a `handle` of a handled body of
+  `HandledOk` (no parameter, one `Cap` local, no `Kont` local, no upvar local, no
+  environment) whose clause bodies have no upvar local. `handle_entry` gives the frame
+  invariant of the handled body at its entry: it reuses `entry_inv` on the body with
+  no `Cap` local (`noCaps`), then `live_inv_st` and `store_inv` for the `Cap` local.
+- `stack_handle`: a `handle` keeps `StackInv`. `ProgFrag.handle` is the condition on
+  each `Handle` of the program fragment; `handleB` (`handleB_sound`) checks it.
+- `TailSub` replaces the equality of the frames below the top frame in the keep
+  lemmas of `Inv.lean`: a step can put a mark on the stack.
+- Mutations m9a to m9c. Counts: 570 bodies in the scalar fragment (a `Handle` is a
+  terminator of the fragment), 352 in the program fragment (each handled body performs,
+  so no program body comes in before step B).
+
+As built (step B.0): `IsCell` also reads the frames of the continuations (`contFrames`),
+so `OwnInv` holds for them. `Calm` keeps the continuations; the tactic `conts_eq` is its
+default proof. `StackInv` is `StackInv0` and "no frame in a continuation".
+
+As built (step B.1): the shape `VTy.kont` is the shape of a continuation type. It is not
+flat (`noVec` is false), so a statement does not read, move or write a continuation
+local. A continuation value is data (`dropVal` frees nothing). `kontOf l` tells if `l`
+is a continuation local. The new field `FrameInv.konts` (`KontsAt`): each continuation
+local in the init state holds `.kont k` with `k < s.conts.size`. The field `init` does
+not apply to continuation locals. `inv_keep` and `chain_keep` take the new autoParam
+`s.conts.size ≤ s'.conts.size` (tactic `conts_le`). No change of the fragment counts.
+
+Design of step B (decided 2026-12-12):
+- The virtual stack: the frames of a fresh continuation `k` sit between the `clause k`
+  mark and the frame below it. A parked frame keeps the frame invariant of the state
+  with the virtual frames below it; a step of the clause keeps them (`Foot`: they are
+  not cells of the clause frame, and the clause frame has no reference to them).
+- A `resume` moves the parked frames on top of the clause frame: the frames below each
+  parked frame only grow (`TailSub`).
+- A `Kont` local holds `.kont k` (`VTy.kont`), and `k` is a continuation of the state
+  (a new field of `FrameInv`: the continuations only grow). Only the `Kont` local of a
+  clause body has the kind; no statement reads or writes it.
+- At most one continuation is fresh: a clause body, and each body that it calls, has no
+  `perform` and no `handle`. So a `resume` of a fresh continuation resumes the
+  continuation of its own clause; a `resume` of another one is a fault.
+- A clause resumes on each path to its `Return` (a check on the blocks: no block from
+  which a `Return` is reachable with no `Resume` is the entry). At a block from which a
+  `Return` is reachable with no `Resume`, the continuation of the clause was resumed. So
+  the `Return` of a clause does not abort the continuation (no unwinding).
+- The handlers of a frame (`henv`) and the `handle` marks agree: a mark with id `n` has
+  the clauses of a handler of the fragment, each pair `(e, n)` of an `henv` names the
+  effect of the handler of that mark, and each id is below `nextId`. So `findHandler`
+  finds a clause of the fragment. With no mark, a `perform` of an effect that is not a
+  standard effect is a fault.
+- A `perform` gives data arguments (the shapes of the parameters of the clause) and
+  waits for a value of the shape of its destination; the check compares each `perform`
+  of `(e, op)` with each clause of `op` of each handler of `e`.
+
+First cut of step B.2 (decided 2026-12-12). In the corpus, 2 programs have only clauses
+that resume at the start of the clause, and 20 more have clauses with statements before
+the `resume` in the entry block. So the first cut takes these clauses:
+- The entry block of a clause body ends with `resume` of its `Kont` local. Its statements
+  are statements of the fragment (no call: a call is a terminator). So while the
+  continuation of the clause is fresh, the clause frame is the top frame, at its entry
+  block, directly above its `clause` mark. The other continuations of the state hold no
+  frame.
+- The stack invariant has two forms: no fresh continuation (the chain of step A, with
+  the rule for a `clause` mark of a continuation that has resumed), or one fresh
+  continuation `k` whose parked frames `P` give the chain `P ++ fs` (the stack at the
+  `perform`), with the clause frame on top of `.clause k :: fs`.
+- A statement of the clause keeps the parked frames: their cells are cells of the state
+  (`IsCell` reads `contFrames`) and not cells of the top frame.
+- `perform` of a `once` operation of an effect that is not a standard effect, with data
+  arguments; `findHandler` finds the clause from the chain (the ids of the marks go down
+  and are below `nextId`).
+- `resume` of the fresh continuation puts `P` on top of the clause frame, which waits at
+  its `resume` for the result of the handled body (`WTerm`), above the resumed `clause`
+  mark (`ClauseDone`).
+
+As built (step B.2, parts 1 and 2):
+- `Calm` keeps the next handler id from getting smaller, and keeps the continuations up
+  to `ContsSame` (the same frames and kind; the state stays, or a continuation that is
+  not fresh is dropped). The frame lemmas take `ContsSame` (tactic `conts_same`).
+- `Chain` carries the handlers of each frame: a code frame has the handlers of the frame
+  above it; a `handle` mark adds one handler (`MarkOk`: the mark is of a `handle` of the
+  fragment, its id is below `nextId` and above the ids of the outer handlers). A closure
+  keeps the handlers of the frame that made it (`KeptOk`, `FnArg`, `ValCall`), so a call
+  keeps the rule.
+- `Chain` has a rule for a `clause` mark of a continuation that has resumed and holds no
+  frame (`ClauseDone`): the frame below waits at the `handle` for the clause body.
+  `MarkList` has the clause mark; `deliver_clause` drops the continuation, and
+  `stack_return` goes through the mark. `WTerm` has a frame that waits at a `resume` for
+  the handled body.
+
+As built (step B.2, part 3):
+- `StackInv` has two forms: `StackInv0` with no fresh continuation (`NoFresh`: each
+  continuation is resumed or dropped, holds no frame and is `once`), or `FreshInv`. In
+  `FreshInv` the top frame is a clause frame at the entry block of its body, and the
+  block ends with a `resume` whose argument has the shape `vk` (`ResumeAt`). Below it are
+  the clause mark of continuation `k` and the frame that waits at the `handle`. `k` is
+  the only fresh continuation; it holds the parked frames: the frame that waits at the
+  `perform` (`Parked`, a value of shape `vk` goes to its destination), then the frames
+  and the `handle` mark, which make a chain down to the frame at the `handle`. The frames
+  of the stack and of the continuation have no cell in common.
+- `LinFoot` keeps the live linear ids of the cells of the continuation frames too, and
+  `stmt_at` (a statement step, split from `step_at`) keeps the frame at its block. So a
+  statement of the clause keeps `FreshInv` (`stack_fresh_stmt`, `fresh_below`). The
+  `resume` at the end of the block is not yet of the fragment, so `stack_step` has no
+  other step in the fresh form.
+
+As built (step B.2, part 4):
+- `callFrag` takes a `resume` of a whole continuation local with a value, whose argument
+  has a shape and whose destination is a whole local. `ProgFrag.handle` adds a check of
+  each `resume` of a clause body (`resumesB`): its destination fits the result of the
+  handled body (`RetOk`). `MarkOk` names the handled body of the mark, and `FreshInv`
+  says that the clause body is a clause of the mark.
+- A step of a task keeps `Steady` (the view of the scheduler and the flow), not `Calm`:
+  a `resume` changes the continuations.
+- `stack_resume`: the `resume` of the fresh continuation in the fresh form. The argument
+  goes to the parked frame at the `perform` (`deliver_drop`), which goes on at its next
+  block. The clause frame waits at its `resume` for the handled body, below the `handle`
+  mark of the parked frames and above its resumed `clause` mark (`chain_ins`). After it
+  no continuation is fresh (`noFresh_resume`). A `resume` of another continuation is a
+  fault (`safe_resume_done`), and so is a `resume` with no fresh continuation
+  (`stack_resume_done`).
+- Mutations m9d (no `RetOk` check of a `resume`), m9e (no `Kont` shape of the
+  continuation local), m9f (no value in the continuation local).
+- Not done yet: the `perform` step (part 5). Until then, no program has a fresh
+  continuation, and the yield does not change.
+
+As built (step B.2, part 5):
+- The machine finds the mark of a handler with the pure function `findH` (the old
+  `findHandler` loop, with the same behavior; the differential runner sees no change).
+  `findH_some`: the mark is the first mark with its id on the stack, of a handler of
+  the effect in the handlers of the frame, and the clause is a clause of the mark.
+- `chain_find`: in a chain, the first mark with an id of the handlers of the top frame
+  is the mark of a handler of the effect (`MarkOk`, the ids of the handlers decrease).
+  The frame below the mark waits for each clause body of the handler (part 5a).
+- `Clause.lean`: `ClauseOk` (a clause body with parameters, no capability local, one
+  continuation local `kl` of the continuation shape, plain locals, no reference to `kl`
+  with a value at the entry), `run_mkFrameKont`, `clause_entry` (the frame invariant of
+  the clause frame at its entry, with the cells `cEntryC` and the values `cEntryI`),
+  `run_perform`.
+- `ProgFrag.perform` (check `performB`): a `perform` through a whole capability local
+  with a value, of a `once` operation of an effect that is not a standard effect, with
+  arguments of shapes and a destination of a shape `vk`. Each clause of each handler of
+  the effect for the operation has a body of the fragment of `ClauseOk`, with parameters
+  of the shapes of the arguments, whose entry block ends with a `resume` of an argument
+  of the shape `vk` (`ResumeAt`). `callFrag` takes the `perform`.
+- `stack_perform` (`Perform.lean`): the step from `StackInv0` with no fresh
+  continuation at a `perform`. With no mark, the operation goes to the root handlers:
+  a fault for an effect that is not standard (`safe_rootOp`). A capability whose mark
+  is not on the stack is a fault. Else the frames from the mark up become the fresh
+  continuation (the parked frame `Parked`), and the clause frame goes on top of a clause
+  mark: `FreshInv`. `stack_step` is in `Perform.lean` and takes the `perform` case
+  first.
+- Mutations m9h (a standard effect), m9i (a `multi` operation), m9j (a reference to the
+  continuation local at the entry), m9k (no `resume` at the end of the entry block),
+  m9l (arguments of other shapes).
+- Counts: 629 bodies in the scalar fragment, 398 in the program fragment (98 with a
+  call).
+- What part 5 leaves: a clause body with a call or a branch before its `resume`, a
+  `perform` with no capability local (`.Row`), `multi` operations, upvars of clause
+  bodies (step C), and the unwinder (step D).
+
+### As built (step B.2, part 6: a `perform` through an effect row)
+
+- A `perform` can name its effect with an effect row (`CapOperand.Row e`), with no
+  capability local. `capEff` (`Block.lean`) gives the effect of the operand: the row, or
+  the effect of a whole capability local with a value. `CapAt` is its meaning, and
+  `capEff_sound` proves it. `capOps` gives the cell operations of the operand.
+  `callFrag`, `ProgFrag.perform` and `performB` use them.
+- `performRest` takes the capability id as an `Option`, as the machine does: with no
+  capability, there is no check of the mark. `run_perform_row` is the run of the
+  terminator for a row. `stack_perform` does the two cases first, then goes on as before.
+- Mutations m9m (a field of a capability local) and m9n (a result into a field).
+- Counts: 664 bodies in the scalar fragment, 410 in the program fragment (103 with a
+  call). `weftir why` now gives the `perform` reasons: 17 bodies first stop at a
+  capability field.
+
+### Plan of step D (the unwinder)
+
+`weftir pwhy` (part 6) gives the first reason why a body of the scalar fragment is
+out of the program fragment. The reasons of M9 are: `Fail.fail` with no handler (10
+bodies), `multi` operations (10), `Log` and `Clock.now` (7), clause bodies that do not
+resume at the end of their entry block (8). Each body of the corpus has a cleanup block
+(the `UnwindExit` block), and 798 of 1268 bodies have a terminator with an unwind
+successor. So each unwinding runs cleanup chains. Parts:
+
+1. Cleanup blocks in the scalar fragment: a frame in chain mode (`chain = true`) at a
+   cleanup block runs `Dead`, `Goto`, `UnwindValue` and `UnwindKont` of locals with no
+   live linear value and no fresh continuation, and `UnwindExit` (the frame ends, its
+   cells are freed, and nothing goes to the unwinding). The analyses already annotate
+   the cleanup blocks: their edges are in `succs`.
+2. The stack in an unwinding (`UnwInv`): an `.unwind fs [] after true []` frame whose
+   frames `fs` are code frames that wait at a terminator of the fragment, with a chain
+   down. `unwindStep` and `unwindFrame` keep it, and the last step does `after`.
+3. `Fail.fail` with no handler (`rootOp`, `abortTask`), and the end of the task
+   (`finishTask`).
+4. Clauses that end with a fresh continuation (`dropNow`: its frames unwind).
+5. Live linear values at an unwinding: `on abort` (`runOnAbort`), and the `linFault`
+   UB is excluded by a check that each linear local live at an unwind successor has an
+   `on abort` function.
+
+### As built (step D, part 1)
+
+- `CellVal` says more: the cell of a local that is not an owning local, a `Vec` local or a
+  function local holds data with no linear id (`NoLin`). Only an owning local holds a
+  linear id. So `extractLinear` takes nothing out of such a value
+  (`run_extractLinear_noLin`).
+- `UnwindValue` of a whole local of a flat shape with a value is in `stmtFrag`; it keeps
+  the state (`run_unwindValue`).
+- `Unwind.lean`: `CFrag` (the cleanup blocks of a body are of the fragment, and, as a first
+  cut, the body has no `Vec`, owning or function local), `AtC` (a frame in chain mode at a
+  cleanup block), `stmtC_at` and `gotoC_step` (the steps of such a frame; the statement
+  step is `stmt_gen` in `Block.lean`, which `stmt_at` also uses), and `run_unwindExit`
+  (`UnwindExit` ends the frame as a `Return` does, `popState`, and the unwinding below it
+  gets no value).
+- `weftir cwhy`: the cleanup blocks of the bodies of the program fragment. Of 410 bodies,
+  355 have cleanup blocks of the fragment; 204 of them also have no `Vec`, owning or
+  function local.
+- Mutations m9o (an `UnwindValue` of a local with no value) and m9p (`NoLinD` with a
+  linear id).
+- Not yet: a check of `CFrag` in `progFragB` (it comes with part 2, with its mutations).
+
+### Design of step D, part 2 (the light invariant of an unwinding)
+
+`IsCell` reads the code frames of the stack and of the continuations. The frames of an
+`.unwind fs ..` frame are neither, so after `abortTask` their cells are not cells of the
+state, and `FrameInv` (with `OwnInv` and `RefAt`) does not hold for them. Part 2 does not
+change `IsCell`. A cleanup block of the first cut has only `Dead` and `UnwindValue` of a
+whole local, and ends with a `Goto` to a cleanup block or `UnwindExit`. These steps read
+no reference and write no cell: they drop and free cells. So an unwinding needs a light
+invariant (`UnwInv`), not `FrameInv`:
+
+- The frames: `[.unwind fs [] after pre []]`, or `.code g :: [.unwind ...]` with `g` in
+  chain mode at a cleanup block of the first cut. `W` is `g` (if there is one) then `fs`:
+  code frames and `handle` marks.
+- `OwnInv` of the state with the frames `W` (`{ s with frames := W }`), and
+  `List.Pairwise Disj W`: the cells of all frames of `W` are trees, with disjoint buffers,
+  and no two frames have a cell in common.
+- Each cell of a code frame of `W` holds a value with no linear id (`NoLin`): the first
+  cut takes bodies with no `Vec`, owning or function local (`CFrag.plain`).
+- Each code frame of `fs` that waits at a terminator with an unwind successor `p` comes to
+  a cleanup block `p` of the first cut. Each code frame of `W` owns no closure cell
+  (`owned = []`).
+- The task facts that `finishTask` needs (the current task, no blocked task).
+
+Steps: `Dead` (`endCell`: drop and free a cell of `g`), `UnwindValue` (no change),
+`Goto`, `UnwindExit` (`run_unwindExit`), and `unwindStep`: a code frame with a pad goes
+on the stack in chain mode; a code frame with no pad frees its cells; a `handle` mark
+does nothing; at the end, `after` runs (`finishTask` for an abort of the task). The
+`StackInv` of the stack gets a third case, `UnwInv`. Part 3 enters it from `rootOp` of
+`Fail` (`abortTask`), from a stack of `StackInv0 ∧ NoFresh` whose bodies are of the
+first cut.
+
+### As built (step D, part 2)
+
+- `Weft/Safety/UnwindInv.lean`. `FramesU env s W`: `OwnInv` of the state with the frames
+  `W` on the stack (`virt`), `List.Pairwise Disj W`, each frame a code frame of `FrameU`
+  (a body with light cleanup blocks, `LightBody`; no copy region; `owned = []`; each cell
+  holds a value with no linear id; no two locals with one cell) or a `handle` mark, and no
+  continuation with frames. `FramesU` does not read `s.frames`, so a change of the stack
+  keeps it.
+- `UnwInv`: the stack is `[.unwind fs [] after pre []]` with `FramesU s fs`, or
+  `[.code g, .unwind fs [] after true []]` with `g` in chain mode at a cleanup block
+  (`ChainAt`) and `FramesU s (g :: fs)`.
+- The steps: `dead_U` (`Dead` drops and frees the cell; the real state has `OwnInv`
+  from the virtual one, `own_real`), `unwindValue_U` (no change), `run_goto_chain`,
+  `run_unwindExit` with `framesU_pop` (the frames below keep `FramesU` after the own cells
+  of the frame are dropped), `run_unwindStep_frame` (no child task:
+  `run_childrenIn_nil`), `run_unwindFrame_pad` (a frame with a pad goes on the stack in
+  chain mode, `chainOf`) and `run_unwindFrame_free` (a frame with no pad, `NoPad`, frees
+  its own cells). `unw_stepA`, `unw_stepB` and `unw_step`: each step before the end of
+  the unwinding (`UnwEnd`) has no UB, keeps `UnwInv` and is `Steady`.
+- The Bool check `lightBodyB` (`lightBodyB_sound`). `weftir cwhy` marks the bodies:
+  368 of the 410 bodies of the program fragment are light; the other 42 have
+  `UnwindKont` (part 4).
+- Mutations m9q (`lightBlockB` takes any terminator), m9r (`FramesU` with no `disj`) and
+  m9s (`UnwindValue` of a field is light).
+- A change of the design: `StackInv` gets its third case in part 3, with the entry of the
+  unwinding (`rootOp` of `Fail`, `abortTask`) and its end (`finishTask`), because the end
+  of the task needs the task facts and the scheduler proof (`Run.lean`) reads the stack
+  (`stack_code`). Part 3 also checks that the cells of the stack hold no linear id at the
+  entry (bodies with no owning, `Vec` or function local, or values with no linear id).
+
+### As built (step D, part 3)
+
+- The clause mark of a continuation that is not fresh is a mark of an unwinding
+  (`MarkU`; `run_unwindFrame_clause`: the unwinder drops the continuation). Each frame of
+  the stack owns no closure cell: `Waits`, `Parked`, `StackInv0` and `FreshInv` have
+  `owned = []` (the frames of the fragment come from item calls and calls of closures
+  with no owned cell).
+- `UnwInv` is now `UnwInvA env after s`: the `after` of the unwinding is a parameter, and
+  the steps keep it. `UnwF env s`: an unwinding that ends the task (`.finish r`).
+- The entry (`Fail.lean`). `ProgFrag.perform` is a disjunction: a `once` operation of an
+  effect that is not standard (as before), or `FailOk`: a `perform` of the standard
+  effect `Fail` that no handler of the program takes, whose argument shapes have their
+  definitions in the type table (`adtsInL`), in a program whose bodies are all
+  `Abortable` (light cleanup blocks, and no `Vec`, owning or function local: `plainL`).
+  The Bool checks are `performUserB`, `failB` and `abortB`. `safe_rootOp_fail`: the root
+  handler makes the text of the argument (`showVal_safe`) and aborts the task.
+  `chain_U` and `waits_U` give `FrameU` for the frames that wait, `frameInv_U` for the
+  top frame, and `fail_framesU` gives `FramesU` for the whole stack. `stack_perform` now
+  ends in `FreshInv` or `UnwF`.
+- The end (`Task.lean`). `unwEnd_safe`: the last step of an unwinding with `.finish r`
+  ends the task (`finishTask`, a task with no scope); `Ended` has any task result.
+- `StackInv` (now in `Perform.lean`) has a third case, `UnwF`. `stack_step` takes the task
+  facts and `¬ UnwEnd s`; `task_step` takes `t.scope = none` and does the end. In
+  `Run.lean`, `stack_sim` and `stack_live` replace `stack_code` (an unwinding holds code
+  frames and marks), and `Fin` and `InQ` accept each task result (`mainProg` faults on a
+  failed task: no UB).
+- Mutations m9t (`FailOk` with no `Abortable`), m9u (no `adtsInL`) and m9v (no check of
+  the handlers); m9h, m9i and m9n now change `performUserB`.
+- Yield: no new body yet. `weftir pwhy` gives the `Fail` reasons: 5 bodies perform `Fail`
+  in a program that handles `Fail`, and 5 in a program with a body that is not
+  `Abortable` (a `Vec`, owning or function local). Parts 4 and 5 (fresh continuations
+  and linear values in an unwinding) make `Abortable` weaker.
+
+### Design of step D, part 4 (an unwinding on top of a stack)
+
+`weftir pwhy` gives only one body whose clause returns before a `resume`. The value of
+part 4 is the general form of the unwinding: a part of the stack unwinds, and the frames
+below it go on after it. A clause that ends with a fresh continuation, `with_timeout`
+(`timeoutUnwind`), a cancel and the failure of a child scope (M10) all have this form.
+
+- The state. `deliver` of the result of the clause frame to the clause mark of a fresh
+  continuation `k` takes the parked frames (`takeFrames`), marks `k` dropped (`dropNow`)
+  and pushes `.unwind W [] (.deliver v) false []` on `.code g :: fs`, where `g` waits at
+  the `handle` and `W = f0 :: Q ++ [handle mark]`.
+- The invariant `UnwInvR env after rest s`: `UnwInvA` with the frames `rest` below the
+  unwinding (part 3 is the case `rest = []`). `FramesU` gets the frames of the whole
+  stack: `FramesU env s (W ++ rest)`, so the ownership invariant and `Disj` cover the
+  frames of the unwinding and the frames below together. A step of the unwinding keeps
+  the cells of `rest` (`Keeps`), so `chain_keep` keeps the `Chain` of `rest`.
+- The lemmas of part 2 take the frames of the virtual state apart from the frames of the
+  unwinding (`virt s (.code f :: more ++ rest)`).
+- The end: `unwindStep` with `fs = []` and `.deliver v` pops the unwinding and delivers
+  `v` to `g` (`deliver_handle`/`deliver_code`): the stack is `StackInv0` again. Then
+  `checkInterrupt` runs (no cancel, no timeout, no scope in the one-task run: the task
+  facts of `task_step`).
+- The check: the clause body ends its entry block with `Return` (`ReturnAt`), and the
+  bodies of `B` are `Abortable` (as `FailOk`).
+
+### As built (step D, part 4)
+
+- Part 4a (`UnwindInv.lean`). `UnwInvR env after rest s` is the invariant of an
+  unwinding on the frames `rest`; `UnwInvA` is the case `rest = []`. The lemmas of part 2
+  take the frames below (`own_real`, `dead_U`, `run_unwindFrame_free`), and `unw_step`
+  takes `rest`.
+- Part 4b. A step of an unwinding keeps the frames below it (`RestKeep`): the values of
+  their cells and of the capture cells, the heap size, the tables, the continuations up
+  to `ContsSame` and the next handler id (`keep_endState`; `dead_U` gives the heap size).
+- Part 4c (`ClauseRet.lean`). The check: `RetAbort` (Bool check `retAbortB`): the entry
+  block of the clause body ends with `Return`, and each body of `B` is `Abortable`.
+  `ProgFrag.perform` and `FreshInv` take `ResumeAt ∨ RetAbort`. `run_clause_return`: the
+  `Return` of the clause frame moves the result out, ends the frame and gives the result
+  to the clause mark; `deliver_clause_fresh`: `deliver` drops the fresh continuation and
+  pushes the unwinding of its frames (`freshDrop`). `stack_clause_ret`: the state after it
+  has the new case `UnwD` of `StackInv`: `UnwInvR` with the frame `g` at the `handle` and
+  the frames below it, `Waits` and `Chain` for `g`, and the result fits the destination
+  of `g`. `FramesU` of the new unwinding comes from `FramesU` with the clause frame on top
+  (`framesU_pop`). `unwD_step`: a step of the unwinding keeps `UnwD` (`RestKeep`,
+  `waits_keep`, `chain_keep`). `unwD_end`: the last step gives the result to `g`
+  (`deliver_waits`), and `checkInterrupt` does nothing (`safe_checkInterrupt`: the task
+  is not cancelled and no timeout expired); the stack is `StackInv0` again. `stack_step`
+  and `task_step` take the task facts `t.cancel = false` and `s.expired = []`.
+- Mutations m9w (`retAbortB` with no `Abortable` check), m9x (`isRetB` takes any
+  terminator), m9y (`RetAbort` with no `Abortable`), m9z (`unwD_end` with no cancel fact);
+  m9k now changes the `resumeAtB || retAbortB` check.
+- Yield: the corpus has one clause that returns before a `resume`
+  (`clause_no_resume`), in a body with a `Vec` (not `Abortable`). The new interpreter
+  program `clause_return_unwind` has a clause that returns while the handled body waits in
+  a call: its 5 bodies are in the program fragment (now 669 scalar, 415 program, 105 with
+  a call), and the differential test runs it (161 of 161 the same).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

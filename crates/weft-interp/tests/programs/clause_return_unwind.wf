@@ -1,0 +1,23 @@
+// A clause that does not resume returns a value while its continuation is
+// fresh. The frames of the handled body unwind, and the value of the clause is
+// the value of the `handle` (Track M, M9 step D part 4).
+effect Stop { fn stop(code: u64) -> u64 }
+
+fn inner(x: u64) -> u64 / Stop {
+    let y = x + 1
+    stop(y) + 100
+}
+
+fn run() -> u64 {
+    handle Stop {
+        fn stop(code) { code * 2 }
+    } in {
+        let a = 3
+        inner(4) + a
+    }
+}
+
+fn main() / io {
+    let r = run()
+    print("r {r}")
+}

@@ -121,7 +121,7 @@ fn each_interpreter_program_gives_its_output_with_the_ir_engine() {
             );
         }
     }
-    assert_eq!(count, 62, "the number of interpreter programs");
+    assert_eq!(count, 63, "the number of interpreter programs");
     assert!(failures.is_empty(), "{failures}");
 }
 

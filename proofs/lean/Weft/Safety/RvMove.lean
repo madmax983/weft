@@ -21,7 +21,7 @@ locals. No reference local with a value can point to a local that is moved
 (stage M6, `freeOf`). -/
 def opKindM (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
   | .Move p =>
-    if p.proj.isEmpty && i.has p.local && freeOf (targets tys bd) i p.local then
+    if p.proj.isEmpty && i.has p.local && freeOf (targets tys bd) i p.local && !keptL bd p.local then
       kindOf tys bd p.local
     else none
   | o => opKind tys bd i o
@@ -75,11 +75,11 @@ theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨⟨hp, hi⟩, hfree⟩ := hc
+      obtain ⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩ := hc
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ :=
-        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) hfree
+        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) (kontOf_of_kind h) hfree (by simpa using hkp)
       rw [h] at hk'; cases hk'
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv, run_kill_use]

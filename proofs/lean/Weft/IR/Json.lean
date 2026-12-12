@@ -8,7 +8,7 @@ namespace Weft.IR.Json
 open Lean (Json FromJson ToJson fromJson? toJson)
 
 /-- The version of the JSON form that this reader knows (`weft_ir::json::VERSION`). -/
-def version : Nat := 3
+def version : Nat := 4
 
 /-- Reads a document. Fails on a parse error, a shape error or another version. -/
 def parseDoc (text : String) : Except String Doc := do

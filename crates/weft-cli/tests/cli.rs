@@ -144,7 +144,7 @@ fn facts_frame_prints_the_ir_the_facts_and_the_frame() {
     let out = cmd(&["facts", "--frame", "tests/programs/02_bad.wf"]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     let (ir, rest) = out.text.split_once('\n').expect("the IR line");
-    assert!(ir.starts_with("{\"version\":3,"), "{ir}");
+    assert!(ir.starts_with("{\"version\":4,"), "{ir}");
     assert!(rest.contains("// facts of `bad`"), "{rest}");
     assert!(rest.contains("cfg_edge(n"), "{rest}");
     // The tables of the frame.
@@ -170,7 +170,7 @@ fn ir_json_prints_the_whole_program() {
     assert_eq!(all.code, 0, "{}", all.stderr);
     assert!(
         all.text.starts_with(
-            "{\"version\":3,\"no_runtime\":false,\"user_externs\":[],\"tys\":{\"tys\":[\"Unit\""
+            "{\"version\":4,\"no_runtime\":false,\"user_externs\":[],\"tys\":{\"tys\":[\"Unit\""
         ),
         "{}",
         all.text
@@ -187,6 +187,18 @@ fn ir_json_prints_the_whole_program() {
     let one = cmd(&["ir", "--json", file, "dangle"]);
     assert_eq!(one.code, 1);
     assert!(one.stderr.contains("give no FUNCTION"), "{}", one.stderr);
+}
+
+#[test]
+fn ir_json_gives_the_types_of_the_environments() {
+    // Each closure of this file has one capture, a local of a known type.
+    let file = "tests/programs/110_capture_by_value.wf";
+    let all = cmd(&["ir", "--json", file]);
+    assert_eq!(all.code, 0, "{}", all.stderr);
+    let start = all.text.find("\"envs\":[[").expect("envs");
+    let rest = &all.text[start + "\"envs\":[[".len()..];
+    let id = &rest[..rest.find(']').expect("end of the first environment")];
+    assert!(id.parse::<u32>().is_ok(), "{}", &all.text[start..]);
 }
 
 #[test]

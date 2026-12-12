@@ -268,6 +268,16 @@ structure Env where
 abbrev M := ExceptT Stop (StateM State)
 
 def fault {α} (m : String) : M α := throw (.fault m)
+
+/-- The start of the message of a misuse of a linear value. -/
+def linearTag : String := "linear: "
+
+/-- A misuse of a linear value (`ub_linear`, stage M8): a consume of a value that is not
+live, or an unwinding that meets a live linear value with no `on abort`. It is UB for
+M-SAFE (no checked program comes here). The interpreter reports it as a fault; on a
+program that the checker rejects, the differential runner takes UB as a match of any
+end (the message starts with `linearTag`). -/
+def linFault {α} (m : String) : M α := throw (.ub (linearTag ++ m))
 def ub {α} (m : String) : M α := throw (.ub m)
 
 /-- The bound on the depth of a recursion of the machine over values and frames
@@ -827,7 +837,7 @@ def unwindLin (env : Env) (v : Val) : M Bool := do
       return true
     | some (.live, false) =>
       let ty := (env.tys.adts[a]?.map (·.name)).getD "?"
-      fault s!"a linear value of type `{ty}` has no `on abort`, so the unwinder cannot finish it"
+      linFault s!"a linear value of type `{ty}` has no `on abort`, so the unwinder cannot finish it"
     | _ => return false
   | .task t =>
     -- The runtime cancels the task: that is the `on abort` of a handle.
@@ -907,8 +917,8 @@ def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
     | .strct _ _ (some id) =>
       match (← get).lins[id]? with
       | some (.live, oa) => modify fun s => { s with lins := s.lins.set! id (.consumed, oa) }
-      | some (.aborted, _) => fault "a linear value was consumed after `on abort` finished it"
-      | some (.consumed, _) => fault "a linear value was consumed twice"
+      | some (.aborted, _) => linFault "a linear value was consumed after `on abort` finished it"
+      | some (.consumed, _) => linFault "a linear value was consumed twice"
       | none => ub "no such linear value"
     | _ => pure ()
   | .Uninit _ => pure ()
@@ -1652,20 +1662,32 @@ def isStd (env : Env) (e : EffectId) : Bool :=
   | some d => !d.identity.contains '.'
   | none => false
 
-/-- The mark and the clause for an operation (`find_handler`): the index of the
-mark on the stack, the clause, and the handlers outside the mark. -/
+/-- The frame is the `handle` mark with id `h`. -/
+def isMark (h : Nat) : SFrame → Bool
+  | .handle id _ _ => id == h
+  | _ => false
+
+/-- The mark and the clause for an operation in the frames `frames`, from the handlers
+`henv` (`find_handler`): the index of the mark on the stack, the clause, and the
+handlers outside the mark. -/
+def findH (frames : List SFrame) (eff : EffectId) (op : OpIdx) :
+    HEnv → Option (Nat × Clause × HEnv)
+  | [] => none
+  | (e, h) :: hs =>
+    if e != eff then findH frames eff op hs else
+    match frames.findIdx? (isMark h) with
+    | none => findH frames eff op hs
+    | some idx => match frames[idx]? with
+      | some (.handle _ cls outer) => match cls.find? (·.op == op) with
+        | some cl => some (idx, cl, outer)
+        | none => findH frames eff op hs
+      | _ => findH frames eff op hs
+
+/-- The mark and the clause for an operation (`find_handler`), from the frames of the
+state. -/
 def findHandler (eff : EffectId) (op : OpIdx) (henv : HEnv) :
     M (Option (Nat × Clause × HEnv)) := do
-  let frames := (← get).frames
-  for (e, h) in henv do
-    if e != eff then continue
-    let idx? := frames.findIdx? fun f => match f with
-      | .handle id _ _ => id == h
-      | _ => false
-    let some idx := idx? | continue
-    if let some (.handle _ cls outer) := frames[idx]? then
-      if let some cl := cls.find? (·.op == op) then return some (idx, cl, outer)
-  return none
+  return findH (← get).frames eff op henv
 
 /-- A `Duration` argument (`dur_arg`). -/
 def durArg (v : Val) : M Nat := do

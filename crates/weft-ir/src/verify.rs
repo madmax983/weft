@@ -2373,6 +2373,30 @@ fn source_ty(p: &Program, tys: &TyTable, c: &crate::ClosureDecl, src: &Place) ->
     }
 }
 
+/// Returns the type of each field of the environment of each closure of `p`.
+///
+/// The type of field `k` is the place type of `env.k` in the closure body, or `None`
+/// where the verifier cannot find it. Track M reads them from the JSON form
+/// (`json::to_json`, field `envs`).
+#[must_use]
+pub fn env_tys(p: &Program, tys: &TyTable) -> Vec<Vec<Option<TyId>>> {
+    p.closures
+        .iter()
+        .map(|c| {
+            c.captures
+                .iter()
+                .map(|cap| {
+                    let src = source_ty(p, tys, c, &cap.source)?;
+                    match cap.mode {
+                        CaptureMode::ByRef => tys.find(&Ty::Ref(src)),
+                        _ => Some(src),
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Returns true if the source of capture `k` of closure `c` holds plain data: the
 /// properties of a whole local, or of the capture of the maker that the source
 /// names, or else the type.

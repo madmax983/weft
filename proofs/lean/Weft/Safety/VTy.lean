@@ -2,7 +2,7 @@
 The value types of the fragment (Track M, stage M5).
 
 `VTy` is the shape of a value that the fragment holds in a cell: an integer, a bool,
-the unit, a tuple, a struct with no linear record, or an enum, with the shapes of
+the unit, a tuple, a struct, a linear struct (M8) or an enum, with the shapes of
 their parts. `vtyOf` gives the shape of a type of the table (with the types of its
 parameters), and `ValOk k v` says that value `v` has shape `k`. A value with a
 shape is data (`Data`): `dropVal` frees nothing and keeps the state.
@@ -29,7 +29,22 @@ inductive VTy where
   /-- A `Vec` with elements of shape `k` (M6 part 4). The value is the address of a
   heap buffer; `ValOk` does not read the heap (see `bufs`). -/
   | vec (k : VTy)
+  /-- A struct of a linear type with fields of shapes `ks` (M8). The value has a linear
+  id. A copy of it is not in the fragment (the shape is not flat). -/
+  | lin (a : AdtId) (ks : List VTy)
+  /-- A capability of effect `e` (M9): the value `.cap e id` names a handler instance.
+  It is data. -/
+  | cap (e : EffectId)
+  /-- A continuation (M9): the value `.kont k` names continuation record `k`. It is
+  not data (`noVec` is false): only the `Kont` local of a clause holds it, and no
+  statement reads or writes it. -/
+  | kont
   deriving Repr, Inhabited
+
+/-- The linear id of a value: the id of a struct with a linear record (M8). -/
+def linIdOf : Val → Option Nat
+  | .strct _ _ l => l
+  | _ => none
 
 mutual
 def ValOk : VTy → Val → Prop
@@ -42,6 +57,9 @@ def ValOk : VTy → Val → Prop
   | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
   | .vec _, .vec _ => True
+  | .lin a ks, .strct a' vs l => l.isSome ∧ a' = a ∧ ValOks ks vs
+  | .cap e, .cap e' _ => e' = e
+  | .kont, .kont _ => True
   | _, _ => False
 def ValOks : List VTy → List Val → Prop
   | [], [] => True
@@ -55,7 +73,7 @@ end
 
 mutual
 def VTy.depth : VTy → Nat
-  | .tuple ks | .strct _ ks => depths ks + 1
+  | .tuple ks | .strct _ ks | .lin _ ks => depths ks + 1
   | .enm _ kss => depthss kss + 1
   | .vec k => k.depth + 1
   | _ => 0
@@ -75,6 +93,9 @@ def VTy.eqb : VTy → VTy → Bool
   | .strct a ks, .strct a' ks' => a == a' && eqbs ks ks'
   | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
   | .vec k, .vec k' => k.eqb k'
+  | .lin a ks, .lin a' ks' => a == a' && eqbs ks ks'
+  | .cap e, .cap e' => e == e'
+  | .kont, .kont => true
   | _, _ => false
 def eqbs : List VTy → List VTy → Bool
   | [], [] => true
@@ -99,6 +120,9 @@ theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
   | .strct a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
   | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
   | .vec k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
+  | .lin a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
+  | .cap e => by simp [VTy.eqb]
+  | .kont => rfl
 theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
   | [] => rfl
   | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
@@ -111,12 +135,20 @@ instance : DecidableEq VTy := fun a b =>
   if h : a.eqb b then isTrue (VTy.eqb_eq a b h) else isFalse (by
     intro e; subst e; exact h (VTy.eqb_refl a))
 
-/-- Data: a scalar, a reference, no value, or a tuple, a struct with no linear record or an enum
-of data, to depth `n`. -/
+/-- Data: a scalar, a reference, no value, a function value that owns no cell (M7), a
+continuation (M9: its frames are in the table of continuations, not in the heap), or a
+tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
+`dropVal` of a linear struct frees nothing: the linear table is not the heap. -/
 def Data : Nat → Val → Prop
-  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _ => True
-  | n + 1, .tuple vs | n + 1, .strct _ vs none | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ => True
+  | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
+
+/-- A closure value is data when it owns no cell (its kept cells stay, M7 part 2). -/
+@[simp] theorem data_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
+    Data n (.closure c cs os h) ↔ os = [] := by
+  cases n <;> cases os <;> simp [Data]
 
 theorem run_forIn_noop {α β} (s : State) (xs : List α) (acc : β)
     (F : α → β → M (ForInStep β))
@@ -149,10 +181,7 @@ theorem run_dropVal_data : ∀ (n fuel : Nat) (v : Val) (s : State), Data n v �
       rfl
     cases v with
     | tuple vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
-    | strct a vs l =>
-      cases l with
-      | none => simp only [dropVal.go, run_bind, go vs hv]; rfl
-      | some _ => simp [Data] at hv
+    | strct a vs l => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | _ => first | rfl | simp [Data] at hv
 
@@ -165,10 +194,7 @@ theorem data_mono : ∀ (n m : Nat) (v : Val), Data n v → n ≤ m → Data m v
     obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
     cases v with
     | tuple vs => exact fun x hx => ih m x (h x hx) (by omega)
-    | strct a vs l =>
-      cases l with
-      | none => exact fun x hx => ih m x (h x hx) (by omega)
-      | some _ => simp [Data] at h
+    | strct a vs l => exact fun x hx => ih m x (h x hx) (by omega)
     | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
     | _ => simp_all [Data]
 
@@ -177,7 +203,7 @@ mutual
 def VTy.noVec : VTy → Bool
   | .tuple ks | .strct _ ks => noVecs ks
   | .enm _ kss => noVecss kss
-  | .vec _ => false
+  | .vec _ | .lin _ _ | .kont => false
   | _ => true
 def noVecs : List VTy → Bool
   | [] => true
@@ -189,8 +215,10 @@ end
 
 mutual
 theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → Data k.depth v
-  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h => by
+  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
+  | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [Data]
+  | .kont, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
     rename_i vs
@@ -204,7 +232,7 @@ theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v �
     cases v <;> try exact h.elim
     rename_i a' j vs
     exact fun x hx => data_of_variantOk kss j vs hn h.2 x hx
-  | .vec _, _, hn, _ => by simp [VTy.noVec] at hn
+  | .vec _, _, hn, _ | .lin _ _, _, hn, _ => by simp [VTy.noVec] at hn
 theorem data_of_valOks : ∀ (ks : List VTy) (vs : List Val), noVecs ks = true → ValOks ks vs →
     ∀ x ∈ vs, Data (depths ks) x
   | [], [], _, _, x, hx => by cases hx
@@ -241,21 +269,25 @@ def vtyOf : Nat → STy → Option VTy
     match STy.unfold tys 64 s with
     | some (.Int _, _) => some .int
     | some (.Bool, _) => some .bool
+    | some (.Cap e, _) => some (.cap e)
+    | some (.Cont _ _, _) => some .kont
     | some (.Unit, _) => some .unit
     | some (.Tuple ts, env) => (ts.toList.mapM fun t => vtyOf n (.mk t env)).map .tuple
     | some (.Adt a args, env) =>
       match tys.adts[a]? with
       | some d =>
-        if d.linear then none else
         let argEnv := args.toList.map fun x => STy.mk x env
         match d.kind with
         | .Struct fs =>
           if fs.any (·.place) then none
-          else (fs.toList.mapM fun fd => vtyOf n (.mk fd.ty argEnv)).map (.strct a)
+          else (fs.toList.mapM fun fd => vtyOf n (.mk fd.ty argEnv)).map
+            (if d.linear then .lin a else .strct a)
         | .Enum vs =>
+          if d.linear then none else
           (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
             (.enm a)
         | .Extern .. =>
+          if d.linear then none else
           if d.lang == some .String then some .str
           else if d.lang == some .Duration then some .dur
           else if d.lang == some .Vec then
@@ -334,6 +366,58 @@ theorem vecOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
       | vec e => simp [VTy.flat, VTy.noVec] at h
       | _ => rfl
 
+/-- Local `l` holds a continuation (M9): its type is a continuation type. Only the
+`Kont` local of a clause has this type. -/
+def kontOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some .kont => true
+    | _ => false
+  | none => false
+
+/-- The shape of a continuation local is `kont`. -/
+theorem kontOf_eq {tys : Tys} {bd : Body} {l : LocalId} (h : kontOf tys bd l = true) :
+    ∃ d, bd.locals[l]? = some d ∧ vtyOf tys 16 (.mk d.ty []) = some .kont := by
+  unfold kontOf at h
+  cases hd : bd.locals[l]? with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    simp only [hd] at h
+    refine ⟨d, rfl, ?_⟩
+    cases hv : vtyOf tys 16 (.mk d.ty []) with
+    | none => rw [hv] at h; cases h
+    | some k => rw [hv] at h; cases k <;> first | rfl | cases h
+
+/-- A local whose type has a shape other than `kont` (or no shape) is not a
+continuation local. -/
+theorem kontOf_false {tys : Tys} {bd : Body} {l : LocalId}
+    (h : ∀ d, bd.locals[l]? = some d → vtyOf tys 16 (.mk d.ty []) ≠ some .kont) :
+    kontOf tys bd l = false := by
+  cases hk : kontOf tys bd l with
+  | false => rfl
+  | true =>
+    obtain ⟨d, hd, hv⟩ := kontOf_eq hk
+    exact absurd hv (h d hd)
+
+theorem kontOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : kontOf tys bd l = false := by
+  refine kontOf_false fun d hd hv => ?_
+  unfold kindOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  split at h
+  · rename_i hf; simp [VTy.flat, VTy.noVec] at hf
+  · cases h
+
+theorem kontOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : kontOf tys bd l = false := by
+  refine kontOf_false fun d hd hv => ?_
+  unfold vecOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  cases h
+
 /-- Data to depth `flatDepth` (or no value): `dropVal` frees nothing. -/
 def Flat (v : Val) : Prop := Data flatDepth v
 
@@ -346,6 +430,154 @@ theorem flat_moved : Flat .moved := by simp [Flat, Data]
 theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
     Flat v :=
   data_mono _ _ _ (data_of_valOk k v hd.2 h) hd.1
+
+/-- A value with no linear part to depth `n` (M9 step D): data whose structs have no
+linear id. `extractLinear` takes nothing out of it. -/
+def NoLinD : Nat → Val → Prop
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ => True
+  | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinD n x
+  | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinD n x
+  | _, _ => False
+
+@[simp] theorem noLinD_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
+    NoLinD n (.closure c cs os h) ↔ os = [] := by
+  cases n <;> cases os <;> simp [NoLinD]
+
+theorem run_extract_many (f : Nat) (vs : List Val) (s : State)
+    (h : ∀ x ∈ vs, StateT.run (ExceptT.run (extractLinear.go f x)) s = (.ok (x, []), s)) :
+    ∀ (acc : Array Val × List Val),
+    StateT.run (ExceptT.run (forIn (m := M) vs acc fun x __s => do
+        let __x ← extractLinear.go f x
+        pure (ForInStep.yield (__s.fst.push __x.fst, __s.snd ++ __x.snd)))) s =
+      (.ok (acc.1 ++ vs.toArray, acc.2), s) := by
+  induction vs with
+  | nil => intro acc; simp; rfl
+  | cons x xs ih =>
+    intro acc
+    simp only [List.forIn_cons, run_bind, h x (List.mem_cons_self ..), run_pure]
+    rw [ih (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+    simp
+
+theorem run_extractLinear_noLin : ∀ (n fuel : Nat) (v : Val) (s : State), NoLinD n v → n < fuel →
+    StateT.run (ExceptT.run (extractLinear.go fuel v)) s = (.ok (v, []), s) := by
+  intro n
+  induction n with
+  | zero =>
+    intro fuel v s hv hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    cases v <;> simp_all [NoLinD] <;> first | rfl | (subst hv; rfl) | (rename_i os _ ; subst hv; rfl)
+  | succ n ih =>
+    intro fuel v s hv hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    have hm : ∀ vs : List Val, (∀ x ∈ vs, NoLinD n x) →
+        ∀ x ∈ vs, StateT.run (ExceptT.run (extractLinear.go f x)) s = (.ok (x, []), s) :=
+      fun vs h x hx => ih f x s (h x hx) (by omega)
+    cases v with
+    | tuple vs =>
+      simp only [extractLinear.go, run_bind, run_extract_many f vs s (hm vs hv), run_pure]
+      simp
+    | enm a k vs =>
+      simp only [extractLinear.go, run_bind, run_extract_many f vs s (hm vs hv), run_pure]
+      simp
+    | strct a vs l =>
+      obtain ⟨rfl, hv⟩ := hv
+      simp only [extractLinear.go, run_bind, run_extract_many f vs s (hm vs hv), run_pure]
+      simp
+    | _ => simp_all [NoLinD] <;> first | rfl | (subst hv; rfl) | (rename_i os _ ; subst hv; rfl)
+
+theorem noLin_mono : ∀ (n m : Nat) (v : Val), NoLinD n v → n ≤ m → NoLinD m v := by
+  intro n
+  induction n with
+  | zero => intro m v h _; cases v <;> simp_all [NoLinD]
+  | succ n ih =>
+    intro m v h hm
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    cases v with
+    | tuple vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | strct a vs l => exact ⟨h.1, fun x hx => ih m x (h.2 x hx) (by omega)⟩
+    | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | _ => simp_all [NoLinD]
+
+mutual
+theorem noLin_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → NoLinD k.depth v
+  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
+  | .cap _, v, _, h => by
+    cases v <;> first | exact h.elim | simp [NoLinD]
+  | .kont, _, hn, _ => by simp [VTy.noVec] at hn
+  | .tuple ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i vs
+    exact fun x hx => noLin_of_valOks ks vs hn h x hx
+  | .strct a ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' vs l
+    obtain ⟨rfl, -, h⟩ := h
+    exact ⟨rfl, fun x hx => noLin_of_valOks ks vs hn h x hx⟩
+  | .enm a kss, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' j vs
+    exact fun x hx => noLin_of_variantOk kss j vs hn h.2 x hx
+  | .vec _, _, hn, _ | .lin _ _, _, hn, _ => by simp [VTy.noVec] at hn
+theorem noLin_of_valOks : ∀ (ks : List VTy) (vs : List Val), noVecs ks = true → ValOks ks vs →
+    ∀ x ∈ vs, NoLinD (depths ks) x
+  | [], [], _, _, x, hx => by cases hx
+  | k :: ks, v :: vs, hn, h, x, hx => by
+    simp only [noVecs, Bool.and_eq_true] at hn
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact noLin_mono _ _ _ (noLin_of_valOk k x hn.1 h.1)
+        (by simp only [depths]; exact Nat.le_max_left _ _)
+    · exact noLin_mono _ _ _ (noLin_of_valOks ks vs hn.2 h.2 x hx)
+        (by simp only [depths]; exact Nat.le_max_right _ _)
+  | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => h.elim
+theorem noLin_of_variantOk : ∀ (kss : List (List VTy)) (j : Nat) (vs : List Val),
+    noVecss kss = true → VariantOk kss j vs → ∀ x ∈ vs, NoLinD (depthss kss) x
+  | [], _, _, _, h, _, _ => h.elim
+  | ks :: kss, 0, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact noLin_mono _ _ _ (noLin_of_valOks ks vs hn.1 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_left _ _)
+  | ks :: kss, j + 1, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact noLin_mono _ _ _ (noLin_of_variantOk kss j vs hn.2 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_right _ _)
+end
+
+/-- `extractLinear` of a value of a flat shape takes nothing out and keeps the state. -/
+theorem run_extractLinear_flat {k : VTy} {v : Val} (s : State) (hk : k.flat) (hv : ValOk k v) :
+    StateT.run (ExceptT.run (extractLinear v)) s = (.ok (v, []), s) :=
+  run_extractLinear_noLin k.depth deepFuel v s (noLin_of_valOk k v hk.2 hv)
+    (Nat.lt_of_le_of_lt hk.1 (by decide))
+
+
+
+
+/-- No linear id in the value, to depth `flatDepth` (M9 step D): the value of a cell of a
+local that does not own a linear value (`CellVal`). -/
+def NoLin (v : Val) : Prop := NoLinD flatDepth v
+
+theorem noLinD_data : ∀ (n : Nat) (v : Val), NoLinD n v → Data n v := by
+  intro n
+  induction n with
+  | zero => intro v h; cases v <;> simp_all [NoLinD, Data]
+  | succ n ih =>
+    intro v h
+    cases v with
+    | tuple vs => exact fun x hx => ih x (h x hx)
+    | strct a vs l => exact fun x hx => ih x (h.2 x hx)
+    | enm a k vs => exact fun x hx => ih x (h x hx)
+    | _ => simp_all [NoLinD, Data]
+
+theorem NoLin.flat {v : Val} (h : NoLin v) : Flat v := noLinD_data _ _ h
+
+theorem noLin_moved : NoLin .moved := by simp [NoLin, NoLinD]
+
+theorem noLin_ref (p : Ptr) : NoLin (.ref p) := by simp [NoLin, NoLinD]
+
+theorem noLin_kont (k : Nat) : NoLin (.kont k) := by simp [NoLin, NoLinD]
+
+theorem noLin_of_valOk' {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) : NoLin v :=
+  noLin_mono _ _ _ (noLin_of_valOk k v hd.2 h) hd.1
 
 theorem valOk_int {v : Val} : ValOk .int v ↔ ∃ i, v = .int i := by
   cases v <;> first
