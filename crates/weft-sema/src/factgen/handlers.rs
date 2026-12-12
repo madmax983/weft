@@ -4602,6 +4602,185 @@ pub fn map_stored(
     out
 }
 
+/// The `resume` nodes of the clauses of handler `h` (capability `cap`,
+/// nodes of the handled body `nodes`) whose run a later run of a waiting
+/// clause copies.
+///
+/// A run of clause `X` waits in its `resume` while the handled body runs.
+/// If the handled body then runs clause `Y` of `h` again (a run node of `Y`
+/// that a run node of `X` reaches), and `Y` waits at a `multi` operation of
+/// a handler outside `Y`, a later resume of that operation copies the
+/// frames of the handled computation, also the frame of the run of `X`. So
+/// each `resume` of `X` can resume more than once (`multi_at`, W0503).
+///
+/// A node of `Y` waits so if it is a `multi` node of the facts (a `multi`
+/// operation of a handler of a caller), or if it performs through a
+/// capability whose clause can resume more than once (`clause_multi`) and
+/// whose handled body (`handled`) is not inside `Y`. Only the clauses that
+/// a run node runs count ([`ClauseRun`]). A perform of `cap` with no clause
+/// run (a call into a function that performs) counts as a run of each
+/// clause of `h`.
+fn copied_resumes(
+    t: (&Program, &Index),
+    cx: &CopyCx,
+    (h, cap): (HandlerId, CapId),
+    nodes: &HashSet<NodeId>,
+) -> Vec<NodeId> {
+    let (p, ix) = t;
+    let Some(d) = p.handlers.get(h.index()) else {
+        return Vec::new();
+    };
+    let all: Vec<BodyId> = d.clauses.iter().map(|&(_, c)| c).collect();
+    // The nodes of each clause body (with the bodies that splice into it).
+    let clause_nodes = |cb: BodyId| -> HashSet<NodeId> {
+        let bodies: Vec<BodyId> = ix
+            .subtree(cb)
+            .into_iter()
+            .filter(|&b| splice_root(p, b) == cb)
+            .collect();
+        let out: HashSet<NodeId> = ix.nodes(&bodies).map(|&(_, n)| n).collect();
+        out
+    };
+    let waits = |cb: BodyId| {
+        clause_nodes(cb).iter().any(|q| {
+            cx.multi_at.contains(q)
+                || cx.caps_at.get(q).into_iter().flatten().any(|c| {
+                    cx.clause_multi.contains(c)
+                        && cx.handled.get(c).is_none_or(|&hb2| !inside(p, hb2, cb))
+                })
+        })
+    };
+    let waiting: BTreeSet<BodyId> = all.iter().copied().filter(|&c| waits(c)).collect();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    // The clauses of `h` that each run node in the handled body runs.
+    let mut runs: HashMap<NodeId, BTreeSet<BodyId>> = HashMap::new();
+    for r in cx
+        .runs_of
+        .get(&h)
+        .into_iter()
+        .flatten()
+        .filter(|&&(n, _)| nodes.contains(&n))
+    {
+        runs.entry(r.0).or_default().insert(r.1);
+    }
+    for &n in cx.performs_of.get(&cap).into_iter().flatten() {
+        if nodes.contains(&n) && !runs.contains_key(&n) {
+            runs.insert(n, all.iter().copied().collect());
+        }
+    }
+    // The nodes of the handled body that reach a run node of a waiting
+    // clause (the run node too): one search back from these run nodes.
+    let mut reach: HashSet<NodeId> = HashSet::new();
+    let mut work: Vec<NodeId> = runs
+        .iter()
+        .filter(|(_, ys)| ys.iter().any(|y| waiting.contains(y)))
+        .map(|(&n, _)| n)
+        .collect();
+    while let Some(n) = work.pop() {
+        if !reach.insert(n) {
+            continue;
+        }
+        work.extend(
+            cx.pred
+                .get(&n)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|m| nodes.contains(m) && !reach.contains(m)),
+        );
+    }
+    // The clauses whose run a later run of a waiting clause copies.
+    let mut copied: BTreeSet<BodyId> = BTreeSet::new();
+    for (r, xs) in &runs {
+        let later = cx
+            .succ
+            .get(r)
+            .into_iter()
+            .flatten()
+            .any(|m| nodes.contains(m) && reach.contains(m));
+        if later {
+            copied.extend(xs.iter().copied());
+        }
+    }
+    let mut out = Vec::new();
+    for cb in copied {
+        let ns = clause_nodes(cb);
+        out.extend(
+            cx.resumes_of
+                .get(&cap)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|n| ns.contains(n)),
+        );
+    }
+    out
+}
+
+/// The tables of the facts of one function that [`copied_resumes`] reads,
+/// made one time for all the handlers of the function.
+struct CopyCx {
+    /// The `multi_at` nodes.
+    multi_at: HashSet<NodeId>,
+    /// The `clause_multi` capabilities.
+    clause_multi: HashSet<CapId>,
+    /// The handled body of the handler of each capability.
+    handled: HashMap<CapId, BodyId>,
+    /// The capabilities of the `performs_at` rows of each node.
+    caps_at: HashMap<NodeId, Vec<CapId>>,
+    /// The `performs_at` nodes of each capability.
+    performs_of: HashMap<CapId, Vec<NodeId>>,
+    /// The `resumes_at` nodes of each capability.
+    resumes_of: HashMap<CapId, Vec<NodeId>>,
+    /// The run node and the clause of each [`ClauseRun`] of each handler
+    /// that is not at `Post`.
+    runs_of: HashMap<HandlerId, Vec<(NodeId, BodyId)>>,
+    /// The successors of each node (`cfg_edge`).
+    succ: HashMap<NodeId, Vec<NodeId>>,
+    /// The predecessors of each node (`cfg_edge`).
+    pred: HashMap<NodeId, Vec<NodeId>>,
+}
+
+impl CopyCx {
+    fn new(p: &Program, facts: &FnFacts, hx: &Handlers) -> Self {
+        let mut cx = Self {
+            multi_at: facts.multi_at.iter().copied().collect(),
+            clause_multi: facts.clause_multi.iter().copied().collect(),
+            handled: hx
+                .ids
+                .iter()
+                .filter_map(|(&h, &(_, cap))| p.handlers.get(h.index()).map(|d| (cap, d.handled)))
+                .collect(),
+            caps_at: HashMap::new(),
+            performs_of: HashMap::new(),
+            resumes_of: HashMap::new(),
+            runs_of: HashMap::new(),
+            succ: HashMap::new(),
+            pred: HashMap::new(),
+        };
+        for &(n, c) in &facts.performs_at {
+            cx.caps_at.entry(n).or_default().push(c);
+            cx.performs_of.entry(c).or_default().push(n);
+        }
+        for &(n, c) in &facts.resumes_at {
+            cx.resumes_of.entry(c).or_default().push(n);
+        }
+        for r in hx.runs.iter().filter(|r| !r.post) {
+            cx.runs_of
+                .entry(r.handler)
+                .or_default()
+                .push((r.node, r.clause));
+        }
+        for &(a, b) in &facts.cfg_edge {
+            cx.succ.entry(a).or_default().push(b);
+            cx.pred.entry(b).or_default().push(a);
+        }
+        cx
+    }
+}
+
 /// The rest of the handled body at each `Resume` of a clause (see the
 /// module text).
 ///
@@ -4666,6 +4845,8 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     // `body_multi`: a node of the handled body can resume more than once,
     // so a `resume` of a clause is a `multi` point (`multi_at` by the rule of
     // the spec, W0503).
+    let copy_cx = CopyCx::new(p, facts, hx);
+    let mut copied: Vec<NodeId> = Vec::new();
     for (&h, &(_, cap)) in &hx.ids {
         let Some(hb) = p.handlers.get(h.index()).map(|d| d.handled) else {
             continue;
@@ -4674,7 +4855,10 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
         if multi.iter().any(|n| nodes.contains(n)) {
             facts.body_multi.push(cap);
         }
+        copied.extend(copied_resumes((p, &ix), &copy_cx, (h, cap), &nodes));
     }
+    // The `resume` nodes of the clauses whose run a later run copies.
+    facts.multi_at.extend(copied);
     if hx.resumes.is_empty() {
         return Ok(());
     }
