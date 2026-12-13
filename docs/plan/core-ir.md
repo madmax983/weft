@@ -15334,6 +15334,62 @@ After the merge with #300 (main d1be91e1): borrowing 4950 to 4954, both
 After the merge with #301: borrowing 4955 to 4959, both 4696 to 4700,
 functions 2306 to 2310, the soundness gap 53 to 50.
 
+### Reads of a linear value in another body (track P)
+
+The bucket "a linear value that another body shares" had 5 bodies in the
+soundness gap (main 58b82cfa with #302). The glue (`one_body` in
+`factgen/eff_embed.rs`) put a body out when a fact of a linear value of
+one of its frames (`rebound_at`, `overwrites`, `moved_at` or `uses`) is at
+a node of another body. In three of the five bodies the other body only
+reads the value: `print(tx.id)` in a closure body (`71_closure_modes`
+`reads_only`, `72_linear_drops` `closure_reads`) or in a clause body
+(`72_linear_drops` `clause_reads`). These are `uses` facts only.
+
+The soundness argument is `thm_glue_effects_all`
+(`proofs/link/src/glue_link.rs`). Its premises are the verified checks
+only: `eff_refines`, `eff_check` and `eff_moves_rest` on each body with a
+map, `eff_cover` and `eff_rest`. No premise is about which body holds a
+fact. A node of the other body is in the map of that body, so the
+certificate of that body decides the node. The value has no slot in that
+body, so its model does not decide W0302 for it (`spec_uam_on_model`),
+and `eff_moves_rest` checks `use_after_move` there on the facts. A read
+does not change the value, so the mirror of the body of the value needs
+no instruction for it. If the other body has no map, it is not proved,
+and the function is not proved.
+
+The fix is glue, behind the guard: a `uses` fact of a linear value of a
+frame at a node in no frame of the body (and not the value node of an
+abort) no longer puts the body out. The body then gets the reason of
+before (`relaxed`) if its mirror fails `eff_check`, and `eff_refines`
+decides. A `uses` fact in a frame of the body outside the frame of the
+value, and each `rebound_at` (other than a copy), `overwrites` and
+`moved_at` fact in another body, still put the body out. No model change
+and no new theorem.
+
+A read after a move in a clause (`clause_after_move` in the test) has a
+`uses` fact at the `perform` that runs the clause. The mirror has no use
+there, so `eff_moves_rest` rejects the body on the facts, with the W0302
+of the checker. This is a rejection, not a disagreement. No corpus body
+has this shape: the corpus ceiling of the rejections on the facts only
+stays 0.
+
+Test: `a_read_of_a_linear_value_in_another_body_is_in_the_fragment`
+(`crates/weft-check/tests/eff_embed.rs`). `closure_reads` and
+`clause_reads` are in, and the mutations of the corpus test make the check
+fail on each. Mutation: a `uses` fact in another body that puts the body
+out again makes the test fail. The guard: `clause_moves` (the clause moves
+the value) stays out with the reason of before.
+
+Left in the bucket (2): `153_partial_linear` `clause_whole` (the clause
+destructures and moves the value: a `moved_at` fact in another body) and
+`270_rerun_clause_copy` `once_only` body 1 (a `resume` that passes up only
+the capabilities of the handled body: a model change).
+
+Coverage (on main 58b82cfa): effects 5227 to 5231, both 4696 to 4700,
+functions 2306 to 2309, the soundness gap 53 to 50. 0 disagreements.
+After the merge with #302 (main 403df915): both 4700 to 4704, functions
+2310 to 2313, the soundness gap 50 to 47.
+
 ### Stores through a dereference that a later node reads (track P)
 
 The bucket "a kill that is not a binding or the end of a version" had 4
@@ -15381,6 +15437,8 @@ that a closure keeps, or a reference into the object of an `Rc` handle).
 
 Coverage (on main 403df915): borrowing 4959 to 4960, both 4700 to 4701,
 functions 2310 to 2311, the soundness gap 50 to 49. 0 disagreements.
+After the merge with #303 (main a3bfa3de): both 4704 to 4705, functions
+2313 to 2314, the soundness gap 47 to 46.
 
 ## 7. Estimates and risks
 
