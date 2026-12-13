@@ -3824,3 +3824,52 @@ fn a_copy_of_the_frames_borrows_through_the_copied_handle() {
         Some("a kill that is not a binding or the end of a version")
     );
 }
+
+/// A function item constant into a local that later holds a closure value
+/// (`docs/plan/core-ir.md` 6, "Function items as closure values"). In
+/// `113_returned_closures` `field_of`, `h = H { f: noop }` and then
+/// `h.f = || print(r.hp)`: the function item `noop` is a closure value with
+/// no captures, so `h` is a closure value, and the copy `_0 = copy h`
+/// copies the closure value of `h.f`. The body is in only if the mirror holds and
+/// refines the facts. Mutation: with no copy into the result, the result
+/// is unbound where the return reads it, and the check fails.
+#[test]
+fn a_function_item_is_a_closure_value_with_no_captures() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/113_returned_closures.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("field_of").unwrap_or_else(|e| panic!("`field_of` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The copy `_0 = copy h` copies the closure value of `h.f`.
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::CopyClo { dst: 0, .. })),
+        "no copy of the closure value into the result"
+    );
+    // With no copy of the closure value at `_0 = copy h`, the result is
+    // unbound where the return reads it.
+    let mut bad = body("field_of").expect("in");
+    for d in &mut bad.nodes {
+        if matches!(d.instr, EmbedInstr::CopyClo { dst: 0, .. }) {
+            d.instr = EmbedInstr::Nop;
+        }
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a result with no copy that the check does not see"
+    );
+}
