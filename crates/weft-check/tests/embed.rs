@@ -3280,3 +3280,70 @@ fn values_with_no_reference_of_the_body_bind_a_new_parameter() {
         Some("a binding that is not in the fragment")
     );
 }
+
+/// A call result with a wildcard group, or more groups, whose root a node
+/// of the body starts (`docs/plan/core-ir.md` 6, "Results into a local
+/// that the body starts"). No new parameter can point into such a local,
+/// so the result is a choice of a borrow of each group at the `Ret` node,
+/// and below a wildcard group a loop that goes down one child group at a
+/// time (`descend`). The callee gives a reference that is valid when it
+/// returns. `173_maker_results` `reads_only` and
+/// `reference_after_the_run`, and `165_store_through_held_ref` `main`, are
+/// in. Mutation: the exit of the loop set to `Nop` leaves the result
+/// unbound, and the check fails.
+#[test]
+fn a_result_into_a_started_local_is_a_borrow_at_each_depth() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let makers = read("173_maker_results.wf");
+    let held = read("165_store_through_held_ref.wf");
+    for (src, name) in [
+        (&makers, "reads_only"),
+        (&makers, "reference_after_the_run"),
+        (&held, "main"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The loop head: a `Nop` whose first successor is the exit (a copy)
+        // and whose other successors go one child group down.
+        let head = (0..m.nodes.len())
+            .find(|&n| {
+                matches!(m.nodes[n].instr, EmbedInstr::Nop)
+                    && m.nodes[n].succs.len() > 1
+                    && m.nodes[n].succs[1..]
+                        .iter()
+                        .all(|&s| matches!(m.nodes[s].instr, EmbedInstr::Child { .. }))
+            })
+            .unwrap_or_else(|| panic!("{name}: no loop below a wildcard group"));
+        let exit = m.nodes[head].succs[0];
+        assert!(matches!(m.nodes[exit].instr, EmbedInstr::Copy { .. }));
+        let mut bad = body(src, name).expect("in");
+        bad.nodes[exit].instr = EmbedInstr::Nop;
+        bad.nodes[exit].kill.clear();
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: the loop with no exit binding"
+        );
+    }
+}
