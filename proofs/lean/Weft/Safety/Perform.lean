@@ -788,7 +788,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact safe_mono _ s _ _ (stack_scope env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         blk hblk hst sc dest n u hkd hnf.frames hO hid hfo) fun _ _ h =>
           ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_ok hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
-    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO) ?_
+    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hso) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,

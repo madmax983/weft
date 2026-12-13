@@ -96,7 +96,7 @@ theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s
       | none => none) = none
     rcases e : s.scopes[sid]? with _ | sc
     · rfl
-    · simp [hso sid sc e]
+    · simp [(hso sid sc e).1]
 
 /-- `sleepFor` blocks the task with one timer. -/
 theorem run_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)

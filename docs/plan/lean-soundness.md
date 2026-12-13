@@ -1769,6 +1769,17 @@ Yield: 698 scalar (a `Scope` terminator is now a leaf of the scalar fragment) / 
 program, the same: each scope body of the corpus spawns a task (step 3d). 336 theorems;
 mutations m10j-m10l (scope destination, scope local kind, scope body in the fragment).
 
+**As built (step 3c.3).** A `ScopeWait ⟨x, []⟩` terminator is a step inside the frame
+(`termFrag`, `step_at`, `run_scopeWait_term` in `Block.lean`): `x` has a value and is a
+scope capability local, so `ScpsAt` gives a cell with `.scope sid` and `sid < size`. In
+the first cut each scope is clean (`ScopeClean`: no failure and no child task, since the
+fragment has no `spawn`). `ScopesOk` (now in `Inv.lean`) says that all scopes are clean,
+and `ScopesUp` keeps it. Then the wait does not block and goes to its next block.
+`step_at`, `stack_inner` and `stack_step0` take `ScopesOk s`. Step 3d (spawn) changes
+`ScopeClean` to allow children. Yield: 700 scalar / 466 program (156 with a call);
+mutations m10m (clean scope with children), m10n (`ScopeWait` on a local that is not a
+scope capability).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

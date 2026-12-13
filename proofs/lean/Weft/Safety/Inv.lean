@@ -1928,20 +1928,29 @@ theorem Calm.p {s s' : State} (h : Calm s s') : CalmP s s' := ⟨h.1, .inl h.2.1
 
 theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
 
+/-- A scope with no failure and no child task (M10 part 3: the first cut has no `spawn`). -/
+def ScopeClean (sc : Weft.Sem.ScopeRec) : Prop := sc.failure = none ∧ sc.children = []
+
 /-- The table of scopes after a step of a task (M10 part 3): it does not get smaller,
-and a scope with no failure before has no failure after. -/
+and if all scopes are clean before, all scopes are clean after. -/
 def ScopesUp (a b : Array Weft.Sem.ScopeRec) : Prop :=
   a.size ≤ b.size ∧
-    ((∀ (x : Nat) (sc : Weft.Sem.ScopeRec), a[x]? = some sc → sc.failure = none) →
-      ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), b[x]? = some sc → sc.failure = none)
+    ((∀ (x : Nat) (sc : Weft.Sem.ScopeRec), a[x]? = some sc → ScopeClean sc) →
+      ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), b[x]? = some sc → ScopeClean sc)
+
+/-- Each scope is clean (`ScopeClean`): no failure and no child task (first cut of M10
+part 3: a program of the fragment that uses scopes does not abort and does not spawn).
+Then `checkInterrupt` finds no scope to unwind, and a `ScopeWait` does not wait. -/
+def ScopesOk (s : State) : Prop :=
+  ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → ScopeClean sc
 
 theorem ScopesUp.refl (a : Array Weft.Sem.ScopeRec) : ScopesUp a a := ⟨Nat.le_refl _, id⟩
 
 theorem ScopesUp.trans {a b c : Array Weft.Sem.ScopeRec} (h1 : ScopesUp a b) (h2 : ScopesUp b c) :
     ScopesUp a c := ⟨Nat.le_trans h1.1 h2.1, fun h => h2.2 (h1.2 h)⟩
 
-/-- A new scope with no failure keeps `ScopesUp`. -/
-theorem ScopesUp.push (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec) (hr : r.failure = none) :
+/-- A new clean scope keeps `ScopesUp`. -/
+theorem ScopesUp.push (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec) (hr : ScopeClean r) :
     ScopesUp a (a.push r) := by
   refine ⟨by simp, fun h x sc e => ?_⟩
   rw [Array.getElem?_push] at e

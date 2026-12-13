@@ -606,7 +606,7 @@ theorem safe_checkInterrupt (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]
       | none => none) = none
     rcases e : s.scopes[sid]? with _ | sc
     · rfl
-    · simp [hso sid sc e]
+    · simp [(hso sid sc e).1]
 
 theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)

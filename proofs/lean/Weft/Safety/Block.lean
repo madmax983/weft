@@ -152,6 +152,7 @@ integer or a bool of the fragment (a copy, or a move of a whole local). -/
 def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Goto _ => true
   | .Switch on _ _ => keyKind (opKindM tys bd i on)
+  | .ScopeWait ⟨x, px⟩ _ _ _ => px.isEmpty && i.has x && scpOf tys bd x
   | _ => false
 
 /-- A copy or a move of a whole reference local with a value: an argument for a
@@ -596,7 +597,29 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
   cases tk with
   | Goto _ => exact ⟨fun _ h => (by cases h), fun _ => rfl⟩
   | Switch on _ _ => exact ⟨usesOnly_operand on, fun _ => rfl⟩
+  | ScopeWait p orphans _ _ =>
+    refine ⟨usesOnly_append (usesOnly_place p) ?_, fun _ => rfl⟩
+    intro op hop
+    obtain ⟨l, _, rfl⟩ := List.mem_map.mp hop
+    exact ⟨l, rfl⟩
   | _ => simp [termFrag] at h
+
+theorem run_derefVal_scope (sid : Nat) (s : State) :
+    StateT.run (ExceptT.run (derefVal (.scope sid))) s = (.ok (.scope sid), s) := rfl
+
+/-- A `ScopeWait` on a clean scope (no failure, no child task) goes to its next block. -/
+theorem run_scopeWait_term (env : Env) (bd : Body) (s : State) (f : Frame) (x : LocalId)
+    (orphans : Array LocalId) (n : BlockId) (u : Option BlockId) (a : Addr) (sid : Nat)
+    (sc : ScopeRec) (ht : TopIs s f) (hpl : PlainLocal f x a)
+    (hv : s.heap[a]? = some (some (.scope sid))) (hsc : s.scopes[sid]? = some sc)
+    (hcl : ScopeClean sc) :
+    StateT.run (ExceptT.run (execTerm env bd (.ScopeWait ⟨x, #[]⟩ orphans n u))) s =
+      StateT.run (ExceptT.run (goto env n)) s := by
+  have hall : StateT.run (ExceptT.run (List.allM isDone [])) s = (.ok true, s) := rfl
+  unfold execTerm
+  simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f x a 99999 ht hpl,
+    run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
+    hcl.2, hcl.1, hall, ↓reduceIte]
 
 /-- A statement step of a frame at block `blk` of body `bd` whose statements are of the
 fragment: no UB, and the frame invariant holds at the next statement (M9 step D: for a
@@ -685,7 +708,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       blk.term.kind.leaves = false)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
-      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size)
+    (hso : ScopesOk s) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s' := by
@@ -761,6 +785,17 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         left
         exact ⟨(x, b), Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hf), rfl⟩
       · exact hga s1 hinv1 hf1 other (by simp [TermKind.normalSuccs])
+    | ScopeWait p orphans n u =>
+      obtain ⟨x, px⟩ := p
+      simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff] at htf
+      obtain ⟨⟨rfl, hhas⟩, hsp⟩ := htf
+      obtain ⟨a, sid, ha, hv, hlt'⟩ := hinv.scps x hhas hsp
+      have hsc : s.scopes[sid]? = some s.scopes[sid] := Array.getElem?_eq_getElem hlt'
+      refine (safe_congr _ _ s _ (run_scopeWait_term env bd s f x orphans n u a sid _ ⟨fs, hfr⟩
+        (plain_of_inv hinv ha) hv hsc (hso sid _ hsc))).mpr ?_
+      refine hga s ?_ (foot_refl f s) n (by simp [TermKind.normalSuccs])
+      rw [TermKind.initOps, run_usesOnly _ _ (usesOnly_readOps _)]
+      exact hinv
     | _ => simp [termFrag] at htf
 
 /-! ### The check -/

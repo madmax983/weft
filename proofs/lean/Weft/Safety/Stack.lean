@@ -1320,7 +1320,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = [])
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
-    (hnc : contFrames s = []) (hO : Others s) :
+    (hnc : contFrames s = []) (hO : Others s) (hso : ScopesOk s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   -- Each cell of the stack is an address of the heap.
@@ -1339,7 +1339,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun l caps hl j hj k b ps hek hrf hb' => by
         rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb') hnr
       (fun l a h _ hb => ⟨a, (.inl ⟨_, by rw [hfr]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr h⟩), hb⟩)
-      (hP.clo f.body bd hB hb f.block) hlt0)
+      (hP.clo f.body bd hB hb f.block) hlt0 hso)
 
 /-- A continuation of `s'` is a continuation of `s` up to `ContSame`. -/
 theorem ContsSame.back {s s' : State} (hc : ContsSame s s') {j : Nat} {r' : ContRec}
@@ -2901,7 +2901,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨e1, -, e3⟩ := h4 a (lt_of_capture hinv.own hca)
     exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩
   have hsteady : Steady s R :=
-    ⟨⟨_, hRv, .push _ _ rfl⟩, .inl hRf⟩
+    ⟨⟨_, hRv, .push _ _ ⟨rfl, rfl⟩⟩, .inl hRf⟩
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
@@ -2999,9 +2999,6 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     · intro w hw l₁ l₂ a ha₁ ha₂
       exact hdf w hw l₁ l₂ a ((cellOf_code f l₁ a).mpr ((cellOf_code f1 l₁ a).mp ha₁)) ha₂
 
-/-- No scope has a failure (first cut of M10 part 3: a program of the fragment that uses
-scopes does not abort, so no child fails). Then `checkInterrupt` finds no scope to unwind. -/
-def ScopesOk (s : State) : Prop := ∀ (x : Nat) (sc : ScopeRec), s.scopes[x]? = some sc → sc.failure = none
 
 theorem ScopesOk.of_view {s s' : State} (hv : schedView s' = schedView s) (h : ScopesOk s) :
     ScopesOk s' := by
@@ -3016,7 +3013,7 @@ theorem ScopesOk.of_steady {s s' : State} (hv : Steady s s') (h : ScopesOk s) :
 /-- The goal of `checkInterrupt` at a `scope` frame: no scope has a failure (`h :
 ScopesOk _`), so the frame gives no scope to unwind. -/
 macro "scope_none " h:term : tactic =>
-  `(tactic| (split <;> (try split) <;> first | rfl | (rename_i sc e; have hf := $h _ sc e; simp [hf]) |
+  `(tactic| (split <;> (try split) <;> first | rfl | (rename_i sc e; have hf := ($h _ sc e).1; simp [hf]) |
     (exfalso; simp_all)))
 
 /-- Each frame is a code frame, a `handle` or `clause` mark, or a `scope` mark. -/
@@ -3778,7 +3775,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) :
+    (hO : Others s) (hso : ScopesOk s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -3845,12 +3842,12 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by
-          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO)
+          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO hso)
       intro blk' hblk' _
       rw [hblk] at hblk'; cases hblk'
       rw [hkd]; rfl
   · refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO)
+      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO hso)
     intro blk' hblk' he
     rw [hblk] at hblk'; cases hblk'
     exact absurd he hst
