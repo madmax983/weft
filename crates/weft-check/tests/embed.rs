@@ -3454,3 +3454,63 @@ fn a_store_through_a_dereference_binds_the_variable_that_a_later_node_reads() {
         "the store with no binding"
     );
 }
+
+/// A run of a closure value that gets the closure values that its `Kept`
+/// captures read (`docs/plan/core-ir.md` 6, "Runs of a closure value that
+/// keeps other closure values"). In program 220 the closure that `apply`
+/// runs keeps `h` (or `r6`): it reads the cell of `h` when it runs. The
+/// run is a `CallClo` that also gets the one closure variable of `h`, so
+/// the run passes the captured references of `h`. Mutation: the captured
+/// reference of `h` made mutable invalidates the reference that the body
+/// holds across the run (or the check of the facts fails).
+#[test]
+fn a_run_gets_the_closure_values_that_its_kept_captures_read() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/220_nested_known_refs.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("a component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    for name in ["ref_across_ok", "push_in_scope_ok", "timeout_item_slot_ok"] {
+        let m = body(name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The run of the closure that keeps another closure value.
+        let at = (0..m.nodes.len())
+            .find(|&n| matches!(&m.nodes[n].instr, EmbedInstr::CallClo { clos, .. } if clos.len() == 2))
+            .unwrap_or_else(|| panic!("{name}: no run with the kept closure value"));
+        assert!(m.nodes[at].uses.len() >= 2, "{name}");
+    }
+    // `ref_across_ok` holds `r = &v[0]` across the run. With a mutable
+    // capture of `v` in `h`, the run invalidates `r`.
+    let mut bad = body("ref_across_ok").expect("in");
+    let at = (0..bad.nodes.len())
+        .find(
+            |&n| matches!(&bad.nodes[n].instr, EmbedInstr::CallClo { clos, .. } if clos.len() == 2),
+        )
+        .expect("the run");
+    let EmbedInstr::CallClo { clos, .. } = &bad.nodes[at].instr else {
+        unreachable!()
+    };
+    let kept = clos[1];
+    for cap in bad.clos[kept].iter_mut().flatten() {
+        cap.1 = true;
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the run with a mutable kept capture"
+    );
+}
