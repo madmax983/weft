@@ -3274,11 +3274,9 @@ fn values_with_no_reference_of_the_body_bind_a_new_parameter() {
         !embed_errors(&bad).is_empty(),
         "the `None` result with no binding"
     );
-    // The guard: two operands that hold references.
-    assert_eq!(
-        body(&read("107_held_refs.wf"), "tuple_scalar").err(),
-        Some("a binding that is not in the fragment")
-    );
+    // Two operands that hold references: a choice of copies, only in the
+    // retry of `Retry::joins` (`an_aggregate_of_more_references_is_a_choice_of_copies`).
+    assert!(body(&read("107_held_refs.wf"), "tuple_scalar").is_ok());
 }
 
 /// A call result with a wildcard group, or more groups, whose root a node
