@@ -373,7 +373,19 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact hr'
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_⟩
+      fun w hw l' x hx => ?_, hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_⟩
+    rotate_right
+    · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
+      unfold ClauseDone
+      rw [hs'c, dropConts_get]
+      by_cases e : k = j
+      · subst e
+        rw [hk] at hr'; cases hr'
+        have hlt := lt_of_getElem? hk
+        simp only [true_and, hlt, ↓reduceIte]
+        exact ⟨_, rfl, by simp, rfl, hm'⟩
+      · simp only [e, false_and, ↓reduceIte]
+        exact ⟨r', hr', hst', hfr', hm'⟩
     · rw [hs'h, keep_endState_ot bd hFU1 w hw l' x hx]
       exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
         (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret
@@ -450,9 +462,15 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp [Ne.symm hx]
   have hgs : SFrame.code g ∈ s.frames ++ contFrames s := by
     rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)
+  have hkc : ∀ x : Addr, s.capture.getD x false = true →
+      Keeps s s' x ∧ s'.capture.getD x false = true := by
+    intro x hx
+    have hxb : x ≠ b0 := fun e => by
+      subst e; rw [hown.capC _ hcb0] at hx; cases hx
+    exact ⟨keeps_of_eq (hsh x hxb), by rw [hcapt]; exact hx⟩
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
-      linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_⟩
+      linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_, bgKeep_of_calmP hkc hcm⟩
     · exact (hO w hw y x hy).2 (.code g) hgs l ((cellOf_code g l x).mpr (e ▸ hbc))
     · rw [hxs, hcm.conts.frames] at hw
       rcases List.mem_append.mp hw with hw | hw
@@ -485,12 +503,6 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw l' x hx
     have hxb : x ≠ b0 := fun e => hdg w hw l l' x ((cellOf_code g l x).mpr (e ▸ hbc)) hx
     exact ⟨keeps_of_eq (hsh x hxb), by rw [hkept]⟩
-  have hkc : ∀ x : Addr, s.capture.getD x false = true →
-      Keeps s s' x ∧ s'.capture.getD x false = true := by
-    intro x hx
-    have hxb : x ≠ b0 := fun e => by
-      subst e; rw [hown.capC _ hcb0] at hx; cases hx
-    exact ⟨keeps_of_eq (hsh x hxb), by rw [hcapt]; exact hx⟩
   have hks : s'.kept.size ≤ s'.heap.size := by
     rw [hkept, hheap, storeCell_size]; exact hks0
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
@@ -545,7 +557,8 @@ after it. -/
 theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
     (he : ¬ UnwDEnd s) :
-    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersKept s s' := by
+    Safe (step env) s fun _ s' =>
+      (UnwD env tys B ann s' ∧ Still s s') ∧ OthersKept s s' ∧ BgKeep s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
     fun pre e => he ⟨v, g, fs, pre, e⟩) ?_
@@ -564,7 +577,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   refine ⟨⟨⟨v, g, fs, b, bd, l, n, k, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct, ?_, fun p hp => by rw [hnid]; exact hid p hp,
-    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others⟩
+    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others, hRK.bg⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
@@ -589,7 +602,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (h : UnwD env tys B ann s) (he : UnwDEnd s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = []) :
     Safe (step env) s fun _ s' =>
-      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' := by
+      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
+        BgKeep s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   obtain ⟨v', g', fs', pre, hfr⟩ := he
   obtain ⟨W, ⟨pre', hfr', hFU⟩ | ⟨g2, hfr', -⟩⟩ := hU
@@ -603,7 +617,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :
       M Unit) { s with frames := .code g :: fs' }
       (fun _ s' => ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
-        OthersKept s s' ∧ Others s') := by
+        OthersKept s s' ∧ Others s' ∧ BgKeep s s') := by
     have hsub : ∀ w ∈ (SFrame.code g :: fs'), w ∈ ({ s with frames := .code g :: fs' } : State).frames ∨
         w ∈ contFrames ({ s with frames := .code g :: fs' } : State) := fun w hw => .inl hw
     have hW1 : Waits env tys B ann { s with frames := .code g :: fs' } g fs' b :=
@@ -619,7 +633,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
     rintro _ s2 ⟨⟨h0, hcm⟩, hOS⟩
     have hOK : OthersKept s s2 := hOS.1
-    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2 (taskFrames_of_view hcm.1)
+    have hBG : BgKeep s s2 := hOS.2.2
+    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 (taskFrames_of_view hcm.1)
     have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
     have hS : Steady s s2 := hcm.steady
     refine safe_bind _ _ s2 _ (fun st s' => s' = s2 ∧ st = s2) ⟨rfl, rfl⟩ ?_
@@ -639,8 +654,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact chain_code ws3 _ _ hc2 w hw
       refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2) ?_
       rintro _ _ rfl
-      exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2⟩
-    · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2⟩
+      exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG⟩
+    · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
       pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl

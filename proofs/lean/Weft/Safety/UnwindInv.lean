@@ -891,6 +891,14 @@ theorem RestKeep.others {rest : List SFrame} {s s' : State} (h : RestKeep rest s
   fun w hw l a ha => ⟨keeps_of_eq (h.2.2.2.2.2.2.2.2 w hw l a ha), by rw [h.2.2.1],
     linKeepAt_of_eq h.2.2.2.2.1⟩
 
+/-- A step that keeps the frames `rest` keeps the background facts of the stacks of the
+other tasks. -/
+theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s') :
+    BgKeep s s' :=
+  ⟨fun a ha => ⟨keeps_of_eq (h.2.1 a ha), by rw [h.2.2.2.1]; exact ha⟩,
+    Nat.le_of_eq h.2.2.2.2.2.1.size.symm, Nat.le_of_eq h.2.2.2.2.2.2.1.symm,
+    fun _ hj => hj.keep h.2.2.2.2.2.1⟩
+
 /-- In an unwinding the cells of the other tasks are addresses of the heap and no cells
 of the frames of the stack. -/
 theorem unwInvR_others {env : Env} {after : After} {rest : List SFrame} {s : State}

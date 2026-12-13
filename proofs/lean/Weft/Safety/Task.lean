@@ -226,7 +226,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s)
     (htm : s.timers = []) (hO : Others s) :
     Safe (step env) s fun _ s' =>
-      ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s') ∧
+      ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s'))) ∨ Ended s s' ∨
         Slept env tys B ann s s' := by
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s

@@ -392,7 +392,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by show s1.tasks[s1.cur]? = some t; rw [hsv.1, hsv.2.1]; exact ht) hvs
       (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨.failed msg, _, .inl ⟨false, rfl, ?_⟩⟩,
         hcm1.still.trans ⟨rfl, rfl⟩⟩, othersKept_of_foot hfr hO
-          (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl, fun w hw y a hy => ?_⟩
+          (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl, fun w hw y a hy => ?_,
+        (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) => let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p :
+          BgKeep s s1)⟩
     rotate_left
     · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
       rcases List.mem_append.mp hw with hw | hw
@@ -617,7 +619,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact inv_move h1 ⟨_, rfl⟩ hf1c hf1e hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl) hf1h
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
-        (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_⟩
+        (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, hcapk, hctR, hRn,
+        hcdR⟩
       have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
           w ∈ s.frames ++ contFrames s := fun w hw => by
         rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
@@ -734,10 +737,11 @@ def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     UnwD env tys B ann s
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
-values, and `Others` holds after the step. -/
+values, `Others` holds after the step, and the background facts of their stacks
+keep (`BgKeep`). -/
 theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
-    OthersKept s s' ∧ Others s' :=
-  ⟨h.1, hO.step' h.1 h.2 (taskFrames_of_view hs.1)⟩
+    OthersKept s s' ∧ Others s' ∧ BgKeep s s' :=
+  ⟨h.1, hO.step' h.1 h.2.1 (taskFrames_of_view hs.1), h.2.2⟩
 
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
@@ -751,7 +755,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) :
     Safe (step env) s fun _ s' =>
-      (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s') ∧
+      (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s')) := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu⟩ | hD
   · by_cases hro : RootAt env tys ann s
@@ -781,13 +785,13 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1⟩)), h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1⟩,
+      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1⟩)), h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg⟩,
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s
     · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex)
         fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, h.2, .inr h.1.1⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2, unwInvR_others hU⟩, .inl h.1.2.2⟩
+      exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩, .inl h.1.2.2⟩
 
 end Weft.Safety
