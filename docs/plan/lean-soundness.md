@@ -1654,6 +1654,38 @@ look at the heap.
   2d.4 the timers of N tasks; 2d.5 `runAll_safe` and the main theorem on the new
   invariant (the old single-task invariant is its case with one task).
 
+**As built (steps 2d.4 and 2d.5).** `RunN.lean` has the scheduler with N tasks.
+- *Between two rounds* `SchedN s`: the current task is a task, no simulation, no
+  expired timeout, no fresh continuation, `Sep`, `OwnInv`, `TaskInv` of each task,
+  the run queues (`QInv`: each entry is a ready task, no entry twice, each ready task
+  is in a queue) and the timers (`TmInv`: each timer wakes a task with `()`, each
+  asleep task has a timer with its `waitSeq`).
+- *In a quantum* `RunInv s` (= `RunBase` and the stack of the running task): the other
+  tasks keep `TaskInv` (`taskInv_step`), and the flow is `cont`, or `preempt` with
+  `StackInv0`, `NoFresh` and `PreMoveS`. A step that changes the flow gives
+  `PreMoveS` (step 2d.4a, `FlowPM`): a preempted task is not at a body entry.
+- *States that differ only in the scheduler part* (`SchedEq`: the same heap and the
+  same stack for each task) keep `TaskInv` (`taskInv_rec`, `viewEq`).
+- *The round of a quantum* (`quantumRoundN`): a step (`run_after_step`), the end of the
+  task (`sched_after_end`), a `sleep` (`sched_after_sleep`), or a preempt
+  (`sched_preempt`). `QState` is the state of the loop (`quantumLoopN`).
+- *The start of a quantum* (`startQuantumN`): `Popped S P c` is the state after the
+  pick of task `c`. `switchTo c` gives `TaskView P c` (`run_switchTo_view`).
+  `runBase_start` gives `RunBase` of the state after the changes of the record of `c`.
+  A ready task can be suspended with no value (a new task: the record of the root task
+  starts with `suspended := true`); a woken task gets `()` (`sleep_wake`).
+- *The timers* (`fireTimers_safe`, `advance_safe`, `sched_wake`, `sched_timer`,
+  `sched_advance`): a due timer wakes its task, which goes to a run queue.
+- *No deadlock* (`SchedN.live`): while task 0 is not done it is ready (so in a queue)
+  or asleep (so it has a timer). `schedRoundN` uses it at the `ub` of `schedRound`.
+- *The main theorem* (`mainProg_safe`, `runMain_safe`) now uses `sched_start` (the
+  `enqueue 0` of the root task gives `SchedN`) and `runAllN`. The single-task
+  lemmas of `Run.lean` stay; the main theorem does not use them. 336 theorems; the
+  yield does not change (a program can not start a second task yet: part 3).
+  Mutations m10e (a preempted task is not put back in a queue), m10f (no
+  `advanceToNextTimer` when the queues are empty) and m10g (`wake` does not enqueue
+  the task).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
