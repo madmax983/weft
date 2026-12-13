@@ -3575,3 +3575,91 @@ fn a_run_gets_the_closure_values_that_its_kept_captures_read() {
         "the run with a mutable kept capture"
     );
 }
+
+/// Closure values of one family whose makers capture other references
+/// (`docs/plan/core-ir.md` 6, "Makers of one closure family with other
+/// captures"). In `100_loop_chains` `fn_chain_clean` the copies `f0 = f1`
+/// join the closure values `|| print(0)` and `|| print(world.entities.len())`
+/// into one family. Each maker of the family then captures the references
+/// of all the makers (`world`), and each maker uses them. The body is in
+/// only if the mirror holds. Mutation: a mutable capture of `world` makes
+/// a run invalidate `first`, and the check fails.
+#[test]
+fn makers_of_one_closure_family_capture_the_same_references() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let chains = read("100_loop_chains.wf");
+    for (src, name) in [
+        (&chains, "fn_chain_clean"),
+        (&chains, "task_chain_clean"),
+        (&read("111_late_capture.wf"), "late_fn_before"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+    }
+    // Each maker of the family captures the reference of the last maker.
+    let m = body(&chains, "fn_chain_clean").expect("in");
+    let caps: Vec<&Vec<(usize, bool)>> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match &d.instr {
+            EmbedInstr::MkClosure { caps, .. } => Some(caps),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(caps.len(), 11);
+    assert!(caps.iter().all(|c| c.len() == 1 && *c == caps[0]));
+    // A mutable capture of `world`: a run invalidates `first`.
+    let mut bad = body(&chains, "fn_chain_clean").expect("in");
+    for k in bad.clos.iter_mut().flatten() {
+        for cap in k.iter_mut() {
+            cap.1 = true;
+        }
+    }
+    for d in &mut bad.nodes {
+        if let EmbedInstr::MkClosure { caps, .. } = &mut d.instr {
+            for cap in caps.iter_mut() {
+                cap.1 = true;
+            }
+        }
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the family with a mutable capture"
+    );
+    // The guard: in `132_scope_escape` `replaced` the first maker comes
+    // before the scope handle `s` that a later maker captures. The mirror
+    // with merged captures does not hold, so the body stays out with the
+    // reason of before.
+    assert_eq!(
+        body(&read("132_scope_escape.wf"), "replaced").err(),
+        Some("closure values of one family with other captures")
+    );
+    // The bad case of the program stays out: its last maker changes
+    // `world.entities` while `first` lives.
+    assert!(
+        body(&chains, "fn_chain").map_or(true, |m| !embed_errors(&m).is_empty() || !accepts(&m)),
+        "the bad chain"
+    );
+}

@@ -185,11 +185,12 @@ use weft_ir::{
     AggKind, BodyId, Callee, CaptureMode, DerefKind, IterSource, LocalId, Operand, Place, Proj,
     Rvalue, StmtKind, TermKind,
 };
+use weft_verified::copies::fact_graph;
 use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
 use weft_verified::ir_rc::EmbedRc;
-use weft_verified::ir_refine::{FactGraph, Refinement};
+use weft_verified::ir_refine::{refines, FactGraph, Refinement};
 
 use super::nodes::{NodeKey, Phase, TERM};
 use super::vars::VarKey;
@@ -640,6 +641,10 @@ const KILL_NOT_BOUND: Out = "a kill that is not a binding or the end of a versio
 /// that uses other references ([`load_binding`]).
 const LOAD_OTHERS: Out = "a load of a slot that no used variable holds";
 const KEPT_RUNS: Out = "a run of a closure value with no use of what it keeps";
+/// Makers of one closure family that capture other references, or joins of
+/// other families ([`closure_kinds`]), when the mirror does not hold with
+/// the captures of all the makers.
+const OTHER_CAPTURES: Out = "closure values of one family with other captures";
 
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
@@ -1920,6 +1925,8 @@ pub fn mirrors(
     // statement of a node.
     let fact_keys =
         super::stores::fact_keys(c).map_err(|_| "one fact node for two IR locations")?;
+    // The graph of the facts, for the bodies with merged captures.
+    let mut graph: Option<Option<FactGraph>> = None;
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
         let nodes = members.get(i).cloned().unwrap_or_default();
@@ -1931,7 +1938,7 @@ pub fn mirrors(
                 (c, &fact_keys),
                 gen,
                 (&gs, &locals, &changed, &full),
-                (b, i == 0),
+                (b, i == 0, false),
                 &nodes,
                 &succs,
             )
@@ -1949,7 +1956,7 @@ pub fn mirrors(
                     (c, &fact_keys),
                     gen,
                     (fgs, &locals, fchanged, ffull),
-                    (b, i == 0),
+                    (b, i == 0, false),
                     &nodes,
                     &succs,
                 ) {
@@ -1979,7 +1986,7 @@ pub fn mirrors(
                         (c, &fact_keys),
                         gen,
                         (ogs, &locals, ochanged, ofull),
-                        (b, i == 0),
+                        (b, i == 0, false),
                         &nodes,
                         &succs,
                     )
@@ -1989,6 +1996,29 @@ pub fn mirrors(
                     .find(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))
                     .ok_or(why)
             }
+            other => other,
+        };
+        // Makers of one closure family that capture other references: each
+        // maker captures the references of all of them (`merge`). That
+        // mirror is used only if the check of the embedding and `accepts`
+        // hold for it, and below, if it refines the facts.
+        let mut merged = false;
+        let mirror = match mirror {
+            Err(why) if why == OTHER_CAPTURES => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (b, i == 0, true),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    merged = true;
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
             other => other,
         };
         let (mirror, vars, landings, homes, rc) = match mirror {
@@ -2024,6 +2054,33 @@ pub fn mirrors(
             keys: Vec::new(),
         };
         one.keys = super::stores::node_keys(&fact_keys, &one);
+        // The mirror with merged captures must refine the facts
+        // (`ir_refine::refines`). Else the body is out with the reason of
+        // before.
+        if merged {
+            let graph = graph.get_or_insert_with(|| {
+                let gv: Vec<(usize, usize)> =
+                    gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
+                fact_graph(&f.rows(), &gv)
+            });
+            let holds = match (&*graph, &one.mirror) {
+                (Some(g), Ok(m)) => refinement(g, &one).is_some_and(|r| refines(g, m, &r)),
+                _ => false,
+            };
+            if !holds {
+                one = Mirrored {
+                    vars: VarMap::new(),
+                    landings: Vec::new(),
+                    homes: Vec::new(),
+                    rc: no_rc(),
+                    body: one.body,
+                    nodes: one.nodes,
+                    mirror: Err(OTHER_CAPTURES),
+                    keys: Vec::new(),
+                };
+                one.keys = super::stores::node_keys(&fact_keys, &one);
+            }
+        }
         out.push(one);
     }
     Ok(out)
@@ -2656,19 +2713,21 @@ const FRAME_FAILS: &str = "a reference that a callee frame holds, which the mirr
 /// through the referent of a reference parameter or through an `Rc` handle
 /// ([`handle_temps`]), and the reference to a handle that a call moves. If
 /// that mirror is out, the mirror with none of them is the result, so a body
-/// keeps the mirror (or the reason) that it had before them.
+/// keeps the mirror (or the reason) that it had before them. `merge` lets
+/// the makers of one closure family capture other references
+/// ([`closure_kinds`]).
 fn one_body(
     p: &weft_ir::Program,
     cf: (&Component, &BTreeMap<NodeId, NodeKey>),
     gen: &BTreeSet<(VarId, NodeId)>,
     info: VarInfo<'_>,
-    (body_id, top): (BodyId, bool),
+    (body_id, top, merge): (BodyId, bool, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
 ) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
-    match one_body_with(p, cf, gen, info, (body_id, top, true), nodes, succs) {
+    match one_body_with(p, cf, gen, info, (body_id, top, true, merge), nodes, succs) {
         Ok(x) => Ok(x),
-        Err(_) => one_body_with(p, cf, gen, info, (body_id, top, false), nodes, succs),
+        Err(_) => one_body_with(p, cf, gen, info, (body_id, top, false, merge), nodes, succs),
     }
 }
 
@@ -2681,7 +2740,7 @@ fn one_body_with(
     (c, fact_keys): (&Component, &BTreeMap<NodeId, NodeKey>),
     gen: &BTreeSet<(VarId, NodeId)>,
     (all_groups, locals, mut_groups, full): VarInfo<'_>,
-    (body_id, top, extra): (BodyId, bool, bool),
+    (body_id, top, extra, merge): (BodyId, bool, bool, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
 ) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
@@ -3749,12 +3808,21 @@ fn one_body_with(
     // (`kept_runs_add`). The body is in only if `embed_errors` and
     // `accepts` hold with it.
     let kept_added = kept_runs_add(&mut out, vars.len(), &|i| is_clo(i), &local_of);
-    let clos = closure_kinds(&mut out, vars.len(), &|i| is_clo(i), &|i, n| {
-        vars.get(i).and_then(|v| gs.get(v)).is_some_and(|g| {
-            muts.get(n)
-                .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
-        })
-    })?;
+    // Makers of one family with other captures: with `merge`, each maker
+    // captures the references of all of them (`closure_kinds`). The caller
+    // ([`mirrors`]) keeps that mirror only if it holds.
+    let clos = closure_kinds(
+        &mut out,
+        vars.len(),
+        &|i| is_clo(i),
+        &|i, n| {
+            vars.get(i).and_then(|v| gs.get(v)).is_some_and(|g| {
+                muts.get(n)
+                    .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
+            })
+        },
+        merge,
+    )?;
     if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &local_of) {
         return Err(KEPT_RUNS);
     }
@@ -5640,9 +5708,13 @@ fn kept_runs_ok(
 /// B2+: the kind of each variable of a mirror (`EmbedBody::clos`): the
 /// captured references of each closure value, `None` for a reference.
 ///
-/// A copy joins its two closure values into one family. All the makers of a
-/// family must capture the same references, so that each closure value of
-/// the family has one list of captured references. A `JoinClo` gives its
+/// A copy joins its two closure values into one family. Each closure value
+/// of a family has one list of captured references: the references that
+/// its makers capture. All the makers of a family must capture the same
+/// references. With `merge`, a family whose makers capture other references
+/// captures the references of all of them, in the order of the makers, and
+/// each maker uses them. A closure value with more captures is only
+/// stricter. A `JoinClo` gives its
 /// family the captured references of the families of its sources, one list
 /// after the other, and a run of it is a run of each of them. The `is_mut` flag of a
 /// captured reference is true when a node that runs a closure value of the
@@ -5652,13 +5724,15 @@ fn kept_runs_ok(
 ///
 /// # Errors
 ///
-/// A family with no maker in the mirror, or with makers that capture other
-/// references.
+/// A family with no maker in the mirror, with makers that capture other
+/// references (if not `merge`), or a family that holds other families and
+/// also has a maker.
 fn closure_kinds(
     out: &mut [EmbedNode],
     nv: usize,
     is_clo: &dyn Fn(usize) -> bool,
     mutated: &dyn Fn(usize, usize) -> bool,
+    merge: bool,
 ) -> Result<Vec<VarKind>, Out> {
     // The family of each variable (union-find over the copies).
     let mut up: Vec<usize> = (0..nv).collect();
@@ -5673,22 +5747,20 @@ fn closure_kinds(
     // The captured references of each family, and the nodes that run it.
     // A `JoinClo` gives its family the families of its sources (`joins`).
     let mut caps_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut makers: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
     let mut joins: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut runs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (n, d) in out.iter().enumerate() {
         match &d.instr {
             EmbedInstr::MkClosure { clo, caps } => {
                 let vs: Vec<usize> = caps.iter().map(|c| c.0).collect();
-                let fam = find(&up, *clo);
-                if caps_of.insert(fam, vs.clone()).is_some_and(|old| old != vs) {
-                    return Err("closure values of one family with other captures");
-                }
+                makers.entry(find(&up, *clo)).or_default().push(vs);
             }
             EmbedInstr::JoinClo { dst, srcs } => {
                 let fam = find(&up, *dst);
                 let fs: Vec<usize> = srcs.iter().map(|&c| find(&up, c)).collect();
                 if joins.insert(fam, fs.clone()).is_some_and(|old| old != fs) {
-                    return Err("closure values of one family with other captures");
+                    return Err(OTHER_CAPTURES);
                 }
             }
             EmbedInstr::Invoke { clo, .. } => {
@@ -5704,8 +5776,23 @@ fn closure_kinds(
             _ => {}
         }
     }
+    // Makers of one family with other captures: each maker of the family
+    // captures the references of all its makers, in the order of the
+    // makers. Only with `merge`: the caller checks that mirror.
+    for (fam, lists) in makers {
+        let mut all: Vec<usize> = Vec::new();
+        for i in lists.iter().flatten() {
+            if !all.contains(i) {
+                all.push(*i);
+            }
+        }
+        if !merge && lists.iter().any(|l| *l != all) {
+            return Err(OTHER_CAPTURES);
+        }
+        caps_of.insert(fam, all);
+    }
     if joins.keys().any(|f| caps_of.contains_key(f)) {
-        return Err("closure values of one family with other captures");
+        return Err(OTHER_CAPTURES);
     }
     // A run of a family that holds other families can run each of them
     // (`JoinClo`): the runs of a family are its own runs and the runs of
@@ -5781,6 +5868,12 @@ fn closure_kinds(
         if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
             if let Some(c) = full.get(&find(&up, *clo)) {
                 caps.clone_from(c);
+                // A maker uses each reference that its family captures.
+                for &(i, _) in c {
+                    if !d.uses.contains(&i) {
+                        d.uses.push(i);
+                    }
+                }
             }
         }
     }
