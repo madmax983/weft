@@ -1616,6 +1616,9 @@ that postcondition.
 | gv6 | Glue validation: an inert node can invalidate a variable that the body uses (spec and exec). | yes | `refine_link.rs` |
 | gv7 | Glue validation: the check of the nodes in no body does not look at the fixpoint of a use (exec only). | no | `weft-verified ir_refine.rs` |
 | gv8 | Glue validation: node 0 can have a W0301 error when it is in no body (spec only). | yes | `refine_link.rs` |
+| qk1 | Glue validation: a node on a walk can kill a mapped variable that the target node of the facts uses (spec and exec). | yes | `refine_link.rs` |
+| qk2 | Glue validation: a node on a walk can kill a mapped variable that the target node of the facts does not kill (spec and exec). | yes | `refine_link.rs` |
+| qk3 | Glue validation: `quiet` checks no variable of the facts that maps to a killed variable (exec only). | no | `weft-verified ir_refine.rs` |
 | ev1 | Effects glue validation: a live value in a slot need not have the `on abort` flag of its type (spec only). | yes | `eff_refine_link.rs` |
 | ev2 | Effects glue validation: a live value in a slot can be at the end of its scope (no `unconsumed` check; spec only). | yes | `eff_refine_link.rs` |
 | ev3 | Effects glue validation: a node that gives a live value a new value needs no `Acquire` of its slot (spec only). | yes | `eff_refine_link.rs` |

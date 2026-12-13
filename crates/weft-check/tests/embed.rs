@@ -3623,6 +3623,63 @@ fn a_call_that_stores_into_a_parameter_binds_at_its_frame_end() {
     );
 }
 
+/// A `Copy` node of a `multi` resume makes a closure value of the frame
+/// again (`docs/plan/core-ir.md` 6, "Closure values that a copy of the
+/// frames makes again"). In `caller_multi_pass_on_ok` of program 189,
+/// `t = || show(&v)` lives across a `multi` row, and `t()` runs after a
+/// re-entry. The copy of the frames starts `v` again, so the facts kill `t`
+/// and its captured reference at the `Copy` node. A new node right before
+/// the `Copy` node borrows the new `v` into the captured reference (it
+/// kills a mapped variable: `ir_refine::spec_quiet` permits that, as the
+/// facts kill it at the `Copy` node and do not use it there), and the
+/// `Copy` node makes `t` again. Mutation: with no new borrow, the captured
+/// reference is invalid at the `Copy` node, and the check fails.
+#[test]
+fn a_copy_of_the_frames_makes_a_closure_value_again() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/189_indirect_pass_on.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "caller_multi_pass_on_ok")
+            .expect("a component `caller_multi_pass_on_ok`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body().unwrap_or_else(|e| panic!("`caller_multi_pass_on_ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The second maker of the closure value: the `Copy` node.
+    let makers: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::MkClosure { .. }))
+        .collect();
+    let [_, copy] = makers.as_slice() else {
+        panic!("two makers: {makers:?}")
+    };
+    // The new borrow right before it.
+    let at = (0..m.nodes.len())
+        .find(|&n| {
+            m.nodes[n].succs == [*copy]
+                && matches!(
+                    m.nodes[n].instr,
+                    EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+                )
+        })
+        .expect("the new borrow before the `Copy` node");
+    let mut bad = body().expect("in");
+    bad.nodes[at].instr = EmbedInstr::Nop;
+    bad.nodes[at].kill.clear();
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the closure value with an old captured reference"
+    );
+}
+
 /// Closure values of one family whose makers capture other references
 /// (`docs/plan/core-ir.md` 6, "Makers of one closure family with other
 /// captures"). In `100_loop_chains` `fn_chain_clean` the copies `f0 = f1`

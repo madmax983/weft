@@ -63,20 +63,27 @@ pub open spec fn set_out(f: FactGraph, r: Refinement) -> Set<int> {
     nodes_range(f).filter(|x: int| !spec_mapped(r, x) && !(0 <= x < r.inert@.len() && r.inert@[x]))
 }
 
-/// The nodes outside the body that are not inert, and the nodes of the
-/// body whose mirror node is in `s`.
-pub open spec fn set_mapped(f: FactGraph, r: Refinement, s: Set<int>) -> Set<int> {
+/// Node `q` of the facts kills `v` and does not use it: the facts say
+/// nothing of `v` at `q` ([`spec_quiet`]).
+pub open spec fn spec_kill_no_use(f: FactGraph, v: usize, q: int) -> bool {
+    0 <= q < f.nodes@.len() && f.nodes@[q].kill@.contains(v) && !f.nodes@[q].uses@.contains(v)
+}
+
+/// The nodes outside the body that are not inert, the nodes of the body
+/// whose mirror node is in `s`, and the nodes of the body that kill `v` and
+/// do not use it.
+pub open spec fn set_mapped_v(f: FactGraph, r: Refinement, s: Set<int>, v: usize) -> Set<int> {
     nodes_range(f).filter(
         |x: int|
             (!spec_mapped(r, x) && !(0 <= x < r.inert@.len() && r.inert@[x])) || (spec_mapped(r, x)
-                && s.contains(spec_at(r, x))),
+                && s.contains(spec_at(r, x))) || (spec_mapped(r, x) && spec_kill_no_use(f, v, x)),
     )
 }
 
 /// A walk of the mirror keeps a closed set: if the walk starts in the set,
-/// it ends in the set. Each node of the walk keeps the mirror variable
-/// `var_of[w]`.
-proof fn lemma_walk(b: EmbedBody, r: Refinement, w: int, s: Set<int>, x: int, t: int, fuel: nat)
+/// it ends in the set, or a node of the walk kills the mirror variable
+/// `var_of[w]`, and then the facts kill `w` at `q` and do not use it there.
+proof fn lemma_walk(f: FactGraph, b: EmbedBody, r: Refinement, w: int, s: Set<int>, x: int, q: int, fuel: nat)
     requires
         0 <= w < r.var_of@.len(),
         r.var_of@[w].is_some(),
@@ -87,21 +94,24 @@ proof fn lemma_walk(b: EmbedBody, r: Refinement, w: int, s: Set<int>, x: int, t:
             s,
         ),
         s.contains(x),
-        spec_walk(b, r, x, t, fuel),
+        spec_walk(f, b, r, x, q, fuel),
     ensures
-        s.contains(t),
+        s.contains(spec_at(r, q)) || spec_kill_no_use(f, w as usize, q),
     decreases fuel,
 {
     let i = r.var_of@[w].unwrap();
-    if x != t {
+    if x != spec_at(r, q) {
         let y = b.nodes@[x].succs@[0] as int;
-        assert(spec_quiet(b, r, x));
+        assert(spec_quiet(f, b, r, x, q));
         assert(r.var_of@[w].is_some());
-        assert(!b.nodes@[x].kill@.contains(i));
-        assert(!spec_kill_of(b, i)[x]);
-        assert(spec_succ_view(b)[x] == b.nodes@[x].succs@);
-        assert(spec_edge(spec_succ_view(b), x, y));
-        lemma_walk(b, r, w, s, y, t, (fuel - 1) as nat);
+        if b.nodes@[x].kill@.contains(i) {
+            assert(spec_kill_no_use(f, w as usize, q));
+        } else {
+            assert(!spec_kill_of(b, i)[x]);
+            assert(spec_succ_view(b)[x] == b.nodes@[x].succs@);
+            assert(spec_edge(spec_succ_view(b), x, y));
+            lemma_walk(f, b, r, w, s, y, q, (fuel - 1) as nat);
+        }
     }
 }
 
@@ -125,32 +135,34 @@ proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize
             spec_fsucc(f),
             spec_fgen_of(f, v),
             spec_fkill_of(f, v),
-            set_mapped(f, r, s),
+            set_mapped_v(f, r, s, v),
         ),
 {
     let i = spec_var(r, v).unwrap();
     let w = v as int;
     assert(r.var_of@[w] == Some(i));
-    let sf = set_mapped(f, r, s);
+    let sf = set_mapped_v(f, r, s, v);
     let fs = spec_fsucc(f);
     let fg = spec_fgen_of(f, v);
     let fk = spec_fkill_of(f, v);
     // From a node of the body into a node of the body: the walk.
     assert forall|p: int, q: int|
         0 <= p < f.nodes@.len() && spec_mapped(r, p) && spec_edge(fs, p, q) && spec_mapped(r, q)
-            && (fg[p] || (s.contains(spec_at(r, p)) && !fk[p])) implies s.contains(spec_at(r, q)) by {
+            && (fg[p] || (s.contains(spec_at(r, p)) && !fk[p])) implies s.contains(spec_at(r, q))
+            || spec_kill_no_use(f, v, q) by {
         let k = choose|k: int| 0 <= k < fs[p].len() && fs[p][k] as int == q;
         assert(fs[p] == f.nodes@[p].succs@);
         assert(spec_node_ok(f, b, r, p));
         let m = spec_at(r, p);
         assert(spec_mapped(r, f.nodes@[p].succs@[k] as int));
-        assert(spec_edge_ok(b, r, p, q));
+        assert(spec_edge_ok(f, b, r, p, q));
         let j = choose|j: int|
             0 <= j < b.nodes@[m].succs@.len() && #[trigger] spec_walk(
+                f,
                 b,
                 r,
                 b.nodes@[m].succs@[j] as int,
-                spec_at(r, q),
+                q,
                 b.nodes@.len() as nat,
             );
         let y = b.nodes@[m].succs@[j] as int;
@@ -168,7 +180,7 @@ proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize
             assert(!spec_kill_of(b, i)[m]);
         }
         assert(s.contains(y));
-        lemma_walk(b, r, w, s, y, spec_at(r, q), b.nodes@.len() as nat);
+        lemma_walk(f, b, r, w, s, y, q, b.nodes@.len() as nat);
     }
     // An edge into an inert node comes from an inert node; an edge into the
     // body from outside comes from an inert node.
@@ -268,9 +280,11 @@ pub proof fn thm_refines_sound(f: FactGraph, b: EmbedBody, r: Refinement)
                         #[trigger] spec_closed(spec_succ_view(b), spec_gen_of(b, i), spec_kill_of(b, i), s)
                             implies s.contains(m) by {
                         lemma_closed_mapped(f, b, r, v, s);
-                        let sf = set_mapped(f, r, s);
+                        let sf = set_mapped_v(f, r, s, v);
                         assert(spec_closed(spec_fsucc(f), spec_fgen_of(f, v), spec_fkill_of(f, v), sf));
                         assert(sf.contains(n));
+                        assert(f.nodes@[n].uses@.contains(v));
+                        assert(!spec_kill_no_use(f, v, n));
                     }
                     assert(spec_in_lfp(spec_succ_view(b), spec_gen_of(b, i), spec_kill_of(b, i), m));
                     assert(!spec_in_lfp(spec_succ_view(b), spec_gen_of(b, i), spec_kill_of(b, i), m));
@@ -373,8 +387,8 @@ pub fn ex_refines_not_vacuous() {
     proof {
         assert(spec_at(r, 0) == 0 && spec_at(r, 1) == 1);
         assert(b.nodes@[spec_at(r, 0)].succs@[0] == 1);
-        assert(spec_walk(b, r, b.nodes@[spec_at(r, 0)].succs@[0] as int, spec_at(r, 1), b.nodes@.len() as nat));
-        assert(spec_edge_ok(b, r, 0, 1));
+        assert(spec_walk(f, b, r, b.nodes@[spec_at(r, 0)].succs@[0] as int, 1, b.nodes@.len() as nat));
+        assert(spec_edge_ok(f, b, r, 0, 1));
         assert(spec_outside_ok(f, r, 0));
         assert(spec_outside_ok(f, r, 1));
         assert(spec_node_ok(f, b, r, 0));

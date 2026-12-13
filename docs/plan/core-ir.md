@@ -15671,6 +15671,54 @@ functions 2313 to 2314, the soundness gap 47 to 46. 0 disagreements.
 After the merge with #304 (main 6cc1928e): borrowing 4964, both 4709,
 functions 2318, the soundness gap 42.
 
+### Closure values that a copy of the frames makes again (track P)
+
+Bucket "a kill that is not a binding or the end of a version": `189_indirect_pass_on`
+`caller_multi_pass_on_ok` (main 26f66d24). `t = || show(&v)` lives across
+a `multi` row, and `t()` runs after a re-entry. The copy of the frames
+starts `v` again (`reentry_starts`), so the facts kill `t` and its
+captured reference at the `Copy` node. A node of the mirror binds one
+variable, and a new node on an edge of the facts could kill no mapped
+variable, so the mirror could not bind both.
+
+Model change (`crates/weft-verified/src/ir_refine.rs`, proof
+`proofs/link/src/refine_link.rs`): `spec_quiet` now depends on the target
+node `q` of the facts of a walk. A new node on the walk can kill a mapped
+variable if the facts kill each variable that maps to it at `q` and do
+not use it there. Then the facts say nothing of the variable at `q`, and
+after `q` only a `gen` fact of `q` makes it invalid. `thm_refines_sound`
+adds such nodes to the closed set of the facts (`set_mapped_v`,
+`spec_kill_no_use`). The exec `quiet` checks each variable of the facts
+that maps to a killed variable (`pre`). Mutations: `qk1` (no check of the
+use) and `qk2` (no check of the kill) fail in `refine_link.rs`; `qk3`
+(the exec check dropped) fails in `ir_refine.rs`; `gv3` follows the new
+text. Unit test: `a_new_node_before_a_kill_with_no_use_can_kill`.
+
+Glue, behind the guard (`copy_clo_binds`, `factgen/embed.rs`): if a later
+node reads a closure value that a `Copy` node ends, its one maker has
+captured references that the node also ends, and each has one group that
+is not a wildcard group, then the `Copy` node makes the closure value
+again with the same captured references. Each captured reference gets a
+new borrow of its group on a new node right before the `Copy` node (after
+the new starts of the copied locals). The body is in only if
+`embed_errors` and `accepts` hold.
+
+Test: `a_copy_of_the_frames_makes_a_closure_value_again`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no new borrow, the
+captured reference is invalid at the `Copy` node, and the check fails.
+A per-function diff of the corpus shows only this function changes.
+
+Left: `199_rc_across_row` `own`. The borrow `r = &b.v[0]` through an owned
+`Rc` handle has two variables in the facts. The node of the borrow kills
+both (a new node before it can now bind the second one), and the `Copy`
+node must bind the first, which has two groups (the handle place and the
+object), with a borrow through the handle of B1rc.
+
+Coverage (on main 26f66d24): borrowing 4977 to 4978, both 4721 to 4722,
+functions 2324 to 2325, the soundness gap 38 to 37. 0 disagreements.
+After the merge with #308 (main a661433f): borrowing 4982 to 4983, both
+4726 to 4727, functions 2329 to 2330, the soundness gap 34 to 33.
+
 ### Makers of one closure family with other captures (track P)
 
 The bucket "closure values of one family with other captures" had 4
@@ -15717,6 +15765,8 @@ out.
 
 Coverage (on main d2804ee4): borrowing 4983 to 4988, both 4727 to 4732,
 functions 2330 to 2334, the soundness gap 33 to 30. 0 disagreements.
+After the merge with #310 (main 99cfab8c): borrowing 4984 to 4989, both
+4728 to 4733, functions 2331 to 2335, the soundness gap 32 to 29.
 
 ## 7. Estimates and risks
 

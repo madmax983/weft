@@ -85,11 +85,15 @@ use weft_sema::Options;
 /// A binding at the `FrameEnd` node of a call that stores into the referent
 /// of a parameter brought in one more (`165_store_through_held_ref`
 /// `param_no_change`).
+/// A `Copy` node of a `multi` resume that makes a closure value of the
+/// frame again (`copy_clo_binds`, with `ir_refine::spec_quiet` for a node
+/// before a kill with no use) brought in one more (`189_indirect_pass_on`
+/// `caller_multi_pass_on_ok`).
 /// Makers of one closure family that capture the references of all of them
 /// brought in 5 more (`100_loop_chains` `fn_chain_clean`, `task_chain` and
 /// `task_chain_clean`, `111_late_capture` `late_fn_before`, and body 1 of
 /// `60_jumps` `closure_returns_closure`).
-const BORROWING_BODIES: usize = 4988;
+const BORROWING_BODIES: usize = 4989;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -167,9 +171,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// in 4 more (as for `BORROWING_BODIES`,
 /// A binding at the `FrameEnd` node of a call brought in one more (as for
 /// `BORROWING_BODIES`).
+/// A `Copy` node that makes a closure value again brought in one more (as
+/// for `BORROWING_BODIES`).
 /// Makers of one closure family that capture the references of all of them
 /// brought in 5 more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4732;
+const PROVED_BODIES: usize = 4733;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -193,9 +199,10 @@ const PROVED_BODIES: usize = 4732;
 /// four more with a run that gets the closure values that its `Kept`
 /// captures read,
 /// one more with a binding at the `FrameEnd` node of a call,
+/// one more with a `Copy` node that makes a closure value again,
 /// four more with makers of one closure family that capture the references
 /// of all of them).
-const PROVED_FUNCTIONS: usize = 2334;
+const PROVED_FUNCTIONS: usize = 2335;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -262,10 +269,12 @@ const PROVED_FUNCTIONS: usize = 2334;
 /// `push_in_scope_ok` and `timeout_item_slot_ok`).
 /// A binding at the `FrameEnd` node of a call that stores into the referent
 /// of a parameter moved `165_store_through_held_ref` `param_no_change` out.
+/// A `Copy` node that makes a closure value of the frame again moved
+/// `189_indirect_pass_on` `caller_multi_pass_on_ok` out.
 /// Makers of one closure family that capture the references of all of them
 /// moved 3 more out (`100_loop_chains` `fn_chain_clean` and
 /// `task_chain_clean`, `111_late_capture` `late_fn_before`).
-const GAP_BODIES: usize = 30;
+const GAP_BODIES: usize = 29;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
