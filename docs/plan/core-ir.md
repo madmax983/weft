@@ -15334,6 +15334,54 @@ After the merge with #300 (main d1be91e1): borrowing 4950 to 4954, both
 After the merge with #301: borrowing 4955 to 4959, both 4696 to 4700,
 functions 2306 to 2310, the soundness gap 53 to 50.
 
+### Stores through a dereference that a later node reads (track P)
+
+The bucket "a kill that is not a binding or the end of a version" had 4
+bodies in the soundness gap (main 403df915). Each has its own shape:
+
+- `154_unset_nested` `new_box_set`: `w.x.cur = &w.x.buf[3]` stores into
+  the `Box` of `w.x`, and `print(w.x.cur + 0)` reads the stored
+  reference. The assignment goes through a dereference, so it binds no
+  variable of a part, and its node was a `Call` of the stored reference.
+  The checker binds the stored value to the variable of `w.x.cur`
+  (`rebound_at`), so that variable was unbound at the read.
+- `165_store_through_held_ref` `param_no_change`: a call (`put(v, &out)`)
+  stores references into the elements of a parameter; the mirror binds
+  the variable of those elements at the `Ret` node, but the facts kill it
+  again at the next node.
+- `189_indirect_pass_on` `caller_multi_pass_on_ok` and `199_rc_across_row`
+  `own`: the `Copy` node of a `multi` resume ends a reference that a node
+  of the re-entry reads (a reference that a closure keeps, and a
+  reference through an `Rc` handle, which the copy of the frame does not
+  copy).
+
+The fix is for the first shape only. It is glue, behind the guard
+(`one_body_with` in `factgen/embed.rs`). The rule of the `Exit` node (a
+node whose instruction reads one reference, and that ends one variable
+that a later node reads, is a copy of that reference into the variable)
+now also holds at the node of an assignment through a dereference. A call
+result that binds such a variable, and that no node reads before the
+store (`w.x = Box.new(..)` gives `w.x.cur` a value with no reference), is
+an end of the variable, not a new result. The body is in only if
+`embed_errors` and `accepts` hold; else it is out with the reason of
+before. `refines` compares the mirror with the facts. No model change and
+no new theorem.
+
+Test: `a_store_through_a_dereference_binds_the_variable_that_a_later_node_reads`
+(`crates/weft-check/tests/embed.rs`). `new_box_set` is in. Mutation: the
+copy set back to a `Call` leaves the variable unbound at its read, and the
+check fails. A source mutation (no copy at a store) makes the test fail.
+A corpus histogram diff shows only this body changes.
+
+Left in the bucket (3): `param_no_change` (the binding of a call that
+stores into a parameter must be at the last kill of the call), and
+`caller_multi_pass_on_ok` and `own` (the `Copy` node of a `multi` resume
+must bind a reference whose referent the copy does not copy: a reference
+that a closure keeps, or a reference into the object of an `Rc` handle).
+
+Coverage (on main 403df915): borrowing 4959 to 4960, both 4700 to 4701,
+functions 2310 to 2311, the soundness gap 50 to 49. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

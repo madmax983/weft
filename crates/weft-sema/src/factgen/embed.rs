@@ -628,6 +628,10 @@ const COARSE_PART_ABOVE: &str = "a change of a part above a reference into anoth
 /// inline and not into a child group ([`group_path`]).
 const NOT_GROUP_PATH: &str = "a place that is not a group path";
 
+/// A kill of a variable that the mirror does not bind, read by a later
+/// node ([`ends_unread`]).
+const KILL_NOT_BOUND: Out = "a kill that is not a binding or the end of a version";
+
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
 const COARSE_CAPTURE: &str = "a closure value that captures a reference with more places";
@@ -3473,8 +3477,25 @@ fn one_body_with(
     // `PostValue` node of a `handle` and the `AbortValue` node of an abort
     // give `dest` the value of a clause, which the facts of the clause
     // check: a new result, as at a `Copy` node (`fresh_results`).
+    // An assignment through a dereference (`(*w.x).cur = t`, a store into
+    // a `Box` or a referent) binds no variable of a part, so its node is a
+    // `Call` of the stored reference. If a later node reads the variable
+    // that the node ends (the checker binds the stored value to it), the
+    // node is a copy of the stored reference too. Such a body is in only if
+    // `embed_errors` and `accepts` hold (`stored_copy`).
+    let mut stored_copy = false;
+    let mut stored_dsts: BTreeSet<usize> = BTreeSet::new();
     for (n, &g) in nodes.iter().enumerate() {
-        if keys.get(&g).is_none_or(|k| k.phase != Phase::Exit) {
+        let exit = keys.get(&g).is_some_and(|k| k.phase == Phase::Exit);
+        let stored = keys
+            .get(&g)
+            .copied()
+            .and_then(|k| stmt_at(p, k))
+            .is_some_and(|(_, st)| {
+                matches!(st, StmtKind::Assign(lhs, _)
+                    if lhs.proj.iter().any(|x| matches!(x, Proj::Deref(_))))
+            });
+        if !exit && !stored {
             continue;
         }
         let src = match out.get(n).map(|d| &d.instr) {
@@ -3508,7 +3529,37 @@ fn one_body_with(
         if let Some(d) = out.get_mut(n) {
             d.instr = EmbedInstr::Copy { dst, src };
         }
+        if !exit {
+            stored_copy = true;
+            stored_dsts.insert(dst);
+        }
         ends.retain(|&(m, v)| !(m == n && v == dst));
+    }
+    // A call result that binds such a variable (`w.x = Box.new(..)` gives
+    // `w.x.cur` a value with no reference) is not read before the store:
+    // the node is an end of the variable, not a new result.
+    let dead: Vec<(usize, usize)> = out
+        .iter()
+        .enumerate()
+        .filter_map(|(n, d)| match d.instr {
+            EmbedInstr::Ret { dst, call }
+                if call == n
+                    && stored_dsts.contains(&dst)
+                    && !loads.iter().any(|&(m, _)| m == n)
+                    && ends_unread(&out, &[(n, dst)]) =>
+            {
+                Some((n, dst))
+            }
+            _ => None,
+        })
+        .collect();
+    for (n, dst) in dead {
+        if let Some(d) = out.get_mut(n) {
+            d.instr = EmbedInstr::Nop;
+        }
+        fresh.retain(|&m| m != n);
+        untracked.retain(|&m| m != n);
+        ends.push((n, dst));
     }
     let value_nodes: Vec<usize> = nodes
         .iter()
@@ -3595,7 +3646,7 @@ fn one_body_with(
         .flat_map(|j| j.members.iter().map(move |&v| (j.node, v)))
         .collect();
     if !ends_unread_but(&out, &ends, &read_by_join) {
-        return Err("a kill that is not a binding or the end of a version");
+        return Err(KILL_NOT_BOUND);
     }
     if !top {
         // The captured references of the maker that the body uses: the
@@ -3749,7 +3800,7 @@ fn one_body_with(
     let mut unbound = Vec::new();
     let restarts = reentry_starts(&mut out, &mut groups, &mut clos, &copy_nodes, &mut unbound)?;
     if !ends_unread(&out, &unbound) {
-        return Err("a kill that is not a binding or the end of a version");
+        return Err(KILL_NOT_BOUND);
     }
     let reentered = groups.len() > fresh_end;
     if reentered {
@@ -3837,6 +3888,11 @@ fn one_body_with(
     // and the descents of `descend` must hold, else the body is out.
     if descended && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(NOT_AT_ENTRY);
+    }
+    // A store through a dereference that binds the variable that a later
+    // node reads: the mirror must hold with the copy.
+    if stored_copy && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(KILL_NOT_BOUND);
     }
     if fresh_end > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
