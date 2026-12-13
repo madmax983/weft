@@ -219,9 +219,9 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
   · exact ⟨by rw [hkept], by rw [hcapt]⟩
 
 
-/-- The stack while the task sleeps (M10 part 1): the top frame waits for a unit at a
+/-- The stack of a task that sleeps (M10 part 1): the top frame waits for a unit at a
 call of `sleep`, and the frames below it are as in `StackInv0`. -/
-def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+def SleepInv0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ (f : Frame) (ws : List SFrame) (bd : Body) (blk : Block) (c0 i0 : Cells) (fn : FnId)
     (ty : Array TyId) (args : Array Operand) (l : LocalId) (caps : CapArgs) (n : BlockId)
@@ -236,7 +236,12 @@ def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     Chain env tys B ann s f.body f.henv ws ∧ List.Pairwise Disj s.frames ∧
     ViewsOk tys bd s f ws ∧
     (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
-    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧ NoFresh s
+    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = []
+
+/-- The stack while the task sleeps, with no fresh continuation. -/
+def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  SleepInv0 env tys B ann s ∧ NoFresh s
 
 /-- A step at a call of `sleep` (M10 part 1) has no UB: it faults (no run time), or the
 task blocks with one timer and the top frame waits for a unit. -/
@@ -334,9 +339,9 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hcW, hdW, hvwW⟩ := frame_keep (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
     hfr hWf hinv.own hinvW.own hinvW.ksz hc hd hvw (fun l' a h => .inl ⟨l', h⟩)
     ⟨rfl, rfl, rfl, .inl rfl⟩ hftW
-  exact ⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
+  exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo, hnf.keep hcmW.conts⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo⟩, hnf.keep hcmW.conts⟩
 
 /-- The wake of a task that sleeps (M10 part 1): the unit goes to the destination of the
 top frame, which goes on at its next block. The stack is `StackInv0` again. -/
@@ -344,8 +349,8 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : SleepInv env tys B ann s) :
     Safe (deliver env .unit) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s' := by
-  obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
-    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hnf⟩ := h
+  obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
+    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
@@ -376,14 +381,14 @@ theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) : SleepInv env tys B ann s' := by
-  obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
-    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hnf⟩ := h
-  refine ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hf.trans hfr, hB, hb, hr, htys,
+  obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
+    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
+  refine ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hf.trans hfr, hB, hb, hr, htys,
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli, ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩, hpm,
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, hnf.keep hct⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo⟩, hnf.keep hct⟩
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))

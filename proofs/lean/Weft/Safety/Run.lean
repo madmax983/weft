@@ -457,8 +457,8 @@ def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
 theorem sleep_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv env tys B ann s) :
     AllCode s.frames := by
-  obtain ⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    hch, _⟩ := h
+  obtain ⟨⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    hch, _⟩, -⟩ := h
   rw [hfr]
   intro w hw
   rcases List.mem_cons.mp hw with rfl | hw

@@ -133,40 +133,29 @@ theorem sw_mem_task {s : State} {i : Nat} (hi : i ≠ s.cur) {w : SFrame}
   | none => rw [ht] at hw; cases hw
   | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
 
-/-- The frame rule for the stack of a task that does not run (M10 part 2, step 2c). A
-step of the running task from `s` to `s'` keeps the cells of the other tasks
-(`OthersKept`) and the facts of `BgKeep`, and it does not change the frames of task `i`.
-Then the stack invariant of task `i` holds after the step. The top frame of a stack
-that does not run is not at the entry block of a body with a `Vec` field in its
-environment (`hpm`): such a stack keeps `PreMove` with no look at the heap. -/
-theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat}
-    (h : StackInv0 env tys B ann (swState s i))
-    (hpm : ∀ f ws bd, (swState s i).frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
-      f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
-    (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
-    (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInv s')
-    (hks : s'.kept.size ≤ s'.heap.size) :
-    StackInv0 env tys B ann (swState s' i) := by
+/-- The top frame of the stack is not at the entry block of a body with a `Vec` field
+in its environment: the strong form of `PreMove`, which needs no look at the heap. -/
+def PreMoveS (env : Env) (tys : Tys) (s : State) : Prop :=
+  ∀ f ws bd, s.frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
+    f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)
+
+/-- The frame rule for a stack (M10 part 2): a stack with `StackInv0` and the strong
+`PreMove` keeps `StackInv0` in a state with the same frames where its cells keep their
+values (`hK`), and the rest of the state keeps the facts of `BgKeep`. -/
+theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {S S' : State}
+    (h : StackInv0 env tys B ann S) (hpm : PreMoveS env tys S) (hfr' : S'.frames = S.frames)
+    (hK : ∀ w ∈ S.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps S S' a ∧ S'.kept.getD a false = S.kept.getD a false ∧ LinKeepAt S S' a)
+    (hkc : ∀ a : Addr, S.capture.getD a false = true →
+      Keeps S S' a ∧ S'.capture.getD a false = true)
+    (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
+    (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
+    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) :
+    StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
-  have hfr' : (swState s' i).frames = (swState s i).frames := by
-    rw [swState_frames _ hi', swState_frames _ hi, htk]
-  have hK : ∀ w ∈ (swState s i).frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-      Keeps (swState s i) (swState s' i) a ∧
-        (swState s' i).kept.getD a false = (swState s i).kept.getD a false ∧
-        LinKeepAt (swState s i) (swState s' i) a :=
-    fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha
-  have hown' : OwnInv (swState s' i) := own_sw hi' hc' hown
-  have hkc : ∀ a : Addr, (swState s i).capture.getD a false = true →
-      Keeps (swState s i) (swState s' i) a ∧ (swState s' i).capture.getD a false = true :=
-    hbg.1
-  have hks' : (swState s' i).kept.size ≤ (swState s' i).heap.size := hks
-  have hct : (swState s i).conts.size ≤ (swState s' i).conts.size := hbg.2.1
-  have hnid : (swState s i).nextId ≤ (swState s' i).nextId := hbg.2.2.1
-  have hcd : ∀ j, ClauseDone (swState s i) j → ClauseDone (swState s' i) j := hbg.2.2.2
-  have hf : SFrame.code f ∈ (swState s i).frames := by rw [hfr]; exact List.mem_cons_self ..
-  have hws : ∀ w ∈ ws, w ∈ (swState s i).frames := fun w hw => by
+  have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
+  have hws : ∀ w ∈ ws, w ∈ S.frames := fun w hw => by
     rw [hfr]; exact List.mem_cons_of_mem _ hw
   obtain ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv⟩ := hat.pos
   refine ⟨f, ws, bd, hfr'.trans hfr, hB, hb,
@@ -186,6 +175,22 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   · rcases hpm f ws bd hfr hb with h | h
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
+
+/-- The frame rule for the stack of a task that does not run (M10 part 2, step 2c). A
+step of the running task from `s` to `s'` keeps the cells of the other tasks
+(`OthersKept`) and the facts of `BgKeep`, and it does not change the frames of task `i`.
+Then the stack invariant of task `i` holds after the step. -/
+theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat}
+    (h : StackInv0 env tys B ann (swState s i)) (hpm : PreMoveS env tys (swState s i))
+    (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
+    (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
+    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInv s')
+    (hks : s'.kept.size ≤ s'.heap.size) :
+    StackInv0 env tys B ann (swState s' i) :=
+  stackInv0_keep h hpm (by rw [swState_frames _ hi', swState_frames _ hi, htk])
+    (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1 (own_sw hi' hc' hown) hks
+    hbg.2.1 hbg.2.2.1 hbg.2.2.2
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
