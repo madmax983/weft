@@ -166,12 +166,12 @@ UB, and the parked frames of the continuation unwind on the frame that waits at 
 `handle` (`UnwD`). -/
 theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (hs : FreshInv env tys B ann s) (hnt : taskFrames s = [])
+    (hs : FreshInv env tys B ann s) (hO : Others s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hR : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
-    Safe (step env) s fun _ s' => UnwD env tys B ann s' ∧ Steady s s' := by
+    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Steady s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
   subst hws
@@ -245,7 +245,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [run_step_code env s f _ bd blk hfr he hblk]
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkR]
   rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 hk hrst]
-  show UnwD env tys B ann _ ∧ Steady s _
+  show (UnwD env tys B ann _ ∧ Steady s _) ∧ OthersStep s _
   have h1h : ∀ x, x ≠ a → (storeCell s a .moved).heap[x]? = s.heap[x]? := fun x hx => by
     rw [heap_storeCell s a x _ hax]; simp [Ne.symm hx]
   have h1a : (storeCell s a .moved).heap[a]? = some (some .moved) := by
@@ -273,8 +273,16 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         (hP.body _ hpk.inB).choose_spec.2.2 hpk.owned) fun _ _ _ => keeps_refl _ _⟩
     · refine chain_U hP hab _ f0.body f0.henv hcq w ?_
       simpa [List.mem_append, List.mem_cons] using hw
+  have hWs : ∀ w ∈ (SFrame.code f :: W), w ∈ s.frames ++ contFrames s := by
+    intro w hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)
+    rcases List.mem_append.mp hw with hw | hw
+    · exact List.mem_append_right _ (by rw [hcf]; exact hw)
+    · exact List.mem_append_left _ (by rw [hfr]; simp_all)
   have hFU1 : FramesU env S1 (.code f :: W) := by
-    refine ⟨?_, hd2, ?_, hnf1, hnt⟩
+    refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) rfl
+      (Nat.le_of_eq (storeCell_size _ _ _).symm)⟩
     · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (Nat.le_refl _)
       rcases hx with ⟨w, hw, l', hl'⟩ | ⟨w, hw, l', hl'⟩
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -282,11 +290,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_append.mp hw with hw | hw
         · exact .inr ⟨w, park_of_cont (by show w ∈ contFrames s; rw [hcf]; exact hw), l', hl'⟩
         · exact .inl ⟨w, by show _ ∈ s.frames; rw [hfr]; simp_all, l', hl'⟩
-      · have e : parkFrames (virt S1 (.code f :: W)) = [] := by
-          show contFrames S1 ++ taskFrames s = []
-          rw [hnf1.frames, hnt]; rfl
-        rw [e] at hw
-        cases hw
+      · have hw' : w ∈ contFrames S1 ++ taskFrames s := hw
+        rw [hnf1.frames, List.nil_append] at hw'
+        exact .inr ⟨w, List.mem_append_right _ hw', l', hl'⟩
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨f, rfl, frameU_moved hfU h1h h1a⟩
@@ -296,6 +302,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inl ⟨g', rfl, frameU_keep hU fun l' x hx =>
           keeps_of_eq (h1h x (hna l' x ((cellOf_code g' l' x).mpr hx)))⟩
       · exact .inr (hm.size (dropConts_size _ _ _))
+    · rcases List.mem_append.mp hw with hw | hw
+      · exact hw
+      · have hw' : w ∈ contFrames S1 := hw
+        rw [hnf1.frames] at hw'; cases hw'
   -- The state after the step.
   generalize hs' : freshDrop (popState (storeCell s a .moved) bd f (.code g :: fs)) k r g fs v = s'
   have hs'h : s'.heap = (endState S1 (ownList S1 bd f)).heap := by
@@ -361,8 +371,20 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hs'c, dropConts_get]
     simp only [hjk, false_and, ↓reduceIte]
     exact hr'
-  refine ⟨⟨v, g, fs, f.body, bdg, l, n, kv, ⟨r.frames, .inl ⟨false, hs'f, hFU⟩⟩, hW', hC',
-    fun p hp => by rw [hs'n]; exact hid p (hhe ▸ hp), hks, hbg, hpg, hkl, hvk, hat.tyEq⟩, ?_⟩
+  have hOS : OthersStep s s' := by
+    refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
+      fun w hw l' x hx => ?_⟩
+    · rw [hs'h, keep_endState_ot bd hFU1 w hw l' x hx]
+      exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
+        (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret
+        ((cellOf_code f bd.ret x).mpr (e ▸ ha))
+    · have hc' : contFrames s' = [] := by unfold contFrames; rw [hs'c]; exact hnf1.frames
+      rw [hs'f, hc', List.append_nil] at hw
+      rcases List.mem_cons.mp hw with rfl | hw
+      · simp [SFrame.cellOf] at hx
+      · exact .inl ⟨w, hWs w (List.mem_cons_of_mem _ (hgW w hw)), l', hx⟩
+  refine ⟨⟨⟨v, g, fs, f.body, bdg, l, n, kv, ⟨r.frames, .inl ⟨false, hs'f, hFU⟩⟩, hW', hC',
+    fun p hp => by rw [hs'n]; exact hid p (hhe ▸ hp), hks, hbg, hpg, hkl, hvk, hat.tyEq⟩, ?_⟩, hOS⟩
   rw [← hs']
   show Steady s { endState (storeCell s a .moved) _ with
     frames := _, conts := _ }
@@ -380,8 +402,9 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hC : Chain env tys B ann s g.body g.henv fs) (hid : ∀ p ∈ g.henv, p.2 < s.nextId)
     (hks0 : s.kept.size ≤ s.heap.size) (hd : List.Pairwise Disj s.frames) (hown : OwnInv s)
     (hbd : env.prog.bodies[g.body]? = some bdg) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
-    (hkl : kindOf tys bdg l = some kv) (hvk : ValOk kv v) (htys : env.tys = tys) :
-    Safe (deliver env v) s fun _ s' => StackInv0 env tys B ann s' ∧ Calm s s' := by
+    (hkl : kindOf tys bdg l = some kv) (hvk : ValOk kv v) (htys : env.tys = tys)
+    (hO : Others s) :
+    Safe (deliver env v) s fun _ s' => (StackInv0 env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨hvg, hBg, hwog, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
@@ -418,7 +441,6 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ s _ _ (deliver_code env s g fs v l b0 old n hfr hchg hp
     (plain_of_inv hinvg hbc) ho hfo hrg) ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
-  refine ⟨?_, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
   have hb0 : b0 < s.heap.size := addr_lt hinvg hbc
@@ -426,6 +448,20 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro x hx
     rw [hheap, heap_storeCell s b0 x v hb0]
     simp [Ne.symm hx]
+  have hgs : SFrame.code g ∈ s.frames ++ contFrames s := by
+    rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)
+  have hOS : OthersStep s s' := by
+    refine ⟨fun w hw y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
+      linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_⟩
+    · exact (hO w hw y x hy).2 (.code g) hgs l ((cellOf_code g l x).mpr (e ▸ hbc))
+    · rw [hxs, hcm.conts.frames] at hw
+      rcases List.mem_append.mp hw with hw | hw
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨.code g, hgs, y, (cellOf_code g y x).mpr ((cellOf_code _ y x).mp hy)⟩
+        · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw),
+            y, hy⟩
+      · exact .inl ⟨w, List.mem_append_right _ hw, y, hy⟩
+  refine ⟨⟨?_, hcm⟩, hOS⟩
   -- The frame at its next block.
   obtain ⟨t, ht, hsub⟩ := hsucc n hn1
   obtain ⟨-, -, hisucc⟩ := (hbeg ▸ hfragg.init.2.2 g.block hltg) i0g hi0g
@@ -509,11 +545,12 @@ after it. -/
 theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
     (he : ¬ UnwDEnd s) :
-    Safe (step env) s fun _ s' => UnwD env tys B ann s' ∧ Steady s s' := by
+    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Steady s s') ∧ OthersKept s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
     fun pre e => he ⟨v, g, fs, pre, e⟩) ?_
-  rintro _ s' ⟨hU', hS, hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz⟩
+  rintro _ s' ⟨hU', hS, hRK⟩
+  obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (unwInvR_rest hU' w hw)
@@ -525,9 +562,9 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun x hx => ⟨keeps_of_eq (hcap x hx), by rw [hcapt]; exact hx⟩
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
-  refine ⟨⟨v, g, fs, b, bd, l, n, k, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
+  refine ⟨⟨⟨v, g, fs, b, bd, l, n, k, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct, ?_, fun p hp => by rw [hnid]; exact hid p hp,
-    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩
+    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
@@ -551,7 +588,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : UnwD env tys B ann s) (he : UnwDEnd s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = []) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s' := by
+    Safe (step env) s fun _ s' =>
+      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   obtain ⟨v', g', fs', pre, hfr⟩ := he
   obtain ⟨W, ⟨pre', hfr', hFU⟩ | ⟨g2, hfr', -⟩⟩ := hU
@@ -564,7 +602,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hmain : Safe (deliver env v >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :
       M Unit) { s with frames := .code g :: fs' }
-      (fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') := by
+      (fun _ s' => ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
+        OthersKept s s' ∧ Others s') := by
     have hsub : ∀ w ∈ (SFrame.code g :: fs'), w ∈ ({ s with frames := .code g :: fs' } : State).frames ∨
         w ∈ contFrames ({ s with frames := .code g :: fs' } : State) := fun w hw => .inl hw
     have hW1 : Waits env tys B ann { s with frames := .code g :: fs' } g fs' b :=
@@ -577,8 +616,10 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq rfl)
         (Nat.le_refl _) (Nat.le_refl _) (fun _ h => h.keep (contsSame_of_eq rfl))
     refine safe_bind _ _ _ _ _ (deliver_waits env tys B ann hP _ g fs' b bd l n k v rfl hW1 hC1 hid
-      hks hFU'.disj hFU'.own hbd hp hkl hvk hty) ?_
-    rintro _ s2 ⟨h0, hcm⟩
+      hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
+    rintro _ s2 ⟨⟨h0, hcm⟩, hOS⟩
+    have hOK : OthersKept s s2 := hOS.1
+    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2 (taskFrames_of_view hcm.1)
     have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
     have hS : Steady s s2 := hcm.steady
     refine safe_bind _ _ s2 _ (fun st s' => s' = s2 ∧ st = s2) ⟨rfl, rfl⟩ ?_
@@ -598,8 +639,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact chain_code ws3 _ _ hc2 w hw
       refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2) ?_
       rintro _ _ rfl
-      exact ⟨⟨h0, hnf2⟩, hS⟩
-    · exact ⟨⟨h0, hnf2⟩, hS⟩
+      exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2⟩
+    · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
       pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl

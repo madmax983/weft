@@ -338,7 +338,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
         (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 hO.ok.2.1
         (by simp [tick, hO.expired]) ?_ (by simp [tick, hO.timers])
-        (taskFrames_one (s := tick s) hO.tasks hO.cur)) ?_
+        (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -346,7 +346,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simpa using hx.symm
           · simp at hx
         rw [hx', hst]; intro e; cases e
-      · rintro _ s' (⟨hS', hc⟩ | ⟨hfr, hfd, hev, w, htk⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩)
+      · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hfr, hfd, hev, w, htk⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩)
         rotate_right
         · have e : t' = t := by
             simp only [tick, hO.tasks, hO.cur, get0_one, Option.some.injEq] at ht'

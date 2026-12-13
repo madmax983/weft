@@ -917,7 +917,7 @@ theorem othersKept_of_eq {s s' : State} (hh : s'.heap = s.heap) (hk : s'.kept = 
   fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk], linKeepAt_of_eq hl⟩
 
 theorem cellsFrom_refl (s : State) : CellsFrom s s :=
-  fun w hw l a ha => .inl ⟨w, hw, l, ha⟩
+  fun w hw l _ ha => .inl ⟨w, hw, l, ha⟩
 
 /-- The frames of the other tasks after a step. -/
 theorem Others.step {s s' : State} (h : Others s) (hs : CellsFrom s s')
@@ -926,6 +926,24 @@ theorem Others.step {s s' : State} (h : Others s) (hs : CellsFrom s s')
   rw [ht] at hw
   obtain ⟨hlt, hno⟩ := h w hw l a ha
   refine ⟨Nat.lt_of_lt_of_le hlt hz, fun w' hw' l' hl' => ?_⟩
+  rcases hs w' hw' l' a hl' with ⟨w0, hw0, l0, hl0⟩ | hge
+  · exact hno w0 hw0 l0 hl0
+  · exact absurd hlt (Nat.not_lt.mpr hge)
+
+/-- The frames of the other tasks after a step that keeps their cells: a kept cell of
+the heap stays a cell of the heap. -/
+theorem Others.step' {s s' : State} (h : Others s) (hk : OthersKept s s') (hs : CellsFrom s s')
+    (ht : taskFrames s' = taskFrames s) : Others s' := by
+  intro w hw l a ha
+  rw [ht] at hw
+  obtain ⟨hlt, hno⟩ := h w hw l a ha
+  have hlt' : a < s'.heap.size := by
+    rcases (hk w hw l a ha).1 with e | ⟨-, -, w', -, -, e, -, -⟩
+    · obtain ⟨x, hx⟩ : ∃ x, s.heap[a]? = some x := ⟨_, Array.getElem?_eq_getElem hlt⟩
+      rw [hx] at e
+      exact lt_of_getElem? e
+    · exact lt_of_getElem? e
+  refine ⟨hlt', fun w' hw' l' hl' => ?_⟩
   rcases hs w' hw' l' a hl' with ⟨w0, hw0, l0, hl0⟩ | hge
   · exact hno w0 hw0 l0 hl0
   · exact absurd hlt (Nat.not_lt.mpr hge)
@@ -958,8 +976,8 @@ theorem lt_park {s : State} (hnc : contFrames s = []) (hO : Others s) {w : SFram
   · rw [hnc] at hw; cases hw
   · exact (hO w hw l a ha).1
 
-/-- A cell of another task is a cell of the state, and no buffer of a cell. -/
-theorem Others.cell {s : State} (h : Others s) {w : SFrame} (hw : w ∈ taskFrames s)
+/-- A cell of another task is a cell of the state. -/
+theorem isCell_task {s : State} {w : SFrame} (hw : w ∈ taskFrames s)
     {l : LocalId} {a : Addr} (ha : w.cellOf l = some a) : IsCell s a :=
   .inr ⟨w, List.mem_append_right _ hw, l, ha⟩
 
@@ -992,7 +1010,7 @@ theorem othersKept_of_foot {s s1 s' : State} {f : Frame} {ws : List SFrame} {O :
   have hnf : ∀ l' : LocalId, f.cells[l']? ≠ some (some a) := fun l' hl' =>
     hno (.code f) (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) l'
       ((cellOf_code f l' a).mpr hl')
-  have hnO : ¬ O a := hOO a (hO.cell hw ha)
+  have hnO : ¬ O a := hOO a (isCell_task hw ha)
   obtain ⟨k1, k2, -⟩ := hft.2.1 a hlt hnf hnO
   obtain ⟨e1, e2⟩ := hold a (Nat.lt_of_lt_of_le hlt hft.1) ⟨w, hw, l, ha⟩
   refine ⟨keeps_trans k1 (keeps_of_eq e1), e2.trans k2, ?_⟩

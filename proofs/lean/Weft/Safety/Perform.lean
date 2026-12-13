@@ -308,8 +308,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hap : AtPerform env s)
     (hnr : ¬ RootAt env tys ann s) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hnt : taskFrames s = []) :
-    Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∨ UnwF env s') ∧ Steady s s' := by
+    (hO : Others s) :
+    Safe (step env) s fun _ s' =>
+      ((FreshInv env tys B ann s' ∨ UnwF env s') ∧ Steady s s') ∧ OthersStep s s' := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hap
@@ -348,12 +349,12 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact ⟨some id, run_perform_term env bd s f ws x op args dest n u a e id hfr
       (plain_of_inv hinv ha) hv, hinv⟩
   have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
-    rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, -⟩)
+    rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, y, hy⟩)
     · rw [hfr] at hw
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f y a).mp hy)
       · exact chain_lt _ f.body hc w hw' y a hy
-    · rw [park_eq hnt, hnc] at hw; cases hw
+    · exact lt_park hnc hO hw hy
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
   refine (safe_congr _ _ s _ hrun).mpr ?_
@@ -389,20 +390,27 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hs2
     refine safe_rootOp_fail env e op vs ks _ d t hdE hstd hn
       (by show s1.tasks[s1.cur]? = some t; rw [hsv.1, hsv.2.1]; exact ht) hvs
-      (by rw [htys]; exact hadt) _ fun msg => ⟨.inr ⟨.failed msg, _, .inl ⟨false, rfl, ?_⟩⟩,
-        (Calm.steady hcm1).trans ⟨rfl, .inl rfl⟩⟩
+      (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨.failed msg, _, .inl ⟨false, rfl, ?_⟩⟩,
+        (Calm.steady hcm1).trans ⟨rfl, .inl rfl⟩⟩, othersKept_of_foot hfr hO
+          (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl, fun w hw y a hy => ?_⟩
+    rotate_left
+    · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
+      rcases List.mem_append.mp hw with hw | hw
+      · simp only [List.mem_singleton] at hw; subst hw; simp [SFrame.cellOf] at hy
+      · have hw' : w ∈ contFrames s1 := hw
+        rw [hc1] at hw'; cases hw'
     have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hat.noRegion hfo
     have hgU : FrameU env s1 f1 := by
       rw [← hf1]; exact ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct⟩
     rw [List.append_nil]
-    refine framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hnt hinv1 hft
+    refine framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft
       (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
         (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
       (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) (by rw [← hf1]) hgU)
       rfl rfl rfl rfl rfl
   | some t =>
-    refine safe_mono _ _ (fun _ s' => FreshInv env tys B ann s' ∧ Steady s s') _ ?_
-      fun _ _ h => ⟨.inl h.1, h.2⟩
+    refine safe_mono _ _ (fun _ s' => (FreshInv env tys B ann s' ∧ Steady s s') ∧ OthersStep s s')
+      _ ?_ fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, h.2⟩
     rcases hbr with ⟨l, vk, od, rfl, hkl, hod, hmul, hstd, hcls⟩ | hF
     rotate_left
     · obtain ⟨idx, cl, outer⟩ := t
@@ -453,15 +461,16 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hs1 : s.heap.size ≤ s1.heap.size := hft.1
     have _hcm1 : Calm s s1 := hft.2.2.2.1
     have hnc1 : contFrames s1 = [] := by rw [_hcm1.conts.frames, hnc]
-    have hnt1 : taskFrames s1 = [] := by rw [_hcm1.conts.2.2, hnt]
     have hf1c : f1.cells = f.cells := by rw [← hf1]
     have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := by
-      rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, -⟩)
+      rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, y, hy⟩)
       · rw [hs1f] at hw
         rcases List.mem_cons.mp hw with rfl | hw'
         · exact addr_lt hinv1 ((cellOf_code f y a).mp hy)
         · exact Nat.lt_of_lt_of_le (hlt w hw' y a hy) hs1
-      · rw [park_eq hnt1, hnc1] at hw; cases hw
+      · rcases List.mem_append.mp hw with hw | hw
+        · rw [hnc1] at hw; cases hw
+        · rw [_hcm1.conts.2.2] at hw; exact Nat.lt_of_lt_of_le (hO w hw y a hy).1 hs1
     have h21 : ∀ a, IsCell s2 a → IsCell s1 a := fun a h =>
       isCell_same_top (s := s1) (s' := s2) (f := f) (g := f1) ⟨_, hs1f⟩ ⟨_, hs2f⟩ hf1c
         (by rw [hs2f, hs1f]; rfl) h (contsSame_of_eq (by rw [← hs2]) (by rw [← hs2]; rfl))
@@ -606,14 +615,37 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         cases cap <;> simp only [TermKind.initOps, capOps, operandsInit, run_append, List.nil_append] <;> rfl
       rw [hkd, hio]
       exact inv_move h1 ⟨_, rfl⟩ hf1c hf1e hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl) hf1h
-    refine ⟨⟨G, .clause k :: .code g :: fs, cbb, k,
+    have hOS : OthersStep s R := by
+      refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
+        (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_⟩
+      have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
+          w ∈ s.frames ++ contFrames s := fun w hw => by
+        rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+      rw [hRf, hcfR] at hw
+      rcases List.mem_append.mp hw with hw | hw
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · have hge := E4 y a ((cellOf_code G y a).mp hy)
+          rw [hSh] at hge
+          exact .inr (Nat.le_trans hs1 hge)
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [SFrame.cellOf] at hy
+        · exact .inl ⟨w, hIn w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)), y, hy⟩
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..),
+            y, (cellOf_code f y a).mpr (hf1c ▸ (cellOf_code f1 y a).mp hy)⟩
+        · rcases List.mem_append.mp hw with hw | hw
+          · exact .inl ⟨w, hIn w (List.mem_append_left _ hw), y, hy⟩
+          · simp only [List.mem_singleton] at hw
+            subst hw
+            exact .inl ⟨_, hIn _ (List.mem_append_right _ (List.mem_cons_self ..)), y, hy⟩
+    refine ⟨⟨⟨G, .clause k :: .code g :: fs, cbb, k,
       (⟨false, .fresh, .code f1 :: (Q ++ [.handle id' (plainClauses hd') o'])⟩ : ContRec), f1, Q, id', plainClauses hd', o', g, fs, vk,
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
       viewsOk_nil hGv (isEnvL_plain hok.plain), (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by
         rw [hGh] at hp; exact Nat.lt_of_lt_of_le (Nat.lt_trans (hlto p hp) hidl) hRn),
       by rw [← hG]; rfl, ?_, by rw [← hG]; rfl, hGb ▸ hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
-      fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn, cl, hcm, hGb.symm⟩, ?_⟩
+      fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn, cl, hcm, hGb.symm⟩, ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
@@ -701,46 +733,54 @@ def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨ UnwF env s ∨
     UnwD env tys B ann s
 
+/-- What a step of the current task gives to the other tasks: their cells keep their
+values, and `Others` holds after the step. -/
+theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
+    OthersKept s s' ∧ Others s' :=
+  ⟨h.1, hO.step' h.1 h.2 (taskFrames_of_view hs.1)⟩
+
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
-frame, or the end of an unwinding of the task. -/
+frame, or the end of an unwinding of the task. The step keeps the cells of the other
+tasks (M10 part 2). -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
     (hex : s.expired = [])
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
-    (hnt : taskFrames s = []) :
-    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Steady s s' := by
+    (hO : Others s) :
+    Safe (step env) s fun _ s' =>
+      (StackInv env tys B ann s' ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu⟩ | hD
   · by_cases hro : RootAt env tys ann s
-    · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht (others_nil hnt)) ?_
-      rintro _ s' ⟨⟨h0', hcm⟩, -⟩
-      exact ⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩
+    · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
+      rintro _ s' ⟨⟨h0', hcm⟩, hOS⟩
+      exact ⟨⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩, others_ok hO hOS hcm.steady⟩
     by_cases hap : AtPerform env s
-    · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht hnt)
-        fun _ _ h => ⟨.inr (h.1.imp id .inl), h.2⟩
-    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf)
-      (others_nil hnt)) ?_
-    rintro _ s' ⟨⟨h0', hcm⟩, -⟩
-    exact ⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩
+    · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht hO)
+        fun _ _ h => ⟨⟨.inr (h.1.1.imp id .inl), h.1.2⟩, others_ok hO h.2 h.1.2⟩
+    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hO) ?_
+    rintro _ s' ⟨⟨h0', hcm⟩, hOS⟩
+    exact ⟨⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩, others_ok hO hOS hcm.steady⟩
   · by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
-    · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf (others_nil hnt) hk0)
-        fun _ _ h => ⟨.inr (.inl h.1.1), h.1.2.steady⟩
+    · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hO hk0)
+        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady⟩
     -- At the end of its entry block the clause frame is at the `resume` or at a `Return`.
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
-    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf (others_nil hnt) hk0 hR)
-        fun _ _ h => ⟨.inl h.1.1, h.1.2⟩
-    · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hnt hk0 hR)
-        fun _ _ h => ⟨.inr (.inr (.inr h.1)), h.2⟩
+    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR)
+        fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, others_ok hO h.2 h.1.2⟩
+    · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
+        fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2⟩, others_ok hO h.2 h.1.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨.inr (.inr (.inl ⟨r, h.1⟩)), h.2.1⟩
+      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1⟩)), h.2.1⟩, h.2.2.others, unwInvR_others h.1⟩
   · by_cases hE : UnwDEnd s
     · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex)
-        fun _ _ h => ⟨.inl h.1, h.2⟩
-    · exact safe_mono _ s _ _ (unwD_step env tys B ann s hD hE)
-        fun _ _ h => ⟨.inr (.inr (.inr h.1)), h.2⟩
+        fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, h.2⟩
+    · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
+      obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
+      exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2⟩, h.2, unwInvR_others hU⟩
 
 end Weft.Safety

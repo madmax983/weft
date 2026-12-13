@@ -109,7 +109,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s s1 : State} {f g : Frame} {ws : List SFrame} {bd : Body} {c i : Cells} {O : Addr → Prop}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws)
     (hc : Chain env tys B ann s f.body f.henv ws)
-    (hd : List.Pairwise Disj s.frames) (hnf : NoFresh s) (hnt : taskFrames s = [])
+    (hd : List.Pairwise Disj s.frames) (hnf : NoFresh s) (hOt : Others s)
     (hinv1 : FrameInv tys bd s1 f c i) (hft : Foot f O s s1)
     (hO : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ¬ O a)
     (hlt : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size)
@@ -119,7 +119,8 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hdf := (List.pairwise_cons.mp hd).1
   have hcs : ContsSame s s1 := hft.2.2.2.1.conts
   refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (Nat.le_refl _), ?_, ?_,
-    hnf.keep hcs, by rw [hcs.2.2]; exact hnt⟩
+    hnf.keep hcs, (show Others (virt s s.frames) from hOt).virt (fun w hw l a ha => ?_)
+      hcs.frames hcs.2.2 hft.1⟩
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
       (by rw [hs1f]; rfl) h (contsSame_of_eq rfl)
   · refine List.pairwise_cons.mpr ⟨fun w hw l1 l2 a h1 h2 => ?_, (List.pairwise_cons.mp hd).2⟩
@@ -135,6 +136,10 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact (hft.2.1 a (hlt _ hw l a ha')
         (fun j hj => hdf _ hw j l a ((cellOf_code f j a).mpr hj) ha') (hO _ hw l a ha')).1
     · exact .inr (hm.keep hcs)
+  · rw [hfr]
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact ⟨.code f, List.mem_cons_self .., l, (cellOf_code f l a).mpr (hgc ▸ (cellOf_code g l a).mp ha)⟩
+    · exact ⟨w, List.mem_cons_of_mem _ hw, l, ha⟩
 
 /-- A `perform` of `Fail` that no handler takes, with arguments of shapes whose
 definitions are in the type table: no UB, and the task aborts (`abortTask`) with the text
@@ -178,14 +183,14 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : ContsSame s s') : FramesU env s' W := by
   have hnf' := h.nf.keep hct
-  have hnt' : taskFrames s' = [] := by rw [hct.2.2]; exact h.nt
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (by simp [hl]), h.disj, ?_, hnf', hnt'⟩
-  · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, -⟩
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (by simp [hl]), h.disj, ?_, hnf',
+    h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2
+      (by rw [hh]; exact Nat.le_refl _)⟩
+  · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
-    · have e : parkFrames { s' with frames := W } = [] := by
-        show contFrames s' ++ taskFrames s' = []
-        rw [hnf'.frames, hnt']; rfl
-      rw [e] at hw; cases hw
+    · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
+      rw [hnf'.frames, List.nil_append, hct.2.2] at hw'
+      exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
     · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct⟩
