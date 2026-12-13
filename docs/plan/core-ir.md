@@ -15583,6 +15583,55 @@ the whole local (`whole_clo_copy`) and the run with its kept closure value
 (`kept_runs_add`) together give its mirror. The test of #307 now checks
 that it is in.
 
+### Bindings at the frame end of a call (track P)
+
+The bucket "a kill that is not a binding or the end of a version" had 3
+bodies in the soundness gap (main f4fb4a22): `165_store_through_held_ref`
+`param_no_change`, `189_indirect_pass_on` `caller_multi_pass_on_ok` and
+`199_rc_across_row` `own`.
+
+`param_no_change`: `put(v, &out)` stores `&v[0]` into `*inner` (the
+referent of a parameter), and `print(inner[0].hp)` reads it. The facts
+kill the variable of that slot at each node up to the `FrameEnd` node of
+the call. `frame_binds` bound it at the `Ret` node of the call, so the
+kill at the `FrameEnd` node ended it before the read. The fix is glue,
+behind the guard of `frame_binds` (`embed_errors` and `accepts` must
+hold): `last_kill_of_call` moves the binding to the `FrameEnd` node of
+the same call when that node is the one successor, has no instruction,
+ends each bound variable, uses none of them, and a later node reads one
+of them. Only bodies that were out change. No model change.
+
+Test: `a_call_that_stores_into_a_parameter_binds_at_its_frame_end`
+(`crates/weft-check/tests/embed.rs`). Mutation: the binding back at the
+`Ret` node leaves the variable unbound at its read, and the check fails.
+With no `last_kill_of_call`, the test fails. A per-function diff of the
+corpus shows only `param_no_change` changes.
+
+Left (2). Each needs two bindings at one node of the facts. A node of
+the mirror binds at most one variable, and a new node on an edge of the
+facts must kill no mapped variable (`ir_refine::spec_quiet`):
+
+- `caller_multi_pass_on_ok`: the `Copy` node of a `multi` resume kills
+  the closure value `t` and its captured reference `&v` (the copy of the
+  frame starts `v` again). The copy must bind both: a borrow of the new
+  `v`, then a closure value that captures it.
+- `own`: the borrow `r = &b.v[0]` through an owned `Rc` handle has two
+  variables in the facts (one with the handle place and the object, one
+  with the object only). The node of the borrow kills both. The `Copy`
+  node kills only the first, and it has two groups.
+
+A possible model change: a new node before a node `q` of the facts can
+kill a mapped variable if the facts kill each variable that maps to it at
+`q` and do not use it there (then the facts at `q` say nothing about its
+validity). `refine_link::thm_refines_sound` must then admit `q` in the
+closed set of the facts.
+
+Coverage (on main f4fb4a22): borrowing 4964 to 4965, both 4709 to 4710,
+functions 2318 to 2319, the soundness gap 42 to 41. 0 disagreements.
+After the merge with #306 and #307 (main 26f66d24): borrowing 4977 to
+4978, both 4721 to 4722, functions 2324 to 2325, the soundness gap 38 to 37.
+After the merge with #308 (main a661433f): borrowing 4982 to 4983, both
+4726 to 4727, functions 2329 to 2330, the soundness gap 34 to 33.
 
 ### Copies of a whole local into a closure value (track P)
 
