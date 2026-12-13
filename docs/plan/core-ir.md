@@ -15577,7 +15577,12 @@ functions 2318 to 2322, the soundness gap 42 to 39. 0 disagreements.
 After the merge with #306 (main 611acbb2): borrowing 4976 to 4980, both
 4720 to 4724, functions 2323 to 2327, the soundness gap 39 to 36.
 After the merge with #307 (main 26f66d24): borrowing 4977 to 4982, both
-4721 to 4726, functions 2324 to 2329, the soundness gap 38 to 34.
+4721 to 4726, functions 2324 to 2329, the soundness gap 38 to 34. With
+both changes, `200_copy_steps` `second_write_ok` is in too: the copy of
+the whole local (`whole_clo_copy`) and the run with its kept closure value
+(`kept_runs_add`) together give its mirror. The test of #307 now checks
+that it is in.
+
 
 ### Copies of a whole local into a closure value (track P)
 

@@ -3509,10 +3509,11 @@ fn a_copy_of_a_whole_local_copies_its_closure_part() {
         body(&read("132_scope_escape.wf"), "replaced").err(),
         Some("closure values of one family with other captures")
     );
-    assert_eq!(
-        body(&read("200_copy_steps.wf"), "second_write_ok").err(),
-        Some("a kill that is not a binding or the end of a version")
-    );
+    // With the runs of `kept_runs_add`, `second_write_ok` is in.
+    let m = body(&read("200_copy_steps.wf"), "second_write_ok")
+        .unwrap_or_else(|e| panic!("`second_write_ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
 }
 
 /// A run of a closure value that gets the closure values that its `Kept`
