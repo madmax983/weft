@@ -1514,6 +1514,68 @@ in the program, tasks other than the root task (`spawn`, `run`, `with_timeout`).
   m10d (`fireTimers` with the wrong wait number: the task never wakes, a deadlock).
 - Yield: 669 scalar, 470 program (157 with a call), from 417 (105). 313 theorems.
 
+### 4.4p M10 design, part 2: tasks in a scope
+
+`weftir why` gives `term scope` (55 bodies) and `term spawn` (53) as the largest
+reasons why bodies are out of the scalar fragment. Part 2 adds more than one task: a
+`scope` block, `spawn` of a function item or a closure in it, `join` of a handle, and
+the wait of the scope for its children (`ScopeWait`).
+
+**Separation of the stacks.** The cells of the frames of each task are cells of the
+state. `IsCell` today holds the cells of `s.frames` and of the frames of the
+continuations (`contFrames`). Part 2 adds the frames of each task other than the
+current task (`taskFrames s`: the `frames` field of each task `t ≠ s.cur`; the field of
+the current task is stale while it runs). `OwnInv` then holds for the cells of all
+stacks, and two stacks share no cell. `ContsSame` also says that the current task and
+the frames of the other tasks do not change; a step of the machine keeps them (`Calm`
+keeps `s.tasks`). `switchTo` moves `s.frames` into the task and the frames of the
+next task out of it: the set of cells does not change. A step of the current task
+changes only cells of its top frame and new cells (`Foot`), so the stacks of the
+other tasks keep their invariant (`chain_keep`, as for the frames below the top of a
+stack).
+
+**The invariant of a task that does not run** (`Parked`): its stack is a stack of the
+fragment (`StackInv` of the state with its frames) with the facts that its state
+needs:
+- ready and new: one code frame at the entry of a body of the fragment (`spawnTask`:
+  `valueFrame` of a function item or a closure with no arguments);
+- ready after a preempt: `StackInv` as in part 1;
+- blocked at a `Join` or a `ScopeWait`: the top frame is at the terminator, which runs
+  again when the task wakes (no pending destination);
+- asleep: `SleepInv` (part 1);
+- done: no frame, a result of the kind of the body result (first cut: a scalar, so the
+  result holds no buffer and no linear id).
+
+**No deadlock.** A blocked task waits only on its children (first cut: a `Task`
+handle stays in the frames of the task that spawned it: the check refuses a capture
+or an argument of kind `Task`). A child has a larger task id than its parent. So the
+task with the largest id among the tasks that are not done is not blocked on a task:
+it is ready, or it sleeps with a timer. The scheduler always has a task to run or a
+timer to fire.
+
+**The check.** `Scope`: the scope body is of the fragment, with a scope local; the
+destination is a whole local of kind unit. `Spawn`: the scope operand is the scope
+local, the task operand is a function item or a closure value whose body is of the
+fragment, with no parameters and a scalar result; the destination is a whole local
+of kind `Task`. `Join`: the operand is a whole local of kind `Task` (moved), the
+destination a whole local of the kind of the result. `ScopeWait`: on the scope local.
+A failed child (`childFailed`) cancels its siblings and the owner fails: the first cut
+asks for no `Fail` that leaves a child body (`FailOk` of M9 is for the root task
+only), so `childFailed` is not reached; a later part adds it.
+
+Parts:
+
+1. `taskFrames` in `IsCell` and `ContsSame`; the old proofs go through with the new
+   definitions (no yield change).
+2. The scheduler with N tasks: `pick` of any ready task, `Parked` for each task that
+   does not run, `switchTo`, the end of a quantum of one task while others wait.
+3. `Scope`, `Spawn` (a new task with an entry frame), `Join` and `ScopeWait` (block
+   and wake, `wakeWaiters`), the end of a child task (`endTask` with a scalar).
+4. No deadlock: the measure of the largest task id that is not done.
+
+Not in part 2: `Fork`, `Detach`, `with_timeout`, `sim.run`, cancel, failed children,
+results with buffers or linear values, handles that move to other tasks.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
