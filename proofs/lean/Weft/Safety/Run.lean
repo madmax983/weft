@@ -337,7 +337,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
         (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 hO.ok.2.1
-        (by simp [tick, hO.expired]) ?_ (by simp [tick, hO.timers])
+        (by simp [tick, hO.expired]) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
@@ -709,30 +709,30 @@ theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsim : ({ t with st := .blocked, wait := some .sleep, suspended := true } : Weft.Sem.Task).sim
     = none := hO.ok.2.2.2.1
   unfold schedRound isDone pick advanceToNextTimer
-  simp only [Safe, run_bind, run_get, sleptState, hO.tasks, hO.cur, modify_one, get0_one, hcand,
+  simp only [Safe, run_bind, run_get, sleptState, hO.timers, insTimer_nil, hO.tasks, hO.cur, modify_one, get0_one, hcand,
     hO.sims, Option.map_some, Option.getD_some, run_pure, hb, Bool.false_eq_true, ↓reduceIte,
     List.length_nil, List.size_toArray, List.range_zero, List.filter_nil, Nat.add_zero,
     beq_self_eq_true]
   by_cases hlt : W.now + ms > W.now
   · simp only [hlt, ↓reduceIte, run_bind, run_modify]
     have e := run_fireTimers_wake { sleptState W t.waitSeq ms with now := W.now + ms }
-      (W.now + ms) (W.timerSeq + 1) _ (by simp [sleptState, hO.cur]) (Nat.le_refl _)
-      (by simp [sleptState, hO.tasks, hO.cur]) hst hsim hc hO.cur
-    simp only [sleptState, hO.tasks, hO.cur, hO.sims, modify_one] at e
+      (W.now + ms) (W.timerSeq + 1) _ (by simp [sleptState, hO.cur, hO.timers]) (Nat.le_refl _)
+      (by simp [sleptState, hO.tasks, hO.cur, hO.timers]) hst hsim hc hO.cur
+    simp only [sleptState, hO.timers, insTimer_nil, hO.tasks, hO.cur, hO.sims, modify_one] at e
     rw [e]
     simp only [run_pure, ↓reduceIte]
     have hw := woken_woke env tys B ann W ms (W.now + ms) t hO hqe hW
-    simp only [sleptState, hO.tasks, hO.cur, hO.sims, modify_one] at hw
+    simp only [sleptState, hO.timers, insTimer_nil, hO.tasks, hO.cur, hO.sims, modify_one] at hw
     exact ⟨trivial, hw⟩
   · simp only [hlt, ↓reduceIte, run_bind]
     have e := run_fireTimers_wake (sleptState W t.waitSeq ms)
-      (W.now + ms) (W.timerSeq + 1) _ (by simp [sleptState, hO.cur]) (by simp [sleptState]; omega)
-      (by simp [sleptState, hO.tasks, hO.cur]) hst hsim hc hO.cur
-    simp only [sleptState, hO.tasks, hO.cur, hO.sims, modify_one] at e
+      (W.now + ms) (W.timerSeq + 1) _ (by simp [sleptState, hO.cur, hO.timers]) (by simp [sleptState, hO.timers]; omega)
+      (by simp [sleptState, hO.tasks, hO.cur, hO.timers]) hst hsim hc hO.cur
+    simp only [sleptState, hO.timers, insTimer_nil, hO.tasks, hO.cur, hO.sims, modify_one] at e
     rw [e]
     simp only [run_pure, ↓reduceIte]
     have hw := woken_woke env tys B ann W ms W.now t hO hqe hW
-    simp only [sleptState, hO.tasks, hO.cur, hO.sims, modify_one] at hw
+    simp only [sleptState, hO.timers, insTimer_nil, hO.tasks, hO.cur, hO.sims, modify_one] at hw
     exact ⟨trivial, hw⟩
 
 /-- The scheduler state of a run with one task: the task is in a run queue, it is

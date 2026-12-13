@@ -41,11 +41,12 @@ theorem allM_isDone_keep (xs : List Nat) (s : State) :
     · exact safe_pure _ _ _ rfl
     · exact ih
 
-/-- No task waits for another. -/
+/-- No task waits for another: a blocked task waits for the timer of its `sleep`
+(M10 part 2). -/
 def NoBlocked (s : State) : Prop :=
-  ∀ (i : Nat) (t : Weft.Sem.Task), s.tasks[i]? = some t → t.st ≠ .blocked
+  ∀ (i : Nat) (t : Weft.Sem.Task), s.tasks[i]? = some t → t.st = .blocked → t.wait = some .sleep
 
-/-- With no blocked task, `wakeWaiters` wakes no task. -/
+/-- With no task that waits for another, `wakeWaiters` wakes no task. -/
 theorem run_wakeWaiters (s : State) (h : NoBlocked s) :
     StateT.run (ExceptT.run wakeWaiters) s = (.ok (), s) := by
   unfold wakeWaiters
@@ -58,10 +59,12 @@ theorem run_wakeWaiters (s : State) (h : NoBlocked s) :
     cases hi : s.tasks[i]? with
     | none => rfl
     | some t =>
-      have hst : (t.st != TState.blocked) = true := by
-        have := h i t hi
-        revert this; cases t.st <;> intro hne <;> first | rfl | exact absurd rfl hne
-      simp only [hst, ↓reduceIte, run_pure]
+      by_cases hb : t.st = .blocked
+      · simp only [hb, h i t hi hb]
+        rfl
+      · have hne : (t.st != TState.blocked) = true := by
+          revert hb; cases t.st <;> intro hb <;> first | rfl | exact absurd rfl hb
+        simp only [hne, ↓reduceIte, run_pure]
 
 theorem noBlocked_done (s : State) (c : Nat) (h : NoBlocked s) (g : Weft.Sem.Task → Weft.Sem.Task)
     (hg : ∀ x, (g x).st = .done) :
@@ -224,14 +227,14 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s)
-    (htm : s.timers = []) (hO : Others s) :
+    (hO : Others s) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s'))) ∨ Ended s s' ∨
         Slept env tys B ann s s' := by
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
-    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hcn hex htm) ?_
+    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hcn hex) ?_
     rintro _ s' ⟨W, ms, hW, rfl, hv⟩
     exact .inr (.inr ⟨W, ms, t, hW, ht, rfl, hv⟩)
   by_cases hl : LastReturn env s

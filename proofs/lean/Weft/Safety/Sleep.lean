@@ -42,10 +42,38 @@ theorem run_callFn_sleep (env : Env) (fn : FnId) (d : FnDecl) (dv : Val)
 
 
 
-/-- The state after `sleepFor ms` blocks task `cur` with one timer (M10 part 1). -/
+/-- Key `k` comes before key `key` in the timer list. -/
+def keyLt (key k : Nat × Nat) : Bool := k.1 < key.1 || (k.1 == key.1 && k.2 < key.2)
+
+/-- The timer list after `addTimer` puts the timer `tm` with the key `key` in it: after
+the timers with a smaller key (M10 part 2). -/
+def insTimer (ts : List ((Nat × Nat) × Timer)) (key : Nat × Nat) (tm : Timer) :
+    List ((Nat × Nat) × Timer) :=
+  ts.filter (fun x => keyLt key x.1) ++ [(key, tm)] ++ ts.filter (fun x => !keyLt key x.1)
+
+@[simp] theorem insTimer_nil (key : Nat × Nat) (tm : Timer) : insTimer [] key tm = [(key, tm)] :=
+  rfl
+
+/-- The timers of the list and the new one are the timers after `insTimer`. -/
+theorem mem_insTimer {ts : List ((Nat × Nat) × Timer)} {key : Nat × Nat} {tm : Timer}
+    {x : (Nat × Nat) × Timer} : x ∈ insTimer ts key tm ↔ x = (key, tm) ∨ x ∈ ts := by
+  unfold insTimer
+  simp only [List.mem_append, List.mem_filter, List.mem_singleton]
+  constructor
+  · rintro ((⟨h, -⟩ | h) | ⟨h, -⟩)
+    · exact .inr h
+    · exact .inl h
+    · exact .inr h
+  · rintro (h | h)
+    · exact .inl (.inr h)
+    · cases hb : keyLt key x.1
+      · exact .inr ⟨h, rfl⟩
+      · exact .inl (.inl ⟨h, rfl⟩)
+
+/-- The state after `sleepFor ms` blocks task `cur` with a timer (M10 part 1). -/
 def sleptState (W : State) (seq : Nat) (ms : Nat) : State :=
   { W with timerSeq := W.timerSeq + 1,
-           timers := [((W.now + ms, W.timerSeq + 1), .wake W.cur seq .unit)],
+           timers := insTimer W.timers (W.now + ms, W.timerSeq + 1) (.wake W.cur seq .unit),
            tasks := W.tasks.modify W.cur fun x =>
              { x with st := .blocked, wait := some .sleep, suspended := true },
            flow := .block }
@@ -67,12 +95,12 @@ theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s
 /-- `sleepFor` blocks the task with one timer. -/
 theorem run_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames)
-    (htm : s.timers = []) (ms : Nat) :
+    (ms : Nat) :
     StateT.run (ExceptT.run (sleepFor ms)) s = (.ok (), sleptState s t.waitSeq ms) := by
   unfold sleepFor
   simp only [run_bind, run_checkInterrupt_false s t ht hcn hex hc]
   unfold taskOf addTimer block setTask
-  simp only [run_bind, run_get, ht, run_pure, htm, run_modify, Bool.false_eq_true, ↓reduceIte]
+  simp only [run_bind, run_get, ht, run_pure, run_modify, Bool.false_eq_true, ↓reduceIte]
   rfl
 
 
@@ -93,7 +121,7 @@ theorem run_durArg (v : Val) (hv : DurV v) (s : State) :
 /-- The rest of a call of `sleep` has no UB: it faults, or it blocks the task. -/
 theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Weft.Sem.Task)
     (ht : W.tasks[W.cur]? = some t) (hcn : t.cancel = false) (hex : W.expired = [])
-    (hc : AllCode W.frames) (htm : W.timers = []) (hdv : DurV dv) (hse : SleepEnv env)
+    (hc : AllCode W.frames) (hdv : DurV dv) (hse : SleepEnv env)
     (hnh : ∀ e op, (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
       hd.effect ≠ e) → findH W.frames e op henv = none) :
     Safe (sleepRest env dv henv) W fun _ s' => ∃ ms, s' = sleptState W t.waitSeq ms := by
@@ -104,7 +132,7 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
   | none =>
     unfold Safe
     simp only [run_bind, hms]
-    rw [run_sleepFor W t ht hcn hex hc htm ms]
+    rw [run_sleepFor W t ht hcn hex hc ms]
     exact ⟨ms, rfl⟩
   | some e =>
     obtain ⟨d, j, hd, hstd, hn, hj, hnoh⟩ := hse e hf
@@ -131,7 +159,7 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
     · simp only [hcz, ↓reduceIte, run_bind]; exact trivial
     simp only [Bool.not_eq_true] at hcz
     simp only [hcz, Bool.false_eq_true, ↓reduceIte, run_bind, hms]
-    rw [run_sleepFor W t ht hcn hex hc htm ms]
+    rw [run_sleepFor W t ht hcn hex hc ms]
     exact ⟨ms, rfl⟩
 
 
@@ -249,7 +277,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hsl : AtSleep env tys ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = []) (htm : s.timers = []) :
+    (hex : s.expired = []) :
     Safe (step env) s fun _ s' => ∃ W ms, SleepInv env tys B ann W ∧
       s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s := by
   have hnc := hnf.frames
@@ -320,7 +348,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨g1, rfl⟩
       · exact chain_code ws f.body f.henv hc w hw)
-    (by rw [hsv.2.2.2.2.1]; exact htm) hdv hse
+    hdv hse
     (fun e op hnoh => by rw [hWf]; exact findH_noHandler hc e op g1 hnoh)
   unfold Safe at hsafe
   revert hsafe
