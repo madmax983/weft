@@ -174,7 +174,7 @@ theorem one_congr {s s' : State} {t : Weft.Sem.Task} (h : One s t) (h1 : s'.task
     (h5 : s'.queues = s.queues) (h6 : s'.timers = s.timers) (h7 : s'.scopes = s.scopes) : One s' t :=
   ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h3.trans h.sims, h4.trans h.expired,
     fun w q hq => h.queues w q (h5 ▸ hq), h5 ▸ h.qsize, h6.trans h.timers,
-    fun x sc e => h.scopes x sc (h7 ▸ e)⟩
+    h.scopes.congr h7 (Nat.le_of_eq (by rw [h1]))⟩
 
 @[simp] theorem get0_one {α} (x : α) : (#[x] : Array α)[0]? = some x := rfl
 
@@ -251,7 +251,7 @@ theorem one_steady {s s' : State} {t : Weft.Sem.Task} (h : One s t) (hv : Steady
   obtain ⟨h1, h2, h3, h4, h5, -, -, h8, h9⟩ := hv.view
   exact ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h4.trans h.sims, h8.trans h.expired,
     fun w q hq => h.queues w q (h3 ▸ hq), h3 ▸ h.qsize, h5.trans h.timers,
-    h9.2 h.scopes⟩
+    ScopesUp.ok (s := tick s) h9 (Nat.le_of_eq (by rw [h1])) h.scopes⟩
 
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by
   induction fs generalizing n with
@@ -262,6 +262,17 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
     | succ n =>
       rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;>
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
+
+/-- The frames of a stack with `StackInv0` are code frames. -/
+theorem stackInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
+    AllCode s.frames := by
+  obtain ⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩ := h
+  rw [hfr]
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inl ⟨f, rfl⟩
+  · exact chain_code ws f.body f.henv hc w hw
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
@@ -331,9 +342,6 @@ theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
       List.not_mem_nil, or_false] at hw
     subst hw; exact .inl ⟨g, rfl⟩
 
-theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
-    Safe (modify g : M Unit) s Q := h
-
 theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
     (h : InQ env tys B ann s ∨ Asleep env tys B ann s) :
@@ -372,7 +380,15 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simpa using hx.symm
           · simp at hx
         rw [hx', hst]; intro e; cases e
-      · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨⟨hfr, hfd, hev, w, htk⟩, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩)
+      · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hEn, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩ |
+          ⟨sid, sc, -, -, -, -, hsc, -, hnd⟩)
+        rotate_right
+        · -- With one task, a scope has no child, so a `ScopeWait` does not block.
+          refine absurd (fun c hc tc htc => ?_) hnd
+          have h1 := (hO.scopes.of_view (s' := tick s) rfl sid sc hsc).2 c hc
+          have h2 := lt_of_getElem? htc
+          simp only [tick, hO.tasks, List.size_toArray, List.length_cons, List.length_nil] at h2
+          omega
         rotate_right
         · have e : t' = t := by
             simp only [tick, hO.tasks, hO.cur, get0_one, Option.some.injEq] at ht'
@@ -385,14 +401,15 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           rcases hc.2 with e | e
           · exact Or.inl e
           · exact Or.inr e
-        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨?_, doneTask w t, ?_, Or.inr ⟨rfl,
+        · obtain ⟨hfr, hfd, hev, w, htk⟩ := hEn.solo (by simp [tick, hO.tasks]) (by simp [tick, hO.cur])
+          refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨?_, doneTask w t, ?_, Or.inr ⟨rfl,
             ⟨w, rfl⟩, hfd⟩⟩⟩
           all_goals simp only [endView, tick, Prod.mk.injEq] at hev
           · intro w2 q2 hq2; rw [hev.2.1] at hq2; exact hqe w2 q2 hq2
           refine ⟨?_, ?_, hev.1.trans hO.cur, hev.2.2.1.trans hO.sims,
             hev.2.2.2.2.2.2.2.trans hO.expired, fun w q hq => hO.queues w q (hev.2.1 ▸ hq),
             hev.2.1 ▸ hO.qsize, hev.2.2.2.1.trans hO.timers,
-            fun x sc e => hO.scopes x sc (hev.2.2.2.2.1 ▸ e)⟩
+            hO.scopes.congr hev.2.2.2.2.1 (Nat.le_of_eq (by rw [htk]; simp [tick, hO.tasks]))⟩
           · rw [htk]; simp [tick, hO.tasks, hO.cur]
           · obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
             exact ⟨h1, h2, h3, h4, h5⟩
@@ -409,7 +426,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨hq, hq1⟩ := enqueue_qe s hqe hO.qsize t.worker
     refine ⟨fun _ => Or.inl ⟨⟨{ t with st := .ready, worker := t.worker % max s.queues.size 1 },
       ⟨by rw [modify_one, modify_one], ?_, hO.cur, hO.sims, hO.expired,
-      hq, by simpa using hO.qsize, hO.timers, hO.scopes⟩, rfl, stackInv_congr hS rfl rfl rfl rfl⟩, hq1⟩,
+      hq, by simpa using hO.qsize, hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩, rfl,
+      stackInv_congr hS rfl rfl rfl rfl⟩, hq1⟩,
       fun e => by cases e⟩
     obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
     exact ⟨h1, h2, h3, h4, h5⟩
@@ -451,7 +469,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, Bool.false_eq_true]
     exact ⟨hqe, _, ⟨rfl, ⟨h1, h2, h3, h4, h5⟩, rfl, hO.sims, hO.expired, hO.queues, hO.qsize,
-      hO.timers, hO.scopes⟩,
+      hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
       Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl hO.cur.symm), Or.inl rfl⟩⟩
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, h2, Bool.false_and, hO.expired,
@@ -460,7 +478,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [List.findSome?_eq_none_iff.mpr ?_]
     · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
       exact ⟨hqe, _, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize,
-        hO.timers, hO.scopes⟩,
+        hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl hO.cur.symm), Or.inl rfl⟩⟩
     · intro x hx
       rcases hcode x (List.mem_reverse.mp hx) with
@@ -532,7 +550,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨fun w q hq => hqe w q (hvq ▸ hq), t2,
     ⟨hvt, ⟨h1, h2, rfl, h4, h5⟩, hvc.trans hcur, hvs.trans hsims, hve.trans hexp,
       fun w q hq => hQ w q (hvq ▸ hq), hvq ▸ hqs, hvtm.trans htm,
-      ScopesOk.of_view hc.1 hso⟩, .inl ⟨rfl, .inl ⟨h0, hnf⟩, ?_⟩⟩
+      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht]))⟩, .inl ⟨rfl, .inl ⟨h0, hnf⟩, ?_⟩⟩
   rcases hc.2.1 with e | e
   · exact .inl e
   · exact .inr e
@@ -715,7 +733,8 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
   obtain ⟨hq, hq1⟩ := enqueue_qe W hqe hO.qsize t.worker
   refine ⟨⟨_, rfl, h1, h2, rfl, h4, h5, rfl, rfl, hO.cur, hO.sims, hO.expired, hq,
-    by simpa [wokeState, sleptState] using hO.qsize, rfl, fun x sc e => hO.scopes x sc e,
+    by simpa [wokeState, sleptState] using hO.qsize, rfl,
+    hO.scopes.congr rfl (by simp [wokeState, sleptState, hO.tasks]),
     sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (by simp [wokeState, sleptState, hO.tasks])
         (by simp [wokeState, sleptState, hO.cur]), taskFrames_size_one (by simp [hO.tasks]) hO.cur]⟩
@@ -973,7 +992,8 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     Option.bind_some, hsm, run_modify]
   obtain ⟨hq, hq1⟩ := enqueue_qe s hQ hqs t.worker
   refine ⟨⟨{ t with worker := t.worker % max s.queues.size 1 }, ⟨by rw [modify_one], ⟨h1, h2, h3,
-    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm, hso⟩, hst, stackInv_congr hS rfl rfl rfl rfl
+    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm, hso.congr rfl (by simp [ht])⟩, hst,
+    stackInv_congr hS rfl rfl rfl rfl
     (hct := contsSame_of_eq rfl
       (by rw [taskFrames_size_one (by simp) (by simp [hc]), taskFrames_size_one (by simp [ht]) hc]))⟩,
     hq1⟩

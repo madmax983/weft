@@ -88,6 +88,15 @@ theorem safe_congr {α} (m m' : M α) (s : State) (Q : α → State → Prop)
     Safe m s Q ↔ Safe m' s Q := by
   unfold Safe; rw [h]
 
+/-- Two programs with the same run from two states are safe together. -/
+theorem safe_congr2 {α} (m m' : M α) (s s' : State) (Q : α → State → Prop)
+    (h : StateT.run (ExceptT.run m) s = StateT.run (ExceptT.run m') s') :
+    Safe m s Q ↔ Safe m' s' Q := by
+  unfold Safe; rw [h]
+
+theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
+    Safe (modify g : M Unit) s Q := h
+
 @[simp] theorem run_pure {α} (a : α) (s : State) :
     StateT.run (ExceptT.run (pure a : M α)) s = (.ok a, s) := rfl
 

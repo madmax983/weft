@@ -607,19 +607,55 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
 theorem run_derefVal_scope (sid : Nat) (s : State) :
     StateT.run (ExceptT.run (derefVal (.scope sid))) s = (.ok (.scope sid), s) := rfl
 
-/-- A `ScopeWait` on a clean scope (no failure, no child task) goes to its next block. -/
+/-- `allM isDone` reads the state and changes nothing (M10 part 3). -/
+theorem run_allM_isDone (s : State) : ∀ cs : List Nat,
+    StateT.run (ExceptT.run (cs.allM isDone)) s =
+      (.ok (cs.all fun c => ((s.tasks[c]?).map (·.st == .done)).getD true), s)
+  | [] => rfl
+  | c :: cs => by
+    have ih := run_allM_isDone s cs
+    have hc : StateT.run (ExceptT.run (isDone c)) s =
+        (.ok (((s.tasks[c]?).map (·.st == .done)).getD true), s) := rfl
+    simp only [List.allM, run_bind, hc, List.all_cons]
+    cases ((s.tasks[c]?).map (·.st == .done)).getD true
+    · rfl
+    · simp only [ih, Bool.true_and]
+
+/-- Each child of the scope is done (or is no task). -/
+def ChildrenDone (s : State) (sc : ScopeRec) : Prop :=
+  ∀ c ∈ sc.children, ∀ tc : Weft.Sem.Task, s.tasks[c]? = some tc → tc.st = .done
+
+theorem all_isDone {s : State} {sc : ScopeRec} (h : ChildrenDone s sc) :
+    (sc.children.all fun c => ((s.tasks[c]?).map (·.st == .done)).getD true) = true := by
+  rw [List.all_eq_true]
+  intro c hc
+  cases e : s.tasks[c]? with
+  | none => rfl
+  | some tc => simp only [h c hc tc e, Option.map_some, Option.getD_some]; rfl
+
+/-- A `ScopeWait` on a scope with no failure whose children are all done goes to its
+next block. -/
 theorem run_scopeWait_term (env : Env) (bd : Body) (s : State) (f : Frame) (x : LocalId)
     (orphans : Array LocalId) (n : BlockId) (u : Option BlockId) (a : Addr) (sid : Nat)
     (sc : ScopeRec) (ht : TopIs s f) (hpl : PlainLocal f x a)
     (hv : s.heap[a]? = some (some (.scope sid))) (hsc : s.scopes[sid]? = some sc)
-    (hcl : ScopeClean sc) :
+    (hfl : sc.failure = none) (hcd : ChildrenDone s sc) :
     StateT.run (ExceptT.run (execTerm env bd (.ScopeWait ⟨x, #[]⟩ orphans n u))) s =
       StateT.run (ExceptT.run (goto env n)) s := by
-  have hall : StateT.run (ExceptT.run (List.allM isDone [])) s = (.ok true, s) := rfl
   unfold execTerm
   simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f x a 99999 ht hpl,
     run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
-    hcl.2, hcl.1, hall, ↓reduceIte]
+    hfl, run_allM_isDone, all_isDone hcd, ↓reduceIte]
+
+/-- The top frame is at a `ScopeWait` whose scope has a child task that is not done
+(M10 part 3): the task blocks there. -/
+def AtWaitB (env : Env) (s : State) : Prop :=
+  ∃ (f : Frame) (ws : List SFrame) (bd : Body) (blk : Block) (x : LocalId) (o : Array LocalId)
+    (n : BlockId) (u : Option BlockId) (a : Addr) (sid : Nat) (sc : ScopeRec),
+    s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+    bd.blocks[f.block]? = some blk ∧ f.stmt = blk.stmts.size ∧
+    blk.term.kind = .ScopeWait ⟨x, #[]⟩ o n u ∧ f.cells[x]? = some (some a) ∧
+    s.heap[a]? = some (some (.scope sid)) ∧ s.scopes[sid]? = some sc ∧ ¬ ChildrenDone s sc
 
 /-- A statement step of a frame at block `blk` of body `bd` whose statements are of the
 fragment: no UB, and the frame invariant holds at the next statement (M9 step D: for a
@@ -709,7 +745,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
       StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size)
-    (hso : ScopesOk s) :
+    (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s' := by
@@ -790,8 +826,14 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff] at htf
       obtain ⟨⟨rfl, hhas⟩, hsp⟩ := htf
       obtain ⟨a, sid, ha, hv, sc, hsc, -⟩ := hinv.scps x hhas hsp
+      have hcd : ChildrenDone s sc := by
+        intro c hc tc htc
+        by_cases hd : tc.st = .done
+        · exact hd
+        · exact absurd ⟨f, fs, bd, blk, x, orphans, n, u, a, sid, sc, hfr, hb, hblk, he, htk, ha, hv,
+            hsc, fun h => hd (h c hc tc htc)⟩ hwb
       refine (safe_congr _ _ s _ (run_scopeWait_term env bd s f x orphans n u a sid _ ⟨fs, hfr⟩
-        (plain_of_inv hinv ha) hv hsc (hso sid _ hsc))).mpr ?_
+        (plain_of_inv hinv ha) hv hsc (hso sid _ hsc).1 hcd)).mpr ?_
       refine hga s ?_ (foot_refl f s) n (by simp [TermKind.normalSuccs])
       rw [TermKind.initOps, run_usesOnly _ _ (usesOnly_readOps _)]
       exact hinv

@@ -1325,7 +1325,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = [])
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
-    (hnc : contFrames s = []) (hO : Others s) (hso : ScopesOk s) :
+    (hnc : contFrames s = []) (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   -- Each cell of the stack is an address of the heap.
@@ -1344,7 +1344,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun l caps hl j hj k b ps hek hrf hb' => by
         rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb') hnr
       (fun l a h _ hb => ⟨a, (.inl ⟨_, by rw [hfr]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr h⟩), hb⟩)
-      (hP.clo f.body bd hB hb f.block) hlt0 hso)
+      (hP.clo f.body bd hB hb f.block) hlt0 hso hwb)
 
 /-- A continuation of `s'` is a continuation of `s` up to `ContSame`. -/
 theorem ContsSame.back {s s' : State} (hc : ContsSame s s') {j : Nat} {r' : ContRec}
@@ -3019,7 +3019,7 @@ theorem ScopesOk.of_view {s s' : State} (hv : schedView s' = schedView s) (h : S
   exact h x sc e
 
 theorem ScopesOk.of_steady {s s' : State} (hv : Steady s s') (h : ScopesOk s) :
-    ScopesOk s' := hv.view.2.2.2.2.2.2.2.2.2 h
+    ScopesOk s' := ScopesUp.ok hv.view.2.2.2.2.2.2.2.2 (Nat.le_of_eq (by rw [hv.view.1])) h
 
 /-- The goal of `checkInterrupt` at a `scope` frame: no scope has a failure (`h :
 ScopesOk _`), so the frame gives no scope to unwind. -/
@@ -3789,7 +3789,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hso : ScopesOk s) :
+    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -3856,12 +3856,12 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by
-          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO hso)
+          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO hso hwb)
       intro blk' hblk' _
       rw [hblk] at hblk'; cases hblk'
       rw [hkd]; rfl
   · refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO hso)
+      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO hso hwb)
     intro blk' hblk' he
     rw [hblk] at hblk'; cases hblk'
     exact absurd he hst

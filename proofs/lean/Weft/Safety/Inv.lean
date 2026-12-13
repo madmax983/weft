@@ -1963,32 +1963,53 @@ theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
 /-- A scope with no failure and no child task (M10 part 3: the first cut has no `spawn`). -/
 def ScopeClean (sc : Weft.Sem.ScopeRec) : Prop := sc.failure = none ∧ sc.children = []
 
-/-- The table of scopes after a step of a task (M10 part 3): it does not get smaller,
-and if all scopes are clean before, all scopes are clean after. -/
+/-- The table of scopes after a step of a task (M10 part 3): the old scopes stay as they
+are, and the new scopes at the end are clean. -/
 def ScopesUp (a b : Array Weft.Sem.ScopeRec) : Prop :=
-  a.size ≤ b.size ∧
-    ((∀ (x : Nat) (sc : Weft.Sem.ScopeRec), a[x]? = some sc → ScopeClean sc) →
-      ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), b[x]? = some sc → ScopeClean sc)
+  ∃ ns : Array Weft.Sem.ScopeRec, b = a ++ ns ∧ ∀ r ∈ ns, ScopeClean r
 
-/-- Each scope is clean (`ScopeClean`): no failure and no child task (first cut of M10
-part 3: a program of the fragment that uses scopes does not abort and does not spawn).
-Then `checkInterrupt` finds no scope to unwind, and a `ScopeWait` does not wait. -/
+/-- A scope is of the invariant (M10 part 3): it has no failure, and each child is a task
+with a larger id than the owner of the scope. -/
+def ScopeOk (sc : Weft.Sem.ScopeRec) : Prop :=
+  sc.failure = none ∧ ∀ c ∈ sc.children, sc.owner < c
+
+/-- Each scope is of the invariant (`ScopeOk`). Then `checkInterrupt` finds no scope to
+unwind (no scope has a failure). -/
 def ScopesOk (s : State) : Prop :=
-  ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → ScopeClean sc
+  ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → ScopeOk sc
 
-theorem ScopesUp.refl (a : Array Weft.Sem.ScopeRec) : ScopesUp a a := ⟨Nat.le_refl _, id⟩
+theorem ScopesUp.refl (a : Array Weft.Sem.ScopeRec) : ScopesUp a a :=
+  ⟨#[], by simp, fun _ h => by simp at h⟩
 
 theorem ScopesUp.trans {a b c : Array Weft.Sem.ScopeRec} (h1 : ScopesUp a b) (h2 : ScopesUp b c) :
-    ScopesUp a c := ⟨Nat.le_trans h1.1 h2.1, fun h => h2.2 (h1.2 h)⟩
+    ScopesUp a c := by
+  obtain ⟨n1, rfl, h1⟩ := h1
+  obtain ⟨n2, rfl, h2⟩ := h2
+  refine ⟨n1 ++ n2, by simp [Array.append_assoc], fun r hr => ?_⟩
+  rcases Array.mem_append.mp hr with hr | hr
+  · exact h1 r hr
+  · exact h2 r hr
 
 /-- A new clean scope keeps `ScopesUp`. -/
 theorem ScopesUp.push (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec) (hr : ScopeClean r) :
-    ScopesUp a (a.push r) := by
-  refine ⟨by simp, fun h x sc e => ?_⟩
-  rw [Array.getElem?_push] at e
-  split at e
-  · cases e; exact hr
-  · exact h x sc e
+    ScopesUp a (a.push r) :=
+  ⟨#[r], by simp, fun x hx => by simp at hx; subst hx; exact hr⟩
+
+theorem ScopesOk.congr {s s' : State} (h : ScopesOk s) (hsc : s'.scopes = s.scopes)
+    (_ht : s.tasks.size ≤ s'.tasks.size) : ScopesOk s' := fun x sc e => h x sc (hsc ▸ e)
+
+/-- New clean scopes keep `ScopesOk` when the table of tasks does not get smaller. -/
+theorem ScopesUp.ok {s s' : State} (h : ScopesUp s.scopes s'.scopes)
+    (_ht : s.tasks.size ≤ s'.tasks.size) (hso : ScopesOk s) : ScopesOk s' := by
+  obtain ⟨ns, he, hn⟩ := h
+  intro x sc e
+  rw [he] at e
+  by_cases hx : x < s.scopes.size
+  · rw [Array.getElem?_append_left hx] at e
+    exact hso x sc e
+  · rw [Array.getElem?_append_right (Nat.le_of_not_lt hx)] at e
+    obtain ⟨h1, h2⟩ := hn sc (Array.mem_of_getElem? e)
+    exact ⟨h1, fun c hc => by rw [h2] at hc; cases hc⟩
 
 /-- The parts of `Calm` that the scheduler reads: a step of a task keeps the view of the
 scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`).

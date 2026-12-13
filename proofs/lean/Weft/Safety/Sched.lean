@@ -73,15 +73,18 @@ def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : 
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong
 `PreMove`; no value waits, and the task can be suspended); ready after the timer of its `sleep` woke it (the value `()` waits, the
-stack waits for it: `SleepInv0`); asleep (`SleepInv0`); or done with a result and no
-frame. -/
+stack waits for it: `SleepInv0`); asleep (`SleepInv0`); done with a result and no
+frame; or blocked at a `ScopeWait` (M10 part 3: `StackInv0` at the terminator, which runs
+again when the task wakes). -/
 def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (S : State) (t : Weft.Sem.Task) : Prop :=
   (t.st = .ready ∧ t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S) ∨
     (t.st = .ready ∧ t.suspended = true ∧ t.wake = some .unit ∧ SleepInv0 env tys B ann S) ∨
     (t.st = .blocked ∧ t.wait = some .sleep ∧ t.suspended = true ∧ t.wake = none ∧
       SleepInv0 env tys B ann S) ∨
-    (t.st = .done ∧ (∃ r, t.result = some r) ∧ S.frames = [])
+    (t.st = .done ∧ (∃ r, t.result = some r) ∧ S.frames = []) ∨
+    (t.st = .blocked ∧ (∃ sid, t.wait = some (.scope sid)) ∧ t.suspended = true ∧
+      t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S)
 
 /-- The invariant of task `j`, which does not run. -/
 def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -107,11 +110,14 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [swState_frames _ hj', swState_frames _ hj, htm]
   refine ⟨t, htk.trans ht, hok, ?_⟩
   rw [hv] at hst; rw [hv']
-  rcases hst with ⟨h1, h3, h4, h5⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩
+  rcases hst with ⟨h1, h3, h4, h5⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
+    ⟨h1, h2, h3, h4, h5, h6⟩
   · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks, h5.frames hfr⟩
   · exact .inr (.inl ⟨h1, h2, h3, sleepInv0_sw h4 hj hj' hc' htm hOK hbg hown hks⟩)
   · exact .inr (.inr (.inl ⟨h1, h2, h3, h4, sleepInv0_sw h5 hj hj' hc' htm hOK hbg hown hks⟩))
-  · exact .inr (.inr (.inr ⟨h1, h2, hfr.trans h3⟩))
+  · exact .inr (.inr (.inr (.inl ⟨h1, h2, hfr.trans h3⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨h1, h2, h3, h4,
+      stackInv0_sw h5 h6 hj hj' hc' htm hOK hbg hown hks, h6.frames hfr⟩)))
 
 /-- A stack with `StackInv` has the ownership invariant, and the `kept` table has no
 more entries than the heap. -/

@@ -1812,6 +1812,48 @@ green on its own. The invariants:
   done. So the task with the largest id that is not done is not waiting: it is ready
   (in a run queue) or asleep (a timer can fire).
 
+**As built (step 3d.1).** `AllAbort env tys B` (each body is `Abortable`) is the premise
+that an unwinding can reach the end of a task. The 3rd case of `StackInv` is `UnwF ∧
+AllAbort`. `TaskOkN` allows `scope = some _` only when `¬ AllAbort`: a child of a scope
+does not fail (no `childFailed`). Mutation m10o.
+
+**As built (step 3d.2a).** A scope capability local knows its owner: `ScpsAt` gives a
+scope record with `owner = s.cur`. `ScopesKeep s s'` (size, current task and the owner of
+each scope are kept) replaces the scope size argument of the frame rules.
+
+**As built (step 3d.2b, a `ScopeWait` that blocks).**
+- `ScopeOk sc`: no failure, and each child has a larger task number than the owner.
+  `ScopesUp` appends only clean scopes.
+- A `ScopeWait` on a scope with a child that is not done (`AtWaitB`) blocks the task
+  (`Wait.lean`: `run_scopeWait_block`, `wait_step`, the outcome `Waited`). `step_at`
+  takes `¬ AtWaitB`. `task_step` has a 4th outcome `Waited`.
+- `TaskSt` has a 5th case: blocked on `.scope sid`, suspended, no wake value,
+  `StackInv0` and `PreMoveS` (the terminator runs again after the wake).
+- `SchedN` and `RunBase` have a field `held` (`WaitHeld`): a task that waits for a scope
+  owns it, and a child of the scope is not done.
+- `TmInv` has a field `fresh`: the wait number of a timer is not more than the wait
+  number of its task, and equal only while the task sleeps. So a timer of an old
+  `sleep` does not wake a task that waits for a scope (`sched_timer`). `cover` is only for
+  sleeping tasks. `TmInv.mono` transports it over a change of task records (`TmStep`).
+- The end of a task (`Task.lean`): `finishTask_safe` and `wakeWaiters_safe` compute the
+  wakes. `readyList` is the list of the first loop of `wakeWaiters`, and `WakeRun` is the
+  loop of the wakes. `Ended s s'` is now: a state `D` with the task done, no frame and
+  the scheduler view of `s`, then `WakeRun D (readyList D)`, then flow `done`.
+  `NoBlocked` (the premise of the end) is now: a blocked task is not the running task
+  and has no simulation (`WakeOk`).
+- `sched_after_end` (`RunN.lean`): `sched_done0` (the old proof, `SchedN0` = `SchedN`
+  without `held`), `WakeRun.transport` (the wakes from the state with the final heap),
+  `wake_sched0` (a woken task goes from case 5 to case `ready`), `wakeRun_sched0` and
+  `wakeRun_blocked` (a task that still waits is not in `readyList`, so a child of its
+  scope is not done). `sched_after_wait` gives `SchedN` after a `Waited` step.
+- No deadlock (`SchedN.live`): by induction on `size - j`, a task that is not done is
+  ready, asleep, or waits for a child with a larger number that is not done. So some
+  task can run or a timer can fire.
+- One task (`Run.lean`): `Waited` is not possible (a child would be a second task), and
+  `Ended.solo` gives the old form of the end.
+- 351 theorems. Mutations m10p (no `owner < c` in `ScopeOk`), m10q (a wake keeps the wait
+  number). Yield: no change (no `spawn` yet).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
