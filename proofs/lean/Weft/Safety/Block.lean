@@ -23,7 +23,7 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
     Safe (goto env b) s fun _ s' =>
       TopIs s' { f with block := b, stmt := 0 } ∧ s'.heap = s.heap ∧ s'.kept = s.kept ∧
       s'.capture = s.capture ∧ s'.frames.tail = s.frames.tail ∧ s'.lins = s.lins ∧
-        Calm s s' := by
+        CalmP s s' := by
   obtain ⟨fs, hfs⟩ := ht
   unfold Safe goto enterBlock enterAt
   simp only [run_bind, run_top s f ⟨fs, hfs⟩, find_region_none env f f.block hr,
@@ -33,7 +33,7 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   · simp only [hc, ↓reduceIte, run_modify]
     exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl, contsSame_refl _, Nat.le_refl _⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, calm_same rfl rfl⟩
+    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, (calm_same rfl rfl).p⟩
 
 /-- The frame invariant holds for a frame with the same cells in a state with the
 same heap. -/
@@ -549,7 +549,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
     Safe (goto env b) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+        FootP f O s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -564,7 +564,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
-    foot_frames f s s' hh hk hcp htl hcm⟩
+    footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
 
@@ -677,10 +677,10 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+        FootP f O s s' := by
   by_cases hk0 : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
   · exact safe_mono _ s _ _ (stmt_at env tys bd ca ia s f hfrag hat hvw hvr hO hclo hlt hk0)
-      fun _ _ ⟨⟨g, h1, h2, h3, h4, h5, _⟩, hf⟩ => ⟨⟨g, h1, h2, h3, h4, h5⟩, hf⟩
+      fun _ _ ⟨⟨g, h1, h2, h3, h4, h5, _⟩, hf⟩ => ⟨⟨g, h1, h2, h3, h4, h5⟩, hf.p⟩
   obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
@@ -714,7 +714,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         Foot f O s s1 → ∀ b, b ∈ blk.term.kind.normalSuccs →
         Safe (goto env b) s1 fun _ s' =>
           (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧
-            g.chain = f.chain ∧ Moved bd f g) ∧ Foot f O s s' := by
+            g.chain = f.chain ∧ Moved bd f g) ∧ FootP f O s s' := by
       intro s1 h1 hf1 b hs
       refine safe_mono _ s1 _ _ (goto_at (O := O) env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
         hc0 hi0 b (List.mem_append_left _ hs) (fun blk' h' => by
@@ -722,7 +722,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
           rw [h'] at hb'; cases hb'; exact hc') (hinv' s1 b h1)) ?_
       rintro _ s' ⟨⟨g, hg, hn, hgb, hgc⟩, hf⟩
       exact ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hf1.1), hgb, hgc⟩,
-        foot_trans hf1 hf⟩
+        footP_trans hf1 hf⟩
     generalize htk : blk.term.kind = tk at htf hga
     cases tk with
     | Goto b => exact hga s hinv (foot_refl f s) b (by simp [TermKind.normalSuccs])

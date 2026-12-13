@@ -77,6 +77,13 @@ theorem foot_withTop (f g : Frame) (s s' : State) (h : Foot f O s s') :
     hc, fun n oa hn => (h.2.2.2.2 n oa hn).imp_left fun e => by rw [lins_withTop]; exact e⟩
   unfold Keeps; rw [heap_withTop, kept_withTop, capture_withTop']; exact h.2.1 b hb hn ho
 
+theorem footP_frames (f : Frame) (s s' : State) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
+    (hcp : s'.capture = s.capture)
+    (ht : s'.frames.tail = s.frames.tail) (hc : CalmP s s') (hl : s'.lins = s.lins := by lins_eq) :
+    FootP f O s s' := by
+  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk],
+    by rw [hcp]⟩, ht, hc, linFoot_of_eq hl⟩
+
 /-- A footprint from a state with the same heap, of a frame with the same cells. -/
 theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s1.kept = s.kept)
     (hcp : s1.capture = s.capture)

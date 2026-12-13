@@ -155,7 +155,7 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (deliver env v) W fun _ s' =>
       (∃ g', At env tys bd ca ia s' g' ∧ g'.cells = g.cells ∧ g'.body = g.body ∧
-        g'.chain = g.chain ∧ Moved bd g g') ∧ Foot g O W s' := by
+        g'.chain = g.chain ∧ Moved bd g g') ∧ FootP g O W s' := by
   have hlt : g.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[g.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -343,7 +343,7 @@ top frame, which goes on at its next block. The stack is `StackInv0` again. -/
 theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : SleepInv env tys B ann s) :
-    Safe (deliver env .unit) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Calm s s' := by
+    Safe (deliver env .unit) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
@@ -351,14 +351,14 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
     hch hp hinv .unit hkl .unit trivial) ?_
   rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv⟩, hft⟩
-  have _hcm : Calm s s' := hft.2.2.2.1
+  have _hcm : CalmP s s' := hft.2.2.2.1
   refine ⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
   rw [hxs, hfr] at htl
   simp only [List.tail_cons] at htl
   subst htl
-  obtain ⟨hc', hd', hvw'⟩ := frame_keep hfr hxs hinv.own
+  obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
     (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) hgv hft

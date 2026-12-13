@@ -171,7 +171,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hR : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
-    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Steady s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
   subst hws
@@ -245,7 +245,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [run_step_code env s f _ bd blk hfr he hblk]
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkR]
   rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 hk hrst]
-  show (UnwD env tys B ann _ ∧ Steady s _) ∧ OthersStep s _
+  show (UnwD env tys B ann _ ∧ Still s _) ∧ OthersStep s _
   have h1h : ∀ x, x ≠ a → (storeCell s a .moved).heap[x]? = s.heap[x]? := fun x hx => by
     rw [heap_storeCell s a x _ hax]; simp [Ne.symm hx]
   have h1a : (storeCell s a .moved).heap[a]? = some (some .moved) := by
@@ -386,10 +386,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨⟨v, g, fs, f.body, bdg, l, n, kv, ⟨r.frames, .inl ⟨false, hs'f, hFU⟩⟩, hW', hC',
     fun p hp => by rw [hs'n]; exact hid p (hhe ▸ hp), hks, hbg, hpg, hkl, hvk, hat.tyEq⟩, ?_⟩, hOS⟩
   rw [← hs']
-  show Steady s { endState (storeCell s a .moved) _ with
+  show Still s { endState (storeCell s a .moved) _ with
     frames := _, conts := _ }
   rw [endState_eq]
-  exact ⟨rfl, .inl rfl⟩
+  exact ⟨rfl, rfl⟩
 
 /-- A value `v` of the shape of the destination local `l` comes to the frame `g` that
 waits for it on top of the stack (M9 step D part 4: the end of an unwinding that
@@ -404,7 +404,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hbd : env.prog.bodies[g.body]? = some bdg) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
     (hkl : kindOf tys bdg l = some kv) (hvk : ValOk kv v) (htys : env.tys = tys)
     (hO : Others s) :
-    Safe (deliver env v) s fun _ s' => (StackInv0 env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
+    Safe (deliver env v) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
   obtain ⟨hvg, hBg, hwog, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
@@ -545,7 +545,7 @@ after it. -/
 theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
     (he : ¬ UnwDEnd s) :
-    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Steady s s') ∧ OthersKept s s' := by
+    Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersKept s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
     fun pre e => he ⟨v, g, fs, pre, e⟩) ?_

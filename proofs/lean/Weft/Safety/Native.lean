@@ -54,7 +54,7 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
-      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ Calm s s' := by
+      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -174,7 +174,7 @@ theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]?
 /-- The end of a clause is `Calm`. -/
 theorem calm_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st ≠ .fresh) : Calm s (dropCont s k r) :=
-  ⟨rfl, .inl rfl, contsSame_dropCont hr hst, Nat.le_refl _⟩
+  ⟨rfl, rfl, contsSame_dropCont hr hst, Nat.le_refl _⟩
 
 /-- `deliver` at a clause mark of a continuation that has resumed (M9): the mark goes,
 the continuation is dropped, and the value goes to the frame below. -/
@@ -238,7 +238,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
         (popState (storeCell s a .moved) bd f (.code g :: rest)) b) b v).heap ∧
       s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧
-      Calm s s' := by
+      CalmP s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have e0 : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
@@ -341,7 +341,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+        FootP f O s s' := by
   obtain ⟨hb, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, htys⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv

@@ -1840,17 +1840,39 @@ def schedView (s : State) :=
 It also keeps the continuations (M9): only `perform` and `resume` change them. The next
 handler id does not get smaller (M9): a new handler gets a new id. -/
 def Calm (s s' : State) : Prop :=
-  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt) ∧ ContsSame s s' ∧
+  schedView s' = schedView s ∧ s'.flow = s.flow ∧ ContsSame s s' ∧
     s.nextId ≤ s'.nextId
 
 theorem Calm.conts {s s' : State} (h : Calm s s') : ContsSame s s' := h.2.2.1
+
+/-- `Calm`, but the flow can also become `preempt` (a back edge at the end of a quantum,
+`goto`). -/
+def CalmP (s s' : State) : Prop :=
+  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt) ∧ ContsSame s s' ∧
+    s.nextId ≤ s'.nextId
+
+theorem Calm.p {s s' : State} (h : Calm s s') : CalmP s s' := ⟨h.1, .inl h.2.1, h.2.2⟩
+
+theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
 
 /-- The parts of `Calm` that the scheduler reads: a step of a task keeps the view of the
 scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`). -/
 def Steady (s s' : State) : Prop :=
   schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt)
 
-theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' := ⟨h.1, h.2.1⟩
+theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' := ⟨h.1, .inl h.2.1⟩
+
+theorem CalmP.steady {s s' : State} (h : CalmP s s') : Steady s s' := ⟨h.1, h.2.1⟩
+
+/-- `Steady` with the same flow: the step does not end the quantum (M10 part 2). -/
+def Still (s s' : State) : Prop := schedView s' = schedView s ∧ s'.flow = s.flow
+
+theorem Still.steady {s s' : State} (h : Still s s') : Steady s s' := ⟨h.1, .inl h.2⟩
+
+theorem Calm.still {s s' : State} (h : Calm s s') : Still s s' := ⟨h.1, h.2.1⟩
+
+theorem Still.trans {s1 s2 s3 : State} (h1 : Still s1 s2) (h2 : Still s2 s3) : Still s1 s3 :=
+  ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
 theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) : Steady s1 s3 := by
   refine ⟨h2.1.trans h1.1, ?_⟩
@@ -1861,6 +1883,20 @@ theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) 
   · exact .inr e2
 
 theorem Calm.nextId {s s' : State} (h : Calm s s') : s.nextId ≤ s'.nextId := h.2.2.2
+
+theorem CalmP.nextId {s s' : State} (h : CalmP s s') : s.nextId ≤ s'.nextId := h.2.2.2
+
+/-- A `Calm` change after a `CalmP` change. -/
+theorem Calm.transP {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : CalmP s1 s2) : CalmP s1 s3 := by
+  refine ⟨h2.1.trans h1.1, ?_, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
+  rw [h2.2.1]; exact h1.2.1
+
+/-- A `CalmP` change after a `Calm` change. -/
+theorem CalmP.trans {s1 s2 s3 : State} (h2 : CalmP s2 s3) (h1 : Calm s1 s2) : CalmP s1 s3 := by
+  refine ⟨h2.1.trans h1.1, ?_, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
+  rcases h2.2.1 with e | e
+  · rw [e]; exact .inl h1.2.1
+  · exact .inr e
 
 theorem nextId_withTop (s : State) (f : Frame) : (withTop s f).nextId = s.nextId := by
   unfold withTop; split <;> rfl
@@ -1883,6 +1919,10 @@ macro_rules
 
 macro_rules
   | `(tactic| conts_same) => `(tactic| exact Calm.conts ‹_›)
+macro_rules
+  | `(tactic| conts_same) => `(tactic| exact CalmP.conts ‹_›)
+macro_rules
+  | `(tactic| nid_le) => `(tactic| exact CalmP.nextId ‹_›)
 
 /-- The frames of the other tasks are read from the scheduler state (M10). -/
 theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
@@ -1894,13 +1934,10 @@ theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)
     (hc : s'.conts = s.conts := by first | rfl | simp_all [conts_withTop])
     (hn : s.nextId ≤ s'.nextId := by nid_le) :
-    Calm s s' := ⟨h, Or.inl hf, contsSame_of_eq hc (taskFrames_of_view h), hn⟩
+    Calm s s' := ⟨h, hf, contsSame_of_eq hc (taskFrames_of_view h), hn⟩
 
-theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 := by
-  refine ⟨h2.1.trans h1.1, ?_, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
-  rcases h2.2.1 with e | e
-  · rw [e]; exact h1.2.1
-  · exact Or.inr e
+theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
 
 /-- The linear part of the footprint of frame `f` (M8): each live linear record stays
 live, or no cell of a frame below `f` holds its id (a cell that is not a cell of `f`
@@ -1929,6 +1966,17 @@ def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
       s'.capture.getD b false = s.capture.getD b false) ∧
   s'.frames.tail = s.frames.tail ∧ Calm s s' ∧ LinFoot f O s s'
 
+/-- `Foot` with `CalmP`: the step may end the quantum at a back edge (`goto`). -/
+def FootP (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
+  s.heap.size ≤ s'.heap.size ∧
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
+    Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false ∧
+      s'.capture.getD b false = s.capture.getD b false) ∧
+  s'.frames.tail = s.frames.tail ∧ CalmP s s' ∧ LinFoot f O s s'
+
+theorem Foot.p {f : Frame} {s s' : State} (h : Foot f O s s') : FootP f O s s' :=
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.p, h.2.2.2.2⟩
+
 theorem foot_refl (f : Frame) (s : State) : Foot f O s s :=
   ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl, rfl⟩, rfl, calm_same rfl rfl,
     linFoot_of_eq rfl⟩
@@ -1950,6 +1998,21 @@ theorem keeps_cellId {s s' : State} {b : Addr} {n : Nat} (h : Keeps s s' b)
 
 theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Foot f O s2 s3) :
     Foot f O s1 s3 := by
+  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn ho => ?_, by rw [h2.2.2.1, h1.2.2.1],
+    h2.2.2.2.1.trans h1.2.2.2.1, fun n oa h => ?_⟩
+  · obtain ⟨e1, k1, c1⟩ := h1.2.1 b hb hn ho
+    obtain ⟨e2, k2, c2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
+    exact ⟨keeps_trans e1 e2, by rw [k2, k1], by rw [c2, c1]⟩
+  · rcases h1.2.2.2.2 n oa h with h' | hno
+    · rcases h2.2.2.2.2 n oa h' with h'' | hno2
+      · exact .inl h''
+      · refine .inr fun w hw l b hb hbs hnf hO hid => ?_
+        exact hno2 w (by rw [h1.2.2.1, h1.2.2.2.1.conts.park]; exact hw) l b hb (Nat.lt_of_lt_of_le hbs h1.1) hnf hO
+          (keeps_cellId (h1.2.1 b hbs hnf hO).1 hid)
+    · exact .inr hno
+
+theorem footP_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : FootP f O s2 s3) :
+    FootP f O s1 s3 := by
   refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn ho => ?_, by rw [h2.2.2.1, h1.2.2.1],
     h2.2.2.2.1.trans h1.2.2.2.1, fun n oa h => ?_⟩
   · obtain ⟨e1, k1, c1⟩ := h1.2.1 b hb hn ho
