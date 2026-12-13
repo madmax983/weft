@@ -3819,7 +3819,7 @@ pub struct Splits {
     /// program ([`IrFacts`], `Scope::pending`).
     pub first: Split,
     /// The split of the program with the copies of stage R0k-c1
-    /// ([`Pending::copy_part`]), if the program gets them ([`kont_split`]).
+    /// ([`Pending::copy_part`]), if the program gets them (`kont_split`).
     pub kont: Option<Split>,
 }
 
