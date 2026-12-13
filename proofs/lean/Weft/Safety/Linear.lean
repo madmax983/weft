@@ -49,13 +49,8 @@ theorem vtyOf_lin {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
             · simp [Option.map_eq_some_iff] at h
             · split at h
               · cases h
-              · split at h
-                · cases h
-                · split at h
-                  · split at h
-                    · simp [Option.map_eq_some_iff] at h
-                    · cases h
-                  · cases h
+              · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+                  (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
           | true =>
             simp only [hd, hl, ↓reduceIte] at h
             split at h

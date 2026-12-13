@@ -39,6 +39,13 @@ inductive VTy where
   not data (`noVec` is false): only the `Kont` local of a clause holds it, and no
   statement reads or writes it. -/
   | kont
+  /-- A scope (M10 part 2, part 3): the value `.scope sid` names scope record `sid`. It
+  is data: a drop of it does nothing. -/
+  | scp
+  /-- A task handle with a result of shape `k` (M10 part 2, part 3): the value `.task t`
+  names task `t`. It is not data (`noVec` is false): a drop of it adds `t` to
+  `droppedTasks`, and only `spawn` writes it and `join` moves it. -/
+  | tsk (k : VTy)
   deriving Repr, Inhabited
 
 /-- The linear id of a value: the id of a struct with a linear record (M8). -/
@@ -60,6 +67,8 @@ def ValOk : VTy → Val → Prop
   | .lin a ks, .strct a' vs l => l.isSome ∧ a' = a ∧ ValOks ks vs
   | .cap e, .cap e' _ => e' = e
   | .kont, .kont _ => True
+  | .scp, .scope _ => True
+  | .tsk _, .task _ => True
   | _, _ => False
 def ValOks : List VTy → List Val → Prop
   | [], [] => True
@@ -75,7 +84,7 @@ mutual
 def VTy.depth : VTy → Nat
   | .tuple ks | .strct _ ks | .lin _ ks => depths ks + 1
   | .enm _ kss => depthss kss + 1
-  | .vec k => k.depth + 1
+  | .vec k | .tsk k => k.depth + 1
   | _ => 0
 def depths : List VTy → Nat
   | [] => 0
@@ -96,6 +105,8 @@ def VTy.eqb : VTy → VTy → Bool
   | .lin a ks, .lin a' ks' => a == a' && eqbs ks ks'
   | .cap e, .cap e' => e == e'
   | .kont, .kont => true
+  | .scp, .scp => true
+  | .tsk k, .tsk k' => k.eqb k'
   | _, _ => false
 def eqbs : List VTy → List VTy → Bool
   | [], [] => true
@@ -123,6 +134,8 @@ theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
   | .lin a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
   | .cap e => by simp [VTy.eqb]
   | .kont => rfl
+  | .scp => rfl
+  | .tsk k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
 theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
   | [] => rfl
   | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
@@ -141,7 +154,7 @@ tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
 `dropVal` of a linear struct frees nothing: the linear table is not the heap. -/
 def Data : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
-  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ => True
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _ => True
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
 
@@ -203,7 +216,7 @@ mutual
 def VTy.noVec : VTy → Bool
   | .tuple ks | .strct _ ks => noVecs ks
   | .enm _ kss => noVecss kss
-  | .vec _ | .lin _ _ | .kont => false
+  | .vec _ | .lin _ _ | .kont | .tsk _ => false
   | _ => true
 def noVecs : List VTy → Bool
   | [] => true
@@ -216,9 +229,9 @@ end
 mutual
 theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → Data k.depth v
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
-  | .cap _, v, _, h => by
+  | .cap _, v, _, h | .scp, v, _, h => by
     cases v <;> first | exact h.elim | simp [Data]
-  | .kont, _, hn, _ => by simp [VTy.noVec] at hn
+  | .kont, _, hn, _ | .tsk _, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
     rename_i vs
@@ -271,6 +284,7 @@ def vtyOf : Nat → STy → Option VTy
     | some (.Bool, _) => some .bool
     | some (.Cap e, _) => some (.cap e)
     | some (.Cont _ _, _) => some .kont
+    | some (.Scope, _) => some .scp
     | some (.Unit, _) => some .unit
     | some (.Tuple ts, env) => (ts.toList.mapM fun t => vtyOf n (.mk t env)).map .tuple
     | some (.Adt a args, env) =>
@@ -293,6 +307,10 @@ def vtyOf : Nat → STy → Option VTy
           else if d.lang == some .Vec then
             match argEnv with
             | [e] => (vtyOf n e).map .vec
+            | _ => none
+          else if d.lang == some .Task then
+            match argEnv with
+            | [e] => (vtyOf n e).map .tsk
             | _ => none
           else none
       | none => none
@@ -435,7 +453,7 @@ theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
 linear id. `extractLinear` takes nothing out of it. -/
 def NoLinD : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
-  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ => True
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _ => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinD n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinD n x
   | _, _ => False
@@ -502,9 +520,9 @@ theorem noLin_mono : ∀ (n m : Nat) (v : Val), NoLinD n v → n ≤ m → NoLin
 mutual
 theorem noLin_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → NoLinD k.depth v
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
-  | .cap _, v, _, h => by
+  | .cap _, v, _, h | .scp, v, _, h => by
     cases v <;> first | exact h.elim | simp [NoLinD]
-  | .kont, _, hn, _ => by simp [VTy.noVec] at hn
+  | .kont, _, hn, _ | .tsk _, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
     rename_i vs
