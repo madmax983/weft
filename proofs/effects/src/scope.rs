@@ -8,7 +8,16 @@
 //!   whose handler is below `i` was passed up by frame `i`.
 //! * `below_h`: the frame below a handler frame passes up only capabilities
 //!   that the clauses of that handler can use.
+//! * `above_h`: the frame above a handler frame with a clause of `rups`
+//!   (`restricted`) is a frame of a body that is quiet after each perform.
 //! Continuations satisfy the same rules, relative to their clause frame.
+//!
+//! A frame at a pc that can only return is idle (`idle`). `scoped`, `based`
+//! and `based_k` count only a frame with a frame at or above it that is not
+//! idle: idle frames and handler frames with no other frame above them use
+//! no capability. A continuation of a restricted handler holds only idle
+//! frames above its handler frame. So a `resume` that passes up only
+//! `rups` pushes only idle frames.
 
 use vstd::prelude::*;
 use super::model::*;
@@ -70,9 +79,31 @@ pub open spec fn up_has(prog: Prog, f: CFrame, h: HId) -> bool {
         Instr::Call { caps, .. } => exists|j: int|
             0 <= j < caps.len() && f.env[#[trigger] caps[j] as int] == h,
         Instr::Handle { .. } => f.env.contains(h),
-        Instr::Resume => f.env.contains(h),
+        Instr::Resume => match sig_of(prog, f).rups {
+            None => f.env.contains(h),
+            Some(r) => exists|j: int| 0 <= j < r.len() && f.env[#[trigger] r[j] as int] == h,
+        },
         _ => false,
     }
+}
+
+/// Code frame `f` is at a pc that can only return (`quiet_at`).
+pub open spec fn idle(prog: Prog, f: CFrame) -> bool {
+    code_ok(prog, f) && quiet_at(prog.blocks[f.block].code, f.pc as int)
+}
+
+/// Frame `fr` uses no capability by itself: a handler frame, or an idle
+/// code frame.
+pub open spec fn idle_fr(prog: Prog, fr: Frame) -> bool {
+    match fr {
+        Frame::Code(c) => idle(prog, c),
+        Frame::Handler(_) => true,
+    }
+}
+
+/// The frames of `fr` from index `m` up use no capability.
+pub open spec fn idle_from(prog: Prog, fr: Seq<Frame>, m: int) -> bool {
+    forall|i: int| m <= i < fr.len() ==> #[trigger] idle_fr(prog, fr[i])
 }
 
 /// Frames `i < i2` of `fr`: a capability of frame `i2` is a handler between
@@ -86,26 +117,46 @@ pub open spec fn scope_at(prog: Prog, s: State, fr: Seq<Frame>, i: int, i2: int)
         )
 }
 
-/// Every pair of frames of `fr` is scoped.
+/// Every pair of frames of `fr` is scoped, if frame `i2` or a frame above
+/// it is not idle.
 pub open spec fn scoped(prog: Prog, s: State, fr: Seq<Frame>) -> bool {
     forall|i: int, i2: int|
-        0 <= i < i2 < fr.len() && fr[i] is Code ==> #[trigger] scope_at(prog, s, fr, i, i2)
+        0 <= i < i2 < fr.len() && fr[i] is Code && !idle_from(prog, fr, i2) ==> #[trigger] scope_at(prog, s, fr, i, i2)
 }
 
-/// Every capability of a frame of `fr` has a handler frame below it.
-pub open spec fn based(s: State, fr: Seq<Frame>) -> bool {
-    forall|m: int, h: HId| 0 <= m < fr.len() && #[trigger] reaches(s, fr[m], h) ==> hid_in(fr, 0, m, h)
+/// Every capability of a frame of `fr` has a handler frame below it, if
+/// that frame or a frame above it is not idle.
+pub open spec fn based(prog: Prog, s: State, fr: Seq<Frame>) -> bool {
+    forall|m: int, h: HId|
+        0 <= m < fr.len() && #[trigger] reaches(s, fr[m], h) && !idle_from(prog, fr, m) ==> hid_in(fr, 0, m, h)
 }
 
 /// For a continuation: every capability of a frame is a handler inside it,
-/// or the clauses of its handler (frame 0) can use it.
-pub open spec fn based_k(s: State, fr: Seq<Frame>) -> bool {
+/// or the clauses of its handler (frame 0) can use it, if that frame or a
+/// frame above it is not idle.
+pub open spec fn based_k(prog: Prog, s: State, fr: Seq<Frame>) -> bool {
     forall|m: int, h: HId|
-        0 <= m < fr.len() && #[trigger] reaches(s, fr[m], h) ==> hid_in(fr, 0, m, h) || reaches(
-            s,
-            fr[0],
-            h,
-        )
+        0 <= m < fr.len() && #[trigger] reaches(s, fr[m], h) && !idle_from(prog, fr, m) ==> hid_in(fr, 0, m, h)
+            || reaches(s, fr[0], h)
+}
+
+/// A clause of handler instance `hi` has `rups`.
+pub open spec fn restricted(prog: Prog, hi: HInfo) -> bool {
+    exists|o: int| 0 <= o < hi.clauses.len() && (#[trigger] prog.blocks[hi.clauses[o]]).sig.rups is Some
+}
+
+/// The frame above handler frame `j`, if one exists and the handler is
+/// restricted, is a frame of a body that is quiet after each perform.
+pub open spec fn above_ok(prog: Prog, s: State, fr: Seq<Frame>, j: int) -> bool {
+    j + 1 < fr.len() && restricted(prog, s.hinfo[fr[j]->Handler_0]) ==> {
+        &&& fr[j + 1] is Code
+        &&& quiet_body(prog, fr[j + 1]->Code_0.block)
+    }
+}
+
+/// `above_ok` for every handler frame of `fr`.
+pub open spec fn above_h(prog: Prog, s: State, fr: Seq<Frame>) -> bool {
+    forall|j: int| 0 <= j < fr.len() && #[trigger] hframe(fr, j) ==> above_ok(prog, s, fr, j)
 }
 
 /// Frame `j` of `fr` is a handler frame.
@@ -151,6 +202,7 @@ pub open spec fn k_link(prog: Prog, s: State, f: CFrame) -> bool {
     &&& s.konts[kid].frames[0] is Handler
     &&& s.hinfo.contains_key(s.konts[kid].frames[0]->Handler_0)
     &&& same_set(f.env, s.hinfo[s.konts[kid].frames[0]->Handler_0].env)
+    &&& sig_of(prog, f).rups is Some ==> restricted(prog, s.hinfo[s.konts[kid].frames[0]->Handler_0])
 }
 
 /// A well-formed code frame.
@@ -180,8 +232,9 @@ pub open spec fn stack_seq_ok(prog: Prog, s: State, st: Seq<Frame>) -> bool {
     &&& forall|i: int| 0 <= i < st.len() - 1 ==> #[trigger] code_susp(prog, st, i)
     &&& st.len() > 0 ==> st[0] is Code
     &&& scoped(prog, s, st)
-    &&& based(s, st)
+    &&& based(prog, s, st)
     &&& below_h(prog, s, st)
+    &&& above_h(prog, s, st)
 }
 
 /// The invariant of a continuation.
@@ -192,8 +245,10 @@ pub open spec fn kont_ok(prog: Prog, s: State, kt: Kont) -> bool {
     &&& frames_ok(prog, s, fr)
     &&& forall|i: int| 0 <= i < fr.len() ==> #[trigger] code_susp(prog, fr, i)
     &&& scoped(prog, s, fr)
-    &&& based_k(s, fr)
+    &&& based_k(prog, s, fr)
     &&& below_h(prog, s, fr)
+    &&& above_h(prog, s, fr)
+    &&& s.hinfo.contains_key(fr[0]->Handler_0) && restricted(prog, s.hinfo[fr[0]->Handler_0]) ==> idle_from(prog, fr, 1)
 }
 
 /// Clause `o` of a handler instance has the signature the checker asked for.
@@ -312,7 +367,7 @@ pub proof fn lemma_scoped_agree(prog: Prog, s: State, s2: State, fr: Seq<Frame>)
         scoped(prog, s2, fr),
 {
     lemma_frames_agree(prog, s, s2, fr);
-    assert forall|i: int, i2: int| 0 <= i < i2 < fr.len() && fr[i] is Code implies #[trigger] scope_at(
+    assert forall|i: int, i2: int| 0 <= i < i2 < fr.len() && fr[i] is Code && !idle_from(prog, fr, i2) implies #[trigger] scope_at(
         prog,
         s2,
         fr,
@@ -332,12 +387,12 @@ pub proof fn lemma_based_agree(prog: Prog, s: State, s2: State, fr: Seq<Frame>)
     requires
         agree(s, s2),
         frames_ok(prog, s, fr),
-        based(s, fr),
+        based(prog, s, fr),
     ensures
-        based(s2, fr),
+        based(prog, s2, fr),
 {
     lemma_frames_agree(prog, s, s2, fr);
-    assert forall|m: int, h: HId| 0 <= m < fr.len() && #[trigger] reaches(s2, fr[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < fr.len() && #[trigger] reaches(s2, fr[m], h) && !idle_from(prog, fr, m) implies hid_in(
         fr,
         0,
         m,
@@ -353,12 +408,12 @@ pub proof fn lemma_based_k_agree(prog: Prog, s: State, s2: State, fr: Seq<Frame>
         agree(s, s2),
         frames_ok(prog, s, fr),
         fr.len() > 0,
-        based_k(s, fr),
+        based_k(prog, s, fr),
     ensures
-        based_k(s2, fr),
+        based_k(prog, s2, fr),
 {
     lemma_frames_agree(prog, s, s2, fr);
-    assert forall|m: int, h: HId| 0 <= m < fr.len() && #[trigger] reaches(s2, fr[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < fr.len() && #[trigger] reaches(s2, fr[m], h) && !idle_from(prog, fr, m) implies hid_in(
         fr,
         0,
         m,
@@ -387,6 +442,33 @@ pub proof fn lemma_below_h_agree(prog: Prog, s: State, s2: State, fr: Seq<Frame>
     }
 }
 
+/// `restricted` survives `agree` for a handler instance of `s`.
+pub proof fn lemma_restricted_agree(prog: Prog, s: State, s2: State, h: HId)
+    requires
+        agree(s, s2),
+        s.hinfo.contains_key(h),
+    ensures
+        restricted(prog, s2.hinfo[h]) == restricted(prog, s.hinfo[h]),
+{
+    assert(s2.hinfo[h] == s.hinfo[h]);
+}
+
+/// `above_h` survives `agree`.
+pub proof fn lemma_above_h_agree(prog: Prog, s: State, s2: State, fr: Seq<Frame>)
+    requires
+        agree(s, s2),
+        frames_ok(prog, s, fr),
+        above_h(prog, s, fr),
+    ensures
+        above_h(prog, s2, fr),
+{
+    assert forall|j: int| 0 <= j < fr.len() && #[trigger] hframe(fr, j) implies above_ok(prog, s2, fr, j) by {
+        assert(above_ok(prog, s, fr, j));
+        assert(frame_ok(prog, s, fr[j]));
+        lemma_restricted_agree(prog, s, s2, fr[j]->Handler_0);
+    }
+}
+
 /// A good stack stays good under `agree`.
 pub proof fn lemma_stack_seq_agree(prog: Prog, s: State, s2: State, st: Seq<Frame>)
     requires
@@ -399,6 +481,7 @@ pub proof fn lemma_stack_seq_agree(prog: Prog, s: State, s2: State, st: Seq<Fram
     lemma_scoped_agree(prog, s, s2, st);
     lemma_based_agree(prog, s, s2, st);
     lemma_below_h_agree(prog, s, s2, st);
+    lemma_above_h_agree(prog, s, s2, st);
 }
 
 /// A good continuation stays good under `agree`.
@@ -413,6 +496,9 @@ pub proof fn lemma_kont_agree(prog: Prog, s: State, s2: State, kt: Kont)
     lemma_scoped_agree(prog, s, s2, kt.frames);
     lemma_based_k_agree(prog, s, s2, kt.frames);
     lemma_below_h_agree(prog, s, s2, kt.frames);
+    lemma_above_h_agree(prog, s, s2, kt.frames);
+    assert(frame_ok(prog, s, kt.frames[0]));
+    lemma_restricted_agree(prog, s, s2, kt.frames[0]->Handler_0);
 }
 
 /// A good handler instance stays good under `agree`.
@@ -490,6 +576,20 @@ pub proof fn lemma_hid_in_widen(fr: Seq<Frame>, a: int, b: int, a2: int, b2: int
     assert(is_handler(fr[m], h));
 }
 
+/// A frame of `fr2` that is not idle is a frame of `fr` at the same index
+/// (`fr2` agrees with `fr` from `a` to `b`, and holds nothing above `b`).
+pub proof fn lemma_not_idle_from(prog: Prog, fr: Seq<Frame>, fr2: Seq<Frame>, i2: int, b: int)
+    requires
+        !idle_from(prog, fr2, i2),
+        b <= fr.len(),
+        forall|m: int| i2 <= m < fr2.len() && !#[trigger] idle_fr(prog, fr2[m]) ==> m < b && fr2[m] == fr[m],
+    ensures
+        !idle_from(prog, fr, i2),
+{
+    let m = choose|m: int| i2 <= m < fr2.len() && !#[trigger] idle_fr(prog, fr2[m]);
+    assert(!idle_fr(prog, fr[m]));
+}
+
 /// A prefix of a good stack is a good stack.
 pub proof fn lemma_stack_prefix(prog: Prog, s: State, st: Seq<Frame>, n: int)
     requires
@@ -505,13 +605,14 @@ pub proof fn lemma_stack_prefix(prog: Prog, s: State, st: Seq<Frame>, n: int)
     assert forall|i: int| 0 <= i < st2.len() - 1 implies #[trigger] code_susp(prog, st2, i) by {
         assert(code_susp(prog, st, i));
     }
-    assert forall|i: int, i2: int| 0 <= i < i2 < st2.len() && st2[i] is Code implies #[trigger] scope_at(
+    assert forall|i: int, i2: int| 0 <= i < i2 < st2.len() && st2[i] is Code && !idle_from(prog, st2, i2) implies #[trigger] scope_at(
         prog,
         s,
         st2,
         i,
         i2,
     ) by {
+        lemma_not_idle_from(prog, st, st2, i2, n);
         assert(scope_at(prog, s, st, i, i2));
         assert forall|h: HId| #[trigger] reaches(s, st2[i2], h) implies hid_in(st2, i + 1, i2, h)
             || up_has(prog, st2[i]->Code_0, h) by {
@@ -521,12 +622,13 @@ pub proof fn lemma_stack_prefix(prog: Prog, s: State, st: Seq<Frame>, n: int)
             }
         }
     }
-    assert forall|m: int, h: HId| 0 <= m < st2.len() && #[trigger] reaches(s, st2[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < st2.len() && #[trigger] reaches(s, st2[m], h) && !idle_from(prog, st2, m) implies hid_in(
         st2,
         0,
         m,
         h,
     ) by {
+        lemma_not_idle_from(prog, st, st2, m, n);
         assert(reaches(s, st[m], h));
         lemma_hid_in_shift(st, st2, 0, m, 0, h);
     }
@@ -534,6 +636,10 @@ pub proof fn lemma_stack_prefix(prog: Prog, s: State, st: Seq<Frame>, n: int)
         assert(hframe(st, j));
         assert(below_ok(prog, s, st, j));
         assert(st2[j - 1] == st[j - 1]);
+    }
+    assert forall|j: int| 0 <= j < st2.len() && #[trigger] hframe(st2, j) implies above_ok(prog, s, st2, j) by {
+        assert(hframe(st, j));
+        assert(above_ok(prog, s, st, j));
     }
 }
 
@@ -543,12 +649,10 @@ pub open spec fn ext_ok(prog: Prog, s: State, f2: CFrame, ext: Seq<Frame>) -> bo
     &&& forall|i: int| 0 <= i < ext.len() - 1 ==> #[trigger] code_susp(prog, ext, i)
     &&& scoped(prog, s, ext)
     &&& below_h(prog, s, ext)
+    &&& above_h(prog, s, ext)
     &&& forall|m: int, h: HId|
-        0 <= m < ext.len() && #[trigger] reaches(s, ext[m], h) ==> hid_in(ext, 0, m, h) || up_has(
-            prog,
-            f2,
-            h,
-        )
+        0 <= m < ext.len() && #[trigger] reaches(s, ext[m], h) && !idle_from(prog, ext, m) ==> hid_in(ext, 0, m, h)
+            || up_has(prog, f2, h)
     &&& ext.len() > 0 ==> suspended(prog, f2)
     &&& ext.len() > 0 && ext[0] is Handler ==> {
         &&& (susp_instr(prog, f2) is Handle || susp_instr(prog, f2) is Resume)
@@ -564,6 +668,8 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
         st.last() is Code,
         cf_ok(prog, s, f2),
         same_set(f2.env, st.last()->Code_0.env),
+        f2.block == st.last()->Code_0.block,
+        !idle(prog, st.last()->Code_0) || (ext.len() == 0 && idle(prog, f2)),
         ext.len() > 0 ==> forall|h: HId| #[trigger] up_has(prog, f2, h) ==> st.last()->Code_0.env.contains(h),
         ext_ok(prog, s, f2, ext),
     ensures
@@ -591,10 +697,33 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
             assert(code_susp(prog, ext, i - t - 1));
         }
     }
-    // reach of the new top equals the reach of the old top
+    // reach of the new top equals reach of the old top
     assert forall|h: HId| #[trigger] reaches(s, st2[t], h) implies reaches(s, st[t], h) by {}
+    // a frame of `st2` at or below the top that is not idle has one in `st`
+    assert forall|i2: int| 0 <= i2 <= t && !idle_from(prog, st2, i2) implies !idle_from(prog, st, i2) by {
+        if !idle(prog, f) {
+            assert(!idle_fr(prog, st[t]));
+        } else {
+            assert forall|m: int| i2 <= m < st2.len() && !#[trigger] idle_fr(prog, st2[m]) implies m < t && st2[m] == st[m] by {
+                if m == t {
+                    assert(idle_fr(prog, st2[t]));
+                }
+            }
+            lemma_not_idle_from(prog, st, st2, i2, t);
+        }
+    }
+    // the frames of `ext` are the top of `st2`
+    assert forall|m: int| 0 <= m < ext.len() && !idle_from(prog, st2, t + 1 + m) implies !idle_from(prog, ext, m) by {
+        let m2 = choose|m2: int| t + 1 + m <= m2 < st2.len() && !#[trigger] idle_fr(prog, st2[m2]);
+        assert(!idle_fr(prog, ext[m2 - t - 1]));
+    }
+    assert(ext.len() > 0 ==> !idle_from(prog, st, t)) by {
+        if ext.len() > 0 {
+            assert(!idle_fr(prog, st[t]));
+        }
+    }
     // scoped
-    assert forall|i: int, i2: int| 0 <= i < i2 < st2.len() && st2[i] is Code implies #[trigger] scope_at(
+    assert forall|i: int, i2: int| 0 <= i < i2 < st2.len() && st2[i] is Code && !idle_from(prog, st2, i2) implies #[trigger] scope_at(
         prog,
         s,
         st2,
@@ -604,12 +733,14 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
         assert forall|h: HId| #[trigger] reaches(s, st2[i2], h) implies hid_in(st2, i + 1, i2, h)
             || up_has(prog, st2[i]->Code_0, h) by {
             if i2 < t {
+                assert(!idle_from(prog, st, i2));
                 assert(scope_at(prog, s, st, i, i2));
                 assert(reaches(s, st[i2], h));
                 if hid_in(st, i + 1, i2, h) {
                     lemma_hid_in_shift(st, st2, i + 1, i2, 0, h);
                 }
             } else if i2 == t {
+                assert(!idle_from(prog, st, t));
                 assert(scope_at(prog, s, st, i, t));
                 assert(reaches(s, st[t], h));
                 if hid_in(st, i + 1, t, h) {
@@ -617,6 +748,7 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
                 }
             } else {
                 let m = i2 - t - 1;
+                assert(!idle_from(prog, ext, m));
                 assert(reaches(s, ext[m], h));
                 if i > t {
                     let mi = i - t - 1;
@@ -640,17 +772,19 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
         }
     }
     // based
-    assert forall|m: int, h: HId| 0 <= m < st2.len() && #[trigger] reaches(s, st2[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < st2.len() && #[trigger] reaches(s, st2[m], h) && !idle_from(prog, st2, m) implies hid_in(
         st2,
         0,
         m,
         h,
     ) by {
         if m <= t {
+            assert(!idle_from(prog, st, m));
             assert(reaches(s, st[m], h));
             lemma_hid_in_shift(st, st2, 0, m, 0, h);
         } else {
             let mm = m - t - 1;
+            assert(!idle_from(prog, ext, mm));
             assert(reaches(s, ext[mm], h));
             if hid_in(ext, 0, mm, h) {
                 lemma_hid_in_shift(ext, st2, 0, mm, t + 1, h);
@@ -676,6 +810,25 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
             assert(hframe(ext, mj));
             assert(below_ok(prog, s, ext, mj));
             assert(st2[j - 1] == ext[mj - 1]);
+        }
+    }
+    // above_h
+    assert forall|j: int| 0 <= j < st2.len() && #[trigger] hframe(st2, j) implies above_ok(prog, s, st2, j) by {
+        if j < t {
+            assert(hframe(st, j));
+            assert(above_ok(prog, s, st, j));
+            if j + 1 == t {
+                assert(st2[t] == Frame::Code(f2));
+            } else {
+                assert(st2[j + 1] == st[j + 1]);
+            }
+        } else if j > t {
+            let mj = j - t - 1;
+            assert(hframe(ext, mj));
+            assert(above_ok(prog, s, ext, mj));
+            if j + 1 < st2.len() {
+                assert(st2[j + 1] == ext[mj + 1]);
+            }
         }
     }
 }

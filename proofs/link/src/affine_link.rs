@@ -131,7 +131,7 @@ proof fn lemma_no_live_copy(f: &FlowFacts, p: VProg, r: EffRefinement, n: int, v
     let at = r.node_of@[n].unwrap();
     let blk = spec_blk(p, r, n);
     let j = choose|j: int|
-        0 <= j < at.len && #[trigger] spec_copy_point(p, blk.nodes[at.first + j].ann, blk.nodes[at.first + j].instr, s)
+        0 <= j < at.len && #[trigger] spec_copy_point(p, blk.sig, blk.nodes[at.first + j].ann, blk.nodes[at.first + j].instr, s)
             && s < blk.nodes[at.first + j].ann.lin.len() && (blk.nodes[at.first + j].ann.lin[s as int] is Some) == true;
     lemma_tok_rules(f, p, r, n, v, j);
     let nd = blk.nodes[at.first + j];
@@ -493,7 +493,7 @@ pub open spec fn ex_lin_mirror(tail: bool) -> VProg {
         effs: seq![],
         blocks: seq![
             VBlock {
-                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![] },
+                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None },
                 nslots: 1,
                 nodes: if tail {
                     seq![
@@ -715,7 +715,7 @@ pub fn ex_lin_use_not_vacuous() {
 pub open spec fn ex_held_mirror(hold: bool) -> VProg {
     let a = |l: Option<bool>| VAnn { env: seq![0nat], lin: seq![l], k: false };
     let call = VNode { instr: VInstr::Call { block: 1, caps: seq![0nat], moves: seq![] }, succ: seq![], ann: a(if hold { Some(true) } else { None }) };
-    let sig = VSig { caps: seq![0nat], rets: seq![], kmode: None, lins: seq![] };
+    let sig = VSig { caps: seq![0nat], rets: seq![], kmode: None, lins: seq![], rups: None };
     VProg {
         effs: seq![seq![OpMode::Multi]],
         blocks: seq![
@@ -869,7 +869,7 @@ pub fn ex_held_not_vacuous() {
         assert(v_any_mode(good, good.blocks[1].sig.caps, OpMode::Multi)) by {
             assert(v_has_mode(good, good.blocks[1].sig.caps[0], OpMode::Multi));
         }
-        assert(spec_copy_point(good, good.blocks[0].nodes[0int + 1int].ann, good.blocks[0].nodes[0int + 1int].instr, 0));
+        assert(spec_copy_point(good, good.blocks[0].sig, good.blocks[0].nodes[0int + 1int].ann, good.blocks[0].nodes[0int + 1int].instr, 0));
         assert(spec_copy_at(good, good.blocks[0], 0, 2, 0, true));
         assert(spec_tok_ok(&f, good, r, 1, 0));
         // With the token empty at the call, the copy rule fails at node 1.

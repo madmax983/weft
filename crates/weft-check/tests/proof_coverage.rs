@@ -124,7 +124,9 @@ const BORROWING_BODIES: usize = 4990;
 /// and `clause_reads`, and one body of a function with an error).
 /// The split of the facts that the check reads brought in 3 more, and
 /// program 271 brought in 8 more (as for `BORROWING_BODIES`).
-const EFFECTS_BODIES: usize = 5242;
+/// A `resume` that passes up only what the handled body can do (the
+/// `rups` of a clause) brought in `270_rerun_clause_copy` `once_only`, body 1.
+const EFFECTS_BODIES: usize = 5243;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -180,7 +182,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// brought in 5 more (as for `BORROWING_BODIES`).
 /// A borrow through a copied `Rc` handle at a `Copy` node brought in one
 /// more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4734;
+/// A `resume` that passes up only what the handled body can do brought in
+/// one more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4735;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -207,8 +211,10 @@ const PROVED_BODIES: usize = 4734;
 /// one more with a `Copy` node that makes a closure value again,
 /// four more with makers of one closure family that capture the references
 /// of all of them,
-/// one more with a borrow through a copied `Rc` handle at a `Copy` node).
-const PROVED_FUNCTIONS: usize = 2336;
+/// one more with a borrow through a copied `Rc` handle at a `Copy` node,
+/// one more with a `resume` that passes up only what the handled body can
+/// do).
+const PROVED_FUNCTIONS: usize = 2337;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -282,7 +288,9 @@ const PROVED_FUNCTIONS: usize = 2336;
 /// `task_chain_clean`, `111_late_capture` `late_fn_before`).
 /// A borrow through a copied `Rc` handle at a `Copy` node moved
 /// `199_rc_across_row` `own` out.
-const GAP_BODIES: usize = 28;
+/// A `resume` that passes up only what the handled body can do (the `rups`
+/// of a clause) moved `270_rerun_clause_copy` `once_only`, body 1, out.
+const GAP_BODIES: usize = 27;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

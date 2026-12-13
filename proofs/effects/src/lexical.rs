@@ -45,6 +45,7 @@ pub proof fn lemma_no_struct_error(prog: Prog, s: State)
                 let c = f.env[cap as int];
                 assert(f.env.contains(c));
                 assert(reaches(s, st[t], c));
+                assert(!idle_fr(prog, st[t]));
                 assert(hid_in(st, 0, t, c));
                 let m = choose|m: int| 0 <= m < t && 0 <= m < st.len() && #[trigger] is_handler(st[m], c);
                 assert(on_stack(st, c));

@@ -1498,6 +1498,7 @@ fn one_body(
     }
     let mut first = vec![0usize; nodes.len()];
     let mut chains = vec![Chain::default(); nodes.len()];
+    let mut rups: Vec<usize> = Vec::new();
     for fi in 0..nf {
         let fr = fs.list.get(fi).ok_or("a frame out of range")?;
         let built = build_frame(
@@ -1540,6 +1541,7 @@ fn one_body(
         };
         let (wb, bb) = hblocks.get(fi).copied().ok_or("a frame out of range")?;
         if fi == 0 {
+            rups = built.resume_ups.iter().copied().collect();
             b.set(
                 bb,
                 EffBlock {
@@ -1548,6 +1550,7 @@ fn one_body(
                         rets: Vec::new(),
                         kmode,
                         lins: Vec::new(),
+                        rups: None,
                     },
                     nslots: fr.slot_of.len() + toks.slot.len(),
                     nodes: built.nodes,
@@ -1563,6 +1566,7 @@ fn one_body(
                     rets: Vec::new(),
                     kmode: None,
                     lins: lins.clone(),
+                    rups: None,
                 },
                 nslots: fr.slot_of.len(),
                 nodes: built.nodes,
@@ -1599,6 +1603,7 @@ fn one_body(
                     rets: Vec::new(),
                     kmode: None,
                     lins: lins.clone(),
+                    rups: None,
                 },
                 nslots: lins.len(),
                 nodes: vec![
@@ -1637,7 +1642,23 @@ fn one_body(
             (bb, slots)
         })
         .collect();
-    let prog = b.finish(main);
+    let mut prog = b.finish(main);
+    // A `resume` that passes up only what the facts give there (`rups`,
+    // `docs/plan/core-ir.md`, "A `resume` that passes up only what the
+    // handled body can do"): only for a clause body whose mirror fails the
+    // check with each capability, and only if the check then passes. The
+    // harness runs the clause with a body that performs once and returns.
+    if kmode.is_some() && weft_verified::eff_embed::eff_check(&prog).is_err() {
+        let whole = prog.blocks.get(body_block).and_then(|x| x.sig.rups.clone());
+        if let Some(x) = prog.blocks.get_mut(body_block) {
+            x.sig.rups = Some(rups);
+        }
+        if weft_verified::eff_embed::eff_check(&prog).is_err() {
+            if let Some(x) = prog.blocks.get_mut(body_block) {
+                x.sig.rups = whole;
+            }
+        }
+    }
     // The bindings of the copies need the `M` capability: if the check
     // fails on the mirror, the body is out with the reason of before. The
     // check runs only for such a body.
@@ -1783,6 +1804,9 @@ struct Built {
     /// The end (one past the last mirror node) of the chain of each fact
     /// node of the frame.
     ends: Vec<usize>,
+    /// The capabilities (indices into the row of the frame) that the facts
+    /// pass up at each `resume` of the frame: the `rups` of a clause block.
+    resume_ups: BTreeSet<usize>,
 }
 
 /// The mirror nodes of frame `fi` of `fs`. `hblocks` has the `handle`
@@ -1825,6 +1849,7 @@ fn build_frame(
     let extra = extras.get(fi).ok_or("a frame out of range")?;
     let kstate = kvar.map(|k| cont_state(ix, fr, k));
     let mut mnodes: Vec<EffNode> = Vec::new();
+    let mut resume_ups: BTreeSet<usize> = BTreeSet::new();
     // A handled body starts with a node that does nothing: its entry
     // state has the moved values.
     if fi != 0 {
@@ -2004,6 +2029,7 @@ fn build_frame(
             if caps_up.iter().any(|&t| cap_of(t).is_none()) {
                 return Err("a resume that passes up an effect out of the row");
             }
+            resume_ups.extend(caps_up.iter().filter_map(|&t| cap_of(t)));
         } else if !caps_up.is_empty() || !ev.ends.is_empty() {
             let call = b.call_stub(&caps_up, &ev.ends, &on_abort, &cap_of, cancel)?;
             copy(
@@ -2159,6 +2185,7 @@ fn build_frame(
         nodes: mnodes,
         first,
         ends,
+        resume_ups,
     })
 }
 
@@ -2694,6 +2721,7 @@ impl Builder {
                 rets: Vec::new(),
                 kmode: Some(OpMode::Once),
                 lins: Vec::new(),
+                rups: None,
             },
             nslots: 0,
             nodes: vec![
@@ -2726,6 +2754,7 @@ impl Builder {
                 rets: Vec::new(),
                 kmode: Some(if multi { OpMode::Multi } else { OpMode::Once }),
                 lins: Vec::new(),
+                rups: None,
             },
             nslots: 0,
             nodes: vec![EffNode {
@@ -2822,6 +2851,7 @@ fn two(caps: &[usize], instr: EffInstr) -> EffBlock {
             rets: Vec::new(),
             kmode: None,
             lins: Vec::new(),
+            rups: None,
         },
         nslots: 0,
         nodes: vec![
@@ -2892,6 +2922,7 @@ fn stub(caps: &[usize], lins: &[bool], cancel: bool, performs: &[usize]) -> EffB
             rets: Vec::new(),
             kmode: None,
             lins: lins.to_vec(),
+            rups: None,
         },
         nslots: n,
         nodes,

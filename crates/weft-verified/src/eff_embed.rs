@@ -67,6 +67,11 @@ pub struct EffSig {
     /// The `on abort` flag of each linear parameter. A call moves linear
     /// parameter `j` into slot `j`.
     pub lins: Vec<bool>,
+    /// What a `resume` of a clause block passes up: `None` for each
+    /// capability in scope, `Some(r)` for the capabilities `env[r[j]]`
+    /// only. A clause with `Some` needs a handled body that is quiet after
+    /// each perform ([`v_quiet_body`]).
+    pub rups: Option<Vec<usize>>,
 }
 
 /// One instruction of the effects fragment.
@@ -203,6 +208,8 @@ pub struct VSig {
     pub kmode: Option<OpMode>,
     /// The `on abort` flag of each linear parameter.
     pub lins: Seq<bool>,
+    /// What a `resume` passes up.
+    pub rups: Option<Seq<nat>>,
 }
 
 /// The view of an [`EffInstr`].
@@ -303,7 +310,16 @@ impl View for EffSig {
     type V = VSig;
 
     open spec fn view(&self) -> VSig {
-        VSig { caps: nats(self.caps@), rets: nats(self.rets@), kmode: self.kmode, lins: self.lins@ }
+        VSig {
+            caps: nats(self.caps@),
+            rets: nats(self.rets@),
+            kmode: self.kmode,
+            lins: self.lins@,
+            rups: match &self.rups {
+                Some(r) => Some(nats(r@)),
+                None => None,
+            },
+        }
     }
 }
 
@@ -478,6 +494,48 @@ pub open spec fn v_clause_ok(p: VProg, env: Seq<nat>, eff: nat, c: nat, o: int) 
     &&& p.blocks[c as int].sig.lins.len() == 0
 }
 
+/// The effects that a `resume` passes up: each effect of `env`, or
+/// `env[r[j]]` for `rups` `Some(r)`.
+pub open spec fn v_resume_ups(sig: VSig, env: Seq<nat>) -> Seq<nat> {
+    match sig.rups {
+        None => env,
+        Some(r) => Seq::new(r.len(), |j: int| env[r[j] as int]),
+    }
+}
+
+/// Each index of `rups` is in `env`.
+pub open spec fn v_rups_in(sig: VSig, env: Seq<nat>) -> bool {
+    match sig.rups {
+        None => true,
+        Some(r) => forall|j: int| 0 <= j < r.len() ==> #[trigger] r[j] < env.len(),
+    }
+}
+
+/// Block `b` is quiet after each perform: each node is a `return`, or a
+/// `perform` whose successors are all `return` nodes. So a continuation of
+/// a perform of the block can only return.
+pub open spec fn v_quiet_body(p: VProg, b: nat) -> bool {
+    &&& b < p.blocks.len()
+    &&& forall|n: int| 0 <= n < p.blocks[b as int].nodes.len() ==> {
+        let nd = #[trigger] p.blocks[b as int].nodes[n];
+        ||| nd.instr is Return
+        ||| {
+            &&& nd.instr is Perform
+            &&& nd.succ.len() > 0
+            &&& forall|i: int| 0 <= i < nd.succ.len() ==> #[trigger] nd.succ[i] < p.blocks[b as int].nodes.len()
+                && p.blocks[b as int].nodes[nd.succ[i] as int].instr is Return
+        }
+    }
+}
+
+/// A clause with `rups` needs a handled body that is quiet after each
+/// perform.
+pub open spec fn v_rups_quiet(p: VProg, clauses: Seq<nat>, body: nat) -> bool {
+    forall|o: int|
+        0 <= o < clauses.len() && clauses[o] < p.blocks.len() && (#[trigger] p.blocks[clauses[o] as int]).sig.rups is Some
+            ==> v_quiet_body(p, body)
+}
+
 /// The rules of a call.
 pub open spec fn v_call_ok(p: VProg, sig: VSig, a: VAnn, block: nat, caps: Seq<nat>, moves: Seq<nat>) -> bool {
     let cs = p.blocks[block as int].sig;
@@ -506,6 +564,7 @@ pub open spec fn v_handle_ok(
     &&& clauses.len() == p.effs[eff as int].len()
     &&& forall|o: int| 0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p, a.env, eff, clauses[o], o)
     &&& body < p.blocks.len()
+    &&& v_rups_quiet(p, clauses, body)
     &&& bs.caps == a.env.push(eff)
     &&& bs.kmode is None
     &&& moves.len() == bs.lins.len()
@@ -537,7 +596,8 @@ pub open spec fn v_instr_ok(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> bool {
         VInstr::Resume => {
             &&& a.k
             &&& v_resume_allowed(sig.kmode)
-            &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), a.env)
+            &&& v_rups_in(sig, a.env)
+            &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), v_resume_ups(sig, a.env))
         },
         VInstr::Capture => a.k && v_resume_allowed(sig.kmode),
         VInstr::Return => v_no_lin(a.lin),
@@ -584,6 +644,7 @@ pub open spec fn spec_eff_ok(p: VProg) -> bool {
     &&& p.blocks[p.main as int].sig.rets.len() == 0
     &&& p.blocks[p.main as int].sig.kmode is None
     &&& p.blocks[p.main as int].sig.lins.len() == 0
+    &&& p.blocks[p.main as int].sig.rups is None
     &&& forall|b: int| 0 <= b < p.blocks.len() ==> #[trigger] v_block_ok(p, p.blocks[b])
 }
 
@@ -1191,6 +1252,148 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
     true
 }
 
+/// The effects that a `resume` passes up ([`v_resume_ups`]), or `None` if
+/// an index of `rups` is not in `env`.
+pub fn rups_effects(sig: &EffSig, env: &[usize]) -> (r: Option<Vec<usize>>)
+    ensures
+        r matches Some(v) ==> v_rups_in(sig@, nats(env@)) && nats(v@) == v_resume_ups(sig@, nats(env@)),
+        r is None ==> !v_rups_in(sig@, nats(env@)),
+{
+    match &sig.rups {
+        None => Some(copy_vec(env)),
+        Some(rs) => {
+            assert(sig@.rups == Some(nats(rs@)));
+            let mut v: Vec<usize> = Vec::with_capacity(rs.len());
+            let mut j: usize = 0;
+            while j < rs.len()
+                invariant
+                    j <= rs.len(),
+                    v.len() == j,
+                    sig@.rups == Some(nats(rs@)),
+                    forall|j2: int| 0 <= j2 < j ==> #[trigger] rs@[j2] < env.len() && v@[j2] == env@[rs@[j2] as int],
+                decreases rs.len() - j,
+            {
+                if rs[j] >= env.len() {
+                    proof {
+                        let r = nats(rs@);
+                        assert(sig@.rups == Some(r));
+                        assert(r.len() == rs@.len());
+                        assert(0 <= j < r.len());
+                        assert(r[j as int] == rs@[j as int] as nat);
+                        assert(nats(env@).len() == env@.len());
+                        assert(!(r[j as int] < nats(env@).len()));
+                        if v_rups_in(sig@, nats(env@)) {
+                            let rr = sig@.rups->Some_0;
+                            assert(rr == r);
+                            assert(rr[j as int] < nats(env@).len());
+                        }
+                    }
+                    return None;
+                }
+                v.push(env[rs[j]]);
+                j += 1;
+            }
+            proof {
+                assert(sig@.rups == Some(nats(rs@)));
+                assert(nats(v@) =~= v_resume_ups(sig@, nats(env@)));
+            }
+            Some(v)
+        },
+    }
+}
+
+/// [`v_quiet_body`].
+fn quiet_body(p: &EffProg, b: usize) -> (r: bool)
+    ensures
+        r ==> v_quiet_body(p@, b as nat),
+{
+    if b >= p.blocks.len() {
+        return false;
+    }
+    let nodes = &p.blocks[b].nodes;
+    assert(p@.blocks[b as int].nodes =~= nodes@.map_values(|n: EffNode| n@));
+    let mut n: usize = 0;
+    while n < nodes.len()
+        invariant
+            n <= nodes.len(),
+            b < p.blocks.len(),
+            nodes@.map_values(|x: EffNode| x@) == p@.blocks[b as int].nodes,
+            forall|n2: int| 0 <= n2 < n ==> {
+                let nd = #[trigger] p@.blocks[b as int].nodes[n2];
+                ||| nd.instr is Return
+                ||| {
+                    &&& nd.instr is Perform
+                    &&& nd.succ.len() > 0
+                    &&& forall|i: int| 0 <= i < nd.succ.len() ==> #[trigger] nd.succ[i] < p@.blocks[b as int].nodes.len()
+                        && p@.blocks[b as int].nodes[nd.succ[i] as int].instr is Return
+                }
+            },
+        decreases nodes.len() - n,
+    {
+        let nd = &nodes[n];
+        assert(p@.blocks[b as int].nodes[n as int] == nd@);
+        match &nd.instr {
+            EffInstr::Return => {},
+            EffInstr::Perform { .. } => {
+                if nd.succ.is_empty() {
+                    return false;
+                }
+                let mut i: usize = 0;
+                while i < nd.succ.len()
+                    invariant
+                        i <= nd.succ.len(),
+                        nodes@.map_values(|x: EffNode| x@) == p@.blocks[b as int].nodes,
+                        b < p.blocks.len(),
+                        forall|i2: int| 0 <= i2 < i ==> #[trigger] nats(nd.succ@)[i2] < p@.blocks[b as int].nodes.len()
+                            && p@.blocks[b as int].nodes[nats(nd.succ@)[i2] as int].instr is Return,
+                    decreases nd.succ.len() - i,
+                {
+                    let m = nd.succ[i];
+                    if m >= nodes.len() {
+                        return false;
+                    }
+                    assert(p@.blocks[b as int].nodes[m as int] == nodes@[m as int]@);
+                    if !matches!(nodes[m].instr, EffInstr::Return) {
+                        return false;
+                    }
+                    i += 1;
+                }
+            },
+            _ => {
+                return false;
+            },
+        }
+        n += 1;
+    }
+    true
+}
+
+/// [`v_rups_quiet`].
+fn rups_quiet(p: &EffProg, clauses: &[usize], body: usize) -> (r: bool)
+    ensures
+        r ==> v_rups_quiet(p@, nats(clauses@), body as nat),
+{
+    let mut o: usize = 0;
+    while o < clauses.len()
+        invariant
+            o <= clauses.len(),
+            forall|o2: int| 0 <= o2 < o ==> nats(clauses@)[o2] < p@.blocks.len() ==> (#[trigger] p@.blocks[nats(clauses@)[o2] as int]).sig.rups is None,
+        decreases clauses.len() - o,
+    {
+        let c = clauses[o];
+        if c < p.blocks.len() && p.blocks[c].sig.rups.is_some() {
+            return quiet_body(p, body);
+        }
+        proof {
+            if c < p.blocks.len() {
+                assert(p@.blocks[c as int].sig == p.blocks@[c as int].sig@);
+            }
+        }
+        o += 1;
+    }
+    true
+}
+
 /// `v_instr_ok`.
 fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
     ensures
@@ -1217,7 +1420,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             if *eff >= p.effs.len() || *body >= p.blocks.len() {
                 return false;
             }
-            if !clauses_ok(p, a.env.as_slice(), *eff, clauses.as_slice()) {
+            if !clauses_ok(p, a.env.as_slice(), *eff, clauses.as_slice()) || !rups_quiet(p, clauses.as_slice(), *body) {
                 return false;
             }
             let bs = &p.blocks[*body].sig;
@@ -1267,8 +1470,11 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             if !a.k || !resume_allowed(sig.kmode) {
                 return false;
             }
+            let Some(ups) = rups_effects(sig, a.env.as_slice()) else {
+                return false;
+            };
             match post(p, sig, a, i) {
-                Some(after) => susp_ok(p, sig, &after, a.env.as_slice()),
+                Some(after) => susp_ok(p, sig, &after, ups.as_slice()),
                 None => false,
             }
         },
@@ -1420,7 +1626,7 @@ pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
     }
     let ms = &p.blocks[p.main].sig;
     assert(ms@ == p@.blocks[p.main as int].sig);
-    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() {
+    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() || ms.rups.is_some() {
         return Err(EffError::Main);
     }
     let mut b: usize = 0;
@@ -1448,6 +1654,7 @@ mod tests {
             rets: Vec::new(),
             kmode,
             lins: Vec::new(),
+            rups: None,
         }
     }
 

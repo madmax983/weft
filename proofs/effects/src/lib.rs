@@ -19,3 +19,4 @@ pub mod stop;
 pub mod fail;
 pub mod affine;
 pub mod capture;
+pub mod rups;

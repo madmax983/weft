@@ -15809,6 +15809,72 @@ the check fails.
 Coverage (on main 99cfab8c): borrowing 4984 to 4985, both 4728 to 4729,
 functions 2331 to 2332, the soundness gap 32 to 31. 0 disagreements.
 
+### A `resume` that passes up only what the handled body can do: design (track P)
+
+`270_rerun_clause_copy` `once_only` body 1 (the clause of `log`) is in the
+soundness gap. The clause holds `t` across its `resume`, then performs
+`choose` (a `multi` operation) after it. The checker gives no W0503 at the
+`resume`: the handled body cannot resume a `multi` operation
+(`body_multi`), and no later run of a clause waits at a `multi` operation
+(`copied_resumes`). So the facts have no `multi_at` at the `resume` node.
+The effects model checks a `resume` with all the capabilities of the
+clause (`susp_ok(.., ss.env)` in `proofs/effects/src/checker.rs`). The
+clause has `M` (for `choose`), so the mirror fails the multi rule.
+
+Is the checker sound here? A `resume` pushes the frames of the
+continuation on the clause frame. A perform captures the clause frame only
+if a frame above it performs through a capability whose handler is below
+the clause frame. The frames above are the handled body (and what it
+calls). If the body performs the operation of the clause again, a second
+run of a clause is above the first one, and it can perform `choose`
+(`twice`: W0503 by `copied_resumes`). If not, only the operations of the
+handled body capture the clause frame, and `body_multi` and `may_abort`
+of the `resume` node count them. So the rule of the checker is sound, and
+the model is too strict.
+
+The model change (`proofs/effects`):
+
+- `Sig` gets `rups: Option<Seq<nat>>`. `None`: a `resume` of the block
+  passes up the whole environment (as before). `Some(r)`: it passes up
+  only `env[r[j]]`. `instr_ok` of `Resume` checks the abort rule and the
+  multi rule with these effects, and each `r[j]` is in the environment.
+- The handle site decides when `Some` is sound. If a clause has `Some`,
+  the handled body must be *quiet after its performs*: each instruction
+  is a `perform`, a `goto` or a `return`, and the pc after each `perform`
+  is a `return` or a `goto` to `return` instructions only. So the body
+  performs at most one time, and the continuation of the operation can do
+  nothing but return. The mirror of a clause body has this shape: the
+  harness runs the clause with a body that performs once and returns.
+- Invariant (`scope.rs`): a frame is *idle* when its pc is quiet (it can
+  only return). The pairs of `scoped`, `based` and `based_k` count only a
+  frame that has a frame at or above it that is not idle (or a handler
+  frame). A continuation of a handler with a clause of `Some` holds only
+  idle frames above its handler frame. A new invariant (`above_h`) says
+  that the frame above such a handler frame is a frame of a quiet body.
+  Then a `resume` with `Some` pushes only idle frames, and no pair needs
+  the capabilities that it does not pass up.
+
+The facts decide `r` (no new trusted glue): the glue gives the clause
+block `Some(r)`, with `A` in `r` if a `resume` node has `may_abort`, and
+`M` if it has `multi_at`. `eff_refines` needs an abort point (for W0602)
+and a copy point (for W0503) in the chain of a node. At a `resume` these
+points now use only the effects of `r` (`spec_abort_point`,
+`spec_copy_point`). So if `r` leaves out an effect that the facts need,
+the validation fails. `eff_check` checks the shape of the handled body.
+The glue tries `Some` only when the mirror with `None` fails `eff_check`,
+and keeps the mirror with `Some` only if it passes `eff_check`.
+
+As built: the effects model verifies with 210 (was 201), the link with 1855
+(was 1843), and `crates/weft-verified` with 1073 (was 1065). The guard
+`src/rups.rs` shows a clause with `Some([])` that is accepted, the same
+clause with `None` that is rejected, and a body that performs two times
+that is rejected. The effects mutations `rq1` to `rq4` and the link
+mutations `ru1` to `ru5` remove each new obligation. The corpus diff for
+each function changes one body only: `270_rerun_clause_copy` `once_only`,
+body 1, goes from the gap to proved. Effects 5243 bodies, proved 4735
+bodies and 2337 functions, gap 27 bodies.
+
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
