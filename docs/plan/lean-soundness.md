@@ -1590,6 +1590,36 @@ The scheduler gives it from `One` (`taskFrames_one`, `taskFrames_size_one`). Par
 replaces this hypothesis with `Parked` for each other task. No yield change
 (669 scalar / 470 program); 313 theorems.
 
+**As built (M10 part 2, step 2a).** `Stack.lean`: `Others s` (each cell of another
+task is an address of the heap and no cell of a frame of the stack or of a
+continuation), `OthersKept s s'` (those cells keep their values, `kept` flags and live
+linear ids), `CellsFrom s s'` (each cell of a frame after the step is an old cell or a
+new address) and `OthersStep := OthersKept ∧ CellsFrom`. `Others.step'` gives `Others s'`
+after a step. Each `stack_*` lemma takes `Others s` in place of `taskFrames s = []` and
+gives `OthersStep` (`othersKept_of_foot`: `Foot` and `Others` give `Keeps`). `FramesU`
+has the field `ot : Others (virt s W)` in place of `nt`; `RestKeep` keeps the cells of
+the other tasks (`keep_endState_ot`, `dead_U`). `stack_step` and `task_step` take
+`Others s` and give `OthersKept s s' ∧ Others s'`. 313 theorems, no yield change.
+
+**Design of the rest of part 2.**
+- *Where a quantum ends.* A quantum ends at a `preempt` (a back edge of a code frame
+  that is not in chain mode), at a block or a yield of a native call, or at the end of
+  the task. None of these is in a clause body before its `resume` or in an unwinding.
+  So a task that does not run has the stack invariant of case 1 (`StackInv0` and no
+  fresh continuation). To show it, `Calm` keeps the flow exactly; only `goto_post`
+  gives the weaker relation with `preempt`, and its users give `StackInv0`.
+  `stack_step` gives `s'.flow = s.flow ∨ (StackInv0 s' ∧ NoFresh s')`.
+- *The state of a task that does not run* is the state after `switchTo i`
+  (`swState s i`): the frames of the running task go to its task record. The cells of
+  `swState s i` are the cells of `s`.
+- *The frame rule for parked stacks.* `stack_step` gives the facts that `chain_keep`
+  and `inv_keep` need for the frames of the other tasks: `OthersKept`, the capture cells
+  keep, `OwnInv s'`, the sizes of `kept` and `conts`, `nextId`, and `ClauseDone`. Then
+  `StackInv0 (swState s i)` gives `StackInv0 (swState s' i)`.
+- *The scheduler invariant* at the start of a round: no fresh continuation; for each
+  task that is not done its `Parked` facts (ready and in one run queue, blocked at a
+  `Join` or a `ScopeWait`, or asleep); the stacks are pairwise disjoint (`Others`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
