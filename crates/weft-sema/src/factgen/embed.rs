@@ -53,6 +53,11 @@
 //!   of a local (`copy x.f`), a write of a part with a variable of its own
 //!   (`x.f = t`) and a borrow through the reference of a part
 //!   (`&(*x.f).g`) are copies or children of one variable.
+//! - An aggregate with no operand that the mirror follows (each operand a
+//!   constant or a local whose variables have no place, such as `None`)
+//!   and a constant (a function item) bind a new parameter with the
+//!   groups of the destination (`fresh_binding`). An operand of an
+//!   aggregate can be a part of a local with no dereference (`v[0]`).
 //! - A call that changes a place of a local with no used reference above
 //!   it (for example a clause that runs at the call) gets a new mutable
 //!   reference to the place: a new node before the call borrows it
@@ -810,7 +815,7 @@ fn statement_binding(
             if parts.is_empty() {
                 return Ok(None);
             }
-            return Ok(binding_into(p, c, body, (lhs, rv), &parts, view)
+            return Ok(binding_into(p, c, body, (lhs, rv), &parts, view, false)
                 .ok()
                 .flatten());
         }
@@ -818,11 +823,14 @@ fn statement_binding(
     } else {
         (view.part_dsts)(body, lhs)
     };
-    binding_into(p, c, body, (lhs, rv), &dsts, view)
+    binding_into(p, c, body, (lhs, rv), &dsts, view, true)
 }
 
 /// The binding of the assignment `lhs = rv` to one of the variables
-/// `dsts` (`statement_binding`).
+/// `dsts` (`statement_binding`). With `fresh`, a value that holds no
+/// reference of the body binds a new parameter (`fresh_binding`). Without
+/// it (a part of a local with no variable of its own), such a value binds
+/// nothing.
 fn binding_into(
     p: &weft_ir::Program,
     c: &Component,
@@ -830,6 +838,7 @@ fn binding_into(
     (lhs, rv): (&Place, &Rvalue),
     dsts: &[usize],
     view: &VarView<'_>,
+    fresh: bool,
 ) -> Result<Option<Bound>, Out> {
     if dsts.is_empty() {
         return Ok(None);
@@ -960,28 +969,58 @@ fn binding_into(
         // operand that holds references: its value holds the references of
         // that operand and no other, so it is a copy of it. With two such
         // operands it would hold two references, which is not one copy.
+        //
+        // An operand can be a part of a local with no dereference (`copy
+        // v[i]`, `copy x.f`): its source is the variable of the part
+        // (`part_srcs`), as for a copy of a part. An aggregate with no
+        // operand that the mirror follows holds no reference of the body:
+        // each operand is a constant or a local whose variables have no
+        // place. It is a value of the caller, or no reference at all, so a
+        // new parameter with the groups of the destination stands for it
+        // (`More::Untracked`, `fresh_results`).
         Rvalue::Aggregate(
             AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
             ops,
         ) => {
-            let mut held = Vec::new();
+            let mut held: Vec<Vec<usize>> = Vec::new();
+            let mut placeless = true;
             for o in ops {
                 match o {
                     Operand::Const(_) => {}
                     Operand::Copy(q) | Operand::Move(q) if q.proj.is_empty() => {
                         let l = own(p, body, q.local);
                         if (view.holds)(l) {
-                            held.push(l);
+                            held.push((view.used)(l));
+                        } else {
+                            placeless &= no_places(p, c, l);
+                        }
+                    }
+                    Operand::Copy(q) | Operand::Move(q)
+                        if !q.proj.iter().any(|x| matches!(x, Proj::Deref(_))) =>
+                    {
+                        let l = own(p, body, q.local);
+                        let (sb, q) = value_through_captures(p, body, q);
+                        let srcs = (view.part_srcs)(sb, &q);
+                        if !srcs.is_empty() {
+                            held.push(srcs);
+                        } else if (view.holds)(l) {
+                            return Err("a binding that is not in the fragment");
+                        } else {
+                            placeless &= no_places(p, c, l);
                         }
                     }
                     _ => return Err("a binding that is not in the fragment"),
                 }
             }
             match held.as_slice() {
-                [l] => from_source(f, &(view.used)(*l), &[], dsts, view),
+                [srcs] => from_source(f, srcs, &[], dsts, view),
+                [] if placeless && fresh => fresh_binding(dsts, view),
                 _ => return Err("a binding that is not in the fragment"),
             }
         }
+        // A constant (a function item) holds no reference of the body: a
+        // new parameter stands for it, as for an aggregate of constants.
+        Rvalue::Use(Operand::Const(_)) if fresh => fresh_binding(dsts, view),
         // A copy through a reference (`copy (*r).V.0`, `copy (*r)[i]`): a
         // load of a reference that the referent holds (`load_binding`).
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) => {
@@ -1086,6 +1125,19 @@ fn load_binding(
 /// the groups of the destination stands for it (`fresh_results`), and the
 /// check needs it valid from the entry to the copy.
 fn untracked(p: &weft_ir::Program, c: &Component, o: (BodyId, LocalId)) -> bool {
+    !vars_of_local(p, c, o).is_empty() && no_places(p, c, o)
+}
+
+/// No variable of the facts for local `o` (the local, a part of it, its
+/// cell) has a place (`points_into`). Also true if `o` has no variable.
+fn no_places(p: &weft_ir::Program, c: &Component, o: (BodyId, LocalId)) -> bool {
+    let vars = vars_of_local(p, c, o);
+    !c.facts.points_into.iter().any(|(v, _)| vars.contains(v))
+}
+
+/// The variables of the facts for local `o`: the local, a part of it, its
+/// cell.
+fn vars_of_local(p: &weft_ir::Program, c: &Component, o: (BodyId, LocalId)) -> BTreeSet<VarId> {
     let mut vars: BTreeSet<VarId> = BTreeSet::new();
     for key in c.emitted.vars.keys() {
         let hit = match key {
@@ -1104,7 +1156,21 @@ fn untracked(p: &weft_ir::Program, c: &Component, o: (BodyId, LocalId)) -> bool 
             vars.extend(part.vars.iter().copied());
         }
     }
-    !vars.is_empty() && !c.facts.points_into.iter().any(|(v, _)| vars.contains(v))
+    vars
+}
+
+/// The binding of a value that holds no reference of the body to one of
+/// `dsts` (a destination with a group): a new parameter with the groups of
+/// the destination stands for it (`More::Untracked`, `fresh_results`).
+/// The check then needs the parameter valid from the entry to the node, so
+/// the mirror has more invalidations than the value (which has no
+/// reference at all, or a reference of the caller).
+fn fresh_binding(dsts: &[usize], view: &VarView<'_>) -> Option<Bound> {
+    let dst = dsts
+        .iter()
+        .copied()
+        .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))?;
+    Some((dst, EmbedInstr::Nop, More::Untracked))
 }
 
 /// A child or a copy of a used variable of `srcs` (the versions of one
