@@ -344,14 +344,16 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | 0, _ => none
   | n + 1, v =>
     match v with
-    | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _ => some []
-    | .tuple vs | .strct _ vs none | .enm _ _ vs => treeBufsL h n vs
+    | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
+    | .fnItem _ | .cap _ _ | .kont _ => some []
+    | .closure _ _ os _ => treeBufsO h n os
+    | .tuple vs | .strct _ vs _ | .enm _ _ vs => treeBufsL h n vs
     | .vec b =>
       match h[b]? with
       | some (some (.list xs)) => (treeBufsL h n xs).map (b :: ·)
       | _ => none
     | _ => none
-  termination_by n _ => (n, 0)
+  termination_by n _ => (n, 0, 0)
 /-- The buffers of the values `xs`, each to depth `n`. -/
 def treeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Addr)
   | [] => some []
@@ -359,8 +361,82 @@ def treeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Add
     match treeBufs h n x, treeBufsL h n xs with
     | some a, some b => some (a ++ b)
     | _, _ => none
+  termination_by xs => (n, 0, xs.length + 1)
+/-- The cells `os` that a closure value owns (its `ByMove` captures, M7 part 5): each
+cell, then the buffers of its value. The value of an owned cell is a `Vec` (the
+captures of part 5), and its elements count to depth `n`, as for a `Vec` in a cell at
+depth `n + 1`. A cell with another value is not a tree. -/
+def treeBufsO (h : Array (Option Val)) (n : Nat) : List Addr → Option (List Addr)
+  | [] => some []
+  | o :: os =>
+    match h[o]?, treeBufsO h n os with
+    | some (some (.vec b)), some r =>
+      match h[b]? with
+      | some (some (.list xs)) => (treeBufsL h n xs).map (fun a => o :: b :: (a ++ r))
+      | _ => none
+    | _, _ => none
+  termination_by os => (n, 1, os.length)
+end
+
+/-! `freeBufs h n v`: the buffers that `dropVal` frees. They are the buffers of
+`treeBufs`, but `dropVal` does not go into a closure value: the cells that a closure
+owns stay (the interpreter does the same). -/
+
+mutual
+/-- The buffers of value `v` that `dropVal` frees, to depth `n`. -/
+def freeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
+  | 0, _ => none
+  | n + 1, v =>
+    match v with
+    | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
+    | .fnItem _ | .closure .. | .cap _ _ | .kont _ => some []
+    | .tuple vs | .strct _ vs _ | .enm _ _ vs => freeBufsL h n vs
+    | .vec b =>
+      match h[b]? with
+      | some (some (.list xs)) => (freeBufsL h n xs).map (b :: ·)
+      | _ => none
+    | _ => none
+  termination_by n _ => (n, 0)
+/-- The buffers of the values `xs` that `dropVal` frees, each to depth `n`. -/
+def freeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Addr)
+  | [] => some []
+  | x :: xs =>
+    match freeBufs h n x, freeBufsL h n xs with
+    | some a, some b => some (a ++ b)
+    | _, _ => none
   termination_by xs => (n, xs.length + 1)
 end
+
+/-- The buffers of a closure value: the cells that it owns, with their buffers. -/
+theorem treeBufs_closure (h : Array (Option Val)) (n : Nat) (c : ClosureId) (cs os : List Addr)
+    (e : HEnv) :
+    treeBufs h (n + 1) (.closure c cs os e) = treeBufsO h n os := by
+  simp [treeBufs]
+
+theorem treeBufsO_nil (h : Array (Option Val)) (n : Nat) : treeBufsO h n [] = some [] := by
+  simp [treeBufsO]
+
+theorem treeBufsO_cons (h : Array (Option Val)) (n : Nat) (o : Addr) (os : List Addr)
+    (bs : List Addr) (hb : treeBufsO h n (o :: os) = some bs) :
+    ∃ b xs a r, h[o]? = some (some (.vec b)) ∧ h[b]? = some (some (.list xs)) ∧
+      treeBufsL h n xs = some a ∧ treeBufsO h n os = some r ∧ bs = o :: b :: (a ++ r) := by
+  simp only [treeBufsO] at hb
+  split at hb
+  · rename_i b r hv hr
+    split at hb
+    · rename_i xs hx
+      obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.mp hb
+      exact ⟨b, xs, a, r, hv, hx, ha, hr, rfl⟩
+    · cases hb
+  · cases hb
+
+theorem freeBufsL_cons (h : Array (Option Val)) (n : Nat) (x : Val) (xs : List Val)
+    (bs : List Addr) (hb : freeBufsL h n (x :: xs) = some bs) :
+    ∃ a b, freeBufs h n x = some a ∧ freeBufsL h n xs = some b ∧ bs = a ++ b := by
+  simp only [freeBufsL] at hb
+  split at hb
+  · rename_i a b ha hb'; cases hb; exact ⟨a, b, ha, hb', rfl⟩
+  · cases hb
 
 theorem treeBufsL_cons (h : Array (Option Val)) (n : Nat) (x : Val) (xs : List Val)
     (bs : List Addr) (hb : treeBufsL h n (x :: xs) = some bs) :
@@ -379,12 +455,12 @@ theorem treeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
     all_goals first
       | (simp only [treeBufs] at hb ⊢; exact hb)
       | skip
+    case closure c cs os e =>
+      rw [treeBufs_closure] at hb ⊢; exact treeBufsO_congr h h' n os bs hb hs
     case tuple vs =>
       simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case strct a vs l =>
-      cases l with
-      | some _ => simp [treeBufs] at hb
-      | none => simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
+      simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case enm a j vs =>
       simp only [treeBufs] at hb ⊢; exact treeBufsL_congr h h' n vs bs hb hs
     case vec b =>
@@ -398,7 +474,7 @@ theorem treeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
         rw [treeBufsL_congr h h' n xs cs hcs (fun x hx => hs x (List.mem_cons_of_mem _ hx))]
         rfl
       · cases hb
-  termination_by _ _ n => (n, 0)
+  termination_by _ _ n => (n, 0, 0)
 theorem treeBufsL_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (xs : List Val)
     (bs : List Addr), treeBufsL h n xs = some bs → SameAt h h' bs → treeBufsL h' n xs = some bs
   | h, h', n, [], bs, hb, _ => by simp only [treeBufsL] at hb ⊢; exact hb
@@ -407,13 +483,103 @@ theorem treeBufsL_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (xs : List V
     simp only [treeBufsL]
     rw [treeBufs_congr h h' n x a ha (fun z hz => hs z (List.mem_append_left _ hz)),
       treeBufsL_congr h h' n xs b hb' (fun z hz => hs z (List.mem_append_right _ hz))]
+  termination_by _ _ n xs => (n, 0, xs.length + 1)
+theorem treeBufsO_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (os : List Addr)
+    (bs : List Addr), treeBufsO h n os = some bs → SameAt h h' bs → treeBufsO h' n os = some bs
+  | h, h', n, [], bs, hb, _ => by simp only [treeBufsO] at hb ⊢; exact hb
+  | h, h', n, o :: os, bs, hb, hs => by
+    obtain ⟨b, xs, a, r, hv, hx, ha, hr, rfl⟩ := treeBufsO_cons h n o os bs hb
+    have hv' : h'[o]? = some (some (.vec b)) := by rw [hs o (List.mem_cons_self ..)]; exact hv
+    have hx' : h'[b]? = some (some (.list xs)) := by
+      rw [hs b (List.mem_cons_of_mem _ (List.mem_cons_self ..))]; exact hx
+    simp only [treeBufsO, hv', hx',
+      treeBufsO_congr h h' n os r hr (fun z hz => hs z (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_append_right _ hz)))),
+      treeBufsL_congr h h' n xs a ha (fun z hz => hs z (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_append_left _ hz)))), Option.map_some]
+  termination_by _ _ n os => (n, 1, os.length)
+end
+
+mutual
+theorem freeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs : List Addr),
+    freeBufs h n v = some bs → SameAt h h' bs → freeBufs h' n v = some bs
+  | _, _, 0, _, _, hb, _ => by simp [freeBufs] at hb
+  | h, h', n + 1, v, bs, hb, hs => by
+    cases v <;> (try (simp [freeBufs] at hb; done))
+    all_goals first
+      | (simp only [freeBufs] at hb ⊢; exact hb)
+      | skip
+    case tuple vs =>
+      simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
+    case strct a vs l =>
+      simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
+    case enm a j vs =>
+      simp only [freeBufs] at hb ⊢; exact freeBufsL_congr h h' n vs bs hb hs
+    case vec b =>
+      simp only [freeBufs] at hb ⊢
+      split at hb
+      · rename_i xs hx
+        obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hb
+        have hb' : h'[b]? = some (some (.list xs)) := by
+          rw [hs b (List.mem_cons_self ..)]; exact hx
+        simp only [hb']
+        rw [freeBufsL_congr h h' n xs cs hcs (fun x hx => hs x (List.mem_cons_of_mem _ hx))]
+        rfl
+      · cases hb
+  termination_by _ _ n => (n, 0)
+theorem freeBufsL_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (xs : List Val)
+    (bs : List Addr), freeBufsL h n xs = some bs → SameAt h h' bs → freeBufsL h' n xs = some bs
+  | h, h', n, [], bs, hb, _ => by simp only [freeBufsL] at hb ⊢; exact hb
+  | h, h', n, x :: xs, bs, hb, hs => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := freeBufsL_cons h n x xs bs hb
+    simp only [freeBufsL]
+    rw [freeBufs_congr h h' n x a ha (fun z hz => hs z (List.mem_append_left _ hz)),
+      freeBufsL_congr h h' n xs b hb' (fun z hz => hs z (List.mem_append_right _ hz))]
   termination_by _ _ n xs => (n, xs.length + 1)
+end
+
+mutual
+/-- The buffers that `dropVal` frees are buffers of the value, in the same order. -/
+theorem freeBufs_sub : ∀ (h : Array (Option Val)) (n : Nat) (v : Val) (bs : List Addr),
+    treeBufs h n v = some bs → ∃ fs, freeBufs h n v = some fs ∧ fs.Sublist bs
+  | _, 0, _, _, hb => by simp [treeBufs] at hb
+  | h, n + 1, v, bs, hb => by
+    cases v <;> (try (simp [treeBufs] at hb; done))
+    all_goals first
+      | (simp only [treeBufs, Option.some.injEq] at hb; subst hb
+         exact ⟨[], by simp only [freeBufs], List.Sublist.refl _⟩)
+      | skip
+    case closure c cs os e => exact ⟨[], by simp only [freeBufs], List.nil_sublist _⟩
+    case tuple vs => simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
+    case strct a vs l =>
+      simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
+    case enm a j vs => simp only [treeBufs] at hb; simp only [freeBufs]; exact freeBufsL_sub h n vs bs hb
+    case vec b =>
+      simp only [treeBufs] at hb
+      split at hb
+      · rename_i xs hx
+        obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hb
+        obtain ⟨fs, hfs, hsub⟩ := freeBufsL_sub h n xs cs hcs
+        exact ⟨b :: fs, by simp only [freeBufs, hx, hfs, Option.map_some], hsub.cons_cons b⟩
+      · cases hb
+  termination_by _ n => (n, 0)
+theorem freeBufsL_sub : ∀ (h : Array (Option Val)) (n : Nat) (xs : List Val) (bs : List Addr),
+    treeBufsL h n xs = some bs → ∃ fs, freeBufsL h n xs = some fs ∧ fs.Sublist bs
+  | h, n, [], bs, hb => by
+    simp only [treeBufsL, Option.some.injEq] at hb; subst hb
+    exact ⟨[], by simp only [freeBufsL], List.Sublist.refl _⟩
+  | h, n, x :: xs, bs, hb => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n x xs bs hb
+    obtain ⟨fa, hfa, sa⟩ := freeBufs_sub h n x a ha
+    obtain ⟨fb, hfb, sb⟩ := freeBufsL_sub h n xs b hb'
+    exact ⟨fa ++ fb, by simp only [freeBufsL, hfa, hfb], sa.append sb⟩
+  termination_by _ n xs => (n, xs.length + 1)
 end
 
 /-- `dropVal` on a value whose buffers are all different frees them and changes
 nothing else. -/
 theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List Addr),
-    treeBufs s.heap n v = some bs → bs.Nodup → 2 * n ≤ fuel →
+    freeBufs s.heap n v = some bs → bs.Nodup → 2 * n ≤ fuel →
     ∃ s', StateT.run (ExceptT.run (dropVal.go fuel v)) s = (.ok (), s') ∧ Freed s s' bs := by
   intro fuel
   induction fuel using Nat.strongRecOn with
@@ -421,10 +587,10 @@ theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List A
     intro n v s bs hb hn hf
     obtain ⟨n, rfl⟩ : ∃ m, n = m + 1 := by
       cases n with
-      | zero => simp [treeBufs] at hb
+      | zero => simp [freeBufs] at hb
       | succ m => exact ⟨m, rfl⟩
     obtain ⟨fuel, rfl⟩ : ∃ g, fuel = g + 1 := ⟨fuel - 1, by omega⟩
-    have loop : ∀ (xs : List Val) (s : State) (bs : List Addr), treeBufsL s.heap n xs = some bs →
+    have loop : ∀ (xs : List Val) (s : State) (bs : List Addr), freeBufsL s.heap n xs = some bs →
         bs.Nodup → ∀ g, g < fuel + 1 → 2 * n ≤ g →
         ∃ s', StateT.run (ExceptT.run (forIn xs () fun x _ => do
           dropVal.go g x; pure (ForInStep.yield ()) : M Unit)) s = (.ok (), s') ∧
@@ -433,17 +599,17 @@ theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List A
       induction xs with
       | nil =>
         intro s bs hb _ _ _ _
-        simp only [treeBufsL] at hb; cases hb
+        simp only [freeBufsL] at hb; cases hb
         exact ⟨s, rfl, freed_refl s⟩
       | cons x xs ihx =>
         intro s bs hb hn g hg hgn
-        obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons s.heap n x xs bs hb
+        obtain ⟨a, b, ha, hb', rfl⟩ := freeBufsL_cons s.heap n x xs bs hb
         have hna := (List.nodup_append.mp hn).1
         have hnb := (List.nodup_append.mp hn).2.1
         have hdis := (List.nodup_append.mp hn).2.2
         obtain ⟨s1, h1, hf1⟩ := ih0 g hg n x s a ha hna hgn
-        have hb1 : treeBufsL s1.heap n xs = some b := by
-          refine treeBufsL_congr s.heap s1.heap n xs b hb' fun y hy => ?_
+        have hb1 : freeBufsL s1.heap n xs = some b := by
+          refine freeBufsL_congr s.heap s1.heap n xs b hb' fun y hy => ?_
           rw [hf1.2.2 y]
           have : y ∉ a := fun hya => hdis y hya y hy rfl
           simp [this]
@@ -451,28 +617,25 @@ theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List A
         refine ⟨s2, ?_, freed_trans hf1 hf2⟩
         simp only [List.forIn_cons, run_bind, h1, run_pure]
         exact h2
-    cases v <;> (try (simp [treeBufs] at hb; done))
+    cases v <;> (try (simp [freeBufs] at hb; done))
     all_goals first
-      | (simp only [treeBufs, Option.some.injEq] at hb; subst hb
+      | (simp only [freeBufs, Option.some.injEq] at hb; subst hb
          exact ⟨_, by simp only [dropVal.go]; rfl, freed_refl _⟩)
       | skip
     case tuple vs =>
-      simp only [treeBufs] at hb
+      simp only [freeBufs] at hb
       obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
       exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
     case strct a vs l =>
-      cases l with
-      | some _ => simp [treeBufs] at hb
-      | none =>
-        simp only [treeBufs] at hb
-        obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
-        exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
+      simp only [freeBufs] at hb
+      obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
+      exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
     case enm a j vs =>
-      simp only [treeBufs] at hb
+      simp only [freeBufs] at hb
       obtain ⟨s', h1, hf1⟩ := loop vs s bs hb hn fuel (by omega) (by omega)
       exact ⟨s', by simp only [dropVal.go]; rw [run_bind, h1]; rfl, hf1⟩
     case vec b =>
-      simp only [treeBufs] at hb
+      simp only [freeBufs] at hb
       split at hb
       · rename_i xs hx
         obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hb
@@ -502,17 +665,16 @@ theorem data_tree (h : Array (Option Val)) : ∀ (m n : Nat) (v : Val), Data m v
     all_goals first
       | (cases m <;> simp [Data] at hv; done)
       | skip
+    case closure c cs os e =>
+      rw [data_closure] at hv; subst hv; simp [treeBufs_closure, treeBufsO_nil]
     case tuple vs =>
       cases m with
       | zero => simp [Data] at hv
       | succ m => simp only [treeBufs]; exact loop m vs hv (by omega)
     case strct a vs l =>
       cases m with
-      | zero => cases l <;> simp [Data] at hv
-      | succ m =>
-        cases l with
-        | some _ => simp [Data] at hv
-        | none => simp only [treeBufs]; exact loop m vs hv (by omega)
+      | zero => simp [Data] at hv
+      | succ m => simp only [treeBufs]; exact loop m vs hv (by omega)
     case enm a j vs =>
       cases m with
       | zero => simp [Data] at hv
@@ -613,9 +775,69 @@ theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
 /-- The depth to which the buffers of the value of a cell are counted. -/
 def treeDepth : Nat := flatDepth + 1
 
-/-- Address `a` is the cell of a local of a frame of `s`. -/
+/-- The frames of the continuations of `s` (M9): a fresh continuation holds the frames
+of a performer until a `resume` puts them back on the stack. -/
+def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
+
+/-- A continuation keeps its frames and its kind; its state stays, or a continuation
+that is not fresh is dropped (M9: the end of a clause). -/
+def ContSame (r r' : ContRec) : Prop :=
+  r'.frames = r.frames ∧ r'.multi = r.multi ∧ (r'.st = r.st ∨ (r.st ≠ .fresh ∧ r'.st = .dropped))
+
+/-- The continuations of `s'` are the continuations of `s` up to `ContSame` (M9). -/
+def ContsSame (s s' : State) : Prop :=
+  s'.conts.size = s.conts.size ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+
+theorem contSame_refl (r : ContRec) : ContSame r r := ⟨rfl, rfl, .inl rfl⟩
+
+theorem ContSame.trans {r1 r2 r3 : ContRec} (h1 : ContSame r1 r2) (h2 : ContSame r2 r3) :
+    ContSame r1 r3 := by
+  refine ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, ?_⟩
+  rcases h1.2.2 with e1 | ⟨n1, d1⟩ <;> rcases h2.2.2 with e2 | ⟨n2, d2⟩
+  · exact .inl (e2.trans e1)
+  · exact .inr ⟨e1 ▸ n2, d2⟩
+  · exact .inr ⟨n1, e2.trans d1⟩
+  · exact .inr ⟨n1, d2⟩
+
+theorem contsSame_of_eq {s s' : State} (h : s'.conts = s.conts) : ContsSame s s' :=
+  ⟨by rw [h], fun k r hr => ⟨r, by rw [h]; exact hr, contSame_refl r⟩⟩
+
+theorem contsSame_refl (s : State) : ContsSame s s := contsSame_of_eq rfl
+
+theorem ContsSame.trans {s1 s2 s3 : State} (h1 : ContsSame s1 s2) (h2 : ContsSame s2 s3) :
+    ContsSame s1 s3 := by
+  refine ⟨h2.1.trans h1.1, fun k r hr => ?_⟩
+  obtain ⟨r2, hr2, h12⟩ := h1.2 k r hr
+  obtain ⟨r3, hr3, h23⟩ := h2.2 k r2 hr2
+  exact ⟨r3, hr3, h12.trans h23⟩
+
+theorem ContsSame.eq_right {s s1 s' : State} (h : ContsSame s s1) (e : s'.conts = s1.conts) :
+    ContsSame s s' := h.trans (contsSame_of_eq e)
+
+theorem ContsSame.size {s s' : State} (h : ContsSame s s') : s'.conts.size = s.conts.size := h.1
+
+/-- States with the same continuations up to `ContsSame` have the same continuation
+frames. -/
+theorem ContsSame.frames {s s' : State} (h : ContsSame s s') : contFrames s' = contFrames s := by
+  unfold contFrames
+  have hm : s'.conts.toList.map (·.frames) = s.conts.toList.map (·.frames) := by
+    apply List.ext_getElem
+    · simpa using h.1
+    · intro k h1 h2
+      simp only [List.getElem_map, Array.getElem_toList]
+      have hk : k < s.conts.size := by simpa using h2
+      obtain ⟨r', hr', hs⟩ := h.2 k s.conts[k] (Array.getElem?_eq_getElem hk)
+      rw [Array.getElem?_eq_getElem (by simpa using h1)] at hr'
+      cases hr'
+      exact hs.1
+  simp only [List.flatMap_def, hm]
+
+/-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
+frame of a continuation (M9). -/
 def IsCell (s : State) (a : Addr) : Prop :=
-  ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a
+  (∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a) ∨
+    ∃ w ∈ contFrames s, ∃ l : LocalId, w.cellOf l = some a
 
 /-- The buffers of the value at address `a` (none if it has no value, or if its
 value is not a tree). -/
@@ -623,6 +845,16 @@ def bufsAt (h : Array (Option Val)) (a : Addr) : List Addr :=
   match h[a]? with
   | some (some v) => (treeBufs h treeDepth v).getD []
   | _ => []
+
+/-- The linear id of the value at address `a` (M8). -/
+def cellId (h : Array (Option Val)) (a : Addr) : Option Nat :=
+  match h[a]? with
+  | some (some v) => linIdOf v
+  | _ => none
+
+theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = some (some v)) :
+    cellId h a = linIdOf v := by
+  simp [cellId, hv]
 
 /-- The ownership invariant of the buffers. -/
 structure OwnInv (s : State) : Prop where
@@ -633,6 +865,19 @@ structure OwnInv (s : State) : Prop where
   disj : ∀ a a', IsCell s a → IsCell s a' → a ≠ a' → ∀ b ∈ bufsAt s.heap a, b ∉ bufsAt s.heap a'
   out : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
     ¬ IsCell s b ∧ b < s.heap.size ∧ s.kept.getD b false = false
+  /-- A capture cell (a `ByRef` capture of a closure, M7 part 3) is not a cell of a
+  frame. -/
+  capC : ∀ a, IsCell s a → s.capture.getD a false = false
+  /-- A capture cell is not a buffer of a cell. -/
+  capB : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → s.capture.getD b false = false
+  /-- The capture table has a flag for each address of the heap. -/
+  csz : s.capture.size = s.heap.size
+  /-- The linear id in a cell has a record in the linear table (M8). -/
+  lid : ∀ a n, IsCell s a → cellId s.heap a = some n → n < s.lins.size
+  /-- Two cells do not hold the same linear id (M8): a linear value is moved, never
+  copied. -/
+  luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →
+    cellId s.heap b = some n → a = b
 
 theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
     (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by

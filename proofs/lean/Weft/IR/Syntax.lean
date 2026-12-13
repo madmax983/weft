@@ -11,6 +11,7 @@ forms of `serde`. An id is a number. The source origins are not in the JSON form
 `Weft.IR.Json.version` must equal `weft_ir::json::VERSION`.
 -/
 import Lean.Data.Json
+import Weft.IR.FnSrc
 
 namespace Weft.IR
 
@@ -142,7 +143,20 @@ structure Tys where
   tys : Array Ty
   adts : Array AdtDecl
   effects : Array EffectDecl
-  deriving Repr, BEq, ToJson, FromJson
+  /-- The type of each field of the environment of each closure, where the IR verifier
+  finds it (`weft_ir::verify::env_tys`). -/
+  envs : Array (Array (Option TyId))
+  /-- The sources of the parameters of each function type (M7 part 4): the function
+  values that the calls of the program can give to a parameter of the type. The JSON
+  form does not have this field: the checker computes it (`Weft.Safety.withPars`). The
+  machine does not read it. -/
+  pars : Option (Array (TyId × List FnSrc)) := none
+  deriving Repr, BEq, FromJson
+
+/-- The JSON form of the type table, with no `pars` field. -/
+instance : ToJson Tys where
+  toJson t := Lean.Json.mkObj [("tys", Lean.toJson t.tys), ("adts", Lean.toJson t.adts),
+    ("effects", Lean.toJson t.effects), ("envs", Lean.toJson t.envs)]
 
 /-! ## Places and operands (`place.rs`) -/
 

@@ -50,7 +50,7 @@ def StmtKind.initOps : StmtKind → List CellOp
   | .Live l | .Dead l => [.kill l]
   | .Assign p rv => rv.initOps ++ p.writeOps
   | .Drop p => p.readOps ++ [.kill p.local]
-  | .Consume p => p.readOps
+  | .Consume p => p.readOps ++ (if p.proj.isEmpty then [.kill p.local] else [])
   | .Bounds p o => p.readOps ++ o.initOps
   | .Mention p => if p.proj.isEmpty then [] else p.readOps
   | .Print ops => operandsInit ops

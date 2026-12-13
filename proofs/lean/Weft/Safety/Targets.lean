@@ -170,6 +170,15 @@ theorem isDerefRef_eq {ps : List Proj} (h : isDerefRef ps = true) : ps = [.Deref
   · rfl
   · cases h
 
+/-- Local `l` has a function type. -/
+def fnOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]? with
+  | some d =>
+    match STy.unfold tys 64 (.mk d.ty []) with
+    | some (.Fn _, _) => true
+    | _ => false
+  | none => false
+
 /-- The path of a list of `Field` steps only. -/
 def fieldPath : List Proj → Option (List Nat)
   | [] => some []
@@ -190,21 +199,28 @@ inductive RefSrc where
 /-- The sources of the reference locals of a body: each assignment of a whole
 reference local from `&x.ps` of a local (`Field` steps only), or from a copy or a move
 of a whole reference local, or from `&(*r').ps` of a whole reference local (a copy of
-`r'`). -/
+`r'`). A function local gets the sources of a function local that it copies or moves,
+and of each receiver that its closure aggregate moves (a `ByRef` capture, M7 part 3). -/
 def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
-  bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
+  bd.blocks.toList.flatMap fun blk => blk.stmts.toList.flatMap fun st =>
     match st.kind with
     | .Assign ⟨r, proj⟩ rv =>
-      if proj.isEmpty && ((refKindOf tys bd r).isSome || (vrefOf tys bd r).isSome) then
+      if proj.isEmpty && ((refKindOf tys bd r).isSome || (vrefOf tys bd r).isSome ||
+          fnOf tys bd r) then
         match rv with
         | .Ref ⟨x, px⟩ =>
-          if (fieldPath px.toList).isSome then some (r, .addr x)
-          else if (derefPath px.toList).isSome then some (r, .copy x) else none
+          if (fieldPath px.toList).isSome then [(r, .addr x)]
+          else if (derefPath px.toList).isSome then [(r, .copy x)] else []
         | .Use (.Copy ⟨r', p'⟩) | .Use (.Move ⟨r', p'⟩) =>
-          if p'.isEmpty then some (r, .copy r') else none
-        | _ => none
-      else none
-    | _ => none
+          if p'.isEmpty then [(r, .copy r')] else []
+        | .Aggregate (.Closure _) ops => ops.toList.filterMap fun o =>
+          match o with
+          | .Move ⟨r', p'⟩ =>
+            if p'.isEmpty && (vrefOf tys bd r').isSome then some (r, .copy r') else none
+          | _ => none
+        | _ => []
+      else []
+    | _ => []
 
 /-- One round of the targets: each edge adds its source to the targets of its
 reference local. -/
