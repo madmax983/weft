@@ -128,4 +128,16 @@ theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
   · obtain ⟨v, g, fs, b, bd, l, n, k, hU, -, -, -, hks, -⟩ := hD
     exact ⟨unwInvR_own hU, hks⟩
 
+/-- A change of the record of the running task does not change the frames of the other
+tasks. -/
+theorem taskFrames_modify_cur (s : State) (g : Weft.Sem.Task → Weft.Sem.Task) :
+    taskFrames { s with tasks := s.tasks.modify s.cur g } = taskFrames s := by
+  unfold taskFrames
+  simp only [Array.size_modify]
+  congr 1
+  funext i
+  by_cases e : i = s.cur
+  · simp [e]
+  · simp only [e, ↓reduceIte, Array.getElem?_modify, Ne.symm e]
+
 end Weft.Safety

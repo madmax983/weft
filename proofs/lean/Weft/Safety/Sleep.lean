@@ -277,9 +277,9 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hsl : AtSleep env tys ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = []) :
+    (hex : s.expired = []) (hO : Others s) :
     Safe (step env) s fun _ s' => ∃ W ms, SleepInv env tys B ann W ∧
-      s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s := by
+      s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, fn, ty, args, dest, caps, n, u, i0', hfr', hb', hblk, hst, hkd,
@@ -356,7 +356,11 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rcases r with ⟨e | ⟨⟩, s'⟩
   · cases e <;> simp
   intro ⟨ms, hms⟩
-  refine ⟨W, ms, ?_, hms, hsvW⟩
+  refine ⟨W, ms, ?_, hms, hsvW, othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
+    (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h⟩)
+      hcmW.conts.frames,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW.p⟩
   subst hg1
   have hinvW : FrameInv tys bd W { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ }
       (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -375,8 +379,9 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
 top frame, which goes on at its next block. The stack is `StackInv0` again. -/
 theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (h : SleepInv env tys B ann s) :
-    Safe (deliver env .unit) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s' := by
+    (h : SleepInv env tys B ann s) (hO : Others s) :
+    Safe (deliver env .unit) s fun _ s' =>
+      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s') ∧ OthersStep s s' := by
   obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
@@ -385,12 +390,15 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     hch hp hinv .unit hkl .unit trivial) ?_
   rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv⟩, hft⟩
   have _hcm : CalmP s s' := hft.2.2.2.1
-  refine ⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
   rw [hxs, hfr] at htl
   simp only [List.tail_cons] at htl
   subst htl
+  refine ⟨⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
+    (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) _hcm.conts.frames,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw

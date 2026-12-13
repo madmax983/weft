@@ -346,14 +346,14 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simpa using hx.symm
           · simp at hx
         rw [hx', hst]; intro e; cases e
-      · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hfr, hfd, hev, w, htk⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩)
+      · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨⟨hfr, hfd, hev, w, htk⟩, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩)
         rotate_right
         · have e : t' = t := by
             simp only [tick, hO.tasks, hO.cur, get0_one, Option.some.injEq] at ht'
             exact ht'.symm
           subst e
-          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨W, ms, t', one_view hO hv,
-            qEmpty_view hqe hv, hW, rfl⟩⟩
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨W, ms, t', one_view hO hv.1,
+            qEmpty_view hqe hv.1, hW, rfl⟩⟩
         · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_view hqe hc.1, t, one_view hO hc.1,
             Or.inl ⟨hst, hS', ?_⟩⟩⟩
           rcases hc.2 with e | e
@@ -494,8 +494,9 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (s := S2) rfl hcur, taskFrames_size_one (by simp [ht]) hcur]⟩
     (Nat.le_refl _)
-  refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2) ?_
-  rintro _ s' ⟨⟨h0, hnf⟩, hc⟩
+  refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2
+    (others_nil (taskFrames_size_one (s := S2) rfl hcur))) ?_
+  rintro _ s' ⟨⟨⟨h0, hnf⟩, hc⟩, -⟩
   have hv := hc.1
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨hvt, hvc, hvq, hvs, hvtm, -, -, -, hve⟩ := hv
