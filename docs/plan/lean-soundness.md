@@ -1686,6 +1686,45 @@ look at the heap.
   `advanceToNextTimer` when the queues are empty) and m10g (`wake` does not enqueue
   the task).
 
+**Design of part 3 (scopes, spawn, join).** The IR of a scope (`docs/ir.md` 5.29):
+the parent frame runs `dest = scope s -> [next]`; the machine pushes a `.scope sid`
+frame and the frame of the scope body, which gets the scope value `.scope sid` in its
+`ScopeCap` local. The body spawns tasks (`spawn sp(copy scope, task) -> [next]`),
+joins them (`join move h -> [next]`, which runs again after a block), waits for the
+rest (`scope_wait scope -> [next]`, also again after a block) and returns; the return
+pops the `.scope` frame and gives `()` to the parent. Steps:
+- *3a. Values and shapes.* `VTy.scp` (the `Scope` type) and `VTy.tsk` (the `Task<T>`
+  type with a scalar `T`). `ValOk`: `.scope sid` and `.task t`. A `Task` local is not
+  data: a drop of a handle adds it to `droppedTasks` (`dropVal`), a copy is not in the
+  fragment, and only `spawn` writes and `join` moves it. The check (`ProgCheck`) of the
+  four terminators, with the limits of the first cut below.
+- *3b. The scope table.* `ScopeInv s`: for each `.scope sid` frame of the stack of task
+  `j`, `scopes[sid]` exists, its owner is `j`, it has no failure and is not propagated,
+  and each child `c` of it is a task with `c > j`, `scope = some sid`, the handle
+  `live` or `consumed`. The `.scope sid` frame goes into `Chain` (between the scope
+  body frame and the frame that waits at the `Scope` terminator) and into `AllCode`;
+  `checkInterrupt` finds no scope with a failure, so it does nothing.
+- *3c. `Scope` and `ScopeWait` with all children done* (`stack_scope`,
+  `stack_scopeWait`): a new scope with no child, the frame of the body at its entry
+  (`at_entry`), and the return through the `.scope` frame.
+- *3d. `Spawn` of a function item* with no parameters and a scalar result: a new task
+  with an entry frame, ready, in a run queue (`TaskInv` case 1). `TaskOkN` allows
+  `scope = some sid` (a child). The handle `.task t` goes to the destination.
+- *3e. Blocks and the end of a child.* `TaskSt` gets a case for a task blocked at a
+  `Join` or a `ScopeWait` (the stack is `StackInv0` at the terminator, no value
+  waits; the terminator runs again after `wake`). `endTask` of a child gives its
+  scalar result (`finishTask`); `wakeWaiters` wakes each task whose wait holds. The
+  invariant: a blocked task waits for a child that is not done.
+- *3f. `Join`* of a done child: the handle is consumed, the result goes to the
+  destination (`joinDone`, `deliver`).
+- *Part 4. No deadlock.* A task waits only for its children, and a child has a larger
+  id. So the task with the largest id that is not done is ready or asleep: the run
+  queues have a task or a timer can fire (`SchedN.live` with blocked tasks).
+First cut: a `Scope` or a `Task` value stays in the frames of the task that made it
+(the check refuses a capture, an argument or a result of these kinds); a spawned task
+is a function item with no parameters or a closure with data captures only; no `Fail`
+leaves a child body (no `childFailed`); no `Fork`, `Detach`, cancel or `with_timeout`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
