@@ -4795,6 +4795,9 @@ fn temp_borrow(
 /// `h.*`. A borrow of an `rc` group root is not a borrow of B1rc, so a
 /// reference with only such groups stays an end.
 ///
+/// If the facts kill the variables again at the `FrameEnd` node of the
+/// call, that node binds them ([`last_kill_of_call`]).
+///
 /// Gives the variables that the mirror binds here, each with its new
 /// groups, and the merged variables with the variable that stands for
 /// them. The caller then needs the check of the embedding and `accepts`.
@@ -4858,19 +4861,62 @@ fn frame_binds<'g>(
             continue;
         };
         let instr = borrow_of(rep, at.root, at.path.clone());
+        let at_node = last_kill_of_call(out, ends, (keys, nodes), n, &read);
         for &o in read.iter().skip(1) {
             for d in out.iter_mut() {
                 subst_var(d, o, rep);
             }
             res.merged.push((o, rep));
         }
-        if let Some(d) = out.get_mut(n) {
+        if let Some(d) = out.get_mut(at_node) {
             d.instr = instr;
         }
-        ends.retain(|&(m, w)| !(m == n && read.contains(&w)));
+        ends.retain(|&(m, w)| !(m == at_node && read.contains(&w)));
         res.bound.push((rep, union));
     }
     res
+}
+
+/// The node of the call of `Ret` node `n` that binds the variables `read`
+/// ([`frame_binds`]). The facts can kill them again after the `Ret` node,
+/// at the `FrameEnd` node of the call (a call that stores references into
+/// the referent of a parameter: the facts kill the variables of that slot
+/// at each node up to the end of the call). If the `FrameEnd` node is the
+/// one successor of the node, has no instruction, ends each variable of
+/// `read`, uses none of them, and a later node reads one of them, the
+/// binding goes there. Else the binding is at `n`.
+fn last_kill_of_call(
+    out: &[EmbedNode],
+    ends: &[(usize, usize)],
+    (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
+    n: usize,
+    read: &[usize],
+) -> usize {
+    let key = |i: usize| nodes.get(i).and_then(|g| keys.get(g));
+    let Some(k) = key(n) else { return n };
+    let mut at = n;
+    while let Some([s]) = out.get(at).map(|d| d.succs.as_slice()) {
+        let s = *s;
+        let same_call = key(s).is_some_and(|ks| {
+            ks.phase == Phase::FrameEnd
+                && ks.body == k.body
+                && ks.block == k.block
+                && ks.at == k.at
+                && ks.dest == k.dest
+        });
+        let fits = out.get(s).is_some_and(|d| {
+            matches!(d.instr, EmbedInstr::Nop)
+                && read
+                    .iter()
+                    .all(|v| ends.contains(&(s, *v)) && !d.uses.contains(v))
+        });
+        let needed = read.iter().any(|&v| !ends_unread(out, &[(s, v)]));
+        if !(same_call && fits && needed) {
+            break;
+        }
+        at = s;
+    }
+    at
 }
 
 /// The result of [`frame_binds`].

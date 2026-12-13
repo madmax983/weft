@@ -81,8 +81,11 @@ use weft_sema::Options;
 /// (`whole_clo_copy`) brought in one more (`113_returned_closures`
 /// `wrap_of`).
 /// A run of a closure value that gets the closure values that its `Kept`
-/// captures read brought in 4 more (`220_nested_known_refs`).
-const BORROWING_BODIES: usize = 4982;
+/// captures read brought in 4 more (`220_nested_known_refs`,
+/// A binding at the `FrameEnd` node of a call that stores into the referent
+/// of a parameter brought in one more (`165_store_through_held_ref`
+/// `param_no_change`).
+const BORROWING_BODIES: usize = 4983;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -157,8 +160,10 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// A copy of a whole local into a closure value brought in one more (as
 /// for `BORROWING_BODIES`).
 /// A run that gets the closure values that its `Kept` captures read brought
-/// in 4 more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4726;
+/// in 4 more (as for `BORROWING_BODIES`,
+/// A binding at the `FrameEnd` node of a call brought in one more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4727;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -180,8 +185,9 @@ const PROVED_BODIES: usize = 4726;
 /// more of program 271,
 /// one more with a copy of a whole local into a closure value,
 /// four more with a run that gets the closure values that its `Kept`
-/// captures read).
-const PROVED_FUNCTIONS: usize = 2329;
+/// captures read,
+/// one more with a binding at the `FrameEnd` node of a call).
+const PROVED_FUNCTIONS: usize = 2330;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -246,7 +252,9 @@ const PROVED_FUNCTIONS: usize = 2329;
 /// A run of a closure value that gets the closure values that its `Kept`
 /// captures read moved 3 more out (`220_nested_known_refs` `ref_across_ok`,
 /// `push_in_scope_ok` and `timeout_item_slot_ok`).
-const GAP_BODIES: usize = 34;
+/// A binding at the `FrameEnd` node of a call that stores into the referent
+/// of a parameter moved `165_store_through_held_ref` `param_no_change` out.
+const GAP_BODIES: usize = 33;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

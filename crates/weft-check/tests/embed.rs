@@ -3575,3 +3575,50 @@ fn a_run_gets_the_closure_values_that_its_kept_captures_read() {
         "the run with a mutable kept capture"
     );
 }
+
+/// The binding of a reference that a call stores into the referent of a
+/// parameter is at the last kill of the call (`docs/plan/core-ir.md` 6,
+/// "Bindings at the frame end of a call"). In `param_no_change` of program
+/// 165, `put(v, &out)` stores `&v[0]` into `*inner`, and
+/// `print(inner[0].hp)` reads it. The facts kill the variable of that slot
+/// at each node up to the `FrameEnd` node of the call. The `Ret` node bound
+/// it, so the kill at `FrameEnd` ended it before the read. Now the
+/// `FrameEnd` node binds it. Mutation: the binding back at the `Ret` node
+/// leaves the variable unbound at its read, and the check fails.
+#[test]
+fn a_call_that_stores_into_a_parameter_binds_at_its_frame_end() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/165_store_through_held_ref.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "param_no_change")
+            .expect("a component `param_no_change`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body().unwrap_or_else(|e| panic!("`param_no_change` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The last borrow before the read: the `FrameEnd` node of `put`. Its
+    // one predecessor is the `Ret` node of the call, with no instruction.
+    let at = (1..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::Borrow { .. }))
+        .expect("the binding of the slot");
+    let ret = (0..m.nodes.len())
+        .find(|&n| m.nodes[n].succs == [at])
+        .expect("the `Ret` node");
+    assert!(matches!(m.nodes[ret].instr, EmbedInstr::Nop));
+    let mut bad = body().expect("in");
+    bad.nodes[ret].instr = std::mem::replace(&mut bad.nodes[at].instr, EmbedInstr::Nop);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the binding at the `Ret` node"
+    );
+}
