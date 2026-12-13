@@ -73,7 +73,10 @@ use weft_sema::Options;
 /// A store through a dereference that a later node reads, as a copy of the
 /// stored reference, brought in one more (`154_unset_nested`
 /// `new_box_set`).
-const BORROWING_BODIES: usize = 4964;
+/// A binding at the `FrameEnd` node of a call that stores into the referent
+/// of a parameter brought in one more (`165_store_through_held_ref`
+/// `param_no_change`).
+const BORROWING_BODIES: usize = 4965;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -141,7 +144,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more (as for `BORROWING_BODIES`).
 /// A store through a dereference that a later node reads brought in one
 /// more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4709;
+/// A binding at the `FrameEnd` node of a call brought in one more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4710;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -158,8 +163,9 @@ const PROVED_BODIES: usize = 4709;
 /// three more with a read of a linear value in another body,
 /// four more with a load of a caller slot at a node with other
 /// references,
-/// one more with a store through a dereference that a later node reads).
-const PROVED_FUNCTIONS: usize = 2318;
+/// one more with a store through a dereference that a later node reads,
+/// one more with a binding at the `FrameEnd` node of a call).
+const PROVED_FUNCTIONS: usize = 2319;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -216,7 +222,9 @@ const PROVED_FUNCTIONS: usize = 2318;
 /// `first`, `87_stored_refs` `grow_opt`).
 /// A store through a dereference that a later node reads moved
 /// `154_unset_nested` `new_box_set` out.
-const GAP_BODIES: usize = 42;
+/// A binding at the `FrameEnd` node of a call that stores into the referent
+/// of a parameter moved `165_store_through_held_ref` `param_no_change` out.
+const GAP_BODIES: usize = 41;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
