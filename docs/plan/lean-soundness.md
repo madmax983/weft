@@ -1780,6 +1780,38 @@ and `ScopesUp` keeps it. Then the wait does not block and goes to its next block
 mutations m10m (clean scope with children), m10n (`ScopeWait` on a local that is not a
 scope capability).
 
+**Design of steps 3d to 3f (detail).** The corpus has no scope body without a `spawn`, so
+the yield of part 3 comes only when 3d, 3e and 3f are all done. Each step still lands
+green on its own. The invariants:
+- *Scope table.* `ScopeClean sc` becomes `ScopeOk s sid sc`: no failure, and each child
+  `c` is a task `c < tasks.size` with `sc.owner < c` and `scope = some sid`. A new scope
+  has no child; `spawn` adds the new task (its id is the size of the table, so it is
+  larger than the owner).
+- *Task records.* `TaskOkN` allows `scope = some sid` when the task is a child of `sid`,
+  and a handle that is `consumed` (after `join`).
+- *Task handles.* A local of shape `tsk k` (`Task<T>`, `T` scalar) with a value holds
+  `.task t` with `t < tasks.size` and `TaskRet s t k`: while `t` is not done, its root
+  frame is a frame of a body whose result has shape `k`; when it is done, its result is
+  `.ok v` with `ValOk k v`, or it was taken by a `join` (handle `consumed`). This is a
+  `FrameInv` field like `scps` (`TsksAt`).
+- *Spawn (3d).* A new step outcome `Spawned s s'` besides `Steady`: `tasks` gets one
+  record (ready, in the run queue of the worker of the parent), the scope gets the
+  child, and the new task has `TaskInv` (case `ready`: its stack is one frame at the
+  entry of a function item with no parameter, `StackInv0` with an empty `Chain`).
+  `run_after_spawn` (RunN) gives `RunInv` of the state after the step: `QInv` with the
+  new entry, `TaskInv` of the new task, `Sep` and `Others` with the new frame.
+- *Blocks (3e).* `TaskSt` gets a case `waiting`: `st = .blocked`, `wait = some (.scope
+  sid)` or `some (.join c)`, `suspended`, no wake value, and the stack is `StackInv0`
+  with the top frame at the terminator (it runs again after `wake`). Its wait does not
+  hold: a child of `sid`, or `c`, is not done. `endTask` of a child calls `finishTask`
+  and `wakeWaiters`, which wakes each waiting task whose wait holds now (the case
+  goes to `ready`).
+- *Join (3f).* A `Join` of a done child: `joinDone` consumes the handle and gives the
+  result to the destination (`deliver`, like the return of a call).
+- *No deadlock (part 4).* A waiting task waits for a child with a larger id that is not
+  done. So the task with the largest id that is not done is not waiting: it is ready
+  (in a run queue) or asleep (a timer can fire).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
