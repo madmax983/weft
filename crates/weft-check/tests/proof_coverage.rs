@@ -70,11 +70,14 @@ use weft_sema::Options;
 /// group at each depth (`descend`), brought in 4 more.
 /// A load of a slot that no used variable holds, at a node with other
 /// references (a new parameter as the held reference), brought in 4 more.
+/// A store through a dereference that a later node reads, as a copy of the
+/// stored reference, brought in one more (`154_unset_nested`
+/// `new_box_set`).
 /// The split of the facts that the check reads (`driver::merged`: the copy
 /// facts of stage R0k-c1 for a function whose `ir` facts are not full)
 /// brought in 3 more (`63_suspension` `fresh_in_closure_after`), and
 /// program 271 brought in 9 more.
-const BORROWING_BODIES: usize = 4975;
+const BORROWING_BODIES: usize = 4976;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -142,9 +145,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `EFFECTS_BODIES`).
 /// A load of a caller slot at a node with other references brought in 4
 /// more (as for `BORROWING_BODIES`).
+/// A store through a dereference that a later node reads brought in one
+/// more (as for `BORROWING_BODIES`).
 /// The split of the facts that the check reads brought in 3 more, and
 /// program 271 brought in 8 more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4719;
+const PROVED_BODIES: usize = 4720;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -161,9 +166,10 @@ const PROVED_BODIES: usize = 4719;
 /// three more with a read of a linear value in another body,
 /// four more with a load of a caller slot at a node with other
 /// references,
+/// one more with a store through a dereference that a later node reads,
 /// one more with the split of the facts that the check reads, and four
 /// more of program 271).
-const PROVED_FUNCTIONS: usize = 2322;
+const PROVED_FUNCTIONS: usize = 2323;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -218,10 +224,12 @@ const PROVED_FUNCTIONS: usize = 2322;
 /// out (`179_r3rt2_match_through_ref` `clear_then`,
 /// `180_r3rt3_held_refs_at_call` `read_field`, `186_recursive_list_loop`
 /// `first`, `87_stored_refs` `grow_opt`).
+/// A store through a dereference that a later node reads moved
+/// `154_unset_nested` `new_box_set` out.
 /// The split of the facts that the check reads (`driver::merged`) moved 3
 /// more out (`63_suspension` `fresh_in_closure_after`: the check read `ir`
 /// facts that are not full, and the proof read the copy facts).
-const GAP_BODIES: usize = 40;
+const GAP_BODIES: usize = 39;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
