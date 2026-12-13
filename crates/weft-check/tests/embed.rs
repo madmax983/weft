@@ -4026,3 +4026,89 @@ fn part_late(world: &World, d: &Entity) / mut(world.entities) {
         assert!(!embed_errors(&m).is_empty() || !accepts(&m));
     }
 }
+
+/// An aggregate with more operands that hold references
+/// (`docs/plan/core-ir.md` 6, "Aggregates of more references"). In
+/// `107_held_refs` `tuple_scalar` (`let t = (&v[0], &v[0].kids[0])`) and
+/// `186_recursive_list_loop` `refs_before` (`l = More(&v[0], l)`), the
+/// variable of the facts has the places of each operand. The node copies
+/// the first operand, and a new node next to it copies the other one: a run
+/// takes one of them (`Retry::joins`). In `tuple_scalar`, `&t.1.hp` has
+/// fewer places than `t`: a new parameter stands for it. `End` holds no
+/// reference: a borrow of the group of the destination. The body is in
+/// only if the mirror holds and refines the facts. Mutation: with no copy
+/// on one side of the choice, the destination is unbound where a later node
+/// reads it. A change of `v` before a read of `t.0` stays W0301.
+#[test]
+fn an_aggregate_of_more_references_is_a_choice_of_copies() {
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    // The two `Copy` nodes of one destination: the node and its choice.
+    let choice = |m: &EmbedBody| {
+        let copies: Vec<(usize, usize)> = m
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(n, d)| match d.instr {
+                EmbedInstr::Copy { dst, .. } => Some((n, dst)),
+                _ => None,
+            })
+            .collect();
+        copies.iter().find_map(|&(n, d)| {
+            copies
+                .iter()
+                .find(|&&(k, e)| k != n && e == d && m.nodes[k].succs == m.nodes[n].succs)
+                .map(|_| n)
+        })
+    };
+    for (file, name) in [
+        ("107_held_refs.wf", "tuple_scalar"),
+        ("186_recursive_list_loop.wf", "refs_before"),
+    ] {
+        let src = read(file);
+        let m = body(&src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        let n = choice(&m).unwrap_or_else(|| panic!("{name}: no choice of copies"));
+        let mut bad = body(&src, name).expect("in");
+        if let Some(d) = bad.nodes.get_mut(n) {
+            d.instr = EmbedInstr::Nop;
+        }
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: a side of the choice with no copy that the check does not see"
+        );
+    }
+    let changed = "struct Entity { hp: i32, id: u64, kids: Vec<Entity> }
+fn tuple_changed(v: &Vec<Entity>) / mut(v..) {
+    let t = (&v[0], &v[0].kids[0])
+    v.clear()
+    print(t.0.hp)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+    if let Ok(m) = body(changed, "tuple_changed") {
+        assert!(!embed_errors(&m).is_empty() || !accepts(&m));
+    }
+}
