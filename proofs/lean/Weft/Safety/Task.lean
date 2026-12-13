@@ -131,7 +131,7 @@ theorem endKeep_of_eq {s s2 s' : State} (hE : Ended s2 s' ∧ EndEq s2 s')
   · rw [hn]; exact hbg.2.2.1
   · obtain ⟨r0, hr0, h1, h2, h3⟩ := hbg.2.2.2.1 j hj
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2, h3⟩
-  · rw [show s'.scopes = s2.scopes from congrArg (·.2.2.2.2.1) hev]; exact hbg.2.2.2.2
+  · exact hbg.2.2.2.2.trans (ScopesKeep.of_eq (congrArg (·.2.2.2.2.1) hev) hcur)
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by rw [hli]; exact Nat.le_refl _)
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
@@ -283,6 +283,9 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPsc : s2.scopes = s.scopes := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).scopes = _
     rw [endState_eq]; rfl
+  have hPcur : s2.cur = s.cur := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
+    rw [endState_eq]; rfl
   have hncP : contFrames s2 = [] := by
     unfold contFrames at hnc ⊢; rw [hPct]; exact hnc
   have htP : taskFrames s2 = taskFrames s := by
@@ -315,7 +318,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-      fun j hj => ?_, by rw [hPsc]; exact Nat.le_refl _⟩
+      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -341,7 +344,7 @@ theorem unwEnd_safe (env : Env) (s : State) (r : TaskRes) (pre : Bool)
     Safe (step env) s fun _ s' => Ended s s' ∧ EndKeep s s' := by
   have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
-    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, Nat.le_refl _⟩
+    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _⟩
   have hnb' := noBlocked_done { s with frames := [] } s.cur hnb
     (fun x => { x with frames := [], st := .done, result := some r }) fun _ => rfl
   rcases t with ⟨fr, st, w, sw, sc, res, hd, cn, wk, wt, ws, sus, sm⟩

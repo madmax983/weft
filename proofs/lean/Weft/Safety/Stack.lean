@@ -572,7 +572,7 @@ theorem waits_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       LinKeepAt s s' a)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
-    (hsc : s.scopes.size ≤ s'.scopes.size := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) :
     Waits env tys B ann s' g ws b := by
   obtain ⟨hvw, hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
@@ -604,7 +604,7 @@ theorem parked_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       LinKeepAt s s' a)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
-    (hsc : s.scopes.size ≤ s'.scopes.size := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) :
     Parked env tys B ann s' g ws vk := by
   obtain ⟨hvw, hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv⟩ := h
@@ -684,7 +684,7 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hct : s.conts.size ≤ s'.conts.size := by conts_le) →
     (hnid : s.nextId ≤ s'.nextId := by nid_le) →
     (hcs : ∀ j, ClauseDone s j → ClauseDone s' j := by exact fun _ h => h.keep (by conts_same)) →
-    (hsco : s.scopes.size ≤ s'.scopes.size := by scopes_le) →
+    (hsco : ScopesKeep s s' := by scopes_le) →
     Chain env tys B ann s' b he ws
   | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => trivial
   | .code g :: ws, _, _, ⟨hw, he, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco =>
@@ -1022,7 +1022,7 @@ that is done stays done. -/
 def BgKeep (s s' : State) : Prop :=
   (∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true) ∧
   s.conts.size ≤ s'.conts.size ∧ s.nextId ≤ s'.nextId ∧
-  (∀ j, ClauseDone s j → ClauseDone s' j) ∧ s.scopes.size ≤ s'.scopes.size
+  (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s'
 
 /-- What a step of the current task gives to the other tasks. -/
 def OthersStep (s s' : State) : Prop := OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s'
@@ -1391,7 +1391,7 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       w ∈ s'.frames ∨ w ∈ contFrames s')
     (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
-    (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : s.scopes.size ≤ s'.scopes.size) :
+    (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s') :
     Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
     (∃ r', s'.conts[k]? = some r' ∧ r'.st = .fresh ∧ r'.multi = r.multi ∧
       r'.frames = r.frames) ∧
@@ -1800,7 +1800,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hb] at hb'; cases hb'
       exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
         hcapk
-    · have hsc1 : s1.scopes.size ≤ s'.scopes.size := by
+    · have hsc1 : ScopesKeep s1 s' := by
         rw [hs']; first
           | exact (calm_callState _ _ _ _ _ _ _ _ _).scopesLe
           | exact (calm_callState _ _ _ _ _ _ _ _).scopesLe
@@ -1976,7 +1976,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hb] at hb'; cases hb'
       exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
         hcapk
-    · have hsc1 : s1.scopes.size ≤ s'.scopes.size := by
+    · have hsc1 : ScopesKeep s1 s' := by
         rw [hs']; first
           | exact (calm_callState _ _ _ _ _ _ _ _ _).scopesLe
           | exact (calm_callState _ _ _ _ _ _ _ _).scopesLe
@@ -2403,6 +2403,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPsc : P.scopes = s.scopes := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).scopes = _
     rw [endState_eq]; rfl
+  have hPcur : P.cur = s.cur := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
+    rw [endState_eq]; rfl
   have hbP : b < P.heap.size := hPs ▸ addr_lt hinvg hbc
   -- The pop frees only cells of the callee: the buffers of the other cells stay.
   have hownP : OwnInv P := by
@@ -2461,7 +2464,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hedge] at hsub'
   have h1 : FrameInv tys bdg P g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
-    refine inv_keep (s' := P) (hsc := by rw [hPsc]; exact Nat.le_refl _) hinvg ⟨xs, rfl⟩ ?_
+    refine inv_keep (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur) hinvg ⟨xs, rfl⟩ ?_
       (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP ?_
     rotate_left 2
     · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
@@ -2575,7 +2578,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [storeCell, conts_dropBufs]
       show s.conts = (endState (storeCell s a .moved) _).conts
       rw [endState_eq]; rfl)
-    (hsc := Nat.le_trans (Nat.le_of_eq (by simp [storeCell, scopes_dropBufs, hPsc])) hcm.scopesLe)
+    (hsc := ScopesKeep.trans (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs, hPsc])
+      (by simp [storeCell, cur_dropBufs, hPcur])) hcm.scopesLe)
   have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
   -- A cell of a frame below the caller keeps its value.
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
@@ -2891,15 +2895,17 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hRsc : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).scopes =
       s.scopes.push { owner := s.cur, henv := f.henv } := by
     simp [scopeState, allocState]
+  have hRcur : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).cur = s.cur := by
+    simp [scopeState, allocState]
   have hcs : ContsSame s (scopeState s f ws ⟨l, #[]⟩ n sd cb scL) :=
     contsSame_of_eq hRc (by
       have := taskFrames_of_view hRv
       rw [this]; rfl)
-  generalize hR : scopeState s f ws ⟨l, #[]⟩ n sd cb scL = R at h1 h2 h3 h4 h6 hRv hRc hRn hRf hRsc hcs
+  generalize hR : scopeState s f ws ⟨l, #[]⟩ n sd cb scL = R at h1 h2 h3 h4 h6 hRv hRc hRn hRf hRsc hRcur hcs
   generalize hG : sFrame sd.body cb f.henv scL s.heap.size = G at h1 h2 h5
   have hGb : G.body = sd.body := by rw [← hG]; rfl
   have hGh : G.henv = f.henv := by rw [← hG]; rfl
-  have hsco : s.scopes.size ≤ R.scopes.size := by rw [hRsc]; simp
+  have hsco : ScopesKeep s R := ScopesKeep.push hRsc hRcur
   have hcapk : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s R a ∧ R.capture.getD a false = true := by
     intro a hca
@@ -2963,7 +2969,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a hc => hcapk a hc)
       (fun _ _ _ => linKeepAt_of_eq h6) (hct := by rw [hRc]; exact Nat.le_refl _) (hsc := hsco)
     exact inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
-      rfl rfl rfl rfl rfl rfl rfl (hsc := Nat.le_refl _)
+      rfl rfl rfl rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl rfl)
   have hW : Waits env tys B ann R f1 ws G.body := by
     refine ⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[], l, n, cb, hb, hblk, hc0, hi0, hcl, hend,
       .inr (.inr (.inr ⟨sc, sd, u, hk, hsd, hGb.symm, rfl⟩)), rfl, hch, hGb ▸ hok.body, hro,
@@ -3465,9 +3471,12 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inr ⟨w, List.mem_append_right _ (by rw [_hcm1.conts.2.2, ← h3t]; exact hw), x, hx⟩
   have hks3 : s3.kept.size ≤ s3.heap.size := by rw [h3kept, h3heap]; exact hinv1.ksz
   have hct3 : s.conts.size ≤ s3.conts.size := Nat.le_of_eq h3csz.symm
-  have hsc31 : s1.scopes.size = s3.scopes.size := by
-    have e := h3sv; simp only [schedView, Prod.mk.injEq] at e; rw [e.2.2.2.2.2.1]
-  have hsc3 : s.scopes.size ≤ s3.scopes.size := Nat.le_trans _hcm1.scopesLe (Nat.le_of_eq hsc31)
+  have hsc31 : ScopesKeep s1 s3 := by
+    have e := h3sv; simp only [schedView, Prod.mk.injEq] at e
+    first
+      | exact ScopesKeep.of_eq e.2.2.2.2.2.1 e.2.1
+      | exact ScopesKeep.of_eq e.2.2.2.2.2.1.symm e.2.1.symm
+  have hsc3 : ScopesKeep s s3 := _hcm1.scopesLe.trans hsc31
   have hnid3 : s.nextId ≤ s3.nextId := by rw [h3nid]; exact _hcm1.nextId
   have hcd3 : ∀ j, ClauseDone s j → ClauseDone s3 j := by
     intro j hj
@@ -3540,7 +3549,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun _ hc => ⟨keeps_of_eq (by show s3.heap[_]? = _; rw [h3heap]),
         by show s3.capture.getD _ _ = _; rw [h3cap]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq h3lins) (by rw [h3csz, ← _hcm1.conts.size]; exact Nat.le_refl _)
-      (Nat.le_of_eq hsc31)
+      hsc31
     exact inv_move (s' := { s3 with frames := .code f1 :: ws }) (g := f1) h1 ⟨ws, rfl⟩ hf1c hf1e
       hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) hf1h
   have hW : ∀ b h W, MarkOk env B ann s3 h i c o g.henv b W →
@@ -3693,7 +3702,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨othersKept_of_foot hfr hO hnotO hft (fun a _ ⟨w, hw, y, hy⟩ => ?_) (by rw [hli, h3lins]),
       fun w hw y a hy => ?_, fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
       Nat.le_trans hnid3 hcm.nextId, fun j hj => (hcd3 j hj).keep hcm.conts,
-      Nat.le_trans hsc3 hcm.scopesLe⟩
+      hsc3.trans hcm.scopesLe⟩
 
     · have hba : b ≠ a := fun e => (hO w hw y a hy).2 (.code f0)
         (List.mem_append_right _ (by rw [hcf, hrf]; exact List.mem_cons_self ..)) l0

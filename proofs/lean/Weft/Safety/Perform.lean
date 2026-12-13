@@ -522,9 +522,10 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRS.1, ← hSd, ← hs2]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
-    have hscR1 : s1.scopes.size ≤ R.scopes.size := by
-      rw [scopes_of_view hRS.2.2.1, scopes_of_view hSn.2.1]; exact Nat.le_refl _
-    have hscR : s.scopes.size ≤ R.scopes.size := Nat.le_trans _hcm1.scopesLe hscR1
+    have hscR1 : ScopesKeep s1 R :=
+      ScopesKeep.of_eq (by rw [scopes_of_view hRS.2.2.1, scopes_of_view hSn.2.1])
+        (by rw [cur_of_view hRS.2.2.1, cur_of_view hSn.2.1])
+    have hscR : ScopesKeep s R := _hcm1.scopesLe.trans hscR1
     have hold : ∀ a, a < s1.heap.size → R.heap[a]? = s1.heap[a]? ∧
         R.kept.getD a false = s1.kept.getD a false ∧
         R.capture.getD a false = s1.capture.getD a false := by

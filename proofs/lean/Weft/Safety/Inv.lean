@@ -396,11 +396,42 @@ def KontsAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) : Prop :
     ∃ (a : Addr) (k : Nat), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.kont k)) ∧
       k < s.conts.size
 
-/-- Each scope capability local with a value holds a scope of the state (M10 part 3). -/
+/-- The scopes of `s` stay in `s'` with their owners, and the current task stays (M10
+part 3). -/
+def ScopesKeep (s s' : State) : Prop :=
+  s.scopes.size ≤ s'.scopes.size ∧ s'.cur = s.cur ∧
+    ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc →
+      ∃ sc' : Weft.Sem.ScopeRec, s'.scopes[x]? = some sc' ∧ sc'.owner = sc.owner
+
+theorem ScopesKeep.refl (s : State) : ScopesKeep s s :=
+  ⟨Nat.le_refl _, rfl, fun _ sc h => ⟨sc, h, rfl⟩⟩
+
+theorem ScopesKeep.of_eq {s s' : State} (hs : s'.scopes = s.scopes) (hc : s'.cur = s.cur) :
+    ScopesKeep s s' :=
+  ⟨by rw [hs]; exact Nat.le_refl _, hc, fun _ sc h => ⟨sc, by rw [hs]; exact h, rfl⟩⟩
+
+theorem ScopesKeep.trans {s1 s2 s3 : State} (h1 : ScopesKeep s1 s2) (h2 : ScopesKeep s2 s3) :
+    ScopesKeep s1 s3 := by
+  refine ⟨Nat.le_trans h1.1 h2.1, h2.2.1.trans h1.2.1, fun x sc h => ?_⟩
+  obtain ⟨sc2, e2, o2⟩ := h1.2.2 x sc h
+  obtain ⟨sc3, e3, o3⟩ := h2.2.2 x sc2 e2
+  exact ⟨sc3, e3, o3.trans o2⟩
+
+/-- A new scope at the end of the table keeps the scopes. -/
+theorem ScopesKeep.push {s s' : State} {r : Weft.Sem.ScopeRec} (hs : s'.scopes = s.scopes.push r)
+    (hc : s'.cur = s.cur) : ScopesKeep s s' := by
+  refine ⟨by rw [hs]; simp, hc, fun x sc h => ⟨sc, ?_, rfl⟩⟩
+  rw [hs, Array.getElem?_push]
+  have : x ≠ s.scopes.size := fun e => by subst e; simp at h
+  simp [this, h]
+
+/-- Each scope capability local with a value holds a scope of the state whose owner is
+the current task (M10 part 3). -/
 def ScpsAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) : Prop :=
   ∀ l : LocalId, i.has l = true → scpOf tys bd l = true →
     ∃ (a : Addr) (sid : Nat), f.cells[l]? = some (some a) ∧
-      s.heap[a]? = some (some (.scope sid)) ∧ sid < s.scopes.size
+      s.heap[a]? = some (some (.scope sid)) ∧
+      ∃ sc : Weft.Sem.ScopeRec, s.scopes[sid]? = some sc ∧ sc.owner = s.cur
 
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
@@ -765,11 +796,12 @@ theorem ScpsAt.keep {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {i i' 
     (hc : ∀ l, i'.has l = true → scpOf tys bd l = true → f'.cells[l]? = f.cells[l]?)
     (hk : ∀ l a, i'.has l = true → scpOf tys bd l = true → f.cells[l]? = some (some a) →
       Keeps s s' a)
-    (hsz : s.scopes.size ≤ s'.scopes.size) : ScpsAt tys bd s' f' i' := by
+    (hsz : ScopesKeep s s') : ScpsAt tys bd s' f' i' := by
   intro l hl hkl
-  obtain ⟨a, k, ha, hv, hlt⟩ := h l (hi l hl hkl) hkl
+  obtain ⟨a, k, ha, hv, sc, hsc, how⟩ := h l (hi l hl hkl) hkl
+  obtain ⟨sc', hsc', how'⟩ := hsz.2.2 k sc hsc
   exact ⟨a, k, by rw [hc l hl hkl]; exact ha, keeps_scope (hk l a hl hkl ha) hv,
-    Nat.lt_of_lt_of_le hlt hsz⟩
+    sc', hsc', by rw [how', how, hsz.2.1]⟩
 
 /-- The continuations of frame `f` stay: a step keeps (`Keeps`) the cells of the
 continuation locals, keeps their cells, does not start their values, and does not
@@ -1627,7 +1659,7 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       rw [heap_withTop]; simp only [allocState]
       rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt hinv ha')]
   · refine hinv.scps.keep (fun l' hl' _ => ?_) (fun l' hl' _ => ?_) (fun l' a' _ _ ha' => ?_)
-      (by rw [scopes_withTop]; exact Nat.le_refl _)
+      (ScopesKeep.of_eq (by rw [scopes_withTop]; rfl) (by rw [cur_withTop]; rfl))
     · rw [has_kill i l l' hi] at hl'; split at hl' <;> simp_all
     · have : l ≠ l' := fun e => by subst e; simp [has_kill i l l hi] at hl'
       show (f.cells.set! l (some s.heap.size))[l']? = _
@@ -1671,7 +1703,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     (hDh : ∀ b, b ≠ a → b ∉ bufsAt s.heap a → D.heap[b]? = s.heap[b]?)
     (hDk : D.kept = s.kept) (hDs : D.heap.size = s.heap.size) (hDf : D.frames = s.frames)
     (hDc : D.capture = s.capture) (hDo : OwnInv (withTop D { f with cells := f.cells.set! l none }))
-    (hDl : D.lins = s.lins) (hDct : D.conts = s.conts) (hDsc : D.scopes.size = s.scopes.size) :
+    (hDl : D.lins = s.lins) (hDct : D.conts = s.conts) (hDsc : ScopesKeep s D) :
     FrameInv tys bd (withTop D { f with cells := f.cells.set! l none })
       { f with cells := f.cells.set! l none } (c.run [.kill l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := lt_of_getElem? ha
@@ -1868,7 +1900,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       exact keeps_of_eq (by rw [heap_withTop, hDh _ (Ne.symm hne) (hnb l' a' ha')])
   · refine hinv.scps.keep (fun l' hl' _ => ?_) (fun l' hl' _ => ?_) (fun l' a' hl' _ ha' => ?_)
-      (by rw [scopes_withTop, hDsc]; exact Nat.le_refl _)
+      (hDsc.trans (ScopesKeep.of_eq (scopes_withTop _ _) (cur_withTop _ _)))
     · rw [has_kill i l l' hi] at hl'; split at hl' <;> simp_all
     · have : l ≠ l' := fun e => by subst e; simp [has_kill i l l hi] at hl'
       show (f.cells.set! l none)[l']? = _
@@ -1896,11 +1928,11 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       (topIs_dropState s.heap s f a hinv.top) (fun b hb hbb => heap_dropState _ _ _ _ hb hbb)
       (kept_dropState _ _ _) (size_dropState _ _ _) (by rw [dropState_eq]) (capture_dropState _ _ _)
       (own_deadDrop hinv.own hinv.top ha) (lins_dropState _ _ _) (by rw [dropState_eq])
-      (by rw [dropState_eq])⟩
+      (ScopesKeep.of_eq (by rw [dropState_eq]) (by rw [dropState_eq]))⟩
   | true =>
     rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hk]
     exact ⟨_, dead_inv_at tys bd s f c i l hinv hc hi hfree hcf a ha s hinv.top (fun _ _ _ => rfl)
-      rfl rfl rfl rfl (own_deadKept hinv.own hinv.top) rfl rfl rfl⟩
+      rfl rfl rfl rfl (own_deadKept hinv.own hinv.top) rfl rfl (ScopesKeep.refl _)⟩
 
 /-- The parts of the state that the scheduler reads: the tasks, the running task,
 the run queues, the simulations, the timers, the scopes, the step count, the state of
@@ -2049,34 +2081,42 @@ macro_rules
 macro_rules
   | `(tactic| nid_le) => `(tactic| exact CalmP.nextId ‹_›)
 
-theorem Calm.scopesLe {s s' : State} (h : Calm s s') : s.scopes.size ≤ s'.scopes.size := by
-  have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv; rw [hv.2.2.2.2.2.1]; exact Nat.le_refl _
+theorem Calm.scopesLe {s s' : State} (h : Calm s s') : ScopesKeep s s' := by
+  have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv
+  exact ScopesKeep.of_eq hv.2.2.2.2.2.1 hv.2.1
 
-theorem CalmP.scopesLe {s s' : State} (h : CalmP s s') : s.scopes.size ≤ s'.scopes.size := by
-  have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv; rw [hv.2.2.2.2.2.1]; exact Nat.le_refl _
+theorem CalmP.scopesLe {s s' : State} (h : CalmP s s') : ScopesKeep s s' := by
+  have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv
+  exact ScopesKeep.of_eq hv.2.2.2.2.2.1 hv.2.1
 
 theorem scopes_of_view {s s' : State} (h : schedView s' = schedView s) :
     s'.scopes = s.scopes := by
   simp only [schedView, Prod.mk.injEq] at h; exact h.2.2.2.2.2.1
 
-theorem Still.scopesLe {s s' : State} (h : Still s s') : s.scopes.size ≤ s'.scopes.size := by
-  have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv; rw [hv.2.2.2.2.2.1]; exact Nat.le_refl _
+theorem cur_of_view {s s' : State} (h : schedView s' = schedView s) : s'.cur = s.cur := by
+  simp only [schedView, Prod.mk.injEq] at h; exact h.2.1
+
+theorem ScopesKeep.of_view {s s' : State} (h : schedView s' = schedView s) : ScopesKeep s s' :=
+  ScopesKeep.of_eq (scopes_of_view h) (cur_of_view h)
+
+theorem Still.scopesLe {s s' : State} (h : Still s s') : ScopesKeep s s' := by
+  have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv
+  exact ScopesKeep.of_eq hv.2.2.2.2.2.1 hv.2.1
 
 /-- The scopes do not get fewer (M10 part 3): the default proof for `ScpsAt`. -/
 syntax "scopes_le" : tactic
 macro_rules
   | `(tactic| scopes_le) => `(tactic| first
-    | exact Nat.le_refl _
-    | (apply Nat.le_of_eq; simp (config := { zetaDelta := true }) [scopes_withTop,
-        scopes_dropBufs, allocState, freeState, storeCell]; done)
-    | (apply Nat.le_of_eq; simp_all [scopes_withTop, scopes_dropBufs]; done))
+    | exact ScopesKeep.refl _
+    | (refine ScopesKeep.of_eq ?_ ?_ <;> (simp (config := { zetaDelta := true }) [scopes_withTop, scopes_dropBufs, cur_withTop, cur_dropBufs, allocState, freeState, storeCell]; done))
+    | (refine ScopesKeep.of_eq ?_ ?_ <;> (simp_all [scopes_withTop, scopes_dropBufs, cur_withTop, cur_dropBufs]; done)))
 macro_rules
   | `(tactic| scopes_le) => `(tactic| exact Calm.scopesLe ‹_›)
 macro_rules
   | `(tactic| scopes_le) => `(tactic| exact CalmP.scopesLe ‹_›)
 macro_rules
   | `(tactic| scopes_le) => `(tactic| first
-    | (refine Nat.le_trans (Nat.le_of_eq ?_) (Calm.scopesLe ‹_›); simp [storeCell, scopes_dropBufs, scopes_withTop, allocState, freeState]; done))
+    | (refine ScopesKeep.trans (ScopesKeep.of_eq ?_ ?_) (Calm.scopesLe ‹_›) <;> (simp [storeCell, scopes_dropBufs, scopes_withTop, cur_dropBufs, cur_withTop, allocState, freeState]; done)))
 
 /-- The frames of the other tasks are read from the scheduler state (M10). -/
 theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
@@ -2560,7 +2600,7 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
     (hlk : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → LinKeepAt s s' a := by
       lin_keep)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
-    (hsc : s.scopes.size ≤ s'.scopes.size := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) :
     FrameInv tys bd s' f c i := by
   refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz, hown, fun l hl hv0 => ?_,
     vrefs_keep h rfl (fun _ hr => hr) (fun l a ha => (hh l a ha).1) htl hout, ?_, ?_,
@@ -2613,7 +2653,7 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     (hlk : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → LinKeepAt s s' a := by
       lin_keep)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
-    (hsc : s.scopes.size ≤ s'.scopes.size := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) :
     FrameInv tys bd s' f c i :=
   inv_keepT h ht hh hks (.of_eq htl) hout hown hkc hlk hct hsc
 

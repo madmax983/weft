@@ -43,7 +43,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
-    (hsc : s.scopes.size ≤ s'.scopes.size := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha hct))
@@ -789,8 +789,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       obtain ⟨x, px⟩ := p
       simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff] at htf
       obtain ⟨⟨rfl, hhas⟩, hsp⟩ := htf
-      obtain ⟨a, sid, ha, hv, hlt'⟩ := hinv.scps x hhas hsp
-      have hsc : s.scopes[sid]? = some s.scopes[sid] := Array.getElem?_eq_getElem hlt'
+      obtain ⟨a, sid, ha, hv, sc, hsc, -⟩ := hinv.scps x hhas hsp
       refine (safe_congr _ _ s _ (run_scopeWait_term env bd s f x orphans n u a sid _ ⟨fs, hfr⟩
         (plain_of_inv hinv ha) hv hsc (hso sid _ hsc))).mpr ?_
       refine hga s ?_ (foot_refl f s) n (by simp [TermKind.normalSuccs])

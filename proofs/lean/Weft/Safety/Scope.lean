@@ -76,7 +76,8 @@ theorem noLin_scope (k : Nat) : NoLin (.scope k) := by simp [NoLin, NoLinD]
 invariant, and the local has a value after it. -/
 theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (hk : scpOf tys bd l = true) (k : Nat) (hlt : k < s.scopes.size) (hsz : l < i.size) :
+    (hk : scpOf tys bd l = true) (k : Nat)
+    (hlt : ∃ sc : ScopeRec, s.scopes[k]? = some sc ∧ sc.owner = s.cur) (hsz : l < i.size) :
     FrameInv tys bd (storeCell s a (.scope k)) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hi : ∀ l' : LocalId, (i.run (setOps l)).has l' = true → l' ≠ l → i.has l' = true :=
@@ -429,9 +430,14 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
     rw [cells_set _ _ _ _ hcl]; simp
   have hSsc : S.scopes = s1.scopes := by
     rw [← hS]; simp [callState, argCells, allocState, scopes_withTop, parsOf, noPars]
+  have hScur : S.cur = s.cur := by
+    rw [← hS]; simp [callState, argCells, allocState, cur_withTop, parsOf, noPars, s1]
   have St := store_scp_inv L scL S.heap.size hcell hok.kind s.scopes.size
-    (by show s.scopes.size < (withTop (allocState S .moved) _).scopes.size
-        simp [hSsc, s1, scopes_withTop, allocState])
+    ⟨{ owner := s.cur, henv := f.henv }, by
+        show (withTop (allocState S .moved) _).scopes[s.scopes.size]? = _
+        simp [hSsc, s1, scopes_withTop, allocState],
+      by show s.cur = (withTop (allocState S .moved) _).cur
+         simp [cur_withTop, allocState, hScur]⟩
     (by rw [size_run]; exact hI)
   have hfr2 : (storeCell (withTop (allocState S .moved)
       { G0 with cells := G0.cells.set! scL (some S.heap.size) }) S.heap.size

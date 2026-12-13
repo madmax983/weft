@@ -116,7 +116,7 @@ theorem stackInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : StackInv0 env tys B ann S)
     (e : SchedEq S S') : StackInv0 env tys B ann S' :=
   stackInv0_congr h e.heap e.kept e.capture e.frames e.lins e.contsSame (Nat.le_of_eq e.nextId.symm)
-    (Nat.le_of_eq (congrArg Array.size e.scopes.symm))
+    (ScopesKeep.of_eq e.scopes e.cur)
 
 theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepInv0 env tys B ann S)
@@ -127,7 +127,7 @@ theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ hc => ⟨keeps_of_eq (by rw [e.heap]), by rw [e.capture]; exact hc⟩)
     (e.own hinv.own) (by rw [e.kept, e.heap]; exact hinv.ksz) (Nat.le_of_eq (by rw [e.conts]))
     (Nat.le_of_eq e.nextId.symm) (fun _ hc => hc.keep e.contsSame)
-    (Nat.le_of_eq (congrArg Array.size e.scopes.symm))
+    (ScopesKeep.of_eq e.scopes e.cur)
 
 theorem noFresh_seq {S S' : State} (h : NoFresh S) (e : SchedEq S S') : NoFresh S' :=
   h.keep e.contsSame

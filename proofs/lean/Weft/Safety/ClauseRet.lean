@@ -326,8 +326,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; rfl
   have hs'z : s'.heap.size = s.heap.size := by
     rw [hs'h, size_endState]; exact storeCell_size _ _ _
-  have hs'sc : s.scopes.size ≤ s'.scopes.size := by
-    rw [← hs']; show _ ≤ (endState _ _).scopes.size; rw [endState_eq]; exact Nat.le_refl _
+  have hs'sc : ScopesKeep s s' := by
+    rw [← hs']
+    exact ScopesKeep.of_eq (by show (endState _ _).scopes = _; rw [endState_eq]; rfl)
+      (by show (endState _ _).cur = _; rw [endState_eq]; rfl)
   have hs't : taskFrames s' = taskFrames s := by
     rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
   have hFU : FramesU env s' W :=
@@ -688,7 +690,7 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwD env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) (hsc : s.scopes.size ≤ s'.scopes.size) : UnwD env tys B ann s' := by
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') : UnwD env tys B ann s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   have hU' : UnwInvR env (.deliver v) (.code g :: fs) s' := by
     obtain ⟨W, ⟨pre, hfr, hFU⟩ | ⟨g2, hfr, hCA, hFU⟩⟩ := hU

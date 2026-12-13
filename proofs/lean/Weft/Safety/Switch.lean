@@ -22,6 +22,11 @@ def swTasks (s : State) : Array Weft.Sem.Task :=
 def swState (s : State) (i : Nat) : State :=
   { s with tasks := swTasks s, cur := i, frames := (((swTasks s)[i]?).map (·.frames)).getD [] }
 
+/-- The views of task `i` keep the scopes when the state keeps them. -/
+theorem ScopesKeep.sw {s s' : State} (h : ScopesKeep s s') (i : Nat) :
+    ScopesKeep (swState s i) (swState s' i) :=
+  ⟨h.1, rfl, h.2.2⟩
+
 /-- `switchTo i` to an other task gives `swState s i`. -/
 theorem run_switchTo (s : State) (i : Nat) (hi : i ≠ s.cur) :
     StateT.run (ExceptT.run (switchTo i)) s = (.ok (), swState s i) := by
@@ -145,7 +150,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       Keeps S S' a ∧ S'.capture.getD a false = true)
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
-    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : S.scopes.size ≤ S'.scopes.size) :
+    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S') :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -184,7 +189,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     StackInv0 env tys B ann (swState s' i) :=
   stackInv0_keep h hpm (by rw [swState_frames _ hi', swState_frames _ hi, htk])
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1 (own_sw hi' hc' hown) hks
-    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 hbg.2.2.2.2
+    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
