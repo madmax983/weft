@@ -639,6 +639,7 @@ const KILL_NOT_BOUND: Out = "a kill that is not a binding or the end of a versio
 /// A load of a slot that no variable that the node uses holds, at a node
 /// that uses other references ([`load_binding`]).
 const LOAD_OTHERS: Out = "a load of a slot that no used variable holds";
+const KEPT_RUNS: Out = "a run of a closure value with no use of what it keeps";
 
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
@@ -3743,6 +3744,11 @@ fn one_body_with(
             }
         }
     }
+    // A run of a closure value whose `Kept` captures read other closure
+    // values: the run gets the one closure variable of each such local too
+    // (`kept_runs_add`). The body is in only if `embed_errors` and
+    // `accepts` hold with it.
+    let kept_added = kept_runs_add(&mut out, vars.len(), &|i| is_clo(i), &local_of);
     let clos = closure_kinds(&mut out, vars.len(), &|i| is_clo(i), &|i, n| {
         vars.get(i).and_then(|v| gs.get(v)).is_some_and(|g| {
             muts.get(n)
@@ -3750,7 +3756,7 @@ fn one_body_with(
         })
     })?;
     if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &local_of) {
-        return Err("a run of a closure value with no use of what it keeps");
+        return Err(KEPT_RUNS);
     }
     // B1m: a closure value has one group for each captured reference, and
     // the flag `is_mut` changes each place of the reference.
@@ -3973,6 +3979,11 @@ fn one_body_with(
     // node reads: the mirror must hold with the copy.
     if stored_copy && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(KILL_NOT_BOUND);
+    }
+    // A run that gets the closure values that its `Kept` captures read:
+    // the mirror must hold with them.
+    if kept_added && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(KEPT_RUNS);
     }
     // A load whose held reference is a new parameter at a node that uses
     // other references: the mirror must hold with the new parameter.
@@ -5485,6 +5496,98 @@ fn find(up: &[usize], mut c: usize) -> usize {
         }
     }
     c
+}
+
+/// The runs that miss a closure value that the `Kept` captures of the run
+/// closure value read ([`kept_runs_ok`]): the run gets the closure variable
+/// of each such local. Only a local with exactly one closure variable in
+/// the mirror is added: that variable is the value that the cell holds at
+/// the run, if it is bound there (`embed_errors` finds an unbound use). An
+/// `Invoke` becomes a `CallClo` of the invoked value and the added values.
+/// The node uses the added variables too: the mirror uses more than the
+/// facts, and `refines` permits that.
+///
+/// Returns true if a run changed.
+fn kept_runs_add(
+    out: &mut [EmbedNode],
+    nv: usize,
+    is_clo: &dyn Fn(usize) -> bool,
+    local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+) -> bool {
+    let mut up: Vec<usize> = (0..nv).collect();
+    for d in out.iter() {
+        if let EmbedInstr::CopyClo { dst, src } = d.instr {
+            let (a, b) = (find(&up, dst), find(&up, src));
+            if let Some(x) = up.get_mut(a) {
+                *x = b;
+            }
+        }
+    }
+    let mut kept: BTreeMap<usize, BTreeSet<(BodyId, LocalId)>> = BTreeMap::new();
+    for d in out.iter() {
+        if let EmbedInstr::MkClosure { clo, .. } = d.instr {
+            for &i in &d.uses {
+                if let Some(l) = local_of(i).filter(|_| is_clo(i)) {
+                    kept.entry(find(&up, clo)).or_default().insert(l);
+                }
+            }
+        }
+    }
+    // The one closure variable of each local, if it has exactly one.
+    let mut of_local: BTreeMap<(BodyId, LocalId), Option<usize>> = BTreeMap::new();
+    for i in (0..nv).filter(|&i| is_clo(i)) {
+        if let Some(l) = local_of(i) {
+            of_local
+                .entry(l)
+                .and_modify(|x| *x = None)
+                .or_insert(Some(i));
+        }
+    }
+    let mut changed = false;
+    for d in out.iter_mut() {
+        let clos: Vec<usize> = match &d.instr {
+            EmbedInstr::Invoke { clo, .. } => vec![*clo],
+            EmbedInstr::CallClo { clos, .. } => clos.clone(),
+            _ => continue,
+        };
+        let mut added: Vec<usize> = Vec::new();
+        for &c in &clos {
+            for l in kept.get(&find(&up, c)).into_iter().flatten() {
+                if clos
+                    .iter()
+                    .chain(&added)
+                    .any(|&c2| local_of(c2) == Some(*l))
+                {
+                    continue;
+                }
+                if let Some(Some(i)) = of_local.get(l) {
+                    added.push(*i);
+                }
+            }
+        }
+        if added.is_empty() {
+            continue;
+        }
+        let instr = std::mem::replace(&mut d.instr, EmbedInstr::Nop);
+        d.instr = match instr {
+            EmbedInstr::Invoke { clo, args } => EmbedInstr::CallClo {
+                args,
+                clos: std::iter::once(clo).chain(added.iter().copied()).collect(),
+            },
+            EmbedInstr::CallClo { args, mut clos } => {
+                clos.extend(added.iter().copied());
+                EmbedInstr::CallClo { args, clos }
+            }
+            other => other,
+        };
+        for i in added {
+            if !d.uses.contains(&i) {
+                d.uses.push(i);
+            }
+        }
+        changed = true;
+    }
+    changed
 }
 
 /// The closure values that the `Kept` captures of a closure read are not

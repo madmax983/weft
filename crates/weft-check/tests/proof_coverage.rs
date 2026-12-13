@@ -80,7 +80,9 @@ use weft_sema::Options;
 /// A copy of a whole local into a closure value from its closure part
 /// (`whole_clo_copy`) brought in one more (`113_returned_closures`
 /// `wrap_of`).
-const BORROWING_BODIES: usize = 4977;
+/// A run of a closure value that gets the closure values that its `Kept`
+/// captures read brought in 4 more (`220_nested_known_refs`).
+const BORROWING_BODIES: usize = 4982;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -154,7 +156,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// program 271 brought in 8 more (as for `BORROWING_BODIES`).
 /// A copy of a whole local into a closure value brought in one more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4721;
+/// A run that gets the closure values that its `Kept` captures read brought
+/// in 4 more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4726;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -174,8 +178,10 @@ const PROVED_BODIES: usize = 4721;
 /// one more with a store through a dereference that a later node reads,
 /// one more with the split of the facts that the check reads, and four
 /// more of program 271,
-/// one more with a copy of a whole local into a closure value).
-const PROVED_FUNCTIONS: usize = 2324;
+/// one more with a copy of a whole local into a closure value,
+/// four more with a run that gets the closure values that its `Kept`
+/// captures read).
+const PROVED_FUNCTIONS: usize = 2329;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -237,7 +243,10 @@ const PROVED_FUNCTIONS: usize = 2324;
 /// facts that are not full, and the proof read the copy facts).
 /// A copy of a whole local into a closure value moved
 /// `113_returned_closures` `wrap_of` out.
-const GAP_BODIES: usize = 38;
+/// A run of a closure value that gets the closure values that its `Kept`
+/// captures read moved 3 more out (`220_nested_known_refs` `ref_across_ok`,
+/// `push_in_scope_ok` and `timeout_item_slot_ok`).
+const GAP_BODIES: usize = 34;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
