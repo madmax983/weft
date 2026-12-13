@@ -187,4 +187,123 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
 
+/-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
+
+/-- The stack of task `j`: `s.frames` for the running task, the `frames` field of the
+task record for the others. -/
+def StackOf (s : State) (j : Nat) : List SFrame :=
+  if j = s.cur then s.frames else ((s.tasks[j]?).map (·.frames)).getD []
+
+/-- The state in which the stack of task `j` is on top. -/
+def TaskView (s : State) (j : Nat) : State := if j = s.cur then s else swState s j
+
+theorem taskView_frames (s : State) (j : Nat) : (TaskView s j).frames = StackOf s j := by
+  unfold TaskView StackOf
+  by_cases e : j = s.cur
+  · simp [e]
+  · simp only [e, ↓reduceIte]; exact swState_frames s e
+
+theorem stackOf_cur (s : State) : StackOf s s.cur = s.frames := by simp [StackOf]
+
+theorem stackOf_ne {s : State} {j : Nat} (h : j ≠ s.cur) :
+    StackOf s j = ((s.tasks[j]?).map (·.frames)).getD [] := by simp [StackOf, h]
+
+/-- A frame of an other task is in the stack of its task. -/
+theorem mem_taskFrames_stackOf {s : State} {w : SFrame} :
+    w ∈ taskFrames s ↔ ∃ j, j ≠ s.cur ∧ w ∈ StackOf s j := by
+  rw [mem_taskFrames]
+  constructor
+  · rintro ⟨j, hj, t, ht, hw⟩
+    exact ⟨j, hj, by rw [stackOf_ne hj, ht]; exact hw⟩
+  · rintro ⟨j, hj, hw⟩
+    rw [stackOf_ne hj] at hw
+    cases ht : s.tasks[j]? with
+    | none => rw [ht] at hw; cases hw
+    | some t => rw [ht] at hw; exact ⟨j, hj, t, ht, hw⟩
+
+/-- `switchTo` does not change the stack of a task. -/
+theorem stackOf_sw {s : State} {j : Nat} (hj : j ≠ s.cur) (hc : s.cur < s.tasks.size) (k : Nat) :
+    StackOf (swState s j) k = StackOf s k := by
+  have hcur : (swState s j).cur = j := rfl
+  unfold StackOf
+  rw [hcur]
+  by_cases ek : k = j
+  · subst ek
+    simp only [↓reduceIte, hj]
+    exact swState_frames s hj
+  · simp only [ek, ↓reduceIte]
+    show (((swTasks s)[k]?).map (·.frames)).getD [] = _
+    rw [swTasks_get]
+    by_cases ec : s.cur = k
+    · subst ec
+      simp [Array.getElem?_eq_getElem hc]
+    · simp [ec, Ne.symm ec]
+
+/-- The stacks of two tasks have no cell in common, and each cell of a stack that does
+not run is an address of the heap. -/
+def Sep (s : State) : Prop :=
+  (∀ j k, j ≠ k → ∀ w ∈ StackOf s j, ∀ w' ∈ StackOf s k, Disj w w') ∧
+  ∀ j, j ≠ s.cur → ∀ w ∈ StackOf s j, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+    a < s.heap.size
+
+/-- With no frame in a continuation, `Sep` gives `Others`. -/
+theorem Sep.others {s : State} (h : Sep s) (hc : contFrames s = []) : Others s := by
+  intro w hw l a ha
+  obtain ⟨j, hj, hwj⟩ := mem_taskFrames_stackOf.mp hw
+  refine ⟨h.2 j hj w hwj l a ha, fun w' hw' l' ha' => ?_⟩
+  rw [hc, List.append_nil, ← stackOf_cur] at hw'
+  exact h.1 j s.cur hj w hwj w' hw' l l' a ha ha'
+
+/-- A step of the running task keeps `Sep`: the stacks of the other tasks do not
+change, and `Others` after the step gives the rest. -/
+theorem Sep.step {s s' : State} (h : Sep s) (hO : Others s') (hcur : s'.cur = s.cur)
+    (hst : ∀ j, j ≠ s.cur → StackOf s' j = StackOf s j) :
+    Sep s' := by
+  have hT : ∀ j, j ≠ s'.cur → ∀ w ∈ StackOf s' j, w ∈ taskFrames s' :=
+    fun j hj w hw => mem_taskFrames_stackOf.mpr ⟨j, hj, hw⟩
+  refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw l a ha => ?_⟩
+  · by_cases ej : j = s.cur
+    · subst ej
+      have hk : k ≠ s'.cur := hcur ▸ Ne.symm hjk
+      rw [← hcur, stackOf_cur] at hw
+      intro l₁ l₂ a h₁ h₂
+      exact (hO w' (hT k hk w' hw') l₂ a h₂).2 w (List.mem_append_left _ hw) l₁ h₁
+    by_cases ek : k = s.cur
+    · subst ek
+      have hj : j ≠ s'.cur := hcur ▸ ej
+      rw [← hcur, stackOf_cur] at hw'
+      intro l₁ l₂ a h₁ h₂
+      exact (hO w (hT j hj w hw) l₁ a h₁).2 w' (List.mem_append_left _ hw') l₂ h₂
+    rw [hst j ej] at hw
+    rw [hst k ek] at hw'
+    exact h.1 j k hjk w hw w' hw'
+  · exact (hO w (hT j hj w hw) l a ha).1
+
+/-- `switchTo` keeps `Sep` when the cells of the running stack are addresses of the
+heap. -/
+theorem Sep.sw {s : State} {j : Nat} (h : Sep s) (hj : j ≠ s.cur) (hc : s.cur < s.tasks.size)
+    (hlt : ∀ w ∈ s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size) :
+    Sep (swState s j) := by
+  refine ⟨fun k k' hkk w hw w' hw' => ?_, fun k hk w hw l a ha => ?_⟩
+  · rw [stackOf_sw hj hc] at hw hw'
+    exact h.1 k k' hkk w hw w' hw'
+  · rw [stackOf_sw hj hc] at hw
+    by_cases ek : k = s.cur
+    · subst ek; rw [stackOf_cur] at hw; exact hlt w hw l a ha
+    · exact h.2 k ek w hw l a ha
+
+/-! ## The cells of a stack are addresses of the heap -/
+
+/-- The cells of a stack with `StackInv0` are addresses of the heap. -/
+theorem stackInv0_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
+    ∀ w ∈ s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
+  obtain ⟨f, ws, bd, hfr, -, -, hat, -, hc, -⟩ := h
+  intro w hw l a ha
+  rw [hfr] at hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
+    exact addr_lt hinv ((cellOf_code f l a).mp ha)
+  · exact chain_lt ws f.body hc w hw l a ha
+
 end Weft.Safety

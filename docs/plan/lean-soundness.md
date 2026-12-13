@@ -1620,6 +1620,40 @@ the other tasks (`keep_endState_ot`, `dead_U`). `stack_step` and `task_step` tak
   task that is not done its `Parked` facts (ready and in one run queue, blocked at a
   `Join` or a `ScopeWait`, or asleep); the stacks are pairwise disjoint (`Others`).
 
+**As built (step 2c).** `BgKeep s s'` (the capture cells keep, `conts.size` and
+`nextId` do not go down, a done clause stays done) is the third part of `OthersStep`
+and of the posts of `stack_step` and `task_step` (`RestKeep.bg` for the unwinder
+steps). `Switch.lean`: `swState s i` (the state after `switchTo i`, `run_switchTo`),
+`isCell_sw` (the same cells as `s`), `own_sw`, and `stackInv0_sw`: a step of the
+running task keeps `StackInv0 (swState s i)` of each other task `i`. The top frame of a
+stack that does not run is not at the entry block of a body with a `Vec` field in its
+environment (a goto never goes to the entry block, `hfe`), so `PreMove` keeps with no
+look at the heap.
+
+**Design of step 2d (the scheduler with N tasks).**
+- *Views.* `StackOf s j` is `s.frames` for `j = s.cur` and the `frames` field of task
+  `j` for the others. `TaskView s j` is `s` for `j = s.cur` and `swState s j` for the
+  others: the state in which the stack of task `j` is on top.
+- *Separation.* `Sep s`: the stacks of two tasks have no cell in common, and each cell
+  of a stack that does not run is an address of the heap. `Sep s` gives `Others s`
+  when no continuation holds frames. A step of the running task keeps `Sep`: the
+  other stacks do not change, and `Others s'` is the rest.
+- *The invariant of a task.* For each task `j` that does not run, by its state: ready
+  (`StackInv0 (TaskView s j)`, the strong `PreMove`, `TaskOk`, and `j` is in the run
+  queues once); done (a result, in no queue); asleep (`SleepInv` of its view and one
+  timer `.wake j seq` with its `waitSeq`). Each entry of a run queue is a ready task.
+- *A round.* `pick` gives the front of a queue: a ready task. `switchTo` gives its view
+  (`TaskView`), and the old running task gets its own view. The steps of the quantum
+  keep the invariant of each other task (`stackInv0_sw` and a frame rule for
+  `SleepInv`). The end of the quantum: preempt (ready, back in its queue), sleep
+  (`addTimer` with the other timers in the list), or the end of the task (done).
+- *Timers.* `fireTimers` wakes the tasks whose timers are due, in their order;
+  `advanceToNextTimer` when no task is ready.
+- *Parts.* 2d.1 `StackOf`, `TaskView`, `Sep` and their step and switch lemmas;
+  2d.2 the invariant of a task and its frame rule; 2d.3 the round with N ready tasks;
+  2d.4 the timers of N tasks; 2d.5 `runAll_safe` and the main theorem on the new
+  invariant (the old single-task invariant is its case with one task).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
