@@ -32,7 +32,8 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hl)] at hj; simp at hj
   | succ n ih =>
     intro ws hl b H hc e id j hm hj
-    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩⟩
+    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
+      ⟨sid, rfl, -, hHe⟩⟩
     · simp at hj
     · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
       obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj
@@ -71,6 +72,12 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
       exact ⟨.clause k :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
+    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
+      obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
+      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
+        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
+      exact ⟨.scope sid :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
 
 theorem run_derefVal_cap (e : EffectId) (id : Nat) (s : State) :
     StateT.run (ExceptT.run (derefVal (.cap e id))) s = (.ok (.cap e id), s) := rfl
@@ -753,7 +760,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = [])
+    (hex : s.expired = []) (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) :
     Safe (step env) s fun _ s' =>
@@ -794,7 +801,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg⟩,
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s
-    · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex)
+    · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex hso)
         fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
           .inr ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_

@@ -137,6 +137,18 @@ theorem deliver_handle (env : Env) (s : State) (i : Nat) (c : List Clause) (o : 
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
+/-- A value that comes to a `scope` mark goes to the frame below it (M10 part 2). -/
+theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
+    (rest : List SFrame) (v : Val) (hfr : s.frames = .scope sid :: .code g :: rest) :
+    StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (deliver env v)) { s with frames := .code g :: rest } := by
+  unfold deliver
+  rw [deepFuel_succ]
+  conv => lhs; unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+  rw [run_pop _ _ _ hfr]
+  exact deliver_go_code env _ g rest v rfl 99998 99999
+
 /-- Continuation `k` of `s` has resumed or is dropped, it holds no frame, and it is a
 `once` continuation (M9): the end of its clause only drops it. -/
 def ClauseDone (s : State) (k : Nat) : Prop :=
@@ -214,7 +226,8 @@ theorem deliver_clause (env : Env) (s : State) (k : Nat) (r : ContRec) (g : Fram
 /-- The frames between a frame that returns and the frame that waits for it (M9):
 none, one `handle` mark, or the clause mark of a continuation that has resumed. -/
 def MarkList (s : State) (ms : List SFrame) : Prop :=
-  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ ∃ k, ms = [.clause k] ∧ ClauseDone s k
+  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
+    ∃ sid, ms = [.scope sid]
 
 /-- `Return` of a frame whose result cell holds `v`, to a caller frame that waits in
 a whole plain local of `OwnInv`: the callee's own cells are dropped, the old value of
@@ -256,9 +269,11 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
         StateT.run (ExceptT.run (deliver env v)) S ∧ Calm s2 S ∧ S.heap = s2.heap ∧
       S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
-    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩
     · exact ⟨s2, rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · exact ⟨s2, deliver_handle env _ i c o g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rotate_left
+    · exact ⟨s2, deliver_scope env _ sid g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · have hr2 : s2.conts[k]? = some r := by
         show (endState s1 _).conts[k]? = _
         rw [endState_eq]; exact hr

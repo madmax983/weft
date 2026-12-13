@@ -766,18 +766,33 @@ theorem plainL_none {tys : Tys} {bd : Body} {l : LocalId} (h : bd.locals[l]? = n
     plainL tys bd l = true := by
   simp [plainL, vecOf, ownOf, fnOf, h]
 
+/-- The terminator is not a `Scope` (M10 part 2). -/
+def notScopeB : TermKind → Bool
+  | .Scope .. => false
+  | _ => true
+
+/-- The check of `NoScopeTerm`. -/
+def noScopeB (bd : Body) : Bool := bd.blocks.all fun blk => notScopeB blk.term.kind
+
+theorem noScopeB_sound {bd : Body} (h : noScopeB bd = true) : NoScopeTerm bd := by
+  intro b blk sc d n u hblk e
+  have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+  rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+  have := (Array.all_eq_true.mp h) b hlt
+  rw [e] at this; cases this
+
 /-- The check of `Abortable` for body `b`. -/
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
-  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd)
+  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd) && noScopeB bd
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
     (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable tys bd := by
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  refine ⟨lightBodyB_sound h.1, fun l => ?_⟩
+  refine ⟨lightBodyB_sound h.1.1, fun l => ?_, noScopeB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact h.2 l hl
+  · exact h.1.2 l hl
   · exact plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))
 
 /-- The entry block of body `cb` ends with `Return`. -/

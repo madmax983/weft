@@ -17,14 +17,9 @@ open Weft.Sem Weft.IR
 def NoCells (ms : List SFrame) : Prop := ∀ w ∈ ms, ∀ l : LocalId, w.cellOf l = none
 
 theorem noCells_marks {s : State} {ms : List SFrame} (h : MarkList s ms) : NoCells ms := by
-  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩
+  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩ | ⟨k, rfl⟩
   · intro w hw; cases hw
-  · intro w hw l
-    rw [List.mem_singleton.mp hw]
-    rfl
-  · intro w hw l
-    rw [List.mem_singleton.mp hw]
-    rfl
+  all_goals intro w hw l; rw [List.mem_singleton.mp hw]; rfl
 
 /-- A frame invariant stays when frames with no cell go below the frame. -/
 theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}

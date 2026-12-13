@@ -370,8 +370,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
-    (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s)
-    (hO : Others s) :
+    (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hso : ScopesOk s)
+    (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s'))) ∨
@@ -379,7 +379,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         Slept env tys B ann s s' := by
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
-    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hcn hex hO) ?_
+    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hcn hex hso hO) ?_
     rintro _ s' ⟨W, ms, hW, rfl, hv⟩
     exact .inr (.inr ⟨W, ms, t, hW, ht, rfl, hv⟩)
   by_cases hl : LastReturn env s
@@ -401,7 +401,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       all_goals first | exact hU.nf | (rw [hfr] at hfr'; simp at hfr')
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb (stackInv_own hs).1
       (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
-  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex
+  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO) fun _ _ h => Or.inl h
 
 end Weft.Safety

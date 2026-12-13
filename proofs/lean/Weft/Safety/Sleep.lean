@@ -81,7 +81,7 @@ def sleptState (W : State) (seq : Nat) (ms : Nat) : State :=
 /-- `checkInterrupt` does nothing in a task that is not cancelled, with no expired
 timeout and no scope frame. -/
 theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) :
+    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s) :
     StateT.run (ExceptT.run checkInterrupt) s = (.ok false, s) := by
   unfold checkInterrupt lateTimeout liveFrames defers framesOf taskOf
   simp only [run_bind, run_get, ht, run_pure, hcn, Bool.false_and, Bool.false_eq_true,
@@ -90,15 +90,21 @@ theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s
   · rfl
   · intro x hx
     rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
+      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+    show (match s.scopes[sid]? with
+      | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s.cur then some sid else none
+      | none => none) = none
+    rcases e : s.scopes[sid]? with _ | sc
+    · rfl
+    · simp [hso sid sc e]
 
 /-- `sleepFor` blocks the task with one timer. -/
 theorem run_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames)
+    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s)
     (ms : Nat) :
     StateT.run (ExceptT.run (sleepFor ms)) s = (.ok (), sleptState s t.waitSeq ms) := by
   unfold sleepFor
-  simp only [run_bind, run_checkInterrupt_false s t ht hcn hex hc]
+  simp only [run_bind, run_checkInterrupt_false s t ht hcn hex hc hso]
   unfold taskOf addTimer block setTask
   simp only [run_bind, run_get, ht, run_pure, run_modify, Bool.false_eq_true, ↓reduceIte]
   rfl
@@ -121,7 +127,7 @@ theorem run_durArg (v : Val) (hv : DurV v) (s : State) :
 /-- The rest of a call of `sleep` has no UB: it faults, or it blocks the task. -/
 theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Weft.Sem.Task)
     (ht : W.tasks[W.cur]? = some t) (hcn : t.cancel = false) (hex : W.expired = [])
-    (hc : AllCode W.frames) (hdv : DurV dv) (hse : SleepEnv env)
+    (hc : AllCode W.frames) (hso : ScopesOk W) (hdv : DurV dv) (hse : SleepEnv env)
     (hnh : ∀ e op, (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
       hd.effect ≠ e) → findH W.frames e op henv = none) :
     Safe (sleepRest env dv henv) W fun _ s' => ∃ ms, s' = sleptState W t.waitSeq ms := by
@@ -132,7 +138,7 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
   | none =>
     unfold Safe
     simp only [run_bind, hms]
-    rw [run_sleepFor W t ht hcn hex hc ms]
+    rw [run_sleepFor W t ht hcn hex hc hso ms]
     exact ⟨ms, rfl⟩
   | some e =>
     obtain ⟨d, j, hd, hstd, hn, hj, hnoh⟩ := hse e hf
@@ -159,7 +165,7 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
     · simp only [hcz, ↓reduceIte, run_bind]; exact trivial
     simp only [Bool.not_eq_true] at hcz
     simp only [hcz, Bool.false_eq_true, ↓reduceIte, run_bind, hms]
-    rw [run_sleepFor W t ht hcn hex hc ms]
+    rw [run_sleepFor W t ht hcn hex hc hso ms]
     exact ⟨ms, rfl⟩
 
 
@@ -277,7 +283,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hsl : AtSleep env tys ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = []) (hO : Others s) :
+    (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s) :
     Safe (step env) s fun _ s' => ∃ W ms, SleepInv env tys B ann W ∧
       s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W := by
   have hnc := hnf.frames
@@ -348,7 +354,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨g1, rfl⟩
       · exact chain_code ws f.body f.henv hc w hw)
-    hdv hse
+    (hso.of_view hsvW) hdv hse
     (fun e op hnoh => by rw [hWf]; exact findH_noHandler hc e op g1 hnoh)
   unfold Safe at hsafe
   revert hsafe

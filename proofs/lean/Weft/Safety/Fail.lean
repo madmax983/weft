@@ -25,7 +25,7 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (hab : Abortable tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
   refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
-  exact ⟨v, hv, cellVal_plain hcv (hab.2 l)⟩
+  exact ⟨v, hv, cellVal_plain hcv (hab.2.1 l)⟩
 
 /-- A frame that waits is a frame of an unwinding. -/
 theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
@@ -59,6 +59,10 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc w hw
+  | .scope _ :: .code g :: ws, b, _, ⟨hw0, hsc, _, hc⟩, w, hw => by
+    exfalso
+    obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
+    exact (hab _ _ hw0.inB hbd).2.2 _ blk sc d n u hblk hk
   | .handle _ _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
@@ -76,7 +80,14 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .clause _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .clause _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
@@ -215,6 +226,6 @@ theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env 
   rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
-  · exact .inr (.inr ⟨k, rfl⟩)
+  · exact .inr (.inr (.inl ⟨k, rfl⟩))
 
 end Weft.Safety

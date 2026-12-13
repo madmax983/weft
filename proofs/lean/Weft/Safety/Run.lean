@@ -116,6 +116,8 @@ structure One (s : State) (t : Weft.Sem.Task) : Prop where
   qsize : 0 < s.queues.size
   /-- No timer (M10 part 1: the timer of a `sleep` fires before the task runs again). -/
   timers : s.timers = []
+  /-- No scope has a failure (M10 part 3). -/
+  scopes : ScopesOk s
 
 /-- With one task on both sides, no other task holds frames (M10 part 2, part 1). -/
 macro_rules
@@ -166,9 +168,10 @@ def tick (s : State) : State :=
 
 theorem one_congr {s s' : State} {t : Weft.Sem.Task} (h : One s t) (h1 : s'.tasks = s.tasks)
     (h2 : s'.cur = s.cur) (h3 : s'.sims = s.sims) (h4 : s'.expired = s.expired)
-    (h5 : s'.queues = s.queues) (h6 : s'.timers = s.timers) : One s' t :=
+    (h5 : s'.queues = s.queues) (h6 : s'.timers = s.timers) (h7 : s'.scopes = s.scopes) : One s' t :=
   ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h3.trans h.sims, h4.trans h.expired,
-    fun w q hq => h.queues w q (h5 ▸ hq), h5 ▸ h.qsize, h6.trans h.timers⟩
+    fun w q hq => h.queues w q (h5 ▸ hq), h5 ▸ h.qsize, h6.trans h.timers,
+    fun x sc e => h.scopes x sc (h7 ▸ e)⟩
 
 @[simp] theorem get0_one {α} (x : α) : (#[x] : Array α)[0]? = some x := rfl
 
@@ -233,6 +236,7 @@ theorem one_view {s s' : State} {t : Weft.Sem.Task} (h : One s t)
     (hv : schedView s' = schedView (tick s)) : One s' t := by
   simp only [schedView, tick, Prod.mk.injEq] at hv
   exact one_congr h hv.1 hv.2.1 hv.2.2.2.1 hv.2.2.2.2.2.2.2.2 hv.2.2.1 hv.2.2.2.2.1
+    hv.2.2.2.2.2.1
 
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by
   induction fs generalizing n with
@@ -241,7 +245,7 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
     cases n with
     | zero => rfl
     | succ n =>
-      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;>
+      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;>
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -261,7 +265,7 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     simp only [List.mem_cons] at hw
     rcases hw with rfl | rfl | rfl | hw
     · exact .inl ⟨f, rfl⟩
-    · exact .inr (.inr ⟨k, rfl⟩)
+    · exact .inr (.inr (.inl ⟨k, rfl⟩))
     · exact .inl ⟨g, rfl⟩
     · exact chain_code fs g.body g.henv hcg w hw
 
@@ -344,7 +348,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
         (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 hO.ok.2.1
-        (by simp [tick, hO.expired]) ?_
+        (by simp [tick, hO.expired]) (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
@@ -372,7 +376,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · intro w2 q2 hq2; rw [hev.2.1] at hq2; exact hqe w2 q2 hq2
           refine ⟨?_, ?_, hev.1.trans hO.cur, hev.2.2.1.trans hO.sims,
             hev.2.2.2.2.2.2.2.trans hO.expired, fun w q hq => hO.queues w q (hev.2.1 ▸ hq),
-            hev.2.1 ▸ hO.qsize, hev.2.2.2.1.trans hO.timers⟩
+            hev.2.1 ▸ hO.qsize, hev.2.2.2.1.trans hO.timers,
+            fun x sc e => hO.scopes x sc (hev.2.2.2.2.1 ▸ e)⟩
           · rw [htk]; simp [tick, hO.tasks, hO.cur]
           · obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
             exact ⟨h1, h2, h3, h4, h5⟩
@@ -389,7 +394,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨hq, hq1⟩ := enqueue_qe s hqe hO.qsize t.worker
     refine ⟨fun _ => Or.inl ⟨⟨{ t with st := .ready, worker := t.worker % max s.queues.size 1 },
       ⟨by rw [modify_one, modify_one], ?_, hO.cur, hO.sims, hO.expired,
-      hq, by simpa using hO.qsize, hO.timers⟩, rfl, stackInv_congr hS rfl rfl rfl rfl⟩, hq1⟩,
+      hq, by simpa using hO.qsize, hO.timers, hO.scopes⟩, rfl, stackInv_congr hS rfl rfl rfl rfl⟩, hq1⟩,
       fun e => by cases e⟩
     obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
     exact ⟨h1, h2, h3, h4, h5⟩
@@ -431,7 +436,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, Bool.false_eq_true]
     exact ⟨hqe, _, ⟨rfl, ⟨h1, h2, h3, h4, h5⟩, rfl, hO.sims, hO.expired, hO.queues, hO.qsize,
-      hO.timers⟩,
+      hO.timers, hO.scopes⟩,
       Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl, Or.inl rfl⟩⟩
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, h2, Bool.false_and, hO.expired,
@@ -440,11 +445,12 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [List.findSome?_eq_none_iff.mpr ?_]
     · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
       exact ⟨hqe, _, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize,
-        hO.timers⟩,
+        hO.timers, hO.scopes⟩,
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl, Or.inl rfl⟩⟩
     · intro x hx
       rcases hcode x (List.mem_reverse.mp hx) with
-        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
+        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+      scope_none hO.scopes
 
 /-- The timer of a `sleep` woke the task (M10 part 1): the task is ready and
 suspended with the value `()`, and its stack waits for the result of `sleep`. -/
@@ -453,7 +459,7 @@ def WokenC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   ∃ t : Weft.Sem.Task, s.tasks = #[t] ∧ t.handle = .live ∧ t.cancel = false ∧
     t.wake = some .unit ∧ t.sim = none ∧ t.scope = none ∧ t.st = .ready ∧
     t.suspended = true ∧ s.cur = 0 ∧ s.sims = #[] ∧ s.expired = [] ∧ QAll0 s ∧
-    0 < s.queues.size ∧ s.timers = [] ∧ SleepInv env tys B ann s
+    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepInv env tys B ann s
 
 /-- The woken task is the only entry of the run queues. -/
 def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -477,7 +483,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : WokenC env tys B ann s) (hqe : QEmpty s) :
     Safe (startQuantum env 0) s fun _ s' => InQ env tys B ann s' := by
-  obtain ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hW⟩ := h
+  obtain ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW⟩ := h
   let t2 : Weft.Sem.Task := { t with st := .running, suspended := false, wake := none }
   let S2 : State := { s with quantumUsed := 0, flow := .cont, tasks := #[t2] }
   have hcode := sleep_code hW
@@ -494,7 +500,8 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [S2, t2, hcur, hexp, h2]
     · intro x hx
       rcases hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
+        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+      scope_none hso
   suffices hd : Safe (deliver env .unit) S2 fun _ s' => InQ env tys B ann s' by
     unfold Safe at hd ⊢; rw [e]; exact hd
   have hW2 : SleepInv env tys B ann S2 := sleepInv_congr hW rfl rfl rfl rfl rfl
@@ -509,7 +516,8 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hvt, hvc, hvq, hvs, hvtm, -, -, -, hve⟩ := hv
   refine ⟨fun w q hq => hqe w q (hvq ▸ hq), t2,
     ⟨hvt, ⟨h1, h2, rfl, h4, h5⟩, hvc.trans hcur, hvs.trans hsims, hve.trans hexp,
-      fun w q hq => hQ w q (hvq ▸ hq), hvq ▸ hqs, hvtm.trans htm⟩, .inl ⟨rfl, .inl ⟨h0, hnf⟩, ?_⟩⟩
+      fun w q hq => hQ w q (hvq ▸ hq), hvq ▸ hqs, hvtm.trans htm,
+      ScopesOk.of_view hc.1 hso⟩, .inl ⟨rfl, .inl ⟨h0, hnf⟩, ?_⟩⟩
   rcases hc.2.1 with e | e
   · exact .inl e
   · exact .inr e
@@ -603,11 +611,11 @@ theorem ready_afterPick {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : Ready env tys B ann s ∨ WokenC env tys B ann s) :
     Ready env tys B ann (afterPick s w) ∨ WokenC env tys B ann (afterPick s w) := by
   rcases h with ⟨t, hO, hst, hS⟩ | ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ,
-    hqs, htm, hW⟩
+    hqs, htm, hso, hW⟩
   · exact .inl ⟨t, ⟨hO.tasks, hO.ok, hO.cur, hO.sims, hO.expired, qAll0_afterPick s w hO.queues,
-      by simpa [afterPick] using hO.qsize, hO.timers⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩
+      by simpa [afterPick] using hO.qsize, hO.timers, hO.scopes⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩
   · exact .inr ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, qAll0_afterPick s w hQ,
-      by simpa [afterPick] using hqs, htm,
+      by simpa [afterPick] using hqs, htm, hso,
       sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
         (Nat.le_refl _)⟩
 
@@ -692,7 +700,7 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
   obtain ⟨hq, hq1⟩ := enqueue_qe W hqe hO.qsize t.worker
   refine ⟨⟨_, rfl, h1, h2, rfl, h4, h5, rfl, rfl, hO.cur, hO.sims, hO.expired, hq,
-    by simpa [wokeState, sleptState] using hO.qsize, rfl,
+    by simpa [wokeState, sleptState] using hO.qsize, rfl, fun x sc e => hO.scopes x sc e,
     sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (by simp [wokeState, sleptState, hO.tasks])
         (by simp [wokeState, sleptState, hO.cur]), taskFrames_size_one (by simp [hO.tasks]) hO.cur]⟩
@@ -755,7 +763,7 @@ theorem schedRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (schedRound env fuel) s fun r s' =>
       (r = true → Fin s') ∧ (r = false → SchedInv env tys B ann s') := by
   rcases h with ⟨⟨t, hO, hst, hS⟩, w, hq, hoth⟩ | ⟨t, v, ht, hst, hv⟩ | ⟨W, ms, t, hO, hqe, hW, rfl⟩ |
-    ⟨⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hW⟩, w, hq, hoth⟩
+    ⟨⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW⟩, w, hq, hoth⟩
   · refine safe_mono _ _ _ _ (sched_ready env tys B ann hP fuel s (.inl ⟨t, hO, hst, hS⟩) t
       hO.tasks hst hO.sims hO.queues w hq hoth) ?_
     rintro r s' ⟨rfl, h'⟩
@@ -772,7 +780,7 @@ theorem schedRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro r s' ⟨rfl, h'⟩
     exact ⟨fun e => (by cases e), fun _ => .inr (.inr (.inr h'))⟩
   · refine safe_mono _ _ _ _ (sched_ready env tys B ann hP fuel s (.inr ⟨t, ht, h1, h2, h3, h4, h5,
-      hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hW⟩) t ht hst hsims hQ w hq hoth) ?_
+      hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW⟩) t ht hst hsims hQ w hq hoth) ?_
     rintro r s' ⟨rfl, h'⟩
     refine ⟨fun e => (by cases e), fun _ => ?_⟩
     rcases h' with h' | h' | h'
@@ -931,7 +939,7 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (t : Weft.Sem.Task)
     (ht : s.tasks = #[t]) (hok : TaskOk t) (hst : t.st = .ready) (hc : s.cur = 0)
     (hsims : s.sims = #[]) (hexp : s.expired = []) (hQ : QEmpty s) (hqs : 0 < s.queues.size)
-    (htm : s.timers = [])
+    (htm : s.timers = []) (hso : ScopesOk s)
     (hS : StackInv env tys B ann s) :
     Safe (enqueue 0) s fun _ s' => Queued env tys B ann s' := by
   have hsim := stack_sim hS
@@ -942,7 +950,7 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     Option.bind_some, hsm, run_modify]
   obtain ⟨hq, hq1⟩ := enqueue_qe s hQ hqs t.worker
   refine ⟨⟨{ t with worker := t.worker % max s.queues.size 1 }, ⟨by rw [modify_one], ⟨h1, h2, h3,
-    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm⟩, hst, stackInv_congr hS rfl rfl rfl rfl
+    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm, hso⟩, hst, stackInv_congr hS rfl rfl rfl rfl
     (hct := contsSame_of_eq rfl
       (by rw [taskFrames_size_one (by simp) (by simp [hc]), taskFrames_size_one (by simp [ht]) hc]))⟩,
     hq1⟩

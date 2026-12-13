@@ -222,7 +222,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hvg, hBg, hwog, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hwg0
   rw [he] at hb; cases hb
-  have hpr := (hab _ _ hB he).2 bd.ret
+  have hpr := (hab _ _ hB he).2.1 bd.ret
   simp only [plainL, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at hpr
   obtain ⟨kv, hkcb, hkl⟩ : ∃ kv, kindOf tys bd bd.ret = some kv ∧ kindOf tys bdg l = some kv := by
     rcases hro with h | ⟨e, hecb, -⟩ | ⟨k1, hkcb, -⟩
@@ -587,7 +587,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
 /-- `checkInterrupt` of a task that is not cancelled, with no expired timeout and no
 scope frame: no UB, and nothing changes. -/
 theorem safe_checkInterrupt (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) :
+    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s) :
     Safe checkInterrupt s fun _ s' => s' = s := by
   unfold checkInterrupt lateTimeout liveFrames defers framesOf taskOf
   simp only [Safe, run_bind, run_get, ht, run_pure, hcn, Bool.false_and, Bool.false_eq_true,
@@ -596,12 +596,19 @@ theorem safe_checkInterrupt (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]
   · rfl
   · intro x hx
     rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
+      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+    show (match s.scopes[sid]? with
+      | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s.cur then some sid else none
+      | none => none) = none
+    rcases e : s.scopes[sid]? with _ | sc
+    · rfl
+    · simp [hso sid sc e]
 
 theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : UnwD env tys B ann s) (he : UnwDEnd s) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = []) :
+    (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = [])
+    (hso : ScopesOk s) :
     Safe (step env) s fun _ s' =>
       ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
         BgKeep s s' ∧ PreMoveS env tys s' := by
@@ -653,7 +660,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_cons.mp hw with rfl | hw
         · exact .inl ⟨f2, rfl⟩
         · exact chain_code ws3 _ _ hc2 w hw
-      refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2) ?_
+      refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2
+        (hso.of_view hcm.1)) ?_
       rintro _ _ rfl
       exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
     · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩

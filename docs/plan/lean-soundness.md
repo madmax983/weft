@@ -1725,6 +1725,20 @@ First cut: a `Scope` or a `Task` value stays in the frames of the task that made
 is a function item with no parameters or a closure with data captures only; no `Fail`
 leaves a child body (no `childFailed`); no `Fork`, `Detach`, cancel or `with_timeout`.
 
+**As built (step 3b).** `Chain` has a 4th case: `.scope sid :: .code g :: fs`, where
+`g` waits at a `Scope` terminator (`AtScope`) and the scope body has the handlers of
+`g`. `AllCode`, `chain_cases`, `chain_mem` and `MarkList` (`return_drop`) have a
+`.scope` case; `deliver` pops a `.scope` frame (`deliver_scope`). `Abortable` also asks
+`NoScopeTerm` (checked by `noScopeB` in `abortB`): a body that can abort has no `Scope`
+terminator, so a `Fail` and a scope are never in one program of the first cut, and no
+child fails. The scope table invariant of the first cut is only `ScopesOk s` (no scope
+has a failure). It is a hypothesis of `safe_checkInterrupt`, `run_checkInterrupt_false`,
+`stack_step`, `task_step` and `sleep_step`, and a field of `One`, `WokenC`, `SchedN` and
+`RunBase`. A step that keeps the scheduler view keeps it (`ScopesOk.of_view`); the
+tactic `scope_none` closes the `.scope` case of `checkInterrupt`. The other facts of
+`ScopeInv` (owner, children) come with 3c and 3d, where the first scope is made.
+Yield: 664 scalar / 465 program, the same.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
