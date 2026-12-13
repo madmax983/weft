@@ -3406,3 +3406,51 @@ fn a_load_of_a_caller_slot_at_a_node_with_other_references_is_in() {
         );
     }
 }
+
+/// A store through a dereference that a later node reads
+/// (`docs/plan/core-ir.md` 6, "Stores through a dereference that a later
+/// node reads"). In `new_box_set` of program 154, `w.x.cur = &w.x.buf[3]`
+/// stores into the `Box` of `w.x`, and `print(w.x.cur + 0)` reads the
+/// stored reference. The store binds no variable of a part, so its node
+/// was a `Call` of the stored reference, and the variable of `w.x.cur`
+/// was unbound at the read. Now the store is a copy of the stored
+/// reference into that variable, and the result of `Box.new` that the
+/// store replaces before a read is an end. Mutation: the copy set back to
+/// a `Call` leaves the variable unbound at its read, and the check fails.
+#[test]
+fn a_store_through_a_dereference_binds_the_variable_that_a_later_node_reads() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/154_unset_nested.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "new_box_set")
+            .expect("a component `new_box_set`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body().unwrap_or_else(|e| panic!("`new_box_set` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The last copy before the read: the store of `w.x.cur`.
+    let at = (0..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { .. }))
+        .expect("the copy of the store");
+    let EmbedInstr::Copy { src: stored, .. } = m.nodes[at].instr else {
+        unreachable!()
+    };
+    let mut bad = body().expect("in");
+    bad.nodes[at].instr = EmbedInstr::Call {
+        args: vec![(stored, false)],
+    };
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the store with no binding"
+    );
+}
