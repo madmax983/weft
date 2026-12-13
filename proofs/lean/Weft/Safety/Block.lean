@@ -42,7 +42,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
-    (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq) :
+    (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
+    (hsc : s.scopes.size ≤ s'.scopes.size := by scopes_le) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha hct))
@@ -62,11 +63,13 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
             (.of_eq htl) (fun _ _ hb => .inl (by rw [← hc]; exact hb))
               (fun _ _ _ _ => keeps_of_eq (by rw [hh]))⟩,
     h.konts.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
-      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) (Nat.le_of_eq hct.size.symm)⟩
+      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) (Nat.le_of_eq hct.size.symm),
+    h.scps.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
+      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) hsc⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn hvr ho hf hkt; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt
+  · intro l hl hn hvn hvr ho hf hkt hsct; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
@@ -97,7 +100,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
           (fun x _ _ => ⟨rfl, fun _ _ hxi hold => hold (has_of_sub hi x hxi)⟩) (.of_eq rfl)
           (fun _ _ hb => .inl hb) (fun _ _ _ _ => keeps_refl _ _)⟩
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx),
-    fun l hl hk => h.konts l (has_of_sub hi l hl) hk⟩
+    fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)

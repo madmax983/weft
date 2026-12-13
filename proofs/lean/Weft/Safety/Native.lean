@@ -436,6 +436,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
           (by rw [taskFrames_storeCell, taskFrames_dropBufs])).trans hcm.conts
       | exact hcm.conts.eq_right (by simp [storeCell, conts_dropBufs])
           (by rw [taskFrames_storeCell, taskFrames_dropBufs]))
+    (hsc := Nat.le_trans (Nat.le_of_eq (by simp [storeCell, scopes_dropBufs])) hcm.scopesLe)
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0

@@ -1739,6 +1739,20 @@ tactic `scope_none` closes the `.scope` case of `checkInterrupt`. The other fact
 `ScopeInv` (owner, children) come with 3c and 3d, where the first scope is made.
 Yield: 664 scalar / 465 program, the same.
 
+**As built (step 3c.1).** A scope capability local is tracked like a continuation local.
+`VTy.noVec .scp = false`, so a `.scp` local is not flat; `scpOf` (the type of the local
+is `.scp`) has the same lemmas as `kontOf`. `FrameInv` has a last field `scps`
+(`ScpsAt`): each initialized `.scp` local has a cell that holds `.scope sid` with
+`sid < s.scopes.size`. The `init` field gets the premise `scpOf = false`, and a move
+(`move_inv`) asks it too. `Keeps` keeps a `.scope` value (`keeps_scope`), so `ScpsAt`
+is kept when the table of scopes does not get smaller (`ScpsAt.keep`). This fact is a
+new argument of `inv_keep`, `inv_move`, `waits_keep`, `parked_keep`, `chain_keep`,
+`stackInv0_keep`, `sleepInv0_keep` and the `_congr` lemmas (default tactic
+`scopes_le`: `Calm`/`CalmP`/`Still.scopesLe`, or simp on the state). `BgKeep` has a 5th
+conjunct (the scopes do not get fewer), `SchedEq` a field `scopes` (equal), and
+`RestKeep.bg` takes the `Still` fact. ScopeWait needs `ScpsAt` (it reads the scope of
+the capability and gives UB on a bad id). Yield: 664 / 465, the same; 336 theorems.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

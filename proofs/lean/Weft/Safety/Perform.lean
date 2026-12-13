@@ -269,7 +269,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
     obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -348,7 +348,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
     obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -522,6 +522,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRS.1, ← hSd, ← hs2]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
+    have hscR1 : s1.scopes.size ≤ R.scopes.size := by
+      rw [scopes_of_view hRS.2.2.1, scopes_of_view hSn.2.1]; exact Nat.le_refl _
+    have hscR : s.scopes.size ≤ R.scopes.size := Nat.le_trans _hcm1.scopesLe hscR1
     have hold : ∀ a, a < s1.heap.size → R.heap[a]? = s1.heap[a]? ∧
         R.kept.getD a false = s1.kept.getD a false ∧
         R.capture.getD a false = s1.capture.getD a false := by
@@ -616,7 +619,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           show R.capture.getD a false = true
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq hRl)
-        (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp)
+        (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp) hscR1
       have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]
       have hio : (i0.run (stmtsInit blk blk.stmts.size)).run
@@ -629,7 +632,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, hcapk, hctR, hRn,
-        hcdR⟩
+        hcdR, hscR⟩
       have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
           w ∈ s.frames ++ contFrames s := fun w hw => by
         rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
@@ -703,7 +706,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         hcapk hksR E1.own
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)) l' a ha)
-        hctR
+        hctR hscR
     · exact chain_keep fs g.body g.henv hcg
         (fun w hw l' a ha => hbelow w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
@@ -711,7 +714,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
-        hctR hRn hcdR
+        hctR hRn hcdR hscR
     · rw [hRc, Array.getElem?_push, hk1]; simp
     · intro j r' hj hr'
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
@@ -731,7 +734,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact views_keep hvw hf1v (fun l' a h => .inl ⟨l', hf1c ▸ h⟩)
         (fun w hw y a hy => (hbelow w hw y a hy).1) hcapk
     · rw [hf1b, hf1h]
-      exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR
+      exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
     · refine _hcm1.still.trans ⟨?_, ?_⟩
       · rw [hRS.2.2.1, hSn.2.1]
       · rw [hRS.2.2.2, hSn.2.2]
@@ -798,7 +801,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           .inl h.1.2.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
       fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩)),
-        h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg⟩,
+        h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg h.2.1⟩,
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s
     · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex hso)

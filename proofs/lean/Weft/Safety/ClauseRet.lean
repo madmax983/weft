@@ -231,7 +231,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [(linOf_own hkcb).1] at hpr; cases hpr.1.2
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
-    (kontOf_of_kind hkcb)
+    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   -- The state after the move of the result and the end of the clause frame.
   have hca : IsCell s a := isCell_top hinv.top ha
@@ -326,6 +326,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; rfl
   have hs'z : s'.heap.size = s.heap.size := by
     rw [hs'h, size_endState]; exact storeCell_size _ _ _
+  have hs'sc : s.scopes.size ≤ s'.scopes.size := by
+    rw [← hs']; show _ ≤ (endState _ _).scopes.size; rw [endState_eq]; exact Nat.le_refl _
   have hs't : taskFrames s' = taskFrames s := by
     rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
   have hFU : FramesU env s' W :=
@@ -359,11 +361,11 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun w hw => .inl (by rw [hs'f]; exact List.mem_cons_of_mem _ hw)
   have hct : s.conts.size ≤ s'.conts.size := by rw [hs'c, dropConts_size]; exact Nat.le_refl _
   have hW' : Waits env tys B ann s' g fs f.body :=
-    waits_keep g fs _ hwg hh hkc hks hown' hsub (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct
+    waits_keep g fs _ hwg hh hkc hks hown' hsub (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct hs'sc
   have hC' : Chain env tys B ann s' g.body g.henv fs := by
     refine chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_
+      (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
     rintro j ⟨r', hr', hst', hfr', hm'⟩
     have hjk : k ≠ j := by
       rintro rfl; rw [hk] at hr'; cases hr'; exact hst' hrst
@@ -373,7 +375,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact hr'
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_, hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_⟩
+      fun w hw l' x hx => ?_, hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc⟩
     rotate_right
     · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
       unfold ClauseDone
@@ -577,12 +579,12 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   refine ⟨⟨⟨v, g, fs, b, bd, l, n, k, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
-    (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct, ?_, fun p hp => by rw [hnid]; exact hid p hp,
-    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others, hRK.bg⟩
+    (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct hS.scopesLe, ?_, fun p hp => by rw [hnid]; exact hid p hp,
+    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others, hRK.bg hS⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
-    (fun _ h => h.keep hcs)
+    (fun _ h => h.keep hcs) hS.scopesLe
 
 /-- `checkInterrupt` of a task that is not cancelled, with no expired timeout and no
 scope frame: no UB, and nothing changes. -/
@@ -684,7 +686,7 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwD env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) : UnwD env tys B ann s' := by
+    (hn : s.nextId ≤ s'.nextId) (hsc : s.scopes.size ≤ s'.scopes.size) : UnwD env tys B ann s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   have hU' : UnwInvR env (.deliver v) (.code g :: fs) s' := by
     obtain ⟨W, ⟨pre, hfr, hFU⟩ | ⟨g2, hfr, hCA, hFU⟩⟩ := hU
@@ -698,11 +700,11 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨v, g, fs, b, bd, l, n, k, hU', waits_keep g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
-    (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct', ?_,
+    (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hks', hbd, hp, hkl, hvk, hty⟩
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct)
+    (fun _ h => h.keep hct) hsc
 
 end Weft.Safety

@@ -216,7 +216,7 @@ mutual
 def VTy.noVec : VTy → Bool
   | .tuple ks | .strct _ ks => noVecs ks
   | .enm _ kss => noVecss kss
-  | .vec _ | .lin _ _ | .kont | .tsk _ => false
+  | .vec _ | .lin _ _ | .kont | .tsk _ | .scp => false
   | _ => true
 def noVecs : List VTy → Bool
   | [] => true
@@ -229,9 +229,9 @@ end
 mutual
 theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → Data k.depth v
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
-  | .cap _, v, _, h | .scp, v, _, h => by
+  | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [Data]
-  | .kont, _, hn, _ | .tsk _, _, hn, _ => by simp [VTy.noVec] at hn
+  | .kont, _, hn, _ | .tsk _, _, hn, _ | .scp, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
     rename_i vs
@@ -436,6 +436,58 @@ theorem kontOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   simp only [hv] at h
   cases h
 
+/-- Local `l` holds a scope (M10 part 3): its type is `Scope`. Only the `ScopeCap` local
+of a scope body has this type in the first cut. -/
+def scpOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some .scp => true
+    | _ => false
+  | none => false
+
+/-- The shape of a scope capability local is `scp`. -/
+theorem scpOf_eq {tys : Tys} {bd : Body} {l : LocalId} (h : scpOf tys bd l = true) :
+    ∃ d, bd.locals[l]? = some d ∧ vtyOf tys 16 (.mk d.ty []) = some .scp := by
+  unfold scpOf at h
+  cases hd : bd.locals[l]? with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    simp only [hd] at h
+    refine ⟨d, rfl, ?_⟩
+    cases hv : vtyOf tys 16 (.mk d.ty []) with
+    | none => rw [hv] at h; cases h
+    | some k => rw [hv] at h; cases k <;> first | rfl | cases h
+
+/-- A local whose type has a shape other than `scp` (or no shape) is not a
+scope capability local. -/
+theorem scpOf_false {tys : Tys} {bd : Body} {l : LocalId}
+    (h : ∀ d, bd.locals[l]? = some d → vtyOf tys 16 (.mk d.ty []) ≠ some .scp) :
+    scpOf tys bd l = false := by
+  cases hk : scpOf tys bd l with
+  | false => rfl
+  | true =>
+    obtain ⟨d, hd, hv⟩ := scpOf_eq hk
+    exact absurd hv (h d hd)
+
+theorem scpOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : scpOf tys bd l = false := by
+  refine scpOf_false fun d hd hv => ?_
+  unfold kindOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  split at h
+  · rename_i hf; simp [VTy.flat, VTy.noVec] at hf
+  · cases h
+
+theorem scpOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : scpOf tys bd l = false := by
+  refine scpOf_false fun d hd hv => ?_
+  unfold vecOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  cases h
+
 /-- Data to depth `flatDepth` (or no value): `dropVal` frees nothing. -/
 def Flat (v : Val) : Prop := Data flatDepth v
 
@@ -520,9 +572,9 @@ theorem noLin_mono : ∀ (n m : Nat) (v : Val), NoLinD n v → n ≤ m → NoLin
 mutual
 theorem noLin_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → NoLinD k.depth v
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
-  | .cap _, v, _, h | .scp, v, _, h => by
+  | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [NoLinD]
-  | .kont, _, hn, _ | .tsk _, _, hn, _ => by simp [VTy.noVec] at hn
+  | .kont, _, hn, _ | .tsk _, _, hn, _ | .scp, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
     rename_i vs

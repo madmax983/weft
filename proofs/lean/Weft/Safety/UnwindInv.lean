@@ -893,11 +893,11 @@ theorem RestKeep.others {rest : List SFrame} {s s' : State} (h : RestKeep rest s
 
 /-- A step that keeps the frames `rest` keeps the background facts of the stacks of the
 other tasks. -/
-theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s') :
-    BgKeep s s' :=
+theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s')
+    (hst : Still s s') : BgKeep s s' :=
   ⟨fun a ha => ⟨keeps_of_eq (h.2.1 a ha), by rw [h.2.2.2.1]; exact ha⟩,
     Nat.le_of_eq h.2.2.2.2.2.1.size.symm, Nat.le_of_eq h.2.2.2.2.2.2.1.symm,
-    fun _ hj => hj.keep h.2.2.2.2.2.1⟩
+    fun _ hj => hj.keep h.2.2.2.2.2.1, hst.scopesLe⟩
 
 /-- In an unwinding the cells of the other tasks are addresses of the heap and no cells
 of the frames of the stack. -/
