@@ -656,7 +656,7 @@ structure RunBase (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId �
   tm : TmInv s
   /-- No scope has a failure (M10 part 3). -/
   scopes : ScopesOk s
-  run : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ TaskOkN t ∧ t.suspended = false ∧
+  run : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ TaskOkN env tys B t ∧ t.suspended = false ∧
     t.wake = none ∧ t.st = .running
 
 /-- The invariant while task `s.cur` runs: also its stack is a stack of the fragment. A
@@ -674,7 +674,7 @@ def readyTask (x : Weft.Sem.Task) : Weft.Sem.Task := { x with st := .ready }
 queue. -/
 theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (s : State) (hR : RunInv env tys B ann s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hok : TaskOkN t)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hok : TaskOkN env tys B t)
     (hwk : t.wake = none) (hst : t.st = .running)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hpm : PreMoveS env tys s) :
     SchedN env tys B ann (enqState { s with tasks := s.tasks.modify s.cur readyTask } s.cur
@@ -1070,7 +1070,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hq : X.queues = P.queues) (htm : X.timers = P.timers) (hsm : X.sims = P.sims)
     (hex : X.expired = P.expired) (hsc : X.scopes = P.scopes)
     (hoth : ∀ j, j ≠ c → X.tasks[j]? = (TaskView P c).tasks[j]?)
-    (t : Weft.Sem.Task) (ht : X.tasks[c]? = some t) (hok : TaskOkN t)
+    (t : Weft.Sem.Task) (ht : X.tasks[c]? = some t) (hok : TaskOkN env tys B t)
     (hsus : t.suspended = false) (hwk : t.wake = none) (hst : t.st = .running) :
     RunBase env tys B ann X ∧ NoFresh X := by
   have hcX : X.cur = c := e.cur.trans (tv_cur P c)
@@ -1148,7 +1148,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hc] at ht1; cases ht1
   obtain ⟨tv, htv, hre⟩ := tv_rec P c c tc (by rw [hp.tasks]; exact hc)
   have eSV : SchedEq (TaskView S c) (TaskView P c) := hp.seq.view hS.cur c
-  have hok' : TaskOkN tv := ⟨hre.handle ▸ hok.1, hre.cancel ▸ hok.2.1, hre.sim ▸ hok.2.2.1,
+  have hok' : TaskOkN env tys B tv := ⟨hre.handle ▸ hok.1, hre.cancel ▸ hok.2.1, hre.sim ▸ hok.2.2.1,
     hre.scope ▸ hok.2.2.2⟩
   rcases hst with ⟨-, h3, h4, -⟩ | ⟨-, h2, h3, h4⟩ | ⟨h1, -⟩ | ⟨h1, -⟩
   rotate_left 2
@@ -1365,7 +1365,7 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
   · have hj0 : j = 0 := by rw [hsz] at hj; omega
     subst hj0
     obtain ⟨o1, o2, o3, o4, o5⟩ := hok
-    refine ⟨t', by rw [hT]; rfl, ⟨o1, o2, o4, o5⟩, .inl ⟨hst, o3, ?_, ?_⟩⟩
+    refine ⟨t', by rw [hT]; rfl, ⟨o1, o2, o4, .inl o5⟩, .inl ⟨hst, o3, ?_, ?_⟩⟩
     · rw [hv]; exact stackInv0_seq h0 e
     · rw [hv]; exact hpm.frames e.frames
   · have hx0 : x = 0 := List.mem_singleton.mp (hP.mem_iff.mp hx)

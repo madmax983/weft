@@ -166,7 +166,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended s s' ∧ EndKeep s s' := by
-  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, hnf⟩ | hf | ⟨r, ⟨fs, hu⟩, -⟩ | hD
+  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD
   rotate_left; rotate_left; rotate_left
   · -- An unwinding on a frame is not a code frame alone.
     exfalso
@@ -374,7 +374,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
-    (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hso : ScopesOk s)
+    (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hcn : t.cancel = false) (hex : s.expired = [])
+    (hso : ScopesOk s)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
@@ -393,17 +394,24 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · obtain ⟨after, pre, hfr⟩ := he
     obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨r, ⟨fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩ |
+        ⟨⟨r, ⟨fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩, -⟩ |
         ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩ <;> rw [hfr] at hfr' <;>
         simp at hfr'
       exact ⟨r, hfr'.2.1⟩
     subst hr
     have hnf : NoFresh s := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨r, ⟨fs, ⟨_, -, hU⟩ | ⟨_, hfr', -⟩⟩, -⟩ |
+        ⟨⟨r, ⟨fs, ⟨_, -, hU⟩ | ⟨_, hfr', -⟩⟩, -⟩, -⟩ |
         ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩
       all_goals first | exact hU.nf | (rw [hfr] at hfr'; simp at hfr')
-    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb (stackInv_own hs).1
+    -- An unwinding to the end of the task comes from a `Fail` (`AllAbort`): then no
+    -- body makes a scope, and the task is not a child of a scope.
+    have haa : AllAbort env tys B := by
+      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+        ⟨-, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩
+      all_goals first | exact haa | (rw [hfr] at hfr'; simp at hfr')
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa)
+      hnb (stackInv_own hs).1
       (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO) fun _ _ h => Or.inl h

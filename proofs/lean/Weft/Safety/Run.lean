@@ -79,7 +79,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   rcases h with ⟨h0, hnc⟩ | h | h | h
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc, hnc.keep hct⟩
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc))
-  · exact .inr (.inr (.inl (unwF_congr h hh hk hcp hf hli hct)))
+  · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct, h.2⟩))
   · exact .inr (.inr (.inr (unwD_congr h hh hk hcp hf hli hct hn hsc)))
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
@@ -289,7 +289,7 @@ unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  rcases h with h | h | ⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
+  rcases h with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
     (try simp only [List.append_nil] at hU)
   · exact simIn_code _ _ (stack_code (.inl h))
@@ -315,7 +315,7 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
-  rcases h with h | h | ⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
+  rcases h with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
   rotate_left 4
   · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
@@ -362,7 +362,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s1 rfl
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
-        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 hO.ok.2.1
+        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) (.inl hO.ok.2.2.2.2) hO.ok.2.1
         (by simp [tick, hO.expired]) (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))) ?_
       · intro i x hx

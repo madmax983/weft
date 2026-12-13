@@ -318,7 +318,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ¬ RootAt env tys ann s) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hO : Others s) :
     Safe (step env) s fun _ s' =>
-      ((FreshInv env tys B ann s' ∨ UnwF env s') ∧ Still s s') ∧ OthersStep s s' := by
+      ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∧ OthersStep s s' := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hap
@@ -398,8 +398,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hs2
     refine safe_rootOp_fail env e op vs ks _ d t hdE hstd hn
       (by show s1.tasks[s1.cur]? = some t; rw [hsv.1, hsv.2.1]; exact ht) hvs
-      (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨.failed msg, ⟨_, .inl ⟨false, rfl, ?_⟩⟩,
-          hinv1.ksz⟩,
+      (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨⟨.failed msg, ⟨_, .inl ⟨false, rfl, ?_⟩⟩,
+          hinv1.ksz⟩, hab⟩,
         hcm1.still.trans ⟨rfl, rfl⟩⟩, othersKept_of_foot hfr hO
           (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl, fun w hw y a hy => ?_,
         (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) => let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p :
@@ -745,8 +745,8 @@ step D part 3), or the parked frames of a dropped continuation unwind on the fra
 waits at the `handle` (`UnwD`, M9 step D part 4). -/
 def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨ UnwF env s ∨
-    UnwD env tys B ann s
+  (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
+    (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
 values, `Others` holds after the step, and the background facts of their stacks
@@ -769,7 +769,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu, hks⟩ | hD
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD
   · by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
       rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
@@ -808,7 +808,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩)),
+      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩, haa⟩)),
         h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg h.2.1⟩,
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s

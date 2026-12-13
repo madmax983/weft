@@ -120,6 +120,11 @@ part 2): the unwinder of the first cut does not wait for the children of a scope
 def Abortable (tys : Tys) (bd : Body) : Prop :=
   LightBody bd ∧ (∀ l, plainL tys bd l = true) ∧ NoScopeTerm bd
 
+/-- Each body of `B` is `Abortable` (M10 part 3). A `Fail` that no handler takes needs
+it (`FailOk`), and then no body of `B` makes a scope, so no task is a child of a scope. -/
+def AllAbort (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
+  ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd
+
 /-- Frame `g` is at a block that ends with a `Scope` terminator (M10 part 2). -/
 def AtScope (env : Env) (g : Frame) : Prop :=
   ∃ bd blk sc d n u, env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧

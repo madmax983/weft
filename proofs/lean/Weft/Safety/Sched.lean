@@ -65,9 +65,10 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 hbg.2.2.2.2
 
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
-no cancel, no simulation, no scope of its own, a live handle. -/
-def TaskOkN (t : Weft.Sem.Task) : Prop :=
-  t.handle = .live ∧ t.cancel = false ∧ t.sim = none ∧ t.scope = none
+no cancel, no simulation, a live handle. A child of a scope (M10 part 3) is only in a
+program where not each body is `Abortable` (so no `Fail` aborts a child). -/
+def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
+  t.handle = .live ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B)
 
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong
@@ -85,7 +86,7 @@ def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
 /-- The invariant of task `j`, which does not run. -/
 def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) (j : Nat) : Prop :=
-  ∃ t, s.tasks[j]? = some t ∧ TaskOkN t ∧ TaskSt env tys B ann (TaskView s j) t
+  ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B t ∧ TaskSt env tys B ann (TaskView s j) t
 
 /-- A step of the running task keeps the invariant of each other task: the task
 records of the other tasks do not change, their cells keep their values
@@ -117,7 +118,7 @@ more entries than the heap. -/
 theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨r, hu, hks⟩ | hD
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD
   · obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
     exact ⟨hinv.own, hinv.ksz⟩
   · obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, -⟩ := hf
