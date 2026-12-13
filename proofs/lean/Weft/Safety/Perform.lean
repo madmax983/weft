@@ -753,7 +753,7 @@ values, `Others` holds after the step, and the background facts of their stacks
 keep (`BgKeep`). -/
 theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' :=
-  ⟨h.1, hO.step' h.1 h.2.1 (taskFrames_of_view hs.1), h.2.2⟩
+  ⟨h.1, hO.step' h.1 h.2.1 hs.taskFrames, h.2.2⟩
 
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
@@ -780,7 +780,15 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht hO)
         fun _ _ h => ⟨⟨.inr (h.1.1.imp id .inl), h.1.2.steady⟩,
           others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
-    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hO) ?_
+    by_cases hsct : AtScopeT env s
+    · obtain ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ := hsct
+      obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo⟩ := h0
+      rw [hfr] at hfr'; cases hfr'
+      rw [hb] at hb'; cases hb'
+      exact safe_mono _ s _ _ (stack_scope env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
+        blk hblk hst sc dest n u hkd hnf.frames hO hid hfo) fun _ _ h =>
+          ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_ok hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
+    refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,

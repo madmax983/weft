@@ -768,17 +768,15 @@ theorem run_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hOK : OthersKept s s') (hO' : Others s') (hbg : BgKeep s s')
     (hpf : s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) :
     RunInv env tys B ann s' := by
-  have hv := hsd.1
-  simp only [schedView, Prod.mk.injEq] at hv
-  obtain ⟨htk, hcur, hq, hsm, htm, -, -, -, hex⟩ := hv
+  obtain ⟨htk, hcur, hq, hsm, htm, -, -, hex, -⟩ := hsd.view
   obtain ⟨t, ht, hok, hsus, hwk, hst⟩ := h.run
   have hown := stackInv_own hS'
   have hc' : s'.cur < s'.tasks.size := by rw [htk, hcur]; exact h.cur
   refine ⟨⟨hc', hsm ▸ h.sims, hex ▸ h.expired, hq ▸ h.qsize,
-    Sep.step h.sep hO' hcur (fun j hj => stackOf_of_view hsd.1 j hj), hO',
+    Sep.step h.sep hO' hcur (fun j hj => by rw [stackOf_ne (hcur ▸ hj), stackOf_ne hj, htk]), hO',
     fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
       (by rw [htk]) hOK hbg hown.1 hown.2,
-    h.q.congr htk hq, h.tm.congr htk htm, h.scopes.of_view hsd.1, t, by rw [htk, hcur]; exact ht,
+    h.q.congr htk hq, h.tm.congr htk htm, h.scopes.of_steady hsd, t, by rw [htk, hcur]; exact ht,
     hok, hsus, hwk, hst⟩,
     hS', ?_⟩
   rcases hpf with e | ⟨h0, hnf, hpm⟩
@@ -978,7 +976,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
     · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg hpf
       have hcur : s'.cur = s.cur := by
-        have hv := hsd.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.1
+        exact hsd.view.2.1
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hcur⟩⟩
     · obtain ⟨hS2, hfl2⟩ := sched_after_end hR1 hE hK
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inr hfl2⟩⟩

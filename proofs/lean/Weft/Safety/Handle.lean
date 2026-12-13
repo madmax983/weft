@@ -288,7 +288,7 @@ theorem entryI_noCaps_none {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body
       rw [entryC, envClear_has, hc]
       simp only [Bool.true_and, Bool.not_eq_true']
       exact isEnvL_plain (cb := noCaps cb) hok.plain l
-    rcases entry_has _ _ _ he l hcE with hp | hp
+    rcases entry_has _ _ _ he.base l hcE with hp | hp
     · simp [parsOf, noCaps, hok.params] at hp
     · exact hne hp
 
@@ -338,7 +338,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
   intro R G
   have he := handled_entryOk hok
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv (envWith env hd.handled (noCaps cb)) tys hd.handled
-    (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next) [] s fs hfr he hks
+    (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next) [] s fs hfr he.base hks
     (by simp [parsOf, noCaps, hok.params]) (fun _ h => by simp at h) hown (loose_nil s) hlt #[]
   generalize hS : callState hd.handled (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next)
     [] s #[] = S at h1 h2 h3 h4 h5

@@ -241,6 +241,18 @@ theorem one_view {s s' : State} {t : Weft.Sem.Task} (h : One s t)
   exact one_congr h hv.1 hv.2.1 hv.2.2.2.1 hv.2.2.2.2.2.2.2.2 hv.2.2.1 hv.2.2.2.2.1
     hv.2.2.2.2.2.1
 
+theorem qEmpty_steady {s s' : State} (h : QEmpty s) (hv : Steady (tick s) s') : QEmpty s' := by
+  intro w q hq
+  rw [hv.view.2.2.1] at hq
+  exact h w q hq
+
+theorem one_steady {s s' : State} {t : Weft.Sem.Task} (h : One s t) (hv : Steady (tick s) s') :
+    One s' t := by
+  obtain ⟨h1, h2, h3, h4, h5, -, -, h8, h9⟩ := hv.view
+  exact ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h4.trans h.sims, h8.trans h.expired,
+    fun w q hq => h.queues w q (h3 ▸ hq), h3 ▸ h.qsize, h5.trans h.timers,
+    h9.2 h.scopes⟩
+
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by
   induction fs generalizing n with
   | nil => cases n <;> rfl
@@ -368,7 +380,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           subst e
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨W, ms, t', one_view hO hv.1,
             qEmpty_view hqe hv.1, hW, rfl⟩⟩
-        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_view hqe hc.1, t, one_view hO hc.1,
+        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_steady hqe hc, t, one_steady hO hc,
             Or.inl ⟨hst, hS', ?_⟩⟩⟩
           rcases hc.2 with e | e
           · exact Or.inl e
@@ -843,11 +855,11 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     by_cases e : cb.ret = l
     · simp [e]
     · simp only [e, ↓reduceIte]
-      rcases entry_has env b cb he l hl with hp | hp
+      rcases entry_has env b cb he.base l hl with hp | hp
       · have h0 : parsOf cb = [] := List.length_eq_zero_iff.mp hlen
         simp [h0] at hp
       · exact absurd hp.symm e
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, .inl hf⟩

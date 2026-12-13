@@ -1928,19 +1928,56 @@ theorem Calm.p {s s' : State} (h : Calm s s') : CalmP s s' := ⟨h.1, .inl h.2.1
 
 theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
 
+/-- The table of scopes after a step of a task (M10 part 3): it does not get smaller,
+and a scope with no failure before has no failure after. -/
+def ScopesUp (a b : Array Weft.Sem.ScopeRec) : Prop :=
+  a.size ≤ b.size ∧
+    ((∀ (x : Nat) (sc : Weft.Sem.ScopeRec), a[x]? = some sc → sc.failure = none) →
+      ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), b[x]? = some sc → sc.failure = none)
+
+theorem ScopesUp.refl (a : Array Weft.Sem.ScopeRec) : ScopesUp a a := ⟨Nat.le_refl _, id⟩
+
+theorem ScopesUp.trans {a b c : Array Weft.Sem.ScopeRec} (h1 : ScopesUp a b) (h2 : ScopesUp b c) :
+    ScopesUp a c := ⟨Nat.le_trans h1.1 h2.1, fun h => h2.2 (h1.2 h)⟩
+
+/-- A new scope with no failure keeps `ScopesUp`. -/
+theorem ScopesUp.push (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec) (hr : r.failure = none) :
+    ScopesUp a (a.push r) := by
+  refine ⟨by simp, fun h x sc e => ?_⟩
+  rw [Array.getElem?_push] at e
+  split at e
+  · cases e; exact hr
+  · exact h x sc e
+
 /-- The parts of `Calm` that the scheduler reads: a step of a task keeps the view of the
-scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`). -/
+scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`).
+The table of scopes can grow (`ScopesUp`, M10 part 3: a `Scope` terminator makes a
+scope). -/
 def Steady (s s' : State) : Prop :=
-  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt)
+  (∃ sc, schedView s' = schedView { s with scopes := sc } ∧ ScopesUp s.scopes sc) ∧
+    (s'.flow = s.flow ∨ s'.flow = .preempt)
 
-theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' := ⟨h.1, .inl h.2.1⟩
+/-- The parts of the scheduler view that a `Steady` step keeps. -/
+theorem Steady.view {s s' : State} (h : Steady s s') :
+    s'.tasks = s.tasks ∧ s'.cur = s.cur ∧ s'.queues = s.queues ∧ s'.sims = s.sims ∧
+      s'.timers = s.timers ∧ s'.steps = s.steps ∧ s'.sched = s.sched ∧
+      s'.expired = s.expired ∧ ScopesUp s.scopes s'.scopes := by
+  obtain ⟨⟨sc, hv, hu⟩, -⟩ := h
+  simp only [schedView, Prod.mk.injEq] at hv
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv
+  exact ⟨h1, h2, h3, h4, h5, h7, h8, h9, h6 ▸ hu⟩
 
-theorem CalmP.steady {s s' : State} (h : CalmP s s') : Steady s s' := ⟨h.1, h.2.1⟩
+theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' :=
+  ⟨⟨s.scopes, h.1, .refl _⟩, .inl h.2.1⟩
+
+theorem CalmP.steady {s s' : State} (h : CalmP s s') : Steady s s' :=
+  ⟨⟨s.scopes, h.1, .refl _⟩, h.2.1⟩
 
 /-- `Steady` with the same flow: the step does not end the quantum (M10 part 2). -/
 def Still (s s' : State) : Prop := schedView s' = schedView s ∧ s'.flow = s.flow
 
-theorem Still.steady {s s' : State} (h : Still s s') : Steady s s' := ⟨h.1, .inl h.2⟩
+theorem Still.steady {s s' : State} (h : Still s s') : Steady s s' :=
+  ⟨⟨s.scopes, h.1, .refl _⟩, .inl h.2⟩
 
 theorem Calm.still {s s' : State} (h : Calm s s') : Still s s' := ⟨h.1, h.2.1⟩
 
@@ -1948,7 +1985,13 @@ theorem Still.trans {s1 s2 s3 : State} (h1 : Still s1 s2) (h2 : Still s2 s3) : S
   ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
 theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) : Steady s1 s3 := by
-  refine ⟨h2.1.trans h1.1, ?_⟩
+  refine ⟨?_, ?_⟩
+  · obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h1.view
+    obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := h2.view
+    refine ⟨s3.scopes, ?_, a9.trans b9⟩
+    simp only [schedView, Prod.mk.injEq]
+    exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, trivial, b6.trans a6,
+      b7.trans a7, b8.trans a8⟩
   rcases h2.2 with e2 | e2
   · rcases h1.2 with e1 | e1
     · exact .inl (e2.trans e1)
@@ -2031,6 +2074,11 @@ theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
     taskFrames s' = taskFrames s := by
   simp only [schedView, Prod.mk.injEq] at h
   unfold taskFrames; rw [h.1, h.2.1]
+
+/-- A `Steady` step keeps the frames of the other tasks. -/
+theorem Steady.taskFrames {s s' : State} (h : Steady s s') : taskFrames s' = taskFrames s := by
+  obtain ⟨h1, h2, -⟩ := h.view
+  unfold Weft.Safety.taskFrames; rw [h1, h2]
 
 /-- A state change that keeps the scheduler state and the flow. -/
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)

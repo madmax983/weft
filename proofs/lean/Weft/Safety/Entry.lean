@@ -381,6 +381,25 @@ structure EntryOk (env : Env) (b : BodyId) (cb : Body) : Prop where
   /-- The entry block is not a cleanup block. -/
   entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
 
+/-- The facts of `EntryOk` but `plain` (M10 part 3): the entry state of a frame
+(`entry_inv`) needs only these. A scope body has a scope capability local, which is not
+plain. -/
+structure EntryBase (env : Env) (b : BodyId) (cb : Body) : Prop where
+  body : env.prog.bodies[b]? = some cb
+  par : ∀ l ∈ cb.params.toList, (∃ n, (cb.locals[l]?.map (·.kind)) = some (.Param n)) ∨
+    isEnvL cb l = true
+  caps : cb.caps = #[]
+  kont : cb.kont = none
+  retEnv : isEnvL cb cb.ret = false
+  foreign : ∀ l, cb.foreign l = true → isEnvL cb l = true
+  ret : cb.ret < cb.locals.size
+  reg : NoRegion env b
+  entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
+
+theorem EntryOk.base {env : Env} {b : BodyId} {cb : Body} (h : EntryOk env b cb) :
+    EntryBase env b cb :=
+  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, h.foreign, h.ret, h.reg, h.entry⟩
+
 /-- The cells at the entry of a frame: the cells of the analysis, with no environment
 local. -/
 def entryC (cb : Body) : Cells := envClear cb cb.entryCells
@@ -388,7 +407,7 @@ def entryC (cb : Body) : Cells := envClear cb cb.entryCells
 /-- The values at the entry of a frame, with no environment local. -/
 def entryI (cb : Body) : Cells := envClear cb cb.entryInit
 
-theorem entry_has (env : Env) (b : BodyId) (cb : Body) (he : EntryOk env b cb) (j : LocalId)
+theorem entry_has (env : Env) (b : BodyId) (cb : Body) (he : EntryBase env b cb) (j : LocalId)
     (h : (entryC cb).has j = true) : j ∈ parsOf cb ∨ j = cb.ret := by
   have hne := envClear_noEnv h
   rw [entryC, envClear_has] at h
@@ -561,7 +580,7 @@ theorem argCells_param (cb : Body) (vs : List Val) (s : State) (l : LocalId) (a 
 with a view is an environment local, and the cells are the cells of the parameters and
 of the result. -/
 theorem envOk_entry {env : Env} {b : BodyId} {cb : Body} (henv : HEnv)
-    (P : Array (Option Addr) × State) (caps : Array Addr) (he : EntryOk env b cb)
+    (P : Array (Option Addr) × State) (caps : Array Addr) (he : EntryBase env b cb)
     (hP : ∀ l a, P.1[l]? = some (some a) → l ∈ parsOf cb) (hr : cb.ret < P.1.size) :
     EnvOk cb (entryFrame b cb henv P caps) := by
   refine ⟨rfl, fun l hl => ⟨envViews_env cb caps l hl, fun a ha => ?_⟩⟩
@@ -886,7 +905,7 @@ the cells and the values at the entry, and only new cells are its cells. The val
 the arguments are loose: the new cells own their buffers. -/
 theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame)
     (dest : Place) (next : Option BlockId) (vs : List Val) (s : State) (fs : List SFrame)
-    (hfs : s.frames = .code f :: fs) (he : EntryOk env b cb)
+    (hfs : s.frames = .code f :: fs) (he : EntryBase env b cb)
     (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = vs.length)
     (hty : ∀ x ∈ (parsOf cb).zip vs, ArgV tys cb s henv x.1 x.2) (hown : OwnInv s)
     (hL : Loose s vs) (hlt : ∀ a, IsCell s a → a < s.heap.size) (caps : Array Addr) :
@@ -1664,7 +1683,7 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   unfold Safe
   rw [run_callFn env fn d b cb vs dest (some n) s1 f ⟨fs, hfr1⟩ hd hdb he (by simpa using hlen)]
   dsimp only
-  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f.henv f dest (some n) vs s1 fs hfr1 he hinv1.ksz
+  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f.henv f dest (some n) vs s1 fs hfr1 he.base hinv1.ksz
     (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1 #[]
   exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
 
@@ -1763,7 +1782,7 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
   have hhe : h = f.henv := by
     rcases hc with ⟨-, -, -, -, -, he', -⟩ | ⟨-, -, -, -, -, -, -, he'⟩ <;> exact he'
   subst hhe
-  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f.henv f dest (some n) vs s1 fs hfr1 he hinv1.ksz
+  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f.henv f dest (some n) vs s1 fs hfr1 he.base hinv1.ksz
     (by simpa using hlen) hall hinv1.own (by simpa using hL) hlt1 vcaps
   exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
 

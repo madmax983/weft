@@ -312,7 +312,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
   have he := clause_entryOk hok
   have hw := withTop_same s g fs dest next hfr hp
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv (envWith env b (noKont cb)) tys b (noKont cb) henv g
-    dest next args s fs hfr he hks hlen hty hown hL hlt #[]
+    dest next args s fs hfr he.base hks hlen hty hown hL hlt #[]
   generalize hS : callState b (noKont cb) henv g dest next args s #[] = S at h1 h2 h3 h4 h5
   generalize hG0 : entryFrame b (noKont cb) henv
     (argCells (noKont cb) args (withTop s { g with pending := some ⟨dest, next⟩ })) #[] = G0

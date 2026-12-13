@@ -1753,6 +1753,22 @@ conjunct (the scopes do not get fewer), `SchedEq` a field `scopes` (equal), and
 `RestKeep.bg` takes the `Still` fact. ScopeWait needs `ScpsAt` (it reads the scope of
 the capability and gives UB on a bad id). Yield: 664 / 465, the same; 336 theorems.
 
+**As built (step 3c.2).** The `Scope` terminator is a step of the stack proof
+(`stack_scope` in `Stack.lean`, like `stack_handle`). `Steady s s'` now lets the step push
+scopes: the view of `s'` equals the view of `s` with another table `sc` of scopes, and
+`ScopesUp s.scopes sc` (no fewer scopes, no new scope failure). `ProgFrag` has a field
+`scope`: the scope body is a body of the fragment, `ScopeBodyOk` (new file `Scope.lean`:
+one parameter, the scope capability local of kind `ScopeCap` and type `.scp`, all other
+locals plain, no capabilities, no continuation, no environment), and its result fits the
+destination (`RetOk`). `Frag` has a field `sdests` (the destination is not an environment
+local). `EntryBase` is `EntryOk` without `plain`, so that `entry_inv` applies with a
+`ScopeCap` local: `noPars` removes it from the parameters, and `store_scp_inv` then adds
+its cell (`.scope sid`, `sid < size`). `WTerm` has a 4th case: a frame that waits at a
+`Scope` terminator. The Bool checks are `scopeBodyB`/`scopeB` in `ProgCheck.lean`.
+Yield: 698 scalar (a `Scope` terminator is now a leaf of the scalar fragment) / 465
+program, the same: each scope body of the corpus spawns a task (step 3d). 336 theorems;
+mutations m10j-m10l (scope destination, scope local kind, scope body in the fragment).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -439,10 +439,12 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [Bool.and_eq_true] at hops
     refine opsOk_uses bdg _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
       (mem_envOps hul ?_)
-    rcases hwt with ⟨callee, caps, u, hkg, -⟩ | ⟨hh, hd, u, hkg, -⟩ | ⟨kl, arg, u, hh, hd, hkg, -⟩
+    rcases hwt with ⟨callee, caps, u, hkg, -⟩ | ⟨hh, hd, u, hkg, -⟩ | ⟨kl, arg, u, hh, hd, hkg, -⟩ |
+      ⟨sc, sd, u, hkg, -⟩
     · exact hfragg.dests _ _ hblkg _ _ _ _ _ _ hkg
     · exact hfragg.hdests _ _ hblkg _ _ _ _ hkg
     · exact hfragg.rdests _ _ hblkg _ _ _ _ _ hkg
+    · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b0, hbc⟩ := hinvg.cell l hcl
   obtain ⟨-, old, ho, hcv⟩ := hinvg.live l b0 hbc
   have hfo : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)

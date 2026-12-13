@@ -8,6 +8,7 @@ to a waiting frame.
 import Weft.Safety.EntryMove
 import Weft.Safety.Push
 import Weft.Safety.Clause
+import Weft.Safety.Scope
 import Weft.Safety.Unwind
 
 namespace Weft.Safety
@@ -245,6 +246,14 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
             (ResumeAt tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
         FailOk env tys B e d ks ∨ RootOk env tys bd e d op dest)
+  /-- Each `Scope` of a body of `B` (M10 part 3) has a scope body of `B` of `ScopeBodyOk`,
+  whose result fits the destination. -/
+  scope : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
+    ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
+    (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
+    ∀ sc dest n u, blk.term.kind = .Scope sc dest n u →
+    ∃ sd cb scL, env.prog.scopes[sc]? = some sd ∧ dest.proj = #[] ∧ B sd.body ∧
+      ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),
@@ -272,9 +281,11 @@ def WTerm (env : Env) (b gb : BodyId) (k : TermKind) (args : Array Operand) (l :
   (∃ callee caps u, k = .Call callee args ⟨l, #[]⟩ caps (some n) u ∧ CalleeOf callee) ∨
   (∃ h hd u, k = .Handle h ⟨l, #[]⟩ n u ∧ env.prog.handlers[h]? = some hd ∧
     (hd.handled = b ∨ ClauseOf hd b) ∧ args = #[]) ∨
-  ∃ (kl : LocalId) (arg : Operand) (u : Option BlockId) (h : HandlerId) (hd : HandlerDecl),
+  (∃ (kl : LocalId) (arg : Operand) (u : Option BlockId) (h : HandlerId) (hd : HandlerDecl),
     k = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧ args = #[arg] ∧
-    env.prog.handlers[h]? = some hd ∧ (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb
+    env.prog.handlers[h]? = some hd ∧ (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb) ∨
+  (∃ sc sd u, k = .Scope sc ⟨l, #[]⟩ n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b ∧
+    args = #[])
 
 /-- The views of frame `f` of body `bd` with the frames `fs` below it (M7 part 2): the
 values of the view cells (`ViewVals`), and each view cell is a cell of a frame of `fs`,
@@ -2175,7 +2186,7 @@ theorem wterm_facts {env : Env} {b gb : BodyId} {k : TermKind} {args : Array Ope
     ∀ (ret : LocalId) (t : Cells), (t.run (k.initOps ret)).run (k.edgeOps n) =
       (t.run (args.toList.flatMap Operand.initOps)).run (setOps l) := by
   rcases h with ⟨callee, caps, u, rfl, hcal⟩ | ⟨hh, hd, u, rfl, -, -, rfl⟩ |
-      ⟨kl, arg, u, hh, hd, rfl, rfl, -, -, -⟩
+      ⟨kl, arg, u, hh, hd, rfl, rfl, -, -, -⟩ | ⟨sc, sd, u, rfl, -, -, rfl⟩
   · refine ⟨?_, by simp [TermKind.useOps, Place.useOps], by simp [TermKind.succs, TermKind.normalSuccs],
       by simp [TermKind.normalSuccs], fun ret t => ?_⟩
     · rcases hcal with ⟨fn, ty, rfl⟩ | ⟨x, rfl⟩
@@ -2196,6 +2207,9 @@ theorem wterm_facts {env : Env} {b gb : BodyId} {k : TermKind} {args : Array Ope
     rw [show List.foldl Cells.step t (Place.readOps ⟨kl, #[]⟩) = t from
       run_usesOnly t _ (usesOnly_readOps _)]
     simp [Place.writeOps]
+  · refine ⟨usesOnly_place _, by simp [TermKind.useOps, Place.useOps],
+      by simp [TermKind.succs, TermKind.normalSuccs], by simp [TermKind.normalSuccs], fun ret t => ?_⟩
+    simp [TermKind.initOps, TermKind.edgeOps, Place.writeOps, Cells.run]
 
 /-- A `Return` of the top frame to the frame that waits below it keeps the stack
 invariant: the caller gets the result in its destination local and goes on at the
@@ -2264,10 +2278,12 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [Bool.and_eq_true] at hops
     refine opsOk_uses bdg _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
       (mem_envOps hul ?_)
-    rcases hwt with ⟨callee, caps, u, hkg, -⟩ | ⟨hh, hd, u, hkg, -⟩ | ⟨kl, arg, u, hh, hd, hkg, -⟩
+    rcases hwt with ⟨callee, caps, u, hkg, -⟩ | ⟨hh, hd, u, hkg, -⟩ | ⟨kl, arg, u, hh, hd, hkg, -⟩ |
+      ⟨sc, sd, u, hkg, -⟩
     · exact hfragg.dests _ _ hblkg _ _ _ _ _ _ hkg
     · exact hfragg.hdests _ _ hblkg _ _ _ _ hkg
     · exact hfragg.rdests _ _ hblkg _ _ _ _ _ hkg
+    · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b, hbc⟩ := hinvg.cell l hcl
   obtain ⟨-, old, ho, -⟩ := hinvg.live l b hbc
   -- No cell of the callee is a cell of the caller or of a frame below it.
@@ -2647,16 +2663,6 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact inv_sub hinv (hC t hsub) (hI t' hsub') (hfrag.closed cb.entry t' ht')
 
-theorem envViews_plain {cb : Body} (h : ∀ l, isEnvL cb l = false) (caps : Array Addr) :
-    envViews cb caps = [] := by
-  unfold envViews
-  have : ∀ (xs : List Nat) (acc : List (LocalId × Array Addr)),
-      xs.foldl (fun vs l => if isEnvL cb l = true then (l, caps) :: vs else vs) acc = acc := by
-    intro xs; induction xs with
-    | nil => intro acc; rfl
-    | cons x xs ih => intro acc; simp only [List.foldl_cons, h x]; exact ih acc
-  exact this _ _
-
 /-- A frame with no view and a body with no environment local has good views. -/
 theorem viewsOk_nil {tys : Tys} {bd : Body} {s : State} {f : Frame} {fs : List SFrame}
     (hv : f.views = []) (he : ∀ l, isEnvL bd l = false) : ViewsOk tys bd s f fs := by
@@ -2827,6 +2833,172 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     · intro w hw l₁ l₂ a ha₁ ha₂
       exact hdf w hw l₁ l₂ a ((cellOf_code f l₁ a).mpr ((cellOf_code f1 l₁ a).mp ha₁)) ha₂
 
+
+/-- A `Scope` terminator of the top frame (M10 part 3, step 3c.2): no UB; the new stack
+has the frame of the scope body on top of a `scope` mark, on the frame that waits. The
+step makes a scope (`Steady` with a new scope) and keeps the continuations. -/
+theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
+    (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
+    (hch : f.chain = false) (hc : Chain env tys B ann s f.body f.henv ws)
+    (hd : List.Pairwise Disj s.frames) (hvw : ViewsOk tys bd s f ws) (blk : Block)
+    (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
+    (sc : ScopeId) (dest : Place) (n : BlockId) (u : Option BlockId)
+    (hk : blk.term.kind = .Scope sc dest n u)
+    (hnc : contFrames s = []) (hO : Others s) (hid : ∀ p ∈ f.henv, p.2 < s.nextId)
+    (hfo : f.owned = []) :
+    Safe (step env) s fun _ s' =>
+      (StackInv0 env tys B ann s' ∧ ContsSame s s' ∧ Steady s s' ∧ s'.flow = s.flow) ∧
+        OthersStep s s' := by
+  have htys := hat.tyEq
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  rw [hend] at hinv
+  have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+    rintro a (⟨w, hw, x, hx⟩ | ⟨w, hw, x, hx⟩)
+    · rw [hfr] at hw
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+      · exact chain_lt _ f.body hc w hw' x a hx
+    · exact lt_park hnc hO hw hx
+  obtain ⟨sd, cb, scL, hsd, hproj, hBc, hok, hro⟩ :=
+    hP.scope f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 sc dest n u hk
+  obtain ⟨l, pj⟩ := dest
+  simp only at hproj
+  subst hproj
+  refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
+  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
+  unfold Safe
+  rw [run_scope (tys := tys) env bd sc ⟨l, #[]⟩ n u s f ws sd cb scL hfr hsd hok]
+  dsimp only
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ :=
+    scope_entry env tys s f ws ⟨l, #[]⟩ n sd cb scL hfr hok hinv.ksz hinv.own hlt0
+  have hRv : schedView (scopeState s f ws ⟨l, #[]⟩ n sd cb scL) =
+      schedView { s with scopes := s.scopes.push { owner := s.cur, henv := f.henv } } := by
+    simp [scopeState, allocState, schedView]
+  have hRc : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).conts = s.conts := by
+    simp [scopeState, allocState]
+  have hRn : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).nextId = s.nextId := by
+    simp [scopeState, allocState]
+  have hRf : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).flow = s.flow := by
+    simp [scopeState, allocState]
+  have hRsc : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).scopes =
+      s.scopes.push { owner := s.cur, henv := f.henv } := by
+    simp [scopeState, allocState]
+  have hcs : ContsSame s (scopeState s f ws ⟨l, #[]⟩ n sd cb scL) :=
+    contsSame_of_eq hRc (by
+      have := taskFrames_of_view hRv
+      rw [this]; rfl)
+  generalize hR : scopeState s f ws ⟨l, #[]⟩ n sd cb scL = R at h1 h2 h3 h4 h6 hRv hRc hRn hRf hRsc hcs
+  generalize hG : sFrame sd.body cb f.henv scL s.heap.size = G at h1 h2 h5
+  have hGb : G.body = sd.body := by rw [← hG]; rfl
+  have hGh : G.henv = f.henv := by rw [← hG]; rfl
+  have hsco : s.scopes.size ≤ R.scopes.size := by rw [hRsc]; simp
+  have hcapk : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s R a ∧ R.capture.getD a false = true := by
+    intro a hca
+    obtain ⟨e1, -, e3⟩ := h4 a (lt_of_capture hinv.own hca)
+    exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩
+  have hsteady : Steady s R :=
+    ⟨⟨_, hRv, .push _ _ rfl⟩, .inl hRf⟩
+  have hOS : OthersStep s R := by
+    refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
+      ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
+        fun _ h => h.keep hcs, hsco⟩⟩
+    · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
+      exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
+    · rw [h2, hcs.frames] at hw
+      rcases List.mem_append.mp hw with hw | hw
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inr (h5 l' a ((cellOf_code G l' a).mp ha))
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [SFrame.cellOf] at ha
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..), l',
+            (cellOf_code f l' a).mpr ((cellOf_code _ l' a).mp ha)⟩
+        · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l',
+            ha⟩
+      · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
+  suffices h0 : StackInv0 env tys B ann R from ⟨⟨h0, hcs, hsteady, hRf⟩, hOS⟩
+  let f1 : Frame := { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }
+  have hlt := chain_lt _ f.body hc
+  have hks : R.kept.size ≤ R.heap.size := h1.ksz
+  have hfl : ∀ (l' : LocalId) (a : Addr), f.cells[l']? = some (some a) → a < s.heap.size :=
+    fun l' a ha => addr_lt hinv ha
+  have hd0 := hfr ▸ hd
+  have hdf : ∀ w ∈ ws, Disj (.code f) w := (List.pairwise_cons.mp hd0).1
+  have hbelow : ∀ w ∈ ws, ∀ (l' : LocalId) (a : Addr), w.cellOf l' = some a →
+      Keeps s R a ∧ R.kept.getD a false = s.kept.getD a false := by
+    intro w hw l' a ha
+    obtain ⟨e1, e2, -⟩ := h4 a (hlt w hw l' a ha)
+    exact ⟨keeps_of_eq e1, e2⟩
+  have hsub : ∀ w ∈ ws, w ∈ R.frames := fun w hw => by
+    rw [h2]
+    exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
+  have hGv : G.views = [] := by rw [← hG]; rfl
+  -- The frame that waits at the `Scope` keeps its invariant.
+  have hf1inv : FrameInv tys bd { R with frames := .code f1 :: ws } f1
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run ((#[] : Array Operand).toList.flatMap
+        Operand.initOps)) := by
+    have hf1mem : SFrame.code f1 ∈ R.frames := by
+      rw [h2]
+      exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    have h1' := inv_keep (s' := { R with frames := .code f :: ws }) hinv ⟨ws, rfl⟩
+      (fun l' a ha => by
+        obtain ⟨e1, e2, -⟩ := h4 a (hfl l' a ha)
+        exact ⟨keeps_of_eq e1, e2⟩) hks
+      (by rw [hfr])
+      (fun w hw l' b hb => keeps_of_eq (h4 b (hlt w (by rw [hfr] at hw; exact hw) l' b hb)).1)
+      (own_sub h1.own rfl rfl rfl fun a ⟨w, hw, l', hl⟩ => by
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact ⟨.code f1, hf1mem, l', hl⟩
+        · exact ⟨w, hsub w hw, l', hl⟩)
+      (fun a hc => hcapk a hc)
+      (fun _ _ _ => linKeepAt_of_eq h6) (hct := by rw [hRc]; exact Nat.le_refl _) (hsc := hsco)
+    exact inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
+      rfl rfl rfl rfl rfl rfl rfl (hsc := Nat.le_refl _)
+  have hW : Waits env tys B ann R f1 ws G.body := by
+    refine ⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[], l, n, cb, hb, hblk, hc0, hi0, hcl, hend,
+      .inr (.inr (.inr ⟨sc, sd, u, hk, hsd, hGb.symm, rfl⟩)), rfl, hch, hGb ▸ hok.body, hro,
+      hf1inv⟩
+    rw [hb] at hb'; cases hb'
+    exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
+      hcapk
+  refine ⟨G, .scope s.scopes.size :: .code f1 :: ws, cb, h2, hGb ▸ hBc,
+    hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
+    ⟨hW, ⟨bd, blk, sc, ⟨l, #[]⟩, n, u, hb, hblk, hk⟩, hGh, ?_⟩, ?_,
+    viewsOk_nil hGv hok.isEnv,
+    (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
+    fun p hp => by rw [hGh] at hp; rw [hRn]; exact hid p hp,
+    by rw [← hG]; rfl⟩
+  · -- The frame of the scope body at its entry.
+    have hfc := (frag_unique hP sd.body cb hBc hok.body).1
+    exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
+      (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_sEntryC hok ht)
+      (fun t ht => sub_sEntryI hok ht) h1
+  · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
+      (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by rw [hRc]; exact Nat.le_refl _)
+      (by rw [hRn]; exact Nat.le_refl _) (fun _ h => h.keep hcs) hsco
+  · -- No two frames have a cell in common.
+    rw [h2]
+    have hG5 : ∀ (l' : LocalId) (a : Addr), (SFrame.code G).cellOf l' = some a → s.heap.size ≤ a :=
+      fun l' a ha => h5 l' a ((cellOf_code G l' a).mp ha)
+    refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_,
+      List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd0).2⟩⟩⟩
+    · intro w hw l₁ l₂ a ha₁ ha₂
+      have hge := hG5 l₁ a ha₁
+      rcases List.mem_cons.mp hw with rfl | hw
+      · simp [SFrame.cellOf] at ha₂
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact absurd (hfl l₂ a ((cellOf_code f1 l₂ a).mp ha₂)) (Nat.not_lt.mpr hge)
+      · exact absurd (hlt w hw l₂ a ha₂) (Nat.not_lt.mpr hge)
+    · intro w _ l₁ l₂ a ha₁ _
+      simp [SFrame.cellOf] at ha₁
+    · intro w hw l₁ l₂ a ha₁ ha₂
+      exact hdf w hw l₁ l₂ a ((cellOf_code f l₁ a).mpr ((cellOf_code f1 l₁ a).mp ha₁)) ha₂
+
 /-- No scope has a failure (first cut of M10 part 3: a program of the fragment that uses
 scopes does not abort, so no child fails). Then `checkInterrupt` finds no scope to unwind. -/
 def ScopesOk (s : State) : Prop := ∀ (x : Nat) (sc : ScopeRec), s.scopes[x]? = some sc → sc.failure = none
@@ -2837,6 +3009,9 @@ theorem ScopesOk.of_view {s s' : State} (hv : schedView s' = schedView s) (h : S
   simp only [schedView, Prod.mk.injEq] at hv
   rw [hv.2.2.2.2.2.1] at e
   exact h x sc e
+
+theorem ScopesOk.of_steady {s s' : State} (hv : Steady s s') (h : ScopesOk s) :
+    ScopesOk s' := hv.view.2.2.2.2.2.2.2.2.2 h
 
 /-- The goal of `checkInterrupt` at a `scope` frame: no scope has a failure (`h :
 ScopesOk _`), so the frame gives no scope to unwind. -/
@@ -3389,9 +3564,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
-      .inr (.inr ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,
+      .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,
         hb'.imp (fun e => hhb.trans e.symm) id,
-        ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩), by rw [← hf1], by rw [← hf1]; exact hch, hbody, hro,
+        ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)), by rw [← hf1], by rw [← hf1]; exact hch, hbody, hro,
       by rw [← hf1] at hf1inv ⊢; exact hf1inv⟩
     rw [hf1b, hb] at hb'; cases hb'
     rw [← hws]
@@ -3571,7 +3746,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     have e3 := hcm.nextId
     rw [h3nid] at e3
     omega
-  · refine ⟨by rw [hcm.1, h3sv, _hcm1.1], ?_⟩
+  · refine ⟨⟨s.scopes, by rw [hcm.1, h3sv, _hcm1.1], .refl _⟩, ?_⟩
     rcases hcm.2.1 with e | e
     · rw [e, h3flow]; exact .inl _hcm1.2.1
     · exact .inr e
@@ -3591,12 +3766,18 @@ def AtPerform (env : Env) (s : State) : Prop :=
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Perform cap op args dest n u
 
+/-- The top frame is at the end of a block whose terminator is a `Scope` (M10 part 3). -/
+def AtScopeT (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk sc dest n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Scope sc dest n u
+
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
-a `perform`. -/
+a `perform` and not at a `Scope`. -/
 theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
-    (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s)
+    (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
     (hO : Others s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
@@ -3659,6 +3840,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         dest n u hkd _
     | Perform cap op args dest n u =>
       exact absurd ⟨f, ws, bd, blk, cap, op, args, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnp
+    | Scope sc dest n u =>
+      exact absurd ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnsc
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by

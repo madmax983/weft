@@ -252,6 +252,11 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
         (linOf tys bd dest.local).isSome)
+  -- A `Scope` (M10 part 3): the result of the scope body goes to a whole local.
+  | .Scope _ dest _ _ =>
+    dest.proj.isEmpty &&
+      ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
+        (linOf tys bd dest.local).isSome)
   -- A `resume` of a whole continuation local with a value (M9 step B.2): the argument has
   -- a shape, and the result goes to a whole local.
   | .Resume ⟨kl, pk⟩ arg dest _ _ =>
@@ -266,7 +271,7 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. => true
+  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A
@@ -512,6 +517,9 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   /-- The destination of a `perform` is not an environment local (M9). -/
   pdests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
     ∀ cap op args d n u, blk.term.kind = .Perform cap op args d n u → isEnvL bd d.local = false
+  /-- The destination of a `Scope` is not an environment local (M10 part 3). -/
+  sdests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
+    ∀ sc d n u, blk.term.kind = .Scope sc d n u → isEnvL bd d.local = false
   /-- The result local is not an environment local (M7 part 5). -/
   ret : isEnvL bd bd.ret = false
 
@@ -799,8 +807,8 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
     | _ => true) &&
   (bd.blocks.toList.all fun blk => !blk.term.kind.succs.contains bd.entry) &&
   (bd.blocks.toList.all fun blk => match blk.term.kind with
-    | .Call _ _ d _ _ _ | .Handle _ d _ _ | .Resume _ _ d _ _ | .Perform _ _ _ d _ _ =>
-      !isEnvL bd d.local
+    | .Call _ _ d _ _ _ | .Handle _ d _ _ | .Resume _ _ d _ _ | .Perform _ _ _ d _ _
+    | .Scope _ d _ _ => !isEnvL bd d.local
     | _ => true) &&
   !isEnvL bd bd.ret
 
@@ -811,7 +819,12 @@ theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd 
   refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?blocks, fun b i0 hi0 => ?closed,
     fun b blk hblk hm => ?entry, fun b blk hblk callee args d caps n u hkd => ?dests,
     fun b blk hblk h d n u hkd => ?hdests, fun b blk hblk kont arg d n u hkd => ?rdests,
-    fun b blk hblk cap op args d n u hkd => ?pdests, by simpa using hrt⟩
+    fun b blk hblk cap op args d n u hkd => ?pdests, fun b blk hblk sc d n u hkd => ?sdests,
+    by simpa using hrt⟩
+  case sdests =>
+    have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+    rw [hkd] at this
+    simpa using this
   case rdests =>
     have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
     rw [hkd] at this
