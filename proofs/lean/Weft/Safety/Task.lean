@@ -99,9 +99,9 @@ def EndEq (s s' : State) : Prop :=
 
 /-- What the end of the running task keeps for the stacks of the other tasks (M10
 part 2): their cells keep their values, the facts of `BgKeep`, the ownership
-invariant, and the bound of the `kept` table. -/
+invariant, the bound of the `kept` table, and no fresh continuation. -/
 def EndKeep (s s' : State) : Prop :=
-  OthersKept s s' ∧ BgKeep s s' ∧ OwnInv s' ∧ s'.kept.size ≤ s'.heap.size
+  OthersKept s s' ∧ BgKeep s s' ∧ OwnInv s' ∧ s'.kept.size ≤ s'.heap.size ∧ NoFresh s'
 
 /-- `taskFrames` reads only the task records and the running task. -/
 theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur) :
@@ -112,14 +112,15 @@ theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur =
 `s2` after the pop. -/
 theorem endKeep_of_eq {s s2 s' : State} (hE : Ended s2 s' ∧ EndEq s2 s')
     (hOK : OthersKept s s2) (hbg : BgKeep s s2) (hown : OwnInv s2)
-    (hks : s2.kept.size ≤ s2.heap.size) :
+    (hks : s2.kept.size ≤ s2.heap.size) (hnf : NoFresh s2) :
     EndKeep s s' := by
   obtain ⟨⟨hfr, -, hev, r, htk⟩, hh, hk, hcp, hli, hct, hn⟩ := hE
   have hcur : s'.cur = s2.cur := congrArg (·.1) hev
   have hT : taskFrames s' = taskFrames s2 := by
     rw [taskFrames_congr (s := { s2 with tasks := s2.tasks.modify s2.cur (doneTask r) }) htk hcur,
       taskFrames_modify_cur]
-  refine ⟨fun w hw l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_⟩, ?_, ?_⟩
+  refine ⟨fun w hw l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_⟩, ?_, ?_,
+    fun k r h => hnf k r (by rw [← hct]; exact h)⟩
   · obtain ⟨h1, h2, h3⟩ := hOK w hw l a ha
     refine ⟨?_, by rw [hk]; exact h2, fun v hv hl => linLive_of_eq hli (h3 v hv hl)⟩
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
@@ -324,14 +325,15 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun i x hx => hnb i x (ht2 ▸ hx))) ?_
   rintro _ s' ⟨⟨h1, h2, h3, w, h4⟩, hE⟩
   exact ⟨⟨h1, h2, h3.trans he2, w, by rw [h4, ht2, hc2]⟩,
-    endKeep_of_eq ⟨⟨h1, h2, h3, w, h4⟩, hE⟩ hOK hbg hownP (by rw [hPk, hPs]; exact hinv.ksz)⟩
+    endKeep_of_eq ⟨⟨h1, h2, h3, w, h4⟩, hE⟩ hOK hbg hownP (by rw [hPk, hPs]; exact hinv.ksz)
+      fun k r h => hnf k r (by rw [← hPct]; exact h)⟩
 
 /-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
 with the result of the unwinding. -/
 theorem unwEnd_safe (env : Env) (s : State) (r : TaskRes) (pre : Bool)
     (hfr : s.frames = [.unwind [] [] (.finish r) pre []]) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hsc : t.scope = none) (hnb : NoBlocked s)
-    (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) :
+    (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) (hnf : NoFresh s) :
     Safe (step env) s fun _ s' => Ended s s' ∧ EndKeep s s' := by
   have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
@@ -352,7 +354,7 @@ theorem unwEnd_safe (env : Env) (s : State) (r : TaskRes) (pre : Bool)
       List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get, ht, beq_self_eq_true]
     rw [run_wakeWaiters]
     · exact ⟨⟨rfl, rfl, rfl, r, rfl⟩, endKeep_of_eq (s2 := s) ⟨⟨rfl, rfl, rfl, r, rfl⟩, rfl, rfl, rfl, rfl, rfl,
-        rfl⟩ hOK hbg hown hks⟩
+        rfl⟩ hOK hbg hown hks hnf⟩
     · exact hnb'
 
 /-- The step from `s` to `s'` blocked the task at a call of `sleep` (M10 part 1): the
@@ -392,7 +394,13 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp at hfr'
       exact ⟨r, hfr'.2.1⟩
     subst hr
-    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb (stackInv_own hs).1 (stackInv_own hs).2) fun _ _ h => Or.inr (.inl h)
+    have hnf : NoFresh s := by
+      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+        ⟨r, ⟨fs, ⟨_, -, hU⟩ | ⟨_, hfr', -⟩⟩, -⟩ |
+        ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩
+      all_goals first | exact hU.nf | (rw [hfr] at hfr'; simp at hfr')
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb (stackInv_own hs).1
+      (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO) fun _ _ h => Or.inl h
 
