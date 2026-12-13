@@ -4935,7 +4935,10 @@ fn copy_clo_binds<'g>(
                 d.uses.push(i);
             }
         }
-        d.instr = EmbedInstr::MkClosure { clo: k, caps: caps.clone() };
+        d.instr = EmbedInstr::MkClosure {
+            clo: k,
+            caps: caps.clone(),
+        };
         ends.retain(|&(n, v)| !(n == c && (v == k || caps.iter().any(|x| x.0 == v))));
         res.extend(binds.into_iter().map(|b| (c, b)));
     }

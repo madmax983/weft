@@ -354,6 +354,8 @@ fn quiet(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x: us
     ensures
         res ==> spec_quiet(*f, *b, *r, x as int, q as int),
 {
+    // `r` is a part of the postcondition only.
+    let _ = r;
     let k = &b.nodes[x].kill;
     let d = &f.nodes[q];
     let mut j: usize = 0;
@@ -578,6 +580,8 @@ fn node_ok(
     ensures
         res ==> spec_node_ok(*f, *b, *r, p as int),
 {
+    // `img` is a part of the invariants only.
+    let _ = img;
     let Some(m) = r.node_of[p] else {
         return false;
     };
