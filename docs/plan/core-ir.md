@@ -15809,6 +15809,49 @@ the check fails.
 Coverage (on main 99cfab8c): borrowing 4984 to 4985, both 4728 to 4729,
 functions 2331 to 2332, the soundness gap 32 to 31. 0 disagreements.
 
+### Values that move into a block that starts a task (track P)
+
+The bucket "a linear value with no on abort that moves where a task
+starts" had 3 bodies in the soundness gap: `163_task_starts`
+`block_then_task`, `closure_then_task` and `clause_then_task`. The node
+that runs a block (`with_timeout`), a closure (`f()`) or a clause
+(`give(tx)`) moves a linear value with no `on abort` into it. The block
+then consumes the value and starts a task that captures no linear value.
+The facts put `spawned_at` at the node, because the code that the node
+runs starts the task. The glue (`task_moves` in `factgen/eff_embed.rs`)
+put such a body out.
+
+The value is correctly refused or accepted as follows. A scope can cancel
+a task before it runs. Then only the closure of the task goes away. Here
+that closure holds no linear value with no `on abort`, so a cancel loses
+no such value. The value goes into the block, and the block runs in the
+task of the body. The island of the block has a mirror of its own, and
+that mirror decides what the block does with the value. The task rule of
+W0602 (`flows_linear::spec_abort_task`) needs a task of the node that
+captures a linear value with no `on abort`, so it does not hold, and the
+checker gives no W0602 there. `eff_refines` checks the abort of a task
+start (`spec_task_ok`) only under that premise. So the body is accepted.
+
+The fix is glue, behind the guard (`relaxed` in `one_body`): at such a
+node the stub consumes the values, as at a node that starts no task. If
+`eff_check` fails on the mirror, the body is out with the reason of
+before, and `eff_refines` decides as before. A task that captures a linear
+value with no `on abort` that does not move at its node stays out. No
+model change and no new theorem.
+
+Corpus diff: only the 3 bodies change (proved). The bad cases
+`block_starts_task` and `closure_starts_task` (a task captures `tx`) stay
+rejections with W0602.
+
+Test: `a_value_that_moves_into_a_block_that_starts_a_task_is_in_the_fragment`
+(`crates/weft-check/tests/eff_embed.rs`). The mutations of the test make
+the check fail on each accepted body. The guard: `block_starts_task`
+stays a rejection.
+
+Coverage (on main 5ff72605 with #313): effects 5242 to 5245, both 4734 to
+4737, functions 2336 to 2339, the soundness gap 28 to 25. 0
+disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
