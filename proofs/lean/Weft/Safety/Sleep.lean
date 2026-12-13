@@ -381,7 +381,8 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : SleepInv env tys B ann s) (hO : Others s) :
     Safe (deliver env .unit) s fun _ s' =>
-      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s') ∧ OthersStep s s' := by
+      (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s') ∧ OthersStep s s') ∧
+        PreMoveS env tys s' := by
   obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
@@ -395,21 +396,24 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hxs, hfr] at htl
   simp only [List.tail_cons] at htl
   subst htl
-  refine ⟨⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
+  have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
+    rcases hgv.2.2.2 with h' | ⟨blk', hblk', hs⟩
+    · rcases hpm with h | h
+      · exact .inl (by rw [h']; exact h)
+      · exact .inr h
+    · exact .inl fun he => hfrag.entry _ _ hblk' (he ▸ hs)
+  refine ⟨⟨⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) _hcm.conts.frames,
-    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft⟩
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft⟩,
+    preMoveS_top hxs (hgb ▸ hb) hpmS⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
     (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) hgv hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgch ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo⟩
-  rcases hgv.2.2.2 with h' | ⟨blk', hblk', hs⟩
-  · rcases hpm with h | h
-    · exact .inl (by rw [h']; exact h)
-    · exact .inr (entryLoose_noVec h)
-  · exact .inl fun he => hfrag.entry _ _ hblk' (he ▸ hs)
+  exact hpmS.imp id entryLoose_noVec
 
 /-- `SleepInv` does not depend on the parts of the state that the scheduler changes. -/
 theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}

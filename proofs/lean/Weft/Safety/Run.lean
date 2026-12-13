@@ -496,7 +496,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
     (Nat.le_refl _)
   refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2
     (others_nil (taskFrames_size_one (s := S2) rfl hcur))) ?_
-  rintro _ s' ⟨⟨⟨h0, hnf⟩, hc⟩, -⟩
+  rintro _ s' ⟨⟨⟨⟨h0, hnf⟩, hc⟩, -⟩, -⟩
   have hv := hc.1
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨hvt, hvc, hvq, hvs, hvtm, -, -, -, hve⟩ := hv

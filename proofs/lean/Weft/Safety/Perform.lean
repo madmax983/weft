@@ -223,7 +223,8 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hR : RootAt env tys ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hO : Others s) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, i0', e, d, hfr', hb', hblk, hst, hkd,
@@ -757,21 +758,23 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hO : Others s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
-        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s')) := by
+        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu, hks⟩ | hD
   · by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
-      rintro _ s' ⟨⟨h0', hcm⟩, hOS⟩
+      rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
       have hnf' := hnf.keep hcm.conts
-      exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady, .inr ⟨h0', hnf'⟩⟩
+      exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
+        hpf.imp id fun h => ⟨h0', hnf', h⟩⟩
     by_cases hap : AtPerform env s
     · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht hO)
         fun _ _ h => ⟨⟨.inr (h.1.1.imp id .inl), h.1.2.steady⟩,
           others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hO) ?_
-    rintro _ s' ⟨⟨h0', hcm⟩, hOS⟩
+    rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
-    exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady, .inr ⟨h0', hnf'⟩⟩
+    exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
+      hpf.imp id fun h => ⟨h0', hnf', h⟩⟩
   · by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
     · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hO hk0)
@@ -781,7 +784,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
     · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR)
-        fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, others_ok hO h.2 h.1.2, .inr h.1.1⟩
+        fun _ _ h => ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
+          .inr ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
@@ -791,7 +795,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s
     · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex)
-        fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, h.2, .inr h.1.1⟩
+        fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
+          .inr ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩, .inl h.1.2.2⟩

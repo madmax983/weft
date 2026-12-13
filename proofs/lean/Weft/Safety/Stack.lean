@@ -417,6 +417,29 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
       Chain env tys B ann s g.body g.henv fs
   | _, _, _ => False
 
+/-- The top frame of the stack is not at the entry block of a body with a `Vec` field
+in its environment: the strong form of `PreMove`, which needs no look at the heap. -/
+def PreMoveS (env : Env) (tys : Tys) (s : State) : Prop :=
+  ∀ f ws bd, s.frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
+    f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)
+
+/-- The top frame `g` of `s` is not at the entry block of its body `bd`, or `bd` has no
+`Vec` field: `PreMoveS`. -/
+theorem preMoveS_top {env : Env} {tys : Tys} {s : State} {g : Frame} {xs : List SFrame}
+    {bd : Body} (hfr : s.frames = .code g :: xs) (hb : env.prog.bodies[g.body]? = some bd)
+    (h : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) :
+    PreMoveS env tys s := by
+  intro f ws bd' hf hb'
+  rw [hfr] at hf
+  cases hf
+  rw [hb] at hb'; cases hb'
+  exact h
+
+/-- A step that keeps the flow, or ends with the strong `PreMove` (M10 part 2): a task
+that a step preempts is not at the entry block of a body with a `Vec` field. -/
+def FlowPM (env : Env) (tys : Tys) (s s' : State) : Prop :=
+  s'.flow = s.flow ∨ PreMoveS env tys s'
+
 /-- The top frame `f` is not at the entry block of its body, or each `Vec` field of its
 view is a loose cell (M7 part 5). -/
 def PreMove (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop :=
@@ -1173,7 +1196,8 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
       (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
         g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
       FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   refine safe_mono _ s _ _ hstep ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc, hgv⟩, hft⟩
   have _hcm : CalmP s s' := hft.2.2.2.1
@@ -1188,22 +1212,24 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
       bgKeep_of_footP hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own hfr
         (fun b ⟨a, ha, hm⟩ => hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own.capB a b ha hm)
         hft⟩
-  refine ⟨⟨?_, hft.2.2.2.1⟩, hOS⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
   rw [hxs, hfr] at htl
   simp only [List.tail_cons] at htl
   subst htl
+  have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
+    rcases hgv.2.2.2 with h' | ⟨blk, hblk, hs⟩
+    · rcases hpm with h | h
+      · exact .inl (by rw [h']; exact h)
+      · exact .inr h
+    · exact .inl fun he => hfe _ _ hblk (he ▸ hs)
+  refine ⟨⟨⟨?_, hft.2.2.2.1⟩, hOS⟩, .inr (preMoveS_top hxs (hgb ▸ hb) hpmS)⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw hnew hgv hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgc ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo⟩
-  rcases hgv.2.2.2 with h' | ⟨blk, hblk, hs⟩
-  · rcases hpm with h | h
-    · exact .inl (by rw [h']; exact h)
-    · exact .inr (entryLoose_noVec h)
-  · exact .inl fun he => hfe _ _ hblk (he ▸ hs)
+  exact hpmS.imp id entryLoose_noVec
 
 /-- A step of the top frame inside its body keeps the stack invariant. -/
 theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -1217,7 +1243,8 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
     (hnc : contFrames s = []) (hO : Others s) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   -- Each cell of the stack is an address of the heap.
   have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
     obtain ⟨_, _, ⟨_, _, _, _, _, _, _, _, hinv⟩, _⟩ := id hat
@@ -1520,7 +1547,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnc : contFrames s = []) (hO : Others s)
     (hns : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
       ¬ SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   have htys := hat.tyEq
   have hat1 := hat
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
@@ -1668,7 +1696,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l',
           ha⟩
     · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
-  suffices h0 : StackInv0 env tys B ann s' from ⟨⟨h0, _hcm.p⟩, hOS⟩
+  suffices h0 : StackInv0 env tys B ann s' from ⟨⟨⟨h0, _hcm.p⟩, hOS⟩, .inl _hcm.2.1⟩
   refine ⟨G, .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws, cb, hfr', hGb ▸ hBc,
     hGb ▸ he.body, ?_, by rw [← hGdef]; rfl, ?_, ?_, ?_,
     .inr (fun l c hl j hj e he' => by
@@ -1739,7 +1767,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     (n : Option BlockId) (u : Option BlockId)
     (hk : blk.term.kind = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps n u)
     (hnc : contFrames s = []) (hO : Others s) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   have htys := hat.tyEq
   have hat1 := hat
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
@@ -1837,7 +1866,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l',
           ha⟩
     · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
-  suffices h0 : StackInv0 env tys B ann s' from ⟨⟨h0, _hcm.p⟩, hOS⟩
+  suffices h0 : StackInv0 env tys B ann s' from ⟨⟨⟨h0, _hcm.p⟩, hOS⟩, .inl _hcm.2.1⟩
   refine ⟨G, .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws, cb, hfr', hGb ▸ hBc,
     hGb ▸ he.body, ?_, by rw [← hGdef]; rfl, ?_, ?_, ?_,
     .inr (fun l c hl j hj e he' => by
@@ -2108,7 +2137,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (hk : blk.term.kind = .Return)
     (hnc : contFrames s = []) (hO : Others s) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -2491,7 +2521,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
             (cellOf_code g l' x).mpr ((cellOf_code _ l' x).mp hx)⟩
         · exact .inl ⟨w, List.mem_append_left _ (hsubm _ (List.mem_cons_of_mem _ hw)), l', hx⟩
       · exact .inl ⟨w, List.mem_append_right _ hw, l', hx⟩
-  suffices h0 : StackInv0 env tys B ann s' from ⟨⟨h0, hcm⟩, hOS⟩
+  have hne : n ≠ bdg.entry := fun e => hfragg.entry _ _ hblkg (by
+    show bdg.entry ∈ blkg.term.kind.succs
+    rw [← e]; exact hn1)
+  suffices h0 : StackInv0 env tys B ann s' from
+    ⟨⟨⟨h0, hcm⟩, hOS⟩, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
       Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_⟩
@@ -2503,11 +2537,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩
   · refine ⟨views_keep (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
-      (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl fun e => ?_,
+      (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcm.nextId, hwog⟩
-    exact hfragg.entry _ _ hblkg (by
-      show bdg.entry ∈ blkg.term.kind.succs
-      rw [← e]; exact hn1)
 
 /-- The top frame is the last frame and returns: the task ends (out of stage M5). -/
 def LastReturn (env : Env) (s : State) : Prop :=
@@ -2567,7 +2598,8 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hk : blk.term.kind = .Handle h dest n u)
     (hnc : contFrames s = []) (hO : Others s) (hid : ∀ p ∈ f.henv, p.2 < s.nextId)
     (hfo : f.owned = []) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -2618,7 +2650,7 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l',
             ha⟩
       · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
-  suffices h0 : StackInv0 env tys B ann R from ⟨⟨h0, hcalm.p⟩, hOS⟩
+  suffices h0 : StackInv0 env tys B ann R from ⟨⟨⟨h0, hcalm.p⟩, hOS⟩, .inl hcalm.2.1⟩
   let f1 : Frame := { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }
   have hlt := chain_lt _ f.body hc
   have hks : R.kept.size ≤ R.heap.size := h1.ksz
@@ -2971,7 +3003,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' =>
-      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersStep s s' := by
+      (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersStep s s') ∧
+        PreMoveS env tys s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
@@ -3410,7 +3443,10 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨h1, h2⟩ := hcap3 a ha
       obtain ⟨h3, h4⟩ := hkc4 a h2
       exact ⟨keeps_trans h1 h3, h4⟩
-  refine ⟨?_, hOS⟩
+  have hne0 : n0 ≠ bd0.entry := fun e => hfrag0.entry _ _ hblk0 (by
+    show bd0.entry ∈ blk0.term.kind.succs
+    rw [← e]; exact hn1)
+  refine ⟨⟨?_, hOS⟩, preMoveS_top hxs hb0 (.inl hne0)⟩
   refine ⟨⟨⟨{ f0 with pending := none, chain := false, block := n0, stmt := 0 },
     Q ++ .handle i c o :: .code f1 :: .clause k' :: .code g :: fs, bd0, hxs, hB0, hb0,
     ⟨hb0, hrg, ⟨bd0.blocks[n0], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
@@ -3425,9 +3461,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact List.pairwise_cons.mpr ⟨fun w hw => hdf0 w hw, (List.pairwise_cons.mp hd3).2⟩
   · exact views_keep (viewsOk_mono (hvw0 bd0 hb0) hmem3) rfl (fun x a hx => .inl ⟨x, hx⟩)
       (fun w hw y a hy => (hkx w hw y a hy).1) hkc4
-  · exact .inl fun e => hfrag0.entry _ _ hblk0 (by
-      show bd0.entry ∈ blk0.term.kind.succs
-      rw [← e]; exact hn1)
+  · exact .inl hne0
   · intro p hp
     have e1 := hid0 p hp
     have e2 := _hcm1.nextId
@@ -3461,7 +3495,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s)
     (hO : Others s) :
-    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := hs
   obtain ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, -⟩ := hat.pos

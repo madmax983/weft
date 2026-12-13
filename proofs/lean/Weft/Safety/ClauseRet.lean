@@ -416,7 +416,8 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hbd : env.prog.bodies[g.body]? = some bdg) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
     (hkl : kindOf tys bdg l = some kv) (hvk : ValOk kv v) (htys : env.tys = tys)
     (hO : Others s) :
-    Safe (deliver env v) s fun _ s' => (StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s' := by
+    Safe (deliver env v) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧
+      OthersStep s s') ∧ PreMoveS env tys s' := by
   obtain ⟨hvg, hBg, hwog, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
@@ -479,7 +480,10 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw),
             y, hy⟩
       · exact .inl ⟨w, List.mem_append_right _ hw, y, hy⟩
-  refine ⟨⟨?_, hcm⟩, hOS⟩
+  have hne : n ≠ bdg.entry := fun e => hfragg.entry _ _ hblkg (by
+    show bdg.entry ∈ blkg.term.kind.succs
+    rw [← e]; exact hn1)
+  refine ⟨⟨⟨?_, hcm⟩, hOS⟩, preMoveS_top hxs hbd (.inl hne)⟩
   -- The frame at its next block.
   obtain ⟨t, ht, hsub⟩ := hsucc n hn1
   obtain ⟨-, -, hisucc⟩ := (hbeg ▸ hfragg.init.2.2 g.block hltg) i0g hi0g
@@ -516,11 +520,8 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr] at hd
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg w hw, (List.pairwise_cons.mp hd).2⟩
   · refine ⟨views_keep (hvg bdg hbd) rfl (fun l' x hx => .inl ⟨l', hx⟩)
-      (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl fun e => ?_,
+      (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcm.nextId, hwog⟩
-    exact hfragg.entry _ _ hblkg (by
-      show bdg.entry ∈ blkg.term.kind.succs
-      rw [← e]; exact hn1)
 
 /-- The real state of an unwinding on the frames `rest` has the ownership invariant. -/
 theorem unwInvR_own {env : Env} {after : After} {rest : List SFrame} {s : State}
@@ -603,7 +604,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = []) :
     Safe (step env) s fun _ s' =>
       ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
-        BgKeep s s' := by
+        BgKeep s s' ∧ PreMoveS env tys s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   obtain ⟨v', g', fs', pre, hfr⟩ := he
   obtain ⟨W, ⟨pre', hfr', hFU⟩ | ⟨g2, hfr', -⟩⟩ := hU
@@ -617,7 +618,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :
       M Unit) { s with frames := .code g :: fs' }
       (fun _ s' => ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
-        OthersKept s s' ∧ Others s' ∧ BgKeep s s') := by
+        OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ PreMoveS env tys s') := by
     have hsub : ∀ w ∈ (SFrame.code g :: fs'), w ∈ ({ s with frames := .code g :: fs' } : State).frames ∨
         w ∈ contFrames ({ s with frames := .code g :: fs' } : State) := fun w hw => .inl hw
     have hW1 : Waits env tys B ann { s with frames := .code g :: fs' } g fs' b :=
@@ -631,7 +632,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         (Nat.le_refl _) (Nat.le_refl _) (fun _ h => h.keep (contsSame_of_eq rfl))
     refine safe_bind _ _ _ _ _ (deliver_waits env tys B ann hP _ g fs' b bd l n k v rfl hW1 hC1 hid
       hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
-    rintro _ s2 ⟨⟨h0, hcm⟩, hOS⟩
+    rintro _ s2 ⟨⟨⟨h0, hcm⟩, hOS⟩, hpm2⟩
     have hOK : OthersKept s s2 := hOS.1
     have hBG : BgKeep s s2 := hOS.2.2
     have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 (taskFrames_of_view hcm.1)
@@ -654,8 +655,8 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact chain_code ws3 _ _ hc2 w hw
       refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2) ?_
       rintro _ _ rfl
-      exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG⟩
-    · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG⟩
+      exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
+    · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
       pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl

@@ -133,12 +133,6 @@ theorem sw_mem_task {s : State} {i : Nat} (hi : i ≠ s.cur) {w : SFrame}
   | none => rw [ht] at hw; cases hw
   | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
 
-/-- The top frame of the stack is not at the entry block of a body with a `Vec` field
-in its environment: the strong form of `PreMove`, which needs no look at the heap. -/
-def PreMoveS (env : Env) (tys : Tys) (s : State) : Prop :=
-  ∀ f ws bd, s.frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
-    f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)
-
 /-- The frame rule for a stack (M10 part 2): a stack with `StackInv0` and the strong
 `PreMove` keeps `StackInv0` in a state with the same frames where its cells keep their
 values (`hK`), and the rest of the state keeps the facts of `BgKeep`. -/
