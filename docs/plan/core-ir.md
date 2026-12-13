@@ -15334,6 +15334,41 @@ After the merge with #300 (main d1be91e1): borrowing 4950 to 4954, both
 After the merge with #301: borrowing 4955 to 4959, both 4696 to 4700,
 functions 2306 to 2310, the soundness gap 53 to 50.
 
+### Loads of a caller slot at a node with other references (track P)
+
+The bucket "a load of a slot that no used variable holds" had 4 bodies in
+the soundness gap (main 403df915): `179_r3rt2_match_through_ref`
+`clear_then`, `180_r3rt3_held_refs_at_call` `read_field`,
+`186_recursive_list_loop` `first` and `87_stored_refs` `grow_opt`. Each is
+a `match` through a reference parameter that loads a payload
+(`e = (*o).Some.0`, `r = (*l).More.0`). `load_binding` in
+`factgen/embed.rs` takes a used variable that holds the slot as a copy. If
+there is none and the node uses no other reference, a new parameter with
+the groups of the destination is the held reference (`More::Load`): the
+slot holds a value of the caller. At these nodes the checker also uses
+other references (the reference to the tested variant, other parameters),
+so the body was out.
+
+The fix is glue, behind the guard: with other references at the node, the
+load also takes the new parameter when no used variable holds the slot as
+a copy. The mirror then needs that parameter valid from the entry to the
+load, so it has more invalidations than the facts. The body is in only if
+`embed_errors` and `accepts` hold (`LOAD_OTHERS`, `one_body_with`). Else
+it is out with the reason of before. `refines` compares the mirror with
+the facts, and `ir_held::held_ok` checks that no store of the body into
+the slot comes before the load. No model change and no new theorem: the
+proof is `thm_glue_w0301_all` with the checks as before.
+
+Test: `a_load_of_a_caller_slot_at_a_node_with_other_references_is_in`
+(`crates/weft-check/tests/embed.rs`). The four bodies are in. Mutation:
+the load set to `Nop` leaves the payload unbound at its use, and the check
+fails. A source mutation (the old `return Err` before the new parameter)
+makes the test fail. The corpus test now sees 32 bodies with a load (was
+28), and its mutations of the held reference are caught on each.
+
+Coverage (on main 403df915): borrowing 4959 to 4963, both 4700 to 4704,
+functions 2310 to 2314, the soundness gap 50 to 46. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

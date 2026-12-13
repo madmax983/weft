@@ -177,6 +177,7 @@
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{is_one_step, is_wild_step, FnFacts, NodeId, PlaceId, Step, StepKind, VarId};
@@ -628,6 +629,10 @@ const COARSE_PART_ABOVE: &str = "a change of a part above a reference into anoth
 /// inline and not into a child group ([`group_path`]).
 const NOT_GROUP_PATH: &str = "a place that is not a group path";
 
+/// A load of a slot that no variable that the node uses holds, at a node
+/// that uses other references ([`load_binding`]).
+const LOAD_OTHERS: Out = "a load of a slot that no used variable holds";
+
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
 const COARSE_CAPTURE: &str = "a closure value that captures a reference with more places";
@@ -720,6 +725,10 @@ struct VarView<'a> {
     /// body `b` with no dereference: the versions of the deepest part above
     /// `q` with a variable of its own, else the versions of the local.
     part_srcs: &'a dyn Fn(BodyId, &Place) -> Vec<usize>,
+    /// Set when a load of a slot that no used variable holds takes a new
+    /// parameter as its held reference while the node uses other
+    /// references ([`LOAD_OTHERS`]).
+    loose_load: &'a Cell<bool>,
     /// The killed versions at the node of the part with a variable of its
     /// own that place `q` of body `b` names (a move path below a local).
     part_dsts: &'a dyn Fn(BodyId, &Place) -> Vec<usize>,
@@ -1045,10 +1054,11 @@ fn binding_into(
 /// - The held reference is a variable that the checker uses at the node
 ///   and whose groups a group of the destination covers (the rule of a
 ///   copy): the value of the referent, or a version of the slot.
-/// - If the node uses no other reference, the slot holds a value of the
-///   caller (a heap slot behind a parameter with no store in the body). A
-///   new parameter with the groups of the destination is the held
-///   reference (`More::Load`, `fresh_results`).
+/// - Else the slot holds a value of the caller (a heap slot behind a
+///   parameter with no store in the body). A new parameter with the groups
+///   of the destination is the held reference (`More::Load`,
+///   `fresh_results`). If the node uses other references, the body is in
+///   only if `embed_errors` and `accepts` hold ([`LOAD_OTHERS`]).
 ///
 /// A `ByRef` capture `(*env.k).p` is the place `x.p` of the maker
 /// (`through_captures`): a copy of a part, as in `statement_binding`.
@@ -1107,8 +1117,15 @@ fn load_binding(
             return Ok(Some((dst, EmbedInstr::Load { dst, src, held }, More::No)));
         }
     }
+    // No used variable holds the slot as a copy. The node can use other
+    // references (the reference to the variant that a `match` tests, the
+    // other parameters). The slot then holds a value of the caller too,
+    // and a new parameter stands for it. The mirror then needs it valid
+    // from the entry, so it has more invalidations than the facts. The
+    // body is in only if `embed_errors` and `accepts` hold for it
+    // (`one_body_with`), else it is out with [`LOAD_OTHERS`].
     if !others.is_empty() {
-        return Err("a load of a slot that no used variable holds");
+        view.loose_load.set(true);
     }
     let dst = dsts
         .iter()
@@ -2896,6 +2913,8 @@ fn one_body_with(
     let mut rc_borrows: Vec<(usize, usize)> = Vec::new();
     // The `Main` nodes of the calls with a result that no argument is above.
     let mut fresh: Vec<usize> = Vec::new();
+    // A load with a new parameter at a node with other references (`load_binding`).
+    let loose_load = Cell::new(false);
     // The nodes of `fresh` that copy a local that the mirror does not
     // follow (`untracked`): only a new parameter can stand for it.
     let mut untracked: Vec<usize> = Vec::new();
@@ -3041,6 +3060,7 @@ fn one_body_with(
                 holds: &holds,
                 part_srcs: &part_srcs,
                 part_dsts: &part_dsts,
+                loose_load: &loose_load,
             };
             let cands: Vec<usize> = k
                 .iter()
@@ -3837,6 +3857,11 @@ fn one_body_with(
     // and the descents of `descend` must hold, else the body is out.
     if descended && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(NOT_AT_ENTRY);
+    }
+    // A load whose held reference is a new parameter at a node that uses
+    // other references: the mirror must hold with the new parameter.
+    if loose_load.get() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(LOAD_OTHERS);
     }
     if fresh_end > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
