@@ -133,37 +133,40 @@ pub open spec fn spec_var(r: Refinement, v: usize) -> Option<usize> {
     }
 }
 
-/// Mirror node `x` kills no mirror variable of a variable of the facts.
-pub open spec fn spec_quiet(b: EmbedBody, r: Refinement, x: int) -> bool {
+/// Mirror node `x` on a walk to the mirror node of node `q` of the facts
+/// kills a mirror variable of a variable `v` of the facts only if the facts
+/// kill `v` at `q` and do not use it there. Then the facts say nothing of
+/// `v` at `q`, and after `q` only a `gen` fact of `q` makes `v` invalid.
+/// (The mirror can bind a variable at a new node right before `q`.)
+pub open spec fn spec_quiet(f: FactGraph, b: EmbedBody, r: Refinement, x: int, q: int) -> bool {
     forall|v: int|
-        0 <= v < r.var_of@.len() && #[trigger] r.var_of@[v].is_some() ==> !b.nodes@[x].kill@.contains(
+        0 <= v < r.var_of@.len() && #[trigger] r.var_of@[v].is_some() && b.nodes@[x].kill@.contains(
             r.var_of@[v].unwrap(),
-        )
+        ) ==> 0 <= q < f.nodes@.len() && f.nodes@[q].kill@.contains(v as usize)
+            && !f.nodes@[q].uses@.contains(v as usize)
 }
 
-/// A walk in the mirror from node `x` to node `t` along the first successor
-/// of each node, with at most `fuel` steps, through nodes that kill no
-/// mirror variable of a variable of the facts.
-pub open spec fn spec_walk(b: EmbedBody, r: Refinement, x: int, t: int, fuel: nat) -> bool
+/// A walk in the mirror from node `x` to the mirror node of node `q` of the
+/// facts along the first successor of each node, with at most `fuel`
+/// steps, through nodes that are quiet for `q` ([`spec_quiet`]).
+pub open spec fn spec_walk(f: FactGraph, b: EmbedBody, r: Refinement, x: int, q: int, fuel: nat) -> bool
     decreases fuel,
 {
-    x == t || (fuel > 0 && 0 <= x < b.nodes@.len() && b.nodes@[x].succs@.len() > 0 && spec_quiet(
-        b,
-        r,
-        x,
-    ) && spec_walk(b, r, b.nodes@[x].succs@[0] as int, t, (fuel - 1) as nat))
+    x == spec_at(r, q) || (fuel > 0 && 0 <= x < b.nodes@.len() && b.nodes@[x].succs@.len() > 0
+        && spec_quiet(f, b, r, x, q) && spec_walk(f, b, r, b.nodes@[x].succs@[0] as int, q, (fuel - 1) as nat))
 }
 
 /// The edge from node `p` to node `q` of the facts is a path of the mirror:
 /// an edge out of the mirror node of `p`, then a walk to the mirror node of
 /// `q`.
-pub open spec fn spec_edge_ok(b: EmbedBody, r: Refinement, p: int, q: int) -> bool {
+pub open spec fn spec_edge_ok(f: FactGraph, b: EmbedBody, r: Refinement, p: int, q: int) -> bool {
     exists|j: int|
         0 <= j < b.nodes@[spec_at(r, p)].succs@.len() && #[trigger] spec_walk(
+            f,
             b,
             r,
             b.nodes@[spec_at(r, p)].succs@[j] as int,
-            spec_at(r, q),
+            q,
             b.nodes@.len() as nat,
         )
 }
@@ -180,6 +183,7 @@ pub open spec fn spec_node_ok(f: FactGraph, b: EmbedBody, r: Refinement, p: int)
     &&& 0 <= m < b.nodes@.len()
     &&& forall|k: int|
         0 <= k < d.succs@.len() && spec_mapped(r, #[trigger] d.succs@[k] as int) ==> spec_edge_ok(
+            f,
             b,
             r,
             p,
@@ -339,51 +343,76 @@ fn var_maps(r: &Refinement, nv: usize) -> (res: Option<(Vec<bool>, Vec<Vec<usize
     Some((img, pre))
 }
 
-/// Mirror node `x` kills no variable of the image `img`.
-fn quiet(b: &EmbedBody, r: &Refinement, img: &[bool], x: usize) -> (res: bool)
+/// Mirror node `x` is quiet for node `q` of the facts ([`spec_quiet`]):
+/// for each variable that it kills, the facts kill each variable of `pre`
+/// that maps to it at `q`, and do not use it there.
+fn quiet(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x: usize, q: usize) -> (res: bool)
     requires
         x < b.nodes@.len(),
-        spec_img_ok(*r, img@),
+        q < f.nodes@.len(),
+        spec_pre_ok(*r, pre@),
     ensures
-        res ==> spec_quiet(*b, *r, x as int),
+        res ==> spec_quiet(*f, *b, *r, x as int, q as int),
 {
-    // `r` is a part of the postcondition only.
-    let _ = r;
     let k = &b.nodes[x].kill;
+    let d = &f.nodes[q];
     let mut j: usize = 0;
     while j < k.len()
         invariant
             j <= k@.len(),
             k@ == b.nodes@[x as int].kill@,
-            forall|a: int| 0 <= a < j ==> !(#[trigger] k@[a] < img@.len() && img@[k@[a] as int]),
+            d == f.nodes@[q as int],
+            forall|a: int, c: int|
+                0 <= a < j && k@[a] < pre@.len() && 0 <= c < pre@[k@[a] as int]@.len() ==> d.kill@.contains(
+                    #[trigger] pre@[k@[a] as int]@[c],
+                ) && !d.uses@.contains(pre@[k@[a] as int]@[c]),
         decreases k@.len() - j,
     {
         let i = k[j];
-        if i < img.len() && img[i] {
-            return false;
+        if i < pre.len() {
+            let row = &pre[i];
+            let mut c: usize = 0;
+            while c < row.len()
+                invariant
+                    c <= row@.len(),
+                    row@ == pre@[i as int]@,
+                    d == f.nodes@[q as int],
+                    forall|c2: int|
+                        0 <= c2 < c ==> d.kill@.contains(#[trigger] row@[c2]) && !d.uses@.contains(row@[c2]),
+                decreases row@.len() - c,
+            {
+                if !holds_item(&d.kill, row[c]) || holds_item(&d.uses, row[c]) {
+                    return false;
+                }
+                c += 1;
+            }
         }
         j += 1;
     }
     proof {
         assert forall|v: int|
-            0 <= v < r.var_of@.len() && #[trigger] r.var_of@[v].is_some() implies !b.nodes@[x as int].kill@.contains(
-            r.var_of@[v].unwrap(),
-        ) by {
-            if b.nodes@[x as int].kill@.contains(r.var_of@[v].unwrap()) {
-                let a = choose|a: int| 0 <= a < k@.len() && k@[a] == r.var_of@[v].unwrap();
-                assert(!(k@[a] < img@.len() && img@[k@[a] as int]));
-            }
+            0 <= v < r.var_of@.len() && #[trigger] r.var_of@[v].is_some() && b.nodes@[x as int].kill@.contains(
+                r.var_of@[v].unwrap(),
+            ) implies 0 <= q < f.nodes@.len() && f.nodes@[q as int].kill@.contains(v as usize)
+            && !f.nodes@[q as int].uses@.contains(v as usize) by {
+            let i = r.var_of@[v].unwrap();
+            let a = choose|a: int| 0 <= a < k@.len() && k@[a] == i;
+            let c = choose|c: int| 0 <= c < pre@[i as int]@.len() && pre@[i as int]@[c] == v as usize;
+            assert(d.kill@.contains(pre@[k@[a] as int]@[c]));
         }
     }
     true
 }
 
-/// A walk from mirror node `x0` to mirror node `t` ([`spec_walk`]).
-fn walk(b: &EmbedBody, r: &Refinement, img: &[bool], x0: usize, t: usize) -> (res: bool)
+/// A walk from mirror node `x0` to the mirror node `t` of node `q` of the
+/// facts ([`spec_walk`]).
+fn walk(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x0: usize, q: usize, t: usize) -> (res: bool)
     requires
-        spec_img_ok(*r, img@),
+        spec_pre_ok(*r, pre@),
+        q < f.nodes@.len(),
+        t as int == spec_at(*r, q as int),
     ensures
-        res ==> spec_walk(*b, *r, x0 as int, t as int, b.nodes@.len() as nat),
+        res ==> spec_walk(*f, *b, *r, x0 as int, q as int, b.nodes@.len() as nat),
 {
     let nn = b.nodes.len();
     let mut x = x0;
@@ -392,12 +421,15 @@ fn walk(b: &EmbedBody, r: &Refinement, img: &[bool], x0: usize, t: usize) -> (re
         invariant
             fuel <= nn,
             nn == b.nodes@.len(),
-            spec_img_ok(*r, img@),
-            spec_walk(*b, *r, x as int, t as int, fuel as nat) ==> spec_walk(
+            spec_pre_ok(*r, pre@),
+            q < f.nodes@.len(),
+            t as int == spec_at(*r, q as int),
+            spec_walk(*f, *b, *r, x as int, q as int, fuel as nat) ==> spec_walk(
+                *f,
                 *b,
                 *r,
                 x0 as int,
-                t as int,
+                q as int,
                 nn as nat,
             ),
         decreases fuel,
@@ -405,13 +437,13 @@ fn walk(b: &EmbedBody, r: &Refinement, img: &[bool], x0: usize, t: usize) -> (re
         if x == t {
             return true;
         }
-        if x >= nn || b.nodes[x].succs.is_empty() || !quiet(b, r, img, x) {
+        if x >= nn || b.nodes[x].succs.is_empty() || !quiet(f, b, r, pre, x, q) {
             return false;
         }
         let next = b.nodes[x].succs[0];
         proof {
-            if spec_walk(*b, *r, next as int, t as int, (fuel - 1) as nat) {
-                assert(spec_walk(*b, *r, x as int, t as int, fuel as nat));
+            if spec_walk(*f, *b, *r, next as int, q as int, (fuel - 1) as nat) {
+                assert(spec_walk(*f, *b, *r, x as int, q as int, fuel as nat));
             }
         }
         x = next;
@@ -422,16 +454,17 @@ fn walk(b: &EmbedBody, r: &Refinement, img: &[bool], x0: usize, t: usize) -> (re
 
 /// The edge from node `p` to node `q` of the facts is a path of the mirror
 /// ([`spec_edge_ok`]).
-fn edge_ok(b: &EmbedBody, r: &Refinement, img: &[bool], p: usize, q: usize) -> (res: bool)
+fn edge_ok(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], p: usize, q: usize) -> (res: bool)
     requires
-        spec_img_ok(*r, img@),
+        spec_pre_ok(*r, pre@),
+        q < f.nodes@.len(),
         p < r.node_of@.len(),
         q < r.node_of@.len(),
         r.node_of@[p as int].is_some(),
         r.node_of@[q as int].is_some(),
         r.node_of@[p as int].unwrap() < b.nodes@.len(),
     ensures
-        res ==> spec_edge_ok(*b, *r, p as int, q as int),
+        res ==> spec_edge_ok(*f, *b, *r, p as int, q as int),
 {
     let (Some(m), Some(t)) = (r.node_of[p], r.node_of[q]) else {
         return false;
@@ -444,11 +477,12 @@ fn edge_ok(b: &EmbedBody, r: &Refinement, img: &[bool], p: usize, q: usize) -> (
             s@ == b.nodes@[m as int].succs@,
             m as int == spec_at(*r, p as int),
             t as int == spec_at(*r, q as int),
-            spec_img_ok(*r, img@),
+            spec_pre_ok(*r, pre@),
+            q < f.nodes@.len(),
         decreases s@.len() - j,
     {
-        if walk(b, r, img, s[j], t) {
-            assert(spec_walk(*b, *r, b.nodes@[spec_at(*r, p as int)].succs@[j as int] as int, spec_at(*r, q as int), b.nodes@.len() as nat));
+        if walk(f, b, r, pre, s[j], q, t) {
+            assert(spec_walk(*f, *b, *r, b.nodes@[spec_at(*r, p as int)].succs@[j as int] as int, q as int, b.nodes@.len() as nat));
             return true;
         }
         j += 1;
@@ -562,9 +596,12 @@ fn node_ok(
             m < b.nodes@.len(),
             p < r.node_of@.len(),
             r.node_of@[p as int].is_some(),
+            r.node_of@.len() == f.nodes@.len(),
             spec_img_ok(*r, img@),
+            spec_pre_ok(*r, pre@),
             forall|k2: int|
                 0 <= k2 < k && spec_mapped(*r, #[trigger] d.succs@[k2] as int) ==> spec_edge_ok(
+                    *f,
                     *b,
                     *r,
                     p as int,
@@ -573,7 +610,7 @@ fn node_ok(
         decreases d.succs@.len() - k,
     {
         let q = d.succs[k];
-        if q < r.node_of.len() && r.node_of[q].is_some() && !edge_ok(b, r, img, p, q) {
+        if q < r.node_of.len() && q < f.nodes.len() && r.node_of[q].is_some() && !edge_ok(f, b, r, pre, p, q) {
             return false;
         }
         k += 1;
@@ -1050,6 +1087,39 @@ mod tests {
             node(&[2], &[0], &[], &[]),
         ]);
         assert!(!refines(&facts(), &b, &map()));
+    }
+
+    /// A new node before node 2 of the facts kills the variable: the facts
+    /// kill it at node 2 and do not use it there, so the walk holds. With a
+    /// use at node 2, it does not.
+    #[test]
+    fn a_new_node_before_a_kill_with_no_use_can_kill() {
+        let facts = |use_at_2: bool| FactGraph {
+            nodes: vec![
+                fact(&[1], &[0], &[], &[]),
+                fact(&[2], &[], &[], &[0]),
+                fact(&[3], &[0], if use_at_2 { &[0] } else { &[] }, &[]),
+                fact(&[], &[], &[0], &[]),
+            ],
+        };
+        let map = Refinement {
+            node_of: vec![Some(0), Some(1), Some(2), Some(3)],
+            var_of: vec![Some(0)],
+            inert: vec![false; 4],
+        };
+        let mirror = || {
+            body(vec![
+                node(&[1], &[0], &[], &[]),
+                node(&[4], &[], &[], &[0]),
+                node(&[3], &[], &[], &[]),
+                node(&[], &[], &[0], &[]),
+                node(&[2], &[0], &[], &[]),
+            ])
+        };
+        assert!(refines(&facts(false), &mirror(), &map));
+        let mut b = mirror();
+        b.nodes[2].uses.push(0);
+        assert!(!refines(&facts(true), &b, &map));
     }
 
     #[test]
