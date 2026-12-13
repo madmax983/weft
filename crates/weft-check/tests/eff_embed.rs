@@ -1566,3 +1566,76 @@ fn main() {}
         "a mutation that the check does not see: {mu:?}"
     );
 }
+
+/// A linear value with no `on abort` that moves into a block or a closure
+/// at a node that also starts a task (the block starts it) is in the
+/// fragment when no task of the node captures such a value: a cancel of the
+/// task loses no linear value, and the W0602 rule of a task start does not
+/// hold. The block or the closure consumes the value in its own body
+/// (`163_task_starts`). A task that captures the value stays a rejection.
+#[test]
+fn a_value_that_moves_into_a_block_that_starts_a_task_is_in_the_fragment() {
+    let src = "linear struct Tx { id: u64 }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn commit(t: Tx) { let Tx(i) = t; print(\"commit {i}\") }
+effect Give { fn give(t: Tx) }
+fn block_starts_task() / async, clock, fail {
+    scope { s =>
+        let tx = begin(1)
+        with_timeout(1.s) {
+            let t = s.spawn(|| commit(tx))
+            t.join()
+        }
+    }
+}
+fn block_then_task() / async, clock, fail {
+    scope { s =>
+        let tx = begin(3)
+        with_timeout(1.s) {
+            commit(tx)
+            s.spawn(|| print(\"notify\"))
+            print(\"committed\")
+        }
+    }
+}
+fn closure_then_task() / async {
+    scope { s =>
+        let tx = begin(4)
+        let f = || {
+            commit(tx)
+            s.spawn(|| print(\"notify\"))
+        }
+        f()
+    }
+}
+fn clause_then_task() / async {
+    scope { s =>
+        let tx = begin(5)
+        handle Give {
+            fn give(t) {
+                commit(t)
+                s.spawn(|| print(\"notify\"))
+                resume(())
+            }
+        } in give(tx)
+    }
+}
+fn main() {}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for f in ["block_then_task", "closure_then_task", "clause_then_task"] {
+        let v = of(f);
+        assert!(!v.is_empty(), "`{f}`: {v:?}");
+        assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
+    }
+    let v = of("block_starts_task");
+    assert!(v.contains(&&Verdict::Rejected), "{v:?}");
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
