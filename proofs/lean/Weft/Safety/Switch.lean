@@ -1,0 +1,190 @@
+/-
+Weft Track M, stage M10 part 2 (step 2c): the state of a task that does not run, and
+the frame rule for its stack.
+
+A task that does not run has the state after `switchTo i` (`swState s i`): the frames
+of the running task go to its task record, and the frames of task `i` are the stack.
+The cells of `swState s i` are the cells of `s`. A step of the running task keeps the
+stack invariant of each other task (`stackInv0_sw`): its cells keep their values
+(`OthersKept`), and the rest of the state keeps the facts that the frames need
+(`BgKeep`).
+-/
+import Weft.Safety.Stack
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- The task records after the running task stores its frames. -/
+def swTasks (s : State) : Array Weft.Sem.Task :=
+  s.tasks.modify s.cur fun x => { x with frames := s.frames }
+
+/-- The state after `switchTo i` from the running task `s.cur` (M10 part 2). -/
+def swState (s : State) (i : Nat) : State :=
+  { s with tasks := swTasks s, cur := i, frames := (((swTasks s)[i]?).map (·.frames)).getD [] }
+
+/-- `switchTo i` to an other task gives `swState s i`. -/
+theorem run_switchTo (s : State) (i : Nat) (hi : i ≠ s.cur) :
+    StateT.run (ExceptT.run (switchTo i)) s = (.ok (), swState s i) := by
+  unfold switchTo
+  simp only [run_bind, run_get, beq_iff_eq, hi, ↓reduceIte]
+  rfl
+
+theorem swTasks_get (s : State) (j : Nat) :
+    (swTasks s)[j]? =
+      if s.cur = j then (s.tasks[j]?).map (fun x => { x with frames := s.frames }) else s.tasks[j]? :=
+  Array.getElem?_modify
+
+theorem swTasks_size (s : State) : (swTasks s).size = s.tasks.size := by
+  simp [swTasks]
+
+/-- The frames of the tasks that do not run, by task. -/
+theorem mem_taskFrames {s : State} {w : SFrame} :
+    w ∈ taskFrames s ↔ ∃ j, j ≠ s.cur ∧ ∃ t, s.tasks[j]? = some t ∧ w ∈ t.frames := by
+  unfold taskFrames
+  simp only [List.mem_flatMap, List.mem_range]
+  constructor
+  · rintro ⟨j, -, hw⟩
+    by_cases e : j = s.cur
+    · simp [e] at hw
+    · simp only [e, ↓reduceIte] at hw
+      cases ht : s.tasks[j]? with
+      | none => simp [ht] at hw
+      | some t => exact ⟨j, e, t, ht, by simpa [ht] using hw⟩
+  · rintro ⟨j, e, t, ht, hw⟩
+    exact ⟨j, lt_of_getElem? ht, by simp [e, ht, hw]⟩
+
+/-- The frames of task `i ≠ s.cur` are frames of the other tasks. -/
+theorem task_mem_taskFrames {s : State} {i : Nat} {t : Weft.Sem.Task} {w : SFrame}
+    (hi : i ≠ s.cur) (ht : s.tasks[i]? = some t) (hw : w ∈ t.frames) : w ∈ taskFrames s :=
+  mem_taskFrames.mpr ⟨i, hi, t, ht, hw⟩
+
+/-- The stack of `swState s i` is the frame list of task `i`. -/
+theorem swState_frames (s : State) {i : Nat} (hi : i ≠ s.cur) :
+    (swState s i).frames = ((s.tasks[i]?).map (·.frames)).getD [] := by
+  show (((swTasks s)[i]?).map (·.frames)).getD [] = _
+  rw [swTasks_get]
+  simp [Ne.symm hi]
+
+/-- The frames of `swState s i` and of its parked parts are the frames of `s` and of its
+parked parts. -/
+theorem mem_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size)
+    {w : SFrame} : w ∈ (swState s i).frames ++ parkFrames (swState s i) ↔
+      w ∈ s.frames ++ parkFrames s := by
+  have hcf : contFrames (swState s i) = contFrames s := rfl
+  unfold parkFrames
+  rw [hcf, swState_frames s hi]
+  simp only [List.mem_append, mem_taskFrames]
+  have hsw : ∀ j, (swState s i).tasks[j]? =
+      if s.cur = j then (s.tasks[j]?).map (fun x => { x with frames := s.frames }) else s.tasks[j]? :=
+    swTasks_get s
+  have hcur : (swState s i).cur = i := rfl
+  rw [hcur]
+  obtain ⟨tc, htc⟩ : ∃ t, s.tasks[s.cur]? = some t := ⟨_, Array.getElem?_eq_getElem hc⟩
+  constructor
+  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩)
+    · cases hti : s.tasks[i]? with
+      | none => rw [hti] at hw; cases hw
+      | some t => rw [hti] at hw; exact .inr (.inr ⟨i, hi, t, hti, hw⟩)
+    · exact .inr (.inl hw)
+    · rw [hsw j] at ht
+      by_cases e : s.cur = j
+      · subst e
+        simp only [↓reduceIte, htc, Option.map_some, Option.some.injEq] at ht
+        subst ht; exact .inl hw
+      · simp only [e, ↓reduceIte] at ht; exact .inr (.inr ⟨j, Ne.symm e, t, ht, hw⟩)
+  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩)
+    · refine .inr (.inr ⟨s.cur, Ne.symm hi, { tc with frames := s.frames }, ?_, hw⟩)
+      rw [hsw]; simp only [↓reduceIte, htc, Option.map_some]
+    · exact .inr (.inl hw)
+    · by_cases e : j = i
+      · subst e; exact .inl (by rw [ht]; exact hw)
+      · refine .inr (.inr ⟨j, e, t, ?_, hw⟩)
+        rw [hsw]; simp only [Ne.symm hj, ↓reduceIte]; exact ht
+
+/-- The cells of `swState s i` are the cells of `s`. -/
+theorem isCell_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size) {a : Addr} :
+    IsCell (swState s i) a ↔ IsCell s a := by
+  have h : ∀ s : State, IsCell s a ↔ ∃ w ∈ s.frames ++ parkFrames s, ∃ l, w.cellOf l = some a :=
+    fun s => by
+      unfold IsCell
+      constructor
+      · rintro (⟨w, hw, h⟩ | ⟨w, hw, h⟩)
+        · exact ⟨w, List.mem_append_left _ hw, h⟩
+        · exact ⟨w, List.mem_append_right _ hw, h⟩
+      · rintro ⟨w, hw, h⟩
+        rcases List.mem_append.mp hw with hw | hw
+        · exact .inl ⟨w, hw, h⟩
+        · exact .inr ⟨w, hw, h⟩
+  rw [h, h]
+  constructor
+  · rintro ⟨w, hw, h⟩; exact ⟨w, (mem_sw hi hc).mp hw, h⟩
+  · rintro ⟨w, hw, h⟩; exact ⟨w, (mem_sw hi hc).mpr hw, h⟩
+
+/-- `OwnInv` of `s` gives `OwnInv` of `swState s i`: the cells are the same. -/
+theorem own_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size)
+    (h : OwnInv s) : OwnInv (swState s i) :=
+  own_cells h rfl rfl rfl (fun _ ha => .inl ((isCell_sw hi hc).mp ha)) (Nat.le_refl _)
+
+/-- The frames of the stack of task `i ≠ s.cur` are frames of the other tasks. -/
+theorem sw_mem_task {s : State} {i : Nat} (hi : i ≠ s.cur) {w : SFrame}
+    (hw : w ∈ (swState s i).frames) : w ∈ taskFrames s := by
+  rw [swState_frames _ hi] at hw
+  cases ht : s.tasks[i]? with
+  | none => rw [ht] at hw; cases hw
+  | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
+
+/-- The frame rule for the stack of a task that does not run (M10 part 2, step 2c). A
+step of the running task from `s` to `s'` keeps the cells of the other tasks
+(`OthersKept`) and the facts of `BgKeep`, and it does not change the frames of task `i`.
+Then the stack invariant of task `i` holds after the step. The top frame of a stack
+that does not run is not at the entry block of a body with a `Vec` field in its
+environment (`hpm`): such a stack keeps `PreMove` with no look at the heap. -/
+theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat}
+    (h : StackInv0 env tys B ann (swState s i))
+    (hpm : ∀ f ws bd, (swState s i).frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
+      f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
+    (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
+    (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
+    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInv s')
+    (hks : s'.kept.size ≤ s'.heap.size) :
+    StackInv0 env tys B ann (swState s' i) := by
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
+  have hfr' : (swState s' i).frames = (swState s i).frames := by
+    rw [swState_frames _ hi', swState_frames _ hi, htk]
+  have hK : ∀ w ∈ (swState s i).frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps (swState s i) (swState s' i) a ∧
+        (swState s' i).kept.getD a false = (swState s i).kept.getD a false ∧
+        LinKeepAt (swState s i) (swState s' i) a :=
+    fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha
+  have hown' : OwnInv (swState s' i) := own_sw hi' hc' hown
+  have hkc : ∀ a : Addr, (swState s i).capture.getD a false = true →
+      Keeps (swState s i) (swState s' i) a ∧ (swState s' i).capture.getD a false = true :=
+    hbg.1
+  have hks' : (swState s' i).kept.size ≤ (swState s' i).heap.size := hks
+  have hct : (swState s i).conts.size ≤ (swState s' i).conts.size := hbg.2.1
+  have hnid : (swState s i).nextId ≤ (swState s' i).nextId := hbg.2.2.1
+  have hcd : ∀ j, ClauseDone (swState s i) j → ClauseDone (swState s' i) j := hbg.2.2.2
+  have hf : SFrame.code f ∈ (swState s i).frames := by rw [hfr]; exact List.mem_cons_self ..
+  have hws : ∀ w ∈ ws, w ∈ (swState s i).frames := fun w hw => by
+    rw [hfr]; exact List.mem_cons_of_mem _ hw
+  obtain ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv⟩ := hat.pos
+  refine ⟨f, ws, bd, hfr'.trans hfr, hB, hb,
+    ⟨hat.body, hat.noRegion, ⟨blk, c0, i0, h1, h2, h3, h4, h5, ?_⟩, hat.tyEq⟩, hch,
+    chain_keep ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
+      (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
+      (fun w hw => .inl (by rw [hfr']; exact hws w hw))
+      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd,
+    by rw [hfr']; exact hd,
+    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
+      hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
+  · refine inv_keep hinv ⟨ws, hfr'.trans hfr⟩
+      (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
+        (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])
+      (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
+      (fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.2) hct
+  · rcases hpm f ws bd hfr hb with h | h
+    · exact .inl h
+    · exact .inr (entryLoose_noVec h)
+
+end Weft.Safety
