@@ -390,7 +390,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hs2
     refine safe_rootOp_fail env e op vs ks _ d t hdE hstd hn
       (by show s1.tasks[s1.cur]? = some t; rw [hsv.1, hsv.2.1]; exact ht) hvs
-      (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨.failed msg, _, .inl ⟨false, rfl, ?_⟩⟩,
+      (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨.failed msg, ⟨_, .inl ⟨false, rfl, ?_⟩⟩,
+          hinv1.ksz⟩,
         hcm1.still.trans ⟨rfl, rfl⟩⟩, othersKept_of_foot hfr hO
           (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl, fun w hw y a hy => ?_,
         (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) => let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p :
@@ -757,7 +758,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s')) := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu⟩ | hD
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨r, hu, hks⟩ | hD
   · by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
       rintro _ s' ⟨⟨h0', hcm⟩, hOS⟩
@@ -785,7 +786,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1⟩)), h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg⟩,
+      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩)),
+        h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg⟩,
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s
     · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex)

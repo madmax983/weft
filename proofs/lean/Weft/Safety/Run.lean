@@ -263,7 +263,7 @@ unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ |
+  rcases h with h | h | ⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
     (try simp only [List.append_nil] at hU)
   · exact simIn_code _ _ (stack_code (.inl h))
@@ -289,7 +289,7 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
-  rcases h with h | h | ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ |
+  rcases h with h | h | ⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
   rotate_left 4
   · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw

@@ -113,4 +113,19 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inr (.inr (.inl ⟨h1, h2, h3, h4, sleepInv0_sw h5 hj hj' hc' htm hOK hbg hown hks⟩))
   · exact .inr (.inr (.inr ⟨h1, h2, hfr.trans h3⟩))
 
+/-- A stack with `StackInv` has the ownership invariant, and the `kept` table has no
+more entries than the heap. -/
+theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    OwnInv s ∧ s.kept.size ≤ s.heap.size := by
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨r, hu, hks⟩ | hD
+  · obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
+    exact ⟨hinv.own, hinv.ksz⟩
+  · obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, -⟩ := hf
+    obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
+    exact ⟨hinv.own, hinv.ksz⟩
+  · exact ⟨unwInvR_own hu, hks⟩
+  · obtain ⟨v, g, fs, b, bd, l, n, k, hU, -, -, -, hks, -⟩ := hD
+    exact ⟨unwInvR_own hU, hks⟩
+
 end Weft.Safety

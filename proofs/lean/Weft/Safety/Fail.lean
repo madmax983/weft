@@ -174,8 +174,10 @@ theorem safe_rootOp_fail (env : Env) (e : EffectId) (op : OpIdx) (vs : List Val)
     exact safe_bind _ _ s _ _ (showVal_safe env deepFuel k a true 0 s hv hk) fun msg s' e => by
       subst e; exact hQ msg
 
-/-- The stack is an unwinding of the task that ends the task (M9 step D part 3). -/
-def UnwF (env : Env) (s : State) : Prop := ∃ r, UnwInvA env (.finish r) s
+/-- The stack is an unwinding of the task that ends the task (M9 step D part 3). The
+`kept` table has no more entries than the heap (M10 part 2). -/
+def UnwF (env : Env) (s : State) : Prop :=
+  ∃ r, UnwInvA env (.finish r) s ∧ s.kept.size ≤ s.heap.size
 
 /-- The frames of an unwinding keep `FramesU` in a state with the same heap, tables and
 continuations up to `ContsSame`. -/
@@ -201,9 +203,11 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
 theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s') : UnwF env s' := by
-  obtain ⟨r, fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, hC, hU⟩⟩ := h
-  · exact ⟨r, fs, .inl ⟨pre, hf.trans hfr, framesU_keepC hU hh hk hcp hl hct⟩⟩
-  · exact ⟨r, fs, .inr ⟨g, hf.trans hfr, hC, framesU_keepC hU hh hk hcp hl hct⟩⟩
+  obtain ⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, hC, hU⟩⟩, hks⟩ := h
+  · exact ⟨r, ⟨fs, .inl ⟨pre, hf.trans hfr, framesU_keepC hU hh hk hcp hl hct⟩⟩,
+      by rw [hk, hh]; exact hks⟩
+  · exact ⟨r, ⟨fs, .inr ⟨g, hf.trans hfr, hC, framesU_keepC hU hh hk hcp hl hct⟩⟩,
+      by rw [hk, hh]; exact hks⟩
 
 /-- The frames of an unwinding are code frames and marks. -/
 theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
