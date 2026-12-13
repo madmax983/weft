@@ -3670,6 +3670,13 @@ fn one_body_with(
             ends.retain(|&(n, v)| !(n == c && v == dst));
         }
     }
+    // A `Copy` node of a `multi` resume that ends a closure value that a
+    // later node reads, and each captured reference of it: the copy of the
+    // frames gives the closure value new captured references
+    // (`copy_clo_binds`). The body is in only if `embed_errors` and
+    // `accepts` hold (`copy_clo`).
+    let copy_caps = copy_clo_binds(&mut out, &mut ends, &copy_nodes, &|i| is_clo(i), &group_of);
+    let copy_clo = !copy_caps.is_empty();
     // The references that the frame of a callee holds across a `multi`
     // row (`frame_binds`): the `Ret` node of the call binds them, and a
     // re-entry of the frame reads them.
@@ -3883,6 +3890,11 @@ fn one_body_with(
     if !ends_unread(&out, &unbound) {
         return Err(KILL_NOT_BOUND);
     }
+    // The new borrows of the captured references, right before the `Copy`
+    // node (after the new starts of the copied locals).
+    for (c, instr) in copy_caps {
+        insert_before(&mut out, c, instr);
+    }
     let reentered = groups.len() > fresh_end;
     if reentered {
         temp_gens(&mut out, &groups, &clos, fresh_end);
@@ -3977,6 +3989,9 @@ fn one_body_with(
     }
     // A store through a dereference that binds the variable that a later
     // node reads: the mirror must hold with the copy.
+    if copy_clo && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(KILL_NOT_BOUND);
+    }
     if stored_copy && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(KILL_NOT_BOUND);
     }
@@ -4873,6 +4888,74 @@ fn frame_binds<'g>(
         }
         ends.retain(|&(m, w)| !(m == at_node && read.contains(&w)));
         res.bound.push((rep, union));
+    }
+    res
+}
+
+/// The closure values that a `Copy` node of a `multi` resume binds again.
+///
+/// The copy of the frames starts each copied local again, so a closure
+/// value of the frame captures new references: the facts kill the closure
+/// value and its captured references at the `Copy` node. If a later node
+/// reads the closure value, its one maker in the mirror has captured
+/// references that the node also ends, and each of them has one group that
+/// is not a wildcard group, then the `Copy` node makes the closure value
+/// again with the same captured references (it uses them and does not end
+/// them). Each captured reference gets a new borrow of its group on a new
+/// node right before the `Copy` node (the result: the `Copy` node and the
+/// instruction). That new node kills a mapped variable: the facts kill it
+/// at the `Copy` node and do not use it there (`ir_refine::spec_quiet`).
+fn copy_clo_binds<'g>(
+    out: &mut [EmbedNode],
+    ends: &mut Vec<(usize, usize)>,
+    copy_nodes: &[usize],
+    is_clo: &dyn Fn(usize) -> bool,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
+) -> Vec<(usize, EmbedInstr)> {
+    let mut res = Vec::new();
+    for &c in copy_nodes {
+        if !matches!(out.get(c).map(|d| &d.instr), Some(EmbedInstr::Nop)) {
+            continue;
+        }
+        let read: Vec<usize> = ends
+            .iter()
+            .filter(|&&(n, v)| n == c && is_clo(v) && !ends_unread(out, &[(n, v)]))
+            .map(|&(_, v)| v)
+            .collect();
+        let [k] = read.as_slice() else { continue };
+        let k = *k;
+        let makers: Vec<&Vec<(usize, bool)>> = out
+            .iter()
+            .filter_map(|d| match &d.instr {
+                EmbedInstr::MkClosure { clo, caps } if *clo == k => Some(caps),
+                _ => None,
+            })
+            .collect();
+        let [caps] = makers.as_slice() else { continue };
+        let caps: Vec<(usize, bool)> = (*caps).clone();
+        let binds: Option<Vec<EmbedInstr>> = caps
+            .iter()
+            .map(|&(i, _)| match group_of(i) {
+                Some([g]) if !g.wild && !is_clo(i) && ends.contains(&(c, i)) => {
+                    Some(borrow_of(i, g.root, g.path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let Some(binds) = binds else { continue };
+        let Some(d) = out.get_mut(c) else { continue };
+        d.kill.retain(|v| !caps.iter().any(|x| x.0 == *v));
+        for &(i, _) in &caps {
+            if !d.uses.contains(&i) {
+                d.uses.push(i);
+            }
+        }
+        d.instr = EmbedInstr::MkClosure {
+            clo: k,
+            caps: caps.clone(),
+        };
+        ends.retain(|&(n, v)| !(n == c && (v == k || caps.iter().any(|x| x.0 == v))));
+        res.extend(binds.into_iter().map(|b| (c, b)));
     }
     res
 }
