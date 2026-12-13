@@ -15479,6 +15479,58 @@ After the merge with #303 (main a3bfa3de): both 4704 to 4705, functions
 After the merge with #304 (main 6cc1928e): borrowing 4963 to 4964, both
 4708 to 4709, functions 2317 to 2318, the soundness gap 43 to 42.
 
+### The split of the facts that the check reads (track P)
+
+The bucket "the checker saw other facts than those of the IR" had 3
+bodies in the soundness gap: `63_suspension` `fresh_in_closure_after`.
+The facts of the function do not model the `resume` of a captured
+continuation (stage F16), so they are not full. The copies of stage R0k-c1
+make them full, but not the facts of `fresh_to_holding_callee` and of other
+functions of the program. The check of the copy facts
+(`Pending::copy_part`) does not find each error of the `ir` facts, so the
+check kept the `ir` facts for each function (`weft_check::check_analysis`).
+But the W0708 of a function with no full facts in a rejected program
+(`hidden_refusals`) came from the split of the copies
+(`components_split`), where `fresh_in_closure_after` has full facts. So
+that function got no W0708: the check decided it on facts that are not
+full. The proof read the copy facts, so it saw other facts.
+
+This was a soundness fault of the diagnostics, not of the verdict of a
+program: the program stays rejected. But a function with a real error
+could look clean. Repro (now `tests/programs/271_kont_copy_split.wf`):
+`resumed_choice` keeps a linear `Token` across `k()`, and the rest of the
+handled body that `k()` runs can resume more than once. Alone, the copies
+make the program full and the check gives W0503. Next to
+`to_holding_callee` (W0502, W0503 on the `ir` facts only) the check gave
+no error and no W0708 for `resumed_choice`. The interpreter
+(`weft run --unchecked`) stops with "a linear value was consumed twice".
+
+The fix (`driver.rs`):
+
+1. `components_splits` gives the split of the `ir` facts (`first`) and the
+   split of the copies (`kont`). `hidden_refusals` takes the split of the
+   facts that the check read (`Read`).
+2. When the copy facts do not find each error, `merged` gives each
+   function whose `ir` facts are not full, but whose copy facts are full,
+   the check of its copy facts: its facts, its report and its
+   diagnostics. Each other function keeps the check of its `ir` facts. The
+   result is used only if it has an error, so a rejected program stays
+   rejected. Else the check keeps the `ir` facts, with the W0708 of the
+   split of the `ir` facts.
+
+No new W0708 in the corpus. No verdict changes. `fresh_in_closure_after`
+now has the facts of the proof and is proved (3 bodies).
+
+Test: program 271 (`resumed_choice` has the W0503, `clean_after` is the
+clean case and is proved). Mutation: without `merged`, `resumed_choice`
+gets a W0708 and no W0503, and the corpus test fails; without the split of
+the `ir` facts in `hidden_refusals` too, it gets no error.
+
+Coverage (on main a3bfa3de): borrowing 4959 to 4971, effects 5231 to
+5242, both 4704 to 4715, functions 2313 to 2318 (program 271 gives 9, 8,
+8 and 4 of these), the soundness gap 47 to 44. 0 disagreements.
+After the merge with #304 (main 6cc1928e): borrowing 4975, both 4719,
+functions 2322, the soundness gap 40.
 ### Runs of a closure value that keeps other closure values (track P)
 
 The bucket "a run of a closure value with no use of what it keeps" had 3
@@ -15522,6 +15574,8 @@ new reason for `117_late_nested` `nested_hof` body 0 (not a gap body; now
 
 Coverage (on main f4fb4a22): borrowing 4964 to 4968, both 4709 to 4713,
 functions 2318 to 2322, the soundness gap 42 to 39. 0 disagreements.
+After the merge with #306 (main 611acbb2): borrowing 4976 to 4980, both
+4720 to 4724, functions 2323 to 2327, the soundness gap 39 to 36.
 
 ## 7. Estimates and risks
 
