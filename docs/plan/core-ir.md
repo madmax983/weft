@@ -15427,6 +15427,111 @@ functions 2310 to 2314, the soundness gap 50 to 46. 0 disagreements.
 After the merge with #303 (main a3bfa3de): both 4704 to 4708, functions
 2313 to 2317, the soundness gap 47 to 43.
 
+### Stores through a dereference that a later node reads (track P)
+
+The bucket "a kill that is not a binding or the end of a version" had 4
+bodies in the soundness gap (main 403df915). Each has its own shape:
+
+- `154_unset_nested` `new_box_set`: `w.x.cur = &w.x.buf[3]` stores into
+  the `Box` of `w.x`, and `print(w.x.cur + 0)` reads the stored
+  reference. The assignment goes through a dereference, so it binds no
+  variable of a part, and its node was a `Call` of the stored reference.
+  The checker binds the stored value to the variable of `w.x.cur`
+  (`rebound_at`), so that variable was unbound at the read.
+- `165_store_through_held_ref` `param_no_change`: a call (`put(v, &out)`)
+  stores references into the elements of a parameter; the mirror binds
+  the variable of those elements at the `Ret` node, but the facts kill it
+  again at the next node.
+- `189_indirect_pass_on` `caller_multi_pass_on_ok` and `199_rc_across_row`
+  `own`: the `Copy` node of a `multi` resume ends a reference that a node
+  of the re-entry reads (a reference that a closure keeps, and a
+  reference through an `Rc` handle, which the copy of the frame does not
+  copy).
+
+The fix is for the first shape only. It is glue, behind the guard
+(`one_body_with` in `factgen/embed.rs`). The rule of the `Exit` node (a
+node whose instruction reads one reference, and that ends one variable
+that a later node reads, is a copy of that reference into the variable)
+now also holds at the node of an assignment through a dereference. A call
+result that binds such a variable, and that no node reads before the
+store (`w.x = Box.new(..)` gives `w.x.cur` a value with no reference), is
+an end of the variable, not a new result. The body is in only if
+`embed_errors` and `accepts` hold; else it is out with the reason of
+before. `refines` compares the mirror with the facts. No model change and
+no new theorem.
+
+Test: `a_store_through_a_dereference_binds_the_variable_that_a_later_node_reads`
+(`crates/weft-check/tests/embed.rs`). `new_box_set` is in. Mutation: the
+copy set back to a `Call` leaves the variable unbound at its read, and the
+check fails. A source mutation (no copy at a store) makes the test fail.
+A corpus histogram diff shows only this body changes.
+
+Left in the bucket (3): `param_no_change` (the binding of a call that
+stores into a parameter must be at the last kill of the call), and
+`caller_multi_pass_on_ok` and `own` (the `Copy` node of a `multi` resume
+must bind a reference whose referent the copy does not copy: a reference
+that a closure keeps, or a reference into the object of an `Rc` handle).
+
+Coverage (on main 403df915): borrowing 4959 to 4960, both 4700 to 4701,
+functions 2310 to 2311, the soundness gap 50 to 49. 0 disagreements.
+After the merge with #303 (main a3bfa3de): both 4704 to 4705, functions
+2313 to 2314, the soundness gap 47 to 46.
+After the merge with #304 (main 6cc1928e): borrowing 4963 to 4964, both
+4708 to 4709, functions 2317 to 2318, the soundness gap 43 to 42.
+
+### The split of the facts that the check reads (track P)
+
+The bucket "the checker saw other facts than those of the IR" had 3
+bodies in the soundness gap: `63_suspension` `fresh_in_closure_after`.
+The facts of the function do not model the `resume` of a captured
+continuation (stage F16), so they are not full. The copies of stage R0k-c1
+make them full, but not the facts of `fresh_to_holding_callee` and of other
+functions of the program. The check of the copy facts
+(`Pending::copy_part`) does not find each error of the `ir` facts, so the
+check kept the `ir` facts for each function (`weft_check::check_analysis`).
+But the W0708 of a function with no full facts in a rejected program
+(`hidden_refusals`) came from the split of the copies
+(`components_split`), where `fresh_in_closure_after` has full facts. So
+that function got no W0708: the check decided it on facts that are not
+full. The proof read the copy facts, so it saw other facts.
+
+This was a soundness fault of the diagnostics, not of the verdict of a
+program: the program stays rejected. But a function with a real error
+could look clean. Repro (now `tests/programs/271_kont_copy_split.wf`):
+`resumed_choice` keeps a linear `Token` across `k()`, and the rest of the
+handled body that `k()` runs can resume more than once. Alone, the copies
+make the program full and the check gives W0503. Next to
+`to_holding_callee` (W0502, W0503 on the `ir` facts only) the check gave
+no error and no W0708 for `resumed_choice`. The interpreter
+(`weft run --unchecked`) stops with "a linear value was consumed twice".
+
+The fix (`driver.rs`):
+
+1. `components_splits` gives the split of the `ir` facts (`first`) and the
+   split of the copies (`kont`). `hidden_refusals` takes the split of the
+   facts that the check read (`Read`).
+2. When the copy facts do not find each error, `merged` gives each
+   function whose `ir` facts are not full, but whose copy facts are full,
+   the check of its copy facts: its facts, its report and its
+   diagnostics. Each other function keeps the check of its `ir` facts. The
+   result is used only if it has an error, so a rejected program stays
+   rejected. Else the check keeps the `ir` facts, with the W0708 of the
+   split of the `ir` facts.
+
+No new W0708 in the corpus. No verdict changes. `fresh_in_closure_after`
+now has the facts of the proof and is proved (3 bodies).
+
+Test: program 271 (`resumed_choice` has the W0503, `clean_after` is the
+clean case and is proved). Mutation: without `merged`, `resumed_choice`
+gets a W0708 and no W0503, and the corpus test fails; without the split of
+the `ir` facts in `hidden_refusals` too, it gets no error.
+
+Coverage (on main a3bfa3de): borrowing 4959 to 4971, effects 5231 to
+5242, both 4704 to 4715, functions 2313 to 2318 (program 271 gives 9, 8,
+8 and 4 of these), the soundness gap 47 to 44. 0 disagreements.
+After the merge with #304 (main 6cc1928e): borrowing 4975, both 4719,
+functions 2322, the soundness gap 40.
+
 ### Copies of a whole local into a closure value (track P)
 
 The bucket "a copy of a closure value with no use" had 3 bodies in the
