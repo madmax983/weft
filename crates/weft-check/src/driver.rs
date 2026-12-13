@@ -109,6 +109,19 @@ pub(crate) fn decl_span(a: &Analysis, i: usize) -> Option<(usize, weft_syntax::a
     Some((decl.unit, span))
 }
 
+/// The facts that a check of a program with a construct that the facts do
+/// not model reads ([`check_pending`]): the `ir` facts, or the facts of the
+/// copies of stage R0k-c1 for some functions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Read {
+    /// The `ir` facts of each function (`Splits::first`).
+    First,
+    /// The facts of the copies of stage R0k-c1 (`Splits::kont`), or the
+    /// facts of [`merged`]: the copy facts of each function that has full
+    /// facts there.
+    Kont,
+}
+
 /// Adds a W0708 to each function of a rejected program whose facts are not
 /// full, if the function has no error of its own.
 ///
@@ -117,18 +130,40 @@ pub(crate) fn decl_span(a: &Analysis, i: usize) -> Option<(usize, weft_syntax::a
 /// check finds an error in another function, the program is rejected, and
 /// the refusal does not show. Then a function with no full facts would
 /// look clean, but the checker does not accept it alone either. The
-/// components with no full facts ([`weft_sema::factgen::components_split`])
+/// components with no full facts ([`weft_sema::factgen::components_splits`])
 /// show which functions: a function whose body has a construct with no full
 /// facts, and a function that reaches one through a call. Each gets an
 /// error W0708 at its declaration, with the reason. The program stays
 /// rejected, and no other diagnostic changes. A program with no split (a
 /// note of the whole program) gets no such error.
-fn hidden_refusals(analysis: &Analysis, ir: &mut Checked) {
+///
+/// `read` tells which facts the check `ir` read. The split must be the split
+/// of these facts: a function can have full facts with the copies of stage
+/// R0k-c1 and no full facts without them.
+fn hidden_refusals(analysis: &Analysis, ir: &mut Checked, read: Read) {
     if ir.ok() {
         return;
     }
-    let Some(split) = weft_sema::factgen::components_split(analysis) else {
+    let splits = weft_sema::factgen::components_splits(analysis);
+    refusals_of(analysis, ir, splits.as_ref(), read);
+}
+
+/// [`hidden_refusals`] with the splits `splits` of the program.
+fn refusals_of(
+    analysis: &Analysis,
+    ir: &mut Checked,
+    splits: Option<&weft_sema::factgen::Splits>,
+    read: Read,
+) {
+    if ir.ok() {
         return;
+    }
+    let Some(splits) = splits else {
+        return;
+    };
+    let split = match (read, &splits.kont) {
+        (Read::Kont, Some(kont)) => kont,
+        _ => &splits.first,
     };
     let mut add = Vec::new();
     for (&i, why) in &split.outside {
@@ -223,7 +258,7 @@ fn check_pending(
             let mut ir = check_bodies(view, files);
             add_z1(&mut ir, z1);
             if !ir.ok() && z1_on {
-                hidden_refusals(&analysis, &mut ir);
+                hidden_refusals(&analysis, &mut ir, Read::First);
                 return in_scope(ir);
             }
         } else {
@@ -243,16 +278,31 @@ fn check_pending(
                 let mut c = check_bodies(pv, files);
                 if !c.ok() && covers_errors(&c, &ir) {
                     add_z1(&mut c, z1);
-                    hidden_refusals(&analysis, &mut c);
+                    hidden_refusals(&analysis, &mut c, Read::Kont);
                     return c;
                 }
+                // The copy facts do not find each error. A function whose
+                // `ir` facts are not full, but whose copy facts are full,
+                // gets the check of its copy facts ([`merged`]).
+                let splits = weft_sema::factgen::components_splits(&analysis);
+                if let Some(mut m) = splits
+                    .as_ref()
+                    .and_then(|sp| merged(&analysis, &ir, &c, sp))
+                {
+                    add_z1(&mut m, z1);
+                    refusals_of(&analysis, &mut m, splits.as_ref(), Read::Kont);
+                    return m;
+                }
+                add_z1(&mut ir, z1);
+                refusals_of(&analysis, &mut ir, splits.as_ref(), Read::First);
+                return ir;
             }
             // The program is rejected. An error of Z1 in another function
             // stays an error of that function: an error of one function
             // must not hide it (`tests/programs/269_z1_beside_error.wf`).
             if !ir.ok() {
                 add_z1(&mut ir, z1);
-                hidden_refusals(&analysis, &mut ir);
+                hidden_refusals(&analysis, &mut ir, Read::First);
                 return ir;
             }
             // The facts without the copies find no error: the facts of the
@@ -274,6 +324,7 @@ fn check_pending(
             // sound): so the check and the proof certificates read the same
             // facts of each function that has full facts with the copies.
             if z1.iter().any(|d| d.severity == Severity::Error) {
+                let mut read = Read::First;
                 if let Some(part) = p.copy_part.take() {
                     let mut pv = analysis.clone();
                     pv.bodies = part.bodies;
@@ -282,10 +333,11 @@ fn check_pending(
                     let c = check_bodies(pv, files);
                     if covers_errors(&c, &ir) {
                         ir = c;
+                        read = Read::Kont;
                     }
                 }
                 add_z1(&mut ir, z1);
-                hidden_refusals(&analysis, &mut ir);
+                hidden_refusals(&analysis, &mut ir, read);
                 return in_scope(ir);
             }
             // The marker forms of plan stages R0z C10, NREF and RCODE-P3: the
@@ -329,6 +381,74 @@ fn covers_errors(a: &Checked, b: &Checked) -> bool {
         .iter()
         .filter(|d| d.severity == Severity::Error)
         .all(|d| have.contains(&key(d)))
+}
+
+/// The check `base` of a rejected program on its `ir` facts, with the check
+/// `copy` on the facts of the copies of stage R0k-c1 for each function whose
+/// `ir` facts are not full but whose copy facts are full (`splits`).
+///
+/// The check of such a function on its `ir` facts can miss an error: the
+/// facts do not model the `resume` of a captured continuation. Its copy
+/// facts are full, so their check decides, as for a program that the copies
+/// make full ([`weft_sema::factgen::Pending::copy`]). Each other function
+/// keeps the check of its `ir` facts: its diagnostics, its facts and its
+/// report.
+///
+/// `None` if no function changes its facts, if a function has no
+/// declaration, if the checks do not have a body for each function, or if
+/// the result finds no error. A rejected program stays rejected.
+fn merged(
+    analysis: &Analysis,
+    base: &Checked,
+    copy: &Checked,
+    splits: &weft_sema::factgen::Splits,
+) -> Option<Checked> {
+    let kont = splits.kont.as_ref()?;
+    let n = base.analysis.bodies.len();
+    if base.reports.len() != n || copy.reports.len() != n || copy.analysis.bodies.len() != n {
+        return None;
+    }
+    let swap: Vec<usize> = splits
+        .first
+        .outside
+        .keys()
+        .copied()
+        .filter(|i| !kont.outside.contains_key(i))
+        .collect();
+    if swap.is_empty() {
+        return None;
+    }
+    let spans: Vec<(usize, weft_syntax::ast::Span)> = swap
+        .iter()
+        .map(|&i| decl_span(analysis, i))
+        .collect::<Option<_>>()?;
+    let inside = |d: &Diagnostic| {
+        spans
+            .iter()
+            .any(|&(u, sp)| d.unit == u && sp.lo <= d.span.lo && d.span.lo < sp.hi)
+    };
+    let mut out = base.clone();
+    out.diags.retain(|d| !inside(d));
+    out.diags
+        .extend(copy.diags.iter().filter(|d| inside(d)).cloned());
+    for &i in &swap {
+        let (Some(b), Some(r)) = (copy.analysis.bodies.get(i), copy.reports.get(i)) else {
+            return None;
+        };
+        if let Some(slot) = out.analysis.bodies.get_mut(i) {
+            *slot = b.clone();
+        }
+        if let Some(slot) = out.reports.get_mut(i) {
+            *slot = r.clone();
+        }
+    }
+    // Each violation of the reports keeps an error diagnostic.
+    let units: Vec<usize> = out.analysis.bodies.iter().map(|b| b.unit).collect();
+    cover(&mut out.diags, &out.reports, &units);
+    out.diags
+        .sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
+    dedup_diags(&mut out.diags);
+    (!out.ok()).then_some(out)
 }
 
 /// Adds the errors of the rules of Z1 `z1` to the check `ir`, in the order

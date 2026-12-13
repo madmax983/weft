@@ -73,7 +73,11 @@ use weft_sema::Options;
 /// A store through a dereference that a later node reads, as a copy of the
 /// stored reference, brought in one more (`154_unset_nested`
 /// `new_box_set`).
-const BORROWING_BODIES: usize = 4964;
+/// The split of the facts that the check reads (`driver::merged`: the copy
+/// facts of stage R0k-c1 for a function whose `ir` facts are not full)
+/// brought in 3 more (`63_suspension` `fresh_in_closure_after`), and
+/// program 271 brought in 9 more.
+const BORROWING_BODIES: usize = 4976;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -99,7 +103,9 @@ const BORROWING_BODIES: usize = 4964;
 /// body (a closure body or a clause body that only reads it) brought in 4
 /// more (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads`
 /// and `clause_reads`, and one body of a function with an error).
-const EFFECTS_BODIES: usize = 5231;
+/// The split of the facts that the check reads brought in 3 more, and
+/// program 271 brought in 8 more (as for `BORROWING_BODIES`).
+const EFFECTS_BODIES: usize = 5242;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -141,7 +147,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more (as for `BORROWING_BODIES`).
 /// A store through a dereference that a later node reads brought in one
 /// more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4709;
+/// The split of the facts that the check reads brought in 3 more, and
+/// program 271 brought in 8 more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4720;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -158,8 +166,10 @@ const PROVED_BODIES: usize = 4709;
 /// three more with a read of a linear value in another body,
 /// four more with a load of a caller slot at a node with other
 /// references,
-/// one more with a store through a dereference that a later node reads).
-const PROVED_FUNCTIONS: usize = 2318;
+/// one more with a store through a dereference that a later node reads,
+/// one more with the split of the facts that the check reads, and four
+/// more of program 271).
+const PROVED_FUNCTIONS: usize = 2323;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -216,7 +226,10 @@ const PROVED_FUNCTIONS: usize = 2318;
 /// `first`, `87_stored_refs` `grow_opt`).
 /// A store through a dereference that a later node reads moved
 /// `154_unset_nested` `new_box_set` out.
-const GAP_BODIES: usize = 42;
+/// The split of the facts that the check reads (`driver::merged`) moved 3
+/// more out (`63_suspension` `fresh_in_closure_after`: the check read `ir`
+/// facts that are not full, and the proof read the copy facts).
+const GAP_BODIES: usize = 39;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

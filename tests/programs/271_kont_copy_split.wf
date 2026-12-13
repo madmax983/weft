@@ -1,0 +1,56 @@
+// An error of one function does not hide an error of another function whose
+// `ir` facts are not full. The `ir` facts do not model the `resume` of a
+// captured continuation (stage F16). The copies of stage R0k-c1 make the
+// facts of `resumed_choice` and `clean_after` full, but not the facts of
+// `to_holding_callee`. The copy facts do not find the errors of
+// `to_holding_callee`, so the check keeps its `ir` facts. The functions
+// with full copy facts get the check of their copy facts.
+effect Choice { multi fn choose() -> bool }
+effect Log { fn log(msg: String) }
+linear struct Token { id: u64 }
+    on abort = spend
+fn spend(t: Token) { let Token(i) = t }
+fn mint() -> Token { Token { id: 1 } }
+fn call_after_choose(f: fn()) / Choice {
+    let b = choose()
+    f()
+}
+
+// The rest of the handled body runs at `k()`, and it can resume more than
+// once: `t` is spent again for each resume.
+fn resumed_choice() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            let k = || resume(())   //~ W0503
+            k()
+            spend(t)
+        }
+    } in {
+        log("x")
+        let b = choose()
+    }
+}
+
+// The clean case: no linear value is live across `k()`.
+fn clean_after() / Choice {
+    handle Log {
+        fn log(m) {
+            let k = || resume(())
+            k()
+            let b = choose()
+        }
+    } in {
+        log("x")
+        let b = choose()
+    }
+}
+
+fn to_holding_callee() / Choice {
+    handle Log {
+        fn log(m) {
+            let k = || resume(())
+            call_after_choose(k)   //~ W0502 W0503
+        }
+    } in log("x")
+}
