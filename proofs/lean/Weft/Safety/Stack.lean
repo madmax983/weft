@@ -2486,19 +2486,20 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (h : HandlerId) (dest : Place) (n : BlockId) (u : Option BlockId)
     (hk : blk.term.kind = .Handle h dest n u)
-    (hnc : contFrames s = []) (hnt : taskFrames s = []) (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) :
-    Safe (step env) s fun _ s' => StackInv0 env tys B ann s' ∧ Calm s s' := by
+    (hnc : contFrames s = []) (hO : Others s) (hid : ∀ p ∈ f.henv, p.2 < s.nextId)
+    (hfo : f.owned = []) :
+    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
-    rintro a (⟨w, hw, x, hx⟩ | ⟨w, hw, -⟩)
+    rintro a (⟨w, hw, x, hx⟩ | ⟨w, hw, x, hx⟩)
     · rw [hfr] at hw
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · rw [park_eq hnt, hnc] at hw; cases hw
+    · exact lt_park hnc hO hw hx
   obtain ⟨hd', cb, capL, hh, hproj, hBc, hok, hro, hcls, -, hcret⟩ :=
     hP.handle f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 h dest n u hk
   obtain ⟨l, pj⟩ := dest
@@ -2520,7 +2521,23 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hGb : G.body = hd'.handled := by rw [← hG]; rfl
   have hGh : G.henv = (hd'.effect, s.nextId) :: f.henv := by rw [← hG]; rfl
   have hRn : R.nextId = s.nextId + 1 := by rw [← hR]; simp [handleState, allocState]
-  refine ⟨?_, hcalm⟩
+  have hOS : OthersStep s R := by
+    refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_⟩
+    · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
+      exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
+    · rw [h2, hcalm.conts.frames] at hw
+      rcases List.mem_append.mp hw with hw | hw
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inr (h5 l' a ((cellOf_code G l' a).mp ha))
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [SFrame.cellOf] at ha
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..), l',
+            (cellOf_code f l' a).mpr ((cellOf_code _ l' a).mp ha)⟩
+        · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l',
+            ha⟩
+      · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
+  suffices h0 : StackInv0 env tys B ann R from ⟨⟨h0, hcalm⟩, hOS⟩
   let f1 : Frame := { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }
   have hlt := chain_lt _ f.body hc
   have hks : R.kept.size ≤ R.heap.size := h1.ksz
@@ -3324,8 +3341,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s)
-    (hnt : taskFrames s = []) :
-    Safe (step env) s fun _ s' => StackInv0 env tys B ann s' ∧ Calm s s' := by
+    (hO : Others s) :
+    Safe (step env) s fun _ s' => (StackInv0 env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := hs
   obtain ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, -⟩ := hat.pos
@@ -3338,24 +3355,21 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases chain_cases hc with rfl | ⟨g, rest, hw, hc', ⟨rfl, hhe⟩ | ⟨i, c, o, rfl, hm⟩ |
           ⟨k, rfl, hcd, hhe⟩⟩
       · exact absurd ⟨f, bd, blk, hfr, hb, hblk, hst, hkd⟩ hl
-      · exact safe_mono _ _ _ _ (stack_return env tys B ann hP s f g rest bd [] (.inl rfl) hfr hB hb hat
-          ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc (others_nil hnt))
-          fun _ _ h => h.1
+      · exact (stack_return env tys B ann hP s f g rest bd [] (.inl rfl) hfr hB hb hat
+          ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO)
       · obtain ⟨-, -, -, -, -, -, hog, hi, hlt, -⟩ := hm
-        exact safe_mono _ _ _ _ (stack_return env tys B ann hP s f g rest bd [.handle i c o]
+        exact (stack_return env tys B ann hP s f g rest bd [.handle i c o]
           (.inr (.inl ⟨i, c, o, rfl⟩)) hfr hB hb hat ⟨hw, hc'⟩
-          (fun p hp => Nat.lt_trans (hlt p (hog ▸ hp)) hi) hd blk hblk hst hkd hnc (others_nil hnt))
-          fun _ _ h => h.1
-      · exact safe_mono _ _ _ _ (stack_return env tys B ann hP s f g rest bd [.clause k]
+          (fun p hp => Nat.lt_trans (hlt p (hog ▸ hp)) hi) hd blk hblk hst hkd hnc hO)
+      · exact (stack_return env tys B ann hP s f g rest bd [.clause k]
           (.inr (.inr ⟨k, rfl, hcd⟩)) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp)) hd blk
-          hblk hst hkd hnc (others_nil hnt)) fun _ _ h => h.1
+          hblk hst hkd hnc hO)
     | Call callee args dest caps n u =>
       cases callee with
       | Fn fn ty =>
-        exact safe_mono _ _ _ _ (stack_call env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw hpm hid
-          hfo blk hblk hst fn ty args dest caps n u hkd hnc (others_nil hnt) fun i0' hi0' hsc =>
+        exact (stack_call env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw hpm hid
+          hfo blk hblk hst fn ty args dest caps n u hkd hnc hO fun i0' hi0' hsc =>
             hns ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsc⟩)
-          fun _ _ h => h.1
       | Value o =>
         match o, hkd with
         | .Copy ⟨x, px⟩, hkd =>
@@ -3369,8 +3383,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
                 exact h.1.1.1.1.1
             · simp [termFrag] at h
           subst hpx
-          exact safe_mono _ _ _ _ (stack_call_value env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-            hid hfo blk hblk hst x args dest caps n u hkd hnc (others_nil hnt)) fun _ _ h => h.1
+          exact (stack_call_value env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
+            hid hfo blk hblk hst x args dest caps n u hkd hnc hO)
         | .Move _, hkd =>
           exfalso
           rcases hbf.2.1 with h | h | h <;> rw [hkd] at h <;> simp [callFrag, termFrag] at h
@@ -3378,23 +3392,22 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
           exfalso
           rcases hbf.2.1 with h | h | h <;> rw [hkd] at h <;> simp [callFrag, termFrag] at h
     | Handle h dest n u =>
-      exact stack_handle env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw blk hblk hst
-        h dest n u hkd hnc hnt hid hfo
+      exact (stack_handle env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw blk
+        hblk hst h dest n u hkd hnc hO hid hfo)
     | Resume kont arg dest n u =>
       exact stack_resume_done env tys B ann hP s f ws bd hfr hB hb hat hnf blk hblk hst kont arg
         dest n u hkd _
     | Perform cap op args dest n u =>
       exact absurd ⟨f, ws, bd, blk, cap, op, args, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnp
     | _ =>
-      refine safe_mono _ _ _ _ (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
+      refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by
-          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc (others_nil hnt)) fun _ _ h => h.1
+          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO)
       intro blk' hblk' _
       rw [hblk] at hblk'; cases hblk'
       rw [hkd]; rfl
-  · refine safe_mono _ _ _ _ (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc (others_nil hnt))
-      fun _ _ h => h.1
+  · refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
+      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO)
     intro blk' hblk' he
     rw [hblk] at hblk'; cases hblk'
     exact absurd he hst
