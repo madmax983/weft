@@ -15235,6 +15235,56 @@ Coverage (on main ebe69036, after #299): borrowing 4933 to 4950, both
 to 57 (11 bodies; 6 more bodies were correctly refused). 0
 disagreements.
 
+### Aggregates and constants with no reference of the body (track P)
+
+The bucket "a binding that is not in the fragment" had 7 bodies in the
+soundness gap (main ebe69036). The trace of each refusal shows three
+cases:
+
+- an aggregate with no operand that the mirror follows: `None` into the
+  result of `102_wild_instances` `find`, `Job { f: .. }` of a local with
+  no place (`117_late_nested` `main`, `177_o3_5_field_closure_tasks`
+  `ok_vec_field`);
+- an aggregate whose operand is a part of a local (`Job { f: v[0] }` in
+  `143_arg_roots` `hof_runs_stored`);
+- a constant: the function item `quiet` into a `fn()` result
+  (`230_fn_values_in_results` `ap2`).
+
+The fix is glue (`binding_into`, `fresh_binding` and `no_places` in
+`factgen/embed.rs`). A value whose operands are constants or locals whose
+variables have no place holds no reference of the body: a borrow of the
+body gives its variable a place. So it holds no reference, or a
+reference of the caller. A new parameter with the groups of the
+destination stands for it (`More::Untracked`, as for a copy of an
+untracked local, `fresh_results`). The check then needs that parameter
+valid from the entry to the node, so the mirror has more invalidations
+than the value. An operand that is a part of a local with no dereference
+is the variable of the part (`part_srcs`), as for `copy x.f`. Only a
+binding of a whole local takes the new parameter. A write of a part of a
+local with no variable of its own binds nothing, as before. Each mirror
+must pass `embed_errors` and `accepts`, and `refines` decides. No model
+change and no new theorem.
+
+Test: `values_with_no_reference_of_the_body_bind_a_new_parameter`
+(`crates/weft-check/tests/embed.rs`). `find`, `ap2`, `hof_runs_stored`
+and `ok_vec_field` are in. Mutation: the copy of the new parameter in
+`find` set to `Nop` makes the check fail (the result can be unbound at
+its use). The guard: `107_held_refs` `tuple_scalar` stays out.
+
+Left in the bucket (2): `107_held_refs` `tuple_scalar` and
+`186_recursive_list_loop` `refs_before` (`More(&v[0], l)`). The value holds
+two references of the body. B1 binds one pointer to a variable, so one
+copy cannot state the value. That needs a model change (a variable that
+holds more pointers), not glue. `117_late_nested` `main` and
+`165_store_through_held_ref` `option_slot` now stop at a later check:
+"a result with no argument above it, with groups that the entry does not
+give".
+
+Coverage (on main ebe69036): borrowing 4933 to 4938, both 4674 to 4679,
+functions 2284 to 2289, the soundness gap 68 to 64. 0 disagreements.
+After the merge with #300 (main d1be91e1): borrowing 4950 to 4955, both
+4691 to 4696, functions 2301 to 2306, the soundness gap 57 to 53.
+
 ### Results into a local that the body starts (track P)
 
 The bucket "a result with no argument above it, with groups that the entry

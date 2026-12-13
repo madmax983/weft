@@ -3209,6 +3209,78 @@ fn a_reference_that_a_callee_frame_holds_is_bound_at_the_ret_node() {
     assert!(!embed_errors(&bad).is_empty() || !accepts(&bad));
 }
 
+/// Values that hold no reference of the body (`docs/plan/core-ir.md` 6,
+/// "Aggregates and constants with no reference of the body"). An
+/// aggregate whose operands are constants or locals whose variables have
+/// no place (`None`, `Job { f: .. }` of an untracked value) and a constant
+/// (a function item) bind a new parameter with the groups of the
+/// destination (`fresh_binding`). An operand that is a part of a local
+/// (`v[0]`) is a copy of the variable of the part. In `find` the `None`
+/// result is a copy of a new parameter. Mutation: without that copy, the
+/// result can be unbound at its use, and the check fails. The guard: an
+/// aggregate with two operands that hold references (`tuple_scalar` of
+/// program 107) stays out.
+#[test]
+fn values_with_no_reference_of_the_body_bind_a_new_parameter() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let wild = read("102_wild_instances.wf");
+    for (src, name) in [
+        (&wild, "find"),
+        (&read("230_fn_values_in_results.wf"), "ap2"),
+        (&read("143_arg_roots.wf"), "hof_runs_stored"),
+        (&read("177_o3_5_field_closure_tasks.wf"), "ok_vec_field"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+    }
+    // `find`: the `None` result is a copy of a new parameter that only
+    // that node uses.
+    let m = body(&wild, "find").expect("in");
+    let at = (0..m.nodes.len())
+        .find(|&n| match m.nodes[n].instr {
+            EmbedInstr::Copy { dst, src } => {
+                m.params.contains(&src)
+                    && !m.params.contains(&dst)
+                    && (0..m.nodes.len()).all(|k| k == n || !m.nodes[k].uses.contains(&src))
+            }
+            _ => false,
+        })
+        .expect("a copy of a new parameter");
+    let mut bad = body(&wild, "find").expect("in");
+    bad.nodes[at].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "the `None` result with no binding"
+    );
+    // The guard: two operands that hold references.
+    assert_eq!(
+        body(&read("107_held_refs.wf"), "tuple_scalar").err(),
+        Some("a binding that is not in the fragment")
+    );
+}
+
 /// A call result with a wildcard group, or more groups, whose root a node
 /// of the body starts (`docs/plan/core-ir.md` 6, "Results into a local
 /// that the body starts"). No new parameter can point into such a local,
