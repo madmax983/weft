@@ -15331,6 +15331,8 @@ Coverage (on main ebe69036): borrowing 4933 to 4937, both 4674 to 4678,
 functions 2284 to 2288, the soundness gap 68 to 65. 0 disagreements.
 After the merge with #300 (main d1be91e1): borrowing 4950 to 4954, both
 4691 to 4695, functions 2301 to 2305, the soundness gap 57 to 54.
+After the merge with #301: borrowing 4955 to 4959, both 4696 to 4700,
+functions 2306 to 2310, the soundness gap 53 to 50.
 
 ## 7. Estimates and risks
 

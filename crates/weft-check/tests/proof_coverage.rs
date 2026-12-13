@@ -68,7 +68,7 @@ use weft_sema::Options;
 /// local as an operand of an aggregate brought in 5 more.
 /// A call result into a local that the body starts, as a borrow of each
 /// group at each depth (`descend`), brought in 4 more.
-const BORROWING_BODIES: usize = 4955;
+const BORROWING_BODIES: usize = 4959;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -127,7 +127,7 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more (as for `BORROWING_BODIES`).
 /// A call result into a local that the body starts brought in 4 more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4696;
+const PROVED_BODIES: usize = 4700;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -141,7 +141,7 @@ const PROVED_BODIES: usize = 4696;
 /// five more with a new parameter for a value with no reference of the
 /// body,
 /// four more with a call result into a local that the body starts).
-const PROVED_FUNCTIONS: usize = 2306;
+const PROVED_FUNCTIONS: usize = 2310;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -189,7 +189,7 @@ const PROVED_FUNCTIONS: usize = 2306;
 /// A call result into a local that the body starts (`descend`) moved 3
 /// more out (`165_store_through_held_ref` `main`, `173_maker_results`
 /// `reads_only` and `reference_after_the_run`).
-const GAP_BODIES: usize = 53;
+const GAP_BODIES: usize = 50;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
