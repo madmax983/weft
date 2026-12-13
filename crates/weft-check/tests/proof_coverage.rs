@@ -80,11 +80,13 @@ use weft_sema::Options;
 /// A copy of a whole local into a closure value from its closure part
 /// (`whole_clo_copy`) brought in one more (`113_returned_closures`
 /// `wrap_of`).
+/// A run of a closure value that gets the closure values that its `Kept`
+/// captures read brought in 4 more (`220_nested_known_refs`,
 /// A `Copy` node of a `multi` resume that makes a closure value of the
 /// frame again (`copy_clo_binds`, with `ir_refine::spec_quiet` for a node
 /// before a kill with no use) brought in one more (`189_indirect_pass_on`
 /// `caller_multi_pass_on_ok`).
-const BORROWING_BODIES: usize = 4978;
+const BORROWING_BODIES: usize = 4983;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -158,9 +160,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// program 271 brought in 8 more (as for `BORROWING_BODIES`).
 /// A copy of a whole local into a closure value brought in one more (as
 /// for `BORROWING_BODIES`).
+/// A run that gets the closure values that its `Kept` captures read brought
+/// in 4 more (as for `BORROWING_BODIES`,
 /// A `Copy` node that makes a closure value again brought in one more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4722;
+const PROVED_BODIES: usize = 4727;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -181,8 +185,10 @@ const PROVED_BODIES: usize = 4722;
 /// one more with the split of the facts that the check reads, and four
 /// more of program 271,
 /// one more with a copy of a whole local into a closure value,
+/// four more with a run that gets the closure values that its `Kept`
+/// captures read,
 /// one more with a `Copy` node that makes a closure value again).
-const PROVED_FUNCTIONS: usize = 2325;
+const PROVED_FUNCTIONS: usize = 2330;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -244,9 +250,12 @@ const PROVED_FUNCTIONS: usize = 2325;
 /// facts that are not full, and the proof read the copy facts).
 /// A copy of a whole local into a closure value moved
 /// `113_returned_closures` `wrap_of` out.
+/// A run of a closure value that gets the closure values that its `Kept`
+/// captures read moved 3 more out (`220_nested_known_refs` `ref_across_ok`,
+/// `push_in_scope_ok` and `timeout_item_slot_ok`).
 /// A `Copy` node that makes a closure value of the frame again moved
 /// `189_indirect_pass_on` `caller_multi_pass_on_ok` out.
-const GAP_BODIES: usize = 37;
+const GAP_BODIES: usize = 33;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

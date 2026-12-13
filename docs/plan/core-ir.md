@@ -15531,6 +15531,58 @@ Coverage (on main a3bfa3de): borrowing 4959 to 4971, effects 5231 to
 8 and 4 of these), the soundness gap 47 to 44. 0 disagreements.
 After the merge with #304 (main 6cc1928e): borrowing 4975, both 4719,
 functions 2322, the soundness gap 40.
+### Runs of a closure value that keeps other closure values (track P)
+
+The bucket "a run of a closure value with no use of what it keeps" had 3
+bodies in the soundness gap (main f4fb4a22): `220_nested_known_refs`
+`ref_across_ok`, `push_in_scope_ok` and `timeout_item_slot_ok`. In each
+body, a closure (`|| { scope { s => s.spawn(h) }; () }`) keeps the
+closure value `h` (a `Kept` capture): it reads the cell of `h` when it
+runs. The closure has no captured reference of its own. A callee
+(`apply`, the block of `with_timeout`) runs it. The facts have no use of
+`h` at that run, so the `CallClo` node got only the closure that runs,
+and `kept_runs_ok` put the body out (B2 has no read of a cell of a
+closure value).
+
+The fix is glue, behind the guard (`kept_runs_add` in
+`factgen/embed.rs`, before `closure_kinds`). A run of a closure value
+whose family keeps a local that the run does not get also gets the
+closure variable of that local, if the local has exactly one closure
+variable in the mirror. An `Invoke` becomes a `CallClo` of the invoked
+value and the added values. The node uses the added variables too. The
+run then passes the captured references of `h`, and `closure_kinds`
+sets their `is_mut` flags from the run node. The body is in only if
+`embed_errors` (an unbound use is an error) and `accepts` hold; else it
+is out with the reason of before. The mirror uses more variables than
+the facts: `refines` permits that (the uses of the facts are a subset of
+the uses of the mirror). No model change and no new theorem.
+
+The bad cases (`ref_across_bad`, `timeout_item_slot_bad`) stay out: the
+run with the kept closure value invalidates the reference that the body
+holds across it, so the mirror rejects, and the guard keeps the reason of
+before. `push_in_scope_bad` (W0405, not a borrowing error) is now proved
+too.
+
+Test: `a_run_gets_the_closure_values_that_its_kept_captures_read`
+(`crates/weft-check/tests/embed.rs`). The three bodies are in. Mutation:
+the captured reference of `h` made mutable at the run invalidates the
+reference that `ref_across_ok` holds across it, and the check fails. With
+no `kept_runs_add`, the test fails. A per-function diff of the corpus
+shows only these changes: the four functions of program 220 above, and a
+new reason for `117_late_nested` `nested_hof` body 0 (not a gap body; now
+"a closure value that captures a reference with more places").
+
+Coverage (on main f4fb4a22): borrowing 4964 to 4968, both 4709 to 4713,
+functions 2318 to 2322, the soundness gap 42 to 39. 0 disagreements.
+After the merge with #306 (main 611acbb2): borrowing 4976 to 4980, both
+4720 to 4724, functions 2323 to 2327, the soundness gap 39 to 36.
+After the merge with #307 (main 26f66d24): borrowing 4977 to 4982, both
+4721 to 4726, functions 2324 to 2329, the soundness gap 38 to 34. With
+both changes, `200_copy_steps` `second_write_ok` is in too: the copy of
+the whole local (`whole_clo_copy`) and the run with its kept closure value
+(`kept_runs_add`) together give its mirror. The test of #307 now checks
+that it is in.
+
 
 ### Copies of a whole local into a closure value (track P)
 
@@ -15615,6 +15667,8 @@ object), with a borrow through the handle of B1rc.
 
 Coverage (on main 26f66d24): borrowing 4977 to 4978, both 4721 to 4722,
 functions 2324 to 2325, the soundness gap 38 to 37. 0 disagreements.
+After the merge with #308 (main a661433f): borrowing 4982 to 4983, both
+4726 to 4727, functions 2329 to 2330, the soundness gap 34 to 33.
 
 ## 7. Estimates and risks
 
