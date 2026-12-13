@@ -1214,31 +1214,48 @@ fn one_body(
     // change of the value by another body.
     let copies = nodes.iter().any(|&n| flag(&ix.multi, n));
     let copy_here = |n: usize| copies && flag(&cfg.copy, n);
+    let outside_at = |v: usize, n: usize| {
+        let Some(&h) = home.get(&v) else {
+            return false;
+        };
+        match fs.at(n) {
+            Some(fi) => !fs.inside(fi, h),
+            None => !value_node(n),
+        }
+    };
+    let mut copied_any = false;
     let outside = f
         .rebound_at
         .iter()
         .filter(|&&(v, n)| {
             let copied = copy_here(n.index()) && home.contains_key(&v.index());
-            if copied {
-                relaxed = Some(SHARED);
-            }
+            copied_any |= copied;
             !copied
         })
         .chain(&f.overwrites)
         .chain(&f.moved_at)
-        .chain(&f.uses)
-        .any(|&(v, n)| {
-            let (v, n) = (v.index(), n.index());
-            let Some(&h) = home.get(&v) else {
-                return false;
-            };
-            match fs.at(n) {
-                Some(fi) => !fs.inside(fi, h),
-                None => !value_node(n),
-            }
-        });
-    if outside {
+        .any(|&(v, n)| outside_at(v.index(), n.index()));
+    // A use of a linear value of a frame in another body (a closure body or
+    // a clause body that reads the value) does not change the value. The
+    // mirror of this body does not see it. Each verdict at that node comes
+    // from the certificate of the other body: its map covers the node
+    // (`eff_cover`), and `eff_moves_rest` checks W0302 there on the facts
+    // (the value has no slot in the other body, so its model does not
+    // decide it). A use in a frame of this body outside the frame of the
+    // value stays out.
+    let used_elsewhere = f.uses.iter().any(|&(v, n)| {
+        let (v, n) = (v.index(), n.index());
+        home.contains_key(&v) && fs.at(n).is_none() && !value_node(n)
+    });
+    let used_outside = f.uses.iter().any(|&(v, n)| {
+        let (v, n) = (v.index(), n.index());
+        fs.at(n).is_some() && outside_at(v, n)
+    });
+    if outside || used_outside {
         return Err(SHARED);
+    }
+    if copied_any || used_elsewhere {
+        relaxed = Some(SHARED);
     }
     // The slots: the values that a `handle` moves into the handled body
     // first (a move of them in the handled body), then the values of the

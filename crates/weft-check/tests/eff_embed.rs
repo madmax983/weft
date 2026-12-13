@@ -1101,17 +1101,19 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // bodies with a run outside the handler of a capture. The check of
         // `live_across_multi` at the nodes in no body (`eff_rest`) moved one
         // body (`resource_temporary` of program 125, W0503) from "accepted"
-        // to "out": its error is at a node in no body.
+        // to "out": its error is at a node in no body. A read of a linear
+        // value in another body (a closure body or a clause body) brought
+        // in 4 more.
         assert!(
-            inside >= 5447,
+            inside >= 5451,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5234,
+            accepted >= 5238,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 212,
+            rejected >= 213,
             "the coverage fell: {rejected} bodies rejected"
         );
         // The tokens (affine values and `once` values) moved 56 of the 61
@@ -1123,12 +1125,12 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             on_facts == 0,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
-        let floors = [386, 5165, 898, 153, 33, 13, 1, 17];
+        let floors = [400, 5238, 930, 155, 36, 13, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
         // The losses of the translation validation (`eff_refine`).
-        let floors = [898, 558, 102, 707, 545, 203, 192];
+        let floors = [930, 567, 103, 733, 566, 209, 197];
         for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[8..]).zip(floors) {
             assert!(*made >= floor, "fewer losses `{what}`: {made}");
         }
@@ -1484,6 +1486,78 @@ fn main() {}
             .filter(|v| ***v == Verdict::Out("a linear value that another body shares"))
             .count(),
         1,
+        "{v:?}"
+    );
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
+
+/// A read of a linear value of a frame in another body (track P, gap 7).
+///
+/// - `closure_reads` and `clause_reads`: a closure body or a clause body
+///   only reads `tx` (a `uses` fact in that body). The read does not change
+///   the value, so the mirror of the body of `tx` does not need it: the
+///   body is in. The map of the other body covers the node of the read, and
+///   `eff_moves_rest` checks W0302 there on the facts.
+/// - `clause_after_move`: the clause reads `tx` after the body moves it.
+///   The checker rejects it with W0302 at the `perform` (the node where
+///   the clause runs has a `uses` fact of what the clause reads). The
+///   mirror of the body has no use there, so `eff_moves_rest` rejects the
+///   body on the facts: a rejection, not an acceptance.
+/// - The guard: in `clause_moves` the clause moves `t` (a `moved_at` fact
+///   in another body). That body stays out with the reason of before.
+///
+/// The mutations of the corpus test make the check fail on each body that
+/// is in.
+#[test]
+fn a_read_of_a_linear_value_in_another_body_is_in_the_fragment() {
+    let src = "effect Note { fn note(n: u64) }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin() -> Tx { Tx { id: 1 } }
+fn closure_reads() {
+    let tx = begin()
+    let f = || print(tx.id)
+    f()
+    f()
+    rollback(tx)
+}
+fn clause_reads() {
+    let tx = begin()
+    handle Note { fn note(n) { print(tx.id)
+        resume(()) } } in note(1)
+    rollback(tx)
+}
+fn clause_after_move() {
+    let tx = begin()
+    rollback(tx)
+    handle Note { fn note(n) { print(tx.id)
+        resume(()) } } in note(1)
+}
+fn clause_moves() {
+    let t = begin()
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { note(1) }
+}
+fn main() {}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for f in ["closure_reads", "clause_reads"] {
+        let v = of(f);
+        assert!(v.len() > 1, "`{f}`: {v:?}");
+        assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
+    }
+    let v = of("clause_after_move");
+    assert!(v.contains(&&Verdict::OnFacts), "{v:?}");
+    let v = of("clause_moves");
+    assert!(
+        v.contains(&&Verdict::Out("a linear value that another body shares")),
         "{v:?}"
     );
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");

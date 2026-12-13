@@ -92,8 +92,11 @@ const BORROWING_BODIES: usize = 4963;
 /// `resumed_consumes`, `270_rerun_clause_copy` `local_inner`). No abort
 /// point for a spared value in `eff_refines` brought in 2 more
 /// (`124_local_suspends` `inline_multi`, `201_once_spared`
-/// `linear_after_multi`).
-const EFFECTS_BODIES: usize = 5227;
+/// `linear_after_multi`). A read of a linear value of a frame in another
+/// body (a closure body or a clause body that only reads it) brought in 4
+/// more (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads`
+/// and `clause_reads`, and one body of a function with an error).
+const EFFECTS_BODIES: usize = 5231;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -129,9 +132,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more (as for `BORROWING_BODIES`).
 /// A call result into a local that the body starts brought in 4 more (as
 /// for `BORROWING_BODIES`).
+/// A read of a linear value in another body brought in 4 more (as for
+/// `EFFECTS_BODIES`).
 /// A load of a caller slot at a node with other references brought in 4
 /// more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4704;
+const PROVED_BODIES: usize = 4708;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -145,9 +150,10 @@ const PROVED_BODIES: usize = 4704;
 /// five more with a new parameter for a value with no reference of the
 /// body,
 /// four more with a call result into a local that the body starts,
+/// three more with a read of a linear value in another body,
 /// four more with a load of a caller slot at a node with other
 /// references).
-const PROVED_FUNCTIONS: usize = 2314;
+const PROVED_FUNCTIONS: usize = 2317;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -195,11 +201,14 @@ const PROVED_FUNCTIONS: usize = 2314;
 /// A call result into a local that the body starts (`descend`) moved 3
 /// more out (`165_store_through_held_ref` `main`, `173_maker_results`
 /// `reads_only` and `reference_after_the_run`).
+/// A read of a linear value of a frame in another body moved 3 more out
+/// (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads` and
+/// `clause_reads`).
 /// A load of a caller slot at a node with other references moved 4 more
 /// out (`179_r3rt2_match_through_ref` `clear_then`,
 /// `180_r3rt3_held_refs_at_call` `read_field`, `186_recursive_list_loop`
 /// `first`, `87_stored_refs` `grow_opt`).
-const GAP_BODIES: usize = 46;
+const GAP_BODIES: usize = 43;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
