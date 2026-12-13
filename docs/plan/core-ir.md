@@ -15852,6 +15852,52 @@ Coverage (on main 5ff72605 with #313): effects 5242 to 5245, both 4734 to
 4737, functions 2336 to 2339, the soundness gap 28 to 25. 0
 disagreements.
 
+### Function items as closure values (track P)
+
+`113_returned_closures` `field_of` was in the bucket "no version fits
+the binding". The body is:
+
+```
+let r = &w.entities[0]
+let h = H { f: noop }
+h.f = || print(r.hp)
+h
+```
+
+`noop` is a function item (`_5 = const noop` in the IR). The glue
+(`closure_values` in `factgen/embed.rs`) found no closure value in `h`,
+because the first value of `h.f` is not a closure aggregate. So the copy
+`_0 = copy h` was not a copy of a closure value, and no reference
+variable fit it. `wrap_of` (the same body with `|| print(0)` in place of
+`noop`) was already in.
+
+A function item captures nothing. It is a closure value with no captures,
+so it holds no reference of the body.
+
+The fix is glue, behind a guard (`Retry::fn_items`, a retry in
+`mirrors`): when a body is out with "no version fits the binding", the
+glue builds the mirror again, and a function item constant into a whole
+local is a closure value with no captures (`closure_values`; the binding
+is a `MkClosure` with no captures). The retry mirror is used only if
+`embed_errors` is empty, `accepts` holds and the mirror refines the facts
+(`ir_refine::refines` with the map of `refinement`). Else the body is out
+with the reason of before. The retries of `mirrors` share one flag type
+(`Retry`, with `merge` of "Makers of one closure family with other
+captures"). No model change and no new theorem.
+
+Corpus diff: only `field_of` changes (proved). Without the guard,
+`200_copy_steps` `second_write_ok` and `230_fn_values_in_results` `ap2`
+would go out, so the glue applies the rule only in the retry.
+
+Test: `a_function_item_is_a_closure_value_with_no_captures`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no copy into the
+result, the result is unbound where the return reads it, and the check
+fails.
+
+Coverage (on main e7a7ff42 with #314): borrowing 4990 to 4991, both 4737
+to 4738, functions 2339 to 2340, the soundness gap 25 to 24. 0
+disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
