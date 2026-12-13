@@ -68,7 +68,11 @@ use weft_sema::Options;
 /// local as an operand of an aggregate brought in 5 more.
 /// A call result into a local that the body starts, as a borrow of each
 /// group at each depth (`descend`), brought in 4 more.
-const BORROWING_BODIES: usize = 4959;
+/// The split of the facts that the check reads (`driver::merged`: the copy
+/// facts of stage R0k-c1 for a function whose `ir` facts are not full)
+/// brought in 3 more (`63_suspension` `fresh_in_closure_after`), and
+/// program 271 brought in 9 more.
+const BORROWING_BODIES: usize = 4971;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -94,7 +98,9 @@ const BORROWING_BODIES: usize = 4959;
 /// body (a closure body or a clause body that only reads it) brought in 4
 /// more (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads`
 /// and `clause_reads`, and one body of a function with an error).
-const EFFECTS_BODIES: usize = 5231;
+/// The split of the facts that the check reads brought in 3 more, and
+/// program 271 brought in 8 more (as for `BORROWING_BODIES`).
+const EFFECTS_BODIES: usize = 5242;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -132,7 +138,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// for `BORROWING_BODIES`).
 /// A read of a linear value in another body brought in 4 more (as for
 /// `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4704;
+/// The split of the facts that the check reads brought in 3 more, and
+/// program 271 brought in 8 more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4715;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -146,8 +154,10 @@ const PROVED_BODIES: usize = 4704;
 /// five more with a new parameter for a value with no reference of the
 /// body,
 /// four more with a call result into a local that the body starts,
-/// three more with a read of a linear value in another body).
-const PROVED_FUNCTIONS: usize = 2313;
+/// three more with a read of a linear value in another body,
+/// one more with the split of the facts that the check reads, and four
+/// more of program 271).
+const PROVED_FUNCTIONS: usize = 2318;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -198,7 +208,10 @@ const PROVED_FUNCTIONS: usize = 2313;
 /// A read of a linear value of a frame in another body moved 3 more out
 /// (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads` and
 /// `clause_reads`).
-const GAP_BODIES: usize = 47;
+/// The split of the facts that the check reads (`driver::merged`) moved 3
+/// more out (`63_suspension` `fresh_in_closure_after`: the check read `ir`
+/// facts that are not full, and the proof read the copy facts).
+const GAP_BODIES: usize = 44;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

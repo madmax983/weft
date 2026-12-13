@@ -3808,16 +3808,43 @@ pub struct Split {
 /// of a standard effect has no component, or if a note is a marker of plan stage R0z C10, NREF
 /// or RCODE-P3 (a marker is a note of main).
 pub fn components_split(a: &Analysis) -> Option<Split> {
+    let s = components_splits(a)?;
+    Some(s.kont.unwrap_or(s.first))
+}
+
+/// The two splits of [`components_split`].
+#[derive(Clone, Debug)]
+pub struct Splits {
+    /// The split of the program whose facts are the `ir` facts of the
+    /// program ([`IrFacts`], `Scope::pending`).
+    pub first: Split,
+    /// The split of the program with the copies of stage R0k-c1
+    /// ([`Pending::copy_part`]), if the program gets them ([`kont_split`]).
+    pub kont: Option<Split>,
+}
+
+/// The split of the program whose facts are the `ir` facts, and the split
+/// of the program with the copies of stage R0k-c1 ([`Splits`]).
+///
+/// The check reads the facts of one of these two programs
+/// (`weft_check::check_analysis`). The W0708 of each function with no full
+/// facts must come from the split of the facts that the check reads, else
+/// a function can look clean on facts that are not full.
+///
+/// `None` as [`components_split`].
+pub fn components_splits(a: &Analysis) -> Option<Splits> {
     let built = site_view(a, irbuild::build(a));
     let u = match split_of(a, &built, false) {
         Ok(split) => {
-            if let Some(k) = split.as_ref().and_then(|x| kont_split(a, &built, &x.1)) {
-                return Some(k);
-            }
-            return split.map(|(components, outside)| Split {
-                built,
-                components,
-                outside,
+            let (components, outside) = split?;
+            let kont = kont_split(a, &built, &outside);
+            return Some(Splits {
+                first: Split {
+                    built,
+                    components,
+                    outside,
+                },
+                kont,
             });
         }
         Err(u) => u,
@@ -3830,10 +3857,13 @@ pub fn components_split(a: &Analysis) -> Option<Split> {
     }
     let inst = instantiate::instantiate(&built)?;
     let (components, outside) = split_of(a, &inst.built, inst.weak_ok).ok()??;
-    Some(Split {
-        built: inst.built,
-        components,
-        outside,
+    Some(Splits {
+        first: Split {
+            built: inst.built,
+            components,
+            outside,
+        },
+        kont: None,
     })
 }
 
