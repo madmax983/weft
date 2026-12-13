@@ -3455,6 +3455,66 @@ fn a_store_through_a_dereference_binds_the_variable_that_a_later_node_reads() {
     );
 }
 
+/// A copy of a whole local into a closure value, when no used version of
+/// the local is a closure value (`docs/plan/core-ir.md` 6, "Copies of a
+/// whole local into a closure value"). In `113_returned_closures`
+/// `wrap_of` only the part `h.x` has a closure variable, so the copy
+/// `_0 = copy h` copies that variable (`CopyClo`). The body is in only if
+/// the mirror holds (`whole_clo_copy`). Mutation: the copy as a closure
+/// value with no captures loses the captured reference, and the check
+/// fails.
+#[test]
+fn a_copy_of_a_whole_local_copies_its_closure_part() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let src = read("113_returned_closures.wf");
+    let m = body(&src, "wrap_of").unwrap_or_else(|e| panic!("`wrap_of` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The last copy of a closure value: the copy of `h` into the result.
+    let at = (0..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::CopyClo { .. }))
+        .expect("a copy of a closure value");
+    let EmbedInstr::CopyClo { dst, .. } = m.nodes[at].instr else {
+        unreachable!()
+    };
+    let mut bad = body(&src, "wrap_of").expect("in");
+    bad.nodes[at].instr = EmbedInstr::MkClosure {
+        clo: dst,
+        caps: Vec::new(),
+    };
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the copy as a closure value with no captures"
+    );
+    // The guard: the other bodies of the bucket stay out with other reasons.
+    assert_eq!(
+        body(&read("132_scope_escape.wf"), "replaced").err(),
+        Some("closure values of one family with other captures")
+    );
+    assert_eq!(
+        body(&read("200_copy_steps.wf"), "second_write_ok").err(),
+        Some("a kill that is not a binding or the end of a version")
+    );
+}
+
 /// The binding of a reference that a call stores into the referent of a
 /// parameter is at the last kill of the call (`docs/plan/core-ir.md` 6,
 /// "Bindings at the frame end of a call"). In `param_no_change` of program
