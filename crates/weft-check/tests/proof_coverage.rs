@@ -68,10 +68,12 @@ use weft_sema::Options;
 /// local as an operand of an aggregate brought in 5 more.
 /// A call result into a local that the body starts, as a borrow of each
 /// group at each depth (`descend`), brought in 4 more.
+/// A load of a slot that no used variable holds, at a node with other
+/// references (a new parameter as the held reference), brought in 4 more.
 /// A copy of a whole local into a closure value from its closure part
 /// (`whole_clo_copy`) brought in one more (`113_returned_closures`
 /// `wrap_of`).
-const BORROWING_BODIES: usize = 4960;
+const BORROWING_BODIES: usize = 4964;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -135,9 +137,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// for `BORROWING_BODIES`).
 /// A read of a linear value in another body brought in 4 more (as for
 /// `EFFECTS_BODIES`).
+/// A load of a caller slot at a node with other references brought in 4
+/// more (as for `BORROWING_BODIES`).
 /// A copy of a whole local into a closure value brought in one more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4705;
+const PROVED_BODIES: usize = 4709;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -152,8 +156,10 @@ const PROVED_BODIES: usize = 4705;
 /// body,
 /// four more with a call result into a local that the body starts,
 /// three more with a read of a linear value in another body,
+/// four more with a load of a caller slot at a node with other
+/// references,
 /// one more with a copy of a whole local into a closure value).
-const PROVED_FUNCTIONS: usize = 2314;
+const PROVED_FUNCTIONS: usize = 2318;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -204,9 +210,13 @@ const PROVED_FUNCTIONS: usize = 2314;
 /// A read of a linear value of a frame in another body moved 3 more out
 /// (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads` and
 /// `clause_reads`).
+/// A load of a caller slot at a node with other references moved 4 more
+/// out (`179_r3rt2_match_through_ref` `clear_then`,
+/// `180_r3rt3_held_refs_at_call` `read_field`, `186_recursive_list_loop`
+/// `first`, `87_stored_refs` `grow_opt`).
 /// A copy of a whole local into a closure value moved
 /// `113_returned_closures` `wrap_of` out.
-const GAP_BODIES: usize = 46;
+const GAP_BODIES: usize = 42;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
