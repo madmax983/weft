@@ -1854,6 +1854,36 @@ each scope are kept) replaces the scope size argument of the frame rules.
 - 351 theorems. Mutations m10p (no `owner < c` in `ScopeOk`), m10q (a wake keeps the wait
   number). Yield: no change (no `spawn` yet).
 
+**Design of step 3d.3 (a `spawn` of a closure with no capture).**
+- *Scope of the first cut.* `Spawn site sc (move ⟨x, []⟩) dest n`: `sc` is a copy or a
+  move of a whole scope capability local with a value (`ScpsAt`: `.scope sid`, owner the
+  running task), `x` is a whole function local with a value whose sources are closures
+  with no capture (`envSize = 0`, so the value is `.closure c [] [] h`) and whose bodies
+  are of `B`, with no parameter. First `dest = none`; a task handle local (`tsk`) comes
+  next. A trial of the Bool check on the corpus: +11 scalar bodies with `dest = none`,
+  +29 with a destination. The program yield needs `join` (step 3f): 15 scope bodies stop
+  at a `join`.
+- *Machine (`Spawn.lean`).* The run of the terminator is: the move of `x` (`storeCell`),
+  the allocation of the result cell of the new frame (`valueFrame`, `mkFrame` with no
+  argument), the push of the task record, `enqueue`, the child in the scope, the drop of
+  the handle (`droppedTasks`), then `goto n`. `goto` changes only the frames and the flow,
+  so it commutes with the task changes: the state after the step is
+  `spawnState P G sid pt` where `P` is the state after the move, the allocation and the
+  `goto` with no new task.
+- *Parent.* `P` is a step of the top frame (`stack_frame` with the post-state as a
+  premise, `stack_framePost`): `kill_inv`, `inv_alloc`, `goto_at`. So `StackInv0 P`,
+  `CalmP s P`, `OthersStep s P`, `FlowPM`.
+- *Child.* The view of the new task is `mainState` of the state with no frame and the
+  heap before the allocation (`start_inv`), so `FrameInv` and `StackInv0` of a stack of
+  one frame at the entry (empty `Chain`). `OwnInv` of that state comes from `OwnInv` after
+  the move: the cells are the same (the frames of the parent are now in its task record).
+- *Outcome.* `Spawned s s'` is a 5th outcome of `task_step` (the spawn is taken before
+  `stack_step`, as `AtWaitB`). `run_after_spawn` (RunN) gives `RunInv s'`: `QInv` with
+  the new entry, `TmInv` (no timer of the new task), `ScopesOk` (the child is larger than
+  the owner), `WaitHeld` (the owner of `sid` runs, so no task waits for `sid`), `Sep` and
+  `Others` with the new frame (its cell is new), and `TaskInv` of the new task (case
+  `ready`). `TaskOkN` of a child needs `¬ AllAbort`: `NoScopeTerm` also excludes `Spawn`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
