@@ -224,7 +224,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hsc : t.scope = none) (hcn : t.cancel = false) (hex : s.expired = []) (hnb : NoBlocked s)
-    (htm : s.timers = []) :
+    (htm : s.timers = []) (hnt : taskFrames s = []) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∨ Ended s s' ∨ Slept env tys B ann s s' := by
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
@@ -246,6 +246,6 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hr
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsc hnb) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex
-    fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) fun _ _ h => Or.inl h
+    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hnt) fun _ _ h => Or.inl h
 
 end Weft.Safety

@@ -426,6 +426,27 @@ theorem conts_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     (dropBufs h t a).conts = t.conts := by
   rw [(freed_dropBufs h t a).1]
 
+theorem taskFrames_endState (s : State) (xs : List Addr) :
+    taskFrames (endState s xs) = taskFrames s := by
+  rw [endState_eq]; rfl
+
+theorem taskFrames_dropState (h : Array (Option Val)) (t : State) (a : Addr) :
+    taskFrames (dropState h t a) = taskFrames t := by
+  rw [dropState_eq]; rfl
+
+theorem taskFrames_storeCell (t : State) (a : Addr) (v : Val) :
+    taskFrames (storeCell t a v) = taskFrames t := rfl
+
+theorem taskFrames_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    taskFrames (dropBufs h t a) = taskFrames t := by
+  rw [(freed_dropBufs h t a).1]; rfl
+
+macro_rules
+  | `(tactic| tasks_eq) => `(tactic| (
+      simp (config := { zetaDelta := true }) [taskFrames_withTop, taskFrames_dropBufs,
+        taskFrames_storeCell, taskFrames_endState, taskFrames_setFrames, taskFrames_dropState]
+      done))
+
 /-- The continuations after a step with a `Calm` hypothesis and a drop of buffers. -/
 macro_rules
   | `(tactic| conts_same) => `(tactic| exact ContsSame.eq_right (Calm.conts ‹_›) (by

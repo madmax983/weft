@@ -110,6 +110,12 @@ structure One (s : State) (t : Weft.Sem.Task) : Prop where
   /-- No timer (M10 part 1: the timer of a `sleep` fires before the task runs again). -/
   timers : s.timers = []
 
+/-- With one task on both sides, no other task holds frames (M10 part 2, part 1). -/
+macro_rules
+  | `(tactic| tasks_eq) => `(tactic| (
+      rw [taskFrames_size_one (by simp) (by simp [(‹One _ _›).cur]),
+        taskFrames_size_one (by simp [(‹One _ _›).tasks]) (‹One _ _›).cur]))
+
 /-- The task is done with a result. -/
 def Fin (s : State) : Prop :=
   ∃ (t : Weft.Sem.Task) (r : TaskRes), s.tasks = #[t] ∧ t.st = .done ∧ t.result = some r
@@ -331,7 +337,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
         (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.2 hO.ok.2.1
-        (by simp [tick, hO.expired]) ?_ (by simp [tick, hO.timers])) ?_
+        (by simp [tick, hO.expired]) ?_ (by simp [tick, hO.timers])
+        (taskFrames_one (s := tick s) hO.tasks hO.cur)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -484,7 +491,9 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
   suffices hd : Safe (deliver env .unit) S2 fun _ s' => InQ env tys B ann s' by
     unfold Safe at hd ⊢; rw [e]; exact hd
   have hW2 : SleepInv env tys B ann S2 := sleepInv_congr hW rfl rfl rfl rfl rfl
-    ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩⟩ (Nat.le_refl _)
+    ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
+      by rw [taskFrames_size_one (s := S2) rfl hcur, taskFrames_size_one (by simp [ht]) hcur]⟩
+    (Nat.le_refl _)
   refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2) ?_
   rintro _ s' ⟨⟨h0, hnf⟩, hc⟩
   have hv := hc.1
@@ -591,7 +600,7 @@ theorem ready_afterPick {env : Env} {tys : Tys} {B : BodyId → Prop}
       by simpa [afterPick] using hO.qsize, hO.timers⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩
   · exact .inr ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, qAll0_afterPick s w hQ,
       by simpa [afterPick] using hqs, htm,
-      sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩⟩
+      sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
         (Nat.le_refl _)⟩
 
 /-- A round of the scheduler with a ready task: it runs a quantum of the task. -/
@@ -676,7 +685,9 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hq, hq1⟩ := enqueue_qe W hqe hO.qsize t.worker
   refine ⟨⟨_, rfl, h1, h2, rfl, h4, h5, rfl, rfl, hO.cur, hO.sims, hO.expired, hq,
     by simpa [wokeState, sleptState] using hO.qsize, rfl,
-    sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩⟩
+    sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
+      by rw [taskFrames_size_one (by simp [wokeState, sleptState, hO.tasks])
+        (by simp [wokeState, sleptState, hO.cur]), taskFrames_size_one (by simp [hO.tasks]) hO.cur]⟩
       (Nat.le_refl _)⟩, hq1⟩
 
 /-- A round of the scheduler while the task sleeps: no task is in a run queue, so the
@@ -923,7 +934,9 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     Option.bind_some, hsm, run_modify]
   obtain ⟨hq, hq1⟩ := enqueue_qe s hQ hqs t.worker
   refine ⟨⟨{ t with worker := t.worker % max s.queues.size 1 }, ⟨by rw [modify_one], ⟨h1, h2, h3,
-    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩,
+    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm⟩, hst, stackInv_congr hS rfl rfl rfl rfl
+    (hct := contsSame_of_eq rfl
+      (by rw [taskFrames_size_one (by simp) (by simp [hc]), taskFrames_size_one (by simp [ht]) hc]))⟩,
     hq1⟩
 
 /-- The program of a run whose `main` is a body of the fragment with no parameters has
@@ -964,11 +977,11 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr0]
   have hks : (startState env).kept.size ≤ (startState env).heap.size := Nat.le_refl _
   have hinv := start_inv env tys b cb [] (startState env) he hks hlen
-    (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell, contFrames, startState] at ha,
-      fun a ha => by simp [IsCell, contFrames, startState] at ha, fun a _ ha => by simp [IsCell, contFrames, startState] at ha,
-      fun a _ ha => by simp [IsCell, contFrames, startState] at ha, fun a ha => by simp [IsCell, contFrames, startState] at ha,
-      fun a _ ha => by simp [IsCell, contFrames, startState] at ha, rfl, fun a _ ha => by simp [IsCell, contFrames, startState] at ha,
-      fun a _ _ ha => by simp [IsCell, contFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
+    (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
+      fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, rfl, fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
+      fun a _ _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv env tys B ann S := by
     refine .inl ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_, views_entry (by simp [hmz])

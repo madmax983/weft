@@ -1884,11 +1884,17 @@ macro_rules
 macro_rules
   | `(tactic| conts_same) => `(tactic| exact Calm.conts ‹_›)
 
+/-- The frames of the other tasks are read from the scheduler state (M10). -/
+theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
+    taskFrames s' = taskFrames s := by
+  simp only [schedView, Prod.mk.injEq] at h
+  unfold taskFrames; rw [h.1, h.2.1]
+
 /-- A state change that keeps the scheduler state and the flow. -/
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)
     (hc : s'.conts = s.conts := by first | rfl | simp_all [conts_withTop])
     (hn : s.nextId ≤ s'.nextId := by nid_le) :
-    Calm s s' := ⟨h, Or.inl hf, contsSame_of_eq hc, hn⟩
+    Calm s s' := ⟨h, Or.inl hf, contsSame_of_eq hc (taskFrames_of_view h), hn⟩
 
 theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 := by
   refine ⟨h2.1.trans h1.1, ?_, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
@@ -1903,7 +1909,7 @@ holds. -/
 def LinFoot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   ∀ (n : Nat) (oa : Bool), s.lins[n]? = some (LinSt.live, oa) →
     s'.lins[n]? = some (LinSt.live, oa) ∨
-    ∀ w ∈ s.frames.tail ++ contFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
+    ∀ w ∈ s.frames.tail ++ parkFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
       b < s.heap.size → (∀ l' : LocalId, f.cells[l']? ≠ some (some b)) → ¬ O b →
       cellId s.heap b ≠ some n
 
@@ -1953,7 +1959,7 @@ theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Fo
     · rcases h2.2.2.2.2 n oa h' with h'' | hno2
       · exact .inl h''
       · refine .inr fun w hw l b hb hbs hnf hO hid => ?_
-        exact hno2 w (by rw [h1.2.2.1, h1.2.2.2.1.conts.frames]; exact hw) l b hb (Nat.lt_of_lt_of_le hbs h1.1) hnf hO
+        exact hno2 w (by rw [h1.2.2.1, h1.2.2.2.1.conts.park]; exact hw) l b hb (Nat.lt_of_lt_of_le hbs h1.1) hnf hO
           (keeps_cellId (h1.2.1 b hbs hnf hO).1 hid)
     · exact .inr hno
 

@@ -166,7 +166,7 @@ UB, and the parked frames of the continuation unwind on the frame that waits at 
 `handle` (`UnwD`). -/
 theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (hs : FreshInv env tys B ann s)
+    (hs : FreshInv env tys B ann s) (hnt : taskFrames s = [])
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hR : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
@@ -274,15 +274,18 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · refine chain_U hP hab _ f0.body f0.henv hcq w ?_
       simpa [List.mem_append, List.mem_cons] using hw
   have hFU1 : FramesU env S1 (.code f :: W) := by
-    refine ⟨?_, hd2, ?_, hnf1⟩
+    refine ⟨?_, hd2, ?_, hnf1, hnt⟩
     · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (Nat.le_refl _)
       rcases hx with ⟨w, hw, l', hl'⟩ | ⟨w, hw, l', hl'⟩
       · rcases List.mem_cons.mp hw with rfl | hw
         · exact .inl ⟨.code f, by show _ ∈ s.frames; rw [hfr]; exact List.mem_cons_self .., l', hl'⟩
         rcases List.mem_append.mp hw with hw | hw
-        · exact .inr ⟨w, by show w ∈ contFrames s; rw [hcf]; exact hw, l', hl'⟩
+        · exact .inr ⟨w, park_of_cont (by show w ∈ contFrames s; rw [hcf]; exact hw), l', hl'⟩
         · exact .inl ⟨w, by show _ ∈ s.frames; rw [hfr]; simp_all, l', hl'⟩
-      · rw [show contFrames (virt S1 (.code f :: W)) = [] from hnf1.frames] at hw
+      · have e : parkFrames (virt S1 (.code f :: W)) = [] := by
+          show contFrames S1 ++ taskFrames s = []
+          rw [hnf1.frames, hnt]; rfl
+        rw [e] at hw
         cases hw
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
@@ -313,8 +316,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; rfl
   have hs'z : s'.heap.size = s.heap.size := by
     rw [hs'h, size_endState]; exact storeCell_size _ _ _
+  have hs't : taskFrames s' = taskFrames s := by
+    rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
   have hFU : FramesU env s' W :=
-    framesU_congr (framesU_pop bd hFU1) hs'h hs'k hs'cp hs'l hs'c
+    framesU_congr (framesU_pop bd hFU1) hs'h hs'k hs'cp hs'l hs'c hs't
   obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw

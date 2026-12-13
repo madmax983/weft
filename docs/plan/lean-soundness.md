@@ -1576,6 +1576,20 @@ Parts:
 Not in part 2: `Fork`, `Detach`, `with_timeout`, `sim.run`, cancel, failed children,
 results with buffers or linear values, handles that move to other tasks.
 
+**As built (M10 part 2, part 1).** `Bufs.lean`: `taskFrames s` (the frames of each task
+other than `s.cur`), `parkFrames s := contFrames s ++ taskFrames s`. The second
+disjunct of `IsCell` and the frames of `LinFoot` use `parkFrames`. `ContsSame` has a
+third conjunct `taskFrames s' = taskFrames s`; `contsSame_of_eq` and
+`ContsSame.eq_right` take it as a default argument (tactic `tasks_eq`, with rules in
+`Bufs`, `Own`, `Drop`, `Return` and `Run`). `ContsSame.park` replaces
+`ContsSame.frames` where the cells of the state are read. `IsCell.fr` takes
+`parkFrames s = []`. The stack lemmas of M5..M9 read the cells of all parked frames:
+they take `taskFrames s = []` (`stack_step`, `task_step`, the `stack_*` lemmas,
+`stack_perform`, `stack_clause_ret`, `fail_framesU`), and `FramesU` has a field `nt`.
+The scheduler gives it from `One` (`taskFrames_one`, `taskFrames_size_one`). Part 2
+replaces this hypothesis with `Parked` for each other task. No yield change
+(669 scalar / 470 program); 313 theorems.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

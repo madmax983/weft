@@ -206,6 +206,17 @@ theorem ownList_nodup {s : State} {bd : Body} {f : Frame}
 def popState (s : State) (bd : Body) (f : Frame) (rest : List SFrame) : State :=
   { endState s (ownList s bd f) with frames := rest }
 
+theorem taskFrames_popState (s : State) (bd : Body) (f : Frame) (rest : List SFrame) :
+    taskFrames (popState s bd f rest) = taskFrames s := by
+  rw [popState, taskFrames_setFrames, taskFrames_endState]
+
+macro_rules
+  | `(tactic| tasks_eq) => `(tactic| first
+    | (simp only [taskFrames_popState, taskFrames_withTop, taskFrames_dropBufs,
+        taskFrames_storeCell, taskFrames_endState, taskFrames_dropState]; done)
+    | (simp only [taskFrames_popState, taskFrames_withTop, taskFrames_dropBufs,
+        taskFrames_storeCell, taskFrames_endState, taskFrames_dropState]; rfl))
+
 theorem kept_endState (s : State) (xs : List Addr) : (endState s xs).kept = s.kept := by
   rw [endState_eq]
 

@@ -97,7 +97,7 @@ theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s
     MarkU s' w := by
   rcases h with hm | ⟨k, r, hw, hr⟩
   · exact .inl hm
-  · obtain ⟨r', hr', -⟩ := hc.2 k r hr
+  · obtain ⟨r', hr', -⟩ := hc.2.1 k r hr
     exact .inr ⟨k, r', hw, hr'⟩
 
 /-- The frames of a stack of the fragment whose top frame `f` has read the arguments of a
@@ -109,7 +109,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s s1 : State} {f g : Frame} {ws : List SFrame} {bd : Body} {c i : Cells} {O : Addr → Prop}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws)
     (hc : Chain env tys B ann s f.body f.henv ws)
-    (hd : List.Pairwise Disj s.frames) (hnf : NoFresh s)
+    (hd : List.Pairwise Disj s.frames) (hnf : NoFresh s) (hnt : taskFrames s = [])
     (hinv1 : FrameInv tys bd s1 f c i) (hft : Foot f O s s1)
     (hO : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ¬ O a)
     (hlt : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size)
@@ -119,7 +119,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hdf := (List.pairwise_cons.mp hd).1
   have hcs : ContsSame s s1 := hft.2.2.2.1.conts
   refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (Nat.le_refl _), ?_, ?_,
-    hnf.keep hcs⟩
+    hnf.keep hcs, by rw [hcs.2.2]; exact hnt⟩
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
       (by rw [hs1f]; rfl) h (contsSame_of_eq rfl)
   · refine List.pairwise_cons.mpr ⟨fun w hw l1 l2 a h1 h2 => ?_, (List.pairwise_cons.mp hd).2⟩
@@ -178,10 +178,13 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : ContsSame s s') : FramesU env s' W := by
   have hnf' := h.nf.keep hct
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (by simp [hl]), h.disj, ?_, hnf'⟩
+  have hnt' : taskFrames s' = [] := by rw [hct.2.2]; exact h.nt
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (by simp [hl]), h.disj, ?_, hnf', hnt'⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, -⟩
     · exact .inl ⟨w, hw, l, hl'⟩
-    · have e : contFrames { s' with frames := W } = [] := hnf'.frames
+    · have e : parkFrames { s' with frames := W } = [] := by
+        show contFrames s' ++ taskFrames s' = []
+        rw [hnf'.frames, hnt']; rfl
       rw [e] at hw; cases hw
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm

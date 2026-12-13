@@ -146,7 +146,7 @@ def ClauseDone (s : State) (k : Nat) : Prop :=
 theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
     ClauseDone s' k := by
   obtain ⟨r, hr, hst, hfr, hm⟩ := h
-  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2 k r hr
+  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2.1 k r hr
   refine ⟨r', hr', ?_, hf'.trans hfr, hm'.trans hm⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
@@ -160,7 +160,7 @@ def dropCont (s : State) (k : Nat) (r : ContRec) : State :=
 /-- The end of a clause keeps the continuations up to `ContsSame`. -/
 theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st ≠ .fresh) : ContsSame s (dropCont s k r) := by
-  refine ⟨by simp [dropCont], fun j q hq => ?_⟩
+  refine ⟨by simp [dropCont], fun j q hq => ?_, rfl⟩
   by_cases e : j = k
   · subst e
     rw [hr] at hq; cases hq
@@ -417,8 +417,10 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
     (by rw [hli]; show W.lins = (dropBufs W.heap W b).lins; rw [hfrS.1])
     (by first
-      | exact (contsSame_of_eq (by simp [storeCell, conts_dropBufs])).trans hcm.conts
-      | exact hcm.conts.eq_right (by simp [storeCell, conts_dropBufs]))
+      | exact (contsSame_of_eq (by simp [storeCell, conts_dropBufs])
+          (by rw [taskFrames_storeCell, taskFrames_dropBufs])).trans hcm.conts
+      | exact hcm.conts.eq_right (by simp [storeCell, conts_dropBufs])
+          (by rw [taskFrames_storeCell, taskFrames_dropBufs]))
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
