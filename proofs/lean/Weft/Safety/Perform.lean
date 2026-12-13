@@ -726,13 +726,13 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact ⟨.inl ⟨h0', hnf.keep hcm.conts⟩, hcm.steady⟩
   · by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
-    · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hnt hk0)
-        fun _ _ h => ⟨.inr (.inl h.1), h.2.steady⟩
+    · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf (others_nil hnt) hk0)
+        fun _ _ h => ⟨.inr (.inl h.1.1), h.1.2.steady⟩
     -- At the end of its entry block the clause frame is at the `resume` or at a `Return`.
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
-    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hnt hk0 hR)
-        fun _ _ h => ⟨.inl h.1, h.2⟩
+    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf (others_nil hnt) hk0 hR)
+        fun _ _ h => ⟨.inl h.1.1, h.1.2⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hnt hk0 hR)
         fun _ _ h => ⟨.inr (.inr (.inr h.1)), h.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
