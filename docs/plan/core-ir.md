@@ -15171,6 +15171,50 @@ gap from 75 to 70 (`199_rc_across_row` `read_between`, `cleared_after_last`,
 to 4674, functions to 2284, and the gap to 68 (`own_handle`,
 `own_handle_cleared`).
 
+### Results into a local that the body starts (track P)
+
+The bucket "a result with no argument above it, with groups that the entry
+does not give" had 4 gap bodies on main ebe69036: `165_store_through_held_ref`
+`main` and `no_change`, `173_maker_results` `reads_only` and
+`reference_after_the_run`. In each, a call result (a function value of a
+parameter, a run of a closure value) has a wildcard group, or more groups
+with a wildcard group, and a root that a node of the body starts (`Vec.new()`
+of a vector of references). `fresh_results` gives such a result a new
+parameter, which must point into a local that exists at the entry. So the
+body was out.
+
+The fix is glue (`descend` and `all_labels` in `factgen/embed.rs`). The callee
+gives a reference that is valid when it returns, into a group of the result.
+For a result with one group, the `Ret` node is already a borrow of that group.
+Now a result with a wildcard group and a started root gets a new reference
+`t` with the groups of the result, bound on new nodes before the `Ret` node.
+These nodes are a choice of one path for each group:
+
+- a group that is not a wildcard group: a borrow of it;
+- a wildcard group: a borrow of its base into `u`, then a loop that goes one
+  child group down (`u2 = &(*u).l`, `u = copy u2`, for each label `l` of the
+  mirror and one more label) or out (`t = copy u`).
+
+The `Ret` node then copies `t`. A run can give `t` each group at or below the
+base, at each depth, as a new parameter can. The first successor of each new
+node is on a path to the `Ret` node with no loop, because `ir_refine` follows
+first successors. The guard: if `embed_errors` or `accepts` fails, the body
+is out with the reason of before (not a verdict). `refines` decides as for
+each mirror. No model change and no new theorem.
+
+Test: `a_result_into_a_started_local_is_a_borrow_at_each_depth`
+(`crates/weft-check/tests/embed.rs`). `reads_only`,
+`reference_after_the_run` and 165 `main` are in. Mutation: the exit of the
+loop set to `Nop` leaves the result unbound, and the check fails.
+
+Left: 165 `no_change` now stops at "a change of one place of a reference
+with more places" (the larger change of #300 can close it).
+`173_maker_results` `closure_gives_back_the_result` keeps the reason; its
+function has W0301.
+
+Coverage (on main ebe69036): borrowing 4933 to 4937, both 4674 to 4678,
+functions 2284 to 2288, the soundness gap 68 to 65. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

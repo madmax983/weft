@@ -118,6 +118,9 @@
 //!   `More::Untracked`);
 //! - a result with more groups and a root that the body starts is a choice
 //!   of borrows (`branch_borrows`).
+//! - a call result with a wildcard group and a root that the body starts
+//!   is a choice of a borrow of each group, at each depth below a
+//!   wildcard group (`descend`).
 //!
 //! Loads (`docs/plan/core-ir.md` 6, "Loads as built"): a copy through a
 //! reference (`copy (*r).V.0`, `copy (*r)[i]`, `copy (*x.f).g`) is a
@@ -3623,7 +3626,7 @@ fn one_body_with(
         temp_gens(&mut out, &groups, &clos, first_join);
     }
     let first_new = groups.len();
-    let probe = fresh_results(
+    let (probe, descended) = fresh_results(
         &mut out,
         &mut groups,
         &mut clos,
@@ -3752,6 +3755,11 @@ fn one_body_with(
     // that node.
     if rerun && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(RET_PREDS);
+    }
+    // A result whose groups have a root that the body starts: the borrows
+    // and the descents of `descend` must hold, else the body is out.
+    if descended && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(NOT_AT_ENTRY);
     }
     if fresh_end > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
@@ -3895,8 +3903,14 @@ fn borrow_of(dst: usize, x: usize, path: Vec<u32>) -> EmbedInstr {
 /// entry (a parameter of the body), so a borrow at the node would not show
 /// the changes between the entry and the node.
 ///
+/// - A wildcard group, or more groups, with a root that a node of the body
+///   starts (so no new parameter can have it), of a call result (not a
+///   copy or a load of a value of the caller): a choice of a borrow of
+///   each group, at each depth below a wildcard group (`descend`).
+///
 /// Gives, for each new parameter, the `Ret` node, the result, and the root
 /// and path of its first group: a borrow there is the probe of `one_body`.
+/// The flag is true if a result uses `descend`.
 ///
 /// # Errors
 ///
@@ -3908,9 +3922,10 @@ fn fresh_results(
     clos: &mut Vec<VarKind>,
     params: &mut Vec<usize>,
     (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
-) -> Result<Vec<Probe>, Out> {
+) -> Result<(Vec<Probe>, bool), Out> {
     let mut probe = Vec::new();
     let mut alts = Vec::new();
+    let mut descents = Vec::new();
     // The locals that a node starts do not exist at the entry.
     let started: BTreeSet<usize> = out
         .iter()
@@ -3945,6 +3960,22 @@ fn fresh_results(
                 }
                 borrow_of(dst, first.root, first.path.clone())
             }
+            // A wildcard group with a root that a node starts: the callee
+            // gives a reference that is valid when it returns, at some depth
+            // below the group (`descend`).
+            _ if !copies.contains(&call)
+                && !loads.iter().any(|&(m, _)| m == call)
+                && gd.iter().any(|g| started.contains(&g.root)) =>
+            {
+                let t = groups.len();
+                groups.push(copy_groups(gd));
+                clos.push(None);
+                descents.push((r, t));
+                if let Some(d) = out.get_mut(r) {
+                    d.uses.push(t);
+                }
+                EmbedInstr::Copy { dst, src: t }
+            }
             [first, ..] => {
                 // A new parameter points into a local that exists at the
                 // entry: else no start state has it.
@@ -3976,7 +4007,139 @@ fn fresh_results(
     for (r, instr) in alts {
         branch_borrows(out, r, instr);
     }
-    Ok(probe)
+    let descended = !descents.is_empty();
+    for (r, t) in descents {
+        descend(out, groups, clos, r, t);
+    }
+    Ok((probe, descended))
+}
+
+/// The labels of the mirror `out` with the groups `groups`: each label of
+/// a group path, of a `BorrowPath` and of a `Child`, and one more label
+/// that no group has. A route below a wildcard group goes through these
+/// child groups.
+fn all_labels(out: &[EmbedNode], groups: &[Vec<EmbedGroup>]) -> Vec<u32> {
+    let mut ls: BTreeSet<u32> = groups
+        .iter()
+        .flatten()
+        .flat_map(|g| g.path.iter().copied())
+        .collect();
+    for d in out {
+        match &d.instr {
+            EmbedInstr::BorrowPath { path, .. } => ls.extend(path.iter().copied()),
+            EmbedInstr::Child { label, .. } => {
+                ls.insert(*label);
+            }
+            _ => {}
+        }
+    }
+    let other = ls.last().map_or(0, |&l| l.saturating_add(1));
+    ls.insert(other);
+    ls.into_iter().collect()
+}
+
+/// Puts the binding of the new reference `t` before the `Ret` node `r`
+/// (`fresh_results`): a choice of one path for each group of `t`, after
+/// each edge into `r`. A group that is not a wildcard group is a borrow of
+/// it. A wildcard group is a borrow of its base into a new reference `u`,
+/// then a loop that goes one child group down (`u2 = &(*u).l`, `u = copy
+/// u2`, for each label `l` of the mirror) or out (`t = copy u`). So a run
+/// can give `t` each group at or below the base, at each depth. The callee
+/// gives a reference that is valid when it returns, into a group of the
+/// result, so a borrow at the `Ret` node stands for it (as for a result
+/// with one group). The first successor of each new node is on a path to
+/// `r` with no loop: `ir_refine` follows the first successors.
+fn descend(
+    out: &mut Vec<EmbedNode>,
+    groups: &mut Vec<Vec<EmbedGroup>>,
+    clos: &mut Vec<VarKind>,
+    r: usize,
+    t: usize,
+) {
+    let labels = all_labels(out, groups);
+    let gd = groups.get(t).map(|g| copy_groups(g)).unwrap_or_default();
+    // Each edge into `r` goes to the first new node.
+    let first = out.len();
+    for d in out.iter_mut() {
+        for x in &mut d.succs {
+            if *x == r {
+                *x = first;
+            }
+        }
+    }
+    let node =
+        |instr: EmbedInstr, succs: Vec<usize>, kill: Vec<usize>, uses: Vec<usize>| EmbedNode {
+            instr,
+            succs,
+            kill,
+            uses,
+            gen: Vec::new(),
+        };
+    // The choice: a `Nop` with an edge to the start of each path.
+    let fork = out.len();
+    out.push(node(EmbedInstr::Nop, Vec::new(), Vec::new(), Vec::new()));
+    let mut starts = Vec::new();
+    for g in &gd {
+        if !g.wild {
+            starts.push(out.len());
+            out.push(node(
+                borrow_of(t, g.root, g.path.clone()),
+                vec![r],
+                vec![t],
+                Vec::new(),
+            ));
+            continue;
+        }
+        let one = || vec![copy_groups(std::slice::from_ref(g))];
+        let u = groups.len();
+        groups.extend(one());
+        clos.push(None);
+        let u2 = groups.len();
+        groups.extend(one());
+        clos.push(None);
+        let b = out.len();
+        let head = b + 1;
+        let exit = b + 2;
+        starts.push(b);
+        out.push(node(
+            borrow_of(u, g.root, g.path.clone()),
+            vec![head],
+            vec![u],
+            Vec::new(),
+        ));
+        out.push(node(EmbedInstr::Nop, vec![exit], Vec::new(), Vec::new()));
+        out.push(node(
+            EmbedInstr::Copy { dst: t, src: u },
+            vec![r],
+            vec![t],
+            vec![u],
+        ));
+        for &l in &labels {
+            let c = out.len();
+            out.push(node(
+                EmbedInstr::Child {
+                    dst: u2,
+                    src: u,
+                    label: l,
+                },
+                vec![c + 1],
+                vec![u2],
+                vec![u],
+            ));
+            out.push(node(
+                EmbedInstr::Copy { dst: u, src: u2 },
+                vec![head],
+                vec![u],
+                vec![u2],
+            ));
+            if let Some(h) = out.get_mut(head) {
+                h.succs.push(c);
+            }
+        }
+    }
+    if let Some(f) = out.get_mut(fork) {
+        f.succs = starts;
+    }
 }
 
 /// Puts a new node with instruction `instr` (a borrow of the result of the

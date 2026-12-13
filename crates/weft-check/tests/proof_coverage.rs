@@ -58,8 +58,10 @@ use weft_sema::Options;
 /// referent of a reference parameter or through an `Rc` handle, brought in
 /// 5 more. A move of an `Rc` handle that the body borrows through, at a call
 /// with a mutable argument that is a reference to the handle itself
-/// (`fp_handle` of B1rc), brought in 3 more.
-const BORROWING_BODIES: usize = 4933;
+/// (`fp_handle` of B1rc), brought in 3 more. A call result into a local
+/// that the body starts, as a borrow of each group at each depth
+/// (`descend`), brought in 4 more.
+const BORROWING_BODIES: usize = 4937;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -111,8 +113,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// and the call that a `multi` resume runs again one more (as for
 /// `BORROWING_BODIES`). The references that a callee frame holds across a
 /// `multi` row brought in 5 more, a move of a borrowed `Rc` handle at a
-/// call 2 more.
-const PROVED_BODIES: usize = 4674;
+/// call 2 more. A call result into a local that the body starts brought in
+/// 4 more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4678;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -121,8 +124,9 @@ const PROVED_BODIES: usize = 4674;
 /// value, six more with a one-place wildcard step as a wildcard step, one
 /// more with the call that a `multi` resume runs again, five more with the
 /// references that a callee frame holds across a `multi` row, two more with
-/// a move of a borrowed `Rc` handle at a call).
-const PROVED_FUNCTIONS: usize = 2284;
+/// a move of a borrowed `Rc` handle at a call, four more with a call
+/// result into a local that the body starts).
+const PROVED_FUNCTIONS: usize = 2288;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -157,8 +161,11 @@ const PROVED_FUNCTIONS: usize = 2284;
 /// `rebind_then_change_another`, `47_arg_escape` `keeps_other`). A move of
 /// an `Rc` handle that the body borrows through, at a call with a mutable
 /// argument that is a reference to the handle itself, moved 2 more out
-/// (`199_rc_across_row` `own_handle` and `own_handle_cleared`).
-const GAP_BODIES: usize = 68;
+/// (`199_rc_across_row` `own_handle` and `own_handle_cleared`). A call
+/// result into a local that the body starts (`descend`) moved 3 more out
+/// (`165_store_through_held_ref` `main`, `173_maker_results` `reads_only`
+/// and `reference_after_the_run`).
+const GAP_BODIES: usize = 65;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
