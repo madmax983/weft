@@ -1453,17 +1453,17 @@ fn run() {
 }
 ";
 
-/// A clause reads a linear value of the handle site: the value is shared
-/// with another body, out of the effects fragment.
+/// A clause moves a linear value of the handle site: the value is shared
+/// with another body, out of the effects fragment. (A clause that only
+/// reads the value is in.)
 const SHARE: &str = "linear struct Tx { id: u64 }
 effect Note { fn note(n: u64) }
 fn rollback(tx: Tx) { let Tx(i) = tx }
 fn begin() -> Tx { Tx { id: 1 } }
 fn run() {
     let tx = begin()
-    handle Note { fn note(n) { print(tx.id)
+    handle Note { fn note(n) { rollback(tx)
  resume(()) } } in note(1)
-    rollback(tx)
 }
 ";
 

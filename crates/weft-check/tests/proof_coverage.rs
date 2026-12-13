@@ -88,8 +88,11 @@ const BORROWING_BODIES: usize = 4955;
 /// `resumed_consumes`, `270_rerun_clause_copy` `local_inner`). No abort
 /// point for a spared value in `eff_refines` brought in 2 more
 /// (`124_local_suspends` `inline_multi`, `201_once_spared`
-/// `linear_after_multi`).
-const EFFECTS_BODIES: usize = 5227;
+/// `linear_after_multi`). A read of a linear value of a frame in another
+/// body (a closure body or a clause body that only reads it) brought in 4
+/// more (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads`
+/// and `clause_reads`, and one body of a function with an error).
+const EFFECTS_BODIES: usize = 5231;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -123,7 +126,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// mirror brought in 17 more (as for `BORROWING_BODIES`).
 /// A new parameter for a value with no reference of the body brought in 5
 /// more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4696;
+/// A read of a linear value in another body brought in 4 more (as for
+/// `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4700;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -135,8 +140,8 @@ const PROVED_BODIES: usize = 4696;
 /// a move of a borrowed `Rc` handle at a call, 17 more with the
 /// invalidations of a larger change of B1 in the mirror,
 /// five more with a new parameter for a value with no reference of the
-/// body).
-const PROVED_FUNCTIONS: usize = 2306;
+/// body, three more with a read of a linear value in another body).
+const PROVED_FUNCTIONS: usize = 2309;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -181,7 +186,10 @@ const PROVED_FUNCTIONS: usize = 2306;
 /// out (`102_wild_instances` `find`, `143_arg_roots` `hof_runs_stored`,
 /// `177_o3_5_field_closure_tasks` `ok_vec_field`,
 /// `230_fn_values_in_results` `ap2`).
-const GAP_BODIES: usize = 53;
+/// A read of a linear value of a frame in another body moved 3 more out
+/// (`71_closure_modes` `reads_only`, `72_linear_drops` `closure_reads` and
+/// `clause_reads`).
+const GAP_BODIES: usize = 50;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
