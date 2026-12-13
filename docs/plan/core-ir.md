@@ -15576,6 +15576,46 @@ Coverage (on main f4fb4a22): borrowing 4964 to 4968, both 4709 to 4713,
 functions 2318 to 2322, the soundness gap 42 to 39. 0 disagreements.
 After the merge with #306 (main 611acbb2): borrowing 4976 to 4980, both
 4720 to 4724, functions 2323 to 2327, the soundness gap 39 to 36.
+After the merge with #307 (main 26f66d24): borrowing 4977 to 4982, both
+4721 to 4726, functions 2324 to 2329, the soundness gap 38 to 34.
+
+### Copies of a whole local into a closure value (track P)
+
+The bucket "a copy of a closure value with no use" had 3 bodies in the
+soundness gap: `113_returned_closures` `wrap_of`, `132_scope_escape`
+`replaced` and `200_copy_steps` `second_write_ok`. Each has a copy of a
+whole local (`_0 = copy h`) into a closure variable, where no used version
+of the local is a closure value. In `wrap_of` only the part `h.x` has a
+closure variable of its own (`h.x = || print(r.hp)`), and that variable
+has no local in the mirror.
+
+The fix is glue, behind the guard (`whole_clo_copy` in
+`factgen/embed.rs`, from `binding_into`):
+
+- If one used closure variable has the copied local as its local, or has
+  no local, the copy is a `CopyClo` from it.
+- If no variable of the mirror holds a part of the local, and the node
+  uses no closure value, the value holds no reference: the copy is a
+  closure value with no captures (`MkClosure` with no captures).
+
+The body is in only if `embed_errors` and `accepts` hold with the new
+binding (`VarView::loose_clo`); else it is out with the reason of before.
+`refines` checks it as before. No model change and no new theorem.
+
+Corpus diff: `wrap_of` is proved (3 of 3 bodies). `replaced` now stops at
+"closure values of one family with other captures", and `second_write`
+and `second_write_ok` at "a kill that is not a binding or the end of a
+version". No other body changes.
+
+Test: `a_copy_of_a_whole_local_copies_its_closure_part`
+(`crates/weft-check/tests/embed.rs`). Mutation: the copy as a closure value
+with no captures makes the check fail. The guard: `replaced` and
+`second_write_ok` stay out with their other reasons.
+
+Coverage (on main a3bfa3de): borrowing 4959 to 4960, both 4704 to 4705,
+functions 2313 to 2314, the soundness gap 47 to 46. 0 disagreements.
+After the merge with #304 (main 6cc1928e): borrowing 4964, both 4709,
+functions 2318, the soundness gap 42.
 
 ## 7. Estimates and risks
 

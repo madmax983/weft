@@ -628,6 +628,10 @@ const COARSE_PART_ABOVE: &str = "a change of a part above a reference into anoth
 /// A place with a one-place wildcard step, or with a step that is not
 /// inline and not into a child group ([`group_path`]).
 const NOT_GROUP_PATH: &str = "a place that is not a group path";
+/// A copy of a closure value whose source no used variable is
+/// ([`binding_into`]), or a copy of [`whole_clo_copy`] that the mirror
+/// does not hold.
+const CLO_COPY_NO_USE: Out = "a copy of a closure value with no use";
 
 /// A kill of a variable that the mirror does not bind, read by a later
 /// node ([`ends_unread`]).
@@ -736,6 +740,43 @@ struct VarView<'a> {
     /// The killed versions at the node of the part with a variable of its
     /// own that place `q` of body `b` names (a move path below a local).
     part_dsts: &'a dyn Fn(BodyId, &Place) -> Vec<usize>,
+    /// Set when a copy of a whole local binds a closure value from a used
+    /// variable that no version of the local is ([`whole_clo_copy`]). The
+    /// mirror must then hold (`one_body`).
+    loose_clo: &'a Cell<bool>,
+}
+
+/// The binding of a copy of the whole local `l` into the closure value
+/// `dst`, when no used version of `l` is a closure value.
+///
+/// - A part of `l` has a closure variable of its own (`h.x`), and the
+///   whole local has none: the one used closure variable whose local is
+///   `l`, or that has no local, is the source (`CopyClo`).
+/// - No variable holds a part of `l`, and the node uses no closure value:
+///   the value holds no reference, so it is a closure value with no
+///   captures (`MkClosure` with no captures).
+///
+/// `None` in each other case. The mirror must hold with the binding
+/// (`VarView::loose_clo`).
+fn whole_clo_copy(l: (BodyId, LocalId), dst: usize, view: &VarView<'_>) -> Option<Bound> {
+    let parts: Vec<usize> = view
+        .all_used
+        .iter()
+        .copied()
+        .filter(|&i| (view.clo)(i) && (view.local)(i).is_none_or(|x| x == l))
+        .collect();
+    match parts.as_slice() {
+        [src] => Some((dst, EmbedInstr::CopyClo { dst, src: *src }, More::No)),
+        [] if !(view.holds)(l) && !view.all_used.iter().any(|&i| (view.clo)(i)) => Some((
+            dst,
+            EmbedInstr::MkClosure {
+                clo: dst,
+                caps: Vec::new(),
+            },
+            More::No,
+        )),
+        _ => None,
+    }
 }
 
 /// True if the place `d` is the place `s` (or the root place `s`) plus
@@ -871,7 +912,7 @@ fn binding_into(
             let src = srcs
                 .into_iter()
                 .find(|&i| (view.clo)(i))
-                .ok_or("a copy of a closure value with no use")?;
+                .ok_or(CLO_COPY_NO_USE)?;
             Ok(Some((dst, EmbedInstr::CopyClo { dst, src }, More::No)))
         };
         return match rv {
@@ -901,7 +942,18 @@ fn binding_into(
                 )))
             }
             Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
-                clo_src((view.used)(own(p, body, s.local)))
+                let l = own(p, body, s.local);
+                let srcs = (view.used)(l);
+                if srcs.iter().any(|&i| (view.clo)(i)) {
+                    return clo_src(srcs);
+                }
+                match whole_clo_copy(l, dst, view) {
+                    Some(b) => {
+                        view.loose_clo.set(true);
+                        Ok(Some(b))
+                    }
+                    None => clo_src(srcs),
+                }
             }
             Rvalue::Use(Operand::Copy(s) | Operand::Move(s))
                 if !s.proj.iter().any(|x| matches!(x, Proj::Deref(_))) =>
@@ -2925,6 +2977,9 @@ fn one_body_with(
     // The nodes of `untracked` that load a value of the caller, each with
     // the source of the load.
     let mut loads: Vec<(usize, usize)> = Vec::new();
+    // A copy of a whole local that binds a closure value from a used
+    // variable that no version of the local is (`whole_clo_copy`).
+    let loose_clo = Cell::new(false);
     for (n, &global) in nodes.iter().enumerate() {
         let mut extra_uses: Vec<usize> = Vec::new();
         // A use of two versions of one local: a join of the paths that give
@@ -3064,6 +3119,7 @@ fn one_body_with(
                 holds: &holds,
                 part_srcs: &part_srcs,
                 part_dsts: &part_dsts,
+                loose_clo: &loose_clo,
                 loose_load: &loose_load,
             };
             let cands: Vec<usize> = k
@@ -3913,6 +3969,11 @@ fn one_body_with(
     // and the descents of `descend` must hold, else the body is out.
     if descended && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(NOT_AT_ENTRY);
+    }
+    // A copy of a closure value from a used variable that no version of the
+    // copied local is (`whole_clo_copy`): the mirror must hold with it.
+    if loose_clo.get() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(CLO_COPY_NO_USE);
     }
     // A store through a dereference that binds the variable that a later
     // node reads: the mirror must hold with the copy.
