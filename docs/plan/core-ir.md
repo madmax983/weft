@@ -15719,6 +15719,55 @@ functions 2324 to 2325, the soundness gap 38 to 37. 0 disagreements.
 After the merge with #308 (main a661433f): borrowing 4982 to 4983, both
 4726 to 4727, functions 2329 to 2330, the soundness gap 34 to 33.
 
+### Makers of one closure family with other captures (track P)
+
+The bucket "closure values of one family with other captures" had 4
+bodies in the soundness gap: `100_loop_chains` `fn_chain_clean` and
+`task_chain_clean`, `111_late_capture` `late_fn_before` and
+`132_scope_escape` `replaced`. A copy (`f0 = f1`) joins closure values
+into one family, and the mirror gives each variable of a family one list
+of captured references (`closure_kinds`). In `fn_chain_clean` the makers
+`|| print(0)` capture nothing, and the last maker
+`|| print(world.entities.len())` captures `world`. The facts already use
+`world` at each run of `f0`.
+
+The fix is glue, behind a guard (`closure_kinds` with `merge`, from a
+retry in `mirrors`):
+
+- Each maker of such a family captures the references of all the makers
+  of the family, in the order of the makers, and the maker node uses them.
+- A closure value with more captured references is only stricter: a run
+  passes more references to the callee.
+
+The retry mirror is used only if `embed_errors` is empty, `accepts` holds
+and the mirror refines the facts (`ir_refine::refines` with the map of
+`refinement`). Else the body is out with the reason of before. No model
+change and no new theorem.
+
+Corpus diff: `fn_chain_clean`, `task_chain_clean` and `late_fn_before`
+are proved. Also in: `task_chain` (the checker rejects it with W0405, a
+rule outside the borrowing proof) and body 1 of `60_jumps`
+`closure_returns_closure` (the checker rejects it with W0301; body 0
+stays a rejection of the mirror). No other function changes.
+
+`replaced` stays out. Its first maker `keep = || print(0)` comes before
+the scope handle `s` that the later maker captures: the merged capture
+is unbound at the first maker. A proof needs captured references that
+change with each maker of one variable (a flow-sensitive kind of a
+closure value in `ir_embed`, as `SState::clos` of the model). That is a
+larger change of the verified mirror check.
+
+Test: `makers_of_one_closure_family_capture_the_same_references`
+(`crates/weft-check/tests/embed.rs`). Mutation: a mutable capture of
+`world` makes a run invalidate `first`, and the check fails. The guard:
+`replaced` stays out with its reason, and the bad case `fn_chain` stays
+out.
+
+Coverage (on main d2804ee4): borrowing 4983 to 4988, both 4727 to 4732,
+functions 2330 to 2334, the soundness gap 33 to 30. 0 disagreements.
+After the merge with #310 (main 99cfab8c): borrowing 4984 to 4989, both
+4728 to 4733, functions 2331 to 2335, the soundness gap 32 to 29.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
