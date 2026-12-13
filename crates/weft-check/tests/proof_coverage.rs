@@ -89,7 +89,10 @@ use weft_sema::Options;
 /// frame again (`copy_clo_binds`, with `ir_refine::spec_quiet` for a node
 /// before a kill with no use) brought in one more (`189_indirect_pass_on`
 /// `caller_multi_pass_on_ok`).
-const BORROWING_BODIES: usize = 4984;
+/// A borrow through a copied `Rc` handle at a `Copy` node, with no mirror
+/// variable for a reference that no node invalidates, brought in one more
+/// (`199_rc_across_row` `own`).
+const BORROWING_BODIES: usize = 4985;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -169,7 +172,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A `Copy` node that makes a closure value again brought in one more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4728;
+/// A borrow through a copied `Rc` handle at a `Copy` node brought in one
+/// more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4729;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -193,8 +198,9 @@ const PROVED_BODIES: usize = 4728;
 /// four more with a run that gets the closure values that its `Kept`
 /// captures read,
 /// one more with a binding at the `FrameEnd` node of a call,
-/// one more with a `Copy` node that makes a closure value again).
-const PROVED_FUNCTIONS: usize = 2331;
+/// one more with a `Copy` node that makes a closure value again,
+/// one more with a borrow through a copied `Rc` handle at a `Copy` node).
+const PROVED_FUNCTIONS: usize = 2332;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -263,7 +269,9 @@ const PROVED_FUNCTIONS: usize = 2331;
 /// of a parameter moved `165_store_through_held_ref` `param_no_change` out.
 /// A `Copy` node that makes a closure value of the frame again moved
 /// `189_indirect_pass_on` `caller_multi_pass_on_ok` out.
-const GAP_BODIES: usize = 32;
+/// A borrow through a copied `Rc` handle at a `Copy` node moved
+/// `199_rc_across_row` `own` out.
+const GAP_BODIES: usize = 31;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

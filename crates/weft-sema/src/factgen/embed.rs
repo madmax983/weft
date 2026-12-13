@@ -2368,7 +2368,7 @@ fn reentry_starts(
     out: &mut Vec<EmbedNode>,
     groups: &mut Vec<Vec<EmbedGroup>>,
     clos: &mut Vec<VarKind>,
-    copy_nodes: &[usize],
+    (copy_nodes, through): (&[usize], &[(usize, usize)]),
     unbound: &mut Vec<(usize, usize)>,
 ) -> Result<BTreeSet<usize>, Out> {
     const WHY: Out = "locals that differ at a join";
@@ -2414,12 +2414,14 @@ fn reentry_starts(
             want = Some(xs);
         }
         let xs = want.unwrap_or_default();
-        // A binding of the `Copy` node points into a copied local: that
-        // local starts again here. Else the node binds nothing, and its
-        // kill is an end (the caller checks it with `ends_unread`).
+        // A binding of the `Copy` node points into a copied local (or
+        // borrows through a copied handle, `through`): that local starts
+        // again here. Else the node binds nothing, and its kill is an end
+        // (the caller checks it with `ends_unread`).
+        let via = through.iter().find(|&&(n, _)| n == c).map(|&(_, h)| h);
         if let Some(d) = out.get_mut(c) {
             if let EmbedInstr::Borrow { dst, x } | EmbedInstr::BorrowPath { dst, x, .. } = d.instr {
-                if !xs.contains(&x) {
+                if !xs.contains(&via.unwrap_or(x)) {
                     d.instr = EmbedInstr::Nop;
                     unbound.push((c, dst));
                 }
@@ -3696,6 +3698,20 @@ fn one_body_with(
             _ => None,
         })
         .collect();
+    // A `Copy` node of a `multi` resume that ends a reference through an
+    // `Rc` handle of the copied frame, which a later node reads: the copy
+    // of the handle holds the same object, so the node borrows through the
+    // new handle again (`copy_rc_binds`). The body is in only if
+    // `embed_errors` and `accepts` hold (`copy_rc`).
+    let copy_rc = copy_rc_binds(
+        &mut out,
+        &mut ends,
+        &copy_nodes,
+        &|i| is_clo(i),
+        &group_of,
+        (&rc_handles, &handle_places),
+    );
+    rc_borrows.extend(copy_rc.iter().copied());
     let frames = if extra {
         frame_binds(
             &mut out,
@@ -3728,6 +3744,15 @@ fn one_body_with(
         .iter()
         .flat_map(|j| j.members.iter().map(move |&v| (j.node, v)))
         .collect();
+    // A variable that the node of a borrow ends, next to the variable that
+    // it binds, and that no node invalidates: the mirror has no variable
+    // for it (`free_aliases`).
+    let dropped = free_aliases(&mut out, &mut ends, &|i| is_clo(i), &group_of, &|i| {
+        index
+            .iter()
+            .filter(|&(_, &j)| j == i)
+            .all(|(v, _)| !gen.iter().any(|&(w, _)| w == *v))
+    });
     if !ends_unread_but(&out, &ends, &read_by_join) {
         return Err(KILL_NOT_BOUND);
     }
@@ -3779,6 +3804,15 @@ fn one_body_with(
         if let Some(x) = groups.get_mut(v) {
             *x = g;
         }
+    }
+    for &v in &dropped {
+        // A dropped variable has no node and no group. The facts have no
+        // `gen` fact for its variable, so `ir_refine::refines` permits no
+        // mirror variable for it.
+        if let Some(x) = groups.get_mut(v) {
+            x.clear();
+        }
+        index.retain(|_, i| *i != v);
     }
     for &(o, rep) in &frames.merged {
         // The merged variable has no node: it has no group either, so no
@@ -3886,7 +3920,13 @@ fn one_body_with(
     // start again before the `Copy` node (`reentry_starts`).
     let fresh_end = groups.len();
     let mut unbound = Vec::new();
-    let restarts = reentry_starts(&mut out, &mut groups, &mut clos, &copy_nodes, &mut unbound)?;
+    let restarts = reentry_starts(
+        &mut out,
+        &mut groups,
+        &mut clos,
+        (&copy_nodes, &copy_rc),
+        &mut unbound,
+    )?;
     if !ends_unread(&out, &unbound) {
         return Err(KILL_NOT_BOUND);
     }
@@ -3993,6 +4033,13 @@ fn one_body_with(
         return Err(KILL_NOT_BOUND);
     }
     if stored_copy && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(KILL_NOT_BOUND);
+    }
+    // A variable with no mirror variable, or a borrow through a copied
+    // handle at a `Copy` node: the mirror must hold with them.
+    if (!dropped.is_empty() || !copy_rc.is_empty())
+        && (!embed_errors(&m).is_empty() || !accepts(&m))
+    {
         return Err(KILL_NOT_BOUND);
     }
     // A run that gets the closure values that its `Kept` captures read:
@@ -4890,6 +4937,129 @@ fn frame_binds<'g>(
         res.bound.push((rep, union));
     }
     res
+}
+
+/// The handles of each `rc` group root: each handle local with its handle
+/// place `h.*`.
+type RcHandles = BTreeMap<usize, Vec<(usize, PlaceId)>>;
+
+/// The references through an `Rc` handle that a `Copy` node of a `multi`
+/// resume binds again (B1rc). The copy of the frames gives each handle of
+/// the frames a new copy, which holds the same object. If a later node
+/// reads the one reference that the node ends, and its groups are the
+/// handle place `h.*` of a handle `h` and one group below the group root
+/// of the object of `h` that is not a wildcard group, then the node is a
+/// `BorrowPath` of that group through `h`, as the first borrow. The handle
+/// starts again before the node (`reentry_starts`). Gives each such node
+/// with its handle.
+fn copy_rc_binds<'g>(
+    out: &mut [EmbedNode],
+    ends: &mut Vec<(usize, usize)>,
+    copy_nodes: &[usize],
+    is_clo: &dyn Fn(usize) -> bool,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
+    (rc_handles, handle_places): (&RcHandles, &BTreeMap<usize, EmbedGroup>),
+) -> Vec<(usize, usize)> {
+    let mut res = Vec::new();
+    for &c in copy_nodes {
+        if !matches!(out.get(c).map(|d| &d.instr), Some(EmbedInstr::Nop)) {
+            continue;
+        }
+        let read: Vec<usize> = ends
+            .iter()
+            .filter(|&&(n, v)| n == c && !is_clo(v) && !ends_unread(out, &[(n, v)]))
+            .map(|&(_, v)| v)
+            .collect();
+        let [v] = read.as_slice() else { continue };
+        let v = *v;
+        let Some([a, b]) = group_of(v) else { continue };
+        let same = |g: &EmbedGroup, h: &EmbedGroup| g.root == h.root && g.path == h.path && !g.wild;
+        let found = [(a, b), (b, a)].into_iter().find_map(|(hg, og)| {
+            let (&h, _) = handle_places.iter().find(|(_, p)| same(hg, p))?;
+            let of_root = rc_handles.get(&og.root)?;
+            (!og.wild && !og.path.is_empty() && of_root.iter().any(|&(x, _)| x == h))
+                .then(|| (h, og.root, og.path.clone()))
+        });
+        let Some((h, x, path)) = found else { continue };
+        let Some(d) = out.get_mut(c) else { continue };
+        d.instr = EmbedInstr::BorrowPath { dst: v, x, path };
+        ends.retain(|&(n, w)| !(n == c && w == v));
+        res.push((c, h));
+    }
+    res
+}
+
+/// The variables that the node of a borrow ends next to the variable that
+/// it binds, when a later node reads them and no node invalidates them
+/// (`free`: the facts have no `gen` fact for the variable). The groups of
+/// the bound variable must hold each group of the ended one. The mirror
+/// then has no variable for them: they leave the facts and the arguments
+/// of each node. `ir_refine::refines` permits a variable of the facts with
+/// no mirror variable when it has no `gen` fact in the body, and the facts
+/// of the checker can never make it invalid. A variable in another operand
+/// of an instruction stays. Gives the dropped variables.
+fn free_aliases<'g>(
+    out: &mut [EmbedNode],
+    ends: &mut Vec<(usize, usize)>,
+    is_clo: &dyn Fn(usize) -> bool,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
+    free: &dyn Fn(usize) -> bool,
+) -> Vec<usize> {
+    let has = |gs: &[EmbedGroup], g: &EmbedGroup| {
+        gs.iter()
+            .any(|x| x.root == g.root && x.path == g.path && x.wild == g.wild)
+    };
+    let in_args = |d: &EmbedNode, v: usize| match &d.instr {
+        EmbedInstr::Call { .. }
+        | EmbedInstr::Invoke { .. }
+        | EmbedInstr::CallClo { .. }
+        | EmbedInstr::Nop
+        | EmbedInstr::Alloc { .. }
+        | EmbedInstr::Free { .. } => true,
+        EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => *dst != v,
+        _ => !d.uses.contains(&v) && !d.kill.contains(&v),
+    };
+    let cands: Vec<usize> = ends
+        .iter()
+        .filter(|&&(n, v)| {
+            !is_clo(v)
+                && free(v)
+                && !ends_unread(out, &[(n, v)])
+                && out.get(n).is_some_and(|d| match &d.instr {
+                    EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => {
+                        *dst != v
+                            && match (group_of(*dst), group_of(v)) {
+                                (Some(w), Some(gv)) => {
+                                    !gv.is_empty() && gv.iter().all(|g| has(w, g))
+                                }
+                                _ => false,
+                            }
+                    }
+                    _ => false,
+                })
+        })
+        .map(|&(_, v)| v)
+        .collect();
+    let mut dropped = Vec::new();
+    for v in cands {
+        if dropped.contains(&v) || !out.iter().all(|d| in_args(d, v)) {
+            continue;
+        }
+        for d in out.iter_mut() {
+            d.kill.retain(|&x| x != v);
+            d.uses.retain(|&x| x != v);
+            d.gen.retain(|&x| x != v);
+            if let EmbedInstr::Call { args }
+            | EmbedInstr::Invoke { args, .. }
+            | EmbedInstr::CallClo { args, .. } = &mut d.instr
+            {
+                args.retain(|a| a.0 != v);
+            }
+        }
+        ends.retain(|&(_, x)| x != v);
+        dropped.push(v);
+    }
+    dropped
 }
 
 /// The closure values that a `Copy` node of a `multi` resume binds again.

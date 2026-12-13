@@ -15719,6 +15719,47 @@ functions 2324 to 2325, the soundness gap 38 to 37. 0 disagreements.
 After the merge with #308 (main a661433f): borrowing 4982 to 4983, both
 4726 to 4727, functions 2329 to 2330, the soundness gap 34 to 33.
 
+### References through a copied `Rc` handle (track P)
+
+`199_rc_across_row` `own` was the last body of the bucket "a kill that is
+not a binding or the end of a version". `own(b: Rc<B>)` holds
+`r = &b.v[0]` across a `multi` row. The facts have two variables for `r`:
+`v2` with the handle place `b.*` and the object (`p2`, `p4`), and `v6`
+with the object only (`p4`). The node of the borrow kills both. The `Copy`
+node of the resume kills only `v2`: the copy of the frame has a new copy
+of the handle, which holds the same object.
+
+The fix is glue, behind a guard (`factgen/embed.rs`):
+
+- `free_aliases`: a variable that the node of a borrow ends next to the
+  variable that it binds, when a later node reads it, the groups of the
+  bound variable hold each of its groups, and the facts have no `gen`
+  fact for it. The mirror has no variable for it: it leaves the facts and
+  the call arguments of each node. `ir_refine::refines` already permits a
+  variable of the facts with no mirror variable when it has no `gen` fact
+  in the body. A variable in another operand stays.
+- `copy_rc_binds`: a `Copy` node that ends the one reference that a later
+  node reads, whose groups are the handle place `h.*` of a handle `h` and
+  one group below the group root of the object of `h`, is a `BorrowPath`
+  of that group through `h` (B1rc, as the first borrow). `reentry_starts`
+  checks the handle for such a node: the handle starts again before it.
+
+The body is in only if `embed_errors` and `accepts` hold. `rc_ok`,
+`refines` and the other checks of `proof.rs` run as before. No model
+change and no new theorem.
+
+Corpus diff: only `own` changes (proved). The bad case `own_cleared`
+stays out: the run clears the object, so the facts invalidate `v6`, and
+it keeps its variable.
+
+Test: `a_copy_of_the_frames_borrows_through_the_copied_handle`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no borrow at the
+`Copy` node, the reference is unbound at its read after the re-entry, and
+the check fails.
+
+Coverage (on main 99cfab8c): borrowing 4984 to 4985, both 4728 to 4729,
+functions 2331 to 2332, the soundness gap 32 to 31. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

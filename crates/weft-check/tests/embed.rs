@@ -3679,3 +3679,60 @@ fn a_copy_of_the_frames_makes_a_closure_value_again() {
         "the closure value with an old captured reference"
     );
 }
+
+/// A reference through an owned `Rc` handle across a `multi` row
+/// (`docs/plan/core-ir.md` 6, "References through a copied `Rc` handle").
+/// In `199_rc_across_row` `own`, `r = &b.v[0]` has two variables in the
+/// facts: one with the handle place and the object, and one with the
+/// object only, which no node invalidates. The mirror has no variable for
+/// the second one (`free_aliases`), and the `Copy` node of the resume
+/// borrows through the new copy of the handle (`copy_rc_binds`).
+/// Mutation: with no borrow at the `Copy` node, the reference is unbound
+/// at its read after the re-entry, and the check fails.
+#[test]
+fn a_copy_of_the_frames_borrows_through_the_copied_handle() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/199_rc_across_row.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("own").unwrap_or_else(|e| panic!("`own` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // Two borrows of the same reference: the first one, and the one of
+    // the `Copy` node.
+    let borrows: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::BorrowPath { .. }))
+        .collect();
+    assert_eq!(borrows.len(), 2);
+    let dst = |n: usize| match m.nodes[n].instr {
+        EmbedInstr::BorrowPath { dst, .. } => dst,
+        _ => unreachable!(),
+    };
+    assert_eq!(dst(borrows[0]), dst(borrows[1]));
+    // The first borrow kills only the variable that it binds.
+    assert_eq!(m.nodes[borrows[0]].kill, vec![dst(borrows[0])]);
+    let mut bad = body("own").expect("in");
+    bad.nodes[borrows[1]].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "no borrow at the `Copy` node"
+    );
+    // The guard: in `own_cleared` the run clears the object, so the facts
+    // invalidate the second variable. It keeps its variable, and the body
+    // stays out.
+    assert_eq!(
+        body("own_cleared").err(),
+        Some("a kill that is not a binding or the end of a version")
+    );
+}
