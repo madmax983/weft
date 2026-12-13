@@ -940,7 +940,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         bent_loads.0, bent_loads.1,
         "a held reference that does not fit that the check does not see"
     );
-    assert!(with_loads >= 25, "only {with_loads} bodies with a load");
+    assert!(with_loads >= 32, "only {with_loads} bodies with a load");
     assert_eq!(
         stored.0, stored.1,
         "a store before a load that `held_ok` does not see"
@@ -3344,6 +3344,65 @@ fn a_result_into_a_started_local_is_a_borrow_at_each_depth() {
         assert!(
             !embed_errors(&bad).is_empty() || !accepts(&bad),
             "{name}: the loop with no exit binding"
+        );
+    }
+}
+
+/// Loads of a slot that no used variable holds, at a node that uses other
+/// references (`docs/plan/core-ir.md` 6, "Loads of a caller slot at a node
+/// with other references"). A `match` through a reference parameter loads
+/// the payload (`e = (*o).Some.0`). The node also uses the reference to
+/// the tested variant or other parameters, but none of them holds the
+/// slot as a copy. A new parameter with the groups of the destination is
+/// the held reference (`More::Load`), as at a node with no other
+/// reference. The guard: the body is in only if `embed_errors` and
+/// `accepts` hold. Mutation: the load set to `Nop` leaves the payload
+/// unbound at its use, and the check fails.
+#[test]
+fn a_load_of_a_caller_slot_at_a_node_with_other_references_is_in() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    for (file, name) in [
+        ("179_r3rt2_match_through_ref.wf", "clear_then"),
+        ("180_r3rt3_held_refs_at_call.wf", "read_field"),
+        ("186_recursive_list_loop.wf", "first"),
+        ("87_stored_refs.wf", "grow_opt"),
+    ] {
+        let src = read(file);
+        let m = body(&src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The load whose held reference is a new parameter.
+        let at = (0..m.nodes.len())
+            .find(|&n| {
+                matches!(m.nodes[n].instr, EmbedInstr::Load { held, .. } if m.params.contains(&held))
+            })
+            .unwrap_or_else(|| panic!("{name}: no load of a new parameter"));
+        let mut bad = body(&src, name).expect("in");
+        bad.nodes[at].instr = EmbedInstr::Nop;
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: the payload with no binding"
         );
     }
 }
