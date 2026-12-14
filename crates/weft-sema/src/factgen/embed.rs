@@ -661,6 +661,10 @@ const UNRUN: Out = "a captured reference with no use at a run";
 
 /// A binding that the fragment does not cover ([`statement_binding`]).
 const NOT_IN_FRAGMENT: Out = "a binding that is not in the fragment";
+/// The reason of a load that the mirror cannot follow ([`load_binding`]).
+/// A retry follows a load through a `Box` or an `Rc` handle
+/// ([`Retry::owners`]).
+const LOAD_OUT: Out = "a load that is not in the fragment";
 
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
@@ -782,6 +786,9 @@ struct VarView<'a> {
     /// An aggregate with more operands that hold references is a choice of
     /// copies ([`Retry::joins`]).
     joins: bool,
+    /// A load through a `Box` or an `Rc` handle reads a part of the value
+    /// of the owner ([`Retry::owners`], [`above_box`]).
+    owners: bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -808,6 +815,9 @@ struct Retry {
     /// `More(&v[0], l)`) is a choice of a copy of each operand
     /// (`More::Choice`, `branch_borrows`).
     joins: bool,
+    /// A load through a `Box` or an `Rc` handle (`copy (*b).f`) copies the
+    /// variable of the owner `b` ([`above_box`], [`LOAD_OUT`]).
+    owners: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -1364,11 +1374,19 @@ fn load_binding(
     dsts: &[usize],
     view: &VarView<'_>,
 ) -> Result<Option<Bound>, Out> {
-    const OUT: Out = "a load that is not in the fragment";
+    const OUT: Out = LOAD_OUT;
     let f = &c.facts;
     let (qb, q) = through_captures(p, body, q);
-    let Some(at) = q.proj.iter().position(|x| matches!(x, Proj::Deref(_))) else {
-        let srcs = (view.part_srcs)(qb, &q);
+    // A `Box` or an `Rc` dereference above the first dereference of a
+    // reference is a step of the value of its owner ([`above_box`]), only
+    // in the retry [`Retry::owners`].
+    let step = |x: &Proj| match x {
+        Proj::Deref(DerefKind::Ref) => true,
+        Proj::Deref(_) => !view.owners,
+        _ => false,
+    };
+    let Some(at) = q.proj.iter().position(step) else {
+        let srcs = (view.part_srcs)(qb, &above_box(&q));
         return from_source(f, &srcs, &[], dsts, view)
             .map(Some)
             .ok_or(NO_VERSION);
@@ -1385,10 +1403,10 @@ fn load_binding(
     } else {
         (view.part_srcs)(
             qb,
-            &Place {
+            &above_box(&Place {
                 local: q.local,
                 proj: pre.to_vec(),
-            },
+            }),
         )
     };
     let srcs: Vec<usize> = srcs
@@ -1428,6 +1446,25 @@ fn load_binding(
         .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))
         .ok_or(NO_VERSION)?;
     Ok(Some((dst, EmbedInstr::Nop, More::Load(src))))
+}
+
+/// The place above the first `Box` or `Rc` dereference of `q` (`q` if it
+/// has none). The facts have no part below such a step (`move_path`): the
+/// variable of the owner (the `Box` or the `Rc` handle) holds the
+/// references of the value behind it. A copy from it gives the destination
+/// all the references of the owner. That can be more than the value holds,
+/// so the mirror is only stricter. The caller keeps the mirror only if it
+/// refines the facts ([`Retry::owners`]).
+fn above_box(q: &Place) -> Place {
+    let at = q
+        .proj
+        .iter()
+        .position(|x| matches!(x, Proj::Deref(DerefKind::Box | DerefKind::Rc)))
+        .unwrap_or(q.proj.len());
+    Place {
+        local: q.local,
+        proj: q.proj.iter().take(at).cloned().collect(),
+    }
 }
 
 /// True if the mirror does not follow the value of local `o`: no variable
@@ -2347,6 +2384,35 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(NOT_IN_FRAGMENT);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A load through a `Box` or an `Rc` handle: a copy of the variable
+        // of the owner (`Retry::owners`). That mirror is used only if the
+        // check of the embedding and `accepts` hold for it, and below, if it
+        // refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == LOAD_OUT => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        owners: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(LOAD_OUT);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -3524,6 +3590,7 @@ fn one_body_with(
                 fn_items: retry.fn_items,
                 moves: retry.moves,
                 joins: retry.joins,
+                owners: retry.owners,
             };
             let cands: Vec<usize> = k
                 .iter()

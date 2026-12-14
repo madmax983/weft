@@ -16010,7 +16010,6 @@ body 1, goes from the gap to proved. Coverage (on main ef5b2d43): effects
 5245 to 5246, both 4738 to 4739, functions 2340 to 2341, the soundness gap
 24 to 23. 0 disagreements.
 
-
 ### Variables of a closure body with no use at a run (track P)
 
 Body 1 (the closure body) of `116_rc_stores` `closure_param_group` and
@@ -16090,6 +16089,41 @@ and the check fails. A change of `v` before a read of `t.0`
 
 Coverage (on gap21): borrowing 4996 to 4998, both 4743 to 4745,
 functions 2345 to 2347, the soundness gap 21 to 19. 0 disagreements.
+
+### Loads through a `Box` or an `Rc` handle (track P)
+
+Body 2 of `177_o3_5_field_closure_tasks` `ok_boxed_struct` and
+`176_unknown_runs` `made_in_rc` were in the bucket "a load that is not in
+the fragment". Each copies a closure value out of a value behind an owner:
+`copy (*h).f` for a `Box` `h` (through the `ByRef` capture of `h`), and
+`copy (*b).0` for an `Rc` handle `b`. `load_binding` took only a
+dereference of a reference.
+
+The facts have no part below a `Box` or an `Rc` dereference
+(`transfer::move_path`). The variable of the owner holds the references of
+the value behind it, and the facts use it at the load. Glue behind the
+guard (`Retry::owners`, `factgen/embed.rs`), in the retry of that reason:
+`above_box` cuts the place at its first `Box` or `Rc` dereference, and the
+load is a `Copy` from the variable of that place (`part_srcs`). The
+destination then holds all the references of the owner. That can be more
+than the value holds, so the mirror is only stricter.
+
+The retry mirror is used only if `embed_errors` is empty, `accepts` holds
+and the mirror refines the facts. No model change and no new theorem.
+
+Corpus diff: only body 2 of `ok_boxed_struct` and `bad_boxed_struct`
+(W0405 at another body) and body 0 of `made_in_rc` change (proved).
+
+Test: `a_load_through_a_box_or_an_rc_handle_copies_the_owner`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no copy at the load,
+the destination is unbound where the run reads it, and the check fails. A
+change of `v` before the run of the loaded closure value (`bad_rc`,
+`bad_box`) stays W0301.
+
+Coverage (on gap22): borrowing 4998 to 5001, both 4745 to 4748,
+functions 2347 to 2350, the soundness gap 19 to 17. 0 disagreements.
+With main 50709bcc (#317) merged in: effects 5246, both 4749, functions
+2351, the soundness gap 16.
 
 ## 7. Estimates and risks
 

@@ -4110,3 +4110,86 @@ fn tuple_changed(v: &Vec<Entity>) / mut(v..) {
         assert!(!embed_errors(&m).is_empty() || !accepts(&m));
     }
 }
+
+/// Track P, gap23 (`Retry::owners`): a load through a `Box` or an `Rc`
+/// handle. `copy (*h).f` reads a part of the value behind the owner `h`.
+/// The facts have no part below a `Box` or an `Rc` dereference, so the
+/// variable of `h` holds the references of that value. The load is a
+/// `Copy` from the variable of `h` (`above_box`). The body is in only if
+/// the mirror holds and refines the facts. Mutation: with no copy at the
+/// load, the destination is unbound where the run reads it. A change of
+/// `v` before the run of the loaded closure value stays W0301.
+#[test]
+fn a_load_through_a_box_or_an_rc_handle_copies_the_owner() {
+    let body = |src: &str, name: &str, k: usize| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .nth(k)
+            .expect("a body")
+            .1
+    };
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    for (file, name, k) in [
+        ("177_o3_5_field_closure_tasks.wf", "ok_boxed_struct", 2),
+        ("176_unknown_runs.wf", "made_in_rc", 0),
+    ] {
+        let src = read(file);
+        let m = body(&src, name, k).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The load is the last `Copy` of the body.
+        let n = m
+            .nodes
+            .iter()
+            .rposition(|d| matches!(d.instr, EmbedInstr::Copy { .. }))
+            .unwrap_or_else(|| panic!("{name}: no copy"));
+        let mut bad = body(&src, name, k).expect("in");
+        if let Some(d) = bad.nodes.get_mut(n) {
+            d.instr = EmbedInstr::Nop;
+        }
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: a load with no copy that the check does not see"
+        );
+    }
+    let changed = "struct H { f: fn() }
+fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn bad_rc() {
+    let v = mk_v()
+    let b = Rc.new(H { f: || v.push(2) })
+    let r = &v[0]
+    let g = b.f
+    g()
+    print(r)
+}
+fn bad_box() {
+    let v = mk_v()
+    let b = Box.new(H { f: || v.push(2) })
+    let r = &v[0]
+    let g = b.f
+    g()
+    print(r)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301", "W0301"]);
+    for name in ["bad_rc", "bad_box"] {
+        if let Ok(m) = body(changed, name, 0) {
+            assert!(!embed_errors(&m).is_empty() || !accepts(&m), "{name}");
+        }
+    }
+}

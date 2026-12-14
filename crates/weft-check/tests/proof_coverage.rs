@@ -108,7 +108,11 @@ use weft_sema::Options;
 /// An aggregate with more operands that hold references as a choice of
 /// copies brought in 2 more (`107_held_refs` `tuple_scalar`,
 /// `186_recursive_list_loop` `refs_before`).
-const BORROWING_BODIES: usize = 4998;
+/// A load through a `Box` or an `Rc` handle as a copy of the variable of
+/// the owner brought in 3 more (body 2 of `177_o3_5_field_closure_tasks`
+/// `ok_boxed_struct` and `bad_boxed_struct`, `176_unknown_runs`
+/// `made_in_rc`).
+const BORROWING_BODIES: usize = 5001;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -203,13 +207,15 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A move that takes references behind a `Box` along brought in one more
 /// (as for `BORROWING_BODIES`).
-/// A `resume` that passes up only what the handled body can do brought in
-/// one more (as for `EFFECTS_BODIES`).
 /// A variable of a closure body with no use at a run brought in 4 more (as
 /// for `BORROWING_BODIES`).
 /// An aggregate with more operands that hold references brought in 2 more
 /// (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4746;
+/// A load through a `Box` or an `Rc` handle brought in 3 more (as for
+/// `BORROWING_BODIES`).
+/// A `resume` that passes up only what the handled body can do brought in
+/// one more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4749;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -241,11 +247,12 @@ const PROVED_BODIES: usize = 4746;
 /// task,
 /// one more with a function item as a closure value with no captures,
 /// one more with a move that takes references behind a `Box` along,
-/// one more with a `resume` that passes up only what the handled body can
-/// do,
 /// four more with a variable of a closure body with no use at a run,
-/// two more with an aggregate with more operands that hold references).
-const PROVED_FUNCTIONS: usize = 2348;
+/// two more with an aggregate with more operands that hold references,
+/// three more with a load through a `Box` or an `Rc` handle,
+/// one more with a `resume` that passes up only what the handled body can
+/// do).
+const PROVED_FUNCTIONS: usize = 2351;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -325,15 +332,18 @@ const PROVED_FUNCTIONS: usize = 2348;
 /// `113_returned_closures` `field_of` out.
 /// A move that takes references behind a `Box` along moved
 /// `154_unset_nested` `move_set` out.
-/// A `resume` that passes up only what the handled body can do (the `rups`
-/// of a clause) moved `270_rerun_clause_copy` `once_only`, body 1, out.
 /// A variable of a closure body with no use at a run moved body 1 of
 /// `116_rc_stores` `closure_param_group` and of `117_late_nested`
 /// `part_after` out.
 /// An aggregate with more operands that hold references as a choice of
 /// copies moved `107_held_refs` `tuple_scalar` and `186_recursive_list_loop`
 /// `refs_before` out.
-const GAP_BODIES: usize = 18;
+/// A load through a `Box` or an `Rc` handle as a copy of the variable of
+/// the owner moved body 2 of `177_o3_5_field_closure_tasks`
+/// `ok_boxed_struct` and `176_unknown_runs` `made_in_rc` out.
+/// A `resume` that passes up only what the handled body can do (the `rups`
+/// of a clause) moved `270_rerun_clause_copy` `once_only`, body 1, out.
+const GAP_BODIES: usize = 16;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
