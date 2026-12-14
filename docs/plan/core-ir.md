@@ -16269,6 +16269,37 @@ A read of a reference into `v` after the run (`bad_ref`) stays W0301.
 Coverage (on main 5fe1f85e): borrowing 5009 to 5012, both 4757 to 4760,
 functions 2358 to 2361, the soundness gap 10 to 9. 0 disagreements.
 
+### A call that changes some places of an argument with more places (track P)
+
+`165_store_through_held_ref` `no_change` was in the bucket "a change of
+one place of a reference with more places". `put(&v, &out)` with
+`mut(out..)` changes `inner` through the reference that `out` holds. After
+the call `inner` holds `&v[0]`, so that reference has the places of
+`inner` and of `v`. B1m changes each place of a mutable argument
+(`coarse_gens`), so the mirror invalidated the references into `v`, but the
+checker changes only `inner` (`mutates_at`).
+
+Glue behind the guard (`Retry::narrow`, `factgen/embed.rs`), in the retry
+of that reason: such an argument is not mutable, and a new reference to
+each changed place of it is a mutable argument of the call. A new node
+right before the call borrows the place (`temp_borrow`, as for a change of
+a place with no reference to it). The call then changes the places that
+the checker changes, and the argument stays a use. A variable below the
+group of a new reference that the call does not invalidate puts the body
+out. The retry mirror is used only if `embed_errors` is empty, `accepts`
+holds and the mirror refines the facts. No model change and no new
+theorem.
+
+Corpus diff: only `no_change` changes (gap to proved).
+
+Test: `a_call_that_changes_some_places_of_an_argument_borrows_them`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no borrow node for
+the new reference, the check of the embedding fails. A reference into
+`inner` across the call (`bad_q`) stays W0301.
+
+Coverage (on gap26): borrowing 5012 to 5013, both 4760 to 4761,
+functions 2361 to 2362, the soundness gap 9 to 8. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
