@@ -187,7 +187,7 @@ proof fn lemma_one(f: &FlowFacts, p: VProg, r: EffRefinement, v: int, n: int)
                 let s = s as nat;
                 assert(a0.lin[s as int] == Some(false));
                 let j = choose|j: int|
-                    0 <= j < len && #[trigger] spec_abort_point(p, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
+                    0 <= j < len && #[trigger] spec_abort_point(p, blk.sig, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
                         && spec_kept(blk, first, j, s);
                 lemma_chain_lin(p, blk, first, len, s, j);
                 let nd = blk.nodes[first + j];
@@ -408,7 +408,7 @@ pub open spec fn ex_mirror(held: Option<bool>) -> VProg {
         effs: seq![],
         blocks: seq![
             VBlock {
-                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![] },
+                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None },
                 nslots: 1,
                 nodes: seq![
                     VNode { instr: VInstr::Acquire { slot: 0, on_abort: true }, succ: seq![1], ann: a(None) },

@@ -65,7 +65,7 @@ pub open spec fn e_kmode(k: Option<OpMode>) -> Option<Mode> {
 
 /// The signature of a block of the mirror.
 pub open spec fn e_sig(s: VSig) -> Sig {
-    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins }
+    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins, rups: s.rups }
 }
 
 /// The model instruction of a node.
@@ -284,6 +284,45 @@ pub proof fn lemma_post(p: VProg, sig: VSig, a: VAnn, i: VInstr)
     }
 }
 
+/// A block of the mirror that is quiet after each perform embeds as one.
+pub proof fn lemma_quiet_body(p: VProg, b: nat)
+    requires
+        v_quiet_body(p, b),
+    ensures
+        quiet_body(embed_eff(p), b),
+{
+    let pr = embed_eff(p);
+    let vb = p.blocks[b as int];
+    let code = pr.blocks[b].code;
+    let nn = vb.nodes.len() as int;
+    assert(pr.blocks[b] == e_block(vb));
+    assert forall|pc: int| 0 <= pc < code.len() implies (#[trigger] code[pc] is Perform && quiet_at(code, pc + 1))
+        || code[pc] is Goto || code[pc] is Return by {
+        if pc == 0 {
+        } else if pc == 2 * nn + 1 {
+        } else {
+            lemma_pc(nn, pc);
+            if pc % 2 == 1 {
+                let n = (pc - 1) / 2;
+                let nd = vb.nodes[n];
+                lemma_code_at(vb, n);
+                if nd.instr is Perform {
+                    assert(code[pc + 1] == (Instr::Goto { targets: e_targets(nd, n) }));
+                    let ts = e_targets(nd, n);
+                    assert forall|i: int| 0 <= i < ts.len() implies #[trigger] ts[i] < code.len() && code[ts[i] as int] is Return by {
+                        let m = nd.succ[i] as int;
+                        assert(ts[i] == 2 * m + 1);
+                        lemma_code_at(vb, m);
+                    }
+                }
+            } else {
+                let n = (pc - 2) / 2;
+                lemma_code_at(vb, n);
+            }
+        }
+    }
+}
+
 /// The rules of an instruction of the mirror give the rules of the model.
 pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
     requires
@@ -314,18 +353,26 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
                 && ss.lin[moves[j]] == pr.blocks[body].sig.lins[j] by {
                 assert(v_live(a.lin, moves[j]));
             }
-            assert forall|o: int| 0 <= o < clauses.len() implies pr.blocks.contains_key(#[trigger] clauses[o])
-                && pr.blocks[clauses[o]].sig == (Sig {
-                caps: ss.env,
-                rets: Seq::empty(),
-                kmode: Some(pr.effs[eff][o]),
-                lins: Seq::empty(),
-            }) by {
+            assert forall|o: int| 0 <= o < clauses.len() implies pr.blocks.contains_key(#[trigger] clauses[o]) && {
+                let sg = pr.blocks[clauses[o]].sig;
+                &&& sg.caps == ss.env
+                &&& sg.rets == Seq::<nat>::empty()
+                &&& sg.kmode == Some(pr.effs[eff][o])
+                &&& sg.lins == Seq::<bool>::empty()
+            } by {
                 assert(v_clause_ok(p, a.env, eff, clauses[o], o));
                 let cs = p.blocks[clauses[o] as int].sig;
                 assert(cs.rets =~= Seq::<nat>::empty());
                 assert(cs.lins =~= Seq::<bool>::empty());
                 assert(pr.effs[eff][o] == mode_of(p.effs[eff as int][o]));
+            }
+            assert(rups_quiet(pr, clauses, body)) by {
+                assert forall|o: int| 0 <= o < clauses.len() && (#[trigger] pr.blocks[clauses[o]]).sig.rups is Some implies quiet_body(pr, body) by {
+                    assert(v_clause_ok(p, a.env, eff, clauses[o], o));
+                    assert(pr.blocks[clauses[o]].sig == e_sig(p.blocks[clauses[o] as int].sig));
+                    assert(p.blocks[clauses[o] as int].sig.rups is Some);
+                    lemma_quiet_body(p, body);
+                }
             }
         },
         VInstr::Perform { cap, op } => {
@@ -344,7 +391,8 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
             }
         },
         VInstr::Resume => {
-            lemma_susp(p, sig, v_post(p, sig, a, i), a.env);
+            assert(v_resume_ups(sig, a.env) =~= resume_ups(e_sig(sig), ss.env));
+            lemma_susp(p, sig, v_post(p, sig, a, i), v_resume_ups(sig, a.env));
         },
         VInstr::Capture => {},
         VInstr::Return => {
