@@ -853,7 +853,7 @@ def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=
 caller). -/
 theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv) (s : State)
     (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = 0)
-    (hown : OwnInv s) :
+    (hown : OwnInv s) (htr : tskOf tys cb cb.ret = false) :
     FrameInv tys cb (mainState b cb henv s) (entryFrame b cb henv (argCells cb [] s))
       (entryC cb) (entryI cb) := by
   let G := entryFrame b cb henv (argCells cb [] s)
@@ -880,14 +880,14 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · have h0 : parsOf cb = [] := List.length_eq_zero_iff.mp hlen
         simp [h0] at hp
       · exact absurd hp.symm e
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, .inl hf⟩
     rw [hSk]
     exact hP2.newk a hge
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl _ _ _ _ _ _ _
+  · intro l hl _ _ _ _ _ _ _ _
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
@@ -976,6 +976,17 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     rcases hq with hq | ⟨k', hk, -⟩
     · exact absurd hq hne
     · rw [scpOf_of_kind hk] at hv0; cases hv0
+  · refine ⟨fun l hl hv0 => ?_, fun l a t hv0 ha hat => ?_⟩
+    · obtain ⟨hne, hc⟩ := entryI_has cb l hl
+      obtain ⟨a, ha⟩ := hhas l hc
+      obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · exact absurd hq hne
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
+    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · rw [hq, htr] at hv0; cases hv0
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
 
 /-- `enqueue 0` with one task in no simulation puts task 0 in a run queue. -/
 theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)

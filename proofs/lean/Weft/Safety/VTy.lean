@@ -488,6 +488,68 @@ theorem scpOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   simp only [hv] at h
   cases h
 
+/-- Local `l` holds a task handle (M10 part 3): its type is `Task<T>`. -/
+def tskOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some (.tsk _) => true
+    | _ => false
+  | none => false
+
+/-- The shape of a task handle local is `tsk k`. -/
+theorem tskOf_eq {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l = true) :
+    ∃ d k, bd.locals[l]? = some d ∧ vtyOf tys 16 (.mk d.ty []) = some (.tsk k) := by
+  unfold tskOf at h
+  cases hd : bd.locals[l]? with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    simp only [hd] at h
+    cases hv : vtyOf tys 16 (.mk d.ty []) with
+    | none => rw [hv] at h; cases h
+    | some k =>
+      rw [hv] at h
+      cases k <;> first | exact ⟨d, _, rfl, hv⟩ | cases h
+
+/-- A local whose type has a shape other than `tsk` (or no shape) is not a task
+handle local. -/
+theorem tskOf_false {tys : Tys} {bd : Body} {l : LocalId}
+    (h : ∀ d k, bd.locals[l]? = some d → vtyOf tys 16 (.mk d.ty []) ≠ some (.tsk k)) :
+    tskOf tys bd l = false := by
+  cases hk : tskOf tys bd l with
+  | false => rfl
+  | true =>
+    obtain ⟨d, k, hd, hv⟩ := tskOf_eq hk
+    exact absurd hv (h d k hd)
+
+theorem tskOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d k' hd hv => ?_
+  unfold kindOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  split at h
+  · rename_i hf; simp [VTy.flat, VTy.noVec] at hf
+  · cases h
+
+theorem tskOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d k' hd hv => ?_
+  unfold vecOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  cases h
+
+theorem tskOf_of_scp {tys : Tys} {bd : Body} {l : LocalId} (h : scpOf tys bd l = true) :
+    tskOf tys bd l = false := by
+  obtain ⟨d, hd, hv⟩ := scpOf_eq h
+  exact tskOf_false fun d' k hd' hv' => by rw [hd] at hd'; cases hd'; rw [hv] at hv'; cases hv'
+
+theorem tskOf_of_kont {tys : Tys} {bd : Body} {l : LocalId} (h : kontOf tys bd l = true) :
+    tskOf tys bd l = false := by
+  obtain ⟨d, hd, hv⟩ := kontOf_eq h
+  exact tskOf_false fun d' k hd' hv' => by rw [hd] at hd'; cases hd'; rw [hv] at hv'; cases hv'
+
 /-- Data to depth `flatDepth` (or no value): `dropVal` frees nothing. -/
 def Flat (v : Val) : Prop := Data flatDepth v
 

@@ -269,7 +269,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
     obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -348,7 +348,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
     obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -666,7 +666,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
         (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_cEntryC hok ht)
-        (fun t ht => sub_cEntryI hok ht) E1
+        (fun t ht => sub_cEntryI hok ht) (fun l hk => by
+          rw [cEntryC]; exact entryCRun_noTsk (entryLocals_noKont cbb) hfc.tentry
+            (tskOf_of_kont hok.kind) l hk) E1
     · -- No two frames have a cell in common.
       rw [hRf, hcfR]
       have hdA : List.Pairwise Disj (.code f1 ::

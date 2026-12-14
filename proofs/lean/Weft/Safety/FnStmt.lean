@@ -150,7 +150,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hk : keptL bd x = true) : FrameInv tys bd (keptSet s a) f c i := by
   refine ⟨h.top, h.noEnv, fun l b hb => ?_, h.distinct, h.cell, h.init, h.refs,
     by simpa [keptSet] using h.ksz, h.fsz, h.csz, own_keptSet h.own (isCell_top h.top hx),
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks⟩
   obtain ⟨hk', hv⟩ := h.live l b hb
   refine ⟨?_, hv⟩
   by_cases e : b = a
@@ -944,11 +944,12 @@ theorem run_dropVal_closure (c : ClosureId) (cs os : List Addr) (e : HEnv) (s : 
 theorem run_dropVal_fnCell {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (s : State)
     (h : CellVal tys bd l v) (hfn : fnOf tys bd l = true) :
     StateT.run (ExceptT.run (dropVal v)) s = (.ok (), s) := by
-  rcases h with h | h | h | ⟨-, c, cs, os, e, rfl⟩
+  rcases h with h | h | h | ⟨-, c, cs, os, e, rfl⟩ | ⟨h, -⟩
   · exact run_dropVal_flat v s h.flat
   · rw [vecOf_of_fn hfn] at h; cases h.1
   · exact run_dropVal_flat v s h.2
   · exact run_dropVal_closure c cs os e s
+  · rw [tskOf_of_fn hfn] at h; cases h
 
 /-- A store of a function value of the sources of the function local `l` to its cell
 keeps the frame invariant, and `l` has a value after it. A closure value brings the
@@ -967,7 +968,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   have hcv : CellVal tys bd l r := by
     rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩
     · exact .inl (by simp [NoLin, NoLinD])
-    · exact .inr (.inr (.inr ⟨hfn, c', cs, os, e, rfl⟩))
+    · exact .inr (.inr (.inr (.inl ⟨hfn, c', cs, os, e, rfl⟩)))
   have hown : OwnInv (storeCell s a r) := by
     rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩
     · exact own_store_flat h.own (isCell_top h.top ha) hasz (by simp [Flat, Data])
@@ -986,7 +987,9 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     owns_storeCell h ha hasz (.inl (ownOf_of_fn hfn)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_,
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_fn hfn)) hiS,
-    scpsAt_storeCell h ha hasz (.inl (scpOf_of_fn hfn)) hiS⟩
+    scpsAt_storeCell h ha hasz (.inl (scpOf_of_fn hfn)) hiS,
+    tsksAt_storeCell h ha hasz (.inl (tskOf_of_fn hfn)) hiS (by
+      rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩ <;> intro _ e' <;> cases e')⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -997,12 +1000,12 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       subst this
       exact ⟨r, by simp, hcv⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he; rw [hfn] at hf; cases hf
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -1202,7 +1205,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         cases e with
         | val k =>
           obtain ⟨a, -, -, ha, -, -, -⟩ := hinv.init x hi (refKindOf_of_kind hk)
-            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk)
+            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
           exact ⟨a, ha⟩
         | ref k =>
           have hk' : refKindOf tys bd x = some k := hk

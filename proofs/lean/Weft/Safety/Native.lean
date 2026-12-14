@@ -418,7 +418,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   show Safe ((#[] : Array Operand).toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some n)) s _
   have hd2 := deliver_drop env W g1 fs (.vec s.heap.size) l b old n hfrW hch rfl
-    (plain_of_inv hinvW hbc) ho hinvW.own hr (hinvW.notTask hbc ho)
+    (plain_of_inv hinvW hbc) ho hinvW.own hr (hinvW.notTask hbc ho (tskOf_of_vec he))
   unfold Safe
   simp only [List.mapM_nil, run_bind, run_pure]
   rw [run_callFn_new env fn d _ _ s f ⟨fs, hfr⟩ hd hdb hi hx hn]
@@ -453,7 +453,10 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hk] at hsub'
   simp only [TermKind.initOps, List.nil_append, operandsInit, TermKind.edgeOps, ↓reduceIte,
     Place.writeOps, Array.isEmpty_empty, List.flatMap_nil] at hsub'
-  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht')
+  have htc := hfrag.tedges f.block blk c0 hblk hc0 n
+    (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,

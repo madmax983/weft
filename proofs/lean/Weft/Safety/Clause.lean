@@ -161,7 +161,8 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     owns_storeCell h ha hasz (.inl (ownOf_of_kont hk)) hi,
     fns_storeCell h ha hasz (.inl (fnOf_of_kont hk)) hi (fun _ hx => has_setOps_mono hsz hx)
       (fun hv => by rw [vecOf_of_kont hk] at hv; cases hv), ?_,
-    scpsAt_storeCell h ha hasz (.inl (scpOf_of_kont hk)) hi⟩
+    scpsAt_storeCell h ha hasz (.inl (scpOf_of_kont hk)) hi,
+    tsksAt_storeCell h ha hasz (.inl (tskOf_of_kont hk)) hi (fun _ e => by cases e)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -169,10 +170,10 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     by_cases he : a = a'
     · subst he; exact ⟨_, by simp, .inl (noLin_kont k)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     by_cases he : l' = l
     · subst he; rw [hk] at hkt; cases hkt
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' _ hasz]
     have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
@@ -208,7 +209,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noKont cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks⟩
 
 /-- The clause body with no continuation local is a body of `EntryOk` in the environment
 where it is body `b`. -/

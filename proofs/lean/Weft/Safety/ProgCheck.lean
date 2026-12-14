@@ -838,7 +838,7 @@ theorem resumeAtB_sound {tys : Tys} {cb : Body} {ia : CellAnn} {vk : VTy}
 
 theorem plainL_none {tys : Tys} {bd : Body} {l : LocalId} (h : bd.locals[l]? = none) :
     plainL tys bd l = true := by
-  simp [plainL, vecOf, ownOf, fnOf, h]
+  simp [plainL, vecOf, ownOf, fnOf, tskOf, h]
 
 /-- The terminator is not a `Scope` (M10 part 2). -/
 def notScopeB : TermKind → Bool

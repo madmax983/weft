@@ -209,7 +209,7 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
   have hsz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)).size := by
     rw [← hinv.fsz]; exact lt_of_getElem? hbc
   obtain ⟨-, old, ho, hcv⟩ := hinv.live l b hbc
-  have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)
+  have hold : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl) (tskOf_of_kind hkl)
   have hBW : bufsAt W.heap b = [] := by
     simp only [bufsAt, ho, flat_tree _ hold, Option.getD_some]
   have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, dropAt_nil hBW]
@@ -236,7 +236,10 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hk] at hsub'
   simp only [TermKind.initOps, List.nil_append, TermKind.edgeOps, ↓reduceIte,
     Place.writeOps, Array.isEmpty_empty] at hsub'
-  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht')
+  have htc := hfrag.tedges g.block blk c0 hblk hc0 n
+    (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,

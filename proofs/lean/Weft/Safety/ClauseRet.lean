@@ -228,11 +228,11 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨kv, hkcb, hkl⟩ : ∃ kv, kindOf tys bd bd.ret = some kv ∧ kindOf tys bdg l = some kv := by
     rcases hro with h | ⟨e, hecb, -⟩ | ⟨k1, hkcb, -⟩
     · exact h
-    · rw [hpr.1.1] at hecb; cases hecb
-    · rw [(linOf_own hkcb).1] at hpr; cases hpr.1.2
+    · rw [hpr.1.1.1] at hecb; cases hecb
+    · rw [(linOf_own hkcb).1] at hpr; cases hpr.1.1.2
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
-    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb)
+    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   -- The state after the move of the result and the end of the clause frame.
   have hca : IsCell s a := isCell_top hinv.top ha
@@ -245,7 +245,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   unfold Safe
   rw [run_step_code env s f _ bd blk hfr he hblk]
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkR]
-  rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 (ownList_noTask hinv a hax) hk hrst]
+  rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 (ownList_noTask hinv a hax (hfrag.noTskAtRet hblk hc0 hkR)) hk hrst]
   show (UnwD env tys B ann _ ∧ Still s _) ∧ OthersStep s _
   have h1h : ∀ x, x ≠ a → (storeCell s a .moved).heap[x]? = s.heap[x]? := fun x hx => by
     rw [heap_storeCell s a x _ hax]; simp [Ne.symm hx]
@@ -450,7 +450,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b0, hbc⟩ := hinvg.cell l hcl
   obtain ⟨-, old, ho, hcv⟩ := hinvg.live l b0 hbc
-  have hfo : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)
+  have hfo : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl) (tskOf_of_kind hkl)
   have hlsz : l < ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
       (args.toList.flatMap Operand.initOps)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
@@ -507,7 +507,9 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)
     (by rw [hxs]; show _ = s.frames.tail; rw [hfr]; rfl) (by rw [hli]; rfl)
     (ContsSame.trans (contsSame_of_eq rfl) hcm.conts)
-  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
+  have htc := hfragg.tedges g.block blkg c0g hblkg hc0g n hn1 t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht') htc
   -- A cell of a frame below keeps its value.
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       Keeps s s' x ∧ s'.kept.getD x false = s.kept.getD x false := by

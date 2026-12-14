@@ -364,6 +364,44 @@ theorem run_dead_drop (env : Env) (bd : Body) (s : State) (f : Frame) (l : Local
     ↓reduceIte, hv, run_dropVal_free v s _ hbt hnd, run_free]
   exact run_setCell _ f l none (topIs_dropState _ s f a ht) hsz
 
+/-- The drop of a task handle puts the task on the list of dropped handles (M10 part 3). -/
+theorem run_dropVal_task (s : State) (t : Nat) :
+    StateT.run (ExceptT.run (dropVal (.task t))) s =
+      (.ok (), { s with droppedTasks := t :: s.droppedTasks }) := by
+  simp only [dropVal, deepFuel_succ, dropVal.go]
+  rfl
+
+/-- The state after `Dead l` of a cell that holds the task handle `t` (M10 part 3):
+the cell is freed (a handle has no buffers), and `t` is on the list of dropped
+handles. -/
+def taskDropState (s : State) (a : Addr) (t : Nat) : State :=
+  { dropState s.heap s a with droppedTasks := t :: s.droppedTasks }
+
+/-- `Dead l` of a plain local whose cell holds a task handle (M10 part 3): the handle is
+dropped, the cell is freed, and the local has no cell after it. -/
+theorem run_dead_task (env : Env) (bd : Body) (s : State) (f : Frame) (l : LocalId) (a : Addr)
+    (t : Nat) (ht : TopIs s f) (hl : PlainLocal f l a) (hfor : bd.foreign l = false)
+    (hk : s.kept.getD a false = false) (hv : s.heap[a]? = some (some (.task t))) :
+    StateT.run (ExceptT.run (execStmt env bd (.Dead l))) s =
+      (.ok (), withTop (taskDropState s a t) { f with cells := f.cells.set! l none }) := by
+  have hsz : l < f.cells.size := by
+    have := hl.cell
+    rcases Nat.lt_or_ge l f.cells.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at this; cases this
+  have hd : dropAt s.heap a = [] := by
+    simp [dropAt, hv, treeDepth, treeBufs]
+  have e : taskDropState s a t = freeState { s with droppedTasks := t :: s.droppedTasks } a := by
+    simp only [taskDropState, dropState, hd, List.foldl_nil, freeState]
+  show StateT.run (ExceptT.run (if bd.foreign l then pure () else endCell l)) s = _
+  rw [hfor]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  unfold endCell isKept
+  simp only [run_bind, run_top s f ht, hl.cell, run_get, run_pure, hk, Bool.false_eq_true,
+    ↓reduceIte, hv, run_dropVal_task, run_free]
+  rw [e]
+  exact run_setCell _ f l none ht hsz
+
 /-- `Dead l` of a kept cell (a kept capture, M7 part 2): the frame drops the cell, and
 the cell keeps its value. -/
 theorem run_dead_kept (env : Env) (bd : Body) (s : State) (f : Frame) (l : LocalId) (a : Addr)

@@ -17,7 +17,7 @@ open Weft.Sem Weft.IR
 theorem cellVal_plain {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (h : CellVal tys bd l v)
     (hp : plainL tys bd l = true) : NoLin v := by
   simp only [plainL, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at hp
-  exact h.noLin hp.1.1 hp.1.2 hp.2
+  exact h.noLin hp.1.1.1 hp.1.1.2 hp.1.2 hp.2
 
 /-- A frame of an abortable body with a frame invariant is a frame of an unwinding. -/
 theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}

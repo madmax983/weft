@@ -182,19 +182,31 @@ theorem ownPred_cell {s : State} {bd : Body} {f : Frame} {l : LocalId} {x : Addr
       subst this; rfl
 
 /-- After the move of the result out of cell `a`, the own cells of a frame of
-`FrameInv` hold no task handle (`CellVal` has no task handle). -/
+`FrameInv` hold no task handle, if no task handle local that is not foreign has a cell
+in the cell state (M10 part 3: a cell of a task handle local that holds a handle is in
+the cell state, `TsksAt`). -/
 theorem ownList_noTask {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (a : Addr) (ha : a < s.heap.size) :
+    (hinv : FrameInv tys bd s f c i) (a : Addr) (ha : a < s.heap.size)
+    (hnc : ∀ l, tskOf tys bd l = true → bd.foreign l = false → c.has l = false) :
     NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) bd f) := by
   intro x hx v hv t
   obtain ⟨l, -, hl⟩ := List.mem_filterMap.mp hx
   have hc := ownPred_cell hl
+  have hfo : bd.foreign l = false := by
+    cases e : bd.foreign l with
+    | false => rfl
+    | true => simp [ownPred, e] at hl
   rw [heap_storeCell s a x _ ha] at hv
   split at hv
   · cases hv; intro e; cases e
   · obtain ⟨-, w, hw, hcv⟩ := hinv.live l x hc
     rw [hw] at hv; cases hv
-    exact hcv.notTask t
+    cases htk : tskOf tys bd l with
+    | false => exact hcv.notTask htk t
+    | true =>
+      intro e; subst e
+      have := hinv.tsks.2 l x t htk hc hw
+      rw [hnc l htk hfo] at this; cases this
 
 theorem nodup_filterMap {α β} (p : α → Option β)
     (hinj : ∀ a a' b, p a = some b → p a' = some b → a = a') :

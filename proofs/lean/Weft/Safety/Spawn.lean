@@ -256,6 +256,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by show Q0.lins.size ≤ P.lins.size; rw [hPl]; exact Nat.le_refl _)
   have hlen0 : (parsOf cb).length = 0 := by rw [hlen]; rfl
   have hM := start_inv env tys cb_id cb h S0 he hks hlen0 hown0
+    (frag_unique hP cb_id cb hB he.body).1.tret
   have hGe : entryFrame cb_id cb h (argCells cb [] S0) = G := by
     show _ = spawnFrame cb_id cb h Q0
     simp only [spawnFrame, argCells_nil]

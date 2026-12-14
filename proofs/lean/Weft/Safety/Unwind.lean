@@ -186,6 +186,7 @@ theorem gotoC_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Stat
     footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
+    (hfrag.tedges f.block blk c0 hblk hc0 b hs t ht)
 
 /-- The step of a frame in chain mode at the `Goto` that ends a cleanup block of `CFrag`:
 the frame comes to the start of the next cleanup block. -/
