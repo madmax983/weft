@@ -2075,9 +2075,11 @@ fn first(w: &World) {
 ///   new parameter whose home is the root of `rs`, and no node stores into
 ///   that root before the load.
 /// - `through`: the held reference is the version of `o`, and `p = &o`.
-/// - `pushed`: `v.push(..)` stores the reference into the slot, and the
-///   glue gives the version of `v` from before the call as the held
-///   reference. The check refuses it: the call can store any value there.
+/// - `pushed`: `v.push(..)` stores the reference into the slot. The node
+///   right after the call binds the version of `v` again (a choice of a
+///   copy of its old value and of the argument, `call_stores`), and the
+///   check accepts it. With no binding after the call, the check refuses
+///   it: the call can store any value there.
 /// - `again`: a second store into `o` (`o = Some(..)`) before the load.
 ///   Each store binds the variable of `o`, the held reference, and the
 ///   check accepts it.
@@ -2125,7 +2127,23 @@ fn again(w: &World) {
     }
     let (m, homes) = mirror_homes_of(src, "pushed");
     assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
-    assert!(!held_ok(&m, &homes), "{m:?} {homes:?}");
+    assert!(held_ok(&m, &homes), "{m:?} {homes:?}");
+    let mut bad = mirror_of(src, "pushed");
+    let after: Vec<usize> = (0..bad.nodes.len())
+        .filter(|&n| {
+            matches!(bad.nodes[n].instr, EmbedInstr::Copy { .. })
+                && bad
+                    .nodes
+                    .iter()
+                    .any(|d| d.succs.contains(&n) && matches!(d.instr, EmbedInstr::Call { .. }))
+        })
+        .collect();
+    assert!(!after.is_empty(), "{bad:?}");
+    for n in after {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+        bad.nodes[n].uses.clear();
+    }
+    assert!(!held_ok(&bad, &homes), "no binding after the call");
     // In `again`, each store into `o` binds the held reference.
     let (m, _) = mirror_homes_of(src, "again");
     let held = m
@@ -4825,6 +4843,115 @@ fn a_late_copy_borrows_the_groups_where_they_start() {
             "a copy with no late binding"
         );
     }
+}
+
+/// `179_r3rt2_match_through_ref` `element_ref_ok`: `v.push(Some(&e))` with
+/// `&mut v` can put a new value into the slot of `v`, and `&v[0]` then
+/// loads it. The IR has no store of that value, so the held reference of
+/// the load (the version of `v`) was not the last store into the slot
+/// (`ir_held::held_ok`). The node right after the call binds it again: a
+/// choice of a copy of its old value and of a copy of the argument
+/// (`call_stores`). `ir_stores::stores_ok` accepts that binding with no
+/// store of the IR (`spec_after_call`). With no binding after the call,
+/// `held_ok` fails; with the binding but no call before it, `stores_ok`
+/// fails.
+#[test]
+fn a_binding_right_after_a_call_names_the_new_value_of_the_slot() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/179_r3rt2_match_through_ref.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let cov = weft_check::proof::coverage(&c);
+    let f = cov
+        .functions
+        .iter()
+        .find(|f| f.name == "element_ref_ok")
+        .expect("the function");
+    assert!(f.proved(), "{:?}", f.first_unproved());
+    let bad = cov
+        .functions
+        .iter()
+        .find(|f| f.name == "element_ref")
+        .expect("the bad case");
+    assert!(!bad.proved(), "`element_ref` has a W0301 error");
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == "element_ref_ok")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let mk = || {
+        weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+            .expect("the mirrors")
+            .swap_remove(0)
+    };
+    let keys = weft_sema::factgen::stores::fact_keys(comp).expect("the keys");
+    // `stores_ok` on the mirror of `one`, with the stores of the IR at its
+    // nodes.
+    let stores = |one: &mut weft_sema::factgen::embed::Mirrored| {
+        one.keys = weft_sema::factgen::stores::node_keys(&keys, one);
+        let st = weft_sema::factgen::stores::ir_stores(&prog.program, comp, &one.keys);
+        let st = weft_sema::factgen::stores::to_verified(&prog.program, comp, one, &st);
+        let m = one.mirror.as_ref().expect("the mirror");
+        weft_verified::ir_stores::stores_ok(m, &one.homes, &st)
+    };
+    let mut one = mk();
+    let homes = one.homes.clone();
+    let m = one.mirror.as_ref().expect("the mirror");
+    assert!(held_ok(m, &homes));
+    assert!(stores(&mut one));
+    let m = one.mirror.as_ref().expect("the mirror");
+    // The copies right after the call: they bind the held reference of the
+    // load.
+    let held: Vec<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Load { held, .. } => Some(held),
+            _ => None,
+        })
+        .collect();
+    let copies: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| {
+            matches!(m.nodes[n].instr, EmbedInstr::Copy { dst, .. } if held.contains(&dst))
+                && m.nodes
+                    .iter()
+                    .any(|d| d.succs.contains(&n) && matches!(d.instr, EmbedInstr::Call { .. }))
+        })
+        .collect();
+    assert_eq!(
+        copies.len(),
+        2,
+        "a copy of the old value and of the argument"
+    );
+    // Mutation: no binding after the call.
+    let mut none = mk();
+    if let Ok(b) = none.mirror.as_mut() {
+        for &n in &copies {
+            b.nodes[n].instr = EmbedInstr::Nop;
+            b.nodes[n].uses.clear();
+        }
+    }
+    assert!(
+        !held_ok(none.mirror.as_ref().expect("the mirror"), &homes),
+        "a load after a call that `held_ok` does not see"
+    );
+    // Mutation: the binding stays, but no call is before it.
+    let calls: Vec<usize> = (0..m.nodes.len())
+        .filter(|&t| copies.iter().any(|n| m.nodes[t].succs.contains(n)))
+        .collect();
+    let mut no_call = mk();
+    if let Ok(b) = no_call.mirror.as_mut() {
+        for &t in &calls {
+            b.nodes[t].instr = EmbedInstr::Nop;
+        }
+    }
+    assert!(
+        !stores(&mut no_call),
+        "a binding with no store that `stores_ok` does not see"
+    );
 }
 
 /// Track P, `Retry::remake`: `111_late_capture` `late_ref_valid` runs a
