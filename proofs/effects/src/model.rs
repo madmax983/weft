@@ -83,11 +83,17 @@ pub enum Mode {
 /// * `kmode`: `Some(m)` for a clause block. It receives a continuation of mode `m`.
 /// * `lins`: the linear parameters. A call moves parameter `j` into slot `j`
 ///   of the callee. Entry `j` is the `on abort` flag of its type.
+/// * `rups`: what a `resume` of a clause block passes up. `None`: each
+///   capability of the frame. `Some(r)`: only the capabilities `env[r[j]]`.
+///   The handle site permits `Some` only if its handled body is quiet after
+///   each perform (`checker.rs`, `quiet_body`): then only the handled body
+///   runs above the clause frame, and it can only return.
 pub struct Sig {
     pub caps: Seq<EffId>,
     pub rets: Seq<nat>,
     pub kmode: Option<Mode>,
     pub lins: Seq<bool>,
+    pub rups: Option<Seq<nat>>,
 }
 
 pub enum Instr {
@@ -106,7 +112,9 @@ pub enum Instr {
     Handle { eff: EffId, clauses: Seq<BlockId>, body: BlockId, moves: Seq<Slot> },
     /// Perform operation `op` through capability `env[cap]`.
     Perform { cap: nat, op: nat },
-    /// Resume the continuation of this clause frame.
+    /// Resume the continuation of this clause frame. The checker counts it
+    /// as a suspension point that passes up the capabilities that `rups` of
+    /// the block names (all of them for `None`).
     Resume,
     /// Give the continuation of this clause frame to a value (a closure that
     /// can resume it). The frame keeps the record, so a return drops it as
