@@ -119,8 +119,8 @@ use weft_sema::Options;
 /// A version of a part of a parameter at the entry as a parameter brought
 /// in one more (`73_immovable` `param_frame_set`).
 /// Program 272 (a clause that moves a value of the site only on some paths)
-/// brought in its 19 bodies.
-const BORROWING_BODIES: usize = 5025;
+/// brought in its 25 bodies.
+const BORROWING_BODIES: usize = 5031;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -155,8 +155,8 @@ const BORROWING_BODIES: usize = 5025;
 /// `rups` of a clause) brought in `270_rerun_clause_copy` `once_only`, body 1.
 /// A move in a clause of a value of the site (the facts give it at the
 /// `perform`) brought in `153_partial_linear` `clause_whole`, and program
-/// 272 brought in 15 more.
-const EFFECTS_BODIES: usize = 5262;
+/// 272 brought in 20 more.
+const EFFECTS_BODIES: usize = 5267;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -231,8 +231,8 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// A version of a part of a parameter at the entry brought in one more (as
 /// for `BORROWING_BODIES`).
 /// A move in a clause of a value of the site brought in one more, and
-/// program 272 brought in 15 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4770;
+/// program 272 brought in 20 more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4775;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -271,9 +271,9 @@ const PROVED_BODIES: usize = 4770;
 /// do,
 /// three more with the test of a variant of a `Kept` capture,
 /// one more with a version of a part of a parameter at the entry,
-/// one more with a move in a clause of a value of the site, and eight of
+/// one more with a move in a clause of a value of the site, and nine of
 /// program 272).
-const PROVED_FUNCTIONS: usize = 2364;
+const PROVED_FUNCTIONS: usize = 2365;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

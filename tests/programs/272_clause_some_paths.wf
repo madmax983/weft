@@ -43,6 +43,20 @@ fn abort_first() / Stop {
     handle Note { fn note(x) { stop(); unlock(l); resume(()) } } in { note(1) }   //~ W0602
 }   //~ W0601
 
+// A `handle` in the clause catches the first abort, then `stop` can leave
+// the clause before the move (W0602).
+fn caught_then_stop() / Stop {
+    let l = Lock { id: 8 }
+    handle Note { fn note(x) { handle Fail { fn fail(m) { print(0) } } in { fail("x") }; stop(); unlock(l); resume(()) } } in { note(1) }   //~ W0602
+}   //~ W0601
+
+// Clean: a `handle` in the clause catches the abort of `fail`, and the
+// clause goes on to the move. The call of `fail` does not return.
+fn caught_in_clause() {
+    let l = Lock { id: 9 }
+    handle Note { fn note(x) { handle Fail { fn fail(m) { print(0) } } in { fail("x") }; unlock(l); resume(()) } } in { note(1) }
+}
+
 // Clean: `Tx` has `on abort`, so the unwinder finishes `t` on the abort.
 fn abort_first_on_abort() / Stop {
     let t = begin(7)
@@ -62,6 +76,7 @@ fn loop_then_move(c: bool) {
 }
 
 fn main() {
+    caught_in_clause()
     each_path(true)
     loop_then_move(false)
 }

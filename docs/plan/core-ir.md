@@ -16236,14 +16236,20 @@ its scope), and an abort at the node with `t` live is W0602. The paths:
   predecessor (code after `fail`) is no start: else
   `f15/abort/e02_clause_moves_then_fails_outer_c` got a false W0601.
 - A path stops at a node with no successor or with an edge out of the
-  part: a `resume`, the end of the clause, and an abort path for a value
-  with no `on abort` only (the unwinder finishes a value with `on abort`).
-  An edge into a `Copy` node is no stop: the node after it is a start.
+  part: a `resume`, the end of the clause, and an abort path that leaves
+  the clause, for a value with no `on abort` only (the unwinder finishes
+  a value with `on abort`). An abort path that a `handle` in the clause
+  catches goes on at its `Landing` (a review found a false W0601 there:
+  `handle Fail { .. } in { fail("x") }; unlock(l); resume(())`). The
+  return of a call that does not return (a `Ret` node with no successor)
+  is no stop. An edge into a `Copy` node is no stop: the node after it is
+  a start.
 
 The note of the diagnostic names the clause (`rest_note`, `diagnose.rs`).
-Program `272_clause_some_paths.wf` has four bad cases (a move on one path,
+Program `272_clause_some_paths.wf` has five bad cases (a move on one path,
 a `resume` only on the path of the move, a clause that runs at a call, an
-abort before the move) and three clean cases. The gate: only
+abort before the move, an abort after a caught abort) and four clean cases
+(one with an abort that the clause catches). The gate: only
 `r0g/d5_after_resume_move` changes (a `choose` after the `resume` can abort
 before `eat(t)`: W0602 again, as in the old pipeline, and W0601; the
 program stays rejected; a new `changed` entry in `tests/gate/ledger.toml`).
@@ -16265,11 +16271,11 @@ Corpus diff for each body: `153` `clause_whole` body 0 goes from the gap
 to proved; `153` `clause_part` body 0 stays correctly refused (W0601), with
 the reason "a value that a local handler spares" in place of "a linear
 value that another body shares"; program 272 is new. No other body
-changes. Coverage (on main after #317): borrowing 4992 to 5011, effects
-5246 to 5262, both 4740 to 4756, functions 2342 to 2351 (program 272 gives
-19, 15, 15 and 8 of these), the soundness gap 22 to 21. 0 disagreements.
-With main after #322: borrowing 5025, effects 5262, both 4770, functions
-2364, the soundness gap 12.
+changes. Coverage (on main after #317): the soundness gap 22 to 21, and
+`clause_whole` adds one to effects, both and functions. Program 272 gives
+25 borrowing, 20 effects, 20 both and 9 functions. With main after #322:
+borrowing 5031, effects 5267, both 4775, functions 2365, the soundness gap
+12. 0 disagreements.
 
 ## 7. Estimates and risks
 

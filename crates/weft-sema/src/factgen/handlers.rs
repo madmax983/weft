@@ -3550,6 +3550,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         let leave = |x: NodeId| match key_of.get(&x) {
             Some(k) if k.phase == Phase::Copy => Leave::Copy,
             Some(k) if k.dest != NORMAL => Leave::Abort,
+            Some(k) if matches!(k.phase, Phase::Ret | Phase::FrameEnd) => Leave::Return,
             _ => Leave::Normal,
         };
         let moved: Vec<(VarId, bool)> = new
@@ -4134,6 +4135,10 @@ enum Leave {
     /// A `Copy` node: a `multi` resume runs the code after the node again.
     /// The node after the `Copy` node is a start of the part.
     Copy,
+    /// A node where a call returns (`Ret`, `FrameEnd`). Such a node of the
+    /// part with no successor follows a call that does not return (`fail`):
+    /// no path goes on from it.
+    Return,
 }
 
 /// The variables of `vars` that the part of a clause with the rows `part`
@@ -4145,9 +4150,13 @@ enum Leave {
 /// predecessor (code after a call that does not return) is no start. The
 /// part stops at a node with no successor or with an edge out of the part
 /// (`leave` gives the kind of the node of the edge): on the normal path (a
-/// `resume`, the end of the clause), and on an abort path for a variable
-/// with no `on abort` (the flag of each variable in `vars`). The unwinder
-/// finishes a value with `on abort`. An edge into a `Copy` node is no stop.
+/// `resume`, the end of the clause), and on an abort path that leaves the
+/// clause for a variable with no `on abort` (the flag of each variable in
+/// `vars`). The unwinder finishes a value with `on abort`. An abort path
+/// that comes back to the part (a `handle` in the clause catches the abort)
+/// goes on at its `Landing`. An edge into a `Copy` node is no stop, and
+/// the return of a call that does not return (a `Ret` node with no
+/// successor) is no stop.
 /// `edges` are the edges of the facts.
 ///
 /// The facts give each move of the part at the node that runs the part. A
@@ -4163,32 +4172,67 @@ fn kept_on_a_path(
     if vars.is_empty() {
         return Vec::new();
     }
+    let mut all: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in edges {
+        all.entry(a).or_default().push(b);
+    }
+    // The abort paths from the part: the nodes out of the part that an
+    // abort edge from the part reaches through abort edges. A path that
+    // comes back to the part (the `Landing` of a `handle` in the clause
+    // that catches the abort) goes on there.
+    let mut region: HashSet<NodeId> = HashSet::new();
+    let mut work: Vec<NodeId> = edges
+        .iter()
+        .filter(|&&(a, b)| nodes.contains(&a) && !nodes.contains(&b) && leave(b) == Leave::Abort)
+        .map(|&(_, b)| b)
+        .collect();
+    while let Some(y) = work.pop() {
+        if !region.insert(y) {
+            continue;
+        }
+        for &z in all.get(&y).into_iter().flatten() {
+            if !nodes.contains(&z) && leave(z) == Leave::Abort {
+                work.push(z);
+            }
+        }
+    }
+    let inside = |x: &NodeId| nodes.contains(x) || region.contains(x);
     let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-    // The nodes with a predecessor out of the part.
+    // The nodes of the part with a predecessor out of the part and out of
+    // its abort paths.
     let mut entered: HashSet<NodeId> = HashSet::new();
+    // The nodes where a path leaves on the normal path, and where an abort
+    // leaves the clause.
     let mut stops: HashSet<NodeId> = HashSet::new();
     let mut abort_stops: HashSet<NodeId> = HashSet::new();
-    let mut has_succ: HashSet<NodeId> = HashSet::new();
     for &(a, b) in edges {
-        match (nodes.contains(&a), nodes.contains(&b)) {
+        match (inside(&a), inside(&b)) {
             (true, true) => {
                 succ.entry(a).or_default().push(b);
             }
             (true, false) => match leave(b) {
-                Leave::Normal => {
-                    stops.insert(a);
-                }
-                Leave::Abort => {
+                Leave::Copy => {}
+                _ if region.contains(&a) => {
                     abort_stops.insert(a);
                 }
-                Leave::Copy => {}
+                _ => {
+                    stops.insert(a);
+                }
             },
-            (false, true) => {
+            (false, true) if nodes.contains(&b) => {
                 entered.insert(b);
             }
-            (false, false) => {}
+            _ => {}
         }
-        has_succ.insert(a);
+    }
+    for x in nodes.iter().chain(&region) {
+        if !all.contains_key(x) && leave(*x) != Leave::Return {
+            if region.contains(x) {
+                abort_stops.insert(*x);
+            } else {
+                stops.insert(*x);
+            }
+        }
     }
     let starts: Vec<NodeId> = entered
         .into_iter()
@@ -4208,8 +4252,7 @@ fn kept_on_a_path(
             if !seen.insert(x) || ends(&x) {
                 continue;
             }
-            if stops.contains(&x) || !has_succ.contains(&x) || !on_abort && abort_stops.contains(&x)
-            {
+            if stops.contains(&x) || !on_abort && abort_stops.contains(&x) {
                 kept = true;
                 break;
             }
