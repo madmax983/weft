@@ -67,11 +67,18 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
 
+/-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
+no scope, it has no result (it runs, or a `join` took the result), or its result is a value
+of each shape of a task handle. -/
+def ResFits (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
+  t.scope = none ∨ t.result = none ∨ ∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v
+
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
 no cancel, no simulation, a live handle. A child of a scope (M10 part 3) is only in a
 program where not each body is `Abortable` (so no `Fail` aborts a child). -/
 def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
-  t.handle = .live ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B)
+  t.handle = .live ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B) ∧
+    ResFits env tys B t
 
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong

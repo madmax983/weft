@@ -479,7 +479,8 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hPt : P.tasks = Q0.tasks) (hPcur : P.cur = Q0.cur) (hPconts : P.conts = Q0.conts)
     (hPl : P.lins = Q0.lins) (hcur : Q0.cur < Q0.tasks.size)
     (hB : B cb_id) (he : EntryOk env cb_id cb) (hlen : parsOf cb = [])
-    (hz : envSizeB tys cb = 0) (htys : env.tys = tys) (hid : ∀ p ∈ h, p.2 < P.nextId) :
+    (hz : envSizeB tys cb = 0) (htys : env.tys = tys) (hid : ∀ p ∈ h, p.2 < P.nextId)
+    (hra : RetAll env tys B cb) :
     StackInv0 env tys B ann (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt ds) P.tasks.size) ∧
     PreMoveS env tys (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt ds) P.tasks.size) ∧
     OwnInv (spawnState P (spawnFrame cb_id cb h Q0) sid pt ds) := by
@@ -559,7 +560,8 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [argCells_nil]; rfl
   have hSc : S'.cur < S'.tasks.size := by rw [spawnState_size]; exact Nat.lt_succ_of_lt hPc'
   refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl,
-    (fun x hx => by rw [rootOf_sw, hVfr] at hx; simp [lastBody] at hx; exact hx.symm),
+    ⟨(fun x hx => by rw [rootOf_sw, hVfr] at hx; simp [lastBody] at hx; exact hx.symm),
+      .inr ⟨cb, he.body, hra⟩⟩,
     by rw [hVfr]; exact List.pairwise_singleton _ _,
     views_entry (by simp [hz]) (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
@@ -642,20 +644,20 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨ay, sid, hay, hvy, sc, hsc, how⟩ := hinv.scps y hhy hsy
   obtain ⟨ax, v, hax, hvx, hfv, hko⟩ := hinv.fns x hhx hfx
   -- The value of the function local is a closure with no capture.
-  obtain ⟨c, cb_id, cb, d, hdc, hdb, hBc, he, hlen, hck, hz, hvz, rfl⟩ :
+  obtain ⟨c, cb_id, cb, d, hdc, hdb, hBc, he, hlen, hck, hz, hvz, hra, rfl⟩ :
       ∃ c cb_id cb d, env.prog.closures[c]? = some d ∧ d.body = cb_id ∧ B cb_id ∧
         EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
-        vecEnv tys c = false ∧ v = .closure c [] [] f.henv := by
+        vecEnv tys c = false ∧ RetAll env tys B cb ∧ v = .closure c [] [] f.henv := by
     rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, os, h', rfl, hm⟩
     · obtain ⟨c, _, _, e, -⟩ := hsrc _ hm
       cases e
-    · obtain ⟨c', cb_id, cb, e, ⟨d, hd, hdb⟩, hBc, he, hlen, hck, hz, hvz⟩ := hsrc _ hm
+    · obtain ⟨c', cb_id, cb, e, ⟨d, hd, hdb⟩, hBc, he, hlen, hck, hz, hvz, hra⟩ := hsrc _ hm
       cases e
       obtain ⟨hl, -, hos, hhe⟩ := hko
       have hcs : cs = [] := List.length_eq_zero_iff.mp (by rw [hl, hz])
       subst hcs; subst hhe
       rw [hos hvz]
-      exact ⟨c, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, rfl⟩
+      exact ⟨c, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, hra, rfl⟩
   subst hdb
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
   have hpx := plain_of_inv hinv hax
@@ -795,7 +797,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hch' := spawn_child env tys B ann hP Q1 (gotoSt env Q f n) f { f with block := n, stmt := 0 } ws
     d.body cb f.henv sid pt ds (by rw [hQ1fr]; exact hfr) hPf rfl hinvK1.own hinvK1.ksz ePh ePk ePc ePt ePcur ePconts ePl hcur
     hBc he hlen hzB htys (fun p hp => by
-      rw [ePn, show Q.nextId = s.nextId from hQ1n]; exact hid p hp)
+      rw [ePn, show Q.nextId = s.nextId from hQ1n]; exact hid p hp) hra
   have hn0 : n ≠ bd.entry := fun e => hfrag.entry f.block blk hblk (by
     rw [← e]; exact List.mem_append_left _ hsn)
   refine ⟨gotoSt env Q f n, spawnFrame d.body cb f.henv Q1, sid, pt, ds, rfl, hpt, hpar.1,

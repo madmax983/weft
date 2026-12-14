@@ -461,9 +461,10 @@ theorem taskInv_rec {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : TaskInv env tys B ann s k) (ev : SchedEq (TaskView s k) (TaskView s' k))
     (ht : ∀ t, s.tasks[k]? = some t → ∃ t', s'.tasks[k]? = some t' ∧ RecEq t t') :
     TaskInv env tys B ann s' k := by
-  obtain ⟨t, ht0, ⟨o1, o2, o3, o4⟩, hst⟩ := h
+  obtain ⟨t, ht0, ⟨o1, o2, o3, o4, o5⟩, hst⟩ := h
   obtain ⟨t', ht', hr⟩ := ht t ht0
-  refine ⟨t', ht', ⟨hr.handle ▸ o1, hr.cancel ▸ o2, hr.sim ▸ o3, hr.scope ▸ o4⟩, ?_⟩
+  refine ⟨t', ht', ⟨hr.handle ▸ o1, hr.cancel ▸ o2, hr.sim ▸ o3, hr.scope ▸ o4,
+    by unfold ResFits; rw [hr.scope, hr.result]; exact o5⟩, ?_⟩
   rcases hst with ⟨h1, h3, h4, h5⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, ⟨sid, h2⟩, h3, h4, h5, h6⟩
   · exact .inl ⟨hr.st.trans h1, hr.wake.trans h3, stackInv0_seq h4 ev,
@@ -974,7 +975,7 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hfr : s'.frames = []) (hev : endView s' = endView s) (r : TaskRes)
     (htk : s'.tasks = s.tasks.modify s.cur (doneTask r))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInv s') (hks : s'.kept.size ≤ s'.heap.size)
-    (hnf : NoFresh s') :
+    (hnf : NoFresh s') (hrf : ResFitsR env tys B s r) :
     SchedN0 env tys B ann s' := by
   simp only [endView, Prod.mk.injEq] at hev
   obtain ⟨hcur, hq, hsm, htm, hsco, -, -, hex⟩ := hev
@@ -1016,7 +1017,12 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
   · by_cases ej : j = s'.cur
     · subst ej
       have hv : TaskView s' s'.cur = s' := by simp [TaskView]
-      refine ⟨doneTask r t, by rw [hT, hcur]; simp, hok, ?_⟩
+      refine ⟨doneTask r t, by rw [hT, hcur]; simp, ⟨hok.1, hok.2.1, hok.2.2.1, hok.2.2.2.1, ?_⟩, ?_⟩
+      · rcases hrf with ⟨x, hx, hsc⟩ | hf
+        · rw [ht] at hx; cases hx; exact .inl hsc
+        · exact .inr (.inr fun k hk => by
+            obtain ⟨v, hv, hvk⟩ := hf k hk
+            exact ⟨v, by rw [hv]; rfl, hvk⟩)
       rw [hv]
       exact .inr (.inr (.inr (.inl ⟨rfl, ⟨r, rfl⟩, hfr⟩)))
     · exact taskInv_step (h.task j (hsz ▸ hj) (hcur ▸ ej)) (hcur ▸ ej) hcur hc'
@@ -1192,9 +1198,9 @@ theorem wakeRun_blocked {X Y : State} {L : List Nat} (hW : WakeRun X L Y) :
 `wakeWaiters` woke the tasks that wait for a scope with all children done. -/
 theorem sched_after_end {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunInv env tys B ann s)
-    (hE : Ended s s') (hK : EndKeep s s') :
+    (hE : Ended (ResFitsR env tys B s) s s') (hK : EndKeep s s') :
     SchedN env tys B ann s' ∧ s'.flow = .done := by
-  obtain ⟨r, D, s3, hDf, hDv, hDt, hW, rfl⟩ := hE
+  obtain ⟨r, D, s3, hrf, hDf, hDv, hDt, hW, rfl⟩ := hE
   obtain ⟨hOK, hbg, hown, hks, hnf⟩ := hK
   have e3 := hW.eq
   let S : State := { s3 with tasks := D.tasks, queues := D.queues, flow := .done }
@@ -1212,7 +1218,7 @@ theorem sched_after_end {env : Env} {tys : Tys} {B : BodyId → Prop}
     sched_done0 h (by simp [S, e3.frames, hDf]) hev r hDt hOK
       ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1,
         hbg.2.2.2.2.2.2.1, hbg.2.2.2.2.2.2.2.trans (TasksKeep.of_map eS.tsc).old⟩ (eS.own hown)
-      (by simpa [S] using hks) (noFresh_seq hnf eS)
+      (by simpa [S] using hks) (noFresh_seq hnf eS) hrf
   have hR : readyList S = readyList D := readyList_congr rfl e3.scopes
   have hW' : WakeRun S (readyList S) { s3 with flow := .done } := by
     rw [hR]; exact hW.transport S rfl rfl
@@ -1484,7 +1490,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     qAll_enq { P with tasks := P.tasks.push (spawnRec G sid pt) } P.tasks.size (spawnRec G sid pt)
       hR.qsize
   have hrd : (spawnRecW P G sid pt).st = .ready := rfl
-  have hok' : TaskOkN env tys B (spawnRecW P G sid pt) := ⟨rfl, rfl, rfl, .inr hna⟩
+  have hok' : TaskOkN env tys B (spawnRecW P G sid pt) := ⟨rfl, rfl, rfl, .inr hna, .inr (.inl rfl)⟩
   have hwk' : (spawnRecW P G sid pt).wake = none := rfl
   have hrS : RootOf (spawnState P G sid pt ds) = RootOf P := by
     unfold RootOf; rw [ecur, htS P.cur hct]
@@ -1683,7 +1689,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', by
         rw [(spawnState_eqs P G sid pt ds).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ (stackInv_congr hS rfl rfl rfl rfl) t ht
-      (by rw [hok.1]; rfl) hok.2.2.2 hok.2.1 hR.expired hR1.scopes hR1.noBlocked hR1.oth hsp) ?_
+      (by rw [hok.1]; rfl) hok.2.2.2.1 hok.2.1 hR.expired hR1.scopes hR1.noBlocked hR1.oth hsp) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
     · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg hpf
       have hcur : s'.cur = s.cur := by
@@ -1886,7 +1892,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨tv, htv, hre⟩ := tv_rec P c c tc (by rw [hp.tasks]; exact hc)
   have eSV : SchedEq (TaskView S c) (TaskView P c) := hp.seq.view hS.cur c
   have hok' : TaskOkN env tys B tv := ⟨hre.handle ▸ hok.1, hre.cancel ▸ hok.2.1, hre.sim ▸ hok.2.2.1,
-    hre.scope ▸ hok.2.2.2⟩
+    hre.scope ▸ hok.2.2.2.1, by unfold ResFits; rw [hre.scope, hre.result]; exact hok.2.2.2.2⟩
   rcases hst with ⟨-, h3, h4, -⟩ | ⟨-, h2, h3, h4⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩
   rotate_left 2
   · rw [hrd] at h1; cases h1
@@ -2140,7 +2146,7 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
   · have hj0 : j = 0 := by rw [hsz] at hj; omega
     subst hj0
     obtain ⟨o1, o2, o3, o4, o5⟩ := hok
-    refine ⟨t', by rw [hT]; rfl, ⟨o1, o2, o4, .inl o5⟩, .inl ⟨hst, o3, ?_, ?_⟩⟩
+    refine ⟨t', by rw [hT]; rfl, ⟨o1, o2, o4, .inl o5, .inl o5⟩, .inl ⟨hst, o3, ?_, ?_⟩⟩
     · rw [hv]; exact stackInv0_seq h0 e
     · rw [hv]; exact hpm.frames e.frames
   · have hx0 : x = 0 := List.mem_singleton.mp (hP.mem_iff.mp hx)
@@ -2208,9 +2214,10 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv0 env tys B ann S ∧ NoFresh S := by
     refine ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl,
-      (fun x hx => by
+      ⟨(fun x hx => by
         simp only [RootOf, S, mainState, allocState] at hx; rw [hvt, hvc] at hx
-        simp [startState, lastBody] at hx), ?_,
+        simp [startState, lastBody] at hx),
+        .inl (by simp only [S, mainState, allocState]; rw [hvt, hvc]; simp [startState])⟩, ?_,
       views_entry (by simp [hmz])
       (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by

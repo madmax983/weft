@@ -161,6 +161,26 @@ def RootOk (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (
     (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
     ∃ l k, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some k ∧ RootKind d op k
 
+/-- The shape `k` of a task handle local `l` (type `tsk k`), M10 part 3, step 3f. -/
+def tskShape (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some (.tsk k) => some k
+    | _ => none
+  | none => none
+
+/-- `k` is the shape of the result of a task handle local of a body of `B`. -/
+def HShape (env : Env) (tys : Tys) (B : BodyId → Prop) (k : VTy) : Prop :=
+  ∃ (b : BodyId) (bd : Body) (l : LocalId), B b ∧ env.prog.bodies[b]? = some bd ∧
+    tskShape tys bd l = some k
+
+/-- The result local of body `cb` has each shape of a task handle of `B` (step 3f, first
+cut: all task handles of the program have one shape). A task of body `cb` gives a result
+that each task handle can take. -/
+def RetAll (env : Env) (tys : Tys) (B : BodyId → Prop) (cb : Body) : Prop :=
+  ∀ k, HShape env tys B k → kindOf tys cb cb.ret = some k
+
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/
@@ -268,7 +288,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∀ site y x dest n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n →
     (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
       EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
-      vecEnv tys c = false) ∧
+      vecEnv tys c = false ∧ RetAll env tys B cb) ∧
     freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
@@ -468,6 +488,19 @@ theorem Calm.rootOf {s s' : State} (h : Calm s s') : RootOf s' = RootOf s := roo
 theorem CalmP.rootOf {s s' : State} (h : CalmP s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem Still.rootOf {s s' : State} (h : Still s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 
+/-- The bottom frame of the stack of the running task is of a body `b` whose result fits
+each task handle, or the task is not a child (it is in no scope). Step 3f. -/
+def ChildRet (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (b : BodyId) : Prop :=
+  (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
+    ∃ cb, env.prog.bodies[b]? = some cb ∧ RetAll env tys B cb
+
+theorem ChildRet.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {b : BodyId}
+    (h : ChildRet env tys B s b) (hk : ScopesKeep s s') : ChildRet env tys B s' b := by
+  rcases h with ⟨x, hx, hs⟩ | h
+  · obtain ⟨x', hx', hs'⟩ := hk.2.2.2 s.cur x hx
+    exact .inl ⟨x', by rw [hk.2.1]; exact hx', hs'.trans hs⟩
+  · exact .inr h
+
 /-- The body of the bottom frame of a chain below a frame of body `b`. -/
 def botBody : BodyId → List SFrame → BodyId
   | b, [] => b
@@ -484,7 +517,7 @@ code frame has the handlers of the frame above it, and a mark adds one handler
 (`MarkOk`). -/
 def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : BodyId → HEnv → List SFrame → Prop
-  | b, _, [] => RootFits s b
+  | b, _, [] => RootFits s b ∧ ChildRet env tys B s b
   | b, h, .code g :: fs =>
     Waits env tys B ann s g fs b ∧ h = g.henv ∧ Chain env tys B ann s g.body g.henv fs
   | b, h, .handle i c o :: .code g :: fs =>
@@ -760,7 +793,7 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hsco : ScopesKeep s s' := by scopes_le) →
     (hrf : RootFits s (botBody b ws) → RootFits s' (botBody b ws) := by root_keep) →
     Chain env tys B ann s' b he ws
-  | [], _, _, h, _, _, _, _, _, _, _, _, _, _, hrf => hrf h
+  | [], _, _, h, _, _, _, _, _, _, _, _, _, hsco, hrf => ⟨hrf h.1, h.2.keep hsco⟩
   | .code g :: ws, _, _, ⟨hw, he, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco, hrf =>
     ⟨waits_keep g ws _ hw hh hkc hks hown hsub hlk hct hsco, he,
       chain_keep ws g.body g.henv hc (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
@@ -885,7 +918,7 @@ theorem rootFits_re {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem chain_root {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} : (ws : List SFrame) → (b : BodyId) →
     (he : HEnv) → Chain env tys B ann s b he ws → RootFits s (botBody b ws)
-  | [], _, _, h => h
+  | [], _, _, h => h.1
   | .code g' :: ws, _, _, ⟨_, _, hc⟩ => chain_root ws g'.body g'.henv hc
   | .handle _ _ _ :: .code g' :: ws, _, _, ⟨_, hc⟩ => chain_root ws g'.body g'.henv hc
   | .clause _ :: .code g' :: ws, _, _, ⟨_, _, _, hc⟩ => chain_root ws g'.body g'.henv hc
