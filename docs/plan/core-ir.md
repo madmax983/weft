@@ -16421,6 +16421,33 @@ correctly refused). Test: `an_error_in_the_copy_of_a_callee_refuses_the_caller`
 (`crates/weft-check/tests/proof_coverage.rs`). The soundness gap 13 to 12 (on main
 e2feea0f); with main 5fe1f85e (#324) merged in: 10 to 9.
 
+### Starts of their own for each set of edges into a re-entry (track P)
+
+Body 0 of `221_kont_rows` `rest_ok` (and of `rest_bad`, whose error is in
+the clause body) was out with "locals that differ at a join". A `multi`
+re-entry has a `Copy` node. The glue puts the starts of the copied locals
+before that node (`reentry_starts`, `factgen/embed.rs`). The edges into
+the `Copy` node come from nodes with other locals: the first run of the
+clause and a later run (after `k(10)`) do not have the same live locals.
+One set of starts for all edges cannot fit both.
+
+Glue behind the guard (`Retry::rows`): in the retry of that reason, the
+edges into each `Copy` node go in sets with the same locals after the node
+of the edge. Each set gets its own chain of starts (`insert_from`). The
+binding of the `Copy` node must be the same for each set; else the body is
+out with the old reason. The retry mirror is kept only if `embed_errors`
+is empty, and `accepts` and `refines` hold. No model change.
+
+Test: `each_edge_into_a_reentry_gets_its_own_starts`
+(`crates/weft-check/tests/embed.rs`). It fails without the change.
+
+Corpus diff for each body: `221_kont_rows` `rest_ok` body 0 goes from
+the gap to proved, and `rest_bad` body 0 goes from correctly refused to
+proved (the function stays rejected: its error is in the clause body). No
+other body changes. Coverage (on gap26b): borrowing 5038 to 5040, both
+4782 to 4784, functions 2372 to 2373, the soundness gap 7 to 6. Effects
+5267 (no change). 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
