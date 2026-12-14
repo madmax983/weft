@@ -142,7 +142,9 @@ use weft_sema::Options;
 /// A new make of a closure value right before each run, for a closure value
 /// that captures a reference with more places, brought in 2 more
 /// (`111_late_capture` `late_ref_valid`, `117_late_nested` `nested_valid`).
-const BORROWING_BODIES: usize = 5044;
+/// A version of a closure variable for each list of captures of its makers
+/// brought in one more (`132_scope_escape` `replaced`).
+const BORROWING_BODIES: usize = 5045;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -267,7 +269,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A new make of a closure value before each run brought in 2 more (as for
 /// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4788;
+/// A version of a closure variable for each list of captures brought in one
+/// more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4789;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -316,8 +320,10 @@ const PROVED_BODIES: usize = 4788;
 /// node,
 /// one more with a binding right after a call,
 /// one more with a late binding of a copy,
-/// two more with a new make of a closure value before each run).
-const PROVED_FUNCTIONS: usize = 2377;
+/// two more with a new make of a closure value before each run,
+/// one more with a version of a closure variable for each list of
+/// captures).
+const PROVED_FUNCTIONS: usize = 2378;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -434,7 +440,9 @@ const PROVED_FUNCTIONS: usize = 2377;
 /// moved `117_late_nested` `main` out.
 /// A new make of a closure value before each run moved `111_late_capture`
 /// `late_ref_valid` and `117_late_nested` `nested_valid` out.
-const GAP_BODIES: usize = 1;
+/// A version of a closure variable for each list of captures of its makers
+/// moved `132_scope_escape` `replaced`, the last body, out.
+const GAP_BODIES: usize = 0;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -523,8 +531,10 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
         pb >= PROVED_BODIES,
         "the proved bodies drop: {pb}, at least {PROVED_BODIES}"
     );
-    assert!(
-        gap <= GAP_BODIES,
+    // The gap is empty: each body of the corpus whose function has no error
+    // has a proof. (`<=` with a floor of 0 is `==`.)
+    assert_eq!(
+        gap, GAP_BODIES,
         "the soundness gap grows: {gap}, at most {GAP_BODIES}"
     );
     assert!(
