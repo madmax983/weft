@@ -896,6 +896,16 @@ struct Retry {
     /// copy: a choice of borrows of the groups at the first node that can
     /// read or change the value ([`late_borrows`], [`NOT_AT_ENTRY`]).
     late: bool,
+    /// A closure value that captures a reference with more places: each
+    /// run of a closure value makes it again right before the run, with the
+    /// captured references that are bound there ([`remake_before_runs`],
+    /// [`COARSE_CAPTURE`]).
+    remake: bool,
+    /// With `merge`, a maker that captures fewer references than its family
+    /// binds a version of the closure variable of its own: a new mirror
+    /// variable with the captured references of that maker and the facts of
+    /// the closure variable ([`split_versions`], [`OTHER_CAPTURES`]).
+    versions: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2525,33 +2535,44 @@ pub fn mirrors(
             other => other,
         };
         // Makers of one closure family that capture other references: each
-        // maker captures the references of all of them (`merge`). That
-        // mirror is used only if the check of the embedding and `accepts`
-        // hold for it, and below, if it refines the facts.
+        // maker captures the references of all of them (`merge`). If that
+        // mirror is out, a maker with fewer references binds a version of
+        // its own (`Retry::versions`). A mirror is used only if the check of
+        // the embedding and `accepts` hold for it, and below, if it refines
+        // the facts.
         let mut retried: Option<Out> = None;
         let mirror = match mirror {
-            Err(why) if why == OTHER_CAPTURES => match one_body(
-                p,
-                (c, &fact_keys),
-                gen,
-                (&gs, &locals, &changed, &full),
-                (
-                    b,
-                    i == 0,
-                    Retry {
-                        merge: true,
-                        ..Retry::default()
-                    },
-                ),
-                &nodes,
-                &succs,
-            ) {
-                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
-                    retried = Some(OTHER_CAPTURES);
-                    Ok(x)
+            Err(why) if why == OTHER_CAPTURES => {
+                let tries = [false, true].into_iter().map(|versions| {
+                    one_body(
+                        p,
+                        (c, &fact_keys),
+                        gen,
+                        (&gs, &locals, &changed, &full),
+                        (
+                            b,
+                            i == 0,
+                            Retry {
+                                merge: true,
+                                versions,
+                                ..Retry::default()
+                            },
+                        ),
+                        &nodes,
+                        &succs,
+                    )
+                });
+                match tries
+                    .flatten()
+                    .find(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))
+                {
+                    Some(x) => {
+                        retried = Some(OTHER_CAPTURES);
+                        Ok(x)
+                    }
+                    None => Err(why),
                 }
-                _ => Err(why),
-            },
+            }
             other => other,
         };
         // A local that holds a function item and then a closure value: the
@@ -2876,6 +2897,35 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(LOCALS_JOIN);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A closure value that captures a reference with more places: each
+        // run makes the closure value again (`Retry::remake`). That mirror
+        // is used only if the check of the embedding and `accepts` hold for
+        // it, and below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == COARSE_CAPTURE => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        remake: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(COARSE_CAPTURE);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -5144,7 +5194,7 @@ fn one_body_with(
                     .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
             })
         },
-        retry.merge,
+        (retry.merge, retry.merge && retry.versions),
     )?;
     if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &clo_local) {
         return Err(KEPT_RUNS);
@@ -5315,6 +5365,15 @@ fn one_body_with(
     // instruction in its `gen` facts (a `Free` of the handle).
     if retry.handles {
         handle_copies(&out, &mut groups, &handle_places);
+    }
+    // With `Retry::remake`, each run of a closure value makes it again.
+    if retry.remake {
+        remake_before_runs(&mut out, &clos);
+    }
+    // With `Retry::versions`, a maker with fewer captured references than
+    // its family binds a version of its own.
+    if retry.merge && retry.versions {
+        split_versions(&mut out, &mut groups, &mut clos, &params)?;
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
     let mut m = EmbedBody {
@@ -7067,6 +7126,285 @@ fn insert_from(
     *from = Some(vec![k]);
 }
 
+/// Makes each closure value again right before each node that runs it or
+/// passes it to a call (`Retry::remake`): a new `MkClosure` node with the
+/// captured references of the closure value. A closure captures its
+/// references by place, so a run reads the references that are bound at
+/// the run, also after a new value of a captured reference. The closure
+/// value of the mirror holds the references of its make: after a change
+/// that invalidates a captured reference, it stays invalid until it is made
+/// again. The new node kills the closure value where the facts do not kill
+/// it, so `ir_refine::refines` permits it only where the facts have the
+/// closure value valid (`spec_f_valid`). The new node invalidates nothing.
+fn remake_before_runs(out: &mut Vec<EmbedNode>, clos: &[Option<Vec<(usize, bool)>>]) {
+    let caps_of = |c: usize| clos.get(c).cloned().flatten().filter(|k| !k.is_empty());
+    let mut runs: Vec<(usize, EmbedInstr)> = Vec::new();
+    for (n, d) in out.iter().enumerate() {
+        let cs: Vec<usize> = match &d.instr {
+            EmbedInstr::Invoke { clo, .. } => vec![*clo],
+            EmbedInstr::CallClo { clos: cs, .. } => cs.clone(),
+            _ => Vec::new(),
+        };
+        for c in cs {
+            if let Some(caps) = caps_of(c) {
+                runs.push((n, EmbedInstr::MkClosure { clo: c, caps }));
+            }
+        }
+    }
+    for (n, instr) in runs {
+        let (kill, uses) = match &instr {
+            EmbedInstr::MkClosure { clo, caps } => (vec![*clo], caps.iter().map(|a| a.0).collect()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        insert_before(out, n, instr);
+        if let Some(d) = out.last_mut() {
+            d.kill = kill;
+            d.uses = uses;
+        }
+    }
+}
+
+/// A closure variable whose makers capture other references
+/// (`Retry::versions`). The kind of the variable is the list of its family
+/// (`closure_kinds` with `merge`), but a maker can capture fewer
+/// references. Each such maker binds a version: a new mirror variable whose
+/// kind is the list of that maker. All makers of a variable with the same
+/// list bind the same version. A copy of a version into a variable of
+/// another kind binds a version of that variable with the list of the
+/// source.
+///
+/// A version has the facts of its closure variable at each node: the
+/// checker kills, uses and invalidates it where it does so to the closure
+/// variable. Its list is a part of the list of the closure variable, so
+/// each invalidation of the version is an invalidation of the closure
+/// variable, and the facts have it. A node that reads the closure variable
+/// (an `Invoke`, a `CallClo`, a `CopyClo`) reads the one version or the
+/// closure variable that its binding on each path into the node gives
+/// ([`reaching_bindings`]). A version is not a variable of the facts: the
+/// refinement (`ir_refine::refines`) maps the closure variable only. The
+/// caller checks the mirror (`embed_errors` and `accepts`).
+///
+/// # Errors
+///
+/// A node that reads a closure variable that two bindings can reach, or a
+/// join (`JoinClo`) of a version.
+fn split_versions(
+    out: &mut [EmbedNode],
+    groups: &mut Vec<Vec<EmbedGroup>>,
+    clos: &mut Vec<VarKind>,
+    params: &[usize],
+) -> Result<(), Out> {
+    let mut vs = Versions::default();
+    for d in out.iter_mut() {
+        if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
+            if let Some(v) = vs.of(*clo, caps, groups, clos) {
+                *clo = v;
+            }
+        }
+    }
+    // A copy of a version: the destination gets a version too. Each round
+    // can give a variable new bindings, so the bindings that reach a node
+    // change. The rounds stop when no copy changes (each change makes a
+    // copy read a version, and a version stays).
+    let mut reach: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
+    for _ in 0..=out.len() {
+        reach = vs
+            .split()
+            .into_iter()
+            .map(|c| {
+                let r = reaching_bindings(out, c, &vs.mine(c), params.contains(&c));
+                (c, r)
+            })
+            .collect();
+        let mut changed = false;
+        for (n, d) in out.iter_mut().enumerate() {
+            let EmbedInstr::CopyClo { dst, src } = &mut d.instr else {
+                continue;
+            };
+            let Some([v]) = reach.get(src).and_then(|r| r.get(n)).map(Vec::as_slice) else {
+                continue;
+            };
+            let v = *v;
+            if v == *src {
+                continue;
+            }
+            let list = clos.get(v).cloned().flatten().unwrap_or_default();
+            if let Some(w) = vs.of(*dst, &list, groups, clos) {
+                *dst = w;
+            }
+            *src = v;
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (&c, r) in &reach {
+        for (n, d) in out.iter_mut().enumerate() {
+            let at = r.get(n).map_or(&[][..], Vec::as_slice);
+            let reads_c = match &d.instr {
+                EmbedInstr::Invoke { clo, .. } => *clo == c,
+                EmbedInstr::CallClo { clos: cs, .. } => cs.contains(&c),
+                EmbedInstr::CopyClo { src, .. } => *src == c,
+                EmbedInstr::JoinClo { srcs, .. } => srcs.contains(&c),
+                _ => false,
+            };
+            let v = match at {
+                _ if !reads_c => continue,
+                [] => continue,
+                [x] if *x == c => continue,
+                [x] => *x,
+                _ => return Err(OTHER_CAPTURES),
+            };
+            match &mut d.instr {
+                EmbedInstr::Invoke { clo, .. } => *clo = v,
+                EmbedInstr::CallClo { clos: cs, .. } => {
+                    for x in cs.iter_mut().filter(|x| **x == c) {
+                        *x = v;
+                    }
+                }
+                _ => return Err(OTHER_CAPTURES),
+            }
+        }
+    }
+    // The facts of the closure variable for each version. A closure
+    // variable that no node binds now only holds the facts for the
+    // refinement: no node reads it where it is bound, and it captures
+    // nothing (each of its bindings is a version).
+    for c in vs.split() {
+        let bound = params.contains(&c)
+            || out.iter().any(|d| match &d.instr {
+                EmbedInstr::MkClosure { clo: x, .. }
+                | EmbedInstr::CopyClo { dst: x, .. }
+                | EmbedInstr::JoinClo { dst: x, .. } => *x == c,
+                _ => false,
+            });
+        if !bound {
+            if let Some(k) = clos.get_mut(c) {
+                *k = Some(Vec::new());
+            }
+        }
+        let mine = vs.mine(c);
+        for d in out.iter_mut() {
+            for set in [&mut d.kill, &mut d.uses, &mut d.gen] {
+                if set.contains(&c) {
+                    set.extend(mine.iter().copied());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One version of [`split_versions`].
+struct Version {
+    /// The closure variable.
+    clo: usize,
+    /// The captured references of the version.
+    caps: Vec<(usize, bool)>,
+    /// The mirror variable of the version.
+    var: usize,
+}
+
+/// The versions of [`split_versions`].
+#[derive(Default)]
+struct Versions(Vec<Version>);
+
+impl Versions {
+    /// The version of the closure variable `c` with the list `caps`, a new
+    /// one if there is none. `None` if `caps` is the kind of `c`, or if
+    /// `c` is not a closure variable.
+    fn of(
+        &mut self,
+        c: usize,
+        caps: &[(usize, bool)],
+        groups: &mut Vec<Vec<EmbedGroup>>,
+        clos: &mut Vec<VarKind>,
+    ) -> Option<usize> {
+        let kind = clos.get(c)?.as_deref()?;
+        if kind == caps {
+            return None;
+        }
+        if let Some(x) = self.0.iter().find(|x| x.clo == c && x.caps == caps) {
+            return Some(x.var);
+        }
+        let v = groups.len();
+        let g = copy_groups(groups.get(c).map_or(&[][..], Vec::as_slice));
+        groups.push(g);
+        clos.push(Some(caps.to_vec()));
+        self.0.push(Version {
+            clo: c,
+            caps: caps.to_vec(),
+            var: v,
+        });
+        Some(v)
+    }
+
+    /// The closure variables with a version.
+    fn split(&self) -> Vec<usize> {
+        let mut cs: Vec<usize> = self.0.iter().map(|x| x.clo).collect();
+        cs.sort_unstable();
+        cs.dedup();
+        cs
+    }
+
+    /// The versions of the closure variable `c`.
+    fn mine(&self, c: usize) -> Vec<usize> {
+        self.0
+            .iter()
+            .filter(|x| x.clo == c)
+            .map(|x| x.var)
+            .collect()
+    }
+}
+
+/// The bindings of the closure variable `c` that reach each node of `out`:
+/// `c` (a binding of `c` itself, or the entry if `c` is a parameter) or one
+/// of its versions `mine` (a `MkClosure` or a `CopyClo` into it). A kill of
+/// `c` that binds neither ends the binding.
+fn reaching_bindings(out: &[EmbedNode], c: usize, mine: &[usize], param: bool) -> Vec<Vec<usize>> {
+    let mut reach: Vec<Vec<usize>> = vec![Vec::new(); out.len()];
+    let mut seen = vec![false; out.len()];
+    if let Some(x) = reach.first_mut() {
+        if param {
+            x.push(c);
+        }
+    }
+    let ours = |x: usize| x == c || mine.contains(&x);
+    let mut work: Vec<usize> = if out.is_empty() { Vec::new() } else { vec![0] };
+    while let Some(n) = work.pop() {
+        let Some(d) = out.get(n) else { continue };
+        let after: Vec<usize> = match &d.instr {
+            EmbedInstr::MkClosure { clo: x, .. }
+            | EmbedInstr::CopyClo { dst: x, .. }
+            | EmbedInstr::JoinClo { dst: x, .. }
+                if ours(*x) =>
+            {
+                vec![*x]
+            }
+            _ if d.kill.contains(&c) => Vec::new(),
+            _ => reach.get(n).cloned().unwrap_or_default(),
+        };
+        for &m in &d.succs {
+            let Some(r) = reach.get_mut(m) else { continue };
+            let mut grew = false;
+            for &x in &after {
+                if !r.contains(&x) {
+                    r.push(x);
+                    grew = true;
+                }
+            }
+            if grew || !seen.get(m).copied().unwrap_or(true) {
+                if let Some(s) = seen.get_mut(m) {
+                    *s = true;
+                }
+                work.push(m);
+            }
+        }
+    }
+    reach
+}
+
 /// The `gen` facts of a change that B1 states with more invalidations than
 /// the checker (`coarse`): each node gets each variable that its
 /// instruction invalidates (`spec_invalidates` of `ir_embed`). A free of a
@@ -7700,7 +8038,10 @@ fn kept_runs_ok(
 /// references. With `merge`, a family whose makers capture other references
 /// captures the references of all of them, in the order of the makers, and
 /// each maker uses them. A closure value with more captures is only
-/// stricter. A `JoinClo` gives its
+/// stricter. With `own` too, each maker keeps its own captured references
+/// (with the `is_mut` flags of the family), and the kind of the closure
+/// variable is the list of the family: [`split_versions`] then gives such a
+/// maker a version of its own. A `JoinClo` gives its
 /// family the captured references of the families of its sources, one list
 /// after the other, and a run of it is a run of each of them. The `is_mut` flag of a
 /// captured reference is true when a node that runs a closure value of the
@@ -7718,7 +8059,7 @@ fn closure_kinds(
     nv: usize,
     is_clo: &dyn Fn(usize) -> bool,
     mutated: &dyn Fn(usize, usize) -> bool,
-    merge: bool,
+    (merge, own): (bool, bool),
 ) -> Result<Vec<VarKind>, Out> {
     // The family of each variable (union-find over the copies).
     let mut up: Vec<usize> = (0..nv).collect();
@@ -7853,9 +8194,17 @@ fn closure_kinds(
     for d in out.iter_mut() {
         if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
             if let Some(c) = full.get(&find(&up, *clo)) {
-                caps.clone_from(c);
-                // A maker uses each reference that its family captures.
-                for &(i, _) in c {
+                if own {
+                    // The own captured references of the maker, with the
+                    // flags of the family.
+                    let mine: Vec<usize> = caps.iter().map(|x| x.0).collect();
+                    caps.clone_from(c);
+                    caps.retain(|x| mine.contains(&x.0));
+                } else {
+                    caps.clone_from(c);
+                }
+                // A maker uses each reference that it captures.
+                for &(i, _) in caps.iter() {
                     if !d.uses.contains(&i) {
                         d.uses.push(i);
                     }

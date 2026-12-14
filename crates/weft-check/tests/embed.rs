@@ -2564,9 +2564,9 @@ fn main() {}
 /// A closure value that captures a reference with more places (B1m): the
 /// mirror changes each place of the capture. The body is in when the
 /// mirror holds with that change (`mk_late`). It is out with the reason of
-/// the change when the larger change makes the mirror fail
-/// (`late_ref_valid`: the closure runs after a change of one of the
-/// places, to which the capture no longer points).
+/// the change when the larger change makes the mirror fail, also with a new
+/// make of the closure value before the run (`late_ref`: the closure runs
+/// after a change of the place to which the capture points).
 #[test]
 fn a_capture_with_more_places_is_in_when_the_mirror_holds() {
     let src = "struct Entity { hp: i32 }
@@ -2577,12 +2577,11 @@ fn mk_late(a: &World, b: &World) -> fn() {
     r = &b.entities[0]
     f
 }
-fn late_ref_valid(world: &World, d: &Entity) / mut(world.entities) {
+fn late_ref(world: &World, d: &Entity) / mut(world.entities) {
     let r = d
     let f = || print(r.hp)
-    world.entities.clear()
-    world.entities.push(Entity { hp: 2 })
     r = &world.entities[0]
+    world.entities.clear()
     f()
 }
 fn main() {}
@@ -2601,7 +2600,7 @@ fn main() {}
     };
     // The guard: the larger change of the capture makes the mirror fail.
     assert_eq!(
-        body("late_ref_valid").err(),
+        body("late_ref").err(),
         Some("a closure value that captures a reference with more places")
     );
     let get = || body("mk_late").unwrap_or_else(|e| panic!("`mk_late` is out: {e}"));
@@ -3520,11 +3519,10 @@ fn a_copy_of_a_whole_local_copies_its_closure_part() {
         !embed_errors(&bad).is_empty() || !accepts(&bad),
         "the copy as a closure value with no captures"
     );
-    // The guard: the other bodies of the bucket stay out with other reasons.
-    assert_eq!(
-        body(&read("132_scope_escape.wf"), "replaced").err(),
-        Some("closure values of one family with other captures")
-    );
+    // The other bodies of the bucket are in with other changes: `replaced`
+    // with a version of a closure variable for each list of captures
+    // (`a_make_with_fewer_captures_binds_a_version_of_its_own`).
+    assert!(body(&read("132_scope_escape.wf"), "replaced").is_ok());
     // With the runs of `kept_runs_add`, `second_write_ok` is in.
     let m = body(&read("200_copy_steps.wf"), "second_write_ok")
         .unwrap_or_else(|e| panic!("`second_write_ok` is out: {e}"));
@@ -3768,14 +3766,12 @@ fn makers_of_one_closure_family_capture_the_same_references() {
         !embed_errors(&bad).is_empty() || !accepts(&bad),
         "the family with a mutable capture"
     );
-    // The guard: in `132_scope_escape` `replaced` the first maker comes
-    // before the scope handle `s` that a later maker captures. The mirror
-    // with merged captures does not hold, so the body stays out with the
-    // reason of before.
-    assert_eq!(
-        body(&read("132_scope_escape.wf"), "replaced").err(),
-        Some("closure values of one family with other captures")
-    );
+    // In `132_scope_escape` `replaced` the first maker comes before the
+    // scope handle `s` that a later maker captures. The mirror with merged
+    // captures does not hold. The mirror with a version for each list of
+    // captures holds (`Retry::versions`,
+    // `a_make_with_fewer_captures_binds_a_version_of_its_own`).
+    assert!(body(&read("132_scope_escape.wf"), "replaced").is_ok());
     // The bad case of the program stays out: its last maker changes
     // `world.entities` while `first` lives.
     assert!(
@@ -4951,5 +4947,206 @@ fn a_binding_right_after_a_call_names_the_new_value_of_the_slot() {
     assert!(
         !stores(&mut no_call),
         "a binding with no store that `stores_ok` does not see"
+    );
+}
+
+/// Track P, `Retry::remake`: `111_late_capture` `late_ref_valid` runs a
+/// closure value that captures `r`, a reference with more places, after a
+/// change that invalidates `r` and a new value of `r`. B1m makes the
+/// closure value invalid at the change, and the closure value of the
+/// mirror holds the references of its make. A closure captures its
+/// references by place, so the run reads the new value of `r`. The mirror
+/// makes the closure value again right before the run. The new node kills
+/// the closure value where the facts do not kill it, but the facts have it
+/// valid there (`ir_refine::spec_f_valid`). Without the new make, the
+/// mirror is not good. In `late_ref` the change comes after the new value
+/// of `r`: the body stays out and the checker gives W0301.
+#[test]
+fn a_run_of_a_closure_value_makes_it_again() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/111_late_capture.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let body_of = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        (one, graph, r)
+    };
+    let (one, graph, r) = body_of("late_ref_valid");
+    let n = one.nodes.len();
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`late_ref_valid` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The new make: a new node after the nodes of the facts.
+    let remakes: Vec<usize> = (n..m.nodes.len())
+        .filter(|&k| matches!(m.nodes[k].instr, EmbedInstr::MkClosure { .. }))
+        .collect();
+    assert!(!remakes.is_empty(), "a new make");
+    for &k in &remakes {
+        let mut bad = body_of("late_ref_valid").0.mirror.expect("the mirror");
+        bad.nodes[k].instr = EmbedInstr::Nop;
+        bad.nodes[k].kill.clear();
+        bad.nodes[k].uses.clear();
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad) || !refines(&graph, &bad, &r),
+            "a run with no new make"
+        );
+    }
+    let (bad, bad_graph, bad_r) = body_of("late_ref");
+    assert!(
+        bad.mirror
+            .as_ref()
+            .is_err_and(|e| *e == "a closure value that captures a reference with more places")
+            || bad
+                .mirror
+                .as_ref()
+                .is_ok_and(|b| !embed_errors(b).is_empty()
+                    || !accepts(b)
+                    || !refines(&bad_graph, b, &bad_r)),
+        "`late_ref` is not proved"
+    );
+    assert!(c.diags.iter().any(|d| d.code == "W0301"));
+}
+
+/// Track P, `Retry::versions`: `132_scope_escape` `replaced` makes the
+/// closure value `keep` three times. The make in the scope captures the
+/// scope capability `s`, the makes before and after the scope capture
+/// nothing. With `merge`, each make captures `s`: the first make comes
+/// before `s` and the last make after its end, so that mirror is out. With
+/// `versions`, each make with fewer captured references binds a version of
+/// its own: a new mirror variable with the facts of `keep`. Each run of
+/// `keep` runs the binding that reaches it. Without the version, the run
+/// after the scope is not good. A run that two bindings can reach is out.
+/// In `reread` the last make goes to a temporary and a copy puts it into
+/// `keep`: the copy of a version binds a version of `keep`.
+#[test]
+fn a_make_with_fewer_captures_binds_a_version_of_its_own() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/132_scope_escape.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let joined = format!(
+        "{src}
+fn joined(st: &Stats, b: bool) / mut(st), async {{
+    let keep = || print(0)
+    scope {{ s =>
+        if b {{
+            keep = || {{ s.spawn(|| st.count += 1); () }}
+        }}
+        keep()
+    }}
+}}
+fn reread(st: &Stats) / mut(st), async {{
+    let keep = || print(0)
+    scope {{ s =>
+        keep = || {{ s.spawn(|| st.count += 1); () }}
+        keep()
+    }}
+    keep = || print(st.count)
+    st.count += 1
+    keep()
+}}
+"
+    );
+    let c = check_source("t.wf", &joined, Options::from_markers(&joined));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let body_of = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        (one, graph, r)
+    };
+    let (one, graph, r) = body_of("replaced");
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`replaced` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The version: a closure value of the mirror with no variable of the
+    // facts, with fewer captured references than another closure value.
+    let mapped: BTreeSet<usize> = r.var_of.iter().flatten().copied().collect();
+    let versions: Vec<usize> = (0..m.clos.len())
+        .filter(|&v| m.clos[v].is_some() && !mapped.contains(&v))
+        .collect();
+    assert_eq!(versions.len(), 1, "one version: {:?}", m.clos);
+    let v = versions[0];
+    assert_eq!(
+        m.clos[v].as_deref(),
+        Some(&[][..]),
+        "the version captures nothing"
+    );
+    // The version has the facts of the closure variable that it splits.
+    let runs: Vec<usize> = (0..m.nodes.len())
+        .filter(|&k| matches!(m.nodes[k].instr, EmbedInstr::Invoke { clo, .. } if clo == v))
+        .collect();
+    assert_eq!(runs.len(), 1, "the run after the scope runs the version");
+    let k = runs[0];
+    let whole = m
+        .nodes
+        .iter()
+        .find_map(|d| match d.instr {
+            EmbedInstr::CopyClo { dst, .. } => Some(dst),
+            _ => None,
+        })
+        .expect("the copy into `keep`");
+    assert!(m
+        .nodes
+        .iter()
+        .all(|d| d.kill.contains(&v) == d.kill.contains(&whole)
+            && d.uses.contains(&v) == d.uses.contains(&whole)
+            && d.gen.contains(&v) == d.gen.contains(&whole)));
+    // Without the version, the run after the scope is not good: the closure
+    // variable of `keep` is unbound there.
+    let mut bad = body_of("replaced").0.mirror.expect("the mirror");
+    bad.nodes[k].instr = EmbedInstr::Invoke {
+        clo: whole,
+        args: Vec::new(),
+    };
+    assert!(!embed_errors(&bad).is_empty() || !accepts(&bad));
+    // The copy of a version of the temporary binds a version of `keep`.
+    let (one, graph, r) = body_of("reread");
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`reread` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    let mapped: BTreeSet<usize> = r.var_of.iter().flatten().copied().collect();
+    assert!(
+        m.nodes.iter().any(|d| matches!(d.instr,
+            EmbedInstr::CopyClo { dst, src } if !mapped.contains(&dst) && !mapped.contains(&src))),
+        "a copy of a version into a version"
+    );
+    // A run that the make before the scope and the make in the scope can
+    // both reach is out.
+    let (bad, _, _) = body_of("joined");
+    assert_eq!(
+        bad.mirror.err(),
+        Some("closure values of one family with other captures")
     );
 }

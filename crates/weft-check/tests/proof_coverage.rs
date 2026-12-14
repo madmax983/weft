@@ -139,9 +139,14 @@ use weft_sema::Options;
 /// A copy whose groups have roots that start after it, bound late (right
 /// before the first node that reads or changes the value), brought in one
 /// more (`117_late_nested` `main`).
+/// A new make of a closure value right before each run, for a closure value
+/// that captures a reference with more places, brought in 2 more
+/// (`111_late_capture` `late_ref_valid`, `117_late_nested` `nested_valid`).
+/// A version of a closure variable for each list of captures of its makers
+/// brought in one more (`132_scope_escape` `replaced`).
 /// Program 273 (a clause that moves a value of the site and binds a new
 /// value to it) brought in its 34 bodies.
-const BORROWING_BODIES: usize = 5076;
+const BORROWING_BODIES: usize = 5079;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -266,8 +271,12 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A late binding of a copy brought in one more (as for
 /// `BORROWING_BODIES`).
+/// A new make of a closure value before each run brought in 2 more (as for
+/// `BORROWING_BODIES`).
+/// A version of a closure variable for each list of captures brought in one
+/// more (as for `BORROWING_BODIES`).
 /// Program 273 brought in 21 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4807;
+const PROVED_BODIES: usize = 4810;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -316,8 +325,11 @@ const PROVED_BODIES: usize = 4807;
 /// node,
 /// one more with a binding right after a call,
 /// one more with a late binding of a copy,
+/// two more with a new make of a closure value before each run,
+/// one more with a version of a closure variable for each list of
+/// captures,
 /// and twelve of program 273).
-const PROVED_FUNCTIONS: usize = 2387;
+const PROVED_FUNCTIONS: usize = 2390;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -432,7 +444,11 @@ const PROVED_FUNCTIONS: usize = 2387;
 /// `179_r3rt2_match_through_ref` `element_ref_ok` out.
 /// A late binding of a copy whose groups have roots that start after it
 /// moved `117_late_nested` `main` out.
-const GAP_BODIES: usize = 3;
+/// A new make of a closure value before each run moved `111_late_capture`
+/// `late_ref_valid` and `117_late_nested` `nested_valid` out.
+/// A version of a closure variable for each list of captures of its makers
+/// moved `132_scope_escape` `replaced`, the last body, out.
+const GAP_BODIES: usize = 0;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -521,8 +537,10 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
         pb >= PROVED_BODIES,
         "the proved bodies drop: {pb}, at least {PROVED_BODIES}"
     );
-    assert!(
-        gap <= GAP_BODIES,
+    // The gap is empty: each body of the corpus whose function has no error
+    // has a proof. (`<=` with a floor of 0 is `==`.)
+    assert_eq!(
+        gap, GAP_BODIES,
         "the soundness gap grows: {gap}, at most {GAP_BODIES}"
     );
     assert!(
