@@ -1394,21 +1394,22 @@ fn main() {
 
 /// A program with a body outside the fragment of the proof: the makers of
 /// the closure value `keep` capture other references (one family with
-/// other captures). The merged captures are not bound at the first maker
-/// and not valid at the last one, so the body is out.
+/// other captures). The merged captures are not bound at the first maker,
+/// and the run can get the value of either maker (two bindings of a
+/// version reach it), so the body is out.
 const OUTSIDE: &str = "struct S { n: u64 }
-fn pick(st: &S) / mut(st), async {
+fn pick(st: &S, b: bool) / mut(st), async {
     let keep = || print(0)
     scope { s =>
-        keep = || { s.spawn(|| st.n += 1); () }
+        if b {
+            keep = || { s.spawn(|| st.n += 1); () }
+        }
         keep()
     }
-    keep = || print(1)
-    keep()
 }
 fn main() / async {
     let st = S { n: 0 }
-    pick(&st)
+    pick(&st, true)
 }
 ";
 
@@ -1530,28 +1531,28 @@ fn proof_coverage_shows_a_body_outside_the_fragment() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `pick`: unproved: 4 of 5 bodies (borrowing 4, effects 5); body 0: borrowing: closure values of one family with other captures"
+            "proof: `pick`: unproved: 3 of 4 bodies (borrowing 3, effects 4); body 0: borrowing: closure values of one family with other captures"
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("proof coverage: 5 of 6 bodies proved (1 of 2 functions), 0 disagreement(s); borrowing 5 of 6, effects 6 of 6 bodies"),
+            .contains("proof coverage: 4 of 5 bodies proved (1 of 2 functions), 0 disagreement(s); borrowing 4 of 5, effects 5 of 5 bodies"),
         "{}",
         out.text
     );
     let out = cmd(&["check", "--json", "--proof-coverage", &path]);
     assert!(
         out.text.contains(
-            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":5,\"proved_bodies\":4,\"borrowing_bodies\":4,\"effects_bodies\":5,\"unproved\":{\"body\":0,\"certificate\":\"borrowing\",\"kind\":\"outside\""
+            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":4,\"proved_bodies\":3,\"borrowing_bodies\":3,\"effects_bodies\":4,\"unproved\":{\"body\":0,\"certificate\":\"borrowing\",\"kind\":\"outside\""
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("{\"proof_coverage\":{\"proved_bodies\":5,\"bodies\":6,\"borrowing_bodies\":5,\"effects_bodies\":6,"),
+            .contains("{\"proof_coverage\":{\"proved_bodies\":4,\"bodies\":5,\"borrowing_bodies\":4,\"effects_bodies\":5,"),
         "{}",
         out.text
     );

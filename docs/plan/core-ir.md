@@ -16581,6 +16581,83 @@ Coverage (on gap29 with main 1f352011): borrowing 5042 to 5044, both
 5267 (no change). 0 disagreements. The one body left in the gap is
 `132_scope_escape` `replaced`.
 
+### A version of a closure variable for each list of captures (track P)
+
+`132_scope_escape` `replaced` was the last body in the soundness gap, with
+the reason "closure values of one family with other captures". `keep` gets
+three closure values: `|| print(0)` before the scope, a closure that
+captures the scope capability `s` in the scope, and `|| print(1)` after the
+scope. The facts have one variable for `keep`, and its `points_into` has
+the places of all its captures. With `merge`, each maker captures the
+references of all makers: the first maker then uses the reference to `s`
+before `s` starts (`Unbound`), and the last maker uses it after the scope
+ends. A new make before each run (`Retry::remake`) does not help.
+
+The earlier note asked for a capture list for each make in the verified
+mirror (a flow-sensitive `EmbedBody::clos`) and new link proofs. This is
+not necessary. The mirror can have variables that are not variables of the
+facts (the temporaries already are), and `ir_refine::refines` constrains
+only the mapped variables.
+
+Glue behind the guard (`Retry::versions`, `factgen/embed.rs`), in the
+retry of that reason, after the `merge` mirror fails: `closure_kinds` keeps
+the own captured references of each maker (with the `is_mut` flags of the
+family), and the kind of the closure variable is the list of the family.
+Then `split_versions` gives each maker whose list is not the list of the
+family a version: a new mirror variable whose kind is the list of that
+maker (the makers with the same list share one version). A copy
+(`CopyClo`) of a version into a variable of another kind binds a version of
+that variable with the list of the source (`reread` of the test: the last
+make goes to a temporary, and a copy puts it into `keep`). Each version gets
+the facts of its closure variable at each node (`rebound_at`, `uses`,
+`invalidated_at`). A node that reads the closure variable (`Invoke`,
+`CallClo`, `CopyClo`) reads the one binding that reaches it
+(`reaching_bindings`): the closure variable itself or one version. A read
+that two bindings can reach, and a join (`JoinClo`) of a version, put the
+body out with the old reason. A closure variable that no node binds now
+(each of its bindings is a version) keeps only the facts for the
+refinement, and its kind is the empty list. The retry mirror is used only
+if `embed_errors` is empty, `accepts` holds and the mirror refines the
+facts.
+
+Why the existing proofs cover it:
+
+- `embed_errors` checks the version as each other closure value: its
+  makers give its list (`spec_kinds_ok`), its uses are bound
+  (`spec_bound_ok`), and each invalidation of its list is in its `gen`
+  facts (`spec_facts_ok`). Its list is a part of the list of the family,
+  so the facts of `keep` have each such invalidation. The facts kill each
+  version at each make of `keep`, so a version that a later make replaces
+  is unbound from there on (`spec_ends`).
+- `accepts` checks the version with the facts of `keep`: the same fixpoint.
+- A closure variable that no node binds is unbound at each node, so no
+  node can read it (`spec_bound_ok`). With the empty list, no instruction
+  invalidates it, so `spec_facts_ok` asks no `gen` fact for it.
+- `refines` maps the variable of `keep` to the closure variable of the
+  family, as before. The version is not mapped, and no node is new.
+
+So `thm_ir_w0301_no_ub` (no run of the mirror has UB) and
+`thm_refines_sound` (the facts have no W0301 error in the body) hold for
+the mirror with no change of the model or of a theorem. The glue is
+trusted, as for each mirror: the version of a run is the value of `keep`
+that the last make on each path gave. The verified check catches a wrong
+version at a run: the facts kill each other version at the make, so that
+version is unbound at the run.
+
+Corpus diff: only `replaced` changes (gap to proved). Probe: `weft run
+--unchecked --oracle` runs program 132 and `reread` (and a clean variant
+with three makes) with no fault of the oracle.
+
+Test: `a_make_with_fewer_captures_binds_a_version_of_its_own`
+(`crates/weft-check/tests/embed.rs`). Mutation: with the run after the
+scope back on the closure variable of `keep`, the mirror does not hold. A
+run that the make before the scope and the make in the scope can both reach
+(`joined`) is out.
+
+Coverage (on gap30): borrowing 5044 to 5045, both 4788 to 4789, functions
+2377 to 2378, the soundness gap 1 to 0. Effects 5267 (no change). 0
+disagreements. No body of the corpus is in the soundness gap now.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
