@@ -974,7 +974,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     · exact own_store_flat h.own (isCell_top h.top ha) hasz (by simp [Flat, Data])
     · obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := hol c' cs os e rfl
       exact own_store h.own (isCell_top h.top ha) hasz
-        (by simp only [treeDepth, treeBufs_closure]; exact hbx) hn
+        (.inl (by simp only [treeDepth, treeBufs_closure]; exact hbx)) hn
         (fun a' ha' _ => hd a' ha') ho hcf (linOk_none rfl)
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,

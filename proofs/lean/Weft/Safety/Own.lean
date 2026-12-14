@@ -80,7 +80,8 @@ theorem cellId_store (s : State) (a b : Addr) (x : Val) (hsz : a < s.heap.size) 
 /-- A write of a value `x` to cell `a`. The buffers `bx` of `x` are all different, no
 other cell owns them, and none is a cell; then the invariant holds after the write. -/
 theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv s)
-    (ha : IsCell s a) (hsz : a < s.heap.size) (hx : treeBufs s.heap treeDepth x = some bx)
+    (ha : IsCell s a) (hsz : a < s.heap.size)
+    (hx : treeBufs s.heap treeDepth x = some bx ∨ (∃ t, x = .task t) ∧ bx = [])
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → a' ≠ a → ∀ b ∈ bx, b ∉ bufsAt s.heap a')
     (ho : ∀ b ∈ bx, ¬ IsCell s b ∧ b < s.heap.size ∧ s.kept.getD b false = false)
     (hcp : ∀ b ∈ bx, s.capture.getD b false = false) (hl : LinOk s a x) :
@@ -93,11 +94,16 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     rw [storeCell_heap]
     have : a ≠ b := fun e => hbs b hb (e ▸ ha)
     simp [this]
-  have hx' : treeBufs (storeCell s a x).heap treeDepth x = some bx :=
-    treeBufs_congr _ _ _ _ _ hx (same bx fun b hb => (ho b hb).1)
+  have hx' : treeBufs (storeCell s a x).heap treeDepth x = some bx ∨ (∃ t, x = .task t) ∧ bx = [] := by
+    rcases hx with hx | hx
+    · exact .inl (treeBufs_congr _ _ _ _ _ hx (same bx fun b hb => (ho b hb).1))
+    · exact .inr hx
   have hxa : (storeCell s a x).heap[a]? = some (some x) := by
     rw [storeCell_heap]; simp [hsz]
-  have hbA : bufsAt (storeCell s a x).heap a = bx := bufsAt_some hxa hx'
+  have hbA : bufsAt (storeCell s a x).heap a = bx := by
+    rcases hx' with hx' | ⟨⟨t, rfl⟩, rfl⟩
+    · exact bufsAt_some hxa hx'
+    · exact bufsAt_task hxa
   -- Each other cell keeps its value and its buffers.
   have keep : ∀ a', IsCell s a' → a' ≠ a →
       (storeCell s a x).heap[a']? = s.heap[a']? ∧
@@ -139,7 +145,10 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     · exact h.luniq a1 a2 n ((hc a1).mp h1) ((hc a2).mp h2) hn1 hn2
   · intro a' hc' v hv
     by_cases e : a' = a
-    · subst e; rw [hxa] at hv; cases hv; simp [hx']
+    · subst e; rw [hxa] at hv; cases hv
+      rcases hx' with hx' | ⟨⟨t, rfl⟩, -⟩
+      · simp [hx']
+      · exact .inr ⟨t, rfl⟩
     · obtain ⟨e1, -⟩ := keep a' ((hc a').mp hc') e
       rw [e1] at hv
       rcases h.treeC a' ((hc a').mp hc') v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
@@ -184,11 +193,18 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     · subst e; rw [hbA] at hb; exact hcp b hb
     · rw [(keep a' hc'' e).2] at hb; exact h.capB a' b hc'' hb
 
+/-- A write of a task handle to a cell keeps the invariant (M10 part 3): a handle owns no
+buffer and has no linear id. -/
+theorem own_store_task {s : State} {a : Addr} (t : Nat) (h : OwnInv s) (ha : IsCell s a)
+    (hsz : a < s.heap.size) : OwnInv (storeCell s a (.task t)) :=
+  own_store h ha hsz (.inr ⟨⟨t, rfl⟩, rfl⟩) List.nodup_nil (fun _ _ _ _ hb => by cases hb)
+    (fun _ hb => by cases hb) (fun _ hb => by cases hb) (linOk_none rfl)
+
 /-- A write of a flat value to a cell keeps the invariant. -/
 theorem own_store_flat {s : State} {a : Addr} {x : Val} (h : OwnInv s) (ha : IsCell s a)
     (hsz : a < s.heap.size) (hx : Flat x) (hl : LinOk s a x := by exact linOk_none rfl) :
     OwnInv (storeCell s a x) :=
-  own_store h ha hsz (flat_tree _ hx) List.nodup_nil (fun _ _ _ _ hb => by cases hb)
+  own_store h ha hsz (.inl (flat_tree _ hx)) List.nodup_nil (fun _ _ _ _ hb => by cases hb)
     (fun _ hb => by cases hb) (fun _ hb => by cases hb) hl
 
 theorem getD_push_false (xs : Array Bool) (n : Nat) :
