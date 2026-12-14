@@ -97,6 +97,7 @@ fn add_stub(p: &mut EffProg, caps: &[usize], lins: &[bool]) -> usize {
             rets: Vec::new(),
             kmode: None,
             lins: lins.to_vec(),
+            rups: None,
         },
         nslots: n,
         nodes,
