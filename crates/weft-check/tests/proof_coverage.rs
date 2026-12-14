@@ -131,7 +131,10 @@ use weft_sema::Options;
 /// A call that changes only some places of a mutable argument with more
 /// places, as new mutable references to the changed places, brought in one
 /// more (`165_store_through_held_ref` `no_change`).
-const BORROWING_BODIES: usize = 5038;
+/// Starts of their own for each set of edges into a `Copy` node (the
+/// locals differ at the join) brought in 2 more (`221_kont_rows` `rest_ok`
+/// and `rest_bad`, body 0).
+const BORROWING_BODIES: usize = 5040;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -248,7 +251,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// (as for `BORROWING_BODIES`).
 /// New mutable references to the changed places of an argument brought in
 /// one more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4782;
+/// Starts of their own for each set of edges into a `Copy` node brought in
+/// 2 more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4784;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -292,8 +297,10 @@ const PROVED_BODIES: usize = 4782;
 /// program 272,
 /// three more with a closure value of a part that a `Kept` capture reads,
 /// one more with new mutable references to the changed places of an
-/// argument).
-const PROVED_FUNCTIONS: usize = 2372;
+/// argument,
+/// one more with starts of their own for each set of edges into a `Copy`
+/// node).
+const PROVED_FUNCTIONS: usize = 2373;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -398,7 +405,9 @@ const PROVED_FUNCTIONS: usize = 2372;
 /// `177_o3_5_field_closure_tasks` `ok_field_assigned` out.
 /// New mutable references to the changed places of an argument moved
 /// `165_store_through_held_ref` `no_change` out.
-const GAP_BODIES: usize = 7;
+/// Starts of their own for each set of edges into a `Copy` node moved
+/// `221_kont_rows` `rest_ok` out.
+const GAP_BODIES: usize = 6;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
