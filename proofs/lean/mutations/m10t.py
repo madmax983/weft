@@ -4,14 +4,14 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
     ("Weft/Safety/ProgCheck.lean",
-     "           | _ => false) && envSize tys c == 0 && !vecEnv tys c\n",
-     "           | _ => false) && !vecEnv tys c\n"),
+     "           | _ => false) && envSize tys c == 0 && !vecEnv tys c && retAllB env tys bs cb\n",
+     "           | _ => false) && !vecEnv tys c && retAllB env tys bs cb\n"),
     ("Weft/Safety/ProgCheck.lean",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧\n",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ True ∧\n"),
     ("Weft/Safety/ProgCheck.lean",
-     "        obtain ⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,\n",
-     "        obtain ⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hv⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, trivial,\n"),
+     "        obtain ⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,\n",
+     "        obtain ⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hv⟩, hr⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, trivial,\n"),
     ("Weft/Safety/Stack.lean",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧\n",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ True ∧\n"),
