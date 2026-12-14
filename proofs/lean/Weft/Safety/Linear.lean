@@ -353,7 +353,7 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     fun l' hl' => hinv.vecs l' (hsub l' hl'), fun r hr hv => ?_,
     fun l' k' hl' ho => hinv.owns l' k' (hsub l' hl') ho, fun l' hl' ho => ?_,
     fun l' hl' hk => hinv.konts l' (hsub l' hl') hk, fun l' hl' hk => hinv.scps l' (hsub l' hl') hk,
-    ⟨fun l' hl' hk => hinv.tsks.1 l' (hsub l' hl') hk, hinv.tsks.2, hinv.tsks.3⟩⟩
+    ⟨fun l' hl' hk => hinv.tsks.1 l' (hsub l' hl') hk, hinv.tsks.2, hinv.tsks.3, hinv.tsks.4⟩⟩
   · obtain ⟨a, v, ha, hv', hra⟩ := hinv.vrefs r (hsub r hr) hv
     exact ⟨a, v, ha, hv', hra.imp (fun h => h.mono hsub) id⟩
   · obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns l' (hsub l' hl') ho

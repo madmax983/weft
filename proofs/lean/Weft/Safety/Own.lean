@@ -286,6 +286,9 @@ theorem scopes_withTop (s : State) (f : Frame) : (withTop s f).scopes = s.scopes
 theorem cur_withTop (s : State) (f : Frame) : (withTop s f).cur = s.cur := by
   unfold withTop; split <;> rfl
 
+theorem tasks_withTop (s : State) (f : Frame) : (withTop s f).tasks = s.tasks := by
+  unfold withTop; split <;> rfl
+
 /-- The continuations stay the same (M9): the default proof for the state changes of
 the frame lemmas. `Inv.lean` adds a rule that reads a `Calm` hypothesis. -/
 syntax "conts_eq" : tactic

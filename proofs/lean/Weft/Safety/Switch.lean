@@ -31,7 +31,19 @@ theorem rootOf_sw (s : State) (i : Nat) : RootOf (swState s i) = lastBody (swSta
 /-- The views of task `i` keep the scopes when the state keeps them. -/
 theorem ScopesKeep.sw {s s' : State} (h : ScopesKeep s s') (i : Nat) :
     ScopesKeep (swState s i) (swState s' i) :=
-  ⟨h.1, rfl, h.2.2⟩
+  ⟨h.1, rfl, h.2.2.1, fun t x hx => by
+    simp only [swState, swTasks, Array.getElem?_modify] at hx ⊢
+    rw [h.2.1]
+    by_cases e : s.cur = t
+    · simp only [e, ↓reduceIte] at hx ⊢
+      cases h0 : s.tasks[t]? with
+      | none => rw [h0] at hx; cases hx
+      | some x0 =>
+        rw [h0] at hx; simp only [Option.map_some, Option.some.injEq] at hx; subst hx
+        obtain ⟨x1, e1, o1⟩ := h.2.2.2 t x0 h0
+        rw [e1]; exact ⟨_, rfl, o1⟩
+    · simp only [e, ↓reduceIte] at hx ⊢
+      exact h.2.2.2 t x hx⟩
 
 /-- `switchTo i` to an other task gives `swState s i`. -/
 theorem run_switchTo (s : State) (i : Nat) (hi : i ≠ s.cur) :

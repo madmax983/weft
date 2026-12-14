@@ -331,6 +331,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']
     exact ScopesKeep.of_eq (by show (endState _ _).scopes = _; rw [endState_eq]; rfl)
       (by show (endState _ _).cur = _; rw [endState_eq]; rfl)
+      (.of_eq (by show (endState _ _).tasks = _; rw [endState_eq]; rfl))
   have hs'r : RootOf s' = RootOf s := by
     rw [← hs']; show RootOf (endState _ _) = _; unfold RootOf; rw [endState_eq]; rfl
   have hs't : taskFrames s' = taskFrames s := by

@@ -1046,7 +1046,11 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro l a v htk ha hv
       obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
-      exact hq.tskVal htk)⟩⟩, hfr, ?_, ?_, ?_⟩
+      exact hq.tskVal htk), (by
+      intro l a t htk ha hv
+      obtain ⟨-, v, hv', -, hq⟩ := hcell l a ha
+      rw [hv] at hv'; cases hv'
+      exact absurd rfl (hq.notTask t))⟩⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩

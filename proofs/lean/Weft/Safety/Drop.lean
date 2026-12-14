@@ -483,6 +483,10 @@ theorem cur_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     (dropBufs h t a).cur = t.cur := by
   rw [(freed_dropBufs h t a).1]
 
+theorem tasks_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    (dropBufs h t a).tasks = t.tasks := by
+  rw [(freed_dropBufs h t a).1]
+
 theorem taskFrames_endState (s : State) (xs : List Addr) :
     taskFrames (endState s xs) = taskFrames s := by
   rw [endState_eq]; rfl

@@ -2659,6 +2659,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPcur : P.cur = s.cur := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
     rw [endState_eq]; rfl
+  have hPtk : P.tasks = s.tasks := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).tasks = _
+    rw [endState_eq]; rfl
   have hbP : b < P.heap.size := hPs ▸ addr_lt hinvg hbc
   -- The pop frees only cells of the callee: the buffers of the other cells stay.
   have hownP : OwnInv P := by
@@ -2717,7 +2720,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hedge] at hsub'
   have h1 : FrameInv tys bdg P g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
-    refine inv_keep (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur) hinvg ⟨xs, rfl⟩ ?_
+    refine inv_keep (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur (.of_eq hPtk)) hinvg ⟨xs, rfl⟩ ?_
       (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP ?_
     rotate_left 2
     · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
@@ -2836,7 +2839,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       show s.conts = (endState (storeCell s a .moved) _).conts
       rw [endState_eq]; rfl)
     (hsc := ScopesKeep.trans (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs, hPsc])
-      (by simp [storeCell, cur_dropBufs, hPcur])) hcm.scopesLe)
+      (by simp [storeCell, cur_dropBufs, hPcur]) (.of_eq (by simp [storeCell, tasks_dropBufs, hPtk])))
+      hcm.scopesLe)
   have htc := hfragg.tedges g.block blkg c0g hblkg hc0g n hn1 t ht
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
   have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht') htc
@@ -3168,7 +3172,8 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   generalize hG : sFrame sd.body cb f.henv scL s.heap.size = G at h1 h2 h5
   have hGb : G.body = sd.body := by rw [← hG]; rfl
   have hGh : G.henv = f.henv := by rw [← hG]; rfl
-  have hsco : ScopesKeep s R := ScopesKeep.push hRsc hRcur
+  have hsco : ScopesKeep s R := ScopesKeep.push hRsc hRcur (by
+    have e := hRv; simp only [schedView, Prod.mk.injEq] at e; exact e.1)
   have hcapk : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s R a ∧ R.capture.getD a false = true := by
     intro a hca

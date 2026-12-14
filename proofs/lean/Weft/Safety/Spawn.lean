@@ -211,7 +211,11 @@ theorem run_spawnTask (env : Env) (Q0 : State) (sid : Nat) (c : ClosureId) (h : 
   unfold spawnRec at e
   rw [e]
   rfl
+
 theorem dropTask_heap (s : State) (v : Val) : (dropTask s v).heap = s.heap := by
+  unfold dropTask; split <;> rfl
+
+theorem dropTask_tasks (s : State) (v : Val) : (dropTask s v).tasks = s.tasks := by
   unfold dropTask; split <;> rfl
 
 theorem run_dropVal_ft (v : Val) (s : State) (h : Flat v ∨ ∃ t, v = .task t) :
@@ -319,7 +323,8 @@ end OfTsk
 cell state keeps the frame invariant, and the local has a value after it. -/
 theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (hk : tskOf tys bd l = true) (hcl : c.has l = true) (t : Nat) (hsz : l < i.size) :
+    (hk : tskOf tys bd l = true) (hcl : c.has l = true) (t : Nat) (hsz : l < i.size)
+    (hto : s.cur < t) :
     FrameInv tys bd (storeCell s a (.task t)) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hi : ∀ l' : LocalId, (i.run (setOps l)).has l' = true → l' ≠ l → i.has l' = true :=
@@ -371,7 +376,8 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         subst this
         rw [kindOf_of_tsk hk] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
-  · refine ⟨fun l' hl' hkl => ?_, fun l' a' t' hkl ha' hb => ?_, fun l' a' w hkl ha' hb => ?_⟩
+  · refine ⟨fun l' hl' hkl => ?_, fun l' a' t' hkl ha' hb => ?_, fun l' a' w hkl ha' hb => ?_,
+      fun l' a' t' hkl ha' hb => ?_⟩
     · by_cases he : l' = l
       · subst he
         exact ⟨a, t, ha, by rw [heap_storeCell s a a _ hasz]; simp⟩
@@ -392,6 +398,12 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         subst hb; exact .inr ⟨t, rfl⟩
       · simp only [he, ↓reduceIte] at hb
         exact h.tsks.3 l' a' w hkl ha' hb
+    · rw [heap_storeCell s a a' _ hasz] at hb
+      by_cases he : a = a'
+      · simp only [he, ↓reduceIte, Option.some.injEq, Val.task.injEq] at hb
+        subst hb; exact hto
+      · simp only [he, ↓reduceIte] at hb
+        exact h.tsks.res l' a' t' hkl ha' hb
 
 /-! ## The new task -/
 
@@ -538,10 +550,12 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [argCells_nil]; rfl
       · show taskFrames V = taskFrames (allocState (argCells cb [] S0).2 .moved)
         rw [argCells_nil]; rfl
-    · refine ScopesKeep.of_eq ?_ ?_
+    · refine ScopesKeep.of_eqT ?_ ?_ (.of_eq ?_)
       · show V.scopes = (allocState (argCells cb [] S0).2 .moved).scopes
         rw [argCells_nil]; rfl
       · show V.cur = (allocState (argCells cb [] S0).2 .moved).cur
+        rw [argCells_nil]; rfl
+      · show V.tasks = (allocState (argCells cb [] S0).2 .moved).tasks
         rw [argCells_nil]; rfl
   have hSc : S'.cur < S'.tasks.size := by rw [spawnState_size]; exact Nat.lt_succ_of_lt hPc'
   refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl,
@@ -718,6 +732,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hisz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill x]).size := by
         rw [← hinvD.fsz]; exact lt_of_getElem? hal
       have hinvS := store_tsk_inv hinvD l al hal htl hcl s.tasks.size hisz
+        (by unfold dropTask; split <;> exact lt_of_getElem? hpt)
       have hdh : (dropTask Q0 old).heap = Q0.heap := dropTask_heap _ _
       refine ⟨storeCell (dropTask Q0 old) al (.task s.tasks.size), [], ?_, ?_, ?_, ?_, ?_, ?_, ?_,
         ?_, ?_, ?_, ?_, ?_, ?_⟩

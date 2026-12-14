@@ -277,18 +277,25 @@ structure WakeEq (s s' : State) : Prop where
   qsize : s'.queues.size = s.queues.size
   tf : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames) =
     (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)
+  sc : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) =
+    (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope)
 
 theorem WakeRun.eq {s s' : State} {L : List Nat} (h : WakeRun s L s') : WakeEq s s' := by
   induction h with
   | nil s => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      rfl, fun _ => rfl⟩
+      rfl, fun _ => rfl, fun _ => rfl⟩
   | skip _ _ _ _ ih => exact ih
   | @wake s0 _ j _ t _ _ _ ih =>
     refine ⟨ih.heap, ih.kept, ih.capture, ih.lins, ih.conts, ih.nextId, ih.frames, ih.cur, ih.sims,
-      ih.timers, ih.scopes, ih.steps, ih.sched, ih.expired, ih.flow, ?_, ?_, fun k => ?_⟩
+      ih.timers, ih.scopes, ih.steps, ih.sched, ih.expired, ih.flow, ?_, ?_, fun k => ?_,
+      fun k => ?_⟩
     · rw [ih.size]; simp [enqState]
     · rw [ih.qsize]; simp [enqState]
     · rw [ih.tf k, wake_tasks]
+      cases s0.tasks[k]? with
+      | none => rfl
+      | some x => by_cases e : j = k <;> simp [e, wokeTaskN]
+    · rw [ih.sc k, wake_tasks]
       cases s0.tasks[k]? with
       | none => rfl
       | some x => by_cases e : j = k <;> simp [e, wokeTaskN]
@@ -359,11 +366,18 @@ theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur =
 /-- The facts of a task end that the stack proof reads. -/
 theorem Ended.facts {s s' : State} (h : Ended s s') :
     s'.frames = [] ∧ s'.flow = .done ∧ s'.cur = s.cur ∧ s'.scopes = s.scopes ∧
-      taskFrames s' = taskFrames s := by
+      taskFrames s' = taskFrames s ∧ TasksKeep s s' := by
   obtain ⟨r, D, s3, hDf, hDv, hDt, hW, rfl⟩ := h
   have e := hW.eq
   simp only [endView, Prod.mk.injEq] at hDv
-  refine ⟨e.frames.trans hDf, rfl, e.cur.trans hDv.1, e.scopes.trans hDv.2.2.2.2.1, ?_⟩
+  refine ⟨e.frames.trans hDf, rfl, e.cur.trans hDv.1, e.scopes.trans hDv.2.2.2.2.1, ?_,
+    TasksKeep.of_map fun k => ?_⟩
+  rotate_left
+  · show (s3.tasks[k]?).map _ = _
+    rw [e.sc k, hDt, Array.getElem?_modify]
+    split
+    · cases s.tasks[k]? <;> rfl
+    · rfl
   have h1 : taskFrames { s3 with flow := .done } = taskFrames D := by
     show taskFrames s3 = _
     unfold taskFrames
@@ -403,7 +417,7 @@ theorem endKeep_of_eq {s s2 s' : State} (hE : Ended s2 s' ∧ EndEq s2 s')
     (hks : s2.kept.size ≤ s2.heap.size) (hnf : NoFresh s2) :
     EndKeep s s' := by
   obtain ⟨hE, hh, hk, hcp, hli, hct, hn⟩ := hE
-  obtain ⟨hfr, -, hcur, hsco, hT⟩ := hE.facts
+  obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
   refine ⟨fun w hw l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_, ?_⟩, ?_, ?_,
     fun k r h => hnf k r (by rw [← hct]; exact h)⟩
   · obtain ⟨h1, h2, h3⟩ := hOK w hw l a ha
@@ -416,7 +430,7 @@ theorem endKeep_of_eq {s s2 s' : State} (hE : Ended s2 s' ∧ EndEq s2 s')
   · rw [hn]; exact hbg.2.2.1
   · obtain ⟨r0, hr0, h1, h2, h3⟩ := hbg.2.2.2.1 j hj
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2, h3⟩
-  · exact hbg.2.2.2.2.trans (ScopesKeep.of_eq hsco hcur)
+  · exact hbg.2.2.2.2.trans (ScopesKeep.of_eqT hsco hcur hTK)
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by rw [hli]; exact Nat.le_refl _)
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw

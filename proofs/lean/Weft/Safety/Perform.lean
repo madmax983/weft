@@ -523,8 +523,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
     have hscR1 : ScopesKeep s1 R :=
-      ScopesKeep.of_eq (by rw [scopes_of_view hRS.2.2.1, scopes_of_view hSn.2.1])
-        (by rw [cur_of_view hRS.2.2.1, cur_of_view hSn.2.1])
+      (ScopesKeep.of_view hSn.2.1).trans (ScopesKeep.of_view hRS.2.2.1)
     have hscR : ScopesKeep s R := _hcm1.scopesLe.trans hscR1
     have hrtR : RootOf R = RootOf s := by
       rw [rootOf_of_view hRS.2.2.1, rootOf_of_view hSn.2.1, _hcm1.rootOf]
