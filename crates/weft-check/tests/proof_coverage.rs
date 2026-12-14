@@ -124,7 +124,9 @@ use weft_sema::Options;
 /// `184_rc_handle_copy` `main`).
 /// Program 272 (a clause that moves a value of the site only on some paths)
 /// brought in its 25 bodies.
-const BORROWING_BODIES: usize = 5034;
+/// Program 273 (a clause that moves a value of the site and binds a new
+/// value to it) brought in its 17 bodies.
+const BORROWING_BODIES: usize = 5051;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -160,7 +162,9 @@ const BORROWING_BODIES: usize = 5034;
 /// A move in a clause of a value of the site (the facts give it at the
 /// `perform`) brought in `153_partial_linear` `clause_whole`, and program
 /// 272 brought in 20 more.
-const EFFECTS_BODIES: usize = 5267;
+/// A clause that gives a value of the site back at its end brought in 10
+/// bodies of program 273.
+const EFFECTS_BODIES: usize = 5277;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -237,7 +241,8 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// More handles of B1rc brought in 3 more (as for `BORROWING_BODIES`).
 /// A move in a clause of a value of the site brought in one more, and
 /// program 272 brought in 20 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4778;
+/// Program 273 brought in 10 more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4788;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -278,8 +283,8 @@ const PROVED_BODIES: usize = 4778;
 /// one more with a version of a part of a parameter at the entry,
 /// three more with more handles of B1rc,
 /// one more with a move in a clause of a value of the site, and nine of
-/// program 272).
-const PROVED_FUNCTIONS: usize = 2368;
+/// program 272, and six of program 273).
+const PROVED_FUNCTIONS: usize = 2374;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

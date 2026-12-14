@@ -3553,14 +3553,47 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             Some(k) if matches!(k.phase, Phase::Ret | Phase::FrameEnd) => Leave::Return,
             _ => Leave::Normal,
         };
+        // The linear variables of the site that the part gives a new value
+        // (`copy_part` makes each one an overwrite at the run node).
+        let renewed: Vec<VarId> = part
+            .rebound_at
+            .iter()
+            .filter(|(v, x)| {
+                nodes.contains(x) && !own.contains(v) && locals.contains(v) && facts.var(*v).linear
+            })
+            .map(|&(v, _)| v)
+            .collect();
         let moved: Vec<(VarId, bool)> = new
             .moved_at
             .iter()
-            .map(|&(v, _)| (v, facts.var(v).has_on_abort))
+            .map(|&(v, _)| v)
+            .chain(renewed.iter().copied())
+            .map(|v| (v, facts.var(v).has_on_abort))
             .collect();
-        let kept = kept_on_a_path((&facts.cfg_edge, &leave), part, (nodes, entry), &moved);
-        new.rest_linear
-            .extend(kept.into_iter().map(|v| (v, r.node)));
+        let ends = kept_on_a_path((&facts.cfg_edge, &leave), part, (nodes, entry), &moved);
+        let in_part = |rows: &[(VarId, NodeId)], v: VarId| {
+            rows.iter().any(|&(w, x)| w == v && nodes.contains(&x))
+        };
+        for (v, e) in ends {
+            let moves = new.moved_at.iter().any(|&(w, _)| w == v);
+            if renewed.contains(&v) {
+                // Each new value of the part comes after a move of the
+                // value on its path: no overwrite at the run node.
+                if !e.overwrite && !in_part(&part.overwrites, v) {
+                    new.overwrites.retain(|&(w, _)| w != v);
+                }
+                // Each path that stops has the variable live (a new value
+                // after each move): the run node does not move it. It
+                // uses the old value.
+                if moves && e.live && !e.moved {
+                    new.moved_at.retain(|&(w, _)| w != v);
+                    continue;
+                }
+            }
+            if moves && e.live {
+                new.rest_linear.push((v, r.node));
+            }
+        }
         // The slot filter (plan stage R0z Z3b): a use of a local of another
         // region of the same slot is no use at this node.
         if !r.post && !new.uses.is_empty() {
@@ -4163,12 +4196,18 @@ enum Leave {
 /// move on some paths only is a move in part there (`rest_linear`): the
 /// value can still be live after that node (W0601), and live at that node
 /// on an abort (W0602).
+///
+/// A path goes on after a move: a new value of the variable after the move
+/// (`rebound_at`, the clause gives the value of the site a new value) makes
+/// it live again. So the result gives, for each variable, if a path stops
+/// with it live, if a path stops with it moved, and if a path gives it a new
+/// value while it holds a value (an overwrite).
 fn kept_on_a_path(
     (edges, leave): PartEdges<'_>,
     part: &FnFacts,
     (nodes, entry): (&HashSet<NodeId>, Option<NodeId>),
     vars: &[(VarId, bool)],
-) -> Vec<VarId> {
+) -> Vec<(VarId, PathEnds)> {
     if vars.is_empty() {
         return Vec::new();
     }
@@ -4238,31 +4277,57 @@ fn kept_on_a_path(
         .into_iter()
         .chain(entry.filter(|x| nodes.contains(x)))
         .collect();
-    let mut out: Vec<VarId> = Vec::new();
+    let mut out: Vec<(VarId, PathEnds)> = Vec::new();
     for &(v, on_abort) in vars {
-        if out.contains(&v) {
+        if out.iter().any(|(w, _)| *w == v) {
             continue;
         }
         let ends =
             |x: &NodeId| part.moved_at.contains(&(v, *x)) && !part.rest_linear.contains(&(v, *x));
-        let mut work: Vec<NodeId> = starts.clone();
-        let mut seen: HashSet<NodeId> = HashSet::new();
-        let mut kept = false;
-        while let Some(x) = work.pop() {
-            if !seen.insert(x) || ends(&x) {
+        // A new value with a linear part (`rebound_at` with no `empty_at`).
+        let renews =
+            |x: &NodeId| part.rebound_at.contains(&(v, *x)) && !part.empty_at.contains(&(v, *x));
+        // The walk goes on after a move: the variable is moved on the path
+        // until a new value.
+        let mut work: Vec<(NodeId, bool)> = starts.iter().map(|&x| (x, false)).collect();
+        let mut seen: HashSet<(NodeId, bool)> = HashSet::new();
+        let mut e = PathEnds::default();
+        while let Some((x, moved_before)) = work.pop() {
+            if !seen.insert((x, moved_before)) {
                 continue;
             }
-            if stops.contains(&x) || !on_abort && abort_stops.contains(&x) {
-                kept = true;
-                break;
+            if !moved_before && renews(&x) && !ends(&x) {
+                e.overwrite = true;
             }
-            work.extend(succ.get(&x).into_iter().flatten().copied());
+            let moved = (moved_before || ends(&x)) && !renews(&x);
+            if stops.contains(&x) {
+                if moved {
+                    e.moved = true;
+                } else {
+                    e.live = true;
+                }
+            } else if !on_abort && !moved && abort_stops.contains(&x) {
+                e.live = true;
+            }
+            work.extend(succ.get(&x).into_iter().flatten().map(|&y| (y, moved)));
         }
-        if kept {
-            out.push(v);
-        }
+        out.push((v, e));
     }
     out
+}
+
+/// The ends of the paths through the part of a clause for one variable
+/// ([`kept_on_a_path`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct PathEnds {
+    /// A path stops with the variable live: no move, or a new value after
+    /// the last move.
+    live: bool,
+    /// A path stops on the normal path with the variable moved.
+    moved: bool,
+    /// A path gives the variable a new value while it holds a value: an
+    /// overwrite.
+    overwrite: bool,
 }
 
 /// Copies the facts of the nodes `nodes` of a clause to the node `n` that

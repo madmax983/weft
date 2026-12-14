@@ -1237,13 +1237,20 @@ fn one_body(
     let moved_elsewhere =
         |v: usize, n: usize| home.contains_key(&v) && fs.at(n).is_none() && !value_node(n);
     let mut moved_any = false;
+    let mut rebound_any = false;
     let outside = f
         .rebound_at
         .iter()
         .filter(|&&(v, n)| {
             let copied = copy_here(n.index()) && home.contains_key(&v.index());
             copied_any |= copied;
-            !copied
+            // A clause body that moves the value and then binds it again
+            // (`rebound_at` at a node of the clause body). The facts give
+            // the result at the node that runs the clause
+            // (`factgen::handlers`), so the mirror sees it there.
+            let other = !copied && moved_elsewhere(v.index(), n.index());
+            rebound_any |= other;
+            !copied && !other
         })
         .chain(&f.overwrites)
         .chain(f.moved_at.iter().filter(|&&(v, n)| {
@@ -1271,7 +1278,7 @@ fn one_body(
     if outside || used_outside {
         return Err(SHARED);
     }
-    if copied_any || used_elsewhere || moved_any {
+    if copied_any || used_elsewhere || moved_any || rebound_any {
         relaxed = Some(SHARED);
     }
     // The slots: the values that a `handle` moves into the handled body
@@ -1858,6 +1865,20 @@ fn build_frame(
     b: &mut Builder,
 ) -> Result<Built, Out> {
     let fr = fs.list.get(fi).ok_or("a frame out of range")?;
+    // The linear values of the frame that only a clause body binds: their
+    // scope ends in no frame of the body, and the body is not their home.
+    let back: BTreeSet<usize> = fr
+        .slot_of
+        .keys()
+        .copied()
+        .filter(|&v| {
+            f.vars.get(v).is_some_and(|x| x.linear)
+                && !f
+                    .scope_end
+                    .iter()
+                    .any(|&(x, n)| x.index() == v && fs.of.contains_key(&n.index()))
+        })
+        .collect();
     let kvar = if fi == 0 { kvar } else { None };
     let nslots = fr.slot_of.len() + toks.slot.len();
     // A token has `on abort`: the unwinder drops the value.
@@ -2142,6 +2163,20 @@ fn build_frame(
             for (&s, &l) in &tlive {
                 if l {
                     chain.push(EffInstr::Consume { slot: s });
+                }
+            }
+            // A linear value of the body that runs this body (a clause
+            // body that moves a value of the site and binds it again): the
+            // value goes back to that body at the end. The facts give the
+            // value to the node that runs the clause (`factgen::handlers`),
+            // and the mirror of that body checks it there.
+            if fi == 0 {
+                let end = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+                for (&v, &s) in &fr.slot_of {
+                    let live = end.lin.get(s).copied().flatten().is_some();
+                    if live && back.contains(&v) {
+                        chain.push(EffInstr::Consume { slot: s });
+                    }
                 }
             }
             chain.push(EffInstr::Return);

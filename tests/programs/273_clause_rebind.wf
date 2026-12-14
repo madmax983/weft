@@ -1,0 +1,65 @@
+// A clause that moves a linear value of the site and then binds a new
+// value to it gives the value back to the site: the value is live after
+// the node that runs the clause. Before, the facts gave the move and the
+// new binding to that node, so the checker found W0601 (an overwrite of
+// a live value) and W0302 (a use after the move) where the interpreter
+// with `--oracle` found no error.
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+effect Note { fn note(x: u64) }
+
+// The clause consumes `t` and binds a new value. The site consumes it.
+fn rebind() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+    rollback(t)
+}
+
+// The clause runs two times. Each run gets the value of the run before.
+fn rebind_twice() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(x); resume(()) } } in { note(2); note(3) }
+    rollback(t)
+}
+
+// The clause does not resume. The `handle` ends with the new value.
+fn rebind_no_resume() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2) } } in { note(1) }
+    rollback(t)
+}
+
+// The clause binds a new value while the old value is live.
+fn over() {
+    let t = begin(1)
+    handle Note { fn note(x) { t = begin(2); resume(()) } } in { note(1) }   //~ W0601
+    rollback(t)
+}
+
+// The clause binds a new value only on one path.
+fn half(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); if c { t = begin(2) }; resume(()) } } in { note(1) }
+    rollback(t)   //~ W0302
+}
+
+// The site does not consume the new value.
+fn leak() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+}   //~ W0601
+
+// On one path the old value is live at the new binding.
+fn branch_over(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { if c { rollback(t) }; t = begin(2); resume(()) } } in { note(1) }   //~ W0601
+    rollback(t)
+}
+
+fn main() {
+    rebind()
+    rebind_twice()
+    rebind_no_resume()
+}

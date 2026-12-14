@@ -16329,6 +16329,68 @@ changes. Coverage (on main after #317): the soundness gap 22 to 21, and
 borrowing 5031, effects 5267, both 4775, functions 2365, the soundness gap
 12. 0 disagreements.
 
+### A clause that moves a value of the site and binds it again (track P)
+
+A false positive of the checker. A clause moves a linear value of the site
+and then binds a new value to it:
+
+```weft
+let t = begin(1)
+handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+rollback(t)
+```
+
+The value is live after the `perform`. Before, the facts gave the move and
+the new binding of the clause to the `perform` node (`copy_part`,
+`factgen/handlers.rs`). The new binding became `overwrites` there. So the
+checker found W0601 (an overwrite of a live value) at the `perform` and
+W0302 at `rollback(t)`. The interpreter with `--oracle` runs these
+programs with no error.
+
+Fact generation (`kept_on_a_path`, `factgen/handlers.rs`): the walk of the
+clause body now keeps for each value a state "moved" or "live". A node that
+binds the value again (`rebound_at` and not `empty_at`) makes it live. A
+new binding while the value is live is an overwrite. At each stop of the
+clause the walk records the state (`PathEnds`: live, moved, overwrite). At
+the `perform` node:
+
+- If no path has an overwrite, the `overwrites` of the new binding goes.
+- If the value is live at each stop, the `moved_at` goes (the clause gives
+  the value back).
+- Otherwise, if the value is live on some paths, `rest_linear` stays, as
+  in program 272.
+
+No rule of `spec/weft.dl` changes.
+
+Glue (`factgen/eff_embed.rs`):
+
+- `one_body`: a `rebound_at` of a value of a frame at a node of another
+  body (a clause body) no longer puts the body out. The body gets
+  `relaxed`, as for a `moved_at` there.
+- `build_frame`: at the end of the root frame of a clause body, a live
+  linear value whose scope ends in no frame of the body goes back to the
+  body that runs the clause (a `Consume` before the `Return`). The facts
+  give the value to the `perform` node, and the mirror of that body checks
+  it there.
+
+No new theorem and no new obligation: the Verus counts do not change.
+
+Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
+(`crates/weft-check/tests/eff_embed.rs`). Program
+`273_clause_rebind.wf` has three clean cases and four bad cases (an
+overwrite of a live value, a new binding on one path only, a leak of the
+new value, an overwrite on one path). A clause that binds the new value
+only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
+clean too, but its clause body stays out (the mirror holds the value on
+one path only). It is not in the corpus.
+
+Corpus diff for each body: `72_linear_drops` `clause_overwrite` body 0
+stays correctly refused, with the reason "a linear value of a handled body
+and its site" in place of "a linear value that another body shares".
+Program 273 is new: 17 borrowing, 10 effects, 10 both, 6 functions. No
+other body changes. On main 4db46338: borrowing 5051, effects 5277, both
+4788, functions 2374, the soundness gap 9. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
