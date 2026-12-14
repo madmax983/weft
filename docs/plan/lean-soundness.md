@@ -1973,6 +1973,45 @@ each scope are kept) replaces the scope size argument of the frame rules.
   with a handle local also has a `join` (`weftir why`: "term join", 17 bodies), which is
   the next step (3f).
 
+**Design of step 3f (`join`).** `join move h -> dest [next]` reads the handle `.task t`
+of the local `h`. If task `t` is not done, the task blocks (`block (.join t)`) and the
+terminator runs again after the wake. If `t` is done, `h` gets `.moved`, the frame waits
+for `dest`, and `joinDone` consumes the handle and gives the result `v` to the frame
+(`deliver`). A handle that is not live, or a result that is gone, is a fault (not UB).
+The proof needs to know that `v` fits the shape `k` of `dest` (`ValOk k v`). The type of
+`h` is `Task<T>`, and `T` has the shape `k`. The check of `spawn` asks that the result of
+the spawned function has the type `T`. So the hard part is to know, at the `join`, which
+body is the root frame of task `t`. The machine does not keep it: `finishTask` sets the
+frames of the record to `[]`. The design:
+1. *The root of a stack.* The base of `Chain` (the empty list below the bottom frame) is
+   not `True` but `RootFits s b`: if the frames in the record of the current task end
+   with a code frame `g` (`getLast?`), then `g.body = b`. The record of the running
+   task keeps the frames of its last switch (or of its spawn), and its bottom frame does
+   not change while the task runs. So `chain_bottom` gives: the bottom code frame of the
+   stack has the same body as the bottom of the record. A step that keeps the task
+   records and the current task keeps `RootFits` (a new default argument of `chain_keep`,
+   like `ScopesKeep`). For task 0 the record has no frame, so `RootFits` holds.
+2. *The handle invariant.* `TsksAt` gets a 4th field `res`: a handle local `l` of shape
+   `.tsk k` that holds `.task t` has `TaskRes s t k`: task `t` is a child of a scope that
+   the current task owns (so `s.cur < t`), and either `t` is done and its result is gone
+   or `.ok v` with `ValOk k v`, or `t` is not done and the bottom frame of its record is
+   a code frame of a body whose result local has the shape `k`.
+3. *Keeping `TaskRes`.* `ScopesKeep s s'` gets a 4th part: `TaskRes s t k → TaskRes s' t
+   k`. Most steps keep the task records (`Steady`), so the default tactic proves it. A
+   `spawn` adds a record, a `join` sets the result of a done task to `none`. For the views
+   of the other tasks, the step of the running task keeps the bottom of its stack (from
+   `RootFits` at `s` and at `s'`). The end of a task gives its result `v` with `ValOk k v`
+   (`stack_last`: the result local of the bottom body).
+4. *The `join` steps.* `callFrag` accepts `join move h -> ⟨d, []⟩` with `tskOf h`, a
+   destination of the shape `k` of `h`, and `d ≠ h`. A `join` of a task that is not done
+   is a `Waited` outcome with `wait = some (.join t)`; `TaskSt` case 5 and `WaitHeld`
+   allow it (the task waits for `t`, and `t > cur`). `wakeWaiters` already wakes it. A
+   `join` of a done task is a step of the stack (`stack_join`), like the return of a call.
+5. *Task records.* `TaskOkN` asks `handle ≠ .aborted` in place of `handle = .live` (a
+   `join` sets the handle to `consumed`).
+6. *No deadlock.* A task that waits at a `join` waits for a task with a larger number
+   that is not done: the argument of 3d.2b (`SchedN.live`) applies with no change.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
