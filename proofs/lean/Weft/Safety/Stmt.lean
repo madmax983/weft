@@ -95,7 +95,7 @@ theorem run_unwindValue (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     (hi : i.has l = true) (hk : kindOf tys bd l = some k) :
     StateT.run (ExceptT.run (execStmt env bd (.UnwindValue ⟨l, #[]⟩ act))) s = (.ok (), s) := by
   obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk)
-    (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk)
+    (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk)
   rw [hk] at hk'; cases hk'
   have hext := run_extractLinear_flat s (kindOf_depth hk) hvk
   simp only [execStmt, unwindPlace, run_bind, run_top s f hinv.top, ha, Option.join,

@@ -129,7 +129,7 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell s b v).heap ∧ s'.kept = s.kept ∧ s'.capture = s.capture ∧
-      s'.frames.tail = rest ∧ s'.lins = s.lins ∧ Calm s s' := by
+      s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -206,6 +206,17 @@ theorem ownList_nodup {s : State} {bd : Body} {f : Frame}
 def popState (s : State) (bd : Body) (f : Frame) (rest : List SFrame) : State :=
   { endState s (ownList s bd f) with frames := rest }
 
+theorem taskFrames_popState (s : State) (bd : Body) (f : Frame) (rest : List SFrame) :
+    taskFrames (popState s bd f rest) = taskFrames s := by
+  rw [popState, taskFrames_setFrames, taskFrames_endState]
+
+macro_rules
+  | `(tactic| tasks_eq) => `(tactic| first
+    | (simp only [taskFrames_popState, taskFrames_withTop, taskFrames_dropBufs,
+        taskFrames_storeCell, taskFrames_endState, taskFrames_dropState]; done)
+    | (simp only [taskFrames_popState, taskFrames_withTop, taskFrames_dropBufs,
+        taskFrames_storeCell, taskFrames_endState, taskFrames_dropState]; rfl))
+
 theorem kept_endState (s : State) (xs : List Addr) : (endState s xs).kept = s.kept := by
   rw [endState_eq]
 
@@ -248,7 +259,7 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (popState (storeCell s a .moved) bd f (.code g :: rest)) b v).heap ∧
       s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧
-      Calm s s' := by
+      CalmP s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have ho2 : s2.heap[b]? = some (some old) := by

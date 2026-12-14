@@ -28,7 +28,7 @@ theorem vecLoose_congr {s s' : State} {a : Addr} (h : VecLoose s a) (hh : s'.hea
     (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames)
     (hct : ContsSame s s' := by conts_same) :
     VecLoose s' a := by
-  have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, hf, hct.frames]
+  have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, hf, hct.park]
   obtain ⟨b, hv, hnc, hca, hnb, ⟨bx, hbx, hn, hd, ho, hc2, -⟩, hnx⟩ := h
   refine ⟨b, by rw [hh]; exact hv, fun h' => hnc ((hc a).mp h'), by rw [hcp]; exact hca,
     fun c hc' => by rw [hh]; exact hnb c ((hc c).mp hc'),

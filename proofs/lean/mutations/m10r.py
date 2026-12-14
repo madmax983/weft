@@ -1,0 +1,19 @@
+# DESC: a `spawn` of the program fragment may move a function local that a live reference holds (no `freeOf` in the check and in `ProgFrag.spawn`): the move at the `spawn` could leave a dangling borrow.
+# EXPECT: error: build failed
+import sys, pathlib
+root = pathlib.Path(sys.argv[1])
+for rel, old, new in [
+    ("Weft/Safety/ProgCheck.lean",
+     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&\n      freeOf (targets tys bd) i x\n",
+     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs))\n"),
+    ("Weft/Safety/ProgCheck.lean",
+     "    obtain ⟨⟨-, hall⟩, hfree⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree⟩\n",
+     "    obtain ⟨-, hall⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), trivial⟩\n"),
+    ("Weft/Safety/Stack.lean",
+     "    freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true\n  /-- The annotations",
+     "    True\n  /-- The annotations"),
+]:
+    p = root / rel
+    s = p.read_text()
+    assert s.count(old) == 1, old
+    p.write_text(s.replace(old, new))
