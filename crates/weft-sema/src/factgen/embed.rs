@@ -647,6 +647,10 @@ const KILL_NOT_BOUND: Out = "a kill that is not a binding or the end of a versio
 /// that uses other references ([`load_binding`]).
 const LOAD_OTHERS: Out = "a load of a slot that no used variable holds";
 const KEPT_RUNS: Out = "a run of a closure value with no use of what it keeps";
+/// A maker that captures a closure value that no `Kept` capture of it reads
+/// ([`binding_into`]). A retry reads a closure value in a part of a local
+/// through the `Kept` capture of the local ([`Retry::kept_parts`]).
+const CLO_CAPTURES_CLO: Out = "a closure value that captures a closure value";
 /// Makers of one closure family that capture other references, or joins of
 /// other families ([`closure_kinds`]), when the mirror does not hold with
 /// the captures of all the makers.
@@ -769,6 +773,10 @@ struct VarView<'a> {
     group: &'a dyn Fn(usize) -> Option<Vec<PlaceGroup>>,
     /// The local of the owner of a variable.
     local: &'a dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+    /// The local whose value holds a closure variable: the local of the
+    /// owner, and with [`Retry::kept_parts`] also the local of a part with a
+    /// variable of its own (`h.f`).
+    clo_local: &'a dyn Fn(usize) -> Option<(BodyId, LocalId)>,
     /// B2+: the variable is a closure value.
     clo: &'a dyn Fn(usize) -> bool,
     /// The variables that the checker uses at the node.
@@ -848,6 +856,11 @@ struct Retry {
     /// The entry of the top body binds a version of a part of a parameter
     /// (`f.cur` of a by-value parameter `f`) as a parameter ([`ENTRY_KILL`]).
     parts: bool,
+    /// A closure value in a part of a local (`h.f`) that a `Kept` capture
+    /// of a maker reads is not a captured reference of the maker: the local
+    /// of the part is the local of the closure variable ([`CLO_CAPTURES_CLO`],
+    /// [`kept_runs_ok`]).
+    kept_parts: bool,
     /// Each handle local of an `rc` group root with no handle place gets
     /// the group `h.*` ([`HANDLE_LABEL`]), so a call that changes the
     /// group root gets a new reference through each such handle
@@ -1031,12 +1044,10 @@ fn binding_into(
                 // the variable when it runs. Each run of the closure value
                 // must use it (`kept_runs_ok`).
                 let kept = kept_sources(p, body, *cid);
-                if view
-                    .all_used
-                    .iter()
-                    .any(|&i| (view.clo)(i) && !(view.local)(i).is_some_and(|l| kept.contains(&l)))
-                {
-                    return Err("a closure value that captures a closure value");
+                if view.all_used.iter().any(|&i| {
+                    (view.clo)(i) && !(view.clo_local)(i).is_some_and(|l| kept.contains(&l))
+                }) {
+                    return Err(CLO_CAPTURES_CLO);
                 }
                 let caps = view
                     .all_used
@@ -2723,6 +2734,36 @@ pub fn mirrors(
             },
             other => other,
         };
+        // A maker with a `Kept` capture of a local whose part holds a
+        // closure value: the part is not a captured reference
+        // (`Retry::kept_parts`). That mirror is used only if the check of
+        // the embedding and `accepts` hold for it, and below, if it refines
+        // the facts.
+        let mirror = match mirror {
+            Err(why) if why == CLO_CAPTURES_CLO => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        kept_parts: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(CLO_CAPTURES_CLO);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
         let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
@@ -3718,6 +3759,15 @@ fn one_body_with(
     let vars: Vec<VarId> = gs.keys().copied().collect();
     let group_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| g.1.as_slice());
     let local_of = |i: usize| vars.get(i).and_then(|v| locals.get(v)).copied();
+    // The local whose value holds a closure variable (`VarView::clo_local`).
+    let clo_local = |i: usize| {
+        local_of(i).or_else(|| {
+            vars.get(i)
+                .and_then(|v| part_of.get(v))
+                .filter(|_| retry.kept_parts)
+                .map(|(pk, _)| own(p, pk.0, pk.1))
+        })
+    };
     let is_clo = |i: usize| vars.get(i).is_some_and(|v| clo_vars.contains(v));
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
     for i in 0..vars.len() {
@@ -3970,6 +4020,7 @@ fn one_body_with(
                 used: &used_of,
                 group: &placed_group,
                 local: &local_of,
+                clo_local: &clo_local,
                 clo: &is_clo,
                 all_used: uses.get(n).map_or(&[][..], Vec::as_slice),
                 tests: &tests_here,
@@ -4689,7 +4740,7 @@ fn one_body_with(
     // values: the run gets the one closure variable of each such local too
     // (`kept_runs_add`). The body is in only if `embed_errors` and
     // `accepts` hold with it.
-    let kept_added = kept_runs_add(&mut out, vars.len(), &|i| is_clo(i), &local_of);
+    let kept_added = kept_runs_add(&mut out, vars.len(), &|i| is_clo(i), &clo_local);
     // Makers of one family with other captures: with `merge`, each maker
     // captures the references of all of them (`closure_kinds`). The caller
     // ([`mirrors`]) keeps that mirror only if it holds.
@@ -4705,7 +4756,7 @@ fn one_body_with(
         },
         retry.merge,
     )?;
-    if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &local_of) {
+    if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &clo_local) {
         return Err(KEPT_RUNS);
     }
     // B1m: a closure value has one group for each captured reference, and
