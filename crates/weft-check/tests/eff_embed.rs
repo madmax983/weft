@@ -1508,8 +1508,10 @@ fn main() {}
 ///   the clause runs has a `uses` fact of what the clause reads). The
 ///   mirror of the body has no use there, so `eff_moves_rest` rejects the
 ///   body on the facts: a rejection, not an acceptance.
-/// - The guard: in `clause_moves` the clause moves `t` (a `moved_at` fact
-///   in another body). That body stays out with the reason of before.
+/// - `clause_moves`: the clause moves `t` (a `moved_at` fact in another
+///   body). The facts give the move also at the `perform`, so the mirror
+///   takes the slot there: the body is in
+///   (`a_move_in_a_clause_is_a_move_at_the_perform`).
 ///
 /// The mutations of the corpus test make the check fail on each body that
 /// is in.
@@ -1549,18 +1551,13 @@ fn main() {}
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
-    for f in ["closure_reads", "clause_reads"] {
+    for f in ["closure_reads", "clause_reads", "clause_moves"] {
         let v = of(f);
         assert!(v.len() > 1, "`{f}`: {v:?}");
         assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
     }
     let v = of("clause_after_move");
     assert!(v.contains(&&Verdict::OnFacts), "{v:?}");
-    let v = of("clause_moves");
-    assert!(
-        v.contains(&&Verdict::Out("a linear value that another body shares")),
-        "{v:?}"
-    );
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
     assert!(
         mu.iter().all(|m| m.0 == m.1),
@@ -1698,6 +1695,80 @@ fn main() {}
     assert!(v.iter().all(|v| **v == Verdict::Accepted), "{v:?}");
     let v = of("twice");
     assert!(v.iter().any(|v| **v != Verdict::Accepted), "{v:?}");
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
+
+/// A clause that moves a linear value of the body around its `handle`
+/// (track P, `153_partial_linear` `clause_whole`).
+///
+/// The facts give the move of the clause also at the `perform` node of the
+/// handled body (`moved_at` there). So the mirror of the body around the
+/// `handle` takes the slot of the value at the `perform`. The move at the
+/// node of the clause body is in the map of the clause body, and
+/// `eff_moves_rest` checks W0302 there on the facts.
+///
+/// - `clause_whole`: the handled body performs one time. Both bodies are
+///   in.
+/// - `never`: the handled body does not perform. The value is live at the
+///   end of the body (W0601). Body 0 is not accepted.
+/// - `twice`: the handled body performs two times. The second run of the
+///   clause moves the value again (W0302). Body 0 is not accepted.
+/// - `some_paths`: the clause moves the value only on one path. The value
+///   is live after the `handle` on the other path (W0601,
+///   `272_clause_some_paths`). Body 0 is not accepted.
+///
+/// The mutations of the corpus test make the check fail on each body that
+/// is in.
+#[test]
+fn a_move_in_a_clause_is_a_move_at_the_perform() {
+    let src = "effect Note { fn note(x: u64) }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn clause_whole() {
+    let t = (begin(1), begin(2))
+    handle Note { fn note(x) { let (a, b) = t; rollback(a); rollback(b); resume(()) } } in { note(1) }
+}
+fn never() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { print(1) }
+}   //~ W0601
+fn twice() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { note(1); note(2) }   //~ W0302
+}
+fn some_paths(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { if c { rollback(t) }; resume(()) } } in { note(1) }
+}   //~ W0601
+fn main() {}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    let v = of("clause_whole");
+    assert!(v.len() > 1, "{v:?}");
+    assert!(v.iter().all(|v| **v == Verdict::Accepted), "{v:?}");
+    // Body 0 (the body around the `handle`) is not accepted. The clause
+    // body has no error of its own.
+    for f in ["never", "twice", "some_paths"] {
+        let v = of(f);
+        assert!(
+            v.first().is_some_and(|b| **b != Verdict::Accepted),
+            "`{f}`: {v:?}"
+        );
+        assert!(
+            !v.iter()
+                .any(|v| matches!(v, Verdict::Disagreement(_) | Verdict::CheckerOnly)),
+            "`{f}`: {v:?}"
+        );
+    }
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
     assert!(
         mu.iter().all(|m| m.0 == m.1),

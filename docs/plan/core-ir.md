@@ -16237,6 +16237,98 @@ of a reference through the old handle after `s.h = mk()` stays W0301.
 Coverage (on gap25): borrowing 5006 to 5009, both 4754 to 4757,
 functions 2355 to 2358, the soundness gap 13 to 10. 0 disagreements.
 
+### A move in a clause of a value of the site: design (track P)
+
+`153_partial_linear` `clause_whole` body 0 was in the soundness gap with
+the reason "a linear value that another body shares". The clause consumes
+`t`, a linear value of the body around the `handle`:
+
+```
+let t = (begin(1), begin(2))
+handle Note { fn note(x) { let (a, b) = t; rollback(a); rollback(b); resume(()) } } in { note(1) }
+```
+
+The facts. `factgen::handlers::project` copies the rows of each part of a
+clause to the node that runs the part (the `perform`, or a call whose
+callee performs). So the `perform` of `note(1)` already has
+`moved_at(t, n)`: the move in the clause is a move at the `perform` for
+the checker. The glue of the effects mirror put the body out only because
+the clause node has a `moved_at` of a value of a frame of the body.
+
+The model needs no change. `eff_refines` asks for the slot of `t` only at
+a node where `live_linear(t, n)` holds. The facts end `t` at the `perform`,
+so the stub call of the mirror takes the slot there (`events`, `ends`),
+and no rule of `spec_live_ok` needs a node with no `moved_at`. The node of
+the clause is in the map of the clause body: `t` has no slot there, so
+`eff_moves_rest` checks W0302 there on the facts, and `spec_direct` holds
+for W0601 and W0602 (the clause does not give `t` a value). A handled body
+that does not perform keeps `t` live to its end (W0601, and the mirror
+fails the check). One that performs two times gets W0302 at the second
+`perform` (the node has the use of `t` of the clause), and body 0 is not
+accepted.
+
+Soundness finding. The copy of `project` made each move of a part a move
+on each path of the part. A clause that moves `t` only on some paths
+(`if c { rollback(t) }; resume(())`, or a clause that resumes only on the
+path that moves `t`) left `t` live after the `handle` on the other paths,
+but the facts ended it at the `perform`. The checker accepted the
+function, and the interpreter with `--unchecked --oracle` stops with "linear
+leak". An abort in the clause before the move (`stop(); unlock(l)`, with
+no `on abort` on `l`) is the same hole: the facts had no W0602, and the
+interpreter stops ("has no `on abort`, so the unwinder cannot finish it").
+
+The fix is in the facts, not in a rule: `kept_on_a_path`
+(`factgen/handlers.rs`) finds each variable that a path through the part
+can keep, and the run node gets `rest_linear` for it (a move in part).
+Then `ends_linear` does not hold there: `t` stays live (W0601 at the end of
+its scope), and an abort at the node with `t` live is W0602. The paths:
+
+- A path starts at the entry of the clause and at each node with a
+  predecessor out of the part (the code after a `resume`). A node with no
+  predecessor (code after `fail`) is no start: else
+  `f15/abort/e02_clause_moves_then_fails_outer_c` got a false W0601.
+- A path stops at a node with no successor or with an edge out of the
+  part: a `resume`, the end of the clause, and an abort path that leaves
+  the clause, for a value with no `on abort` only (the unwinder finishes
+  a value with `on abort`). An abort path that a `handle` in the clause
+  catches goes on at its `Landing` (a review found a false W0601 there:
+  `handle Fail { .. } in { fail("x") }; unlock(l); resume(())`). The
+  return of a call that does not return (a `Ret` node with no successor)
+  is no stop. An edge into a `Copy` node is no stop: the node after it is
+  a start.
+
+The note of the diagnostic names the clause (`rest_note`, `diagnose.rs`).
+Program `272_clause_some_paths.wf` has five bad cases (a move on one path,
+a `resume` only on the path of the move, a clause that runs at a call, an
+abort before the move, an abort after a caught abort) and four clean cases
+(one with an abort that the clause catches). The gate: only
+`r0g/d5_after_resume_move` changes (a `choose` after the `resume` can abort
+before `eat(t)`: W0602 again, as in the old pipeline, and W0601; the
+program stays rejected; a new `changed` entry in `tests/gate/ledger.toml`).
+For an abort that leaves the scope of the value, the W0601 at the end is a
+second error next to the W0602 of the node: the facts have no relation for
+"live only on an abort path".
+
+Glue (`one_body`, `factgen/eff_embed.rs`): a `moved_at` of a value of a
+frame at a node of another body (`moved_elsewhere`) no longer puts the
+body out. The body gets `relaxed`: if `eff_check` fails on the mirror,
+the body is out with the reason of before. `eff_refines` decides the rest.
+No new theorem and no new obligation: the Verus counts do not change.
+
+Test: `a_move_in_a_clause_is_a_move_at_the_perform`
+(`crates/weft-check/tests/eff_embed.rs`): `clause_whole` is in; `never`,
+`twice` and `some_paths` are not accepted.
+
+Corpus diff for each body: `153` `clause_whole` body 0 goes from the gap
+to proved; `153` `clause_part` body 0 stays correctly refused (W0601), with
+the reason "a value that a local handler spares" in place of "a linear
+value that another body shares"; program 272 is new. No other body
+changes. Coverage (on main after #317): the soundness gap 22 to 21, and
+`clause_whole` adds one to effects, both and functions. Program 272 gives
+25 borrowing, 20 effects, 20 both and 9 functions. With main after #322:
+borrowing 5031, effects 5267, both 4775, functions 2365, the soundness gap
+12. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
