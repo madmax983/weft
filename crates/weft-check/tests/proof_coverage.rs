@@ -112,7 +112,11 @@ use weft_sema::Options;
 /// the owner brought in 3 more (body 2 of `177_o3_5_field_closure_tasks`
 /// `ok_boxed_struct` and `bad_boxed_struct`, `176_unknown_runs`
 /// `made_in_rc`).
-const BORROWING_BODIES: usize = 5001;
+/// The test of a variant of a `Kept` capture as a borrow of the place of
+/// the maker brought in 4 more (body 2 of `177_o3_5_field_closure_tasks`
+/// `ok_opt_field` and `bad_opt_field`, of `132_scope_escape` `in_option`,
+/// body 1 of `130_task_locals` `task_reads_kept`).
+const BORROWING_BODIES: usize = 5005;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -211,7 +215,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// (as for `BORROWING_BODIES`).
 /// A load through a `Box` or an `Rc` handle brought in 3 more (as for
 /// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4748;
+/// The test of a variant of a `Kept` capture brought in 4 more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4752;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -245,8 +251,9 @@ const PROVED_BODIES: usize = 4748;
 /// one more with a move that takes references behind a `Box` along,
 /// four more with a variable of a closure body with no use at a run,
 /// two more with an aggregate with more operands that hold references,
-/// three more with a load through a `Box` or an `Rc` handle).
-const PROVED_FUNCTIONS: usize = 2350;
+/// three more with a load through a `Box` or an `Rc` handle,
+/// three more with the test of a variant of a `Kept` capture).
+const PROVED_FUNCTIONS: usize = 2353;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -335,7 +342,10 @@ const PROVED_FUNCTIONS: usize = 2350;
 /// A load through a `Box` or an `Rc` handle as a copy of the variable of
 /// the owner moved body 2 of `177_o3_5_field_closure_tasks`
 /// `ok_boxed_struct` and `176_unknown_runs` `made_in_rc` out.
-const GAP_BODIES: usize = 17;
+/// The test of a variant of a `Kept` capture as a borrow of the place of
+/// the maker moved body 2 of `177_o3_5_field_closure_tasks` `ok_opt_field`
+/// and body 1 of `130_task_locals` `task_reads_kept` out.
+const GAP_BODIES: usize = 15;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
