@@ -1226,6 +1226,17 @@ fn one_body(
         }
     };
     let mut copied_any = false;
+    // A move of a linear value of a frame in another body (a clause body
+    // that consumes the value). The facts give each move of a clause also
+    // at the node that runs the clause, a node of this body (the `perform`;
+    // `factgen::handlers::project`), so the mirror takes the slot there.
+    // The node of the clause is in the map of the clause body, and
+    // `eff_moves_rest` checks W0302 there on the facts (the value has no
+    // slot in the clause body). If the check fails on the mirror, the body
+    // is out with the reason of before.
+    let moved_elsewhere =
+        |v: usize, n: usize| home.contains_key(&v) && fs.at(n).is_none() && !value_node(n);
+    let mut moved_any = false;
     let outside = f
         .rebound_at
         .iter()
@@ -1235,7 +1246,11 @@ fn one_body(
             !copied
         })
         .chain(&f.overwrites)
-        .chain(&f.moved_at)
+        .chain(f.moved_at.iter().filter(|&&(v, n)| {
+            let other = moved_elsewhere(v.index(), n.index());
+            moved_any |= other;
+            !other
+        }))
         .any(|&(v, n)| outside_at(v.index(), n.index()));
     // A use of a linear value of a frame in another body (a closure body or
     // a clause body that reads the value) does not change the value. The
@@ -1256,7 +1271,7 @@ fn one_body(
     if outside || used_outside {
         return Err(SHARED);
     }
-    if copied_any || used_elsewhere {
+    if copied_any || used_elsewhere || moved_any {
         relaxed = Some(SHARED);
     }
     // The slots: the values that a `handle` moves into the handled body

@@ -3541,6 +3541,26 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             (&s, &r.ins, r.given.as_deref()),
             (r.node, cap),
         );
+        // A value that the part moves only on some paths is still live after
+        // the run node on the other paths (W0601, W0602): the run node moves
+        // it only in part.
+        let entry = p
+            .body(r.clause)
+            .and_then(|b| t.table.first(r.clause, b.entry, NORMAL));
+        let leave = |x: NodeId| match key_of.get(&x) {
+            Some(k) if k.phase == Phase::Copy => Leave::Copy,
+            Some(k) if k.dest != NORMAL => Leave::Abort,
+            Some(k) if matches!(k.phase, Phase::Ret | Phase::FrameEnd) => Leave::Return,
+            _ => Leave::Normal,
+        };
+        let moved: Vec<(VarId, bool)> = new
+            .moved_at
+            .iter()
+            .map(|&(v, _)| (v, facts.var(v).has_on_abort))
+            .collect();
+        let kept = kept_on_a_path((&facts.cfg_edge, &leave), part, (nodes, entry), &moved);
+        new.rest_linear
+            .extend(kept.into_iter().map(|v| (v, r.node)));
         // The slot filter (plan stage R0z Z3b): a use of a local of another
         // region of the same slot is no use at this node.
         if !r.post && !new.uses.is_empty() {
@@ -4097,6 +4117,152 @@ fn joined_sigma(hx: &Handlers) -> BTreeMap<BodyId, Sigma> {
         joined.entry(r.clause).or_default().join(&s);
     }
     joined
+}
+
+/// The edges of the facts, and the kind of each node out of the part of a
+/// clause ([`kept_on_a_path`]).
+type PartEdges<'a> = (&'a [(NodeId, NodeId)], &'a dyn Fn(NodeId) -> Leave);
+
+/// The kind of a node out of the part of a clause that an edge from the
+/// part goes to ([`kept_on_a_path`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leave {
+    /// The code after the part on the normal path: the code after a
+    /// `resume`, or the code after the clause.
+    Normal,
+    /// A node of an abort path.
+    Abort,
+    /// A `Copy` node: a `multi` resume runs the code after the node again.
+    /// The node after the `Copy` node is a start of the part.
+    Copy,
+    /// A node where a call returns (`Ret`, `FrameEnd`). Such a node of the
+    /// part with no successor follows a call that does not return (`fail`):
+    /// no path goes on from it.
+    Return,
+}
+
+/// The variables of `vars` that the part of a clause with the rows `part`
+/// and the nodes `nodes` can keep: a path through the part from a node
+/// where the part starts to a node where it stops has no move that ends the
+/// variable (`moved_at` with no `rest_linear`). The part starts at the
+/// entry `entry` of the clause (if it is in the part) and at each node with
+/// a predecessor out of the part (the code after a `resume`). A node with no
+/// predecessor (code after a call that does not return) is no start. The
+/// part stops at a node with no successor or with an edge out of the part
+/// (`leave` gives the kind of the node of the edge): on the normal path (a
+/// `resume`, the end of the clause), and on an abort path that leaves the
+/// clause for a variable with no `on abort` (the flag of each variable in
+/// `vars`). The unwinder finishes a value with `on abort`. An abort path
+/// that comes back to the part (a `handle` in the clause catches the abort)
+/// goes on at its `Landing`. An edge into a `Copy` node is no stop, and
+/// the return of a call that does not return (a `Ret` node with no
+/// successor) is no stop.
+/// `edges` are the edges of the facts.
+///
+/// The facts give each move of the part at the node that runs the part. A
+/// move on some paths only is a move in part there (`rest_linear`): the
+/// value can still be live after that node (W0601), and live at that node
+/// on an abort (W0602).
+fn kept_on_a_path(
+    (edges, leave): PartEdges<'_>,
+    part: &FnFacts,
+    (nodes, entry): (&HashSet<NodeId>, Option<NodeId>),
+    vars: &[(VarId, bool)],
+) -> Vec<VarId> {
+    if vars.is_empty() {
+        return Vec::new();
+    }
+    let mut all: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in edges {
+        all.entry(a).or_default().push(b);
+    }
+    // The abort paths from the part: the nodes out of the part that an
+    // abort edge from the part reaches through abort edges. A path that
+    // comes back to the part (the `Landing` of a `handle` in the clause
+    // that catches the abort) goes on there.
+    let mut region: HashSet<NodeId> = HashSet::new();
+    let mut work: Vec<NodeId> = edges
+        .iter()
+        .filter(|&&(a, b)| nodes.contains(&a) && !nodes.contains(&b) && leave(b) == Leave::Abort)
+        .map(|&(_, b)| b)
+        .collect();
+    while let Some(y) = work.pop() {
+        if !region.insert(y) {
+            continue;
+        }
+        for &z in all.get(&y).into_iter().flatten() {
+            if !nodes.contains(&z) && leave(z) == Leave::Abort {
+                work.push(z);
+            }
+        }
+    }
+    let inside = |x: &NodeId| nodes.contains(x) || region.contains(x);
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    // The nodes of the part with a predecessor out of the part and out of
+    // its abort paths.
+    let mut entered: HashSet<NodeId> = HashSet::new();
+    // The nodes where a path leaves on the normal path, and where an abort
+    // leaves the clause.
+    let mut stops: HashSet<NodeId> = HashSet::new();
+    let mut abort_stops: HashSet<NodeId> = HashSet::new();
+    for &(a, b) in edges {
+        match (inside(&a), inside(&b)) {
+            (true, true) => {
+                succ.entry(a).or_default().push(b);
+            }
+            (true, false) => match leave(b) {
+                Leave::Copy => {}
+                _ if region.contains(&a) => {
+                    abort_stops.insert(a);
+                }
+                _ => {
+                    stops.insert(a);
+                }
+            },
+            (false, true) if nodes.contains(&b) => {
+                entered.insert(b);
+            }
+            _ => {}
+        }
+    }
+    for x in nodes.iter().chain(&region) {
+        if !all.contains_key(x) && leave(*x) != Leave::Return {
+            if region.contains(x) {
+                abort_stops.insert(*x);
+            } else {
+                stops.insert(*x);
+            }
+        }
+    }
+    let starts: Vec<NodeId> = entered
+        .into_iter()
+        .chain(entry.filter(|x| nodes.contains(x)))
+        .collect();
+    let mut out: Vec<VarId> = Vec::new();
+    for &(v, on_abort) in vars {
+        if out.contains(&v) {
+            continue;
+        }
+        let ends =
+            |x: &NodeId| part.moved_at.contains(&(v, *x)) && !part.rest_linear.contains(&(v, *x));
+        let mut work: Vec<NodeId> = starts.clone();
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut kept = false;
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) || ends(&x) {
+                continue;
+            }
+            if stops.contains(&x) || !on_abort && abort_stops.contains(&x) {
+                kept = true;
+                break;
+            }
+            work.extend(succ.get(&x).into_iter().flatten().copied());
+        }
+        if kept {
+            out.push(v);
+        }
+    }
+    out
 }
 
 /// Copies the facts of the nodes `nodes` of a clause to the node `n` that
