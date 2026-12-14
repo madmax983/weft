@@ -1168,7 +1168,9 @@ fn binding_into(
                     fresh_binding(dsts, view).map(|(dst, instr, _)| (dst, instr, More::Empty))
                 }
                 [] if placeless && fresh => fresh_binding(dsts, view),
-                more if view.joins => choice_binding(f, more, dsts, view).ok_or(NOT_IN_FRAGMENT)?,
+                more if view.joins => {
+                    Some(choice_binding(f, more, dsts, view).ok_or(NOT_IN_FRAGMENT)?)
+                }
                 _ => return Err(NOT_IN_FRAGMENT),
             }
         }
@@ -1275,7 +1277,7 @@ fn choice_binding(
     held: &[Vec<usize>],
     dsts: &[usize],
     view: &VarView<'_>,
-) -> Option<Option<Bound>> {
+) -> Option<Bound> {
     let mut dst = None;
     let mut srcs = Vec::new();
     for h in held {
@@ -1291,11 +1293,11 @@ fn choice_binding(
     }
     let dst = dst?;
     let (&first, rest) = srcs.split_first()?;
-    Some(Some((
+    Some((
         dst,
         EmbedInstr::Copy { dst, src: first },
         More::Choice(rest.to_vec()),
-    )))
+    ))
 }
 
 /// The binding of a borrow `&(*x.p).rest` through a part `x.p` whose
