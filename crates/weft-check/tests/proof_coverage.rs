@@ -136,7 +136,9 @@ const BORROWING_BODIES: usize = 4996;
 /// A linear value that moves into a block or a closure that starts a task
 /// with no linear capture brought in 3 more (`163_task_starts`
 /// `block_then_task`, `closure_then_task` and `clause_then_task`).
-const EFFECTS_BODIES: usize = 5245;
+/// A `resume` that passes up only what the handled body can do (the
+/// `rups` of a clause) brought in `270_rerun_clause_copy` `once_only`, body 1.
+const EFFECTS_BODIES: usize = 5246;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -198,9 +200,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A move that takes references behind a `Box` along brought in one more
 /// (as for `BORROWING_BODIES`).
+/// A `resume` that passes up only what the handled body can do brought in
+/// one more (as for `EFFECTS_BODIES`).
 /// A variable of a closure body with no use at a run brought in 4 more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4743;
+const PROVED_BODIES: usize = 4744;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -232,8 +236,10 @@ const PROVED_BODIES: usize = 4743;
 /// task,
 /// one more with a function item as a closure value with no captures,
 /// one more with a move that takes references behind a `Box` along,
+/// one more with a `resume` that passes up only what the handled body can
+/// do,
 /// four more with a variable of a closure body with no use at a run).
-const PROVED_FUNCTIONS: usize = 2345;
+const PROVED_FUNCTIONS: usize = 2346;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -313,10 +319,12 @@ const PROVED_FUNCTIONS: usize = 2345;
 /// `113_returned_closures` `field_of` out.
 /// A move that takes references behind a `Box` along moved
 /// `154_unset_nested` `move_set` out.
+/// A `resume` that passes up only what the handled body can do (the `rups`
+/// of a clause) moved `270_rerun_clause_copy` `once_only`, body 1, out.
 /// A variable of a closure body with no use at a run moved body 1 of
 /// `116_rc_stores` `closure_param_group` and of `117_late_nested`
 /// `part_after` out.
-const GAP_BODIES: usize = 21;
+const GAP_BODIES: usize = 20;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

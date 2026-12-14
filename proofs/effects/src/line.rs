@@ -34,6 +34,7 @@ pub open spec fn check_line(prog: Prog) -> bool {
         rets: Seq::empty(),
         kmode: None,
         lins: Seq::empty(),
+        rups: None,
     })
     &&& forall|b: BlockId| prog.blocks.contains_key(b) ==> #[trigger] block_ok_line(prog, b)
 }
@@ -167,6 +168,7 @@ pub proof fn lemma_check_anns(prog: Prog, w: Map<BlockId, Seq<SS>>)
             rets: Seq::empty(),
             kmode: None,
             lins: Seq::empty(),
+            rups: None,
         }),
         forall|b: BlockId| #[trigger] prog.blocks.contains_key(b) ==> {
             let blk = prog.blocks[b];

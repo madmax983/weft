@@ -25,6 +25,10 @@
 //!   `once` continuation after the copy (`k` false). A fresh `once`
 //!   continuation that is dead can be copied: the copies share it, and none of
 //!   them resumes it (track P stage L4).
+//! * A `resume` passes up the capabilities of the clause, or only those of
+//!   `rups` (`Sig`). A clause with `rups` needs a handled body that is quiet
+//!   after each perform (`quiet_body`): only that body runs above the
+//!   clause frame, and it can only return.
 //! * Escape rule (d): a handle body cannot return its own capability.
 //! * No-continuation rule (W0504): a clause of a `fail` operation cannot
 //!   resume (`Resume` needs a clause whose mode is not `Fail`).
@@ -155,16 +159,60 @@ pub open spec fn ss_line(prog: Prog, b: BlockId, pc: nat) -> SS
 }
 
 /// The signature of each clause of `handle eff { clauses }` at a site with
-/// capability effects `env`.
+/// capability effects `env`. `rups` is free here: `rups_quiet` checks it.
 pub open spec fn clause_sig_ok(prog: Prog, env: Seq<EffId>, eff: EffId, clauses: Seq<BlockId>) -> bool {
     forall|o: int|
-        0 <= o < clauses.len() ==> prog.blocks.contains_key(#[trigger] clauses[o])
-            && prog.blocks[clauses[o]].sig == (Sig {
-            caps: env,
-            rets: Seq::empty(),
-            kmode: Some(prog.effs[eff][o]),
-            lins: Seq::empty(),
-        })
+        0 <= o < clauses.len() ==> prog.blocks.contains_key(#[trigger] clauses[o]) && {
+            let sig = prog.blocks[clauses[o]].sig;
+            &&& sig.caps == env
+            &&& sig.rets == Seq::<nat>::empty()
+            &&& sig.kmode == Some(prog.effs[eff][o])
+            &&& sig.lins == Seq::<bool>::empty()
+        }
+}
+
+/// Pc `pc` of `code` can only return: it is a `return`, or a `goto` whose
+/// targets are all `return`.
+pub open spec fn quiet_at(code: Seq<Instr>, pc: int) -> bool {
+    &&& 0 <= pc < code.len()
+    &&& code[pc] is Return || (code[pc] is Goto && forall|i: int|
+        0 <= i < code[pc]->Goto_targets.len() ==> #[trigger] code[pc]->Goto_targets[i] < code.len()
+            && code[code[pc]->Goto_targets[i] as int] is Return)
+}
+
+/// The handled body `body` is quiet after each perform: each instruction
+/// is a `perform`, a `goto` or a `return`, and the pc after a `perform`
+/// can only return. So the continuation of a perform of the body can only
+/// return.
+pub open spec fn quiet_body(prog: Prog, body: BlockId) -> bool {
+    let code = prog.blocks[body].code;
+    forall|pc: int|
+        0 <= pc < code.len() ==> (#[trigger] code[pc] is Perform && quiet_at(code, pc + 1)) || code[pc] is Goto
+            || code[pc] is Return
+}
+
+/// A clause with `rups` (`Some`) needs a handled body that is quiet after
+/// each perform.
+pub open spec fn rups_quiet(prog: Prog, clauses: Seq<BlockId>, body: BlockId) -> bool {
+    forall|o: int| 0 <= o < clauses.len() && (#[trigger] prog.blocks[clauses[o]]).sig.rups is Some ==> quiet_body(prog, body)
+}
+
+/// The effects that a `resume` of a block with signature `sig` passes up,
+/// with the effects `env` in scope: all of them, or `env[r[j]]` for `rups`
+/// `Some(r)`.
+pub open spec fn resume_ups(sig: Sig, env: Seq<EffId>) -> Seq<EffId> {
+    match sig.rups {
+        None => env,
+        Some(r) => Seq::new(r.len(), |j: int| env[r[j] as int]),
+    }
+}
+
+/// Each index of `rups` is in `env`.
+pub open spec fn rups_in(sig: Sig, env: Seq<EffId>) -> bool {
+    match sig.rups {
+        None => true,
+        Some(r) => forall|j: int| 0 <= j < r.len() ==> #[trigger] r[j] < env.len(),
+    }
 }
 
 /// The rules for one instruction in a block with signature `sig`.
@@ -198,6 +246,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& clauses.len() == prog.effs[eff].len()
             &&& clause_sig_ok(prog, ss.env, eff, clauses)
             &&& prog.blocks.contains_key(body)
+            &&& rups_quiet(prog, clauses, body)
             &&& prog.blocks[body].sig.caps == ss.env.push(eff)
             &&& prog.blocks[body].sig.kmode is None
             &&& moves.len() == prog.blocks[body].sig.lins.len()
@@ -220,12 +269,14 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Multi ==> all_many(sig, ss)
         },
         // (b) the continuation is still usable; W0504: a clause of a `fail`
-        // operation has no continuation
+        // operation has no continuation; (c) and multi rule for what the
+        // resume passes up (`rups`)
         Instr::Resume => {
             &&& ss.k
             &&& sig.kmode is Some
             &&& sig.kmode != Some(Mode::Fail)
-            &&& susp_ok(prog, sig, post(prog, sig, ss, i), ss.env)
+            &&& rups_in(sig, ss.env)
+            &&& susp_ok(prog, sig, post(prog, sig, ss, i), resume_ups(sig, ss.env))
         },
         // (b) a capture moves a usable continuation into a value: it is not
         // a suspension point (the value runs later, as a call of the value)
@@ -298,6 +349,7 @@ pub open spec fn check(prog: Prog) -> bool {
         rets: Seq::empty(),
         kmode: None,
         lins: Seq::empty(),
+        rups: None,
     })
     &&& forall|b: BlockId| prog.blocks.contains_key(b) ==> #[trigger] block_ok(prog, b)
 }
