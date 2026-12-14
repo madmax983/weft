@@ -101,7 +101,11 @@ use weft_sema::Options;
 /// A move of a whole local whose references point behind its `Box` as a
 /// new borrow of the destination brought in one more (`154_unset_nested`
 /// `move_set`).
-const BORROWING_BODIES: usize = 4992;
+/// A variable of a closure body with no use at a run and no `gen` fact in
+/// the body, with no mirror variable, brought in 4 more (body 1 of
+/// `116_rc_stores` `closure_param_group`, `closure_param` and
+/// `closure_param_hof`, and of `117_late_nested` `part_after`).
+const BORROWING_BODIES: usize = 4996;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -198,7 +202,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// (as for `BORROWING_BODIES`).
 /// A `resume` that passes up only what the handled body can do brought in
 /// one more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4740;
+/// A variable of a closure body with no use at a run brought in 4 more (as
+/// for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4744;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -231,8 +237,9 @@ const PROVED_BODIES: usize = 4740;
 /// one more with a function item as a closure value with no captures,
 /// one more with a move that takes references behind a `Box` along,
 /// one more with a `resume` that passes up only what the handled body can
-/// do).
-const PROVED_FUNCTIONS: usize = 2342;
+/// do,
+/// four more with a variable of a closure body with no use at a run).
+const PROVED_FUNCTIONS: usize = 2346;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -314,7 +321,10 @@ const PROVED_FUNCTIONS: usize = 2342;
 /// `154_unset_nested` `move_set` out.
 /// A `resume` that passes up only what the handled body can do (the `rups`
 /// of a clause) moved `270_rerun_clause_copy` `once_only`, body 1, out.
-const GAP_BODIES: usize = 22;
+/// A variable of a closure body with no use at a run moved body 1 of
+/// `116_rc_stores` `closure_param_group` and of `117_late_nested`
+/// `part_after` out.
+const GAP_BODIES: usize = 20;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

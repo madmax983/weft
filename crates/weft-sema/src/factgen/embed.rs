@@ -68,6 +68,8 @@
 //!   body reads is not in the mirror.
 //! - A move of a whole local whose references point behind its `Box` is a
 //!   new borrow of the destination (`moved_borrow`, in a retry only).
+//! - A variable that a closure body uses, with no use at a run and no `gen`
+//!   fact in the body, has no mirror variable (`drop_vars`, in a retry only).
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -651,6 +653,10 @@ const OTHER_CAPTURES: Out = "closure values of one family with other captures";
 /// The reason of a binding that no version of the facts fits.
 const NO_VERSION: Out = "no version fits the binding";
 
+/// A variable that a closure body or a clause body uses, that the body does
+/// not bind, and that no run in another body uses.
+const UNRUN: Out = "a captured reference with no use at a run";
+
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
 const COARSE_CAPTURE: &str = "a closure value that captures a reference with more places";
@@ -778,6 +784,10 @@ struct Retry {
     /// behind its `Box` (`transfer::relocate_moved`): the destination is a
     /// new borrow of its own group ([`moved_borrow`]).
     moves: bool,
+    /// A variable that a closure body or a clause body uses, with no use at
+    /// a run in another body and no `gen` fact in the body, has no mirror
+    /// variable ([`UNRUN`], [`drop_vars`]).
+    unrun: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2187,6 +2197,36 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(NO_VERSION);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A closure body or a clause body that uses a variable with no use
+        // at a run and no `gen` fact in the body: the mirror has no variable
+        // for it (`Retry::unrun`). That mirror is used only if the check of
+        // the embedding and `accepts` hold for it, and below, if it refines
+        // the facts.
+        let mirror = match mirror {
+            Err(why) if why == UNRUN => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        unrun: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(UNRUN);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -3983,7 +4023,7 @@ fn one_body_with(
     // A variable that the node of a borrow ends, next to the variable that
     // it binds, and that no node invalidates: the mirror has no variable
     // for it (`free_aliases`).
-    let dropped = free_aliases(&mut out, &mut ends, &|i| is_clo(i), &group_of, &|i| {
+    let mut dropped = free_aliases(&mut out, &mut ends, &|i| is_clo(i), &group_of, &|i| {
         index
             .iter()
             .filter(|&(_, &j)| j == i)
@@ -3996,9 +4036,15 @@ fn one_body_with(
         // The captured references of the maker that the body uses: the
         // run of the body in the maker uses them (B2), so they are bound at
         // the start, as parameters. The body never binds them.
+        //
+        // With `Retry::unrun`, a variable with no use at a run, no `gen`
+        // fact in the body and no place in an instruction other than as an
+        // argument has no mirror variable (`drop_vars`): the facts can never
+        // make it invalid in the body, so `ir_refine::refines` permits it.
         let bound_here: BTreeSet<usize> = kill.iter().flatten().copied().collect();
+        let mut unrun: Vec<usize> = Vec::new();
         for &i in uses.iter().flatten() {
-            if !bound_here.contains(&i) && !params.contains(&i) {
+            if !bound_here.contains(&i) && !params.contains(&i) && !unrun.contains(&i) {
                 // A run in another body of the component uses it.
                 let v = vars.get(i).copied();
                 if !f
@@ -4006,10 +4052,24 @@ fn one_body_with(
                     .iter()
                     .any(|&(w, n)| Some(w) == v && !local.contains_key(&n.index()))
                 {
-                    return Err("a captured reference with no use at a run");
+                    let gen_here = gen
+                        .iter()
+                        .any(|&(w, n)| Some(w) == v && local.contains_key(&n.index()));
+                    if !retry.unrun || is_clo(i) || gen_here {
+                        return Err(UNRUN);
+                    }
+                    unrun.push(i);
+                    continue;
                 }
                 params.push(i);
             }
+        }
+        if !unrun.is_empty() {
+            if drop_vars(&mut out, &unrun).len() != unrun.len() {
+                return Err(UNRUN);
+            }
+            ends.retain(|&(_, x)| !unrun.contains(&x));
+            dropped.extend(unrun);
         }
     }
     // A run of a closure value whose `Kept` captures read other closure
@@ -5290,21 +5350,50 @@ fn free_aliases<'g>(
         if dropped.contains(&v) || !out.iter().all(|d| in_args(d, v)) {
             continue;
         }
-        for d in out.iter_mut() {
-            d.kill.retain(|&x| x != v);
-            d.uses.retain(|&x| x != v);
-            d.gen.retain(|&x| x != v);
-            if let EmbedInstr::Call { args }
-            | EmbedInstr::Invoke { args, .. }
-            | EmbedInstr::CallClo { args, .. } = &mut d.instr
-            {
-                args.retain(|a| a.0 != v);
-            }
-        }
+        remove_var(out, v);
         ends.retain(|&(_, x)| x != v);
         dropped.push(v);
     }
     dropped
+}
+
+/// Removes variable `v` from the facts and the arguments of each node.
+fn remove_var(out: &mut [EmbedNode], v: usize) {
+    for d in out.iter_mut() {
+        d.kill.retain(|&x| x != v);
+        d.uses.retain(|&x| x != v);
+        d.gen.retain(|&x| x != v);
+        if let EmbedInstr::Call { args }
+        | EmbedInstr::Invoke { args, .. }
+        | EmbedInstr::CallClo { args, .. } = &mut d.instr
+        {
+            args.retain(|a| a.0 != v);
+        }
+    }
+}
+
+/// Removes each variable of `vs` that is only in the facts of the nodes and
+/// in the arguments of calls, never in another operand of an instruction
+/// ([`Retry::unrun`]). Gives the removed variables.
+fn drop_vars(out: &mut [EmbedNode], vs: &[usize]) -> Vec<usize> {
+    let mut done = Vec::new();
+    for &v in vs {
+        let only_args = out.iter().all(|d| match &d.instr {
+            EmbedInstr::Call { .. }
+            | EmbedInstr::Invoke { .. }
+            | EmbedInstr::CallClo { .. }
+            | EmbedInstr::Nop
+            | EmbedInstr::Alloc { .. }
+            | EmbedInstr::Free { .. } => true,
+            EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => *dst != v,
+            _ => !d.uses.contains(&v) && !d.kill.contains(&v),
+        });
+        if only_args {
+            remove_var(out, v);
+            done.push(v);
+        }
+    }
+    done
 }
 
 /// The closure values that a `Copy` node of a `multi` resume binds again.

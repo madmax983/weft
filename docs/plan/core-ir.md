@@ -16011,6 +16011,43 @@ body 1, goes from the gap to proved. Coverage (on main ef5b2d43): effects
 24 to 23. 0 disagreements.
 
 
+### Variables of a closure body with no use at a run (track P)
+
+Body 1 (the closure body) of `116_rc_stores` `closure_param_group` and
+of `117_late_nested` `part_after` were in the bucket "a captured reference
+with no use at a run". The facts give the closure body a variable that
+the body uses and does not bind, and that no run of the closure in
+another body uses. In `closure_param_group` (`let put = |x: &u64|
+c.refs.push(x)`, `put(&c.data[0])`) it is the variable with the place
+`c.data[]` of the argument, which the store into the `rc` object reads
+(W0204). In `part_after` (`let f = || print(t.0.hp)`) it is a variable
+with a place of the caller that no node changes.
+
+Glue behind the guard (`Retry::unrun`, `drop_vars`, `factgen/embed.rs`):
+in the retry of that reason, such a variable has no mirror variable when
+it is not a closure value, it has no `gen` fact in the body, and it is
+only in the facts of the nodes and in the arguments of calls. It leaves
+the facts and the arguments of each node, as in `free_aliases`.
+`ir_refine::refines` permits a variable of the facts with no mirror
+variable when it has no `gen` fact in the body: no edge from another body
+goes into the entry of a closure body, so the facts can never make it
+invalid there. The retry mirror is used only if `embed_errors` is empty,
+`accepts` holds and the mirror refines the facts. No model change and no
+new theorem.
+
+Corpus diff: body 1 of `closure_param_group` and `part_after` (gap), and
+body 1 of `closure_param` and `closure_param_hof` (functions with W0204 in
+the outer body), are proved. Nothing else changes.
+
+Test: `a_variable_with_no_use_at_a_run_has_no_mirror_variable`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no parameter at the
+entry of the closure body, the captured reference is unbound where the
+body reads it, and the check fails. A change before the run
+(`part_late`) stays W0301, and its outer body does not hold.
+
+Coverage (on gap20): borrowing 4992 to 4996, both 4739 to 4743,
+functions 2341 to 2345, the soundness gap 23 to 21. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
