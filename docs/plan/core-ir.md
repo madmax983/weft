@@ -16185,6 +16185,30 @@ functions 2353 to 2354, the soundness gap 15 to 14. 0 disagreements.
 With main 50709bcc (#317) merged in: effects 5246, both 4754, functions
 2355, the soundness gap 13.
 
+### Errors in the copy of a callee (track P)
+
+`231_resumed_fn_values` `main` was in the gap with the reason "the facts
+of the mirror have a use of an invalid reference". The facts of `main`
+hold a copy of the callees `outer_bad` and `outer_direct_bad` (plan stage
+R0k-a): a clause of `main` gives them a function value, and the run of
+that value clears `v` while `r` points into it. The report of the checker
+on the facts of `main` has these W0301 errors. The diagnostics point into
+the declarations of the callees, so the gap class took `main` as a
+function with no error. But the run of `main` runs the copies:
+`weft run --unchecked --oracle` stops with "a read of a freed cell" at
+line 57 (in `outer_bad`, called from `main`). So no proof of `main` can
+hold, and a mirror for each function is not correct here.
+
+Change (`crates/weft-check/src/proof.rs`): `fn_has_error` also gives true
+when the report of the checker on the facts of the body has a violation
+(`bridge::violation_keys`). Each such violation has an error diagnostic
+(`driver::cover`), so the checker rejects the function. No rejection
+changes, and no proof changes.
+
+Corpus diff: only the class of `231` `main` body 0 changes (gap to
+correctly refused). Test: `an_error_in_the_copy_of_a_callee_refuses_the_caller`
+(`crates/weft-check/tests/proof_coverage.rs`). The soundness gap 13 to 12.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

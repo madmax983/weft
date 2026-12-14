@@ -360,7 +360,11 @@ const PROVED_FUNCTIONS: usize = 2355;
 /// and body 1 of `130_task_locals` `task_reads_kept` out.
 /// A version of a part of a parameter at the entry as a parameter moved
 /// `73_immovable` `param_frame_set` out.
-const GAP_BODIES: usize = 13;
+/// A violation in the report of the checker on the facts of a function is
+/// an error of the function (`proof::fn_has_error`): `231_resumed_fn_values`
+/// `main`, whose facts hold the bad copies of its callees, is correctly
+/// refused.
+const GAP_BODIES: usize = 12;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -524,6 +528,45 @@ fn a_task_resume_is_correctly_refused_not_a_gap() {
         "{:?}",
         cov.classes(&c)
     );
+}
+
+/// The facts of `main` of `231_resumed_fn_values` hold a copy of the
+/// callees `outer_bad` and `outer_direct_bad` (plan stage R0k-a). A clause
+/// of `main` gives them a function value that clears `v` while `r` points
+/// into it. So the report of `main` has W0301 errors, and the run of `main`
+/// reads a freed cell. The diagnostics point into the callees, but the
+/// error is in the facts of `main`: its body is correctly refused, not a
+/// gap. `quiet_ok` and `outside_ok` have no error, and their proofs hold.
+#[test]
+fn an_error_in_the_copy_of_a_callee_refuses_the_caller() {
+    let src = corpus_program("231_resumed_fn_values.wf");
+    let c = check_source(
+        "231_resumed_fn_values.wf",
+        &src,
+        Options::from_markers(&src),
+    );
+    assert!(!c.ok(), "{:?}", c.diags);
+    let cov = coverage(&c);
+    let classes = cov.classes(&c);
+    let class_of = |name: &str| -> Vec<GapClass> {
+        classes
+            .iter()
+            .filter(|(j, _, _)| cov.functions[*j].name == name)
+            .map(|&(_, _, g)| g)
+            .collect()
+    };
+    let main = class_of("main");
+    assert!(
+        main.first() == Some(&GapClass::Refused) && main.iter().all(|g| !g.is_gap()),
+        "main: {main:?}"
+    );
+    for name in ["quiet_ok", "outside_ok"] {
+        let got = class_of(name);
+        assert!(
+            !got.is_empty() && got.iter().all(|&g| g == GapClass::Proved),
+            "{name}: {got:?}"
+        );
+    }
 }
 
 /// The proof of the function `name` of the coverage of `src`.
