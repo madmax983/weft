@@ -1453,17 +1453,16 @@ fn run() {
 }
 ";
 
-/// A clause moves a linear value of the handle site: the value is shared
-/// with another body, out of the effects fragment. (A clause that only
-/// reads the value is in.)
+/// The clause of `fail` consumes a linear value of the handle site. A
+/// local handler spares the value at the `fail`: the body is out of the
+/// effects fragment. (A clause of an operation that resumes and moves the
+/// value is in.)
 const SHARE: &str = "linear struct Tx { id: u64 }
-effect Note { fn note(n: u64) }
 fn rollback(tx: Tx) { let Tx(i) = tx }
 fn begin() -> Tx { Tx { id: 1 } }
 fn run() {
     let tx = begin()
-    handle Note { fn note(n) { rollback(tx)
- resume(()) } } in note(1)
+    handle Fail { fn fail(m) { rollback(tx) } } in { fail(\"x\") }
 }
 ";
 
@@ -1645,7 +1644,7 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `run`: unproved: 1 of 2 bodies (borrowing 2, effects 1); body 0: effects: a linear value that another body shares"
+            "proof: `run`: unproved: 1 of 2 bodies (borrowing 2, effects 1); body 0: effects: a value that a local handler spares"
         ),
         "{}",
         out.text
@@ -1653,7 +1652,7 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
     let out = cmd(&["check", "--json", "--proof-coverage", &path]);
     assert!(
         out.text.contains(
-            "\"unproved\":{\"body\":0,\"certificate\":\"effects\",\"kind\":\"outside\",\"reason\":\"a linear value that another body shares\"}"
+            "\"unproved\":{\"body\":0,\"certificate\":\"effects\",\"kind\":\"outside\",\"reason\":\"a value that a local handler spares\"}"
         ),
         "{}",
         out.text
@@ -1668,7 +1667,7 @@ fn require_proof_refuses_a_body_with_no_effects_proof_with_w0709() {
     assert_eq!(out.code, 1, "{}", out.text);
     assert!(
         out.text.starts_with(
-            "error[W0709]: `run` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (a linear value that another body shares)"
+            "error[W0709]: `run` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (a value that a local handler spares)"
         ),
         "{}",
         out.text

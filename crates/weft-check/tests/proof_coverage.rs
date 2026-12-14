@@ -122,7 +122,9 @@ use weft_sema::Options;
 /// place, and the outer handle of `Rc<Rc<T>>` as handles of B1rc brought
 /// in 3 more (`33_rc_deps` `group_ret_s` and `receiver_field`,
 /// `184_rc_handle_copy` `main`).
-const BORROWING_BODIES: usize = 5009;
+/// Program 272 (a clause that moves a value of the site only on some paths)
+/// brought in its 25 bodies.
+const BORROWING_BODIES: usize = 5034;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -155,7 +157,10 @@ const BORROWING_BODIES: usize = 5009;
 /// `block_then_task`, `closure_then_task` and `clause_then_task`).
 /// A `resume` that passes up only what the handled body can do (the
 /// `rups` of a clause) brought in `270_rerun_clause_copy` `once_only`, body 1.
-const EFFECTS_BODIES: usize = 5246;
+/// A move in a clause of a value of the site (the facts give it at the
+/// `perform`) brought in `153_partial_linear` `clause_whole`, and program
+/// 272 brought in 20 more.
+const EFFECTS_BODIES: usize = 5267;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -230,7 +235,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// A version of a part of a parameter at the entry brought in one more (as
 /// for `BORROWING_BODIES`).
 /// More handles of B1rc brought in 3 more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4757;
+/// A move in a clause of a value of the site brought in one more, and
+/// program 272 brought in 20 more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4778;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -269,8 +276,10 @@ const PROVED_BODIES: usize = 4757;
 /// do,
 /// three more with the test of a variant of a `Kept` capture,
 /// one more with a version of a part of a parameter at the entry,
-/// three more with more handles of B1rc).
-const PROVED_FUNCTIONS: usize = 2358;
+/// three more with more handles of B1rc,
+/// one more with a move in a clause of a value of the site, and nine of
+/// program 272).
+const PROVED_FUNCTIONS: usize = 2368;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -369,11 +378,13 @@ const PROVED_FUNCTIONS: usize = 2358;
 /// More handles of B1rc (a handle in a field, a handle local with no
 /// handle place, the outer handle of `Rc<Rc<T>>`) moved `33_rc_deps`
 /// `group_ret_s` and `receiver_field` and `184_rc_handle_copy` `main` out.
+/// A move in a clause of a value of the site moved `153_partial_linear`
+/// `clause_whole` out.
 /// A violation in the report of the checker on the facts of a function is
 /// an error of the function (`proof::fn_has_error`): `231_resumed_fn_values`
 /// `main`, whose facts hold the bad copies of its callees, is correctly
 /// refused.
-const GAP_BODIES: usize = 9;
+const GAP_BODIES: usize = 8;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
