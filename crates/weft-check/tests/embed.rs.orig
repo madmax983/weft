@@ -1,0 +1,4771 @@
+//! The embedding check of track P stage P4 on the corpus
+//! (`docs/plan/p4-l2ir.md`, part 2).
+//!
+//! For each component of each corpus program in scope, the glue of sema
+//! (`weft_sema::factgen::embed::mirrors`) builds the mirror of the reference
+//! fragment of each body (the entry body, each closure body and each clause
+//! body: part 3, second step) from the IR and the facts. `gen` is `invalidated_at` of the
+//! checker on the facts (`weft_check::invalidated_at`, track P gap 1). It
+//! must be equal to `invalidated_at` of the Datalog spec. The verified check
+//! (`weft_verified::ir_embed::embed_errors`) must find no error on each
+//! mirror. Then `thm_ir_w0301_no_ub` of `proofs/link` applies to the body.
+//! The test prints the coverage: the components with each body in the
+//! fragment, of all, and the bodies in the fragment, of all.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use weft_check::{bridge, check_source};
+use weft_datalog::{evaluate, EvalOptions};
+use weft_facts::{FnFacts, NodeId, VarId};
+use weft_sema::Options;
+use weft_verified::ir_embed::{
+    accepts, embed_errors, EmbedBody, EmbedError, EmbedGroup, EmbedInstr,
+};
+use weft_verified::ir_held::{held_ok, mirror_homes};
+use weft_verified::ir_rc::{rc_ok, EmbedRc};
+use weft_verified::ir_refine::{ir_rest, refines, FactGraph, Refinement};
+
+/// `invalidated_at` of the spec on facts `f`.
+fn spec_invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
+    let out = evaluate(
+        bridge::spec(),
+        bridge::database(f),
+        EvalOptions { provenance: false },
+    )
+    .expect("the spec runs");
+    let id = |s: &str, p: char| -> u32 {
+        s.strip_prefix(p)
+            .and_then(|i| i.parse().ok())
+            .unwrap_or_else(|| panic!("an id `{s}`"))
+    };
+    out.tuples("invalidated_at")
+        .iter()
+        .map(|t| {
+            let v = out.display_value(t[0]);
+            let n = out.display_value(t[1]);
+            (VarId(id(&v, 'v')), NodeId(id(&n, 'n')))
+        })
+        .collect()
+}
+
+/// The variable that the instruction binds.
+const fn bound(i: &EmbedInstr) -> Option<usize> {
+    match i {
+        EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
+        | EmbedInstr::Child { dst, .. }
+        | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Load { dst, .. }
+        | EmbedInstr::Ret { dst, .. } => Some(*dst),
+        _ => None,
+    }
+}
+
+/// The variables that the instruction uses.
+fn used(i: &EmbedInstr) -> Vec<usize> {
+    match i {
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            args.iter().map(|a| a.0).collect()
+        }
+        EmbedInstr::Child { src, .. }
+        | EmbedInstr::Copy { src, .. }
+        | EmbedInstr::Read { src }
+        | EmbedInstr::Write { src } => vec![*src],
+        EmbedInstr::Load { src, held, .. } => vec![*src, *held],
+        _ => Vec::new(),
+    }
+}
+
+/// Adds a false end: a kill of variable `v` at a node (not the entry, where
+/// the kill of a parameter is allowed) before a node that uses `v`, where
+/// the node does not bind `v`. Then `v` is unbound at the
+/// use.
+fn add_a_false_end(m: &mut EmbedBody) -> bool {
+    for q in 0..m.nodes.len() {
+        for v in used(&m.nodes[q].instr) {
+            let pred = (0..m.nodes.len()).find(|&p| {
+                p != 0 && m.nodes[p].succs.contains(&q) && bound(&m.nodes[p].instr) != Some(v)
+            });
+            if let Some(p) = pred {
+                m.nodes[p].kill.push(v);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Removes the use of a variable at the first node whose instruction uses
+/// a variable: a `Call` argument, or the source of a `Child` or a `Copy`.
+fn drop_a_use(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        let v = match &node.instr {
+            EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+                args.first().map(|a| a.0)
+            }
+            EmbedInstr::Child { src, .. } | EmbedInstr::Copy { src, .. } => Some(*src),
+            _ => None,
+        };
+        if let Some(v) = v {
+            node.uses.retain(|&u| u != v);
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes the use of the held reference at the first `Load` whose held
+/// reference is not its source (`held` must be valid where the load copies
+/// it).
+fn drop_a_held_use(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        if let EmbedInstr::Load { src, held, .. } = node.instr {
+            if src != held {
+                node.uses.retain(|&u| u != held);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Changes the held reference of the first `Load` to its source, when the
+/// groups of the source are not covered by the groups of the destination:
+/// the check must see a group that does not fit the binding.
+fn bend_a_load(m: &mut EmbedBody) -> bool {
+    let groups = &m.groups;
+    for node in &mut m.nodes {
+        if let EmbedInstr::Load { dst, src, held } = node.instr {
+            let covered = groups.get(src).is_some_and(|gs| {
+                gs.iter().all(|g| {
+                    groups.get(dst).is_some_and(|ds| {
+                        ds.iter().any(|d| {
+                            d.root == g.root
+                                && if d.wild {
+                                    g.path.starts_with(&d.path)
+                                } else {
+                                    !g.wild && d.path == g.path
+                                }
+                        })
+                    })
+                })
+            });
+            if src != held && !covered {
+                node.instr = EmbedInstr::Load {
+                    dst,
+                    src,
+                    held: src,
+                };
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Puts a store into the slot of the first `Load` that passes
+/// `ir_held::held_ok` right before it: a predecessor of the load becomes a
+/// `Write` through the source of the load. The cell of the root of the
+/// source then can hold a different value at the load.
+fn store_before_a_load(m: &mut EmbedBody) -> bool {
+    let Some((n, src)) = m.nodes.iter().enumerate().find_map(|(n, d)| match d.instr {
+        EmbedInstr::Load { src, .. } => Some((n, src)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let Some(p) = m.nodes.iter().position(|d| d.succs.contains(&n)) else {
+        return false;
+    };
+    m.nodes[p].instr = EmbedInstr::Write { src };
+    true
+}
+
+/// Gives the first `Load` another held reference: a reference variable
+/// that is not its held reference, its source or its destination.
+fn swap_a_held(m: &mut EmbedBody) -> bool {
+    let nv = m.groups.len();
+    let clos = &m.clos;
+    for node in &mut m.nodes {
+        if let EmbedInstr::Load { dst, src, held } = node.instr {
+            let other = (0..nv).find(|&v| {
+                v != dst && v != src && v != held && clos.get(v).is_some_and(Option::is_none)
+            });
+            if let Some(o) = other {
+                node.instr = EmbedInstr::Load { dst, src, held: o };
+                return true;
+            }
+            return false;
+        }
+    }
+    false
+}
+
+/// Removes the invalidation of a variable at the first `Call` that
+/// invalidates it by rule 3 (a mutable argument above its group).
+fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
+    let groups = &m.groups;
+    let above = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
+    };
+    for node in &mut m.nodes {
+        // B1+: a `Free` invalidates each reference into its root.
+        if let EmbedInstr::Free { x } = node.instr {
+            let hit = node
+                .gen
+                .iter()
+                .position(|&v| groups.get(v).is_some_and(|g| g.iter().any(|g| g.root == x)));
+            if let Some(i) = hit {
+                node.gen.remove(i);
+                return true;
+            }
+            continue;
+        }
+        let (EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. }) = &node.instr else {
+            continue;
+        };
+        // One group of a mutable argument above one group of `v`.
+        let hit = node.gen.iter().position(|&v| {
+            groups.get(v).is_some_and(|gv| {
+                args.iter().any(|&(a, is_mut)| {
+                    is_mut
+                        && groups
+                            .get(a)
+                            .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| above(x, y))))
+                })
+            })
+        });
+        if let Some(i) = hit {
+            node.gen.remove(i);
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes from a variable with more than one group a group that a
+/// binding gives it (a variable with more than one place, B1m): the group
+/// of the place of a `Borrow` or a `BorrowPath`, or a group of the source
+/// of a `Child` (with the label) or a `Copy`.
+fn drop_a_bound_group(m: &mut EmbedBody) -> bool {
+    for node in &m.nodes {
+        let (dst, needed): (usize, Vec<(usize, Vec<u32>)>) = match &node.instr {
+            EmbedInstr::Borrow { dst, x } => (*dst, vec![(*x, Vec::new())]),
+            EmbedInstr::BorrowPath { dst, x, path } => (*dst, vec![(*x, path.clone())]),
+            EmbedInstr::Child { dst, src, label } => (
+                *dst,
+                m.groups.get(*src).map_or_else(Vec::new, |gs| {
+                    gs.iter()
+                        .map(|g| {
+                            let mut p = g.path.clone();
+                            p.push(*label);
+                            (g.root, p)
+                        })
+                        .collect()
+                }),
+            ),
+            EmbedInstr::Copy { dst, src } => (
+                *dst,
+                m.groups.get(*src).map_or_else(Vec::new, |gs| {
+                    gs.iter().map(|g| (g.root, g.path.clone())).collect()
+                }),
+            ),
+            _ => continue,
+        };
+        if let Some(gs) = m.groups.get_mut(dst) {
+            // A wildcard group can cover the dropped group: then the set
+            // still holds it.
+            if gs.len() > 1 && !gs.iter().any(|g| g.wild) {
+                let hit = gs
+                    .iter()
+                    .position(|g| needed.iter().any(|(r, p)| g.root == *r && g.path == *p));
+                // Two places of the variable can have one group (a variant
+                // payload is an inline step): then the set still holds it.
+                let twice = |i: usize| {
+                    gs.iter()
+                        .filter(|g| {
+                            gs.get(i)
+                                .is_some_and(|h| g.root == h.root && g.path == h.path)
+                        })
+                        .count()
+                        > 1
+                };
+                if let Some(i) = hit.filter(|&i| !twice(i)) {
+                    gs.remove(i);
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// B2+: the arguments that a node passes to a callee, with the captured
+/// references of the closure values that it runs.
+fn eff_args(m: &EmbedBody, i: &EmbedInstr) -> Vec<(usize, bool)> {
+    let caps = |c: usize| m.clos.get(c).cloned().flatten().unwrap_or_default();
+    match i {
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => args.clone(),
+        EmbedInstr::Invoke { clo, args } => [args.clone(), caps(*clo)].concat(),
+        EmbedInstr::CallClo { args, clos } => {
+            let mut r = args.clone();
+            for &c in clos {
+                r.extend(caps(c));
+            }
+            r
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The number of explicit arguments of a node: the first items of
+/// `eff_args`.
+fn explicit(i: &EmbedInstr) -> usize {
+    match i {
+        EmbedInstr::Call { args }
+        | EmbedInstr::CallRet { args, .. }
+        | EmbedInstr::Invoke { args, .. }
+        | EmbedInstr::CallClo { args, .. } => args.len(),
+        _ => 0,
+    }
+}
+
+/// Wildcard places: removes the invalidation of a reference with a
+/// wildcard group at the first call that invalidates it only by overlap. A
+/// mutable argument (not the reference itself) has a group at or below
+/// the base of a wildcard group of the reference, but no group strictly
+/// above a group of the reference.
+fn drop_an_overlap_gen(m: &mut EmbedBody) -> bool {
+    let strict = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
+    };
+    let overlap = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root
+            && if b.wild {
+                b.path.starts_with(&a.path) || a.path.starts_with(&b.path)
+            } else {
+                strict(a, b)
+            }
+    };
+    for n in 0..m.nodes.len() {
+        let instr = &m.nodes[n].instr;
+        if matches!(instr, EmbedInstr::Free { .. }) {
+            continue;
+        }
+        let args = eff_args(m, instr);
+        let nexp = explicit(instr);
+        let hit = m.nodes[n].gen.iter().position(|&v| {
+            let Some(gv) = m.groups.get(v) else {
+                return false;
+            };
+            if m.clos.get(v).is_some_and(Option::is_some) || !gv.iter().any(|g| g.wild) {
+                return false;
+            }
+            let by = |rule: &dyn Fn(&EmbedGroup, &EmbedGroup) -> bool| {
+                args.iter().enumerate().any(|(k, &(a, is_mut))| {
+                    is_mut
+                        && !(k < nexp && a == v)
+                        && m.groups
+                            .get(a)
+                            .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| rule(x, y))))
+                })
+            };
+            by(&overlap) && !by(&strict)
+        });
+        if let Some(i) = hit {
+            m.nodes[n].gen.remove(i);
+            return true;
+        }
+    }
+    false
+}
+
+/// B2+: removes the invalidation of a closure value at the first node
+/// that invalidates a captured group of it by rule 3 (a mutable argument
+/// above the group).
+fn drop_a_closure_gen(m: &mut EmbedBody) -> bool {
+    let above = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
+    };
+    for n in 0..m.nodes.len() {
+        let args = eff_args(m, &m.nodes[n].instr);
+        let hit = m.nodes[n].gen.iter().position(|&v| {
+            m.clos.get(v).cloned().flatten().is_some_and(|caps| {
+                caps.iter().any(|&(c, _)| {
+                    args.iter().any(|&(a, is_mut)| {
+                        is_mut
+                            && m.groups
+                                .get(a)
+                                .zip(m.groups.get(c))
+                                .is_some_and(|(ga, gc)| {
+                                    ga.iter().any(|x| gc.iter().any(|y| above(x, y)))
+                                })
+                    })
+                })
+            })
+        });
+        if let Some(i) = hit {
+            m.nodes[n].gen.remove(i);
+            return true;
+        }
+    }
+    false
+}
+
+/// B2+: removes the use of the closure value at the first node that runs
+/// one (an `Invoke`, or a `CallClo`).
+fn drop_a_closure_use(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        let c = match &node.instr {
+            EmbedInstr::Invoke { clo, .. } => Some(*clo),
+            EmbedInstr::CallClo { clos, .. } => clos.first().copied(),
+            _ => None,
+        };
+        if let Some(c) = c {
+            node.uses.retain(|&u| u != c);
+            return true;
+        }
+    }
+    false
+}
+
+/// Changes the path of the first borrow of a path of a local: one more
+/// label. The group of the bound reference no longer fits.
+fn bend_a_path(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        if let EmbedInstr::BorrowPath { path, .. } = &mut node.instr {
+            path.push(0);
+            return true;
+        }
+    }
+    false
+}
+
+/// B1+: a local that still exists after its `Free` (the locals of a
+/// successor are wrong).
+fn keep_a_freed_local(m: &mut EmbedBody) -> bool {
+    for n in 0..m.nodes.len() {
+        if let EmbedInstr::Free { x } = m.nodes[n].instr {
+            if let Some(&s) = m.nodes[n].succs.first() {
+                if let Some(cell) = m.live.get_mut(s).and_then(|row| row.get_mut(x)) {
+                    *cell = true;
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Translation validation (`ir_refine::refines`): a mutation of the mirror
+/// or of the map that loses a fact of the checker. Returns false when the
+/// body has no place for the mutation.
+fn lose_a_fact(kind: usize, g: &FactGraph, r: &mut Refinement, m: &mut EmbedBody) -> bool {
+    let at = |n: usize| r.node_of.get(n).copied().flatten();
+    let var = |v: usize| r.var_of.get(v).copied().flatten();
+    for (p, d) in g.nodes.iter().enumerate() {
+        let Some(x) = at(p) else { continue };
+        match kind {
+            // A use of the facts that the mirror node does not have.
+            0 => {
+                if let Some(i) = d.uses.iter().find_map(|&v| var(v)) {
+                    m.nodes[x].uses.retain(|&u| u != i);
+                    return true;
+                }
+            }
+            // An invalidation of the facts that the mirror node does not have.
+            1 => {
+                if let Some(i) = d.gen.iter().find_map(|&v| var(v)) {
+                    m.nodes[x].gen.retain(|&u| u != i);
+                    return true;
+                }
+            }
+            // A kill in the mirror that the facts do not have.
+            2 => {
+                if let Some(i) = (0..r.var_of.len())
+                    .filter(|v| !d.kill.contains(v))
+                    .find_map(var)
+                    .filter(|i| !m.nodes[x].kill.contains(i))
+                {
+                    m.nodes[x].kill.push(i);
+                    return true;
+                }
+            }
+            // An edge of the facts with no path in the mirror.
+            3 => {
+                if d.succs.iter().any(|&q| at(q).is_some()) {
+                    m.nodes[x].succs.clear();
+                    return true;
+                }
+            }
+            // A variable that the body uses and invalidates, with no mirror
+            // variable.
+            4 => {
+                let used = |v: usize| {
+                    g.nodes
+                        .iter()
+                        .enumerate()
+                        .any(|(n, e)| at(n).is_some() && e.uses.contains(&v))
+                };
+                if let Some(&v) = d.gen.iter().find(|&&v| var(v).is_some() && used(v)) {
+                    r.var_of[v] = None;
+                    return true;
+                }
+            }
+            // A node of the body that the map leaves out, with an edge into
+            // the body.
+            _ => {
+                if p != 0 && d.succs.iter().any(|&q| at(q).is_some()) {
+                    r.node_of[p] = None;
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The kinds of [`lose_a_fact`], as text.
+const LOST: [&str; 6] = [
+    "dropped uses",
+    "dropped invalidations",
+    "added kills",
+    "cut edges",
+    "unmapped variables",
+    "unmapped nodes",
+];
+
+#[test]
+fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("tests/programs"))
+        .expect("tests/programs exists")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    let (mut all, mut inside, mut with_refs, mut with_ends) = (0usize, 0usize, 0usize, 0usize);
+    // (bodies, bodies in the fragment), and the closure and clause bodies in it.
+    let (mut bodies, mut islands) = ((0usize, 0usize), 0usize);
+    let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    // The components where the gen sets of the checker and of the spec differ.
+    let mut gen_differs = Vec::new();
+    // (mutations made, mutations caught).
+    let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    let mut bent = (0usize, 0usize);
+    // Translation validation: (mirrors checked, mirrors that refine the
+    // facts), the mirrors that do not, and (made, caught) for each kind of
+    // lost fact.
+    let mut refined = (0usize, 0usize);
+    // The components whose nodes in no body have no W0301 error (`ir_rest`).
+    let mut rest = (0usize, 0usize);
+    let mut not_refined = Vec::new();
+    let mut lost = [(0usize, 0usize); 6];
+    // B2+: (bodies with a closure value, dropped closure invalidations made
+    // and caught, dropped closure uses made and caught).
+    let (mut with_clos, mut clo_gens, mut clo_uses) = (0usize, (0usize, 0usize), (0usize, 0usize));
+    // (bodies with a `Free`, with a `Free` of a borrowed root), and the
+    // freed locals that the mutation keeps (made, caught).
+    let (mut frees, mut kept) = ((0usize, 0usize), (0usize, 0usize));
+    // B1m: the bodies in the fragment with a reference with more than one
+    // group, and the dropped groups of a binding (made, caught).
+    let (mut multi, mut dropped) = (0usize, (0usize, 0usize));
+    // Wildcard places: the bodies in the fragment with a wildcard group,
+    // and the dropped invalidations by overlap (made, caught).
+    let (mut wild, mut overlaps) = (0usize, (0usize, 0usize));
+    // B1rc: (mirrors with a borrow through an `Rc` handle, mirrors that pass
+    // `rc_ok`), and the tables with no handle named (made, caught).
+    let (mut rcs, mut rc_cut) = ((0usize, 0usize), (0usize, 0usize));
+    // Loads (`EmbedInstr::Load`): the bodies with one, and the mutations of
+    // the held reference (a dropped use, a held reference that does not fit).
+    let (mut with_loads, mut held_uses, mut bent_loads) =
+        (0usize, (0usize, 0usize), (0usize, 0usize));
+    // The held reference of each load (`ir_held::held_ok`): (bodies with a
+    // load that pass `embed_errors` and `accepts`, bodies that pass), and the mutations (a store before the load,
+    // another held reference: made, caught).
+    let (mut held_checked, mut stored, mut swapped) =
+        ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    for path in paths {
+        if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
+            continue;
+        }
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        if !c
+            .analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope)
+        {
+            continue;
+        }
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
+        let Ok(comps) = comps else {
+            continue;
+        };
+        for comp in &comps {
+            all += 1;
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            if gen != spec_invalidated_at(&comp.facts) {
+                gen_differs.push(format!("{name}: `{}`", comp.facts.name));
+            }
+            let ms = match weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) {
+                Err(why) => {
+                    *reasons.entry(why).or_default() += 1;
+                    continue;
+                }
+                Ok(ms) => ms,
+            };
+            let mut whole = true;
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            let mut cover = vec![false; comp.facts.nodes.len()];
+            for p in ms.iter().flat_map(|m| &m.nodes) {
+                cover[p.index()] = true;
+            }
+            rest.0 += 1;
+            rest.1 += usize::from(ir_rest(&graph, &cover));
+            for (k, one) in ms.iter().enumerate() {
+                bodies.0 += 1;
+                let m = match &one.mirror {
+                    Err(why) => {
+                        whole = false;
+                        if std::env::var("EMBED_WHY").is_ok_and(|w| w == *why) {
+                            eprintln!("why: {name} `{}` body {k}", comp.facts.name);
+                        }
+                        *reasons.entry(why).or_default() += 1;
+                        continue;
+                    }
+                    Ok(m) => m,
+                };
+                bodies.1 += 1;
+                with_clos += usize::from(m.clos.iter().any(Option::is_some));
+                islands += usize::from(k > 0);
+                with_refs += usize::from(!m.groups.is_empty());
+                multi += usize::from(m.groups.iter().any(|g| g.len() > 1));
+                wild += usize::from(m.groups.iter().flatten().any(|g| g.wild));
+                // B1rc: each mirror with a borrow through an `Rc` handle passes
+                // `rc_ok`. With no handle named for its nodes, the borrow names
+                // a group root, and `rc_ok` must reject it.
+                if one.rc.through.iter().any(Option::is_some) {
+                    rcs.0 += 1;
+                    rcs.1 += usize::from(rc_ok(m, &one.rc));
+                    let cut = EmbedRc {
+                        root: one.rc.root.clone(),
+                        handle: one.rc.handle.clone(),
+                        through: vec![None; one.rc.through.len()],
+                    };
+                    rc_cut.0 += 1;
+                    rc_cut.1 += usize::from(!rc_ok(m, &cut));
+                }
+                with_ends += usize::from(
+                    m.nodes
+                        .iter()
+                        .skip(1)
+                        .any(|d| d.kill.iter().any(|&v| bound(&d.instr) != Some(v))),
+                );
+                let freed: Vec<usize> = m
+                    .nodes
+                    .iter()
+                    .filter_map(|d| match d.instr {
+                        EmbedInstr::Free { x } => Some(x),
+                        _ => None,
+                    })
+                    .collect();
+                frees.0 += usize::from(!freed.is_empty());
+                frees.1 += usize::from(m.groups.iter().flatten().any(|g| freed.contains(&g.root)));
+                let errs = embed_errors(m);
+                if !errs.is_empty() {
+                    failures.push(format!("{name}: `{}` body {k}: {errs:?}", comp.facts.name));
+                }
+                // The mutations: the check must see a fact that is gone.
+                let again = || {
+                    weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+                        .expect("the mirrors are the same")
+                        .swap_remove(k)
+                        .mirror
+                        .expect("the mirror is the same")
+                };
+                refined.0 += 1;
+                if refines(
+                    &graph,
+                    m,
+                    &weft_sema::factgen::embed::refinement(&graph, one)
+                        .expect("the map is in range"),
+                ) {
+                    refined.1 += 1;
+                } else {
+                    not_refined.push(format!("{name}: `{}` body {k}", comp.facts.name));
+                }
+                for (kind, n) in lost.iter_mut().enumerate() {
+                    let mut m = again();
+                    let mut r = weft_sema::factgen::embed::refinement(&graph, one)
+                        .expect("the map is in range");
+                    if lose_a_fact(kind, &graph, &mut r, &mut m) {
+                        n.0 += 1;
+                        n.1 += usize::from(!refines(&graph, &m, &r));
+                    }
+                }
+                let mut m = again();
+                if add_a_false_end(&mut m) {
+                    killed.0 += 1;
+                    killed.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                with_loads += usize::from(
+                    again()
+                        .nodes
+                        .iter()
+                        .any(|d| matches!(d.instr, EmbedInstr::Load { .. })),
+                );
+                let m = again();
+                if m.nodes
+                    .iter()
+                    .any(|d| matches!(d.instr, EmbedInstr::Load { .. }))
+                    && embed_errors(&m).is_empty()
+                    && accepts(&m)
+                {
+                    held_checked.0 += 1;
+                    if held_ok(&m, &one.homes) {
+                        held_checked.1 += 1;
+                        let mut m = again();
+                        if store_before_a_load(&mut m) {
+                            stored.0 += 1;
+                            stored.1 += usize::from(!held_ok(&m, &one.homes));
+                        }
+                        let mut m = again();
+                        if swap_a_held(&mut m) {
+                            swapped.0 += 1;
+                            swapped.1 += usize::from(!held_ok(&m, &one.homes));
+                        }
+                    }
+                }
+                let mut m = again();
+                if drop_a_held_use(&mut m) {
+                    held_uses.0 += 1;
+                    held_uses.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if bend_a_load(&mut m) {
+                    bent_loads.0 += 1;
+                    bent_loads.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_use(&mut m) {
+                    used.0 += 1;
+                    used.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if bend_a_path(&mut m) {
+                    bent.0 += 1;
+                    bent.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if keep_a_freed_local(&mut m) {
+                    kept.0 += 1;
+                    kept.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_closure_gen(&mut m) {
+                    clo_gens.0 += 1;
+                    clo_gens.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_closure_use(&mut m) {
+                    clo_uses.0 += 1;
+                    clo_uses.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_needed_gen(&mut m) {
+                    gens.0 += 1;
+                    gens.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_an_overlap_gen(&mut m) {
+                    overlaps.0 += 1;
+                    overlaps.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_bound_group(&mut m) {
+                    dropped.0 += 1;
+                    dropped.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+            }
+            inside += usize::from(whole);
+        }
+    }
+    eprintln!(
+        "{inside} of {all} components in the fragment; {} of {} bodies ({islands} closure or \
+         clause bodies, {with_refs} with references, {with_ends} with the end of a version)",
+        bodies.1, bodies.0
+    );
+    eprintln!(
+        "B1rc: {} bodies with a borrow through a handle, {} pass `rc_ok`; mutations caught: {} \
+         of {} tables with no handle named",
+        rcs.0, rcs.1, rc_cut.1, rc_cut.0
+    );
+    eprintln!(
+        "B1+: {} bodies with a free, {} with a free of a borrowed root",
+        frees.0, frees.1
+    );
+    eprintln!(
+        "B1m: {multi} bodies with a reference with more than one place; mutations caught: {} of \
+         {} dropped groups of a binding",
+        dropped.1, dropped.0
+    );
+    eprintln!(
+        "wildcard places: {wild} bodies with a wildcard group; mutations caught: {} of {} \
+         dropped invalidations by overlap",
+        overlaps.1, overlaps.0
+    );
+    eprintln!(
+        "loads: {with_loads} bodies with a load; mutations caught: {} of {} dropped uses of the \
+         held reference, {} of {} held references that do not fit",
+        held_uses.1, held_uses.0, bent_loads.1, bent_loads.0
+    );
+    eprintln!(
+        "held references: {} of {} accepted bodies with a load pass `held_ok`; mutations caught: {} of {} \
+         stores before a load, {} of {} other held references",
+        held_checked.1, held_checked.0, stored.1, stored.0, swapped.1, swapped.0
+    );
+    for (why, n) in &reasons {
+        eprintln!("  out: {n:4} {why}");
+    }
+    eprintln!(
+        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped \
+         invalidations, {} of {} bent paths, {} of {} kept freed locals",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0, bent.1, bent.0, kept.1, kept.0
+    );
+    eprintln!(
+        "B2+: {with_clos} bodies with a closure value; mutations caught: {} of {} dropped \
+         closure invalidations, {} of {} dropped closure uses",
+        clo_gens.1, clo_gens.0, clo_uses.1, clo_uses.0
+    );
+    eprintln!(
+        "translation validation: {} of {} mirrors refine the facts; mutations caught: {}",
+        refined.1,
+        refined.0,
+        LOST.iter()
+            .zip(&lost)
+            .map(|(what, n)| format!("{} of {} {what}", n.1, n.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(
+        not_refined.is_empty(),
+        "a mirror does not refine the facts of the checker:\n{}",
+        not_refined.join("\n")
+    );
+    assert!(refined.0 >= 5301, "only {} mirrors checked", refined.0);
+    // No component of the corpus has a W0301 error at a node in no body.
+    eprintln!(
+        "nodes in no body: {} of {} components have no W0301 error there",
+        rest.1, rest.0
+    );
+    assert_eq!(rest.0, rest.1, "a W0301 error at a node in no body");
+    for (what, n) in LOST.iter().zip(&lost) {
+        assert_eq!(
+            n.0, n.1,
+            "a lost fact that the validation does not see: {what}"
+        );
+        assert!(n.0 >= 10, "too few mutations: {what}");
+    }
+    assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
+    assert_eq!(
+        overlaps.0, overlaps.1,
+        "a dropped invalidation by overlap that the check does not see"
+    );
+    assert!(wild >= 102, "only {wild} bodies with a wildcard group");
+    assert_eq!(
+        rcs.0, rcs.1,
+        "a mirror with a borrow through a handle fails `rc_ok`"
+    );
+    assert_eq!(
+        rc_cut.0, rc_cut.1,
+        "a borrow of a group root that `rc_ok` does not see"
+    );
+    assert!(
+        rcs.0 >= 37,
+        "only {} bodies with a borrow through a handle",
+        rcs.0
+    );
+    assert!(overlaps.0 >= 11, "too few invalidations by overlap");
+    assert_eq!(
+        dropped.0, dropped.1,
+        "a dropped group of a binding that the check does not see"
+    );
+    assert_eq!(
+        clo_gens.0, clo_gens.1,
+        "a dropped closure invalidation that the check does not see"
+    );
+    assert_eq!(
+        clo_uses.0, clo_uses.1,
+        "a dropped closure use that the check does not see"
+    );
+    assert!(
+        with_clos >= 512,
+        "only {with_clos} bodies with a closure value"
+    );
+    assert!(clo_uses.0 > 100, "too few runs of a closure value");
+    assert!(bent.0 > 20, "too few borrows of a path of a local");
+    assert_eq!(
+        kept.0, kept.1,
+        "a kept freed local that the check does not see"
+    );
+    assert!(kept.0 > 100, "too few frees");
+    assert_eq!(
+        killed.0, killed.1,
+        "a false end that the check does not see"
+    );
+    assert_eq!(used.0, used.1, "a dropped use that the check does not see");
+    assert_eq!(
+        gens.0, gens.1,
+        "a dropped invalidation that the check does not see"
+    );
+    assert!(killed.0 > 20 && used.0 > 20, "too few mutations");
+    assert_eq!(
+        held_uses.0, held_uses.1,
+        "a dropped use of a held reference that the check does not see"
+    );
+    assert_eq!(
+        bent_loads.0, bent_loads.1,
+        "a held reference that does not fit that the check does not see"
+    );
+    assert!(with_loads >= 32, "only {with_loads} bodies with a load");
+    assert_eq!(
+        stored.0, stored.1,
+        "a store before a load that `held_ok` does not see"
+    );
+    assert_eq!(
+        swapped.0, swapped.1,
+        "another held reference that `held_ok` does not see"
+    );
+    assert!(
+        held_checked.1 + 1 >= held_checked.0 && stored.0 >= 15 && swapped.0 >= 10,
+        "too few loads that pass `held_ok`: {held_checked:?}, {stored:?}, {swapped:?}"
+    );
+    assert!(
+        clo_gens.0 > 10,
+        "too few runs that invalidate a closure value"
+    );
+    assert!(
+        gen_differs.is_empty(),
+        "the gen sets of the checker and of the spec differ:\n{}",
+        gen_differs.join("\n")
+    );
+    assert!(
+        failures.is_empty(),
+        "the embedding check fails:\n{}",
+        failures.join("\n")
+    );
+    assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
+    assert!(inside >= 2891, "only {inside} components in the fragment");
+    assert!(
+        islands >= 2398,
+        "only {islands} closure or clause bodies in the fragment"
+    );
+    assert!(
+        with_refs >= 2685,
+        "only {with_refs} components with references"
+    );
+}
+
+/// Wildcard places (`docs/plan/core-ir.md`, "Borrowing model: wildcard
+/// places as built"): `cur` walks down the list, so its place is the
+/// wildcard place `head..` (some place at or below `head`). The mirror of
+/// `set_last` has a wildcard group, passes the check, and the checker
+/// accepts its facts. So `thm_ir_w0301_no_ub` covers the body.
+#[test]
+fn a_wildcard_place_is_in_the_fragment() {
+    let src = "struct Node { val: u64, next: Vec<Node> }
+
+fn set_last(head: &Node, x: u64) / mut(head..) {
+    let cur = head
+    while cur.next.len() > 0 {
+        cur = &cur.next[0]
+    }
+    cur.val = x
+    print(cur.val)
+}
+
+fn main() {}
+";
+    let c = check_source("wild.wf", src, Options::from_markers(src));
+    assert!(c.diags.is_empty(), "{:?}", c.diags);
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "set_last")
+        .expect("a component of `set_last`");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    assert_eq!(gen, spec_invalidated_at(&comp.facts));
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let m = ms[0]
+        .mirror
+        .as_ref()
+        .expect("`set_last` is in the fragment");
+    assert!(m.groups.iter().flatten().any(|g| g.wild), "{m:?}");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    assert!(accepts(m));
+}
+
+/// The `in` form of ADR 0005 (`proofs/link/README.md`, the old gap of
+/// `ret_ok`): `pick` changes `w.entities` and returns a reference in
+/// `w.entities[]`. The call invalidates its argument `x`, but the result is
+/// valid. The mirror of `main` is in the fragment, its call has a result
+/// whose argument the call invalidates, and it passes the check. So
+/// `thm_ir_w0301_no_ub` covers the program.
+#[test]
+fn the_in_form_result_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+
+fn pick(w: &World, e: &Entity in w.entities[]) -> &Entity in w.entities[] / mut(w.entities) {
+    e
+}
+
+fn add(w: &World) / mut(w.entities) {
+    w.entities.push(Entity { hp: 5 })
+}
+
+fn main() {
+    let w = World { entities: Vec.new() }
+    let wr = &w
+    add(wr)
+    let x = &wr.entities[0]
+    let r = pick(wr, x)
+    print(r.hp)
+}
+";
+    let c = check_source("in_form.wf", src, Options::from_markers(src));
+    assert!(c.diags.is_empty(), "{:?}", c.diags);
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "main")
+        .expect("a component of `main`");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    assert_eq!(gen, spec_invalidated_at(&comp.facts));
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let m = ms[0].mirror.as_ref().expect("`main` is in the fragment");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    let call = m
+        .nodes
+        .iter()
+        .find_map(|d| match &d.instr {
+            EmbedInstr::CallRet { args, arg, up, .. } => Some((d, args, *arg, *up)),
+            _ => None,
+        })
+        .expect("a call with a result");
+    let (d, args, arg, up) = call;
+    // The call invalidates the argument of the result (`x`), and the
+    // anchor of the result is above it.
+    assert!(d.gen.contains(&args[arg].0), "{m:?}");
+    assert!(up > 0);
+    assert!(m
+        .nodes
+        .iter()
+        .any(|d| matches!(d.instr, EmbedInstr::Ret { .. })));
+}
+
+/// B2+ (track P stage P8, part 2): the glue gives the closure values of a
+/// body. `grow` makes a closure value that changes `w.entities` through the
+/// captured reference `es`, runs it, gives it to `run`, copies it and runs
+/// the copy. The mirror has a `MkClosure`, an `Invoke`, a `CallClo` and a
+/// `CopyClo`, the captured reference is mutable, and the mirror passes the
+/// check. In `bad` the run of the closure value invalidates `first`: the
+/// mirror passes the embedding check, and its facts have a use of an
+/// invalid reference, as the checker says (W0301).
+#[test]
+fn closure_values_are_in_the_fragment() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn run(f: fn()) { f() }
+fn grow(w: &World) / mut(w.entities) {
+    let es = &w.entities
+    let f = || es.push(Entity { hp: 1 })
+    f()
+    run(f)
+    let g = f
+    g()
+}
+fn bad(w: &World) / mut(w.entities) {
+    let es = &w.entities
+    let first = &w.entities[0]
+    let f = || es.clear()
+    f()
+    print(first.hp)
+}
+fn main() {}
+";
+    let c = check_source("clos.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let mirror = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|k| k.facts.name == name)
+            .expect("a component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+            .expect("the mirrors")
+            .swap_remove(0)
+            .mirror
+            .expect("the entry body is in the fragment")
+    };
+    let m = mirror("grow");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    let has = |p: fn(&EmbedInstr) -> bool| m.nodes.iter().any(|d| p(&d.instr));
+    assert!(has(
+        |i| matches!(i, EmbedInstr::MkClosure { caps, .. } if caps.iter().all(|c| c.1))
+    ));
+    assert!(has(|i| matches!(i, EmbedInstr::Invoke { .. })));
+    assert!(has(
+        |i| matches!(i, EmbedInstr::CallClo { clos, .. } if clos.len() == 1)
+    ));
+    assert!(has(|i| matches!(i, EmbedInstr::CopyClo { .. })));
+    let m = mirror("bad");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(!accepts(&m), "{m:?}");
+    assert!(c.diags.iter().any(|d| d.code == "W0301"), "{:?}", c.diags);
+}
+
+/// The mirrors of the bodies of one component: for each body the number
+/// of its fact nodes and its mirror.
+type BodyMirrors = Vec<(usize, Result<EmbedBody, &'static str>)>;
+
+/// The mirrors of the components of `src`, by the name of each component,
+/// and the codes of the diagnostics.
+fn mirrors_of(src: &str) -> (Vec<(String, BodyMirrors)>, Vec<String>) {
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let codes = c.diags.iter().map(|d| d.code.to_string()).collect();
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let out = comps
+        .iter()
+        .map(|comp| {
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+                .expect("the mirrors")
+                .into_iter()
+                .map(|m| (m.nodes.len(), m.mirror))
+                .collect();
+            (comp.facts.name.clone(), ms)
+        })
+        .collect();
+    (out, codes)
+}
+
+/// Track P, the borrowing fragment as built (`docs/plan/core-ir.md` 6):
+/// the glue encodings with the existing instructions.
+///
+/// - `temp_ok`, `temp_bad`: a call changes the local `v` in place (the
+///   clause of the local handler runs at the call). The mirror puts a new
+///   node before the call: a `Borrow` of `v` into a new reference, which the
+///   call gets as a mutable argument. In `temp_bad` the call invalidates
+///   `r`: the mirror passes the embedding check and `accepts` rejects it,
+///   as the checker does (W0301).
+/// - `tested`: the test of a variant binds the `W` variable as a borrow of
+///   the variant place (a `Borrow`, with no `&` in the source).
+/// - `held`: a tuple with one reference and a copy of its part are `Copy`s,
+///   and a borrow through the reference of the part is a `Child`.
+/// - `scoped`: the `scope` node binds the capability as a `Borrow` of the
+///   capability local; new nodes start the local before the scope and end
+///   it on the abort edge.
+/// - `kept`: a closure body borrows through a `Kept` capture of a reference.
+#[test]
+fn the_glue_encodings_with_the_existing_instructions_are_in_the_fragment() {
+    let src = "effect Tick { fn tick() }
+struct World { entities: Vec<u64> }
+fn work(n: u64) { tick() }
+fn apply(f: fn(u64), n: u64) { f(n) }
+fn temp_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        apply(work, 1)
+        let r = &v[0]
+        print(r + 0)
+    }
+}
+fn temp_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(work, 1)
+        print(r + 0)   //~ W0301
+    }
+}
+fn tested(o: Option<u64>) {
+    match o {
+        Some(x) => print(x),
+        None => print(0),
+    }
+}
+fn held(v: &Vec<u64>) {
+    let t = (v, 1)
+    let r = t.0
+    print(r[0])
+    let e = &t.0[0]
+    print(e)
+}
+fn scoped(v: &Vec<u64>) / async, par {
+    scope { s =>
+        let go = || s.spawn(|| v.len())
+        go()
+    }
+}
+fn kept(w: &World) {
+    let f = || { let es = &w.entities
+        print(es.len()) }
+    f()
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let body = |name: &str, k: usize| -> (usize, &EmbedBody) {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let (n, m) = &ms[k];
+        let m = m
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` body {k} is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        (*n, m)
+    };
+    // A new borrow before a call that changes a local in place.
+    for (name, ok) in [("temp_ok", true), ("temp_bad", false)] {
+        let (facts, m) = body(name, 0);
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        let fresh = m
+            .nodes
+            .iter()
+            .enumerate()
+            .skip(facts)
+            .find_map(|(k, d)| match d.instr {
+                EmbedInstr::Borrow { dst, .. } => Some((k, dst)),
+                _ => None,
+            });
+        let (k, t) = fresh.expect("a new borrow");
+        let call = m.nodes[k].succs[0];
+        assert!(
+            matches!(&m.nodes[call].instr, EmbedInstr::Call { args } if args.contains(&(t, true))),
+            "{name}: {m:?}"
+        );
+    }
+    let has = |m: &EmbedBody, p: &dyn Fn(&EmbedInstr) -> bool| m.nodes.iter().any(|d| p(&d.instr));
+    let (_, m) = body("tested", 0);
+    assert!(accepts(m));
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Borrow { .. })), "{m:?}");
+    let (_, m) = body("held", 0);
+    assert!(accepts(m));
+    let copies = m
+        .nodes
+        .iter()
+        .filter(|d| matches!(d.instr, EmbedInstr::Copy { .. }))
+        .count();
+    assert!(copies >= 2, "{m:?}");
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Child { .. })), "{m:?}");
+    let (facts, m) = body("scoped", 0);
+    assert!(accepts(m));
+    let added: Vec<&EmbedInstr> = m.nodes.iter().skip(facts).map(|d| &d.instr).collect();
+    assert!(
+        added.iter().any(|i| matches!(i, EmbedInstr::Alloc { .. })),
+        "{m:?}"
+    );
+    assert!(
+        added.iter().any(|i| matches!(i, EmbedInstr::Free { .. })),
+        "{m:?}"
+    );
+    let (_, m) = body("kept", 1);
+    assert!(accepts(m));
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Copy { .. })), "{m:?}");
+}
+
+/// Track P, closure values in a struct or a tuple (`docs/plan/core-ir.md`
+/// 6): a value that holds one closure value and no other reference is a
+/// copy of that closure value (`CopyClo`).
+///
+/// - `field_ok`, `field_bad`: a struct with a closure, a copy of its field
+///   and a run of the copy. In `field_bad` the run invalidates `first`: the
+///   mirror passes the embedding check and `accepts` rejects it, as the
+///   checker does (W0301).
+/// - `tuple_ok`: a tuple with a closure and a number. The read of the
+///   number runs nothing (`Nop`).
+/// - `part_ok`: a write of a closure into the field of a struct.
+/// - `kept_ok`: a closure keeps the struct (a `Kept` capture). It holds no
+///   reference: each run gets the closure value of the struct too
+///   (`CallClo`). The closure body runs a copy of the field.
+#[test]
+fn a_closure_value_in_a_struct_or_a_tuple_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+struct H { f: fn() }
+struct HH { h: H, n: u64 }
+fn field_ok(w: &World) / mut(w.entities) {
+    let h = H { f: || w.entities.push(Entity { hp: 1 }) }
+    let g = h.f
+    g()
+}
+fn field_bad(w: &World) / mut(w.entities) {
+    let first = &w.entities[0]
+    let h = H { f: || w.entities.push(Entity { hp: 1 }) }
+    let g = h.f
+    g()
+    print(first.hp)   //~ W0301
+}
+fn tuple_ok(w: &World) / mut(w.entities) {
+    let first = &w.entities[0]
+    print(first.hp)
+    let t = (|| w.entities.push(Entity { hp: 1 }), 1)
+    let (h, n) = t
+    h()
+    print(n)
+}
+fn part_ok(w: &World) / mut(w.entities) {
+    let h = H { f: || print(0) }
+    h.f = || w.entities.push(Entity { hp: 1 })
+    let g = h.f
+    g()
+}
+fn kept_ok(w: &World) / mut(w.entities) {
+    let hh = HH { h: H { f: || w.entities.push(Entity { hp: 1 }) }, n: 1 }
+    let k = || { let g = hh.h.f
+        g() }
+    k()
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let body = |name: &str, k: usize| -> &EmbedBody {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let m = ms[k]
+            .1
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` body {k} is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        m
+    };
+    let has = |m: &EmbedBody, p: &dyn Fn(&EmbedInstr) -> bool| m.nodes.iter().any(|d| p(&d.instr));
+    let copies = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::CopyClo { .. }))
+            .count()
+    };
+    for (name, ok) in [
+        ("field_ok", true),
+        ("field_bad", false),
+        ("tuple_ok", true),
+        ("part_ok", true),
+    ] {
+        let m = body(name, 0);
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        assert!(copies(m) >= 2, "{name}: {m:?}");
+        assert!(
+            has(m, &|i| matches!(i, EmbedInstr::Invoke { .. })),
+            "{name}: {m:?}"
+        );
+    }
+    let m = body("tuple_ok", 0);
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Nop)), "{m:?}");
+    let m = body("kept_ok", 0);
+    assert!(accepts(m), "{m:?}");
+    assert!(
+        has(
+            m,
+            &|i| matches!(i, EmbedInstr::MkClosure { caps, .. } if caps.is_empty())
+        ),
+        "{m:?}"
+    );
+    assert!(
+        has(
+            m,
+            &|i| matches!(i, EmbedInstr::CallClo { clos, .. } if clos.len() == 2)
+        ),
+        "{m:?}"
+    );
+    for k in 1..comps
+        .iter()
+        .find(|c| c.0 == "kept_ok")
+        .map_or(0, |c| c.1.len())
+    {
+        assert!(accepts(body("kept_ok", k)), "kept_ok body {k}");
+    }
+}
+
+/// Track P, function-value results (`docs/plan/core-ir.md` 6): a call
+/// whose result no argument is above. The callee gives a reference that is
+/// valid when it returns, into a group of the result, so the `Ret` node
+/// gets a new reference there.
+///
+/// - `fresh_vec`: `Vec.new()` for a vector of closures that capture `st`.
+///   The result has one group, so the `Ret` node is a `Borrow`.
+/// - `pick`: a function value of a parameter returns a function value. The
+///   result has a wildcard group (a place of the caller), so a new
+///   parameter gets the groups and the `Ret` node copies it.
+/// - `run_ok`, `run_bad`: a run of a closure value with a result (an
+///   `Invoke` and a `Ret` node). In `run_bad` the push invalidates the
+///   result: the mirror passes the embedding check and `accepts` rejects
+///   it, as the checker does (W0301).
+#[test]
+fn a_result_with_no_argument_above_it_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+struct Stats { count: u64 }
+fn twice(g: fn()) {
+    g()
+    g()
+}
+fn fresh_vec(st: &Stats) / mut(st) {
+    let v = Vec.new()
+    v.push(|| { st.count += 1 })
+    twice(v[0])
+}
+fn pick(f: fn() -> fn()) -> Option<fn()> { Some(f()) }
+fn run_ok(world: &World) {
+    let f = || &world.entities[0]
+    print(f().hp)
+}
+fn run_bad(world: &World) / mut(world.entities) {
+    let f = || &world.entities[0]
+    let r = f()
+    world.entities.push(Entity { hp: 1 })
+    print(r.hp)   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let body = |name: &str| -> (usize, &EmbedBody) {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let (n, m) = &ms[0];
+        let m = m
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        (*n, m)
+    };
+    // No node of these mirrors is a `CallRet` or a `Ret`.
+    let no_ret = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .all(|d| !matches!(d.instr, EmbedInstr::CallRet { .. } | EmbedInstr::Ret { .. }))
+    };
+    let (_, m) = body("fresh_vec");
+    assert!(accepts(m), "{m:?}");
+    assert!(no_ret(m), "{m:?}");
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::Borrow { .. })),
+        "{m:?}"
+    );
+    let (_, m) = body("pick");
+    assert!(accepts(m), "{m:?}");
+    assert!(no_ret(m), "{m:?}");
+    let t = *m.params.last().expect("a new parameter");
+    assert!(m.groups[t].iter().any(|g| g.wild), "{m:?}");
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::Copy { src, .. } if src == t)),
+        "{m:?}"
+    );
+    for (name, ok) in [("run_ok", true), ("run_bad", false)] {
+        let (_, m) = body(name);
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        assert!(no_ret(m), "{name}: {m:?}");
+        assert!(
+            m.nodes
+                .iter()
+                .any(|d| matches!(d.instr, EmbedInstr::Invoke { .. })),
+            "{name}: {m:?}"
+        );
+    }
+}
+
+/// Track P, "no version fits the binding" as built (`docs/plan/core-ir.md`
+/// 6, "Chains, elements and copies that the mirror does not follow as
+/// built"): more glue encodings with the existing instructions.
+///
+/// - `deep_ok`, `deep_bad`: `&v[0].kids[0].hp` through a reference goes
+///   into two child groups. The mirror puts a new node before the borrow: a
+///   `Child` into a new reference, and the borrow is a `Child` of it. In
+///   `deep_bad` the clear invalidates `r`: the mirror passes the embedding
+///   check and `accepts` rejects it, as the checker does (W0301).
+/// - `payload`: the facts give no step to the field of the payload of a
+///   variant with one field, so `&m.state.Running.0` is a `Copy` of `m`.
+/// - `element`: `copy rs[0]` of a vector of references is a `Copy` of the
+///   variable of the vector.
+/// - `clause_copy`: a clause copies its parameter `g`, a function value
+///   that captures `r`. The facts give `g` no place, so a new parameter
+///   with the places of the copy stands for its value.
+/// - `two_roots`: `Vec.new()` for a vector of references into two locals
+///   that the body starts: a choice of two borrows (no new parameter can
+///   point into a local that does not exist at the entry).
+#[test]
+fn chains_elements_and_untracked_copies_are_in_the_fragment() {
+    let src = "enum State { Idle, Running(Vec<u64>) }
+struct Machine { state: State, score: u64 }
+struct Entity { hp: i32, kids: Vec<Entity> }
+struct H { f: fn() }
+effect Run { fn run(g: fn()) }
+fn noop() {}
+fn deep_ok(v: &Vec<Entity>) {
+    let r = &v[0].kids[0].hp
+    print(r)
+}
+fn deep_bad(v: &Vec<Entity>) / mut(v..) {
+    let r = &v[0].kids[0].hp
+    v[0].kids.clear()
+    print(r)   //~ W0301
+}
+fn payload(m: &Machine) / mut(m.score) {
+    match m.state {
+        Running(v) => {
+            m.score += 1
+            print(v.len())
+        }
+        _ => {}
+    }
+}
+fn element(v: &Vec<Entity>) {
+    let rs = Vec.new()
+    rs.push(&v[0])
+    let r = rs[0]
+    print(r.hp)
+}
+fn mk(h: fn()) -> fn() / Run { || run(h) }
+fn clause_copy() / async {
+    let v = Vec.new()
+    v.push(1)
+    let h = H { f: noop }
+    handle Run { fn run(g) { h.f = g
+        resume(()) } } in {
+        let r = &v[0]
+        let c = mk(|| print(0))
+        scope { s => c = mk(|| print(r)) }
+        c()
+    }
+    let x = h.f
+    x()
+    v.clear()
+}
+fn ent(n: i32) -> Entity { Entity { hp: n, kids: Vec.new() } }
+fn top_only(out: &Vec<&Vec<&Entity>>) / mut(out) { out.clear() }
+fn two_roots() {
+    let w = Vec.new()
+    w.push(ent(2))
+    let inner = Vec.new()
+    inner.push(&w[0])
+    let out = Vec.new()
+    out.push(&inner)
+    top_only(&out)
+    print(inner[0].hp)
+}
+fn main() / async {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let all = |name: &str| -> Vec<&EmbedBody> {
+        comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .iter()
+            .map(|(_, m)| {
+                let m = m
+                    .as_ref()
+                    .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+                assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+                m
+            })
+            .collect()
+    };
+    let children = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::Child { .. }))
+            .count()
+    };
+    for (name, ok) in [("deep_ok", true), ("deep_bad", false)] {
+        let m = all(name)[0];
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        assert!(children(m) >= 2, "{name}: {m:?}");
+    }
+    for name in ["payload", "element"] {
+        let m = all(name)[0];
+        assert!(accepts(m), "{name}: {m:?}");
+        assert!(
+            m.nodes
+                .iter()
+                .any(|d| matches!(d.instr, EmbedInstr::Copy { .. })),
+            "{name}: {m:?}"
+        );
+    }
+    // The clause body: the copy of `g` is a `Copy` of a new parameter.
+    let ms = &comps
+        .iter()
+        .find(|c| c.0 == "clause_copy")
+        .expect("the component")
+        .1;
+    assert!(
+        ms.iter().filter_map(|(_, m)| m.as_ref().ok()).any(|m| {
+            embed_errors(m).is_empty()
+                && accepts(m)
+                && m.params.iter().any(|&t| {
+                    m.nodes
+                        .iter()
+                        .skip(1)
+                        .any(|d| matches!(d.instr, EmbedInstr::Copy { src, .. } if src == t))
+                })
+        }),
+        "{ms:?}"
+    );
+    let m = all("two_roots")[0];
+    assert!(accepts(m), "{m:?}");
+    // Two borrows bind one variable, each to one of its groups.
+    let dsts: Vec<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => Some(dst),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        dsts.iter()
+            .any(|&d| m.groups[d].len() > 1 && dsts.iter().filter(|&&e| e == d).count() > 1),
+        "{m:?}"
+    );
+}
+
+/// B2+: a vector of two closures is one closure value (`JoinClo`) with the
+/// captured references of each. A run of an element can run either closure.
+#[test]
+fn a_vector_of_closures_joins_their_captures() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity>, names: Vec<u64> }
+fn two_ok(world: &World) / mut(world.names) {
+    let first = &world.entities[0]
+    let a = [|| print(first.hp), || world.names.clear()]
+    let g = a[1]
+    g()
+    print(first.hp)
+}
+fn two_bad(world: &World) / mut(world.entities) {
+    let first = &world.entities[0]
+    let a = [|| print(first.hp), || world.entities.clear()]
+    let g = a[1]
+    g()
+    print(first.hp)   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    for (name, mut ms) in comps {
+        let ok = match name.as_str() {
+            "two_ok" => true,
+            "two_bad" => false,
+            _ => continue,
+        };
+        let mut m = ms
+            .swap_remove(0)
+            .1
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert_eq!(accepts(&m), ok, "{name}: {m:?}");
+        let at = m
+            .nodes
+            .iter()
+            .position(|d| matches!(&d.instr, EmbedInstr::JoinClo { srcs, .. } if srcs.len() == 2))
+            .unwrap_or_else(|| panic!("{name}: no join: {m:?}"));
+        // A join with one part less does not give the captures of the value.
+        if let EmbedInstr::JoinClo { srcs, .. } = &mut m.nodes[at].instr {
+            srcs.pop();
+        }
+        assert!(!embed_errors(&m).is_empty(), "{name}: {m:?}");
+    }
+}
+
+/// Glue validation (`docs/plan/core-ir.md` 6, "Glue validation as built"):
+/// in `clause_site_local_task_ok`, a `handle landing` that no entry reaches
+/// goes into the entry body and invalidates variables that the body uses.
+/// The least fixpoint of the facts does not look at reachability, so the
+/// mirror gets a `Nop` node for it (`Mirrored::landings`), and the mirror
+/// refines the facts of the checker.
+#[test]
+fn a_landing_that_no_entry_reaches_is_in_the_mirror() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = root.join("tests/programs/196_made_closure_tasks.wf");
+    let src = fs::read_to_string(&path).expect("the program is readable");
+    let c = check_source(
+        "196_made_closure_tasks.wf",
+        &src,
+        Options::from_markers(&src),
+    );
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "clause_site_local_task_ok")
+        .expect("a component of `clause_site_local_task_ok`");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = &ms[0];
+    let m = one
+        .mirror
+        .as_ref()
+        .expect("the entry body is in the fragment");
+    assert!(!one.landings.is_empty(), "no landing in the mirror");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let r = weft_sema::factgen::embed::refinement(&graph, one).expect("the map is in range");
+    assert!(refines(&graph, m, &r));
+    // Without the landing node, the mirror says less than the facts.
+    let mut r = r;
+    for &(n, _) in &one.landings {
+        r.node_of[n.index()] = None;
+    }
+    assert!(!refines(&graph, m, &r));
+}
+
+/// The glue inputs of the certificates (`weft_verified::glue`) on the
+/// corpus: the gen sets of the checker are the rule `invalidated_at` of the
+/// spec (`gens_exact`), the cover of the maps holds each node of each
+/// island (`ir_cover`), and the facts before and after the prune step have
+/// the same W0301 and effects verdicts (`ir_same_verdict`,
+/// `eff_same_verdict`). Four mutations lose or add a fact, and the checks
+/// find each one.
+#[test]
+fn the_glue_inputs_pass_their_checks_on_the_corpus() {
+    use weft_verified::glue::{eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("tests/programs"))
+        .expect("tests/programs exists")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    // (components, components with a gen fact).
+    let (mut comps_seen, mut with_gens) = (0usize, 0usize);
+    // (made, caught) for each mutation: a dropped gen fact, an added gen
+    // fact, the W0301 errors after the prune step removed, the effects
+    // errors after the prune step removed.
+    let (mut dropped, mut added) = ((0usize, 0usize), (0usize, 0usize));
+    let (mut pruned_ir, mut pruned_eff) = ((0usize, 0usize), (0usize, 0usize));
+    // The nodes that the cover of the maps adds to the islands (landings).
+    let mut landings = 0usize;
+    let mut failures = Vec::new();
+    for path in paths {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        if !c
+            .analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope)
+        {
+            continue;
+        }
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
+        let Ok(comps) = comps else {
+            continue;
+        };
+        for comp in &comps {
+            comps_seen += 1;
+            let at = format!("{name}: `{}`", comp.facts.name);
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let w = weft_check::rules::gen_index(&comp.facts).expect("the facts are well formed");
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            if !gens_exact(&w, &graph) {
+                failures.push(format!("{at}: gens_exact"));
+            }
+            if !gen.is_empty() {
+                with_gens += 1;
+                let mut lost = weft_check::proof::fact_graph(&comp.facts, &gen)
+                    .expect("the rows are in range");
+                if let Some(d) = lost.nodes.iter_mut().find(|d| !d.gen.is_empty()) {
+                    d.gen.pop();
+                    dropped.0 += 1;
+                    dropped.1 += usize::from(!gens_exact(&w, &lost));
+                }
+            }
+            // A reference that no node invalidates: add a gen fact at node 0.
+            let refs: BTreeSet<VarId> = comp.facts.points_into.iter().map(|&(v, _)| v).collect();
+            if let Some(v) = refs.iter().find(|v| !gen.iter().any(|(g, _)| g == *v)) {
+                let mut more = weft_check::proof::fact_graph(&comp.facts, &gen)
+                    .expect("the rows are in range");
+                if let Some(d) = more.nodes.first_mut() {
+                    d.gen.push(v.index());
+                    added.0 += 1;
+                    added.1 += usize::from(!gens_exact(&w, &more));
+                }
+            }
+            // The cover of the maps holds each node of each island.
+            if let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) {
+                let maps: Vec<Refinement> = ms
+                    .iter()
+                    .map(|one| {
+                        weft_sema::factgen::embed::refinement(&graph, one)
+                            .expect("the map is in range")
+                    })
+                    .collect();
+                let cover = ir_cover(graph.nodes.len(), &maps);
+                let mut islands = vec![false; graph.nodes.len()];
+                for p in ms.iter().flat_map(|m| &m.nodes) {
+                    islands[p.index()] = true;
+                }
+                if islands.iter().zip(&cover).any(|(&i, &c)| i && !c) {
+                    failures.push(format!("{at}: a node of an island is not in the cover"));
+                }
+                landings += islands
+                    .iter()
+                    .zip(&cover)
+                    .filter(|&(&i, &c)| !i && c)
+                    .count();
+            }
+            // The prune step keeps the verdicts.
+            let mut pruned = comp.facts.clone();
+            weft_sema::factgen::prune::prune(&mut pruned);
+            let pgen = weft_check::invalidated_at(&pruned).expect("the facts are well formed");
+            let after =
+                weft_check::proof::fact_graph(&pruned, &pgen).expect("the rows are in range");
+            if !ir_same_verdict(&graph, &after) {
+                failures.push(format!("{at}: ir_same_verdict"));
+            }
+            let full =
+                weft_check::rules::try_check(&comp.facts).expect("the facts are well formed");
+            if !full.violations.error.is_empty() {
+                let mut quiet =
+                    weft_check::proof::fact_graph(&pruned, &pgen).expect("the rows are in range");
+                for d in &mut quiet.nodes {
+                    d.uses.clear();
+                }
+                pruned_ir.0 += 1;
+                pruned_ir.1 += usize::from(!ir_same_verdict(&graph, &quiet));
+            }
+            let fb = weft_check::proof::flow_facts(&comp.facts).expect("the rows are in range");
+            let fa = weft_check::proof::flow_facts(&pruned).expect("the rows are in range");
+            if !weft_verified::eff_refine::flow_wf(&fb) || !weft_verified::eff_refine::flow_wf(&fa)
+            {
+                failures.push(format!("{at}: flow_wf"));
+                continue;
+            }
+            if !eff_same_verdict(&fb, &fa) {
+                failures.push(format!("{at}: eff_same_verdict"));
+            }
+            let v = &full.violations;
+            if !(v.unconsumed.is_empty()
+                && v.overwritten.is_empty()
+                && v.abort_unhandled.is_empty()
+                && v.use_after_move.is_empty())
+            {
+                let mut quiet =
+                    weft_check::proof::flow_facts(&pruned).expect("the rows are in range");
+                // No linear value and no move: no error of the four relations.
+                quiet.linear.iter_mut().for_each(|l| *l = false);
+                quiet.moved_at.clear();
+                pruned_eff.0 += 1;
+                pruned_eff.1 += usize::from(!eff_same_verdict(&fb, &quiet));
+            }
+        }
+    }
+    eprintln!(
+        "glue inputs: {comps_seen} components, {with_gens} with a gen fact, {landings} landings in the cover"
+    );
+    eprintln!(
+        "  mutations (made, caught): dropped gen {dropped:?}, added gen {added:?}, W0301 after the prune {pruned_ir:?}, effects after the prune {pruned_eff:?}"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for (what, n) in [
+        ("dropped gen", dropped),
+        ("added gen", added),
+        ("W0301 after the prune", pruned_ir),
+        ("effects after the prune", pruned_eff),
+    ] {
+        assert_eq!(n.0, n.1, "a mutation that the check does not see: {what}");
+    }
+    // The counts at the last measure.
+    assert!(
+        with_gens >= 1326,
+        "only {with_gens} components with a gen fact"
+    );
+    assert!(dropped.0 >= 1326 && added.0 >= 874, "too few gen mutations");
+    assert!(
+        pruned_ir.0 >= 464 && pruned_eff.0 >= 191,
+        "too few prune mutations"
+    );
+}
+
+/// The mirror of function `f` of program `src`.
+fn mirror_of(src: &str, f: &str) -> EmbedBody {
+    mirror_homes_of(src, f).0
+}
+
+/// The mirror of function `f` of program `src`, with the home of each
+/// variable (`ir_held`).
+fn mirror_homes_of(src: &str, f: &str) -> (EmbedBody, Vec<Option<usize>>) {
+    let c = check_source("load.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == f)
+        .expect("a component of the function");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let mut ms =
+        weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.swap_remove(0);
+    (one.mirror.expect("the body is in the fragment"), one.homes)
+}
+
+/// Loads (track P): a copy through a reference (`copy (*r)[i]`,
+/// `copy (*p).Some.0`) is a `Load` from the reference. In `first` the slot
+/// holds a value of the caller: a new parameter is the held reference. In
+/// `through` the referent is the local `o`: its variable is the held
+/// reference. Each mirror passes the check. In `bad` the change of
+/// `w.entities` makes the loaded reference invalid, and the facts of the
+/// mirror have a use of an invalid reference.
+#[test]
+fn a_load_through_a_reference_is_in_the_fragment() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+
+fn first(rs: &Vec<&Entity>) -> i32 {
+    let c = rs[0]
+    c.hp
+}
+
+fn through(w: &World) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+
+fn bad(w: &World) / mut(w.entities) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    w.entities.clear()
+    match p { Some(e) => print(e.hp), None => {} }   //~ W0301
+}
+";
+    let load = |m: &EmbedBody| {
+        m.nodes.iter().find_map(|d| match d.instr {
+            EmbedInstr::Load { dst, src, held } => Some((dst, src, held)),
+            _ => None,
+        })
+    };
+    let m = mirror_of(src, "first");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let (_, s, h) = load(&m).expect("a load");
+    assert!(m.params.contains(&s) && m.params.contains(&h), "{m:?}");
+    assert_ne!(s, h);
+    let m = mirror_of(src, "through");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let (_, s, h) = load(&m).expect("a load");
+    assert!(!m.params.contains(&h) && s != h, "{m:?}");
+    let m = mirror_of(src, "bad");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(load(&m).is_some());
+    assert!(!accepts(&m));
+}
+
+/// The homes of the mirror variables come from the verified
+/// `ir_held::mirror_homes`: a mirror variable has the home of its
+/// variables of the facts (a new parameter that is the held reference of a
+/// load gets the root of the source of the load). Pairs that do not
+/// agree (two homes, or a home and no home, for one mirror variable) or
+/// that name no mirror variable give no homes.
+#[test]
+fn the_homes_of_the_mirror_variables_come_from_the_facts() {
+    let src = "struct E { hp: u64 }
+struct World { entities: Vec<E> }
+fn first(w: &World) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+";
+    let (m, homes) = mirror_homes_of(src, "first");
+    // The held references of the loads that are new parameters.
+    let fresh: BTreeSet<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Load { held, .. } if m.params.contains(&held) => Some(held),
+            _ => None,
+        })
+        .collect();
+    let pairs: Vec<(usize, Option<usize>)> = homes
+        .iter()
+        .enumerate()
+        .filter(|(v, h)| h.is_some() && !fresh.contains(v))
+        .map(|(v, &h)| (v, h))
+        .collect();
+    assert!(!pairs.is_empty(), "{homes:?}");
+    assert_eq!(mirror_homes(&m, &pairs).as_deref(), Some(homes.as_slice()));
+    let (v, h) = pairs[0];
+    let other = h.map(|x| x + 1);
+    let mut two = pairs.clone();
+    two.push((v, other));
+    assert_eq!(mirror_homes(&m, &two), None, "two homes");
+    let mut none = pairs.clone();
+    none.push((v, None));
+    assert_eq!(mirror_homes(&m, &none), None, "a home and no home");
+    let mut out = pairs;
+    out.push((m.groups.len(), h));
+    assert_eq!(mirror_homes(&m, &out), None, "no such mirror variable");
+}
+
+/// Held references (track P, "Held references as built" in
+/// `docs/plan/core-ir.md` 6): the verified check `ir_held::held_ok` finds
+/// the held reference of each load as the value of the last store into the
+/// slot on each path to the load.
+///
+/// - `first`: the slot holds a value of the caller. The held reference is a
+///   new parameter whose home is the root of `rs`, and no node stores into
+///   that root before the load.
+/// - `through`: the held reference is the version of `o`, and `p = &o`.
+/// - `pushed`: `v.push(..)` stores the reference into the slot, and the
+///   glue gives the version of `v` from before the call as the held
+///   reference. The check refuses it: the call can store any value there.
+/// - `again`: a second store into `o` (`o = Some(..)`) before the load.
+///   Each store binds the variable of `o`, the held reference, and the
+///   check accepts it.
+///
+/// With a `Write` through the source right before the load, no mirror
+/// passes.
+#[test]
+fn the_held_reference_of_a_load_is_the_last_store() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+
+fn first(rs: &Vec<&Entity>) -> i32 {
+    let c = rs[0]
+    c.hp
+}
+
+fn through(w: &World) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+
+fn pushed(w: &World) {
+    let v = Vec.new()
+    v.push(Some(&w.entities[0]))
+    let p = &v[0]
+    match p { Some(e) => print(e.hp), None => {} }
+}
+
+fn again(w: &World) {
+    let o = Some(&w.entities[0])
+    o = Some(&w.entities[1])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+";
+    for f in ["first", "through", "again"] {
+        let (m, homes) = mirror_homes_of(src, f);
+        assert!(embed_errors(&m).is_empty(), "{f}: {:?}", embed_errors(&m));
+        assert!(accepts(&m), "{f}");
+        assert!(held_ok(&m, &homes), "{f}: {m:?} {homes:?}");
+        let mut bad = mirror_of(src, f);
+        assert!(store_before_a_load(&mut bad));
+        assert!(!held_ok(&bad, &homes), "{f}: a store before the load");
+    }
+    let (m, homes) = mirror_homes_of(src, "pushed");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(!held_ok(&m, &homes), "{m:?} {homes:?}");
+    // In `again`, each store into `o` binds the held reference.
+    let (m, _) = mirror_homes_of(src, "again");
+    let held = m
+        .nodes
+        .iter()
+        .find_map(|d| match d.instr {
+            EmbedInstr::Load { held, .. } => Some(held),
+            _ => None,
+        })
+        .expect("a load");
+    let stores = m
+        .nodes
+        .iter()
+        .filter(|d| matches!(d.instr, EmbedInstr::Copy { dst, .. } if dst == held))
+        .count();
+    assert_eq!(stores, 2, "{m:?}");
+}
+
+/// Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops
+/// over the elements of a buffer as built"): `it = Iter(elems q)` is the
+/// borrow `&q[]`, and `e = next it` of an element that is not a scalar is
+/// a `Copy` of the iterator. In `sum_vec` the borrow through the
+/// parameter is a `Child` into the elements of the `Vec`. In `sum` the
+/// elements of the slice have no step in the facts, so the borrow is a
+/// `Copy` too. `grow` changes the buffer in the loop: the mirror passes the
+/// embedding check and `accepts` rejects it, as the checker does (W0301).
+///
+/// The embedding check validates the new encodings: a `next` node that
+/// binds no element, or an iterator that is a copy of the parameter in
+/// place of a child of it, fails the check.
+#[test]
+fn a_loop_over_the_elements_of_a_buffer_is_in_the_fragment() {
+    let src = "struct E { hp: u64 }
+fn sum(es: &[E]) -> u64 {
+    let t = 0
+    for e in es[] { t += e.hp }
+    t
+}
+fn sum_vec(v: &Vec<E>) -> u64 {
+    let t = 0
+    for e in v[] { t += e.hp }
+    t
+}
+fn grow(v: &Vec<E>) / mut(v) {
+    for e in v[] {   //~ W0301
+        v.push(E { hp: 2 })
+        print(e.hp)   //~ W0301
+    }
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    // W0301 at the use of `e` and at the next step of the iterator.
+    assert_eq!(codes, vec!["W0301".to_string(); 2]);
+    let body = |name: &str| -> &EmbedBody {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let m = ms[0]
+            .1
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        m
+    };
+    let count = |m: &EmbedBody, p: &dyn Fn(&EmbedInstr) -> bool| {
+        m.nodes.iter().filter(|d| p(&d.instr)).count()
+    };
+    let m = body("sum");
+    assert!(accepts(m), "{m:?}");
+    assert_eq!(
+        count(m, &|i| matches!(i, EmbedInstr::Copy { .. })),
+        3,
+        "{m:?}"
+    );
+    let m = body("sum_vec");
+    assert!(accepts(m), "{m:?}");
+    assert_eq!(
+        count(m, &|i| matches!(i, EmbedInstr::Child { .. })),
+        1,
+        "{m:?}"
+    );
+    assert_eq!(
+        count(m, &|i| matches!(i, EmbedInstr::Copy { .. })),
+        2,
+        "{m:?}"
+    );
+    let m = body("grow");
+    assert!(!accepts(m), "{m:?}");
+    // Mutations of the new encodings in `sum_vec`.
+    let ms = &comps
+        .iter()
+        .find(|c| c.0 == "sum_vec")
+        .expect("`sum_vec`")
+        .1;
+    let again = || -> EmbedBody {
+        let (comps, _) = mirrors_of(src);
+        let ms = comps
+            .into_iter()
+            .find(|c| c.0 == "sum_vec")
+            .expect("`sum_vec`")
+            .1;
+        ms.into_iter()
+            .next()
+            .expect("a body")
+            .1
+            .expect("in the fragment")
+    };
+    assert_eq!(ms.len(), 1);
+    let m = again();
+    let child = m
+        .nodes
+        .iter()
+        .position(|d| matches!(d.instr, EmbedInstr::Child { .. }))
+        .expect("the borrow of the elements");
+    let next = m
+        .nodes
+        .iter()
+        .position(|d| matches!(d.instr, EmbedInstr::Copy { .. }))
+        .expect("the element");
+    // The `next` node binds no element.
+    let mut m = again();
+    m.nodes[next].instr = EmbedInstr::Nop;
+    assert!(!embed_errors(&m).is_empty(), "a `next` with no binding");
+    // The iterator is a copy of the parameter, not a child of it.
+    let mut m = again();
+    if let EmbedInstr::Child { dst, src, .. } = m.nodes[child].instr {
+        m.nodes[child].instr = EmbedInstr::Copy { dst, src };
+    }
+    assert!(
+        !embed_errors(&m).is_empty(),
+        "an iterator with the group of the buffer"
+    );
+}
+
+/// Track P, the bindings of a kill and the joins of locals (`docs/plan/core-ir.md`
+/// 6, "Kills and joins of locals as built"):
+///
+/// - `inner_local`: a `multi` resume runs the rest of the handled body again
+///   on a copy of its frames. The mirror starts the copied local `v` again on
+///   the re-entry edge (`Alloc`, a new mutable reference, a call), and the
+///   `Copy` node borrows `r` again into the copy.
+/// - `pick_some`: the `Ret` node of a `perform` binds its result.
+/// - `reassign_whole`: a write of the whole local `w` binds the version of
+///   its part `w.x`.
+///
+/// Each mutation of a new encoding makes the embedding check fail.
+#[test]
+fn the_re_entry_of_a_multi_resume_and_the_bindings_of_a_kill_are_in_the_fragment() {
+    let src = "effect Pick { multi fn pick() -> bool }
+effect PickOpt { fn pick_opt() -> Option<&u64> }
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+struct Wrap<T> { x: T }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn inner_local() {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let v = Vec.new()
+        v.push(1)
+        let r = &v[0]
+        if pick() { print(take(v)) } else { print(r + 1) }
+    }
+}
+fn pick_some() -> Option<&u64> / PickOpt { pick_opt() }
+fn reassign_whole(a: &World, b: &World) / mut(a.entities) {
+    let w = Wrap { x: &b.entities[0] }
+    w.x = &a.entities[0]
+    w = Wrap { x: &b.entities[0] }
+    a.entities.clear()
+    print(w.x.hp)
+}
+fn main() {}
+";
+    let get = |name: &str| -> (usize, EmbedBody) {
+        let (comps, _) = mirrors_of(src);
+        let (n, m) = comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body");
+        let m = m.unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        (n, m)
+    };
+    // The re-entry: new nodes (after the nodes of the facts) start the
+    // copied local again.
+    let (n, m) = get("inner_local");
+    let restart = (n..m.nodes.len())
+        .find(|&i| matches!(m.nodes[i].instr, EmbedInstr::Alloc { .. }))
+        .expect("a start of a copied local");
+    let fill = (n..m.nodes.len())
+        .find(|&i| matches!(m.nodes[i].instr, EmbedInstr::Call { .. }))
+        .expect("the call that gives the copy its value");
+    let copy = (0..n)
+        .find(|&i| {
+            (n..m.nodes.len()).any(|j| m.nodes[j].succs.contains(&i))
+                && matches!(
+                    m.nodes[i].instr,
+                    EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+                )
+        })
+        .expect("the borrow of the `Copy` node");
+    let (_, mut bad) = get("inner_local");
+    bad.nodes[restart].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a re-entry with no start of the copied local"
+    );
+    let (_, mut bad) = get("inner_local");
+    bad.nodes[fill].gen.clear();
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a start of a copied local that invalidates nothing"
+    );
+    let (_, mut bad) = get("inner_local");
+    bad.nodes[copy].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `Copy` node that does not bind the moved reference"
+    );
+    // The result of a `perform`.
+    let (n, m) = get("pick_some");
+    let ret = (0..n)
+        .find(|&i| {
+            matches!(
+                m.nodes[i].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. } | EmbedInstr::Copy { .. }
+            )
+        })
+        .expect("the binding of the result");
+    let (_, mut bad) = get("pick_some");
+    bad.nodes[ret].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `perform` with no binding of its result"
+    );
+    // A write of a whole local binds the version of its part: the last
+    // binding of the version that `print(w.x.hp)` reads.
+    let (_, m) = get("reassign_whole");
+    let clear = (0..m.nodes.len())
+        .find(|&i| !m.nodes[i].gen.is_empty())
+        .expect("the call of `clear`");
+    let read = (clear..m.nodes.len())
+        .find_map(|i| match &m.nodes[i].instr {
+            EmbedInstr::Call { args } if args.len() == 1 && !args[0].1 => Some(args[0].0),
+            _ => None,
+        })
+        .expect("the read of `w.x`");
+    let last = (0..clear)
+        .rev()
+        .find(|&i| matches!(m.nodes[i].instr, EmbedInstr::Copy { dst, .. } if dst == read))
+        .expect("the binding of the whole `w`");
+    let (_, mut bad) = get("reassign_whole");
+    bad.nodes[last].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a write of a whole local with no binding of its part"
+    );
+}
+
+/// Track P, kills and joins of parts and values: a use of two versions of a
+/// part at a join reads a copy of the bound version (`part_joins`), the
+/// `Exit` node of a `handle` gives `dest` the value of `_0`, the
+/// `PostValue` node binds the value again, and the result of a `resume` is
+/// a new result of the clause. Each new instruction is needed: the check
+/// finds each change.
+#[test]
+fn the_joins_of_part_versions_and_the_values_of_a_handle_are_in_the_fragment() {
+    let src = "effect Note { fn note(x: u64) }
+effect Pick { fn pick() -> &u64 }
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+struct Wrap<T> { x: T }
+fn mk_v() -> Vec<u64> { let v = Vec.new(); v.push(1); v.push(2); v }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn branch_stale(a: &World, b: &World, c: bool) / mut(a.entities) {
+    let w = Wrap { x: &b.entities[0] }
+    if c {
+        w.x = &a.entities[0]
+        w.x = &b.entities[0]
+        a.entities.clear()
+    } else {
+        w.x = &a.entities[0]
+    }
+    print(w.x.hp)
+}
+fn handled_outer() {
+    let u = mk_v()
+    let r = handle Note { fn note(x) { resume(()) } } in { first(&u) }
+    print(r + 1)
+}
+fn returns_local_result(u: &Vec<u64>) -> &u64 in u.. {
+    handle Pick { fn pick() { resume(&u[0]) } } in pick()
+}
+fn main() {}
+";
+    let get = |name: &str, k: usize| -> (usize, EmbedBody) {
+        let (comps, _) = mirrors_of(src);
+        let (n, m) = comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .nth(k)
+            .expect("a body");
+        let m = m.unwrap_or_else(|e| panic!("`{name}` body {k} is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        (n, m)
+    };
+    // The join: the new nodes copy the bound version into a new variable,
+    // and the read uses it.
+    let (n, m) = get("branch_stale", 0);
+    let copies: Vec<usize> = (n..m.nodes.len())
+        .filter(|&i| matches!(m.nodes[i].instr, EmbedInstr::Copy { .. }))
+        .collect();
+    assert!(copies.len() >= 2, "a copy on each edge into the join");
+    let EmbedInstr::Copy { dst: joined, .. } = m.nodes[copies[0]].instr else {
+        unreachable!()
+    };
+    let srcs: Vec<usize> = copies
+        .iter()
+        .filter_map(|&i| match m.nodes[i].instr {
+            EmbedInstr::Copy { src, .. } => Some(src),
+            _ => None,
+        })
+        .collect();
+    assert!(srcs.iter().any(|&x| x != srcs[0]), "two versions");
+    let read = (0..n)
+        .find(|&i| matches!(&m.nodes[i].instr, EmbedInstr::Call { args } if args.iter().any(|a| a.0 == joined)))
+        .expect("the read of the joined value");
+    let (_, mut bad) = get("branch_stale", 0);
+    bad.nodes[copies[0]].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "an edge into the join with no copy"
+    );
+    let (_, mut bad) = get("branch_stale", 0);
+    let other = srcs
+        .iter()
+        .copied()
+        .find(|&x| x != srcs[0])
+        .expect("another version");
+    bad.nodes[copies[0]].instr = EmbedInstr::Copy {
+        dst: joined,
+        src: other,
+    };
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a copy of the version that is not bound"
+    );
+    let (_, mut bad) = get("branch_stale", 0);
+    bad.nodes[read].instr = EmbedInstr::Call {
+        args: srcs.iter().map(|&x| (x, false)).collect(),
+    };
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a read of each version at the join"
+    );
+    // The value of a `handle`: `Exit` copies `_0` into `dest`, and
+    // `PostValue` binds `dest` again.
+    let (n, m) = get("handled_outer", 0);
+    let post_value = (0..n)
+        .rev()
+        .find(|&i| {
+            matches!(
+                m.nodes[i].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            ) && m.nodes[i].kill.len() == 1
+        })
+        .expect("the binding of `PostValue`");
+    assert!(
+        (0..n).any(|i| matches!(m.nodes[i].instr, EmbedInstr::Copy { .. })),
+        "the binding of `Exit`"
+    );
+    let (_, mut bad) = get("handled_outer", 0);
+    bad.nodes[post_value].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `PostValue` node with no binding"
+    );
+    // The result of a `resume` in a clause.
+    let (n, m) = get("returns_local_result", 1);
+    let ret = (0..n)
+        .find(|&i| {
+            matches!(
+                m.nodes[i].instr,
+                EmbedInstr::Borrow { .. }
+                    | EmbedInstr::BorrowPath { .. }
+                    | EmbedInstr::Ret { .. }
+                    | EmbedInstr::Copy { .. }
+            ) && m.nodes[i].uses.is_empty()
+        })
+        .expect("the binding of the result of `resume`");
+    let (_, mut bad) = get("returns_local_result", 1);
+    bad.nodes[ret].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `resume` with no binding of its result"
+    );
+}
+
+/// A closure value that captures a reference with more places (B1m): the
+/// mirror changes each place of the capture. The body is in when the
+/// mirror holds with that change (`mk_late`). It is out with the reason of
+/// the change when the larger change makes the mirror fail
+/// (`late_ref_valid`: the closure runs after a change of one of the
+/// places, to which the capture no longer points).
+#[test]
+fn a_capture_with_more_places_is_in_when_the_mirror_holds() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn mk_late(a: &World, b: &World) -> fn() {
+    let r = &a.entities[0]
+    let f = || print(r.hp)
+    r = &b.entities[0]
+    f
+}
+fn late_ref_valid(world: &World, d: &Entity) / mut(world.entities) {
+    let r = d
+    let f = || print(r.hp)
+    world.entities.clear()
+    world.entities.push(Entity { hp: 2 })
+    r = &world.entities[0]
+    f()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    // The guard: the larger change of the capture makes the mirror fail.
+    assert_eq!(
+        body("late_ref_valid").err(),
+        Some("a closure value that captures a reference with more places")
+    );
+    let get = || body("mk_late").unwrap_or_else(|e| panic!("`mk_late` is out: {e}"));
+    let m = get();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    let (mk, cap) = (0..m.nodes.len())
+        .find_map(|i| match &m.nodes[i].instr {
+            EmbedInstr::MkClosure { caps, .. } => caps
+                .iter()
+                .find(|c| m.groups[c.0].len() > 1)
+                .map(|c| (i, c.0)),
+            _ => None,
+        })
+        .expect("a capture with more places");
+    // Mutations: no maker, and the capture with one place only.
+    let mut bad = get();
+    bad.nodes[mk].instr = EmbedInstr::Nop;
+    assert!(!embed_errors(&bad).is_empty(), "a run of no closure value");
+    let mut bad = get();
+    bad.groups[cap].truncate(1);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a capture with one of its places only"
+    );
+}
+
+/// Two joins of part versions can have the same edge into their regions.
+/// The copies of the two joins then make a chain on that edge, and each
+/// copy is on a path to its read.
+#[test]
+fn two_joins_of_part_versions_on_one_edge_chain_their_copies() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+struct Wrap<T> { x: T }
+fn two_joins(a: &World, b: &World, c: bool) / mut(a.entities) {
+    let w = Wrap { x: &b.entities[0] }
+    let z = Wrap { x: &b.entities[0] }
+    if c {
+        w.x = &a.entities[0]
+        z.x = &a.entities[0]
+        w.x = &b.entities[0]
+        z.x = &b.entities[0]
+        a.entities.clear()
+    } else {
+        w.x = &a.entities[0]
+        z.x = &a.entities[0]
+    }
+    print(w.x.hp)
+    print(z.x.hp)
+}
+fn main() {}
+";
+    let get = || -> (usize, EmbedBody) {
+        let (comps, _) = mirrors_of(src);
+        let (n, m) = comps
+            .into_iter()
+            .find(|c| c.0 == "two_joins")
+            .expect("the component")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body");
+        let m = m.unwrap_or_else(|e| panic!("the body is out: {e}"));
+        assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+        assert!(accepts(&m), "{m:?}");
+        (n, m)
+    };
+    let (n, m) = get();
+    let copies: Vec<usize> = (n..m.nodes.len())
+        .filter(|&i| matches!(m.nodes[i].instr, EmbedInstr::Copy { .. }))
+        .collect();
+    let dsts: std::collections::BTreeSet<usize> = copies
+        .iter()
+        .filter_map(|&i| match m.nodes[i].instr {
+            EmbedInstr::Copy { dst, .. } => Some(dst),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dsts.len(), 2, "two joins");
+    // A copy of one join goes to a copy of the other join: the chain on
+    // the shared edge.
+    let chained = copies.iter().any(|&i| {
+        m.nodes[i].succs.iter().any(|&s| {
+            copies.contains(&s) && {
+                let (EmbedInstr::Copy { dst: a, .. }, EmbedInstr::Copy { dst: b, .. }) =
+                    (&m.nodes[i].instr, &m.nodes[s].instr)
+                else {
+                    unreachable!()
+                };
+                a != b
+            }
+        })
+    });
+    assert!(chained, "the copies of the two joins on one edge");
+    // Each copy is reachable from the entry.
+    let mut seen = vec![false; m.nodes.len()];
+    let mut work = vec![0];
+    while let Some(i) = work.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        work.extend(m.nodes[i].succs.iter().copied());
+    }
+    assert!(
+        copies.iter().all(|&i| seen[i]),
+        "a copy that no path reaches"
+    );
+    // A copy of the chain set to `Nop` leaves a read with no value.
+    for &i in &copies {
+        let (_, mut bad) = get();
+        bad.nodes[i].instr = EmbedInstr::Nop;
+        assert!(!embed_errors(&bad).is_empty(), "copy {i} set to Nop");
+    }
+}
+
+/// A change of a part above a reference into another part: a split side
+/// and an inline field. The groups of the facts give a side of a split the
+/// wildcard group above its collection, and an inline field the group of
+/// its parent. Then a change through one side kills the other side
+/// (`03_modes` `heal_all`), and `world.events.push` kills `e` in
+/// `world.entities[]` (`01_places` `tick`). With fine labels, a side is the
+/// group of the elements, and an inline field is a group below its parent:
+/// the mirrors hold. Two places at or below one unknown place (`WILD`,
+/// `197_fn_values_across_ops` `clear_picked`) are one wildcard group: the
+/// change through one kills the other in the mirror, which then holds
+/// with that larger change (`coarse_gens`).
+#[test]
+fn split_sides_and_inline_fields_have_groups_of_their_own() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let places = read("01_places.wf");
+    let modes = read("03_modes.wf");
+    let picked = read("197_fn_values_across_ops.wf");
+    let get = |src: &str, name: &str| {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        m
+    };
+    let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    // Two places below one unknown place: the mirror states the change
+    // through `r.items` with the larger change, which kills `r`. No node
+    // reads `r` after it, so the mirror holds (`coarse_gens`).
+    get(&picked, "clear_picked");
+    // `tick`: the mutable argument of `world.events.push` has a group of
+    // its own below the root. With the group of the root, it kills `e`.
+    let m = get(&places, "tick");
+    let field = (0..m.nodes.len())
+        .find_map(|i| match &m.nodes[i].instr {
+            EmbedInstr::Call { args } => args
+                .iter()
+                .find(|a| a.1 && m.groups[a.0].iter().all(|g| !g.wild && g.path.len() == 1))
+                .map(|a| a.0),
+            _ => None,
+        })
+        .expect("a change through a reference to an inline field");
+    let mut bad = get(&places, "tick");
+    for g in &mut bad.groups[field] {
+        g.path.clear();
+    }
+    assert!(fails(&bad), "an inline field in the group of its parent");
+    // `heal_all`: the two sides of the split have the group of the
+    // elements. As wildcard groups at the root, a change through one side
+    // kills the other.
+    let m = get(&modes, "heal_all");
+    let sides: Vec<usize> = (0..m.groups.len())
+        .filter(|&v| {
+            m.clos[v].is_none()
+                && m.groups[v].len() == 1
+                && !m.groups[v][0].wild
+                && !m.groups[v][0].path.is_empty()
+        })
+        .collect();
+    assert!(sides.len() >= 2, "the two sides: {:?}", m.groups);
+    let mut bad = get(&modes, "heal_all");
+    for &v in &sides {
+        for g in &mut bad.groups[v] {
+            g.path.clear();
+            g.wild = true;
+        }
+    }
+    assert!(
+        fails(&bad),
+        "sides of a split as wildcard groups at the root"
+    );
+}
+
+/// A clause that a `multi` resume runs again (stage R0k-c2): the facts have
+/// an edge from `Post` of the `handle` (in the entry body) to a `Copy` node,
+/// then to the `Ret` of the clause node. The `Copy` node is in no body. It is
+/// an inert node of the refinement of the clause body, and `refines` holds.
+/// Mutation: with the `Copy` node not inert, `refines` fails.
+#[test]
+fn a_reentry_into_a_clause_comes_from_an_inert_node() {
+    let src = "effect Pick { multi fn pick() -> u64 }
+effect Run { multi fn run(g: fn()) }
+fn value_multi_ok(v: &Vec<u64>) / Pick, mut(v) {
+    let r = &v[0]
+    handle Run { fn run(g) { g()
+        print(r)
+        resume(()) } } in { run(|| print(pick())) }
+    print(v.len())
+}
+fn main() {}
+";
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "value_multi_ok")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let mut cover = vec![false; graph.nodes.len()];
+    for p in ms.iter().flat_map(|m| &m.nodes) {
+        cover[p.index()] = true;
+    }
+    let mut entered = 0;
+    for (k, one) in ms.iter().enumerate() {
+        let m = one
+            .mirror
+            .as_ref()
+            .unwrap_or_else(|e| panic!("body {k} is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+        assert!(accepts(m), "body {k}");
+        let r = weft_sema::factgen::embed::refinement(&graph, one).expect("the map");
+        assert!(refines(&graph, m, &r), "body {k}");
+        // The nodes in no body with an edge into this body.
+        let into: Vec<usize> = (0..graph.nodes.len())
+            .filter(|&a| !cover[a] && r.node_of[a].is_none())
+            .filter(|&a| {
+                graph.nodes[a]
+                    .succs
+                    .iter()
+                    .any(|&b| r.node_of.get(b).is_some_and(Option::is_some))
+            })
+            .collect();
+        for a in into {
+            entered += 1;
+            assert!(r.inert[a], "body {k}: node {a}");
+            let mut bad = weft_sema::factgen::embed::refinement(&graph, one).expect("the map");
+            bad.inert[a] = false;
+            assert!(!refines(&graph, m, &bad), "body {k}: node {a} not inert");
+        }
+    }
+    assert!(entered > 0, "no re-entry from a node in no body");
+    assert!(
+        ir_rest(&graph, &cover),
+        "the nodes in no body have no error"
+    );
+}
+
+/// One-place wildcard places (`docs/plan/core-ir.md` 6, "One-place
+/// wildcard places as wildcard groups"): the result of one call is a
+/// one-place wildcard place. Its group path does not exist, so the mirror
+/// takes the step as a wildcard step: a wildcard group at its base. That
+/// mirror has more invalidations than the checker, so the glue uses it only
+/// if the check of the embedding and `accepts` hold for it.
+#[test]
+fn one_place_wildcards_are_wildcard_groups_when_the_mirror_holds() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let wild = read("102_wild_instances.wf");
+    let lend = read("103_wild_lend.wf");
+    let places = read("35_wild_places.wf");
+    let flow = read("76_ref_flow.wf");
+    let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    for (src, name) in [
+        (&wild, "hit"),
+        (&wild, "split_fields"),
+        (&lend, "lend_wild_base"),
+        (&places, "other_field"),
+        (&flow, "use_find_ok"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(!fails(&m), "{name}: {:?}", embed_errors(&m));
+        let wilds: Vec<usize> = (0..m.groups.len())
+            .filter(|&v| m.clos[v].is_none() && m.groups[v].iter().any(|g| g.wild))
+            .collect();
+        assert!(
+            !wilds.is_empty(),
+            "{name}: no wildcard group: {:?}",
+            m.groups
+        );
+        // Mutation: the one-place wildcard place as a child group of its
+        // base (a new label, no wildcard). The call gives a reference
+        // anywhere below its argument, so the binding does not cover it.
+        let mut bad = body(src, name).expect("in");
+        for &v in &wilds {
+            for g in &mut bad.groups[v] {
+                g.path.push(u32::MAX - 1);
+                g.wild = false;
+            }
+        }
+        assert!(fails(&bad), "{name}: a child group, not a wildcard group");
+    }
+    // The guard: the checker rejects `kids` (W0301), so its mirror with
+    // wildcard groups fails `accepts` and the body stays out.
+    assert_eq!(
+        body(&wild, "kids").err(),
+        Some("a place that is not a group path")
+    );
+}
+
+/// A change through a place below one unknown place (`docs/plan/core-ir.md`
+/// 6, "Changes below one wildcard group"). In `count`, `b` and `b.items`
+/// are places in one one-place wildcard place: the checker compares them by
+/// their steps (`same_one`), and the change through `b.items` leaves `b`
+/// valid. In the mirror the two references have one wildcard group, so the
+/// change kills `b` (a kill by overlap): B1 states the change with more
+/// invalidations than the checker. The mirror then gets these
+/// invalidations in its `gen` facts (`coarse_gens`), and `ir_refine`
+/// lets the mirror have more. No node reads `b` after the change, so the
+/// mirror holds. `read_after` reads `b` after the change: the checker
+/// accepts it, but the mirror with the larger change does not, so the body
+/// stays out (the guard).
+#[test]
+fn a_change_below_one_wildcard_group_is_in_when_the_mirror_holds() {
+    let src = "struct Inbox { items: Vec<u32>, n: u64 }
+fn count(choose: fn(&Vec<Inbox>) -> &Inbox, boxes: &Vec<Inbox>) / mut(boxes..) {
+    let b = choose(boxes)
+    b.items.push(1)
+    print(boxes.len())
+}
+fn read_after(choose: fn(&Vec<Inbox>) -> &Inbox, boxes: &Vec<Inbox>) / mut(boxes..) {
+    let b = choose(boxes)
+    b.items.push(1)
+    print(b.n)
+}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert!(codes.is_empty(), "the checker accepts both: {codes:?}");
+    let body = |name: &str| {
+        comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .first()
+            .expect("a body")
+            .1
+            .as_ref()
+    };
+    let m = body("count").unwrap_or_else(|e| panic!("`count` is out: {e}"));
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    assert!(accepts(m));
+    // The change through `b.items`: a call with a mutable argument that
+    // has a wildcard group, and a `gen` fact of another reference with a
+    // wildcard group at the same base (`b`).
+    let (at, arg) = (0..m.nodes.len())
+        .find_map(|n| match &m.nodes[n].instr {
+            EmbedInstr::Call { args } => args
+                .iter()
+                .find(|a| a.1 && m.groups[a.0].iter().any(|g| g.wild))
+                .map(|a| (n, a.0)),
+            _ => None,
+        })
+        .expect("a change through a reference with a wildcard group");
+    let extra: Vec<usize> = m.nodes[at]
+        .gen
+        .iter()
+        .copied()
+        .filter(|&v| v != arg && m.clos[v].is_none() && m.groups[v].iter().any(|g| g.wild))
+        .collect();
+    assert!(!extra.is_empty(), "the kill of `b`: {:?}", m.nodes[at]);
+    // Mutation: without the larger change, the mirror does not state what
+    // B1 invalidates (`EmbedError::Gen`).
+    let (comps2, _) = mirrors_of(src);
+    let mut bad = comps2
+        .into_iter()
+        .find(|c| c.0 == "count")
+        .and_then(|c| c.1.into_iter().next())
+        .and_then(|b| b.1.ok())
+        .expect("in");
+    bad.nodes[at].gen.retain(|v| !extra.contains(v));
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Gen { node, .. } if *node == at)),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    // The guard: a read of `b` after the change.
+    assert_eq!(
+        body("read_after").err().copied(),
+        Some("a place that is not a group path")
+    );
+}
+
+/// A call that a `multi` resume runs again (`docs/plan/core-ir.md` 6, "The
+/// `Ret` node of a call that a `multi` resume runs again"): the call of a
+/// function value can be a `multi` operation, so a re-entry edge from a
+/// `Copy` node goes into the `Ret` node of the call too. B1 needs the call
+/// as the only node before its `Ret` node. The mirror runs the call again
+/// in a new `CallRet` node before the `Ret` node, and the `Main` node is a
+/// `Call` with the same arguments.
+///
+/// Mutations: the `Ret` node of the first call with the re-entry edge, and
+/// the new node with no use of its arguments, each make the check fail.
+#[test]
+fn a_call_that_a_multi_resume_runs_again_returns_again() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/102_wild_instances.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "bump")
+            .expect("`bump`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+            .unwrap_or_else(|e| panic!("`bump` is out: {e}"))
+    };
+    let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    let m = body();
+    assert!(!fails(&m), "{:?}", embed_errors(&m));
+    // The `Ret` node, the new `CallRet` node and the `Main` node.
+    let (ret, again) = (0..m.nodes.len())
+        .find_map(|n| match m.nodes[n].instr {
+            EmbedInstr::Ret { call, .. } => Some((n, call)),
+            _ => None,
+        })
+        .expect("a `Ret` node");
+    assert!(matches!(m.nodes[again].instr, EmbedInstr::CallRet { .. }));
+    let into = |m: &EmbedBody, n: usize| {
+        (0..m.nodes.len())
+            .filter(|&k| m.nodes[k].succs.contains(&n))
+            .collect::<Vec<_>>()
+    };
+    let callers = into(&m, again);
+    assert!(callers.len() >= 2, "the call and a re-entry: {callers:?}");
+    let main = callers
+        .iter()
+        .copied()
+        .find(|&k| matches!(m.nodes[k].instr, EmbedInstr::Call { .. }))
+        .expect("the `Main` node is a `Call`");
+    // Mutation: the `Ret` node of the first call, with the re-entry edge.
+    let mut bad = body();
+    let args = match &bad.nodes[main].instr {
+        EmbedInstr::Call { args } => args.clone(),
+        _ => unreachable!(),
+    };
+    let EmbedInstr::CallRet { arg, up, path, .. } = &bad.nodes[again].instr else {
+        unreachable!()
+    };
+    bad.nodes[main].instr = EmbedInstr::CallRet {
+        args,
+        arg: *arg,
+        up: *up,
+        path: path.clone(),
+    };
+    bad.nodes[again].instr = EmbedInstr::Nop;
+    bad.nodes[again].uses.clear();
+    bad.nodes[again].gen.clear();
+    bad.nodes[again].succs.clear();
+    for &k in &callers {
+        for s in &mut bad.nodes[k].succs {
+            if *s == again {
+                *s = ret;
+            }
+        }
+    }
+    if let EmbedInstr::Ret { call, .. } = &mut bad.nodes[ret].instr {
+        *call = main;
+    }
+    assert!(
+        embed_errors(&bad).contains(&EmbedError::Ret { node: ret }),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    // Mutation: the new node does not use its arguments.
+    let mut bad = body();
+    bad.nodes[again].uses.clear();
+    assert!(fails(&bad), "a new call with no use");
+}
+
+/// The mirrors of the function `name` of `199_rc_across_row`, with the
+/// graph of the facts, the map of each body and the rows of the facts.
+fn rc_row_body(
+    name: &str,
+) -> (
+    EmbedBody,
+    EmbedRc,
+    Refinement,
+    weft_verified::copies::FactRows,
+) {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/199_rc_across_row.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == name)
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.into_iter().next().expect("a body");
+    let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+    assert!(
+        refines(&graph, &m, &r),
+        "`{name}`: the mirror refines the facts"
+    );
+    (m, one.rc, r, comp.facts.rows())
+}
+
+/// Track P, B1rc: `own_handle` of `199_rc_across_row` borrows through the
+/// handle `b` (`b.v.push(4)`) and then moves `b` into the call `own(b)`.
+/// The glue gives that call a new mutable reference to `b` itself (a
+/// `Borrow` of `b` with the root group of `b`), so B1rc can take the
+/// object away there (`fp_handle`), and `ir_rc::rc_moves_ok` accepts the
+/// move. Mutation: with the group of a handle place in place of the root
+/// group, `rc_moves_ok` rejects the move.
+#[test]
+fn a_move_of_a_borrowed_handle_is_a_call_with_the_handle_itself() {
+    use weft_verified::ir_rc::rc_moves_ok;
+    let (m, rc, r, rows) = rc_row_body("own_handle");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(rc_ok(&m, &rc));
+    assert!(rc_moves_ok(&m, &rows, &r, &rc));
+    // The call with the reference to the handle, and the borrow before it.
+    let (call, t, h) = (0..m.nodes.len())
+        .find_map(|n| match &m.nodes[n].instr {
+            EmbedInstr::Call { args } => args.iter().find_map(|&(t, is_mut)| {
+                let g = m.groups.get(t)?;
+                let cell = g.len() == 1
+                    && g[0].path.is_empty()
+                    && !g[0].wild
+                    && rc.handle.get(g[0].root).is_some_and(Option::is_some);
+                (is_mut && cell).then_some((n, t, g[0].root))
+            }),
+            _ => None,
+        })
+        .expect("a call with a reference to a handle");
+    assert!(
+        (0..m.nodes.len()).any(|k| m.nodes[k].succs.contains(&call)
+            && matches!(m.nodes[k].instr, EmbedInstr::Borrow { dst, x } if dst == t && x == h)),
+        "a `Borrow` of the handle before the call"
+    );
+    let (mut bad, _, _, _) = rc_row_body("own_handle");
+    bad.groups[t][0].path = vec![0];
+    assert!(!rc_moves_ok(&bad, &rows, &r, &rc));
+}
+
+/// Track P: `read_between` of `199_rc_across_row` calls `hold`, whose frame
+/// holds a reference into the object across the `multi` row. The glue binds
+/// that reference at the return of the call (`frame_binds`): the node after
+/// the call, which the re-entry of the row enters too, borrows into the
+/// groups of the reference, and the later reads use it. Mutation: with no borrow there, the mirror reads a
+/// variable that no node binds, and the embedding check fails.
+#[test]
+fn a_reference_that_a_callee_frame_holds_is_bound_at_the_ret_node() {
+    let (m, rc, _, _) = rc_row_body("read_between");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(rc_ok(&m, &rc));
+    let bound = (0..m.nodes.len())
+        .find(|&n| {
+            matches!(
+                m.nodes[n].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            ) && (0..m.nodes.len()).any(|k| {
+                m.nodes[k].succs.contains(&n) && matches!(m.nodes[k].instr, EmbedInstr::Call { .. })
+            }) && (0..m.nodes.len())
+                .filter(|&k| m.nodes[k].succs.contains(&n))
+                .count()
+                >= 2
+        })
+        .expect("a borrow after the call, which the re-entry enters too");
+    let (mut bad, _, _, _) = rc_row_body("read_between");
+    bad.nodes[bound].instr = EmbedInstr::Nop;
+    assert!(!embed_errors(&bad).is_empty() || !accepts(&bad));
+}
+
+/// Values that hold no reference of the body (`docs/plan/core-ir.md` 6,
+/// "Aggregates and constants with no reference of the body"). An
+/// aggregate whose operands are constants or locals whose variables have
+/// no place (`None`, `Job { f: .. }` of an untracked value) and a constant
+/// (a function item) bind a new parameter with the groups of the
+/// destination (`fresh_binding`). An operand that is a part of a local
+/// (`v[0]`) is a copy of the variable of the part. In `find` the `None`
+/// result is a copy of a new parameter. Mutation: without that copy, the
+/// result can be unbound at its use, and the check fails. The guard: an
+/// aggregate with two operands that hold references (`tuple_scalar` of
+/// program 107) stays out.
+#[test]
+fn values_with_no_reference_of_the_body_bind_a_new_parameter() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let wild = read("102_wild_instances.wf");
+    for (src, name) in [
+        (&wild, "find"),
+        (&read("230_fn_values_in_results.wf"), "ap2"),
+        (&read("143_arg_roots.wf"), "hof_runs_stored"),
+        (&read("177_o3_5_field_closure_tasks.wf"), "ok_vec_field"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+    }
+    // `find`: the `None` result is a copy of a new parameter that only
+    // that node uses.
+    let m = body(&wild, "find").expect("in");
+    let at = (0..m.nodes.len())
+        .find(|&n| match m.nodes[n].instr {
+            EmbedInstr::Copy { dst, src } => {
+                m.params.contains(&src)
+                    && !m.params.contains(&dst)
+                    && (0..m.nodes.len()).all(|k| k == n || !m.nodes[k].uses.contains(&src))
+            }
+            _ => false,
+        })
+        .expect("a copy of a new parameter");
+    let mut bad = body(&wild, "find").expect("in");
+    bad.nodes[at].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "the `None` result with no binding"
+    );
+    // Two operands that hold references: a choice of copies, only in the
+    // retry of `Retry::joins` (`an_aggregate_of_more_references_is_a_choice_of_copies`).
+    assert!(body(&read("107_held_refs.wf"), "tuple_scalar").is_ok());
+}
+
+/// A call result with a wildcard group, or more groups, whose root a node
+/// of the body starts (`docs/plan/core-ir.md` 6, "Results into a local
+/// that the body starts"). No new parameter can point into such a local,
+/// so the result is a choice of a borrow of each group at the `Ret` node,
+/// and below a wildcard group a loop that goes down one child group at a
+/// time (`descend`). The callee gives a reference that is valid when it
+/// returns. `173_maker_results` `reads_only` and
+/// `reference_after_the_run`, and `165_store_through_held_ref` `main`, are
+/// in. Mutation: the exit of the loop set to `Nop` leaves the result
+/// unbound, and the check fails.
+#[test]
+fn a_result_into_a_started_local_is_a_borrow_at_each_depth() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let makers = read("173_maker_results.wf");
+    let held = read("165_store_through_held_ref.wf");
+    for (src, name) in [
+        (&makers, "reads_only"),
+        (&makers, "reference_after_the_run"),
+        (&held, "main"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The loop head: a `Nop` whose first successor is the exit (a copy)
+        // and whose other successors go one child group down.
+        let head = (0..m.nodes.len())
+            .find(|&n| {
+                matches!(m.nodes[n].instr, EmbedInstr::Nop)
+                    && m.nodes[n].succs.len() > 1
+                    && m.nodes[n].succs[1..]
+                        .iter()
+                        .all(|&s| matches!(m.nodes[s].instr, EmbedInstr::Child { .. }))
+            })
+            .unwrap_or_else(|| panic!("{name}: no loop below a wildcard group"));
+        let exit = m.nodes[head].succs[0];
+        assert!(matches!(m.nodes[exit].instr, EmbedInstr::Copy { .. }));
+        let mut bad = body(src, name).expect("in");
+        bad.nodes[exit].instr = EmbedInstr::Nop;
+        bad.nodes[exit].kill.clear();
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: the loop with no exit binding"
+        );
+    }
+}
+
+/// Loads of a slot that no used variable holds, at a node that uses other
+/// references (`docs/plan/core-ir.md` 6, "Loads of a caller slot at a node
+/// with other references"). A `match` through a reference parameter loads
+/// the payload (`e = (*o).Some.0`). The node also uses the reference to
+/// the tested variant or other parameters, but none of them holds the
+/// slot as a copy. A new parameter with the groups of the destination is
+/// the held reference (`More::Load`), as at a node with no other
+/// reference. The guard: the body is in only if `embed_errors` and
+/// `accepts` hold. Mutation: the load set to `Nop` leaves the payload
+/// unbound at its use, and the check fails.
+#[test]
+fn a_load_of_a_caller_slot_at_a_node_with_other_references_is_in() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    for (file, name) in [
+        ("179_r3rt2_match_through_ref.wf", "clear_then"),
+        ("180_r3rt3_held_refs_at_call.wf", "read_field"),
+        ("186_recursive_list_loop.wf", "first"),
+        ("87_stored_refs.wf", "grow_opt"),
+    ] {
+        let src = read(file);
+        let m = body(&src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The load whose held reference is a new parameter.
+        let at = (0..m.nodes.len())
+            .find(|&n| {
+                matches!(m.nodes[n].instr, EmbedInstr::Load { held, .. } if m.params.contains(&held))
+            })
+            .unwrap_or_else(|| panic!("{name}: no load of a new parameter"));
+        let mut bad = body(&src, name).expect("in");
+        bad.nodes[at].instr = EmbedInstr::Nop;
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: the payload with no binding"
+        );
+    }
+}
+
+/// A store through a dereference that a later node reads
+/// (`docs/plan/core-ir.md` 6, "Stores through a dereference that a later
+/// node reads"). In `new_box_set` of program 154, `w.x.cur = &w.x.buf[3]`
+/// stores into the `Box` of `w.x`, and `print(w.x.cur + 0)` reads the
+/// stored reference. The store binds no variable of a part, so its node
+/// was a `Call` of the stored reference, and the variable of `w.x.cur`
+/// was unbound at the read. Now the store is a copy of the stored
+/// reference into that variable, and the result of `Box.new` that the
+/// store replaces before a read is an end. Mutation: the copy set back to
+/// a `Call` leaves the variable unbound at its read, and the check fails.
+#[test]
+fn a_store_through_a_dereference_binds_the_variable_that_a_later_node_reads() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/154_unset_nested.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "new_box_set")
+            .expect("a component `new_box_set`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body().unwrap_or_else(|e| panic!("`new_box_set` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The last copy before the read: the store of `w.x.cur`.
+    let at = (0..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { .. }))
+        .expect("the copy of the store");
+    let EmbedInstr::Copy { src: stored, .. } = m.nodes[at].instr else {
+        unreachable!()
+    };
+    let mut bad = body().expect("in");
+    bad.nodes[at].instr = EmbedInstr::Call {
+        args: vec![(stored, false)],
+    };
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the store with no binding"
+    );
+}
+
+/// A copy of a whole local into a closure value, when no used version of
+/// the local is a closure value (`docs/plan/core-ir.md` 6, "Copies of a
+/// whole local into a closure value"). In `113_returned_closures`
+/// `wrap_of` only the part `h.x` has a closure variable, so the copy
+/// `_0 = copy h` copies that variable (`CopyClo`). The body is in only if
+/// the mirror holds (`whole_clo_copy`). Mutation: the copy as a closure
+/// value with no captures loses the captured reference, and the check
+/// fails.
+#[test]
+fn a_copy_of_a_whole_local_copies_its_closure_part() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let src = read("113_returned_closures.wf");
+    let m = body(&src, "wrap_of").unwrap_or_else(|e| panic!("`wrap_of` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The last copy of a closure value: the copy of `h` into the result.
+    let at = (0..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::CopyClo { .. }))
+        .expect("a copy of a closure value");
+    let EmbedInstr::CopyClo { dst, .. } = m.nodes[at].instr else {
+        unreachable!()
+    };
+    let mut bad = body(&src, "wrap_of").expect("in");
+    bad.nodes[at].instr = EmbedInstr::MkClosure {
+        clo: dst,
+        caps: Vec::new(),
+    };
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the copy as a closure value with no captures"
+    );
+    // The guard: the other bodies of the bucket stay out with other reasons.
+    assert_eq!(
+        body(&read("132_scope_escape.wf"), "replaced").err(),
+        Some("closure values of one family with other captures")
+    );
+    // With the runs of `kept_runs_add`, `second_write_ok` is in.
+    let m = body(&read("200_copy_steps.wf"), "second_write_ok")
+        .unwrap_or_else(|e| panic!("`second_write_ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+}
+
+/// A run of a closure value that gets the closure values that its `Kept`
+/// captures read (`docs/plan/core-ir.md` 6, "Runs of a closure value that
+/// keeps other closure values"). In program 220 the closure that `apply`
+/// runs keeps `h` (or `r6`): it reads the cell of `h` when it runs. The
+/// run is a `CallClo` that also gets the one closure variable of `h`, so
+/// the run passes the captured references of `h`. Mutation: the captured
+/// reference of `h` made mutable invalidates the reference that the body
+/// holds across the run (or the check of the facts fails).
+#[test]
+fn a_run_gets_the_closure_values_that_its_kept_captures_read() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/220_nested_known_refs.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("a component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    for name in ["ref_across_ok", "push_in_scope_ok", "timeout_item_slot_ok"] {
+        let m = body(name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The run of the closure that keeps another closure value.
+        let at = (0..m.nodes.len())
+            .find(|&n| matches!(&m.nodes[n].instr, EmbedInstr::CallClo { clos, .. } if clos.len() == 2))
+            .unwrap_or_else(|| panic!("{name}: no run with the kept closure value"));
+        assert!(m.nodes[at].uses.len() >= 2, "{name}");
+    }
+    // `ref_across_ok` holds `r = &v[0]` across the run. With a mutable
+    // capture of `v` in `h`, the run invalidates `r`.
+    let mut bad = body("ref_across_ok").expect("in");
+    let at = (0..bad.nodes.len())
+        .find(
+            |&n| matches!(&bad.nodes[n].instr, EmbedInstr::CallClo { clos, .. } if clos.len() == 2),
+        )
+        .expect("the run");
+    let EmbedInstr::CallClo { clos, .. } = &bad.nodes[at].instr else {
+        unreachable!()
+    };
+    let kept = clos[1];
+    for cap in bad.clos[kept].iter_mut().flatten() {
+        cap.1 = true;
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the run with a mutable kept capture"
+    );
+}
+
+/// The binding of a reference that a call stores into the referent of a
+/// parameter is at the last kill of the call (`docs/plan/core-ir.md` 6,
+/// "Bindings at the frame end of a call"). In `param_no_change` of program
+/// 165, `put(v, &out)` stores `&v[0]` into `*inner`, and
+/// `print(inner[0].hp)` reads it. The facts kill the variable of that slot
+/// at each node up to the `FrameEnd` node of the call. The `Ret` node bound
+/// it, so the kill at `FrameEnd` ended it before the read. Now the
+/// `FrameEnd` node binds it. Mutation: the binding back at the `Ret` node
+/// leaves the variable unbound at its read, and the check fails.
+#[test]
+fn a_call_that_stores_into_a_parameter_binds_at_its_frame_end() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/165_store_through_held_ref.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "param_no_change")
+            .expect("a component `param_no_change`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body().unwrap_or_else(|e| panic!("`param_no_change` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The last borrow before the read: the `FrameEnd` node of `put`. Its
+    // one predecessor is the `Ret` node of the call, with no instruction.
+    let at = (1..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::Borrow { .. }))
+        .expect("the binding of the slot");
+    let ret = (0..m.nodes.len())
+        .find(|&n| m.nodes[n].succs == [at])
+        .expect("the `Ret` node");
+    assert!(matches!(m.nodes[ret].instr, EmbedInstr::Nop));
+    let mut bad = body().expect("in");
+    bad.nodes[ret].instr = std::mem::replace(&mut bad.nodes[at].instr, EmbedInstr::Nop);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the binding at the `Ret` node"
+    );
+}
+
+/// A `Copy` node of a `multi` resume makes a closure value of the frame
+/// again (`docs/plan/core-ir.md` 6, "Closure values that a copy of the
+/// frames makes again"). In `caller_multi_pass_on_ok` of program 189,
+/// `t = || show(&v)` lives across a `multi` row, and `t()` runs after a
+/// re-entry. The copy of the frames starts `v` again, so the facts kill `t`
+/// and its captured reference at the `Copy` node. A new node right before
+/// the `Copy` node borrows the new `v` into the captured reference (it
+/// kills a mapped variable: `ir_refine::spec_quiet` permits that, as the
+/// facts kill it at the `Copy` node and do not use it there), and the
+/// `Copy` node makes `t` again. Mutation: with no new borrow, the captured
+/// reference is invalid at the `Copy` node, and the check fails.
+#[test]
+fn a_copy_of_the_frames_makes_a_closure_value_again() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/189_indirect_pass_on.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = || {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "caller_multi_pass_on_ok")
+            .expect("a component `caller_multi_pass_on_ok`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body().unwrap_or_else(|e| panic!("`caller_multi_pass_on_ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The second maker of the closure value: the `Copy` node.
+    let makers: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::MkClosure { .. }))
+        .collect();
+    let [_, copy] = makers.as_slice() else {
+        panic!("two makers: {makers:?}")
+    };
+    // The new borrow right before it.
+    let at = (0..m.nodes.len())
+        .find(|&n| {
+            m.nodes[n].succs == [*copy]
+                && matches!(
+                    m.nodes[n].instr,
+                    EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+                )
+        })
+        .expect("the new borrow before the `Copy` node");
+    let mut bad = body().expect("in");
+    bad.nodes[at].instr = EmbedInstr::Nop;
+    bad.nodes[at].kill.clear();
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the closure value with an old captured reference"
+    );
+}
+
+/// Closure values of one family whose makers capture other references
+/// (`docs/plan/core-ir.md` 6, "Makers of one closure family with other
+/// captures"). In `100_loop_chains` `fn_chain_clean` the copies `f0 = f1`
+/// join the closure values `|| print(0)` and `|| print(world.entities.len())`
+/// into one family. Each maker of the family then captures the references
+/// of all the makers (`world`), and each maker uses them. The body is in
+/// only if the mirror holds. Mutation: a mutable capture of `world` makes
+/// a run invalidate `first`, and the check fails.
+#[test]
+fn makers_of_one_closure_family_capture_the_same_references() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let chains = read("100_loop_chains.wf");
+    for (src, name) in [
+        (&chains, "fn_chain_clean"),
+        (&chains, "task_chain_clean"),
+        (&read("111_late_capture.wf"), "late_fn_before"),
+    ] {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+    }
+    // Each maker of the family captures the reference of the last maker.
+    let m = body(&chains, "fn_chain_clean").expect("in");
+    let caps: Vec<&Vec<(usize, bool)>> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match &d.instr {
+            EmbedInstr::MkClosure { caps, .. } => Some(caps),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(caps.len(), 11);
+    assert!(caps.iter().all(|c| c.len() == 1 && *c == caps[0]));
+    // A mutable capture of `world`: a run invalidates `first`.
+    let mut bad = body(&chains, "fn_chain_clean").expect("in");
+    for k in bad.clos.iter_mut().flatten() {
+        for cap in k.iter_mut() {
+            cap.1 = true;
+        }
+    }
+    for d in &mut bad.nodes {
+        if let EmbedInstr::MkClosure { caps, .. } = &mut d.instr {
+            for cap in caps.iter_mut() {
+                cap.1 = true;
+            }
+        }
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the family with a mutable capture"
+    );
+    // The guard: in `132_scope_escape` `replaced` the first maker comes
+    // before the scope handle `s` that a later maker captures. The mirror
+    // with merged captures does not hold, so the body stays out with the
+    // reason of before.
+    assert_eq!(
+        body(&read("132_scope_escape.wf"), "replaced").err(),
+        Some("closure values of one family with other captures")
+    );
+    // The bad case of the program stays out: its last maker changes
+    // `world.entities` while `first` lives.
+    assert!(
+        body(&chains, "fn_chain").map_or(true, |m| !embed_errors(&m).is_empty() || !accepts(&m)),
+        "the bad chain"
+    );
+}
+
+/// A reference through an owned `Rc` handle across a `multi` row
+/// (`docs/plan/core-ir.md` 6, "References through a copied `Rc` handle").
+/// In `199_rc_across_row` `own`, `r = &b.v[0]` has two variables in the
+/// facts: one with the handle place and the object, and one with the
+/// object only, which no node invalidates. The mirror has no variable for
+/// the second one (`free_aliases`), and the `Copy` node of the resume
+/// borrows through the new copy of the handle (`copy_rc_binds`).
+/// Mutation: with no borrow at the `Copy` node, the reference is unbound
+/// at its read after the re-entry, and the check fails.
+#[test]
+fn a_copy_of_the_frames_borrows_through_the_copied_handle() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/199_rc_across_row.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("own").unwrap_or_else(|e| panic!("`own` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // Two borrows of the same reference: the first one, and the one of
+    // the `Copy` node.
+    let borrows: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::BorrowPath { .. }))
+        .collect();
+    assert_eq!(borrows.len(), 2);
+    let dst = |n: usize| match m.nodes[n].instr {
+        EmbedInstr::BorrowPath { dst, .. } => dst,
+        _ => unreachable!(),
+    };
+    assert_eq!(dst(borrows[0]), dst(borrows[1]));
+    // The first borrow kills only the variable that it binds.
+    assert_eq!(m.nodes[borrows[0]].kill, vec![dst(borrows[0])]);
+    let mut bad = body("own").expect("in");
+    bad.nodes[borrows[1]].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "no borrow at the `Copy` node"
+    );
+    // The guard: in `own_cleared` the run clears the object, so the facts
+    // invalidate the second variable. It keeps its variable, and the body
+    // stays out.
+    assert_eq!(
+        body("own_cleared").err(),
+        Some("a kill that is not a binding or the end of a version")
+    );
+}
+
+/// A function item constant into a local that later holds a closure value
+/// (`docs/plan/core-ir.md` 6, "Function items as closure values"). In
+/// `113_returned_closures` `field_of`, `h = H { f: noop }` and then
+/// `h.f = || print(r.hp)`: the function item `noop` is a closure value with
+/// no captures, so `h` is a closure value, and the copy `_0 = copy h`
+/// copies the closure value of `h.f`. The body is in only if the mirror holds and
+/// refines the facts. Mutation: with no copy into the result, the result
+/// is unbound where the return reads it, and the check fails.
+#[test]
+fn a_function_item_is_a_closure_value_with_no_captures() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/113_returned_closures.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(&src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("field_of").unwrap_or_else(|e| panic!("`field_of` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The copy `_0 = copy h` copies the closure value of `h.f`.
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::CopyClo { dst: 0, .. })),
+        "no copy of the closure value into the result"
+    );
+    // With no copy of the closure value at `_0 = copy h`, the result is
+    // unbound where the return reads it.
+    let mut bad = body("field_of").expect("in");
+    for d in &mut bad.nodes {
+        if matches!(d.instr, EmbedInstr::CopyClo { dst: 0, .. }) {
+            d.instr = EmbedInstr::Nop;
+        }
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a result with no copy that the check does not see"
+    );
+}
+
+/// A move of a whole local whose references point behind its `Box`
+/// (`docs/plan/core-ir.md` 6, "Moves that take references along"). In
+/// `154_unset_nested` `move_set`, `b.cur = &b.buf[1]`, then `let c = b` and
+/// `w.x = c`: the analysis takes the reference along to the destination
+/// (`transfer::relocate_moved`), so the fact variable of the destination has
+/// the group of the source with another root. The binding is a new borrow
+/// (`BorrowPath`) of that group, and the node uses the reference of the
+/// source. The body is in only if the mirror holds and refines the facts.
+/// Mutations: with no borrow at the move, the reference is unbound where a
+/// later node reads it; in `move_changed`, the reference is invalid at the
+/// move, and the mirror does not hold.
+#[test]
+fn a_move_takes_references_behind_a_box_along() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/154_unset_nested.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body(&src, "move_set").unwrap_or_else(|e| panic!("`move_set` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // Each of the three moves (`c = move b`, `_13 = move c`,
+    // `w.x = move _13`) is a borrow of the destination.
+    let moves = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| matches!(d.instr, EmbedInstr::BorrowPath { .. }) && !d.uses.is_empty())
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>()
+    };
+    let at = moves(&m);
+    assert!(at.len() >= 3, "{at:?}");
+    // With no borrow at the first move, a later move reads an unbound
+    // reference.
+    let mut bad = body(&src, "move_set").expect("in");
+    if let Some(d) = bad.nodes.get_mut(at[0]) {
+        d.instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a move with no borrow that the check does not see"
+    );
+    // A reference that a change invalidates before the move: the checker
+    // rejects the move (W0301), and the mirror is out or does not hold. The
+    // same move with no change is in.
+    let changed = "struct VF: !Move { v: Vec<u8>, cur: &u8 in self.v[] }
+fn mkv() -> Vec<u8> {
+    let v = Vec.new()
+    v.push(1)
+    v
+}
+fn move_changed() {
+    let b = Box.new(VF { v: mkv() })
+    b.cur = &b.v[0]
+    b.v.clear()
+    let c = b
+    print(c.cur + 0)
+}
+fn move_ok() {
+    let b = Box.new(VF { v: mkv() })
+    b.cur = &b.v[0]
+    let c = b
+    print(c.cur + 0)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+    if let Ok(m) = body(changed, "move_changed") {
+        assert!(!embed_errors(&m).is_empty() || !accepts(&m));
+    }
+    let m = body(changed, "move_ok").unwrap_or_else(|e| panic!("`move_ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty() && accepts(&m));
+}
+
+/// A variable that a closure body uses, with no use at a run of the closure
+/// and no `gen` fact in the closure body (`docs/plan/core-ir.md` 6,
+/// "Variables of a closure body with no use at a run"). In
+/// `117_late_nested` `part_after` and `116_rc_stores` `closure_param_group`,
+/// the facts give the closure body a variable that no run uses and that no
+/// node of the body invalidates. The mirror of the closure body has no
+/// variable for it (`Retry::unrun`): `ir_refine::refines` permits that. The
+/// body is in only if the mirror holds and refines the facts. Mutation:
+/// with the captured reference unbound at the entry, the check fails. A
+/// change before the run (`part_late`) stays a W0301 error.
+#[test]
+fn a_variable_with_no_use_at_a_run_has_no_mirror_variable() {
+    let body = |src: &str, name: &str, k: usize| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .nth(k)
+            .expect("a body")
+            .1
+    };
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let late = read("117_late_nested.wf");
+    let rc = read("116_rc_stores.wf");
+    for (src, name) in [(&late, "part_after"), (&rc, "closure_param_group")] {
+        let m = body(src, name, 1).unwrap_or_else(|e| panic!("`{name}` body 1 is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+    }
+    // With no parameter at the entry, the captured reference is unbound
+    // where the closure body reads it.
+    let mut bad = body(&late, "part_after", 1).expect("in");
+    bad.params.clear();
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "an unbound capture that the check does not see"
+    );
+    // The part gets a new value and a change before the run: the checker
+    // gives W0301, and the outer body does not hold.
+    let changed = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn part_late(world: &World, d: &Entity) / mut(world.entities) {
+    let t = (d, 1)
+    let f = || print(t.0.hp)
+    t.0 = &world.entities[0]
+    world.entities.clear()
+    f()
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+    if let Ok(m) = body(changed, "part_late", 0) {
+        assert!(!embed_errors(&m).is_empty() || !accepts(&m));
+    }
+}
+
+/// An aggregate with more operands that hold references
+/// (`docs/plan/core-ir.md` 6, "Aggregates of more references"). In
+/// `107_held_refs` `tuple_scalar` (`let t = (&v[0], &v[0].kids[0])`) and
+/// `186_recursive_list_loop` `refs_before` (`l = More(&v[0], l)`), the
+/// variable of the facts has the places of each operand. The node copies
+/// the first operand, and a new node next to it copies the other one: a run
+/// takes one of them (`Retry::joins`). In `tuple_scalar`, `&t.1.hp` has
+/// fewer places than `t`: a new parameter stands for it. `End` holds no
+/// reference: a borrow of the group of the destination. The body is in
+/// only if the mirror holds and refines the facts. Mutation: with no copy
+/// on one side of the choice, the destination is unbound where a later node
+/// reads it. A change of `v` before a read of `t.0` stays W0301.
+#[test]
+fn an_aggregate_of_more_references_is_a_choice_of_copies() {
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    // The two `Copy` nodes of one destination: the node and its choice.
+    let choice = |m: &EmbedBody| {
+        let copies: Vec<(usize, usize)> = m
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(n, d)| match d.instr {
+                EmbedInstr::Copy { dst, .. } => Some((n, dst)),
+                _ => None,
+            })
+            .collect();
+        copies.iter().find_map(|&(n, d)| {
+            copies
+                .iter()
+                .find(|&&(k, e)| k != n && e == d && m.nodes[k].succs == m.nodes[n].succs)
+                .map(|_| n)
+        })
+    };
+    for (file, name) in [
+        ("107_held_refs.wf", "tuple_scalar"),
+        ("186_recursive_list_loop.wf", "refs_before"),
+    ] {
+        let src = read(file);
+        let m = body(&src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        let n = choice(&m).unwrap_or_else(|| panic!("{name}: no choice of copies"));
+        let mut bad = body(&src, name).expect("in");
+        if let Some(d) = bad.nodes.get_mut(n) {
+            d.instr = EmbedInstr::Nop;
+        }
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: a side of the choice with no copy that the check does not see"
+        );
+    }
+    let changed = "struct Entity { hp: i32, id: u64, kids: Vec<Entity> }
+fn tuple_changed(v: &Vec<Entity>) / mut(v..) {
+    let t = (&v[0], &v[0].kids[0])
+    v.clear()
+    print(t.0.hp)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+    if let Ok(m) = body(changed, "tuple_changed") {
+        assert!(!embed_errors(&m).is_empty() || !accepts(&m));
+    }
+}
+
+/// Track P, gap23 (`Retry::owners`): a load through a `Box` or an `Rc`
+/// handle. `copy (*h).f` reads a part of the value behind the owner `h`.
+/// The facts have no part below a `Box` or an `Rc` dereference, so the
+/// variable of `h` holds the references of that value. The load is a
+/// `Copy` from the variable of `h` (`above_box`). The body is in only if
+/// the mirror holds and refines the facts. Mutation: with no copy at the
+/// load, the destination is unbound where the run reads it. A change of
+/// `v` before the run of the loaded closure value stays W0301.
+#[test]
+fn a_load_through_a_box_or_an_rc_handle_copies_the_owner() {
+    let body = |src: &str, name: &str, k: usize| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .nth(k)
+            .expect("a body")
+            .1
+    };
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    for (file, name, k) in [
+        ("177_o3_5_field_closure_tasks.wf", "ok_boxed_struct", 2),
+        ("176_unknown_runs.wf", "made_in_rc", 0),
+    ] {
+        let src = read(file);
+        let m = body(&src, name, k).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        // The load is the last `Copy` of the body.
+        let n = m
+            .nodes
+            .iter()
+            .rposition(|d| matches!(d.instr, EmbedInstr::Copy { .. }))
+            .unwrap_or_else(|| panic!("{name}: no copy"));
+        let mut bad = body(&src, name, k).expect("in");
+        if let Some(d) = bad.nodes.get_mut(n) {
+            d.instr = EmbedInstr::Nop;
+        }
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: a load with no copy that the check does not see"
+        );
+    }
+    let changed = "struct H { f: fn() }
+fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn bad_rc() {
+    let v = mk_v()
+    let b = Rc.new(H { f: || v.push(2) })
+    let r = &v[0]
+    let g = b.f
+    g()
+    print(r)
+}
+fn bad_box() {
+    let v = mk_v()
+    let b = Box.new(H { f: || v.push(2) })
+    let r = &v[0]
+    let g = b.f
+    g()
+    print(r)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301", "W0301"]);
+    for name in ["bad_rc", "bad_box"] {
+        if let Ok(m) = body(changed, name, 0) {
+            assert!(!embed_errors(&m).is_empty() || !accepts(&m), "{name}");
+        }
+    }
+}
+
+/// Track P, gap24 (`Retry::kept`): the test of a variant of a `Kept`
+/// capture. `match h.f { Some(g) => .. }` in a closure body tests
+/// `env.k.f`, a place of the cell of the captured variable `src` of the
+/// maker, with no dereference. The facts borrow the place `src.f.Some` of
+/// the root of `src`. The retry reads `env.k.rest` as `src.rest`
+/// (`value_through_captures`), so the test is a `Borrow` of that root. The
+/// body is in only if the mirror holds and refines the facts. Mutation:
+/// with a borrow of another root at the test, the mirror does not refine
+/// the facts (or the check of the embedding fails). A change of `v` before
+/// a run of the tested closure value stays W0301.
+#[test]
+fn the_test_of_a_kept_capture_borrows_the_place_of_the_maker() {
+    for (file, name, k) in [
+        ("177_o3_5_field_closure_tasks.wf", "ok_opt_field", 2),
+        ("130_task_locals.wf", "task_reads_kept", 1),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(file);
+        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mk = || -> (EmbedBody, FactGraph, Refinement) {
+            let c = check_source("t.wf", &src, Options::from_markers(&src));
+            let built = weft_sema::irbuild::build(&c.analysis);
+            let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+            let comps = comps.expect("the components build");
+            let comp = comps
+                .iter()
+                .find(|x| x.facts.name == name)
+                .expect("the component");
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            let ms =
+                weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+            let one = ms.into_iter().nth(k).expect("a body");
+            let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+            let m = one
+                .mirror
+                .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+            (m, graph, r)
+        };
+        let (m, graph, r) = mk();
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        // The test is the first `Borrow` of the body.
+        let (n, x) = m
+            .nodes
+            .iter()
+            .enumerate()
+            .find_map(|(n, d)| match d.instr {
+                EmbedInstr::Borrow { x, .. } => Some((n, x)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name}: no borrow"));
+        let mut bad = mk().0;
+        if let EmbedInstr::Borrow { x: ref mut y, .. } = bad.nodes[n].instr {
+            *y = x + 1;
+        }
+        assert!(
+            !refines(&graph, &bad, &r) || !embed_errors(&bad).is_empty(),
+            "{name}: a test of another root that the check does not see"
+        );
+    }
+    let changed = "fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn kept_changed() {
+    let v = mk_v()
+    let o = Some(|| v.push(2))
+    let r = &v[0]
+    let f = || match o { Some(g) => g(), None => {} }
+    f()
+    print(r)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+}
+
+/// Track P, gap25 (`Retry::parts`): the entry of a body binds a version of
+/// a part of a by-value parameter. In `param_frame_set` the facts have a
+/// variable for the part `f.cur` of the parameter `f`, and the entry kills
+/// it (the caller gives its value). The retry takes it as a parameter. The
+/// body writes `f.cur` before it reads it, so the value of the caller is
+/// not read. The body is in only if the mirror holds and refines the
+/// facts. Mutation: with no binding of `f` at the entry, the check of the
+/// embedding fails. A read of the part that no write sets stays W0304
+/// (`param_frame`).
+#[test]
+fn a_part_of_a_parameter_at_the_entry_is_a_parameter() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/73_immovable.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "param_frame_set")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`param_frame_set` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    assert!(
+        m.params.len() > 1,
+        "the parameter and its part: {:?}",
+        m.params
+    );
+    // Mutation: with no binding of the parameter `f` at the entry, the
+    // calls that read `f` use an unbound variable.
+    let mut bad = mk().0;
+    let v = bad.params.remove(0);
+    bad.nodes[0].kill.retain(|&w| w != v);
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "an entry with no binding of `f` that the check does not see"
+    );
+    let (_, codes) = mirrors_of(
+        "struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }
+fn param_frame(f: Frame) {
+    print(f.cur)
+}
+",
+    );
+    assert_eq!(codes, ["W0304"]);
+}
+
+/// Track P, b1rcg (`Retry::handles`): `rc` groups with no handle local of
+/// B1rc. In `33_rc_deps` the handle is a field of the referent of a
+/// reference parameter (`&(*(*s).h).items`): the root of the referent is
+/// the handle (`field_handles`). In `184_rc_handle_copy` `main` a call
+/// changes an `rc` group root that no place of the facts reaches through a
+/// handle: each handle local gets a group `h.*` (`HANDLE_LABEL`), and the
+/// version of a slot in an object that a call stores is a borrow through a
+/// handle at the end of the call. The `Cache` objects are behind
+/// `Rc<Rc<Cache>>`: the outer handle `c` holds the inner object
+/// (`nest_handles`). Each body is in only if the mirror holds, refines the
+/// facts, and meets B1rc (`rc_ok`). Mutations: with no group of the handle
+/// in a reference that a node borrows through the handle, or with the
+/// outer group root as the group root of the outer handle, `rc_ok` fails.
+/// A use after a new value of the handle in the field stays W0301.
+#[test]
+fn a_handle_in_a_field_or_with_no_handle_place_is_a_handle_of_b1rc() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    for (file, name) in [
+        ("33_rc_deps.wf", "group_ret_s"),
+        ("33_rc_deps.wf", "receiver_field"),
+        ("184_rc_handle_copy.wf", "main"),
+    ] {
+        let src = read(file);
+        let mk = || -> (EmbedBody, EmbedRc, FactGraph, Refinement) {
+            let c = check_source("t.wf", &src, Options::from_markers(&src));
+            let built = weft_sema::irbuild::build(&c.analysis);
+            let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+            let comps = comps.expect("the components build");
+            let comp = comps
+                .iter()
+                .find(|x| x.facts.name == name)
+                .expect("the component");
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            let ms =
+                weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+            let one = ms.into_iter().next().expect("a body");
+            let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+            let rc = one.rc;
+            let m = one
+                .mirror
+                .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+            (m, rc, graph, r)
+        };
+        let (m, rc, graph, r) = mk();
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        assert!(rc_ok(&m, &rc), "{name}: B1rc holds");
+        assert!(
+            rc.through.iter().any(Option::is_some),
+            "{name}: a borrow through a handle"
+        );
+        // Mutation: the references that a node borrows through a handle
+        // lose the group of the handle.
+        let (mut bad, bad_rc, _, _) = mk();
+        for (n, h) in bad_rc.through.iter().enumerate() {
+            let (Some(h), Some(dst)) = (
+                h,
+                match bad.nodes[n].instr {
+                    EmbedInstr::BorrowPath { dst, .. } => Some(dst),
+                    _ => None,
+                },
+            ) else {
+                continue;
+            };
+            bad.groups[dst].retain(|g| g.root != *h);
+        }
+        assert!(
+            !rc_ok(&bad, &bad_rc),
+            "{name}: a borrow through a handle with no group of the handle"
+        );
+    }
+    // Mutation: the outer handle `c` of `Rc<Rc<Cache>>` is the handle of
+    // the outer objects again, not of the `Cache` objects.
+    let src = read("184_rc_handle_copy.wf");
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == "main")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let one = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+        .expect("the mirrors")
+        .into_iter()
+        .next()
+        .expect("a body");
+    let m = one.mirror.expect("`main` is in");
+    let mut rc = one.rc;
+    let outer = (0..rc.root.len())
+        .find(|&x| {
+            rc.root[x]
+                && rc.handle.iter().flatten().all(|&r| r != x)
+                && comp.emitted.roots.handle_groups().any(|(hp, _)| {
+                    comp.facts
+                        .place(hp)
+                        .parent
+                        .is_some_and(|q| usize::try_from(comp.facts.place(q).root.0) == Ok(x))
+                })
+        })
+        .expect("the group root of the outer objects");
+    let mut changed = false;
+    for (h, e) in rc.handle.iter_mut().enumerate() {
+        let inner = e.is_some_and(|r| {
+            comp.emitted.roots.handle_groups().any(|(hp, g)| {
+                usize::try_from(comp.facts.place(hp).root.0) == Ok(outer)
+                    && usize::try_from(comp.facts.place(g).root.0) == Ok(r)
+            })
+        });
+        if inner && rc.through.iter().flatten().any(|&x| x == h) {
+            *e = Some(outer);
+            changed = true;
+        }
+    }
+    assert!(changed, "an outer handle of `Rc<Rc<Cache>>`");
+    assert!(
+        !rc_ok(&m, &rc),
+        "a borrow through the outer handle of the wrong group"
+    );
+    // A new value of a handle in a field, then a use of a reference
+    // through the old one, stays W0301.
+    let (comps, codes) = mirrors_of(
+        "struct Cell2 { items: Vec<u64>, n: u64 }
+struct S { h: Rc<Cell2>, k: u64 }
+fn mk() -> Rc<Cell2> { Rc.new(Cell2 { items: Vec.new(), n: 4 }) }
+fn store_then(s: &S) / mut(s.h, Cell2) {
+    let r = &s.h.items
+    s.h = mk()
+    print(r.len())
+}
+fn store_ok(s: &S) / mut(s.h, Cell2) {
+    s.h = mk()
+    let r = &s.h.items
+    print(r.len())
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+    for (name, ms) in comps {
+        for (_, m) in ms {
+            let Ok(m) = m else { continue };
+            if name == "store_then" {
+                assert!(!embed_errors(&m).is_empty() || !accepts(&m), "{name}");
+            } else {
+                assert!(embed_errors(&m).is_empty() && accepts(&m), "{name}");
+            }
+        }
+    }
+}
+
+/// Track P, gap26 (`Retry::kept_parts`): a maker with a `Kept` capture of a
+/// local whose part holds a closure value. In `ok_field_assigned` the task
+/// closure captures `h` (`Kept`), and the part `h.f` holds a closure value
+/// that captures `&mut v`. The facts use the closure variable of `h.f` at
+/// the maker and at the spawn. The retry takes the local of the part as the
+/// local of the closure variable: the maker does not capture it, and the run
+/// (the spawn) gets it as a closure value too (`kept_runs_add`). The body is
+/// in only if the mirror holds and refines the facts. Mutation: with no
+/// closure value of `h.f` at the run, the run does not pass `&mut v`, and
+/// the mirror does not refine the facts. A read of a reference into `v`
+/// after the run stays W0301 (`bad_ref`).
+#[test]
+fn a_kept_capture_of_a_local_reads_the_closure_value_of_its_part() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/177_o3_5_field_closure_tasks.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "ok_field_assigned")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`ok_field_assigned` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The run of the task closure gets the closure value of `h.f` too.
+    let (n, extra) = m
+        .nodes
+        .iter()
+        .enumerate()
+        .find_map(|(n, d)| match &d.instr {
+            EmbedInstr::CallClo { clos, .. } if clos.len() == 2 => Some((n, clos[1])),
+            _ => None,
+        })
+        .expect("a run with the closure value of the part");
+    let mut bad = mk().0;
+    if let EmbedInstr::CallClo { clos, .. } = &mut bad.nodes[n].instr {
+        clos.retain(|&c| c != extra);
+    }
+    bad.nodes[n].uses.retain(|&u| u != extra);
+    assert!(
+        !refines(&graph, &bad, &r) || !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a run that does not pass what the part captures"
+    );
+    let (_, codes) = mirrors_of(
+        "struct H { f: fn() }
+fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn bad_ref() {
+    let v = mk_v()
+    let h = H { f: || print(0) }
+    h.f = || v.push(2)
+    let r = &v[0]
+    scope { s =>
+        let t = s.spawn(|| { let g = h.f; g() })
+        t.join()
+    }
+    print(r)
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+}
+
+/// Track P, gap26 (`Retry::narrow`): a call changes only some places of a
+/// mutable argument with more places. In `no_change`, `put(&v, &out)` with
+/// `mut(out..)` changes `inner` through the reference that `out` holds.
+/// That reference has the places of `inner` and of `v` (after the call
+/// `inner` holds `&v[0]`). B1m changes each place of a mutable argument, so
+/// it invalidated the references into `v`; the checker does not. The retry
+/// passes that argument as not mutable, and a new mutable borrow of each
+/// changed place (`inner`) is an argument of the call. The body is in only
+/// if the mirror holds and refines the facts. Mutation: with no borrow
+/// node for the new reference, the check of the embedding fails. A
+/// reference into `inner` across the call stays W0301 (`bad_q`).
+#[test]
+fn a_call_that_changes_some_places_of_an_argument_borrows_them() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/165_store_through_held_ref.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "no_change")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`no_change` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The call with a new mutable reference that a new node borrows.
+    let nv = m.groups.len();
+    let (t, b) =
+        m.nodes
+            .iter()
+            .find_map(|d| match &d.instr {
+                EmbedInstr::Call { args } if args.len() == 4 => {
+                    let t = args.iter().find(|a| a.1 && !d.kill.contains(&a.0))?.0;
+                    let b = m.nodes.iter().position(
+                        |e| matches!(e.instr, EmbedInstr::Borrow { dst, .. } if dst == t),
+                    )?;
+                    Some((t, b))
+                }
+                _ => None,
+            })
+            .expect("a call with a new mutable reference");
+    assert!(t < nv);
+    let mut bad = mk().0;
+    bad.nodes[b].instr = EmbedInstr::Nop;
+    bad.nodes[b].kill.retain(|&k| k != t);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad) || !refines(&graph, &bad, &r),
+        "a call with an unbound new reference"
+    );
+    let (_, codes) = mirrors_of(
+        "struct Entity { hp: i32, id: u64 }
+fn ent(id: u64) -> Entity { Entity { hp: 1, id: id } }
+fn put(v: &Vec<Entity>, out: &Vec<&Vec<&Entity>>) / mut(out..) { out[0].push(&v[0]) }
+fn bad_q() {
+    let v = Vec.new()
+    v.push(ent(1))
+    let e = ent(2)
+    let inner = Vec.new()
+    inner.push(&e)
+    let q = &inner[0]
+    let out = Vec.new()
+    out.push(&inner)
+    put(&v, &out)
+    print(q.hp)
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+}
+
+/// Track P, gap26 (`Retry::rows`): the edges into the `Copy` node of a
+/// re-entry with other locals. In `rest_ok` a `multi` resume runs the rest
+/// of the body again from two ends: the end of the body (after `w` ends)
+/// and the end of the handle (`w` still exists). The starts of the copied
+/// locals before the `Copy` node fit only one of them. The retry gives each
+/// set of edges its own starts: `w` and the local of the clause start again
+/// after the end of the body, and only the local of the clause after the
+/// end of the handle. The body is in only if the mirror holds and refines
+/// the facts. Mutation: with no starts on the edge from the end of the
+/// handle, the locals at the `Copy` node differ, and the check of the
+/// embedding fails. `rest_bad` (a read of `p` after the run) stays W0301.
+#[test]
+fn each_edge_into_a_reentry_gets_its_own_starts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/221_kont_rows.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = |name: &str| -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let codes: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
+        assert_eq!(codes, ["W0301"]);
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        (m, graph, r)
+    };
+    for name in ["rest_ok", "rest_bad"] {
+        let (m, graph, r) = mk(name);
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        // `rest_bad` reads `p` after the run in the clause body: the mirror
+        // of that body rejects it (the hand-off of the corpus).
+        if name == "rest_ok" {
+            assert!(accepts(&m), "{name}");
+        }
+        // Two chains of starts end at one node: the `Copy` node.
+        let ends: Vec<usize> = m
+            .nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::Call { ref args } if args.len() == 1))
+            .filter_map(|d| d.succs.first().copied())
+            .filter(|&s| matches!(m.nodes[s].instr, EmbedInstr::Nop))
+            .collect();
+        let copy = ends
+            .iter()
+            .copied()
+            .find(|&s| ends.iter().filter(|&&x| x == s).count() == 2)
+            .unwrap_or_else(|| panic!("{name}: two chains of starts"));
+        // The first node of the shorter chain: an `Alloc` whose chain is 3
+        // nodes long, with an edge from a node out of the chains.
+        let short = (0..m.nodes.len())
+            .find(|&a| {
+                matches!(m.nodes[a].instr, EmbedInstr::Alloc { .. })
+                    && m.nodes[a]
+                        .succs
+                        .first()
+                        .and_then(|&b| m.nodes[b].succs.first())
+                        .and_then(|&k| m.nodes[k].succs.first())
+                        == Some(&copy)
+                    && m.nodes.iter().any(|d| {
+                        d.succs.contains(&a) && !matches!(d.instr, EmbedInstr::Call { .. })
+                    })
+            })
+            .unwrap_or_else(|| panic!("{name}: the short chain"));
+        let mut bad = mk(name).0;
+        for d in &mut bad.nodes {
+            for s in &mut d.succs {
+                if *s == short {
+                    *s = copy;
+                }
+            }
+        }
+        assert!(
+            !embed_errors(&bad).is_empty(),
+            "{name}: a re-entry with no starts on one edge"
+        );
+    }
+}

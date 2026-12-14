@@ -16,7 +16,10 @@
 //! through the reference in a variable of the mirror can write each root
 //! of the groups of the variable, as a `Write` of B1 through it. At a store,
 //! a binding of a variable with that home puts the value of the variable
-//! into the cell.
+//! into the cell. A call can change the storage behind a mutable argument
+//! (`v.push(x)`), and the IR has no store of the new value. At a node right
+//! after such calls (`spec_after_call`), a binding of a variable with that
+//! home names the value that the call left in the cell.
 //!
 //! * `thm_ir_trace_slot_trace`: if the verified check
 //!   `ir_stores::stores_ok` accepts the list (`spec_stores_ok`), each IR
@@ -25,6 +28,11 @@
 //!   that changes the root" is no premise now: the check decides it for
 //!   the roots that a load reads. No load reads the cell of another root.
 //! * `thm_glue_w0301_stores`: `thm_glue_w0301_homes` for the IR traces.
+//! * `ex_after_call_not_vacuous`: a vacuity guard for the bindings right
+//!   after a call. A binding of the version of `o` after a call with a
+//!   mutable reference to `o` passes the check with no store. With a node
+//!   that is not a call (a `Nop`, or a `Write` through the reference)
+//!   before the binding, it fails.
 //! * `ex_stores_ok_not_vacuous`: a vacuity guard. The list of the guard of
 //!   `held_link` passes the check, and an IR trace of one state meets the
 //!   hypotheses. With no store at the binding, or with a store that can
@@ -35,7 +43,11 @@
 //! storage of a root at a node is a store of the list; the corpus test
 //! `ir_stores` compares it with the bindings of the facts and with α), and
 //! at a store the value of the binding is the value that the IR writes
-//! (the instructions of the mirror against the IR, L2-glue).
+//! (the instructions of the mirror against the IR, L2-glue). Right after a
+//! call that changes the storage of a root, a binding of a variable with
+//! that home holds the value that the call left in the cell: the glue
+//! gives a choice of a copy of the old value and of each reference
+//! argument that the value can hold (`factgen::embed::call_stores`).
 
 use vstd::prelude::*;
 use vstd::pervasive::arbitrary;
@@ -43,7 +55,7 @@ use crate::ir_embed::{EmbedBody, EmbedInstr, EmbedNode, spec_binds, spec_embed_o
 use crate::ir_held::{spec_held_ok, spec_home_is, spec_touches, spec_homes_of};
 use crate::ir_stores::{
     IrStore, StoreRoot, spec_load_root, spec_load_at, spec_hits, spec_store_at, spec_binds_home, spec_explains, spec_stores_ok,
-    stores_ok,
+    spec_after_call, spec_call_touches, stores_ok,
 };
 use crate::ir_refine::{FactGraph, Refinement, spec_refines, spec_ir_rest, spec_covered, spec_mapped, spec_f_error};
 use crate::model::{DState, SState, ub, step, dangling};
@@ -58,9 +70,10 @@ use crate::held_link::{
 verus! {
 
 /// The cell of `x` after node `n` of an IR trace: at a store of the list
-/// into `x`, a binding of a variable with the home `x` puts its value into
-/// the cell; with no store into `x` and no change of the storage of `x`,
-/// the cell keeps its value.
+/// into `x`, or right after calls that can change the storage of `x`
+/// (`spec_after_call`), a binding of a variable with the home `x` puts its
+/// value into the cell; with no store into `x` and no change of the storage
+/// of `x`, the cell keeps its value.
 pub open spec fn ir_cell_next(
     b: EmbedBody,
     homes: Seq<Option<usize>>,
@@ -71,7 +84,7 @@ pub open spec fn ir_cell_next(
     c2: Cells,
     x: usize,
 ) -> bool {
-    &&& spec_store_at(b, st, n, x) ==> forall|v: usize|
+    &&& spec_store_at(b, st, n, x) || spec_after_call(b, n, x) ==> forall|v: usize|
         #[trigger] spec_binds(b.nodes@[n].instr, v) && spec_home_is(homes, v, x) ==> cell_holds(c2, x, s2.vars, v)
     &&& !spec_store_at(b, st, n, x) && !spec_touches(b, n, x) ==> same_cell(c, c2, x)
 }
@@ -143,7 +156,7 @@ pub proof fn lemma_cell_next(
         v,
     ) by {
         assert(spec_binds_home(b, homes, n, x));
-        assert(spec_store_at(b, st, n, x));
+        assert(spec_store_at(b, st, n, x) || spec_after_call(b, n, x));
     }
     if !spec_touches(b, n, x) && !stores(b, homes, n, x) {
         if spec_store_at(b, st, n, x) {
@@ -245,6 +258,156 @@ pub proof fn thm_glue_w0301_stores(
     thm_glue_w0301_homes(f, b, r, cover, unb, pairs, homes, ss0, path, trace, cells);
 }
 
+/// The nodes of the guard `ex_after_call_not_vacuous` with node 3 `mid`:
+/// `o` is root `0`, node 1 binds variable 0 (home 0), node 2 binds `p =
+/// &o`, node 3 is `mid`, node 4 binds variable 0 again (a copy of itself),
+/// and node 5 loads through `p`.
+fn ex_after_call_nodes(mid: EmbedInstr) -> (r: Vec<EmbedNode>)
+    ensures
+        r@.len() == 6,
+        r@[0].instr == EmbedInstr::Nop,
+        r@[1].instr == (EmbedInstr::Borrow { dst: 0, x: 5 }),
+        r@[2].instr == (EmbedInstr::Borrow { dst: 1, x: 0 }),
+        r@[3].instr == mid,
+        r@[4].instr == (EmbedInstr::Copy { dst: 0, src: 0 }),
+        r@[5].instr == (EmbedInstr::Load { dst: 2, src: 1, held: 0 }),
+        forall|n: int| 0 <= n < 5 ==> #[trigger] r@[n].succs@ == seq![(n + 1) as usize],
+        r@[5].succs@.len() == 0,
+{
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(ex_node(EmbedInstr::Nop, Some(1)));
+    nodes.push(ex_node(EmbedInstr::Borrow { dst: 0, x: 5 }, Some(2)));
+    nodes.push(ex_node(EmbedInstr::Borrow { dst: 1, x: 0 }, Some(3)));
+    nodes.push(ex_node(mid, Some(4)));
+    nodes.push(ex_node(EmbedInstr::Copy { dst: 0, src: 0 }, Some(5)));
+    nodes.push(ex_node(EmbedInstr::Load { dst: 2, src: 1, held: 0 }, None));
+    nodes
+}
+
+/// Vacuity guard for the bindings right after a call (`spec_after_call`).
+/// In the mirror of `ex_after_call_nodes`, node 3 is a call with the mutable
+/// argument `p`, so it can change the storage of `o`. Node 4 binds the
+/// version of `o` with no store of the IR: the check accepts it, because
+/// node 4 comes right after the call. With a `Nop` at node 3, or with a
+/// `Write` through `p` (it changes `o`, but it is no call), the check
+/// fails.
+pub fn ex_after_call_not_vacuous() {
+    let mut homes: Vec<Option<usize>> = Vec::new();
+    homes.push(Some(0));
+    homes.push(None);
+    homes.push(None);
+    let mut st: Vec<IrStore> = Vec::new();
+    st.push(IrStore { node: 1, to: StoreRoot::Root(0) });
+    let mut args: Vec<(usize, bool)> = Vec::new();
+    args.push((1, true));
+    let call = EmbedInstr::Call { args };
+    let b = EmbedBody {
+        nodes: ex_after_call_nodes(call),
+        groups: ex_groups(3),
+        params: Vec::new(),
+        nl: 0,
+        live: Vec::new(),
+        clos: Vec::new(),
+    };
+    let ok = stores_ok(&b, homes.as_slice(), st.as_slice());
+    proof {
+        let h = homes@;
+        let g = st@;
+        assert(spec_load_at(b, 5, 0));
+        assert(spec_load_root(b, 0));
+        assert(crate::ir_embed::spec_eff_args(b.nodes@[3].instr, b.clos@)[0] == (1usize, true));
+        assert(b.groups@[1]@[0].root == 0);
+        assert(crate::ir_held::spec_root_at(b, 1, 0));
+        let a = crate::ir_embed::spec_eff_args(b.nodes@[3].instr, b.clos@);
+        assert(a.len() == 1 && a[0].1 && a[0].0 == 1);
+        assert(crate::ir_held::spec_root_at(b, a[0].0, 0));
+        assert(crate::ir_held::spec_mut_root(b, a, 0));
+        assert(crate::ir_held::spec_touches(b, 3, 0));
+        assert(spec_call_touches(b, 3, 0));
+        assert forall|p: int, j: int|
+            0 <= p < b.nodes@.len() && 0 <= j < b.nodes@[p].succs@.len() && #[trigger] b.nodes@[p].succs@[j] == 4
+                implies spec_call_touches(b, p, 0) by {
+            assert(b.nodes@[p].succs@ == seq![(p + 1) as usize]);
+            assert(p == 3);
+        }
+        assert(spec_after_call(b, 4, 0));
+        assert forall|i: int, x: usize|
+            0 <= i < g.len() && spec_load_root(b, x) && #[trigger] spec_hits(b, g[i], x) implies spec_explains(
+                b,
+                h,
+                g[i].node as int,
+                x,
+            ) by {
+            assert(i == 0 && x == 0);
+            assert(spec_binds(b.nodes@[1].instr, 0usize) && spec_home_is(h, 0, 0));
+            assert(spec_binds_home(b, h, 1, 0));
+        }
+        assert forall|n: int, x: usize|
+            0 <= n < b.nodes@.len() && spec_load_root(b, x) && #[trigger] spec_binds_home(b, h, n, x) implies spec_store_at(
+                b,
+                g,
+                n,
+                x,
+            ) || spec_after_call(b, n, x) by {
+            let v = choose|v: usize| #[trigger] spec_binds(b.nodes@[n].instr, v) && spec_home_is(h, v, x);
+            assert(v == 0 && x == 0);
+            assert(n == 1 || n == 4);
+            if n == 1 {
+                assert(g[0].node == 1 && spec_hits(b, g[0], 0));
+            }
+        }
+        assert(spec_stores_ok(b, h, g));
+        assert(ok);
+    }
+    // A `Nop` before the binding at node 4.
+    let nop = EmbedBody {
+        nodes: ex_after_call_nodes(EmbedInstr::Nop),
+        groups: ex_groups(3),
+        params: Vec::new(),
+        nl: 0,
+        live: Vec::new(),
+        clos: Vec::new(),
+    };
+    let miss = stores_ok(&nop, homes.as_slice(), st.as_slice());
+    proof {
+        let h = homes@;
+        assert(spec_load_at(nop, 5, 0));
+        assert(spec_load_root(nop, 0));
+        assert(spec_binds(nop.nodes@[4].instr, 0usize) && spec_home_is(h, 0, 0));
+        assert(spec_binds_home(nop, h, 4, 0));
+        assert(!spec_store_at(nop, st@, 4, 0));
+        assert(crate::ir_embed::spec_eff_args(nop.nodes@[3].instr, nop.clos@).len() == 0);
+        assert(!spec_call_touches(nop, 3, 0));
+        assert(nop.nodes@[3].succs@[0] == 4);
+        assert(!spec_after_call(nop, 4, 0));
+        assert(!spec_stores_ok(nop, h, st@));
+        assert(!miss);
+    }
+    // A `Write` through `p` before the binding at node 4.
+    let write = EmbedBody {
+        nodes: ex_after_call_nodes(EmbedInstr::Write { src: 1 }),
+        groups: ex_groups(3),
+        params: Vec::new(),
+        nl: 0,
+        live: Vec::new(),
+        clos: Vec::new(),
+    };
+    let bad = stores_ok(&write, homes.as_slice(), st.as_slice());
+    proof {
+        let h = homes@;
+        assert(spec_load_at(write, 5, 0));
+        assert(spec_load_root(write, 0));
+        assert(spec_binds(write.nodes@[4].instr, 0usize) && spec_home_is(h, 0, 0));
+        assert(spec_binds_home(write, h, 4, 0));
+        assert(!spec_store_at(write, st@, 4, 0));
+        assert(!spec_call_touches(write, 3, 0));
+        assert(write.nodes@[3].succs@[0] == 4);
+        assert(!spec_after_call(write, 4, 0));
+        assert(!spec_stores_ok(write, h, st@));
+        assert(!bad);
+    }
+}
+
 /// Vacuity guard. The mirror of the guard of `held_link`: `o` is root `0`,
 /// node 1 binds variable 0 (a version of `o`, home 0), node 2 binds `p =
 /// &o`, node 3 loads through `p`. The stores of the IR: node 1 into `o`,
@@ -322,6 +485,9 @@ pub fn ex_stores_ok_not_vacuous() {
         assert(spec_binds(b.nodes@[1].instr, 0usize) && spec_home_is(h, 0, 0));
         assert(spec_binds_home(b, h, 1, 0));
         assert(!spec_store_at(b, none@, 1, 0));
+        assert(b.nodes@[0].succs@[0] == 1);
+        assert(!spec_call_touches(b, 0, 0));
+        assert(!spec_after_call(b, 1, 0));
         assert(!miss);
     }
     // A store at node 2 that can write each root.
