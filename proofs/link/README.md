@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 61 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1860 verified, 0 errors
+verification results:: 1862 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -51,7 +51,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_held` | 17 | Included from `crates/weft-verified/src/` (track P, held references: `held_ok` checks that the held reference of each load of the borrowing mirror is the value of the last store into its cell; `weft_check::proof` calls it) |
-| `ir_refine` | 34 | Included from `crates/weft-verified/src/` (track P, glue validation: the translation validation `refines` of the borrowing mirror against the W0301 facts, and `ir_rest` for the nodes in no body; `weft_check::proof` calls them) |
+| `ir_refine` | 35 | Included from `crates/weft-verified/src/` (track P, glue validation: the translation validation `refines` of the borrowing mirror against the W0301 facts, and `ir_rest` for the nodes in no body; `weft_check::proof` calls them) |
 | `eff_refine` | 73 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, with the rules of the tokens (`spec_tok_ok`) and of the linear values (`spec_lin_use_ok`, `spec_lin_copy_ok`), `eff_rest` for the nodes in no body, `eff_moves_rest` for W0302, W0502 and W0503 on the facts of the pairs that the model does not decide, and `flow_wf`; `weft_check::proof` calls them) |
 | `glue` | 35 | Included from `crates/weft-verified/src/` (track P, the glue inputs: `gens_exact` compares the gen sets of the W0301 facts with `invalidated_at` of the spec on the input relations; `ir_cover` and `eff_cover` compute the nodes in a body from the maps; `ir_same_verdict` and `eff_same_verdict` compare the verdicts of the spec before and after the prune step; `weft_check::proof` calls them) |
 | `copies` | 29 | Included from `crates/weft-verified/src/` (track P, the fact copies: `w_facts`, `flow_facts`, `fact_graph` and `body_map` make the flat forms of the facts from the row form `FactRows`, with exact postconditions `spec_w_of`, `spec_flow_of`, `spec_graph_of` and `spec_map_of`; `lemma_rows_error` gives the W0301 error of the spec on the rows) |
@@ -103,7 +103,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `held_link` | 12 | L2-held: `thm_held_slot_trace` (with `held_ok`, each run in which a load reads the cell of its root is a run of the B1 CFG of the mirror) and `thm_glue_w0301_held` (`thm_glue_w0301` for these runs), with `lemma_step_keeps`, `lemma_cell_inv` and the vacuity guard `ex_held_ok_not_vacuous` |
 | `stores_link` | 6 | L2-stores: `thm_ir_trace_slot_trace` (with `stores_ok`, each run in which the cells change only at the stores of the IR is a slot trace) and `thm_glue_w0301_stores` (`thm_glue_w0301_homes` for these runs), with `lemma_cell_next` and the vacuity guards `ex_stores_ok_not_vacuous` and `ex_after_call_not_vacuous` |
 | `ir_stores` | 16 | Included from `crates/weft-verified/src/` (track P, the check `stores_ok` of the stores of the IR against the homes; `weft_check::proof` calls it) |
-| `refine_link` | 7 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with the vacuity guard `ex_refines_not_vacuous` |
+| `refine_link` | 8 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with `lemma_lfp_closed` and the vacuity guard `ex_refines_not_vacuous` |
 | `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest` and `affine_link::thm_eff_moves_model`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
 | `copies_link` | 7 | L-copies: `thm_copies_w0301_all` and `thm_copies_w0301_pruned` (no W0301 error of the spec on the rows of the checker), `thm_copies_effects_pruned` (no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or `live_across_multi` on the copy of the rows), `lemma_island_mapped`, with the vacuity guards `ex_copies_not_vacuous` and `ex_flow_copy_not_vacuous` |
 | `search_link` | 6 | L-search: `thm_search_decides`, `thm_search_accepts` (a reference with no hit has no W0301 error of the spec on the rows), `thm_search_is_the_facts_relation` (the hits are `spec_f_error` of the facts of the mirror theorems), `thm_search_agrees_all` and `thm_search_agrees_pruned` (where the certificate checks pass, the checker has no hit), with the vacuity guard `ex_search_not_vacuous` |
@@ -686,8 +686,13 @@ predecessors are inert too and which invalidate no variable that the body uses).
 `refines` gives true only when `spec_refines` holds: each edge of the facts in the
 body is a path of the mirror through nodes that kill no mapped variable, each use and
 invalidation of the facts is in the mirror, the mirror kills a variable only where the
-facts kill each variable that maps to it, and a variable with no mirror variable has
-no `gen` fact in the body or no use there.
+facts kill each variable that maps to it (and do not use it there) or where that variable
+is valid in the facts (`spec_f_valid`: the node is not in the least fixpoint of its
+`invalid` rules), and a variable with no mirror variable has no `gen` fact in the body or
+no use there. The second case lets the glue bind a copy late, right before the first node
+that reads or changes the value (`Retry::late`). The proof cuts the closed set of the
+mirror to the least fixpoint of the facts (`lemma_lfp_closed`): a walk that ends where the
+variable is valid does not reach a node of the fixpoint.
 
 | Theorem | Statement |
 | --- | --- |
@@ -1556,8 +1561,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 330 mutations make
-the link fail. For 144 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 333 mutations make
+the link fail. For 145 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1629,6 +1634,9 @@ that postcondition.
 | qk1 | Glue validation: a node on a walk can kill a mapped variable that the target node of the facts uses (spec and exec). | yes | `refine_link.rs` |
 | qk2 | Glue validation: a node on a walk can kill a mapped variable that the target node of the facts does not kill (spec and exec). | yes | `refine_link.rs` |
 | qk3 | Glue validation: `quiet` checks no variable of the facts that maps to a killed variable (exec only). | no | `weft-verified ir_refine.rs` |
+| fv1 | Glue validation, late kills: `fact_valid_at` says valid when the node is in the least fixpoint of the facts (exec only). | no | `weft-verified ir_refine.rs` |
+| fv2 | Glue validation, late kills: `spec_quiet` allows each kill of a mapped variable, also for a variable that is invalid at the node of the facts (spec only). | yes | `refine_link.rs` |
+| fv3 | Glue validation, late kills: the exec `quiet` accepts a kill that the facts do not make when the variable is invalid at the node (exec only). | no | `weft-verified ir_refine.rs` |
 | ev1 | Effects glue validation: a live value in a slot need not have the `on abort` flag of its type (spec only). | yes | `eff_refine_link.rs` |
 | ev2 | Effects glue validation: a live value in a slot can be at the end of its scope (no `unconsumed` check; spec only). | yes | `eff_refine_link.rs` |
 | ev3 | Effects glue validation: a node that gives a live value a new value needs no `Acquire` of its slot (spec only). | yes | `eff_refine_link.rs` |

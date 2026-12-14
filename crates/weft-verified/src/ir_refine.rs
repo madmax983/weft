@@ -135,15 +135,24 @@ pub open spec fn spec_var(r: Refinement, v: usize) -> Option<usize> {
 
 /// Mirror node `x` on a walk to the mirror node of node `q` of the facts
 /// kills a mirror variable of a variable `v` of the facts only if the facts
-/// kill `v` at `q` and do not use it there. Then the facts say nothing of
-/// `v` at `q`, and after `q` only a `gen` fact of `q` makes `v` invalid.
-/// (The mirror can bind a variable at a new node right before `q`.)
+/// kill `v` at `q` and do not use it there, or if `v` is valid at `q` in
+/// the facts (not in their least fixpoint, [`spec_f_valid`]). In the first
+/// case the facts say nothing of `v` at `q`, and after `q` only a `gen`
+/// fact of `q` makes `v` invalid. In the second case the facts and the new
+/// binding of the mirror both have `v` valid at `q`. (The mirror can bind a
+/// variable at a new node right before `q`.)
 pub open spec fn spec_quiet(f: FactGraph, b: EmbedBody, r: Refinement, x: int, q: int) -> bool {
     forall|v: int|
         0 <= v < r.var_of@.len() && #[trigger] r.var_of@[v].is_some() && b.nodes@[x].kill@.contains(
             r.var_of@[v].unwrap(),
-        ) ==> 0 <= q < f.nodes@.len() && f.nodes@[q].kill@.contains(v as usize)
-            && !f.nodes@[q].uses@.contains(v as usize)
+        ) ==> 0 <= q < f.nodes@.len() && ((f.nodes@[q].kill@.contains(v as usize)
+            && !f.nodes@[q].uses@.contains(v as usize)) || spec_f_valid(f, v as usize, q))
+}
+
+/// Variable `v` is valid at node `q` of the facts: `q` is not in the least
+/// fixpoint of the `invalid` rules of `v` ([`spec_f_error`]).
+pub open spec fn spec_f_valid(f: FactGraph, v: usize, q: int) -> bool {
+    !crate::dataflow::spec_in_lfp(spec_fsucc(f), spec_fgen_of(f, v), spec_fkill_of(f, v), q)
 }
 
 /// A walk in the mirror from node `x` to the mirror node of node `q` of the
@@ -343,9 +352,25 @@ fn var_maps(r: &Refinement, nv: usize) -> (res: Option<(Vec<bool>, Vec<Vec<usize
     Some((img, pre))
 }
 
+/// Variable `v` is valid at node `q` of the facts ([`spec_f_valid`]): the
+/// least fixpoint of its rules (`dataflow::propagate`) does not hold `q`.
+fn fact_valid_at(f: &FactGraph, v: usize, q: usize) -> (res: bool)
+    ensures
+        res ==> spec_f_valid(*f, v, q as int),
+{
+    let Some(succ) = succ_rows(f) else {
+        return false;
+    };
+    let gen = flags_of(f, v, false);
+    let kill = flags_of(f, v, true);
+    let out = crate::dataflow::propagate(succ.as_slice(), gen.as_slice(), kill.as_slice());
+    q < out.len() && !out[q]
+}
+
 /// Mirror node `x` is quiet for node `q` of the facts ([`spec_quiet`]):
 /// for each variable that it kills, the facts kill each variable of `pre`
-/// that maps to it at `q`, and do not use it there.
+/// that maps to it at `q` and do not use it there, or that variable is
+/// valid at `q` ([`fact_valid_at`]).
 fn quiet(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x: usize, q: usize) -> (res: bool)
     requires
         x < b.nodes@.len(),
@@ -365,9 +390,9 @@ fn quiet(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x: us
             k@ == b.nodes@[x as int].kill@,
             d == f.nodes@[q as int],
             forall|a: int, c: int|
-                0 <= a < j && k@[a] < pre@.len() && 0 <= c < pre@[k@[a] as int]@.len() ==> d.kill@.contains(
+                0 <= a < j && k@[a] < pre@.len() && 0 <= c < pre@[k@[a] as int]@.len() ==> (d.kill@.contains(
                     #[trigger] pre@[k@[a] as int]@[c],
-                ) && !d.uses@.contains(pre@[k@[a] as int]@[c]),
+                ) && !d.uses@.contains(pre@[k@[a] as int]@[c])) || spec_f_valid(*f, pre@[k@[a] as int]@[c], q as int),
         decreases k@.len() - j,
     {
         let i = k[j];
@@ -380,10 +405,11 @@ fn quiet(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x: us
                     row@ == pre@[i as int]@,
                     d == f.nodes@[q as int],
                     forall|c2: int|
-                        0 <= c2 < c ==> d.kill@.contains(#[trigger] row@[c2]) && !d.uses@.contains(row@[c2]),
+                        0 <= c2 < c ==> (d.kill@.contains(#[trigger] row@[c2]) && !d.uses@.contains(row@[c2]))
+                            || spec_f_valid(*f, row@[c2], q as int),
                 decreases row@.len() - c,
             {
-                if !holds_item(&d.kill, row[c]) || holds_item(&d.uses, row[c]) {
+                if (!holds_item(&d.kill, row[c]) || holds_item(&d.uses, row[c])) && !fact_valid_at(f, row[c], q) {
                     return false;
                 }
                 c += 1;
@@ -395,12 +421,13 @@ fn quiet(f: &FactGraph, b: &EmbedBody, r: &Refinement, pre: &[Vec<usize>], x: us
         assert forall|v: int|
             0 <= v < r.var_of@.len() && #[trigger] r.var_of@[v].is_some() && b.nodes@[x as int].kill@.contains(
                 r.var_of@[v].unwrap(),
-            ) implies 0 <= q < f.nodes@.len() && f.nodes@[q as int].kill@.contains(v as usize)
-            && !f.nodes@[q as int].uses@.contains(v as usize) by {
+            ) implies 0 <= q < f.nodes@.len() && ((f.nodes@[q as int].kill@.contains(v as usize)
+            && !f.nodes@[q as int].uses@.contains(v as usize)) || spec_f_valid(*f, v as usize, q as int)) by {
             let i = r.var_of@[v].unwrap();
             let a = choose|a: int| 0 <= a < k@.len() && k@[a] == i;
             let c = choose|c: int| 0 <= c < pre@[i as int]@.len() && pre@[i as int]@[c] == v as usize;
-            assert(d.kill@.contains(pre@[k@[a] as int]@[c]));
+            assert((d.kill@.contains(pre@[k@[a] as int]@[c]) && !d.uses@.contains(pre@[k@[a] as int]@[c]))
+                || spec_f_valid(*f, pre@[k@[a] as int]@[c], q as int));
         }
     }
     true
