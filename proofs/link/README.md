@@ -1546,8 +1546,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 321 mutations make
-the link fail. For 137 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 326 mutations make
+the link fail. For 142 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1887,6 +1887,11 @@ that postcondition.
 | rh2 | B1rc: a reference to a handle itself can have a group below the root of the handle (`spec_cell_arg`, `cell_arg`; spec and exec). | yes | `rc_link.rs` (`lemma_cell_set`) |
 | rh3 | B1rc: `cell_call` accepts a shared argument that is a reference to the handle (exec only). | no | `weft-verified ir_rc.rs` |
 | rh4 | B1rc: a move of a borrowed handle is in B1rc at each node that is not a `Call` (`spec_cell_call`; spec only). | no | `weft-verified ir_rc.rs`, `rc_link.rs` |
+| ru1 | Track P `rups`: `v_handle_ok` does not need a quiet body for a clause with `rups` (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| ru2 | Track P `rups`: `v_quiet_body` lets a successor of a perform be any node (spec only). | yes | `eff_link.rs` (`lemma_quiet_body`) |
+| ru3 | Track P `rups`: the `Resume` rule of `v_instr_ok` does not need the indexes of `rups` in the environment (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Resume`) |
+| ru4 | Track P `rups`: at a `resume`, `spec_abort_point` counts the whole environment, not only the effects that the `resume` passes up (spec and exec). | yes | `eff_refine_link.rs` (W0602) |
+| ru5 | Track P `rups`: at a `resume`, `spec_copy_point` counts the whole environment (spec and exec). | yes | `affine_link.rs` (`lemma_no_live_copy`) |
 
 ## What stays only tested
 

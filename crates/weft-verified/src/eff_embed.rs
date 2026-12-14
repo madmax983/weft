@@ -70,7 +70,7 @@ pub struct EffSig {
     /// What a `resume` of a clause block passes up: `None` for each
     /// capability in scope, `Some(r)` for the capabilities `env[r[j]]`
     /// only. A clause with `Some` needs a handled body that is quiet after
-    /// each perform ([`v_quiet_body`]).
+    /// each perform (`v_quiet_body`).
     pub rups: Option<Vec<usize>>,
 }
 
@@ -1252,7 +1252,7 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
     true
 }
 
-/// The effects that a `resume` passes up ([`v_resume_ups`]), or `None` if
+/// The effects that a `resume` passes up (`v_resume_ups`), or `None` if
 /// an index of `rups` is not in `env`.
 pub fn rups_effects(sig: &EffSig, env: &[usize]) -> (r: Option<Vec<usize>>)
     ensures
