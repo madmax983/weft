@@ -884,6 +884,11 @@ struct Retry {
     /// copy: a choice of borrows of the groups at the first node that can
     /// read or change the value ([`late_borrows`], [`NOT_AT_ENTRY`]).
     late: bool,
+    /// A closure value that captures a reference with more places: each
+    /// run of a closure value makes it again right before the run, with the
+    /// captured references that are bound there ([`remake_before_runs`],
+    /// [`COARSE_CAPTURE`]).
+    remake: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2864,6 +2869,35 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(LOCALS_JOIN);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A closure value that captures a reference with more places: each
+        // run makes the closure value again (`Retry::remake`). That mirror
+        // is used only if the check of the embedding and `accepts` hold for
+        // it, and below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == COARSE_CAPTURE => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        remake: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(COARSE_CAPTURE);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -5102,6 +5136,10 @@ fn one_body_with(
     if retry.handles {
         handle_copies(&out, &mut groups, &handle_places);
     }
+    // With `Retry::remake`, each run of a closure value makes it again.
+    if retry.remake {
+        remake_before_runs(&mut out, &clos);
+    }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
     let mut m = EmbedBody {
         nodes: out,
@@ -6851,6 +6889,41 @@ fn insert_from(
         }
     }
     *from = Some(vec![k]);
+}
+
+/// Makes each closure value again right before each node that runs it or
+/// passes it to a call (`Retry::remake`): a new `MkClosure` node with the
+/// captured references of the closure value. A closure captures its
+/// references by place, so a run reads the references that are bound at
+/// the run, also after a new value of a captured reference. The closure
+/// value of the mirror holds the references of its make: after a change
+/// that invalidates a captured reference, it stays invalid until it is made
+/// again. The new node kills the closure value where the facts do not kill
+/// it, so `ir_refine::refines` permits it only where the facts have the
+/// closure value valid (`spec_f_valid`). The new node invalidates nothing.
+fn remake_before_runs(out: &mut Vec<EmbedNode>, clos: &[Option<Vec<(usize, bool)>>]) {
+    let caps_of = |c: usize| clos.get(c).cloned().flatten().filter(|k| !k.is_empty());
+    let mut runs: Vec<(usize, usize, Vec<(usize, bool)>)> = Vec::new();
+    for (n, d) in out.iter().enumerate() {
+        let cs: Vec<usize> = match &d.instr {
+            EmbedInstr::Invoke { clo, .. } => vec![*clo],
+            EmbedInstr::CallClo { clos: cs, .. } => cs.clone(),
+            _ => Vec::new(),
+        };
+        for c in cs {
+            if let Some(k) = caps_of(c) {
+                runs.push((n, c, k));
+            }
+        }
+    }
+    for (n, c, caps) in runs {
+        let uses: Vec<usize> = caps.iter().map(|a| a.0).collect();
+        insert_before(out, n, EmbedInstr::MkClosure { clo: c, caps });
+        if let Some(d) = out.last_mut() {
+            d.kill = vec![c];
+            d.uses = uses;
+        }
+    }
 }
 
 /// The `gen` facts of a change that B1 states with more invalidations than

@@ -4826,3 +4826,76 @@ fn a_late_copy_borrows_the_groups_where_they_start() {
         );
     }
 }
+
+/// Track P, `Retry::remake`: `111_late_capture` `late_ref_valid` runs a
+/// closure value that captures `r`, a reference with more places, after a
+/// change that invalidates `r` and a new value of `r`. B1m makes the
+/// closure value invalid at the change, and the closure value of the
+/// mirror holds the references of its make. A closure captures its
+/// references by place, so the run reads the new value of `r`. The mirror
+/// makes the closure value again right before the run. The new node kills
+/// the closure value where the facts do not kill it, but the facts have it
+/// valid there (`ir_refine::spec_f_valid`). Without the new make, the
+/// mirror is not good. In `late_ref` the change comes after the new value
+/// of `r`: the body stays out and the checker gives W0301.
+#[test]
+fn a_run_of_a_closure_value_makes_it_again() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/111_late_capture.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let body_of = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        (one, graph, r)
+    };
+    let (one, graph, r) = body_of("late_ref_valid");
+    let n = one.nodes.len();
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`late_ref_valid` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The new make: a new node after the nodes of the facts.
+    let remakes: Vec<usize> = (n..m.nodes.len())
+        .filter(|&k| matches!(m.nodes[k].instr, EmbedInstr::MkClosure { .. }))
+        .collect();
+    assert!(!remakes.is_empty(), "a new make");
+    for &k in &remakes {
+        let mut bad = body_of("late_ref_valid").0.mirror.expect("the mirror");
+        bad.nodes[k].instr = EmbedInstr::Nop;
+        bad.nodes[k].kill.clear();
+        bad.nodes[k].uses.clear();
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad) || !refines(&graph, &bad, &r),
+            "a run with no new make"
+        );
+    }
+    let (bad, bad_graph, bad_r) = body_of("late_ref");
+    assert!(
+        bad.mirror
+            .as_ref()
+            .is_err_and(|e| *e == "a closure value that captures a reference with more places")
+            || bad
+                .mirror
+                .as_ref()
+                .is_ok_and(|b| !embed_errors(b).is_empty()
+                    || !accepts(b)
+                    || !refines(&bad_graph, b, &bad_r)),
+        "`late_ref` is not proved"
+    );
+    assert!(c.diags.iter().any(|d| d.code.to_string() == "W0301"));
+}
