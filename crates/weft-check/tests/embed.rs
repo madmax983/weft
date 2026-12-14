@@ -4671,3 +4671,60 @@ fn bad_q() {
     );
     assert_eq!(codes, ["W0301"]);
 }
+
+/// Track P, `Retry::late`: `117_late_nested` `main` copies a closure value
+/// whose groups have roots that start after the copy. The mirror binds the
+/// copy late: a choice of borrows of the groups right before the first node
+/// that can read or change the value. The new node kills the variable where
+/// the facts do not kill it, but the variable is valid there in the facts
+/// (`ir_refine::spec_f_valid`), so the mirror refines the facts. Without the
+/// late borrow, the mirror is not good.
+#[test]
+fn a_late_copy_borrows_the_groups_where_they_start() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/117_late_nested.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement, usize) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "main")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let n = one.nodes.len();
+        let m = one.mirror.unwrap_or_else(|e| panic!("`main` is out: {e}"));
+        (m, graph, r, n)
+    };
+    let (m, graph, r, n) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The late borrow: a new node after the nodes of the facts.
+    let late: Vec<usize> = (n..m.nodes.len())
+        .filter(|&k| {
+            matches!(
+                m.nodes[k].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            )
+        })
+        .collect();
+    assert!(!late.is_empty(), "a late borrow");
+    for &k in &late {
+        let mut bad = mk().0;
+        bad.nodes[k].instr = EmbedInstr::Nop;
+        bad.nodes[k].kill.clear();
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad) || !refines(&graph, &bad, &r),
+            "a copy with no late binding"
+        );
+    }
+}

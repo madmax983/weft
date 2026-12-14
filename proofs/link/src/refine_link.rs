@@ -43,7 +43,7 @@ use crate::ir_embed::{
 use crate::ir_refine::{
     FactGraph, Refinement, spec_fsucc, spec_fgen_of, spec_fkill_of, spec_f_error, spec_mapped, spec_at,
     spec_var, spec_quiet, spec_walk, spec_edge_ok, spec_used_here, spec_node_ok, spec_outside_ok,
-    spec_refines, spec_covered, spec_ir_rest,
+    spec_refines, spec_covered, spec_ir_rest, spec_f_valid,
 };
 use crate::model::{DState, SState, ub};
 use crate::cfg::is_cfg_trace;
@@ -80,9 +80,37 @@ pub open spec fn set_mapped_v(f: FactGraph, r: Refinement, s: Set<int>, v: usize
     )
 }
 
+/// The nodes in the least fixpoint of the facts of `v`.
+pub open spec fn lfp_set(f: FactGraph, v: usize) -> Set<int> {
+    nodes_range(f).filter(|x: int| spec_in_lfp(spec_fsucc(f), spec_fgen_of(f, v), spec_fkill_of(f, v), x))
+}
+
+/// The least fixpoint is a closed set: a node in each closed set has its
+/// successors in each closed set.
+proof fn lemma_lfp_closed(f: FactGraph, v: usize)
+    ensures
+        spec_closed(spec_fsucc(f), spec_fgen_of(f, v), spec_fkill_of(f, v), lfp_set(f, v)),
+{
+    let fs = spec_fsucc(f);
+    let fg = spec_fgen_of(f, v);
+    let fk = spec_fkill_of(f, v);
+    let l = lfp_set(f, v);
+    assert forall|p: int, q: int| 0 <= p < fg.len() && fg[p] && #[trigger] spec_edge(fs, p, q) implies l.contains(q) by {
+        assert forall|s: Set<int>| #[trigger] spec_closed(fs, fg, fk, s) implies s.contains(q) by {}
+    }
+    assert forall|p: int, q: int|
+        0 <= p < fk.len() && l.contains(p) && !fk[p] && #[trigger] spec_edge(fs, p, q) implies l.contains(q) by {
+        assert forall|s: Set<int>| #[trigger] spec_closed(fs, fg, fk, s) implies s.contains(q) by {
+            assert(spec_in_lfp(fs, fg, fk, p));
+            assert(s.contains(p));
+        }
+    }
+}
+
 /// A walk of the mirror keeps a closed set: if the walk starts in the set,
 /// it ends in the set, or a node of the walk kills the mirror variable
-/// `var_of[w]`, and then the facts kill `w` at `q` and do not use it there.
+/// `var_of[w]`, and then the facts kill `w` at `q` and do not use it there,
+/// or `w` is valid at `q` in the facts.
 proof fn lemma_walk(f: FactGraph, b: EmbedBody, r: Refinement, w: int, s: Set<int>, x: int, q: int, fuel: nat)
     requires
         0 <= w < r.var_of@.len(),
@@ -96,7 +124,7 @@ proof fn lemma_walk(f: FactGraph, b: EmbedBody, r: Refinement, w: int, s: Set<in
         s.contains(x),
         spec_walk(f, b, r, x, q, fuel),
     ensures
-        s.contains(spec_at(r, q)) || spec_kill_no_use(f, w as usize, q),
+        s.contains(spec_at(r, q)) || spec_kill_no_use(f, w as usize, q) || spec_f_valid(f, w as usize, q),
     decreases fuel,
 {
     let i = r.var_of@[w].unwrap();
@@ -105,7 +133,7 @@ proof fn lemma_walk(f: FactGraph, b: EmbedBody, r: Refinement, w: int, s: Set<in
         assert(spec_quiet(f, b, r, x, q));
         assert(r.var_of@[w].is_some());
         if b.nodes@[x].kill@.contains(i) {
-            assert(spec_kill_no_use(f, w as usize, q));
+            assert(spec_kill_no_use(f, w as usize, q) || spec_f_valid(f, w as usize, q));
         } else {
             assert(!spec_kill_of(b, i)[x]);
             assert(spec_succ_view(b)[x] == b.nodes@[x].succs@);
@@ -117,8 +145,8 @@ proof fn lemma_walk(f: FactGraph, b: EmbedBody, r: Refinement, w: int, s: Set<in
 
 /// The step of the proof for a variable with a mirror variable: the set of
 /// the nodes of the facts that are outside the body and not inert, or whose
-/// mirror node is in the closed set `s` of the mirror, is closed for the
-/// facts of `v`.
+/// mirror node is in the closed set `s` of the mirror, cut to the least
+/// fixpoint of the facts of `v`, is closed for the facts of `v`.
 proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize, s: Set<int>)
     requires
         spec_refines(f, b, r),
@@ -135,7 +163,7 @@ proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize
             spec_fsucc(f),
             spec_fgen_of(f, v),
             spec_fkill_of(f, v),
-            set_mapped_v(f, r, s, v),
+            set_mapped_v(f, r, s, v).intersect(lfp_set(f, v)),
         ),
 {
     let i = spec_var(r, v).unwrap();
@@ -145,10 +173,13 @@ proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize
     let fs = spec_fsucc(f);
     let fg = spec_fgen_of(f, v);
     let fk = spec_fkill_of(f, v);
-    // From a node of the body into a node of the body: the walk.
+    let l = lfp_set(f, v);
+    lemma_lfp_closed(f, v);
+    // From a node of the body into a node of the body: the walk. A walk that
+    // ends with `v` valid at `q` does not reach a node in the fixpoint.
     assert forall|p: int, q: int|
         0 <= p < f.nodes@.len() && spec_mapped(r, p) && spec_edge(fs, p, q) && spec_mapped(r, q)
-            && (fg[p] || (s.contains(spec_at(r, p)) && !fk[p])) implies s.contains(spec_at(r, q))
+            && (fg[p] || (s.contains(spec_at(r, p)) && !fk[p])) && l.contains(q) implies s.contains(spec_at(r, q))
             || spec_kill_no_use(f, v, q) by {
         let k = choose|k: int| 0 <= k < fs[p].len() && fs[p][k] as int == q;
         assert(fs[p] == f.nodes@[p].succs@);
@@ -181,6 +212,7 @@ proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize
         }
         assert(s.contains(y));
         lemma_walk(f, b, r, w, s, y, q, b.nodes@.len() as nat);
+        assert(!spec_f_valid(f, v, q));
     }
     // An edge into an inert node comes from an inert node; an edge into the
     // body from outside comes from an inert node.
@@ -204,7 +236,30 @@ proof fn lemma_closed_mapped(f: FactGraph, b: EmbedBody, r: Refinement, v: usize
             assert(false);
         }
     }
-    assert(spec_closed(fs, fg, fk, sf));
+    let t = sf.intersect(l);
+    assert forall|p: int, q: int| 0 <= p < fg.len() && fg[p] && #[trigger] spec_edge(fs, p, q) implies t.contains(q) by {
+        assert(l.contains(q));
+        if spec_mapped(r, p) && spec_mapped(r, q) {
+        } else {
+            assert(sf.contains(q));
+        }
+    }
+    assert forall|p: int, q: int|
+        0 <= p < fk.len() && t.contains(p) && !fk[p] && #[trigger] spec_edge(fs, p, q) implies t.contains(q) by {
+        assert(l.contains(p));
+        assert(l.contains(q));
+        assert(sf.contains(p));
+        if spec_mapped(r, p) && spec_mapped(r, q) {
+            if !s.contains(spec_at(r, p)) {
+                assert(spec_kill_no_use(f, v, p));
+                assert(f.nodes@[p].kill@.contains(v));
+                assert(fk[p]);
+            }
+        } else {
+            assert(sf.contains(q));
+        }
+    }
+    assert(spec_closed(fs, fg, fk, t));
 }
 
 /// The step of the proof for a variable with no mirror variable: it has no
@@ -281,7 +336,9 @@ pub proof fn thm_refines_sound(f: FactGraph, b: EmbedBody, r: Refinement)
                             implies s.contains(m) by {
                         lemma_closed_mapped(f, b, r, v, s);
                         let sf = set_mapped_v(f, r, s, v);
-                        assert(spec_closed(spec_fsucc(f), spec_fgen_of(f, v), spec_fkill_of(f, v), sf));
+                        let t = sf.intersect(lfp_set(f, v));
+                        assert(spec_closed(spec_fsucc(f), spec_fgen_of(f, v), spec_fkill_of(f, v), t));
+                        assert(t.contains(n));
                         assert(sf.contains(n));
                         assert(f.nodes@[n].uses@.contains(v));
                         assert(!spec_kill_no_use(f, v, n));

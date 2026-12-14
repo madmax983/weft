@@ -871,6 +871,10 @@ struct Retry {
     /// reference to each changed place is an argument
     /// ([`COARSE_MORE_PLACES`]).
     narrow: bool,
+    /// A copy into a local whose groups have roots that start after the
+    /// copy: a choice of borrows of the groups at the first node that can
+    /// read or change the value ([`late_borrows`], [`NOT_AT_ENTRY`]).
+    late: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2793,6 +2797,35 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(COARSE_MORE_PLACES);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A copy whose groups have roots that start after it: a late
+        // choice of borrows (`Retry::late`). That mirror is used only if the
+        // check of the embedding and `accepts` hold for it, and below, if it
+        // refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == NOT_AT_ENTRY => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        late: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(NOT_AT_ENTRY);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -4910,6 +4943,8 @@ fn one_body_with(
     for (r, instr) in choices {
         branch_borrows(&mut out, r, instr);
     }
+    // With `Retry::late`, the root of the local of a variable.
+    let own_root = |i: usize| local_of(i).and_then(root_of);
     let (probe, descended) = fresh_results(
         &mut out,
         &mut groups,
@@ -4917,6 +4952,9 @@ fn one_body_with(
         &mut params,
         (&fresh, &untracked, &loads),
         &empties,
+        retry
+            .late
+            .then_some(&own_root as &dyn Fn(usize) -> Option<usize>),
     )?;
     if groups.len() > first_new {
         temp_gens(&mut out, &groups, &clos, first_new);
@@ -5272,6 +5310,7 @@ fn fresh_results(
     params: &mut Vec<usize>,
     (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
     empties: &[usize],
+    late: Option<&dyn Fn(usize) -> Option<usize>>,
 ) -> Result<(Vec<Probe>, bool), Out> {
     let mut probe = Vec::new();
     let mut alts = Vec::new();
@@ -5334,7 +5373,25 @@ fn fresh_results(
                 // A new parameter points into a local that exists at the
                 // entry: else no start state has it.
                 if gd.iter().any(|g| started.contains(&g.root)) {
-                    return Err(NOT_AT_ENTRY);
+                    // With `Retry::late`, a copy whose groups have roots
+                    // that start after the node: a choice of borrows of
+                    // the groups right before the first node that can
+                    // read or change the value (`late_borrows`).
+                    let Some((x, first_borrow, rest)) = late
+                        .filter(|_| copy)
+                        .and_then(|own| late_borrows(out, r, dst, gd, own))
+                    else {
+                        return Err(NOT_AT_ENTRY);
+                    };
+                    let k = out.len();
+                    insert_before(out, x, first_borrow);
+                    for instr in rest {
+                        alts.push((k, instr));
+                    }
+                    if let Some(d) = out.get_mut(r) {
+                        d.instr = EmbedInstr::Nop;
+                    }
+                    continue;
                 }
                 let t = groups.len();
                 probe.push((r, dst, first.root, first.path.clone()));
@@ -5366,6 +5423,79 @@ fn fresh_results(
         descend(out, groups, clos, r, t);
     }
     Ok((probe, descended))
+}
+
+/// The late binding of the copy at node `r` into `dst` with the groups
+/// `gd` (`Retry::late`), when the root of each group starts after `r`. At
+/// `r` the value cannot point into a local that does not exist, so each
+/// reference into these groups comes into the value later, through a
+/// change of the local of `dst`. The walk from `r` follows the only
+/// successor of each node. It stops at the first node that uses or kills
+/// `dst`, that borrows, starts or ends the root of the local of `dst`
+/// (`own`), or that has `gen` facts. Each node before it must be a `Nop`,
+/// an `Alloc` or a `Free`. Each root of `gd` must start on the walk (and
+/// not end again). Then the binding is a choice of borrows of the groups
+/// right before that node: it is not later than a change that can store a
+/// reference into the value.
+///
+/// Gives the node, the first borrow and the other borrows. `None` if a
+/// group is a wildcard group, the walk meets another node, a node with no
+/// successor or with more than one, or a root does not start.
+fn late_borrows(
+    out: &[EmbedNode],
+    r: usize,
+    dst: usize,
+    gd: &[EmbedGroup],
+    own: &dyn Fn(usize) -> Option<usize>,
+) -> Option<(usize, EmbedInstr, Vec<EmbedInstr>)> {
+    if gd.iter().any(|g| g.wild) {
+        return None;
+    }
+    let home = own(dst)?;
+    let mut started: BTreeSet<usize> = BTreeSet::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut k = match out.get(r)?.succs.as_slice() {
+        [s] => *s,
+        _ => return None,
+    };
+    loop {
+        if !seen.insert(k) {
+            return None;
+        }
+        let d = out.get(k)?;
+        let touches = match d.instr {
+            EmbedInstr::Borrow { x, .. }
+            | EmbedInstr::BorrowPath { x, .. }
+            | EmbedInstr::Alloc { x }
+            | EmbedInstr::Free { x } => x == home,
+            _ => false,
+        };
+        if touches || d.uses.contains(&dst) || d.kill.contains(&dst) || !d.gen.is_empty() {
+            break;
+        }
+        match d.instr {
+            EmbedInstr::Alloc { x } => {
+                started.insert(x);
+            }
+            EmbedInstr::Free { x } => {
+                if started.contains(&x) || gd.iter().any(|g| g.root == x) {
+                    return None;
+                }
+            }
+            EmbedInstr::Nop => {}
+            _ => return None,
+        }
+        k = match d.succs.as_slice() {
+            [s] => *s,
+            _ => return None,
+        };
+    }
+    if !gd.iter().all(|g| started.contains(&g.root)) {
+        return None;
+    }
+    let mut bs = gd.iter().map(|g| borrow_of(dst, g.root, g.path.clone()));
+    let first = bs.next()?;
+    Some((k, first, bs.collect()))
 }
 
 /// The labels of the mirror `out` with the groups `groups`: each label of
