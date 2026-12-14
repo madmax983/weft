@@ -69,7 +69,7 @@ theorem perform_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca
   have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, dropAt_nil hBW]
   have hst := store_inv hinvW l b hbc k hkl v hv hsz
   have hd2 := deliver_drop env W g1 fs v l b old n hfrW hch rfl
-    (plain_of_inv hinvW hbc) ho hinvW.own hr
+    (plain_of_inv hinvW hbc) ho hinvW.own hr hold.notTask
   rw [hdrop] at hd2
   refine safe_mono _ _ _ _ hd2 ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩

@@ -459,7 +459,9 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
     (hv : s.heap[c]? = some (some (.vec u))) :
     OwnLoose (allocState (storeCell s c .moved) (.vec u)) (os ++ [s.heap.size]) := by
   obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := h
-  obtain ⟨bc, hbc⟩ := Option.isSome_iff_exists.mp (hown.tree c hc _ hv)
+  rcases hown.treeC c hc _ hv with ⟨bc, hbc⟩ | ⟨tk, htk⟩
+  rotate_left
+  · cases htk
   have hB : bufsAt s.heap c = bc := bufsAt_some hv hbc
   have hcO : ∀ y ∈ bc, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
     fun y hy => hown.out c y hc (hB ▸ hy)
@@ -1073,7 +1075,9 @@ theorem ownLoose_kill {s : State} {a : Addr} {c : ClosureId} {cs os : List Addr}
     (h : OwnInv s) (ha : IsCell s a) (hsz : a < s.heap.size)
     (hv : s.heap[a]? = some (some (.closure c cs os e))) :
     OwnLoose (storeCell s a .moved) os := by
-  obtain ⟨bx, hbx⟩ := Option.isSome_iff_exists.mp (h.tree a ha _ hv)
+  rcases h.treeC a ha _ hv with ⟨bx, hbx⟩ | ⟨tk, htk⟩
+  rotate_left
+  · cases htk
   have hB : bufsAt s.heap a = bx := bufsAt_some hv hbx
   simp only [treeDepth, treeBufs_closure] at hbx
   have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=

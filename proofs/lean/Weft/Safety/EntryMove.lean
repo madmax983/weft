@@ -58,7 +58,9 @@ theorem bufsAt_storeOut {s : State} {a c : Addr} {x : Val} (h : OwnInv s) (hc : 
     cases o with
     | none => simp only [bufsAt, e1, hv]
     | some v =>
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree c hc v hv)
+      rcases h.treeC c hc v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · subst htk; simp [bufsAt, e1, hv, treeDepth, treeBufs]
       have hb0 : bufsAt s.heap c = bs := bufsAt_some hv hbs
       rw [hb0]
       refine bufsAt_some (by rw [e1]; exact hv) (treeBufs_congr _ _ _ _ _ hbs fun y hy => ?_)
@@ -82,14 +84,16 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
     rw [cellId_congr (keep c' hc').1] at hn'
     exact h.luniq c c' n hc hc' hn hn'
   · rw [(keep c hc).1] at hv
-    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree c hc v hv)
+    rcases h.treeC c hc v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rotate_left
+    · exact .inr ⟨tk, htk⟩
     have hb0 : bufsAt s.heap c = bs := bufsAt_some hv hbs
     have : treeBufs (storeCell s a x).heap treeDepth v = some bs :=
       treeBufs_congr _ _ _ _ _ hbs fun y hy => by
         rw [storeCell_heap]
         have : a ≠ y := fun e => hn c hc (by rw [hb0, e]; exact hy)
         simp [this]
-    rw [this]; rfl
+    rw [this]; exact .inl rfl
   · rw [(keep c hc).2]; exact h.nodup c hc
   · rw [(keep c hc1).2] at hb
     rw [(keep c' hc2).2] at hb'

@@ -909,9 +909,10 @@ theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = 
 
 /-- The ownership invariant of the buffers. -/
 structure OwnInv (s : State) : Prop where
-  /-- The value of each cell is a tree: its buffers are known. -/
+  /-- The value of each cell is a tree: its buffers are known. Or it is a task handle
+  (M10 part 3), which owns no buffer. -/
   tree : ∀ a, IsCell s a → ∀ v, s.heap[a]? = some (some v) →
-    (treeBufs s.heap treeDepth v).isSome = true
+    (treeBufs s.heap treeDepth v).isSome = true ∨ ∃ t, v = .task t
   nodup : ∀ a, IsCell s a → (bufsAt s.heap a).Nodup
   disj : ∀ a a', IsCell s a → IsCell s a' → a ≠ a' → ∀ b ∈ bufsAt s.heap a, b ∉ bufsAt s.heap a'
   out : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
@@ -929,6 +930,37 @@ structure OwnInv (s : State) : Prop where
   copied. -/
   luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →
     cellId s.heap b = some n → a = b
+
+/-- No cell of `xs` holds a task handle. -/
+def NoTaskIn (s : State) (xs : List Addr) : Prop :=
+  ∀ x ∈ xs, ∀ v, s.heap[x]? = some (some v) → ∀ t, v ≠ .task t
+
+/-- The buffers of a cell value that is not a task handle. -/
+theorem OwnInv.treeN {s : State} (h : OwnInv s) {a : Addr} (hc : IsCell s a) {v : Val}
+    (hv : s.heap[a]? = some (some v)) (hn : ∀ t, v ≠ .task t) :
+    ∃ bs, treeBufs s.heap treeDepth v = some bs := by
+  rcases h.tree a hc v hv with ht | ⟨t, rfl⟩
+  · exact Option.isSome_iff_exists.mp ht
+  · exact absurd rfl (hn t)
+
+/-- A cell value that is not a task handle is a tree. -/
+theorem OwnInv.treeS {s : State} (h : OwnInv s) {a : Addr} (hc : IsCell s a) {v : Val}
+    (hv : s.heap[a]? = some (some v)) (hn : ∀ t, v ≠ .task t) :
+    (treeBufs s.heap treeDepth v).isSome = true :=
+  Option.isSome_iff_exists.mpr (h.treeN hc hv hn)
+
+/-- The buffers of a cell value, or the value is a task handle. -/
+theorem OwnInv.treeC {s : State} (h : OwnInv s) (a : Addr) (hc : IsCell s a) (v : Val)
+    (hv : s.heap[a]? = some (some v)) :
+    (∃ bs, treeBufs s.heap treeDepth v = some bs) ∨ ∃ t, v = .task t := by
+  rcases h.tree a hc v hv with ht | ht
+  · exact .inl (Option.isSome_iff_exists.mp ht)
+  · exact .inr ht
+
+/-- A task handle has no buffers. -/
+theorem bufsAt_task {h : Array (Option Val)} {a : Addr} {t : Nat}
+    (hv : h[a]? = some (some (.task t))) : bufsAt h a = [] := by
+  simp [bufsAt, hv, treeDepth, treeBufs]
 
 theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
     (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by

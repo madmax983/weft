@@ -107,10 +107,11 @@ theorem linIds_inj : ∀ (L : List Val), (linIds L).Nodup → ∀ (j j' : Nat) (
 has no buffers, or `v` is the value of a cell, and the cell holds `.moved` after it. -/
 def MoveOut (s : State) (v : Val) (s' : State) : Prop :=
   (s' = s ∧ treeBufs s.heap treeDepth v = some [] ∧ linIdOf v = none) ∨
-    ∃ c, IsCell s c ∧ c < s.heap.size ∧ s.heap[c]? = some (some v) ∧ s' = storeCell s c .moved
+    ∃ c, IsCell s c ∧ c < s.heap.size ∧ s.heap[c]? = some (some v) ∧ (∀ t, v ≠ .task t) ∧
+      s' = storeCell s c .moved
 
 theorem lins_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.lins = s.lins := by
-  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, rfl⟩
+  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, -, rfl⟩
   · rfl
   · rfl
 
@@ -118,12 +119,14 @@ theorem lins_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.lins = s
 theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
     (hL : Loose s pre) (hm : MoveOut s v s') : Loose s' (pre ++ [v]) := by
   obtain ⟨bx, hbx, hn, hd, ho, hcp, hids, hidc⟩ := hL
-  rcases hm with ⟨rfl, hv, hvl⟩ | ⟨c, hc, hcz, hv, rfl⟩
+  rcases hm with ⟨rfl, hv, hvl⟩ | ⟨c, hc, hcz, hv, hnt, rfl⟩
   · exact ⟨bx ++ [], treeBufsL_snoc' _ _ _ _ _ _ hbx hv, by simpa using hn,
       fun a ha y hy => hd a ha y (by simpa using hy), fun y hy => ho y (by simpa using hy),
       fun y hy => hcp y (by simpa using hy), by rw [linIds_snoc, hvl]; simpa using hids,
       fun n hn' => hidc n (by rw [linIds_snoc, hvl] at hn'; simpa using hn')⟩
-  · obtain ⟨bc, hbc⟩ := Option.isSome_iff_exists.mp (h.tree c hc v hv)
+  · rcases h.treeC c hc v hv with ⟨bc, hbc⟩ | ⟨tk, htk⟩
+    rotate_left
+    · exact absurd htk (hnt tk)
     have hB : bufsAt s.heap c = bc := bufsAt_some hv hbc
     have hcO : ∀ y ∈ bc, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
       fun y hy => h.out c y hc (hB ▸ hy)
@@ -292,7 +295,9 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
       cases o with
       | none => simp only [bufsAt, (hold a hla).1, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+        rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, (hold a hla).1, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [(hold a hla).1]; exact hv') ?_
@@ -339,16 +344,18 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
   · rcases hc a ha with h1 | h2
     · have hla := hlt a h1
       rw [(hold a hla).1] at hv
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a h1 v hv)
+      rcases h.treeC a h1 v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · exact .inr ⟨tk, htk⟩
       have hb0 := bufsAt_some hv hbs
       rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => (hold b (h.out a b h1 (hb0 ▸ hb)).2.1).1]
-      rfl
+      exact .inl rfl
     · have h3 : a < S.heap.size := lt_of_getElem? hv
       obtain ⟨hj, ea⟩ := arith a h2 h3
       obtain ⟨bs, hbs', -, -, -⟩ := newB _ hj
       rw [ea, hnew _ hj] at hv
       cases hv
-      rw [hbs']; rfl
+      rw [hbs']; exact .inl rfl
   · rcases hc a ha with h1 | h2
     · rw [oldB a h1]; exact h.nodup a h1
     · rcases Nat.lt_or_ge a S.heap.size with h3 | h3

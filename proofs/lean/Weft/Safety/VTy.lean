@@ -626,6 +626,14 @@ theorem run_extractLinear_flat {k : VTy} {v : Val} (s : State) (hk : k.flat) (hv
 local that does not own a linear value (`CellVal`). -/
 def NoLin (v : Val) : Prop := NoLinD flatDepth v
 
+/-- A flat value is not a task handle. -/
+theorem Flat.notTask {v : Val} (h : Flat v) : ∀ t, v ≠ .task t := by
+  intro t e; subst e; simp [Flat, Data] at h
+
+/-- A value with no linear part is not a task handle. -/
+theorem NoLin.notTask {v : Val} (h : NoLin v) : ∀ t, v ≠ .task t := by
+  intro t e; subst e; simp [NoLin, NoLinD] at h
+
 theorem noLinD_data : ∀ (n : Nat) (v : Val), NoLinD n v → Data n v := by
   intro n
   induction n with

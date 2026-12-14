@@ -202,7 +202,9 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     have haxz : ax < s.heap.size := lt_of_getElem? hb0
     have hcx : IsCell s ax := isCell_top hinv.top hax
     -- The buffers of `x` before the move.
-    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (hinv.own.tree ax hcx _ hb0)
+    rcases hinv.own.treeC ax hcx _ hb0 with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rotate_left
+    · cases htk
     have hB : bufsAt s.heap ax = bs := bufsAt_some hb0 hbs
     have hout : ∀ y ∈ bs, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
       fun y hy => hinv.own.out ax y hcx (hB ▸ hy)
@@ -248,7 +250,7 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
       exact ⟨rfl, rfl⟩
     rintro v s' ⟨rfl, rfl⟩
     obtain ⟨al, hal⟩ := hinv1.cell l hcl
-    obtain ⟨-, old, ho, -⟩ := hinv1.live l al hal
+    obtain ⟨-, old, ho, hco⟩ := hinv1.live l al hal
     have hcl1 : IsCell s1 al := isCell_top hinv1.top hal
     have hfr := freed_dropBufs s1.heap s1 al
     have ho2 : (dropBufs s1.heap s1 al).heap[al]? = some (some old) := by
@@ -259,7 +261,7 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     unfold Safe
     simp only [run_bind, evalPlace, deepFuel_succ,
       run_evalPlace_local s1 f l al 99999 hinv1.top (plain_of_inv hinv1 hal),
-      run_load s1 al old ho, run_dropVal_cell s1 al old hinv1.own hcl1 ho,
+      run_load s1 al old ho, run_dropVal_cell s1 al old hinv1.own hcl1 ho hco.notTask,
       run_store_cell _ al old (.vec b0) ho2]
     have hO1 : ∀ y ∈ bufsAt s1.heap al, O y := by
       intro y hy

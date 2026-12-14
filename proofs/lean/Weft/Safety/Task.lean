@@ -531,7 +531,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, ha, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f bd hb hown1 hcl1 hnd1]
+      run_endFrame env _ f bd hb hown1 hcl1 hnd1 (ownList_noTask hinv a hax)]
     rw [run_pop _ (.code f) [] (by rw [frames_endState]; exact hfr)]
     rfl
   unfold Safe; rw [e]

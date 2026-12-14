@@ -112,7 +112,9 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
       cases o with
       | none => simp only [bufsAt, e1, hv]
       | some v =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a' hc' v hv)
+        rcases h.treeC a' hc' v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, e1, hv, treeDepth, treeBufs]
         have hb0 : bufsAt s.heap a' = bs := bufsAt_some hv hbs
         have hbs' : treeBufs (storeCell s a x).heap treeDepth v = some bs :=
           treeBufs_congr _ _ _ _ _ hbs (same bs fun b hb => (h.out a' b hc' (hb0 ▸ hb)).1)
@@ -140,13 +142,15 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     · subst e; rw [hxa] at hv; cases hv; simp [hx']
     · obtain ⟨e1, -⟩ := keep a' ((hc a').mp hc') e
       rw [e1] at hv
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a' ((hc a').mp hc') v hv)
+      rcases h.treeC a' ((hc a').mp hc') v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · exact .inr ⟨tk, htk⟩
       have hb0 : bufsAt s.heap a' = bs := bufsAt_some hv hbs
       rw [treeBufs_congr _ _ _ _ _ hbs (fun b hb => by
         rw [storeCell_heap]
         have : a ≠ b := fun e' => (h.out a' b ((hc a').mp hc') (hb0 ▸ hb)).1 (e' ▸ ha)
         simp [this])]
-      rfl
+      exact .inl rfl
   · intro a' hc'
     by_cases e : a' = a
     · subst e; rw [hbA]; exact hn
@@ -413,7 +417,9 @@ theorem own_alloc {s : State} {v : Val} (h : OwnInv s) (hv : Flat v)
         cases o with
         | none => simp only [bufsAt, hget a hlt, hv']
         | some w =>
-          obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+          rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+          rotate_left
+          · subst htk; simp [bufsAt, hget a hlt, hv', treeDepth, treeBufs]
           have hb0 := bufsAt_some hv' hbs
           rw [hb0]
           refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
@@ -439,15 +445,17 @@ theorem own_alloc {s : State} {v : Val} (h : OwnInv s) (hv : Flat v)
   · have ha' := (hc a).mp ha
     rcases Nat.lt_or_ge a s.heap.size with hlt | hge
     · rw [hget a hlt] at hw
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' w hw)
+      rcases h.treeC a ha' w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · exact .inr ⟨tk, htk⟩
       have hb0 := bufsAt_some hw hbs
       rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => hget b (h.out a b ha' (hb0 ▸ hb)).2.1]
-      rfl
+      exact .inl rfl
     · rcases Nat.lt_or_ge a (s.heap.size + 1) with hlt | hge'
       · have : a = s.heap.size := Nat.le_antisymm (Nat.lt_succ_iff.mp hlt) hge
         subst this
         rw [hnew] at hw; cases hw
-        rw [flat_tree _ hv]; rfl
+        rw [flat_tree _ hv]; exact .inl rfl
       · have : (allocState s v).heap.size ≤ a := by
           show (s.heap.push (some v)).size ≤ a; rw [Array.size_push]; exact hge'
         rw [Array.getElem?_eq_none this] at hw; cases hw
@@ -485,7 +493,9 @@ theorem own_alloc_lt {s : State} {v : Val} (h : OwnInv s)
         cases o with
         | none => simp only [bufsAt, hget a hlt, hv']
         | some w =>
-          obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+          rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+          rotate_left
+          · subst htk; simp [bufsAt, hget a hlt, hv', treeDepth, treeBufs]
           have hb0 := bufsAt_some hv' hbs
           rw [hb0]
           refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
@@ -505,10 +515,12 @@ theorem own_alloc_lt {s : State} {v : Val} (h : OwnInv s)
   · have ha' := (hc a).mp ha
     rcases Nat.lt_or_ge a s.heap.size with hlt | hge
     · rw [hget a hlt] at hw
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' w hw)
+      rcases h.treeC a ha' w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · exact .inr ⟨tk, htk⟩
       have hb0 := bufsAt_some hw hbs
       rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => hget b (h.out a b ha' (hb0 ▸ hb)).2.1]
-      rfl
+      exact .inl rfl
     · exact absurd (hlt0 a ha') (Nat.not_lt.mpr hge)
   · rw [keep a ((hc a).mp ha)]; exact h.nodup a ((hc a).mp ha)
   · rw [keep a ((hc a).mp ha)] at hb; rw [keep a' ((hc a').mp ha')] at hb'
@@ -546,7 +558,9 @@ theorem own_freeCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
       cases o with
       | none => simp only [bufsAt, hget b ne, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree b hb w hv')
+        rcases h.treeC b hb w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, hget b ne, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [hget b ne]; exact hv') ?_
@@ -581,11 +595,13 @@ theorem own_freeCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
   · by_cases e : b = a
     · subst e; exact absurd hw (hnone w)
     · rw [hget b e] at hw
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree b hb w hw)
+      rcases h.treeC b hb w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · exact .inr ⟨tk, htk⟩
       have hb0 := bufsAt_some hw hbs
       rw [treeBufs_congr _ _ _ _ _ hbs fun x hx =>
         hget x fun e' => (h.out b x hb (hb0 ▸ hx)).1 (e' ▸ ha)]
-      rfl
+      exact .inl rfl
   · by_cases e : b = a
     · subst e; rw [ea]; exact List.nodup_nil
     · rw [keep b hb e]; exact h.nodup b hb
@@ -629,7 +645,9 @@ theorem bufsAt_alloc {s : State} {v : Val} {a : Addr} (h : OwnInv s) (hv : Flat 
       cases o with
       | none => simp only [bufsAt, hget a hlt, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+        rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, hget a hlt, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
@@ -659,7 +677,9 @@ theorem bufsAt_alloc_lt {s : State} {v : Val} {a : Addr} (h : OwnInv s)
       cases o with
       | none => simp only [bufsAt, hget a hlt, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+        rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, hget a hlt, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
@@ -786,7 +806,9 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
         cases o with
         | none => simp only [bufsAt, (hold a hlt).1, hv']
         | some w =>
-          obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+          rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+          rotate_left
+          · subst htk; simp [bufsAt, (hold a hlt).1, hv', treeDepth, treeBufs]
           have hb0 := bufsAt_some hv' hbs
           rw [hb0]
           refine bufsAt_some (by rw [(hold a hlt).1]; exact hv') ?_
@@ -825,12 +847,14 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
   · rcases hc a ha with ha' | hge
     · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
       · rw [(hold a hlt).1] at hv
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
+        rcases h.treeC a ha' v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · exact .inr ⟨tk, htk⟩
         have hb0 := bufsAt_some hv hbs
         rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => (hold b (h.out a b ha' (hb0 ▸ hb)).2.1).1]
-        rfl
-      · rw [flat_tree _ (hnew a hge v hv)]; rfl
-    · rw [flat_tree _ (hnew a hge v hv)]; rfl
+        exact .inl rfl
+      · rw [flat_tree _ (hnew a hge v hv)]; exact .inl rfl
+    · rw [flat_tree _ (hnew a hge v hv)]; exact .inl rfl
   · rcases hc a ha with ha' | hge
     · rw [oldB a ha']; exact h.nodup a ha'
     · rw [newB a hge]; exact List.nodup_nil
@@ -900,7 +924,9 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
       cases o with
       | none => simp only [bufsAt, same a ha, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' w hv')
+        rcases h.treeC a ha' w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, same a ha, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [same a ha]; exact hv') ?_
@@ -909,10 +935,12 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_, ?_, ?_⟩
   · have ha' := hc a ha
     rw [same a ha] at hv
-    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
+    rcases h.treeC a ha' v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rotate_left
+    · exact .inr ⟨tk, htk⟩
     have hb0 := bufsAt_some hv hbs
     rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)]
-    rfl
+    exact .inl rfl
   · rw [keepB a ha]; exact h.nodup a (hc a ha)
   · rw [keepB a ha] at hb; rw [keepB a' ha'] at hb'
     exact h.disj a a' (hc a ha) (hc a' ha') ne b hb hb'

@@ -174,6 +174,17 @@ def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
     ((ownOf tys bd l).isSome = true ∧ Flat v) ∨
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h)
 
+/-- A cell value is not a task handle. -/
+theorem CellVal.notTask {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
+    (h : CellVal tys bd l v) : ∀ t, v ≠ .task t := by
+  intro t e
+  subst e
+  rcases h with h | ⟨_, b, hb⟩ | ⟨_, h⟩ | ⟨_, c, cs, os, e, he⟩
+  · simp [NoLin, NoLinD] at h
+  · cases hb
+  · simp [Flat, Data] at h
+  · cases he
+
 /-- A cell value of a local that is not a `Vec`, has no owning shape and is not a
 function local is data. -/
 theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
@@ -1909,6 +1920,14 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       exact keeps_of_eq (by rw [heap_withTop, hDh _ (Ne.symm hne) (hnb l' a' ha')])
 
+/-- A cell of a frame of `FrameInv` holds no task handle. -/
+theorem FrameInv.notTask {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) {l : LocalId} {a : Addr} {v : Val}
+    (ha : f.cells[l]? = some (some a)) (hv : s.heap[a]? = some (some v)) : ∀ t, v ≠ .task t := by
+  obtain ⟨-, w, hw, hcv⟩ := hinv.live l a ha
+  rw [hw] at hv; cases hv
+  exact hcv.notTask
+
 /-- `Dead l` of a local with a cell keeps the frame invariant: the cell is freed (or
 kept, for a kept capture) and the local has no cell and no value after it. -/
 theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
@@ -1923,7 +1942,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   unfold Safe
   cases hk : s.kept.getD a false with
   | false =>
-    rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hk hv hinv.own]
+    rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hk hv hinv.own hf.notTask]
     exact ⟨_, dead_inv_at tys bd s f c i l hinv hc hi hfree hcf a ha _
       (topIs_dropState s.heap s f a hinv.top) (fun b hb hbb => heap_dropState _ _ _ _ hb hbb)
       (kept_dropState _ _ _) (size_dropState _ _ _) (by rw [dropState_eq]) (capture_dropState _ _ _)

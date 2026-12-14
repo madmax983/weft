@@ -1266,7 +1266,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       unfold Safe
       rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
       exact ⟨pres_store _ ha (hm y (by simp [Operand.moved])) (lt_of_getElem? hv),
-        Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv, rfl⟩⟩
+        Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv, hinv.notTask ha hv, rfl⟩⟩
     · cases hk
   | Copy p =>
     exact safe_mono _ s _ _ (opKind_safe hinv (.Copy p) k hk) (fun _ _ h => h.1 ▸
@@ -1339,7 +1339,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     have hasz : a < s.heap.size := lt_of_getElem? hv
     obtain ⟨b, ps, w, hvb, hw, hwk, hg, hown, hba⟩ := key a v ha hv hra
     refine ⟨⟨hinv', hft, pres_store _ ha hrp hasz,
-      Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, rfl⟩⟩, b, ps, w, hvb, ?_, hwk, hg, hown⟩
+      Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, hinv.notTask ha hv, rfl⟩⟩, b, ps, w, hvb, ?_, hwk, hg, hown⟩
     rw [heap_storeCell s a b .moved hasz]
     simp only [show ¬ a = b from fun e => hba e.symm, ↓reduceIte]
     exact hw
@@ -1361,7 +1361,7 @@ theorem vecArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
   rw [hi]
   have hasz : a < s.heap.size := lt_of_getElem? hb
-  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, rfl⟩⟩,
+  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb, rfl⟩⟩,
     b, rfl⟩
 
 /-- A linear argument (M8): a move of a whole linear local `x`. The value has the
@@ -1381,7 +1381,7 @@ theorem linArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
   rw [hi]
   have hasz : a < s.heap.size := lt_of_getElem? hb
-  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, rfl⟩⟩,
+  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb, rfl⟩⟩,
     hvk, linLive_of_eq rfl hlv⟩
 
 /-- The capture cells of a closure value of a function local `x` with a value pass
@@ -1528,14 +1528,14 @@ theorem fnArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
     rw [hops]
     have hp := pres_store (prot := prot ++ fnProt tys bd i x) .moved ha hxp hasz
-    refine ⟨⟨hinv', hfoot, hp, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, rfl⟩⟩,
+    refine ⟨⟨hinv', hfoot, hp, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, hinv.notTask ha hv, rfl⟩⟩,
       hfv.mono hsub, fun cl cs os e hve => ?_⟩
     obtain ⟨hl, hj⟩ := hcs cl cs os e hve
     exact ⟨hos cl cs os e hve, hl, fun j hj' => (hj j hj').pres hp rfl rfl, hko.henv hve⟩
 
 /-- A read of an operand keeps the capture flags. -/
 theorem capture_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.capture = s.capture := by
-  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, rfl⟩
+  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, -, rfl⟩
   · rfl
   · rfl
 

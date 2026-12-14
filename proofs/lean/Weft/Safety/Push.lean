@@ -91,7 +91,9 @@ of the elements. -/
 theorem bufs_vec {s : State} {b a : Addr} {vs : List Val} (h : OwnInv s) (hb : IsCell s b)
     (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
     ∃ L, treeBufsL s.heap flatDepth vs = some L ∧ bufsAt s.heap b = a :: L := by
-  obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree b hb _ hv)
+  rcases h.treeC b hb _ hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+  rotate_left
+  · cases htk
   have e : treeBufs s.heap treeDepth (.vec a) = (treeBufsL s.heap flatDepth vs).map (a :: ·) := by
     simp only [treeDepth, treeBufs, ha]
   rw [e] at hbs
@@ -128,7 +130,9 @@ theorem own_bufStore {s : State} {b a : Addr} {vs : List Val} {x : Val} (h : Own
     have hsa : (storeCell s a (.list (vs ++ [x]))).heap[a]? = some (some (.list (vs ++ [x]))) := by
       rw [storeCell_heap]; simp [hasz]
     simp only [treeDepth, treeBufs, hsa, ha, treeBufsL_snoc _ _ vs x L hL' hx', hL]
-  · obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree c hc w hw)
+  · rcases h.treeC c hc w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rotate_left
+    · subst htk; simp [treeBufs, treeDepth]
     rw [hbs]
     have hB0 := bufsAt_some hw hbs
     refine treeBufs_congr _ _ _ _ _ hbs fun y hy => hS y fun e => ?_
@@ -265,7 +269,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     simp only [run_bind, run_top s f ⟨fs, hfr⟩]
     rw [run_setTop s f g1 ⟨fs, hfr⟩]
   have hd2 := deliver_drop env W g1 fs v l b old n hfrW hch rfl
-    (plain_of_inv hinvW hbc) ho hinvW.own hr
+    (plain_of_inv hinvW hbc) ho hinvW.own hr hold.notTask
   rw [hdrop] at hd2
   suffices hW : Safe (deliver env v) W fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
@@ -412,7 +416,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
-  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.tree b hcb _ hbv)
+  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
   have hab : a ∈ bufsAt s.heap b := by
     obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
@@ -511,7 +515,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
-  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.tree b hcb _ hbv)
+  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
   have hab : a ∈ bufsAt s.heap b := by
     obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1

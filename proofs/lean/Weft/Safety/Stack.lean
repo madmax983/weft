@@ -2320,7 +2320,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hfragg.rdests _ _ hblkg _ _ _ _ _ hkg
     · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b, hbc⟩ := hinvg.cell l hcl
-  obtain ⟨-, old, ho, -⟩ := hinvg.live l b hbc
+  obtain ⟨-, old, ho, hcvo⟩ := hinvg.live l b hbc
   -- No cell of the callee is a cell of the caller or of a frame below it.
   have hsubm : ∀ w ∈ (SFrame.code g :: rest), w ∈ s.frames := fun w hw => by
     rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_right ms hw)
@@ -2462,7 +2462,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine (safe_congr _ _ s _ (run_step_code env s f _ bd blk hfr he hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n ms hms hfr he ha hv hown1 hcl1
-    hnd1 hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
+    hnd1 (ownList_noTask hinv a hax) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg hcvo.notTask) ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
@@ -2552,7 +2552,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact store_inv h1 l b hbc k hkl v hvk hlsz
     · -- A `Vec`: its buffers were the buffers of the result cell `a`.
       have hown0 := hinv.own
-      obtain ⟨bx, hbx⟩ := Option.isSome_iff_exists.mp (hown0.tree a hca _ hv)
+      rcases hown0.treeC a hca _ hv with ⟨bx, hbx⟩ | ⟨tk, htk⟩
+      rotate_left
+      · cases htk
       have hbA : bufsAt s.heap a = bx := bufsAt_some hv hbx
       have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
         fun y hy => hown0.out a y hca (hbA ▸ hy)
@@ -2585,7 +2587,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [hzP]
           split
           · rename_i u hu
-            obtain ⟨cs, hcs'⟩ := Option.isSome_iff_exists.mp (hown0.tree z hzc u hu)
+            rcases hown0.treeC z hzc u hu with ⟨cs, hcs'⟩ | ⟨tk, htk⟩
+            rotate_left
+            · subst htk; simp [treeBufs, treeDepth]
             rw [hcs', treeBufs_congr _ _ _ _ _ hcs' fun x hx => hkeep x
               (hown0.out z x hzc (bufsAt_some hu hcs' ▸ hx)).1
               (Or.inr ⟨w, hw, l', z, hl', bufsAt_some hu hcs' ▸ hx⟩)]
@@ -3691,7 +3695,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbs : b < s3.heap.size := addr_lt h1 hbc
   -- The value goes to the parked frame.
   refine safe_bind _ _ s3 _ _ (deliver_drop env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
-    (plain_of_inv h1 hbc) ho hown3 hrg) ?_
+    (plain_of_inv h1 hbc) ho hown3 hrg hcv.notTask) ?_
   rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop

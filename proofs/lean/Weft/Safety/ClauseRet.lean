@@ -85,6 +85,7 @@ theorem run_clause_return (env : Env) (cb : Body) (s : State) (f g : Frame) (k :
     (hown : OwnInv (storeCell s a .moved))
     (hcl : ∀ x ∈ ownList (storeCell s a .moved) cb f, IsCell (storeCell s a .moved) x)
     (hnd : (ownList (storeCell s a .moved) cb f).Nodup)
+    (hnt : NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) cb f))
     (hr : s.conts[k]? = some r) (hst : r.st = .fresh) :
     StateT.run (ExceptT.run (execTerm env cb .Return)) s =
       (.ok (), freshDrop (popState (storeCell s a .moved) cb f (.code g :: rest)) k r g rest v) := by
@@ -97,7 +98,7 @@ theorem run_clause_return (env : Env) (cb : Body) (s : State) (f g : Frame) (k :
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f cb hb hown hcl hnd]
+      run_endFrame env _ f cb hb hown hcl hnd hnt]
     rw [run_pop _ (.code f) (.clause k :: .code g :: rest) (by rw [frames_endState]; exact hfr)]
     rfl
   rw [e0]
@@ -244,7 +245,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   unfold Safe
   rw [run_step_code env s f _ bd blk hfr he hblk]
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkR]
-  rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 hk hrst]
+  rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 (ownList_noTask hinv a hax) hk hrst]
   show (UnwD env tys B ann _ ∧ Still s _) ∧ OthersStep s _
   have h1h : ∀ x, x ≠ a → (storeCell s a .moved).heap[x]? = s.heap[x]? := fun x hx => by
     rw [heap_storeCell s a x _ hax]; simp [Ne.symm hx]
