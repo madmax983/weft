@@ -4278,3 +4278,65 @@ fn kept_changed() {
     let (_, codes) = mirrors_of(changed);
     assert_eq!(codes, ["W0301"]);
 }
+
+/// Track P, gap25 (`Retry::parts`): the entry of a body binds a version of
+/// a part of a by-value parameter. In `param_frame_set` the facts have a
+/// variable for the part `f.cur` of the parameter `f`, and the entry kills
+/// it (the caller gives its value). The retry takes it as a parameter. The
+/// body writes `f.cur` before it reads it, so the value of the caller is
+/// not read. The body is in only if the mirror holds and refines the
+/// facts. Mutation: with no binding of `f` at the entry, the check of the
+/// embedding fails. A read of the part that no write sets stays W0304
+/// (`param_frame`).
+#[test]
+fn a_part_of_a_parameter_at_the_entry_is_a_parameter() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/73_immovable.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "param_frame_set")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`param_frame_set` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    assert!(
+        m.params.len() > 1,
+        "the parameter and its part: {:?}",
+        m.params
+    );
+    // Mutation: with no binding of the parameter `f` at the entry, the
+    // calls that read `f` use an unbound variable.
+    let mut bad = mk().0;
+    let v = bad.params.remove(0);
+    bad.nodes[0].kill.retain(|&w| w != v);
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "an entry with no binding of `f` that the check does not see"
+    );
+    let (_, codes) = mirrors_of(
+        "struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }
+fn param_frame(f: Frame) {
+    print(f.cur)
+}
+",
+    );
+    assert_eq!(codes, ["W0304"]);
+}
