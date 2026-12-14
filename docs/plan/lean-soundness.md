@@ -1991,17 +1991,24 @@ frames of the record to `[]`. The design:
    stack has the same body as the bottom of the record. A step that keeps the task
    records and the current task keeps `RootFits` (a new default argument of `chain_keep`,
    like `ScopesKeep`). For task 0 the record has no frame, so `RootFits` holds.
-2. *The handle invariant.* `TsksAt` gets a 4th field `res`: a handle local `l` of shape
-   `.tsk k` that holds `.task t` has `TaskRes s t k`: task `t` is a child of a scope that
-   the current task owns (so `s.cur < t`), and either `t` is done and its result is gone
-   or `.ok v` with `ValOk k v`, or `t` is not done and the bottom frame of its record is
-   a code frame of a body whose result local has the shape `k`.
-3. *Keeping `TaskRes`.* `ScopesKeep s s'` gets a 4th part: `TaskRes s t k → TaskRes s' t
-   k`. Most steps keep the task records (`Steady`), so the default tactic proves it. A
-   `spawn` adds a record, a `join` sets the result of a done task to `none`. For the views
-   of the other tasks, the step of the running task keeps the bottom of its stack (from
-   `RootFits` at `s` and at `s'`). The end of a task gives its result `v` with `ValOk k v`
-   (`stack_last`: the result local of the bottom body).
+2. *The handle invariant.* `FrameInv` has no `Env`, so the frame cannot say which body
+   a task runs. `TsksAt` gets a 4th field `res` with no `Env`: a handle local that
+   holds `.task t` has `s.cur < t` (a child has a larger id than its parent). This fact
+   reads only `s.cur`, so a `spawn` keeps it in the views of the other tasks, and it
+   holds in the state between the store of the handle and the push of the new record.
+   (A first try said "the record of `t` is in a scope that the current task owns". That
+   fact is false in that state, and a new record breaks it in the views of the other
+   tasks.) `ScopesKeep` gets a 4th part `TasksOld`: each task record stays, with its
+   scope. The facts with `Env` are in the task records (`TaskInv`):
+   - `TaskOkN` of a child: if its record ends with a code frame of body `b`, the result
+     local of `b` has each handle shape `K` of the fragment (`RetAll`), and a child that
+     is not done has such a frame. The check of `spawn` asks `RetAll` of each target. In
+     the first cut, this means that all task handles of a program have one shape.
+   - `TaskSt` of a done child: its result is gone (a `join` took it) or `.ok v` with
+     `ValOk K v` for each handle shape `K`.
+3. *The end of a child.* `stack_last` gives the result `v` of the bottom body `b`;
+   `RootFits` says that `b` is the bottom of the record, and `TaskOkN` gives `RetAll b`.
+   So `v` fits each handle shape.
 4. *The `join` steps.* `callFrag` accepts `join move h -> ⟨d, []⟩` with `tskOf h`, a
    destination of the shape `k` of `h`, and `d ≠ h`. A `join` of a task that is not done
    is a `Waited` outcome with `wait = some (.join t)`; `TaskSt` case 5 and `WaitHeld`
