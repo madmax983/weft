@@ -58,8 +58,23 @@ fn branch_over(c: bool) {
     rollback(t)
 }
 
+// The clause gives `t` an empty value while the old value is live.
+fn empty_over() {
+    let t = Some(begin(1))
+    handle Note { fn note(x) { t = None; resume(()) } } in { note(1) }   //~ W0601
+    match t { Some(x) => rollback(x), None => () }
+}
+
+// The clause consumes `t` and then gives it an empty value.
+fn empty_after_move() {
+    let t = Some(begin(1))
+    handle Note { fn note(x) { match t { Some(y) => rollback(y), None => () }; t = None; resume(()) } } in { note(1) }
+    match t { Some(x) => rollback(x), None => () }
+}
+
 fn main() {
     rebind()
     rebind_twice()
     rebind_no_resume()
+    empty_after_move()
 }

@@ -4284,9 +4284,12 @@ fn kept_on_a_path(
         }
         let ends =
             |x: &NodeId| part.moved_at.contains(&(v, *x)) && !part.rest_linear.contains(&(v, *x));
+        // A new value (`rebound_at`). An empty value (`empty_at`, such as
+        // `None`) of a live variable is an overwrite too, but it does not
+        // make a moved variable live again.
+        let binds = |x: &NodeId| part.rebound_at.contains(&(v, *x));
         // A new value with a linear part (`rebound_at` with no `empty_at`).
-        let renews =
-            |x: &NodeId| part.rebound_at.contains(&(v, *x)) && !part.empty_at.contains(&(v, *x));
+        let renews = |x: &NodeId| binds(x) && !part.empty_at.contains(&(v, *x));
         // The walk goes on after a move: the variable is moved on the path
         // until a new value.
         let mut work: Vec<(NodeId, bool)> = starts.iter().map(|&x| (x, false)).collect();
@@ -4296,7 +4299,7 @@ fn kept_on_a_path(
             if !seen.insert((x, moved_before)) {
                 continue;
             }
-            if !moved_before && renews(&x) && !ends(&x) {
+            if !moved_before && binds(&x) && !ends(&x) {
                 e.overwrite = true;
             }
             let moved = (moved_before || ends(&x)) && !renews(&x);

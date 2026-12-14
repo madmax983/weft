@@ -16442,11 +16442,15 @@ Glue (`factgen/eff_embed.rs`):
 
 No new theorem and no new obligation: the Verus counts do not change.
 
+An empty value (`empty_at`, such as `t = None`) of a live value is an
+overwrite too (review of #329), but it does not make a moved value live
+again.
+
 Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
 (`crates/weft-check/tests/eff_embed.rs`). Program
-`273_clause_rebind.wf` has three clean cases and four bad cases (an
+`273_clause_rebind.wf` has four clean cases and five bad cases (an
 overwrite of a live value, a new binding on one path only, a leak of the
-new value, an overwrite on one path). A clause that binds the new value
+new value, an overwrite on one path, an empty value of a live value). A clause that binds the new value
 only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
 clean too, but its clause body stays out (the mirror holds the value on
 one path only). It is not in the corpus.
@@ -16460,7 +16464,8 @@ other body changes. On main 4db46338: borrowing 5051, effects 5277, both
 c3874510 (#325) merged in: borrowing 5054, effects 5277, both 4791,
 functions 2377, the soundness gap 8. With main 840d782c (#328) merged in:
 borrowing 5055, effects 5277, both 4792, functions 2378, the soundness gap
-7.
+7. With the empty cases (`empty_over`, `empty_after_move`): borrowing 5059,
+effects 5279, both 4794, functions 2379, the soundness gap 7.
 
 ## 7. Estimates and risks
 

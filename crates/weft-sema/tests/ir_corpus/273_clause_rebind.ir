@@ -7,7 +7,9 @@ fn f5 over() -> (): b11
 fn f6 half(bool) -> (): b14
 fn f7 leak() -> (): b17
 fn f8 branch_over(bool) -> (): b20
-fn f9 main() -> (): b23
+fn f9 empty_over() -> (): b23
+fn f10 empty_after_move() -> (): b26
+fn f11 main() -> (): b29
 handler h0 main.Note: handled b3, site b2, clauses [note: b4]
 handler h1 main.Note: handled b6, site b5, clauses [note: b7]
 handler h2 main.Note: handled b9, site b8, clauses [note: b10]
@@ -15,6 +17,8 @@ handler h3 main.Note: handled b12, site b11, clauses [note: b13]
 handler h4 main.Note: handled b15, site b14, clauses [note: b16]
 handler h5 main.Note: handled b18, site b17, clauses [note: b19]
 handler h6 main.Note: handled b21, site b20, clauses [note: b22]
+handler h7 main.Note: handled b24, site b23, clauses [note: b25]
+handler h8 main.Note: handled b27, site b26, clauses [note: b28]
 cap_env e0
 cap_env e1: parent e0, main.Note _1
 cap_env e2: parent e0, main.Note _1
@@ -23,6 +27,8 @@ cap_env e4: parent e0, main.Note _1
 cap_env e5: parent e0, main.Note _1
 cap_env e6: parent e0, main.Note _1
 cap_env e7: parent e0, main.Note _1
+cap_env e8: parent e0, main.Note _1
+cap_env e9: parent e0, main.Note _1
 
 body b0: fn rollback; cap_env e0; unwind_exit bb1
   _0: () (Return)
@@ -717,30 +723,310 @@ body b22: clause h6 note; parent b20; cap_env e0; unwind_exit bb14
   bb14 (cleanup):
     UnwindExit
 
-body b23: fn main; cap_env e0; unwind_exit bb7
+body b23: fn empty_over; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: Option<Tx> (User `t`)
+  _2: Tx (Temp(Operand))
+  _3: () (Temp(Discarded))
+  _4: usize (Temp(Scrutinee))
+  _5: Tx (User `x`)
+  _6: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call begin(const 1u64) / e0 -> [bb1, unwind: bb13]
+  bb1:
+    _1 = Option<Tx>::Some(move _2)
+    Dead(_2)
+    Live(_3)
+    _3 = handle h7 -> [bb2, unwind: bb12]
+  bb2:
+    Dead(_3)
+    Live(_4)
+    _4 = Discriminant(_1)
+    switch move _4 -> [0: bb3, otherwise: bb6]
+  bb3:
+    Dead(_4)
+    Live(_5)
+    _5 = move (_1 as #0).0
+    _0 = call rollback(move _5) / e0 -> [bb4, unwind: bb5]
+  bb4:
+    Dead(_5)
+    Goto(bb9)
+  bb5 (cleanup):
+    UnwindValue(_5, OnAbort(rollback))
+    Dead(_5)
+    Goto(bb14)
+  bb6:
+    Dead(_4)
+    Goto(bb7)
+  bb7:
+    Live(_6)
+    _6 = Discriminant(_1)
+    switch move _6 -> [1: bb8, otherwise: bb10]
+  bb8:
+    Dead(_6)
+    Consume(_1)
+    _0 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_1)
+    Return
+  bb10:
+    Dead(_6)
+    Goto(bb11)
+  bb11:
+    Unreachable
+  bb12 (cleanup):
+    Dead(_3)
+    Goto(bb14)
+  bb13 (cleanup):
+    UnwindValue(_2, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue((_1 as #0).0, OnAbort(rollback))
+    Dead(_1)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b24: handled h7; parent b23; cap_env e8; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Note> (Cap(main.Note) `Note`)
+  bb0:
+    _0 = perform Local(_1).note(const 1u64) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b25: clause h7 note; parent b23; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: u64 (Param(0) `x`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: Option<Tx> (Temp(Operand))
+  _4: Option<Tx> (Upvar(_1) `t`)
+  bb0:
+    Live(_3)
+    _3 = Option<Tx>::None()
+    _4 = move _3
+    Dead(_3)
+    _0 = resume _2(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b26: fn empty_after_move; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: Option<Tx> (User `t`)
+  _2: Tx (Temp(Operand))
+  _3: () (Temp(Discarded))
+  _4: usize (Temp(Scrutinee))
+  _5: Tx (User `x`)
+  _6: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call begin(const 1u64) / e0 -> [bb1, unwind: bb13]
+  bb1:
+    _1 = Option<Tx>::Some(move _2)
+    Dead(_2)
+    Live(_3)
+    _3 = handle h8 -> [bb2, unwind: bb12]
+  bb2:
+    Dead(_3)
+    Live(_4)
+    _4 = Discriminant(_1)
+    switch move _4 -> [0: bb3, otherwise: bb6]
+  bb3:
+    Dead(_4)
+    Live(_5)
+    _5 = move (_1 as #0).0
+    _0 = call rollback(move _5) / e0 -> [bb4, unwind: bb5]
+  bb4:
+    Dead(_5)
+    Goto(bb9)
+  bb5 (cleanup):
+    UnwindValue(_5, OnAbort(rollback))
+    Dead(_5)
+    Goto(bb14)
+  bb6:
+    Dead(_4)
+    Goto(bb7)
+  bb7:
+    Live(_6)
+    _6 = Discriminant(_1)
+    switch move _6 -> [1: bb8, otherwise: bb10]
+  bb8:
+    Dead(_6)
+    Consume(_1)
+    _0 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_1)
+    Return
+  bb10:
+    Dead(_6)
+    Goto(bb11)
+  bb11:
+    Unreachable
+  bb12 (cleanup):
+    Dead(_3)
+    Goto(bb14)
+  bb13 (cleanup):
+    UnwindValue(_2, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue((_1 as #0).0, OnAbort(rollback))
+    Dead(_1)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b27: handled h8; parent b26; cap_env e9; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Note> (Cap(main.Note) `Note`)
+  bb0:
+    _0 = perform Local(_1).note(const 1u64) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b28: clause h8 note; parent b26; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: u64 (Param(0) `x`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: Option<Tx> (Upvar(_1) `t`)
+  _5: usize (Temp(Scrutinee))
+  _6: Tx (User `y`)
+  _7: usize (Temp(Scrutinee))
+  _8: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_3)
+    Live(_5)
+    _5 = Discriminant(_4)
+    switch move _5 -> [0: bb1, otherwise: bb6]
+  bb1:
+    Dead(_5)
+    Live(_6)
+    _6 = move (_4 as #0).0
+    _3 = call rollback(move _6) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    Goto(bb9)
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_3)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_6, OnAbort(rollback))
+    Dead(_6)
+    Goto(bb12)
+  bb6:
+    Dead(_5)
+    Goto(bb7)
+  bb7:
+    Live(_7)
+    _7 = Discriminant(_4)
+    switch move _7 -> [1: bb8, otherwise: bb14]
+  bb8:
+    Dead(_7)
+    Consume(_4)
+    _3 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_3)
+    Live(_8)
+    _8 = Option<Tx>::None()
+    _4 = move _8
+    Dead(_8)
+    _0 = resume _2(const ()) -> [bb10, unwind: bb11]
+  bb10:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb11 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+  bb14:
+    Dead(_7)
+    Goto(bb15)
+  bb15:
+    Unreachable
+
+body b29: fn main; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: () (Temp(Discarded))
   _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
   bb0:
     Live(_1)
-    _1 = call rebind() / e0 -> [bb1, unwind: bb5]
+    _1 = call rebind() / e0 -> [bb1, unwind: bb7]
   bb1:
     Dead(_1)
     Live(_2)
-    _2 = call rebind_twice() / e0 -> [bb2, unwind: bb4]
+    _2 = call rebind_twice() / e0 -> [bb2, unwind: bb6]
   bb2:
     Dead(_2)
-    _0 = call rebind_no_resume() / e0 -> [bb3, unwind: bb6]
+    Live(_3)
+    _3 = call rebind_no_resume() / e0 -> [bb3, unwind: bb5]
   bb3:
+    Dead(_3)
+    _0 = call empty_after_move() / e0 -> [bb4, unwind: bb8]
+  bb4:
     Return
-  bb4 (cleanup):
-    Dead(_2)
-    Goto(bb6)
   bb5 (cleanup):
-    Dead(_1)
-    Goto(bb6)
+    Dead(_3)
+    Goto(bb8)
   bb6 (cleanup):
-    Dead(_0)
-    Goto(bb7)
+    Dead(_2)
+    Goto(bb8)
   bb7 (cleanup):
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
     UnwindExit
