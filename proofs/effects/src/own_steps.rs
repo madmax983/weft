@@ -227,10 +227,23 @@ pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
             assert(any_mode(prog, pre.env, mode));
         },
         Instr::Resume => {
-            let m = choose|m: int| 0 <= m < f.env.len() && f.env[m] == h;
-            assert(s.hinfo[f.env[m]].eff == ss.env[m]);
-            assert(has_mode(prog, pre.env[m], mode));
-            assert(any_mode(prog, pre.env, mode));
+            match sig.rups {
+                None => {
+                    let m = choose|m: int| 0 <= m < f.env.len() && f.env[m] == h;
+                    assert(s.hinfo[f.env[m]].eff == ss.env[m]);
+                    assert(has_mode(prog, pre.env[m], mode));
+                    assert(any_mode(prog, pre.env, mode));
+                },
+                Some(r) => {
+                    let jj = choose|jj: int| 0 <= jj < r.len() && f.env[#[trigger] r[jj] as int] == h;
+                    assert(rups_in(sig, pre.env));
+                    assert(r[jj] < pre.env.len());
+                    assert(s.hinfo[f.env[r[jj] as int]].eff == ss.env[r[jj] as int]);
+                    assert(resume_ups(sig, pre.env)[jj] == pre.env[r[jj] as int]);
+                    assert(has_mode(prog, resume_ups(sig, pre.env)[jj], mode));
+                    assert(any_mode(prog, resume_ups(sig, pre.env), mode));
+                },
+            }
         },
         _ => {},
     }
@@ -278,6 +291,7 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
             let g = st[m]->Code_0;
             assert(code_susp(prog, st, m));
             assert(frame_ok(prog, s, st[m]));
+            assert(!idle_fr(prog, st[t]));
             assert(scope_at(prog, s, st, m, t));
             assert(reaches(s, st[t], c));
             if hid_in(st, m + 1, t, c) {

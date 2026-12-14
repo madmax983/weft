@@ -71,9 +71,9 @@ pub open spec fn p_stop(oa: bool, tail: Seq<Instr>) -> Prog {
     Prog {
         effs: map![SE() => seq![Mode::Once]],
         blocks: map![
-            SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] }, code: smain(oa, tail) },
-            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa] }, code: sbody() },
-            SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![] }, code: seq![Instr::Return] },
+            SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None }, code: smain(oa, tail) },
+            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None }, code: sbody() },
+            SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None }, code: seq![Instr::Return] },
         ],
         main: SMAIN(),
     }
@@ -381,12 +381,25 @@ pub proof fn example_stop_sound()
 {
     example_stop_checks();
     example_stop_trace();
-    soundness(p_stop_ok(), tr_stop());
-    e1_effect_safety(p_stop_ok(), tr_stop());
-    e2_one_shot_safety(p_stop_ok(), tr_stop());
-    e3_abort_safety(p_stop_ok(), tr_stop());
-    e4_lexical_resolution(p_stop_ok(), tr_stop());
-    e5_multi_shot_restriction(p_stop_ok(), tr_stop());
+    assert(forall|i: int| 0 <= i < tr_stop().len() ==> !#[trigger] error(p_stop_ok(), tr_stop()[i])) by {
+        soundness(p_stop_ok(), tr_stop());
+    }
+    // E1 to E5 apply too (each in its own context).
+    assert(is_trace(p_stop_ok(), tr_stop())) by {
+        e1_effect_safety(p_stop_ok(), tr_stop());
+    }
+    assert(is_trace(p_stop_ok(), tr_stop())) by {
+        e2_one_shot_safety(p_stop_ok(), tr_stop());
+    }
+    assert(is_trace(p_stop_ok(), tr_stop())) by {
+        e3_abort_safety(p_stop_ok(), tr_stop());
+    }
+    assert(is_trace(p_stop_ok(), tr_stop())) by {
+        e4_lexical_resolution(p_stop_ok(), tr_stop());
+    }
+    assert(is_trace(p_stop_ok(), tr_stop())) by {
+        e5_multi_shot_restriction(p_stop_ok(), tr_stop());
+    }
     assert(tr_stop()[8].res.contains_key(0));
 }
 

@@ -285,6 +285,7 @@ pub proof fn lemma_a_local(prog: Prog, s: State, s2: State)
     }
     lemma_cf_next(prog, s, f, f2);
     assert(same_set(f2.env, f.env));
+    assert(!idle(prog, f));
     assert(ext_ok(prog, s, f2, ext));
     assert(s2.stack == s.stack.update(s.stack.len() - 1, Frame::Code(f2)) + ext);
     lemma_push_ext(prog, s, s.stack, f2, ext);
@@ -321,6 +322,10 @@ pub proof fn lemma_a_goto(prog: Prog, s: State, s2: State)
     assert(cf_ok(prog, s, f2));
     let ext = Seq::<Frame>::empty();
     assert(same_set(f2.env, f.env));
+    if idle(prog, f) {
+        assert(prog.blocks[f.block].code[f2.pc as int] is Return);
+        assert(idle(prog, f2));
+    }
     assert(ext_ok(prog, s, f2, ext));
     assert(s2.stack == s.stack.update(s.stack.len() - 1, Frame::Code(f2)) + ext);
     lemma_push_ext(prog, s, s.stack, f2, ext);
@@ -348,6 +353,7 @@ pub proof fn lemma_a_capture(prog: Prog, s: State, s2: State)
     assert(cf_ok(prog, s, f2));
     let ext = Seq::<Frame>::empty();
     assert(same_set(f2.env, f.env));
+    assert(!idle(prog, f));
     assert(ext_ok(prog, s, f2, ext));
     assert(s2.stack == s.stack.update(s.stack.len() - 1, Frame::Code(f2)) + ext);
     lemma_push_ext(prog, s, s.stack, f2, ext);
@@ -473,7 +479,9 @@ pub proof fn lemma_a_call(prog: Prog, s: State, s2: State)
             // ext
             assert(frame_ok(prog, s, ext[0]));
             assert(frames_ok(prog, s, ext));
-            assert forall|m: int, h: HId| 0 <= m < ext.len() && #[trigger] reaches(s, ext[m], h) implies hid_in(
+            assert(!idle(prog, f));
+            assert(above_h(prog, s, ext));
+            assert forall|m: int, h: HId| 0 <= m < ext.len() && #[trigger] reaches(s, ext[m], h) && !idle_from(prog, ext, m) implies hid_in(
                 ext,
                 0,
                 m,
@@ -577,7 +585,16 @@ pub proof fn lemma_a_handle(prog: Prog, s: State, s2: State)
             // ext
             assert(susp_instr(prog, f2) == instr_at(prog, f));
             assert forall|i: int| 0 <= i < ext.len() implies #[trigger] frame_ok(prog, s2, ext[i]) by {}
-            assert forall|m: int, h: HId| 0 <= m < ext.len() && #[trigger] reaches(s2, ext[m], h) implies hid_in(
+            assert(!idle(prog, f));
+            assert(above_ok(prog, s2, ext, 0)) by {
+                if restricted(prog, s2.hinfo[c]) {
+                    let o = choose|o: int| 0 <= o < hi.clauses.len() && (#[trigger] prog.blocks[hi.clauses[o]]).sig.rups is Some;
+                    assert(rups_quiet(prog, clauses, body));
+                    assert(prog.blocks[clauses[o]].sig.rups is Some);
+                }
+            }
+            assert(above_h(prog, s2, ext));
+            assert forall|m: int, h: HId| 0 <= m < ext.len() && #[trigger] reaches(s2, ext[m], h) && !idle_from(prog, ext, m) implies hid_in(
                 ext,
                 0,
                 m,
@@ -625,15 +642,37 @@ pub proof fn lemma_a_resume(prog: Prog, s: State, s2: State)
     assert(kont_ok(prog, s, kt));
     let h0 = ext[0]->Handler_0;
     assert(susp_instr(prog, f2) == instr_at(prog, f));
-    assert forall|m: int, h: HId| 0 <= m < ext.len() && #[trigger] reaches(s, ext[m], h) implies hid_in(
+    assert(!idle(prog, f));
+    assert(frame_ok(prog, s, ext[0]));
+    assert forall|m: int, h: HId| 0 <= m < ext.len() && #[trigger] reaches(s, ext[m], h) && !idle_from(prog, ext, m) implies hid_in(
         ext,
         0,
         m,
         h,
     ) || up_has(prog, f2, h) by {
-        if !hid_in(ext, 0, m, h) {
+        if restricted(prog, s.hinfo[h0]) {
+            assert(idle_from(prog, ext, 1));
+            assert(idle_from(prog, ext, m)) by {
+                assert forall|i: int| m <= i < ext.len() implies #[trigger] idle_fr(prog, ext[i]) by {
+                    if i >= 1 {
+                        assert(idle_fr(prog, ext[i]));
+                    }
+                }
+            }
+        } else if !hid_in(ext, 0, m, h) {
+            assert(sig_of(prog, f).rups is None);
             assert(reaches(s, ext[0], h));
             assert(s.hinfo[h0].env.contains(h));
+        }
+    }
+    assert forall|h: HId| #[trigger] up_has(prog, f2, h) implies f.env.contains(h) by {
+        match sig_of(prog, f).rups {
+            None => {},
+            Some(r) => {
+                let jj = choose|jj: int| 0 <= jj < r.len() && f2.env[#[trigger] r[jj] as int] == h;
+                assert(rups_in(sig_of(prog, f), ss_of(prog, f).env));
+                assert(r[jj] < f.env.len());
+            },
         }
     }
     assert forall|h: HId| #[trigger] up_has(prog, f2, h) implies reaches(s, ext[0], h) by {
@@ -703,6 +742,11 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
     assert(susp_instr(prog, adv(f)) == instr_at(prog, f));
     assert(reaches(s2, kf[t - j], 0) == f.env.contains(0));
     assert forall|h: HId| #[trigger] reaches(s2, kf[t - j], h) == reaches(s2, st[t], h) by {}
+    // the top frame performs, so it is not idle
+    assert(!idle_fr(prog, st[t]));
+    assert forall|i2: int| 0 <= i2 <= t implies !idle_from(prog, st, i2) by {
+        assert(!idle_fr(prog, st[t]));
+    }
     // the new continuation
     assert forall|i: int| 0 <= i < kf.len() implies #[trigger] frame_ok(prog, s2, kf[i]) by {
         if i < t - j {
@@ -714,7 +758,7 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
             assert(code_susp(prog, st, j + i));
         }
     }
-    assert forall|i: int, i2: int| 0 <= i < i2 < kf.len() && kf[i] is Code implies #[trigger] scope_at(
+    assert forall|i: int, i2: int| 0 <= i < i2 < kf.len() && kf[i] is Code && !idle_from(prog, kf, i2) implies #[trigger] scope_at(
         prog,
         s2,
         kf,
@@ -722,6 +766,7 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         i2,
     ) by {
         assert(kf[i] == st[j + i]);
+        assert(!idle_from(prog, st, j + i2));
         assert(scope_at(prog, s2, st, j + i, j + i2));
         assert forall|h: HId| #[trigger] reaches(s2, kf[i2], h) implies hid_in(kf, i + 1, i2, h)
             || up_has(prog, kf[i]->Code_0, h) by {
@@ -735,13 +780,14 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         assert(hframe(st, j));
     }
     assert(st[j - 1] is Code);
-    assert forall|m: int, h: HId| 0 <= m < kf.len() && #[trigger] reaches(s2, kf[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < kf.len() && #[trigger] reaches(s2, kf[m], h) && !idle_from(prog, kf, m) implies hid_in(
         kf,
         0,
         m,
         h,
     ) || reaches(s2, kf[0], h) by {
         if m > 0 {
+            assert(!idle_from(prog, st, j + m));
             assert(scope_at(prog, s2, st, j - 1, j + m));
             assert(reaches(s2, st[j + m], h));
             if hid_in(st, j, j + m, h) {
@@ -757,6 +803,42 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         assert(below_ok(prog, s2, st, j + mm));
         assert(kf[mm - 1] == st[j + mm - 1]);
     }
+    assert forall|mm: int| 0 <= mm < kf.len() && #[trigger] hframe(kf, mm) implies above_ok(prog, s2, kf, mm) by {
+        assert(mm < t - j);
+        assert(hframe(st, j + mm));
+        assert(above_ok(prog, s2, st, j + mm));
+        if mm + 1 < t - j {
+            assert(kf[mm + 1] == st[j + mm + 1]);
+        }
+    }
+    // a restricted handler: the frame above it is the top, and it can only return after the perform
+    assert(frame_ok(prog, s2, st[j]));
+    if restricted(prog, s2.hinfo[c]) {
+        assert(hframe(st, j));
+        assert(above_ok(prog, s2, st, j));
+        let g = st[j + 1]->Code_0;
+        let code = prog.blocks[g.block].code;
+        if j + 1 < t {
+            assert(code_susp(prog, st, j + 1));
+            assert(frame_ok(prog, s2, st[j + 1]));
+            assert(code[g.pc - 1] is Perform);
+            assert(!up_has(prog, g, c));
+            assert(scope_at(prog, s2, st, j + 1, t));
+            assert(reaches(s2, st[t], c));
+            if hid_in(st, j + 2, t, c) {
+                let m2 = choose|m2: int| j + 2 <= m2 < t && 0 <= m2 < st.len() && #[trigger] is_handler(st[m2], c);
+                assert(!is_handler(st[m2], c));
+            }
+            assert(false);
+        }
+        assert(g == f);
+        assert(code[f.pc as int] is Perform);
+        assert(quiet_at(code, (f.pc + 1) as int));
+        assert(idle(prog, adv(f)));
+        assert forall|i: int| 1 <= i < kf.len() implies #[trigger] idle_fr(prog, kf[i]) by {
+            assert(i == t - j);
+        }
+    }
     assert(kont_ok(prog, s2, kt));
     // the clause frame
     let hi = s.hinfo[c];
@@ -766,7 +848,11 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
     lemma_env_typed_agree(s, s2, hi.env, prog.blocks[hi.clauses[op as int]].sig.caps);
     assert(block_ok(prog, hi.clauses[op as int]));
     assert(ss_of(prog, cl) == entry(sig_of(prog, cl)));
-    assert(k_link(prog, s2, cl));
+    assert(k_link(prog, s2, cl)) by {
+        if sig_of(prog, cl).rups is Some {
+            assert(prog.blocks[hi.clauses[op as int]].sig.rups is Some);
+        }
+    }
     assert(cf_ok(prog, s2, cl));
     // the new stack
     assert forall|m: int| 0 <= m < j implies st2[m] == st[m] by {}
@@ -780,13 +866,14 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
     assert forall|i: int| 0 <= i < st2.len() - 1 implies #[trigger] code_susp(prog, st2, i) by {
         assert(code_susp(prog, st, i));
     }
-    assert forall|i: int, i2: int| 0 <= i < i2 < st2.len() && st2[i] is Code implies #[trigger] scope_at(
+    assert forall|i: int, i2: int| 0 <= i < i2 < st2.len() && st2[i] is Code && !idle_from(prog, st2, i2) implies #[trigger] scope_at(
         prog,
         s2,
         st2,
         i,
         i2,
     ) by {
+        assert(!idle_from(prog, st, i2));
         assert(scope_at(prog, s2, st, i, i2));
         assert forall|h: HId| #[trigger] reaches(s2, st2[i2], h) implies hid_in(st2, i + 1, i2, h)
             || up_has(prog, st2[i]->Code_0, h) by {
@@ -796,18 +883,26 @@ pub proof fn lemma_a_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
             }
         }
     }
-    assert forall|m: int, h: HId| 0 <= m < st2.len() && #[trigger] reaches(s2, st2[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < st2.len() && #[trigger] reaches(s2, st2[m], h) && !idle_from(prog, st2, m) implies hid_in(
         st2,
         0,
         m,
         h,
     ) by {
+        assert(!idle_from(prog, st, m));
         assert(reaches(s2, st[m], h));
         lemma_hid_in_shift(st, st2, 0, m, 0, h);
     }
     assert forall|jj: int| 1 <= jj < st2.len() && #[trigger] hframe(st2, jj) implies below_ok(prog, s2, st2, jj) by {
         assert(hframe(st, jj));
         assert(below_ok(prog, s2, st, jj));
+    }
+    assert forall|jj: int| 0 <= jj < st2.len() && #[trigger] hframe(st2, jj) implies above_ok(prog, s2, st2, jj) by {
+        assert(hframe(st, jj));
+        assert(above_ok(prog, s2, st, jj));
+        if jj + 1 == j {
+            assert(below_ok(prog, s2, st, j));
+        }
     }
     assert(stack_seq_ok(prog, s2, st2));
     // the rest
@@ -902,7 +997,7 @@ pub proof fn lemma_a_init(prog: Prog)
     assert(ss_of(prog, f) == entry(prog.blocks[prog.main].sig));
     assert(cf_ok(prog, s, f));
     assert(frames_ok(prog, s, s.stack));
-    assert forall|m: int, h: HId| 0 <= m < s.stack.len() && #[trigger] reaches(s, s.stack[m], h) implies hid_in(
+    assert forall|m: int, h: HId| 0 <= m < s.stack.len() && #[trigger] reaches(s, s.stack[m], h) && !idle_from(prog, s.stack, m) implies hid_in(
         s.stack,
         0,
         m,

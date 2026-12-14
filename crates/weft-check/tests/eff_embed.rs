@@ -97,6 +97,7 @@ fn add_stub(p: &mut EffProg, caps: &[usize], lins: &[bool]) -> usize {
             rets: Vec::new(),
             kmode: None,
             lins: lins.to_vec(),
+            rups: None,
         },
         nslots: n,
         nodes,
@@ -1633,6 +1634,70 @@ fn main() {}
     }
     let v = of("block_starts_task");
     assert!(v.contains(&&Verdict::Rejected), "{v:?}");
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
+
+/// A `resume` passes up only what the handled body can do (track P, the
+/// `rups` of a clause).
+///
+/// - `once_only`: the clause holds `t` across its `resume`, then performs
+///   `choose`. The handled body performs `log` one time and returns. So
+///   the `resume` passes up no capability that the body uses after it: the
+///   facts have no abort and no copy at the `resume`. The mirror of the
+///   clause body gives `rups` of the clause from the facts, and the
+///   handled body is quiet (it returns after its perform). The body is in.
+/// - The guard: in `twice` the handled body performs `log` two times. It
+///   is not quiet, so the mirror keeps the whole environment at the
+///   `resume`, and the clause body stays out with the reason of before.
+///
+/// The mutations of the corpus test make the check fail on each body that
+/// is in.
+#[test]
+fn a_resume_passes_up_only_what_the_facts_give() {
+    let src = "effect Choice { multi fn choose() -> bool }
+effect Log { fn log(msg: String) }
+linear struct Token { id: u64 }
+    on abort = spend
+fn spend(t: Token) { let Token(i) = t }
+fn mint() -> Token { Token { id: 7 } }
+fn once_only() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+            let b = choose()
+        }
+    } in log(\"x\")
+}
+fn twice() / Choice {
+    handle Log {
+        fn log(m) {
+            let t = mint()
+            resume(())
+            spend(t)
+            let b = choose()
+        }
+    } in {
+        log(\"x\")
+        log(\"y\")
+    }
+}
+fn main() {}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    let v = of("once_only");
+    assert!(v.len() > 1, "{v:?}");
+    assert!(v.iter().all(|v| **v == Verdict::Accepted), "{v:?}");
+    let v = of("twice");
+    assert!(v.iter().any(|v| **v != Verdict::Accepted), "{v:?}");
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
     assert!(
         mu.iter().all(|m| m.0 == m.1),

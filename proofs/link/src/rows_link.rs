@@ -86,7 +86,7 @@ pub open spec fn r_node(instr: VInstr, succ: Seq<nat>, env: Seq<nat>, k: bool) -
 
 /// A block with no slots, no returned capability and no linear parameter.
 pub open spec fn r_block(env: Seq<nat>, kmode: Option<OpMode>, nodes: Seq<VNode>) -> VBlock {
-    VBlock { sig: VSig { caps: env, rets: Seq::empty(), kmode, lins: Seq::empty() }, nslots: 0, nodes }
+    VBlock { sig: VSig { caps: env, rets: Seq::empty(), kmode, lins: Seq::empty(), rups: None }, nslots: 0, nodes }
 }
 
 /// Harness block `i < n`: it handles `row[i]` around block `i + 1`.
