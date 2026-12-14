@@ -942,6 +942,24 @@ theorem RunInv.ticked {env : Env} {tys : Tys} {B : BodyId → Prop}
     hwk, hst⟩,
     stackInv_congr h.stk rfl rfl rfl rfl, .inl rfl⟩
 
+/-- `RunBase` after a step of the running task that keeps the scheduler view. -/
+theorem runBase_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
+    (hsd : Steady s s') (hOK : OthersKept s s') (hO' : Others s') (hbg : BgKeep s s')
+    (hown : OwnInv s') (hks : s'.kept.size ≤ s'.heap.size) :
+    RunBase env tys B ann s' := by
+  obtain ⟨htk, hcur, hq, hsm, htm, -, -, hex, -⟩ := hsd.view
+  obtain ⟨t, ht, hok, hsus, hwk, hst⟩ := h.run
+  have hc' : s'.cur < s'.tasks.size := by rw [htk, hcur]; exact h.cur
+  exact ⟨hc', hsm ▸ h.sims, hex ▸ h.expired, hq ▸ h.qsize,
+    Sep.step h.sep hO' hcur (fun j hj => by rw [stackOf_ne (hcur ▸ hj), stackOf_ne hj, htk]), hO',
+    fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
+      (by rw [htk]) hOK hbg hown hks,
+    h.q.congr htk hq, h.tm.congr htk htm, h.scopes.of_steady hsd,
+    WaitHeld.mono h.held (fun x sc e => scopesUp_get hsd.view.2.2.2.2.2.2.2.2 e)
+      (fun _ t' _ hi hb hw => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
+    t, by rw [htk, hcur]; exact ht, hok, hsus, hwk, hst⟩
+
 /-- A step of the running task that keeps the scheduler view keeps `RunInv`. -/
 theorem run_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
@@ -949,19 +967,8 @@ theorem run_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hOK : OthersKept s s') (hO' : Others s') (hbg : BgKeep s s')
     (hpf : s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) :
     RunInv env tys B ann s' := by
-  obtain ⟨htk, hcur, hq, hsm, htm, -, -, hex, -⟩ := hsd.view
-  obtain ⟨t, ht, hok, hsus, hwk, hst⟩ := h.run
   have hown := stackInv_own hS'
-  have hc' : s'.cur < s'.tasks.size := by rw [htk, hcur]; exact h.cur
-  refine ⟨⟨hc', hsm ▸ h.sims, hex ▸ h.expired, hq ▸ h.qsize,
-    Sep.step h.sep hO' hcur (fun j hj => by rw [stackOf_ne (hcur ▸ hj), stackOf_ne hj, htk]), hO',
-    fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
-      (by rw [htk]) hOK hbg hown.1 hown.2,
-    h.q.congr htk hq, h.tm.congr htk htm, h.scopes.of_steady hsd,
-    WaitHeld.mono h.held (fun x sc e => scopesUp_get hsd.view.2.2.2.2.2.2.2.2 e)
-      (fun _ t' _ hi hb hw => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
-    t, by rw [htk, hcur]; exact ht, hok, hsus, hwk, hst⟩,
-    hS', ?_⟩
+  refine ⟨runBase_after_step h hsd hOK hO' hbg hown.1 hown.2, hS', ?_⟩
   rcases hpf with e | ⟨h0, hnf, hpm⟩
   · exact .inl (e.trans hfl)
   · rcases hsd.2 with e | e
@@ -1467,8 +1474,9 @@ after its step, `G` the first frame of the new task. The cells of `G` are new, a
 cell of `P` is an address below them. -/
 theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {P : State} {G : Frame} {sid : Nat} {pt : Weft.Sem.Task}
-    {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunInv env tys B ann P)
-    (h0 : StackInv0 env tys B ann P) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
+    {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunBase env tys B ann P)
+    (hks : P.kept.size ≤ P.heap.size) (hfl : P.flow = .cont ∨ P.flow = .preempt)
+    (h0 : StackInv0 env tys B ann (pushT P (vRec sid))) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
     (hsc : P.scopes[sid]? = some sc) (how : sc.owner = P.cur)
     (h0n : StackInv0 env tys B ann (swState (spawnState P G sid pt ds) P.tasks.size))
     (hpmn : PreMoveS env tys (swState (spawnState P G sid pt ds) P.tasks.size))
@@ -1494,6 +1502,20 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hwk' : (spawnRecW P G sid pt).wake = none := rfl
   have hrS : RootOf (spawnState P G sid pt ds) = RootOf P := by
     unfold RootOf; rw [ecur, htS P.cur hct]
+  have hskv : ScopesKeep (pushT P (vRec sid)) (spawnState P G sid pt ds) := by
+    refine ⟨by rw [esc]; simp [pushT], ecur, fun x sc0 hx => ?_, fun j x hx => ?_⟩
+    · by_cases e : sid = x
+      · exact ⟨addChild P.tasks.size sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl⟩
+      · exact ⟨sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl⟩
+    · simp only [pushT, Array.getElem?_push] at hx
+      split at hx
+      · rename_i e
+        cases hx
+        exact ⟨spawnRecW P G sid pt, by rw [e]; exact htt, rfl⟩
+      · rename_i e
+        exact ⟨x, by rw [htS j e]; exact hx, rfl⟩
+  have hrv : RootOf (spawnState P G sid pt ds) = RootOf (pushT P (vRec sid)) :=
+    hrS.trans (rootOf_pushT _ hc).symm
   generalize spawnState P G sid pt ds = S at *
   generalize hT : P.tasks.size = t at *
   have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
@@ -1512,7 +1534,6 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [hstk, ite_eq_left rfl] at hw
     rw [List.mem_singleton.mp hw] at ha
     exact hG l a ((cellOf_code G l a).mp ha)
-  have hks : P.kept.size ≤ P.heap.size := (stackInv_own hR.stk).2
   have hks' : S.kept.size ≤ S.heap.size := by rw [ek, eh]; exact hks
   have hcd : ∀ j, ClauseDone P j → ClauseDone S j :=
     fun j hj => by unfold ClauseDone at hj ⊢; rw [ect]; exact hj
@@ -1527,8 +1548,8 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
       by rw [ect]; exact Nat.le_refl _, by rw [eid]; exact Nat.le_refl _, hcd, hsk⟩
   have hS0 : StackInv0 env tys B ann S :=
     stackInv0_keep h0 hpm efr
-      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli⟩)
-      hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hsk (.inl hrS)
+      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]; rfl), by rw [ek]; rfl, linKeepAt_of_eq eli⟩)
+      hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hskv (.inl hrv)
   have hnfS : NoFresh S := fun k r hk => hnf k r (by rw [← ect]; exact hk)
   have hpmS : PreMoveS env tys S := fun f ws bd h hb => hpm f ws bd (efr ▸ h) hb
   have hcf : contFrames S = contFrames P := by unfold contFrames; rw [ect]
@@ -1630,7 +1651,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact hcd' c hc' tc (by rw [htS c (hne c tc htc)]; exact htc)
   · -- The flow.
     rw [efl]
-    rcases hR.fl with e | ⟨e, -, -, -⟩
+    rcases hfl with e | e
     · exact .inl e
     · exact .inr ⟨e, hS0, hnfS, hpmS⟩
 
@@ -1679,12 +1700,19 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s' ⟨P, G, sid, pt, ds, rfl, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
         hG, hlt, hna⟩
       have hnfP := hsp.1.2.keep hcm.conts
-      have hRP := run_after_step hR1.toRunBase rfl (.inl ⟨h0P, hnfP⟩) hcm.steady hOS.1
-        (Others.step' hR1.oth hOS.1 hOS.2.1 hcm.conts.2.2) hOS.2.2 (.inr ⟨h0P, hnfP, hpmP⟩)
+      have hownv := stackInv_own (.inl ⟨h0P, hnfP⟩)
+      have hRP := runBase_after_step hR1.toRunBase hcm.steady hOS.1
+        (Others.step' hR1.oth hOS.1 hOS.2.1 hcm.conts.2.2) hOS.2.2
+        (own_eq hownv.1 rfl rfl rfl rfl (Nat.le_refl _)
+          (contsSame_of_eq rfl (taskFrames_pushT P _ rfl).symm)) hownv.2
       have hv := hcm.steady.view
       have hscP : P.scopes = (tick s).scopes := by
         have e := hcm.1; simp only [schedView, Prod.mk.injEq] at e; exact e.2.2.2.2.2.1
-      have hR' := runInv_spawn hRP h0P hnfP hpmP (by rw [hscP]; exact hsc)
+      have hflP : P.flow = .cont ∨ P.flow = .preempt := by
+        rcases hcm.2.1 with e | e
+        · exact .inl (by rw [e]; rfl)
+        · exact .inr e
+      have hR' := runInv_spawn hRP hownv.2 hflP h0P hnfP hpmP (by rw [hscP]; exact hsc)
         (by rw [hv.2.1]; exact how) h0n hpmn hown hG hlt hna
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', by
         rw [(spawnState_eqs P G sid pt ds).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩

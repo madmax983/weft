@@ -413,6 +413,11 @@ def KontsAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) : Prop :
     ∃ (a : Addr) (k : Nat), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.kont k)) ∧
       k < s.conts.size
 
+/-- Task `t` comes after the current task, and its record is the record of a child of a
+scope (M10 part 3, step 3f): the task that a handle names. -/
+def ResT (s : State) (t : Nat) : Prop :=
+  s.cur < t ∧ ∃ x : Weft.Sem.Task, s.tasks[t]? = some x ∧ x.scope ≠ none
+
 /-- The task handle locals of frame `f` (M10 part 3): each one with a value holds a task
 handle, and a cell of a task handle local that holds a task handle is a cell of the cell
 state `c` (so a `Return`, where only the result has a cell in `c`, drops no handle). The
@@ -425,9 +430,10 @@ structure TsksAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) :
     s.heap[a]? = some (some (.task t)) → c.has l = true
   val : ∀ (l : LocalId) (a : Addr) (v : Val), tskOf tys bd l = true →
     f.cells[l]? = some (some a) → s.heap[a]? = some (some v) → Flat v ∨ ∃ t, v = .task t
-  /-- A task handle names a task after the current task: a child of it (step 3f). -/
+  /-- A task handle names a task after the current task, with a record of a child of a
+  scope (step 3f). -/
   res : ∀ (l : LocalId) (a : Addr) (t : Nat), tskOf tys bd l = true → f.cells[l]? = some (some a) →
-    s.heap[a]? = some (some (.task t)) → s.cur < t
+    s.heap[a]? = some (some (.task t)) → ResT s t
 
 /-- Each task record of `s` stays in `s'` with its scope (M10 part 3, step 3f). -/
 def TasksOld (s s' : State) : Prop :=
@@ -538,6 +544,12 @@ theorem ScopesKeep.push {s s' : State} {r : Weft.Sem.ScopeRec} (hs : s'.scopes =
   rw [hs, Array.getElem?_push]
   have : x ≠ s.scopes.size := fun e => by subst e; simp at h
   simp [this, h]
+
+/-- `ResT` stays when the scopes and the task records stay. -/
+theorem ResT.keep {s s' : State} {t : Nat} (h : ResT s t) (hsc : ScopesKeep s s') : ResT s' t := by
+  obtain ⟨hlt, x, hx, hs⟩ := h
+  obtain ⟨x', hx', hs'⟩ := hsc.2.2.2 t x hx
+  exact ⟨by rw [hsc.2.1]; exact hlt, x', hx', by rw [hs']; exact hs⟩
 
 /-- Each scope capability local with a value holds a scope of the state whose owner is
 the current task (M10 part 3). -/
@@ -948,7 +960,7 @@ theorem TsksAt.keep {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {c c' 
     · rw [e] at hv; exact h.val l a v hkl ha hv
     · rw [h1] at hv; cases hv; exact .inl (flat_of_valOk hk1 hfl)
   · rw [hc l hkl] at ha
-    exact hsc.2.1 ▸ h.res l a t hkl ha (keeps_task_back (hk l a hkl ha) hv)
+    exact (h.res l a t hkl ha (keeps_task_back (hk l a hkl ha) hv)).keep hsc
 
 /-- `TsksAt` reads only the heap of the state, and the tasks and the scopes. -/
 theorem TsksAt.of_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
@@ -959,7 +971,7 @@ theorem TsksAt.of_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i :
   · rw [e]; exact h.1 l hl hk
   · rw [e] at hv; exact h.2 l a t hk ha hv
   · rw [e] at hv; exact h.3 l a v hk ha hv
-  · rw [e] at hv; exact hsc.2.1 ▸ h.res l a t hk ha hv
+  · rw [e] at hv; exact (h.res l a t hk ha hv).keep hsc
 
 theorem tskOf_locals {tys : Tys} {bd bd' : Body} (e : bd'.locals = bd.locals) (l : LocalId) :
     tskOf tys bd' l = tskOf tys bd l := by
@@ -974,7 +986,7 @@ theorem TsksAt.cast {tys : Tys} {bd bd' : Body} {s s' : State} {f : Frame} {c i 
   · rw [tskOf_locals eb] at hk; rw [e]; exact h.1 l hl hk
   · rw [tskOf_locals eb] at hk; rw [e] at hv; exact h.2 l a t hk ha hv
   · rw [tskOf_locals eb] at hk; rw [e] at hv; exact h.3 l a v hk ha hv
-  · rw [tskOf_locals eb] at hk; rw [e] at hv; exact hsc.2.1 ▸ h.res l a t hk ha hv
+  · rw [tskOf_locals eb] at hk; rw [e] at hv; exact (h.res l a t hk ha hv).keep hsc
 
 /-- The scopes of frame `f` stay (M10 part 3): as `KontsAt.keep`. -/
 theorem ScpsAt.keep {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {i i' : Cells}
@@ -1949,7 +1961,7 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       · simp only [he, ↓reduceIte] at ha'
         rw [Array.getElem?_push] at hb
         simp only [Nat.ne_of_lt (addr_lt hinv ha'), ↓reduceIte] at hb
-        rw [cur_withTop]; exact hinv.tsks.res l' a' t hkl ha' hb
+        exact (hinv.tsks.res l' a' t hkl ha' hb).keep (ScopesKeep.of_eq (scopes_withTop _ _) (cur_withTop _ _))
 
 end Weft.Safety
 
@@ -2222,8 +2234,8 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       simp only [he, ↓reduceIte] at ha'
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       rw [heap_withTop, hDh _ (Ne.symm hne) (hnb l' a' ha')] at hb
-      exact (hDsc.trans (ScopesKeep.of_eq (scopes_withTop _ _) (cur_withTop _ _))).2.1 ▸
-        hinv.tsks.res l' a' t hkl ha' hb
+      exact (hinv.tsks.res l' a' t hkl ha' hb).keep
+        (hDsc.trans (ScopesKeep.of_eq (scopes_withTop _ _) (cur_withTop _ _)))
 
 /-- A cell of a frame of `FrameInv` holds no task handle. -/
 theorem FrameInv.notTask {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
