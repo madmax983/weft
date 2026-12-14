@@ -646,6 +646,9 @@ const KEPT_RUNS: Out = "a run of a closure value with no use of what it keeps";
 /// the captures of all the makers.
 const OTHER_CAPTURES: Out = "closure values of one family with other captures";
 
+/// The reason of a binding that no version of the facts fits.
+const NO_VERSION: Out = "no version fits the binding";
+
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
 const COARSE_CAPTURE: &str = "a closure value that captures a reference with more places";
@@ -749,6 +752,23 @@ struct VarView<'a> {
     /// variable that no version of the local is ([`whole_clo_copy`]). The
     /// mirror must then hold (`one_body`).
     loose_clo: &'a Cell<bool>,
+    /// A function item constant into a closure value is a closure value
+    /// with no captures ([`Retry::fn_items`]).
+    fn_items: bool,
+}
+
+/// The retries of [`mirrors`] for one body. The caller keeps the mirror of
+/// a retry only if the check of the embedding and `accepts` hold for it,
+/// and if it refines the facts.
+#[derive(Clone, Copy, Default)]
+struct Retry {
+    /// The makers of one closure family capture the references of all of
+    /// them ([`closure_kinds`]).
+    merge: bool,
+    /// A function item constant (`f = const noop`) is a closure value with
+    /// no captures ([`closure_values`]), so a local that holds a function
+    /// item and later a closure value is one closure value.
+    fn_items: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -946,6 +966,16 @@ fn binding_into(
                     More::No,
                 )))
             }
+            // A function item into a closure value: a closure value with no
+            // captures (`Retry::fn_items`).
+            Rvalue::Use(Operand::Const(_)) if view.fn_items && lhs.proj.is_empty() => Ok(Some((
+                dst,
+                EmbedInstr::MkClosure {
+                    clo: dst,
+                    caps: Vec::new(),
+                },
+                More::No,
+            ))),
             Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
                 let l = own(p, body, s.local);
                 let srcs = (view.used)(l);
@@ -1101,7 +1131,7 @@ fn binding_into(
         }
         _ => return Err("a binding that is not in the fragment"),
     };
-    out.map(Some).ok_or("no version fits the binding")
+    out.map(Some).ok_or(NO_VERSION)
 }
 
 /// The binding of a copy `dst = copy q` through a reference (`q` is
@@ -1137,7 +1167,7 @@ fn load_binding(
         let srcs = (view.part_srcs)(qb, &q);
         return from_source(f, &srcs, &[], dsts, view)
             .map(Some)
-            .ok_or("no version fits the binding");
+            .ok_or(NO_VERSION);
     };
     let (pre, post) = q.proj.split_at(at);
     let Some((Proj::Deref(DerefKind::Ref), rest)) = post.split_first() else {
@@ -1192,7 +1222,7 @@ fn load_binding(
         .iter()
         .copied()
         .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))
-        .ok_or("no version fits the binding")?;
+        .ok_or(NO_VERSION)?;
     Ok(Some((dst, EmbedInstr::Nop, More::Load(src))))
 }
 
@@ -1925,7 +1955,7 @@ pub fn mirrors(
     // statement of a node.
     let fact_keys =
         super::stores::fact_keys(c).map_err(|_| "one fact node for two IR locations")?;
-    // The graph of the facts, for the bodies with merged captures.
+    // The graph of the facts, for the mirrors of a retry ([`Retry`]).
     let mut graph: Option<Option<FactGraph>> = None;
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
@@ -1938,7 +1968,7 @@ pub fn mirrors(
                 (c, &fact_keys),
                 gen,
                 (&gs, &locals, &changed, &full),
-                (b, i == 0, false),
+                (b, i == 0, Retry::default()),
                 &nodes,
                 &succs,
             )
@@ -1956,7 +1986,7 @@ pub fn mirrors(
                     (c, &fact_keys),
                     gen,
                     (fgs, &locals, fchanged, ffull),
-                    (b, i == 0, false),
+                    (b, i == 0, Retry::default()),
                     &nodes,
                     &succs,
                 ) {
@@ -1986,7 +2016,7 @@ pub fn mirrors(
                         (c, &fact_keys),
                         gen,
                         (ogs, &locals, ochanged, ofull),
-                        (b, i == 0, false),
+                        (b, i == 0, Retry::default()),
                         &nodes,
                         &succs,
                     )
@@ -2002,19 +2032,56 @@ pub fn mirrors(
         // maker captures the references of all of them (`merge`). That
         // mirror is used only if the check of the embedding and `accepts`
         // hold for it, and below, if it refines the facts.
-        let mut merged = false;
+        let mut retried: Option<Out> = None;
         let mirror = match mirror {
             Err(why) if why == OTHER_CAPTURES => match one_body(
                 p,
                 (c, &fact_keys),
                 gen,
                 (&gs, &locals, &changed, &full),
-                (b, i == 0, true),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        merge: true,
+                        ..Retry::default()
+                    },
+                ),
                 &nodes,
                 &succs,
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
-                    merged = true;
+                    retried = Some(OTHER_CAPTURES);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A local that holds a function item and then a closure value: the
+        // function item is a closure value with no captures
+        // (`Retry::fn_items`). That mirror is used only if the check of the
+        // embedding and `accepts` hold for it, and below, if it refines the
+        // facts.
+        let mirror = match mirror {
+            Err(why) if why == NO_VERSION => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        fn_items: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(NO_VERSION);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -2054,10 +2121,10 @@ pub fn mirrors(
             keys: Vec::new(),
         };
         one.keys = super::stores::node_keys(&fact_keys, &one);
-        // The mirror with merged captures must refine the facts
+        // The mirror of a retry must refine the facts
         // (`ir_refine::refines`). Else the body is out with the reason of
         // before.
-        if merged {
+        if let Some(why) = retried {
             let graph = graph.get_or_insert_with(|| {
                 let gv: Vec<(usize, usize)> =
                     gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
@@ -2075,7 +2142,7 @@ pub fn mirrors(
                     rc: no_rc(),
                     body: one.body,
                     nodes: one.nodes,
-                    mirror: Err(OTHER_CAPTURES),
+                    mirror: Err(why),
                     keys: Vec::new(),
                 };
                 one.keys = super::stores::node_keys(&fact_keys, &one);
@@ -2610,6 +2677,7 @@ fn closure_values(
     keys: &BTreeMap<usize, NodeKey>,
     (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
     nodes: &[usize],
+    fn_items: bool,
 ) -> BTreeSet<VarId> {
     let mut kills: BTreeMap<usize, Vec<VarId>> = BTreeMap::new();
     for &(v, n) in &f.rebound_at {
@@ -2655,6 +2723,9 @@ fn closure_values(
             };
             let made = match rv {
                 Rvalue::Aggregate(AggKind::Closure(_), _) => lhs.proj.is_empty(),
+                // A function item: a closure value with no captures, only
+                // with `fn_items` (the caller checks that mirror).
+                Rvalue::Use(Operand::Const(_)) => fn_items && lhs.proj.is_empty(),
                 Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => from_clo(q),
                 Rvalue::Aggregate(
                     AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
@@ -2715,21 +2786,20 @@ const FRAME_FAILS: &str = "a reference that a callee frame holds, which the mirr
 /// through the referent of a reference parameter or through an `Rc` handle
 /// ([`handle_temps`]), and the reference to a handle that a call moves. If
 /// that mirror is out, the mirror with none of them is the result, so a body
-/// keeps the mirror (or the reason) that it had before them. `merge` lets
-/// the makers of one closure family capture other references
-/// ([`closure_kinds`]).
+/// keeps the mirror (or the reason) that it had before them. `retry` gives
+/// the retries of [`mirrors`] ([`Retry`]).
 fn one_body(
     p: &weft_ir::Program,
     cf: (&Component, &BTreeMap<NodeId, NodeKey>),
     gen: &BTreeSet<(VarId, NodeId)>,
     info: VarInfo<'_>,
-    (body_id, top, merge): (BodyId, bool, bool),
+    (body_id, top, retry): (BodyId, bool, Retry),
     nodes: &[usize],
     succs: &[Vec<usize>],
 ) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
-    match one_body_with(p, cf, gen, info, (body_id, top, true, merge), nodes, succs) {
+    match one_body_with(p, cf, gen, info, (body_id, top, true, retry), nodes, succs) {
         Ok(x) => Ok(x),
-        Err(_) => one_body_with(p, cf, gen, info, (body_id, top, false, merge), nodes, succs),
+        Err(_) => one_body_with(p, cf, gen, info, (body_id, top, false, retry), nodes, succs),
     }
 }
 
@@ -2742,7 +2812,7 @@ fn one_body_with(
     (c, fact_keys): (&Component, &BTreeMap<NodeId, NodeKey>),
     gen: &BTreeSet<(VarId, NodeId)>,
     (all_groups, locals, mut_groups, full): VarInfo<'_>,
-    (body_id, top, extra, merge): (BodyId, bool, bool, bool),
+    (body_id, top, extra, retry): (BodyId, bool, bool, Retry),
     nodes: &[usize],
     succs: &[Vec<usize>],
 ) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
@@ -2775,7 +2845,7 @@ fn one_body_with(
         .filter(|x| !x.steps.is_empty())
         .flat_map(|x| x.vars.iter().map(move |&v| (v, (x.key, x.steps.clone()))))
         .collect();
-    let clo_vars = closure_values(p, f, &keys, (locals, &part_of), nodes);
+    let clo_vars = closure_values(p, f, &keys, (locals, &part_of), nodes, retry.fn_items);
     // The roots of the locals of the component.
     let local_roots: BTreeSet<usize> = e
         .roots
@@ -3182,6 +3252,7 @@ fn one_body_with(
                 part_dsts: &part_dsts,
                 loose_clo: &loose_clo,
                 loose_load: &loose_load,
+                fn_items: retry.fn_items,
             };
             let cands: Vec<usize> = k
                 .iter()
@@ -3230,7 +3301,7 @@ fn one_body_with(
                         path: g.path.clone(),
                         wild: g.wild,
                     },
-                    _ => return Err("no version fits the binding"),
+                    _ => return Err(NO_VERSION),
                 };
                 let mut from = src;
                 for l in via {
@@ -3853,7 +3924,7 @@ fn one_body_with(
                     .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
             })
         },
-        merge,
+        retry.merge,
     )?;
     if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &local_of) {
         return Err(KEPT_RUNS);

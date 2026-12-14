@@ -34,9 +34,11 @@
 //! like the others: the stub call takes the values that move into the task,
 //! and the closure body of the task is an island with a mirror of its own.
 //! A scope can cancel the task before it runs: the stub stands for that
-//! too when each value that moves there has `on abort`, and else it aborts
-//! while it holds them (`task_moves`; `docs/plan/core-ir.md`, "Effects
-//! fragment: tasks as built"). The result of a frame that the body runs in
+//! too when each value that moves there has `on abort`, or when no task of
+//! the node captures a linear value with no `on abort` (the value goes into
+//! a block that starts the task). Else it aborts while it holds them
+//! (`task_moves`; `docs/plan/core-ir.md`, "Effects fragment: tasks as
+//! built"). The result of a frame that the body runs in
 //! place (a scope body, a handled body) is a linear value of the body
 //! (`own_result`). A live value whose scope ends at a node stays live
 //! there (`unconsumed`). A move of a part that leaves a linear rest
@@ -1329,7 +1331,16 @@ fn one_body(
     for &n in nodes {
         let fi = fs.at(n).ok_or("a node out of the body")?;
         let slot_of = &fs.list.get(fi).ok_or("a frame out of range")?.slot_of;
-        let cancel = task_moves(f, ix, n)?;
+        // A value that moves into a block that starts a task: the stub
+        // consumes it, as at a node that starts no task. If the check fails
+        // on the mirror, the body is out with the reason of before.
+        let cancel = match task_moves(f, ix, n) {
+            Err(why) if why == INTO_BLOCK => {
+                relaxed.get_or_insert(INTO_BLOCK);
+                false
+            }
+            other => other?,
+        };
         if cancel {
             cancels.insert(n);
         }
@@ -1686,6 +1697,10 @@ fn one_body(
 /// The reason of a body where a linear value of a frame of the body has a
 /// fact in another body.
 const SHARED: Out = "a linear value that another body shares";
+
+/// The reason of a body where a linear value with no `on abort` moves into
+/// a block or a closure that starts a task ([`task_moves`]).
+const INTO_BLOCK: Out = "a linear value with no on abort that moves where a task starts";
 
 /// The reason of a body where a local handler spares a value that the
 /// suspension of a node of the mirror reaches.
@@ -2376,10 +2391,15 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
 /// - `Ok(true)`: a linear value with no `on abort` moves at `p`, and a task
 ///   of `p` captures a linear value with no `on abort`: the premise of the
 ///   task rule of W0602. The stub aborts while it holds the values;
-/// - else the body is out: a linear value with no `on abort` moves at `p`,
-///   but no task of `p` captures one (the value goes into a block that
-///   starts the task, not into the task); or a task of `p` captures a
-///   linear value with no `on abort` that does not move at `p`.
+/// - `Err(INTO_BLOCK)`: a linear value with no `on abort` moves at `p`,
+///   but no task of `p` captures one. The value goes into a block or a
+///   closure that starts the task, not into the task. A cancel of the task
+///   loses no linear value, and the task rule of W0602 does not hold
+///   (`flows_linear::spec_abort_task`). The caller makes the stub consume
+///   the values, as at a node that starts no task, if the check passes
+///   on the mirror;
+/// - else the body is out: a task of `p` captures a linear value with no
+///   `on abort` that does not move at `p`.
 fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
     if !flag(&ix.spawns, p) {
         return Ok(false);
@@ -2390,7 +2410,7 @@ fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
     match (lost, flag(&ix.drops, p)) {
         (false, false) => Ok(false),
         (true, true) => Ok(true),
-        (true, false) => Err("a linear value with no on abort that moves where a task starts"),
+        (true, false) => Err(INTO_BLOCK),
         (false, true) => Err("a task that captures a linear value with no on abort"),
     }
 }

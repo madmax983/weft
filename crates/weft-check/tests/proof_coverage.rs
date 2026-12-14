@@ -96,7 +96,9 @@ use weft_sema::Options;
 /// A borrow through a copied `Rc` handle at a `Copy` node, with no mirror
 /// variable for a reference that no node invalidates, brought in one more
 /// (`199_rc_across_row` `own`).
-const BORROWING_BODIES: usize = 4990;
+/// A function item as a closure value with no captures brought in one more
+/// (`113_returned_closures` `field_of`).
+const BORROWING_BODIES: usize = 4991;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -124,9 +126,12 @@ const BORROWING_BODIES: usize = 4990;
 /// and `clause_reads`, and one body of a function with an error).
 /// The split of the facts that the check reads brought in 3 more, and
 /// program 271 brought in 8 more (as for `BORROWING_BODIES`).
+/// A linear value that moves into a block or a closure that starts a task
+/// with no linear capture brought in 3 more (`163_task_starts`
+/// `block_then_task`, `closure_then_task` and `clause_then_task`).
 /// A `resume` that passes up only what the handled body can do (the
 /// `rups` of a clause) brought in `270_rerun_clause_copy` `once_only`, body 1.
-const EFFECTS_BODIES: usize = 5243;
+const EFFECTS_BODIES: usize = 5246;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -182,9 +187,13 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// brought in 5 more (as for `BORROWING_BODIES`).
 /// A borrow through a copied `Rc` handle at a `Copy` node brought in one
 /// more (as for `BORROWING_BODIES`).
+/// A linear value that moves into a block that starts a task brought in 3
+/// more (as for `EFFECTS_BODIES`).
+/// A function item as a closure value brought in one more (as for
+/// `BORROWING_BODIES`).
 /// A `resume` that passes up only what the handled body can do brought in
 /// one more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4735;
+const PROVED_BODIES: usize = 4739;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -212,9 +221,12 @@ const PROVED_BODIES: usize = 4735;
 /// four more with makers of one closure family that capture the references
 /// of all of them,
 /// one more with a borrow through a copied `Rc` handle at a `Copy` node,
+/// three more with a linear value that moves into a block that starts a
+/// task,
+/// one more with a function item as a closure value with no captures,
 /// one more with a `resume` that passes up only what the handled body can
 /// do).
-const PROVED_FUNCTIONS: usize = 2337;
+const PROVED_FUNCTIONS: usize = 2341;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -288,9 +300,13 @@ const PROVED_FUNCTIONS: usize = 2337;
 /// `task_chain_clean`, `111_late_capture` `late_fn_before`).
 /// A borrow through a copied `Rc` handle at a `Copy` node moved
 /// `199_rc_across_row` `own` out.
+/// A linear value that moves into a block or a closure that starts a task
+/// with no linear capture moved the 3 bodies of `163_task_starts` out.
+/// A function item as a closure value with no captures moved
+/// `113_returned_closures` `field_of` out.
 /// A `resume` that passes up only what the handled body can do (the `rups`
 /// of a clause) moved `270_rerun_clause_copy` `once_only`, body 1, out.
-const GAP_BODIES: usize = 27;
+const GAP_BODIES: usize = 23;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
