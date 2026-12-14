@@ -16421,6 +16421,33 @@ correctly refused). Test: `an_error_in_the_copy_of_a_callee_refuses_the_caller`
 (`crates/weft-check/tests/proof_coverage.rs`). The soundness gap 13 to 12 (on main
 e2feea0f); with main 5fe1f85e (#324) merged in: 10 to 9.
 
+### Starts of their own for each set of edges into a re-entry (track P)
+
+Body 0 of `221_kont_rows` `rest_ok` (and of `rest_bad`, whose error is in
+the clause body) was out with "locals that differ at a join". A `multi`
+re-entry has a `Copy` node. The glue puts the starts of the copied locals
+before that node (`reentry_starts`, `factgen/embed.rs`). The edges into
+the `Copy` node come from nodes with other locals: the first run of the
+clause and a later run (after `k(10)`) do not have the same live locals.
+One set of starts for all edges cannot fit both.
+
+Glue behind the guard (`Retry::rows`): in the retry of that reason, the
+edges into each `Copy` node go in sets with the same locals after the node
+of the edge. Each set gets its own chain of starts (`insert_from`). The
+binding of the `Copy` node must be the same for each set; else the body is
+out with the old reason. The retry mirror is kept only if `embed_errors`
+is empty, and `accepts` and `refines` hold. No model change.
+
+Test: `each_edge_into_a_reentry_gets_its_own_starts`
+(`crates/weft-check/tests/embed.rs`). It fails without the change.
+
+Corpus diff for each body: `221_kont_rows` `rest_ok` body 0 goes from
+the gap to proved, and `rest_bad` body 0 goes from correctly refused to
+proved (the function stays rejected: its error is in the clause body). No
+other body changes. Coverage (on gap26b): borrowing 5038 to 5040, both
+4782 to 4784, functions 2372 to 2373, the soundness gap 7 to 6. Effects
+5267 (no change). 0 disagreements.
+
 ### A clause that moves a value of the site and binds it again (track P)
 
 A false positive of the checker. A clause moves a linear value of the site
@@ -16474,12 +16501,21 @@ value (review of #329): `releases_at` of each root that the variable owns,
 at the node of the move. So a reference into the old value is invalid
 after the run node (W0301), as `frees_at` gives for a move.
 
+The move and the overwrite go only if the value is live before the run
+node on each path (review of #329, `renew` and `live_before`: a must
+analysis of the rules of `live_linear` on the facts, after all runs). A
+value with no linear part before the run node (`let t: Option<Tx> = None`)
+keeps the facts of `copy_part`: the overwrite makes the new value live, so
+the end of its scope is W0601. Main (the code of #323) has the same W0601
+for this case.
+
 Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
 (`crates/weft-check/tests/eff_embed.rs`). Program
 `273_clause_rebind.wf` has four clean cases and five bad cases (an
 overwrite of a live value, a new binding on one path only, a leak of the
 new value, an overwrite on one path, an empty value of a live value, a
-reference into the old value after the `perform`). A clause that binds the new value
+reference into the old value after the `perform`, a new value of a
+value that was `None`). A clause that binds the new value
 only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
 clean too, but its clause body stays out (the mirror holds the value on
 one path only). It is not in the corpus.
@@ -16496,7 +16532,9 @@ borrowing 5055, effects 5277, both 4792, functions 2378, the soundness gap
 7. With the empty cases (`empty_over`, `empty_after_move`): borrowing 5059,
 effects 5279, both 4794, functions 2379, the soundness gap 7. With the
 stale reference case and main 81e3ab40 (#326) merged in: borrowing 5062,
-effects 5283, both 4797, functions 2381, the soundness gap 6.
+effects 5283, both 4797, functions 2381, the soundness gap 6. With main 97d8aac8
+(#330) merged in, and the case of a value that was `None`: borrowing
+5067, effects 5284, both 4800, functions 2383, the soundness gap 5.
 
 ## 7. Estimates and risks
 

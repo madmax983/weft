@@ -8,6 +8,7 @@ linear struct Tx { id: u64 }
     on abort = rollback
 fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
 fn begin(n: u64) -> Tx { Tx { id: n } }
+fn consume_option(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
 effect Note { fn note(x: u64) }
 linear struct Bag { items: Vec<u64> }
     on abort = eat
@@ -85,6 +86,13 @@ fn stale_ref() {
     print(r[0])   //~ W0301
     eat(b)
 }
+
+// `t` holds no linear value before the `perform` (`None`). The clause
+// gives it a new value, and the site does not consume it.
+fn leak_from_none() {
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { consume_option(t); t = Some(begin(2)); resume(()) } } in { note(1) }
+}   //~ W0601
 
 fn main() {
     rebind()

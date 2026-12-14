@@ -4671,3 +4671,101 @@ fn bad_q() {
     );
     assert_eq!(codes, ["W0301"]);
 }
+
+/// Track P, gap26 (`Retry::rows`): the edges into the `Copy` node of a
+/// re-entry with other locals. In `rest_ok` a `multi` resume runs the rest
+/// of the body again from two ends: the end of the body (after `w` ends)
+/// and the end of the handle (`w` still exists). The starts of the copied
+/// locals before the `Copy` node fit only one of them. The retry gives each
+/// set of edges its own starts: `w` and the local of the clause start again
+/// after the end of the body, and only the local of the clause after the
+/// end of the handle. The body is in only if the mirror holds and refines
+/// the facts. Mutation: with no starts on the edge from the end of the
+/// handle, the locals at the `Copy` node differ, and the check of the
+/// embedding fails. `rest_bad` (a read of `p` after the run) stays W0301.
+#[test]
+fn each_edge_into_a_reentry_gets_its_own_starts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/221_kont_rows.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = |name: &str| -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let codes: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
+        assert_eq!(codes, ["W0301"]);
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        (m, graph, r)
+    };
+    for name in ["rest_ok", "rest_bad"] {
+        let (m, graph, r) = mk(name);
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        // `rest_bad` reads `p` after the run in the clause body: the mirror
+        // of that body rejects it (the hand-off of the corpus).
+        if name == "rest_ok" {
+            assert!(accepts(&m), "{name}");
+        }
+        // Two chains of starts end at one node: the `Copy` node.
+        let ends: Vec<usize> = m
+            .nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::Call { ref args } if args.len() == 1))
+            .filter_map(|d| d.succs.first().copied())
+            .filter(|&s| matches!(m.nodes[s].instr, EmbedInstr::Nop))
+            .collect();
+        let copy = ends
+            .iter()
+            .copied()
+            .find(|&s| ends.iter().filter(|&&x| x == s).count() == 2)
+            .unwrap_or_else(|| panic!("{name}: two chains of starts"));
+        // The first node of the shorter chain: an `Alloc` whose chain is 3
+        // nodes long, with an edge from a node out of the chains.
+        let short = (0..m.nodes.len())
+            .find(|&a| {
+                matches!(m.nodes[a].instr, EmbedInstr::Alloc { .. })
+                    && m.nodes[a]
+                        .succs
+                        .first()
+                        .and_then(|&b| m.nodes[b].succs.first())
+                        .and_then(|&k| m.nodes[k].succs.first())
+                        == Some(&copy)
+                    && m.nodes.iter().any(|d| {
+                        d.succs.contains(&a) && !matches!(d.instr, EmbedInstr::Call { .. })
+                    })
+            })
+            .unwrap_or_else(|| panic!("{name}: the short chain"));
+        let mut bad = mk(name).0;
+        for d in &mut bad.nodes {
+            for s in &mut d.succs {
+                if *s == short {
+                    *s = copy;
+                }
+            }
+        }
+        assert!(
+            !embed_errors(&bad).is_empty(),
+            "{name}: a re-entry with no starts on one edge"
+        );
+    }
+}

@@ -647,6 +647,11 @@ const KILL_NOT_BOUND: Out = "a kill that is not a binding or the end of a versio
 /// that uses other references ([`load_binding`]).
 const LOAD_OTHERS: Out = "a load of a slot that no used variable holds";
 const KEPT_RUNS: Out = "a run of a closure value with no use of what it keeps";
+/// Two edges into a node with other locals ([`live_locals`]), or a re-entry
+/// whose starts do not fit ([`reentry_starts`]). A retry gives each set of
+/// the edges into the `Copy` node of a re-entry its own starts
+/// ([`Retry::rows`]).
+const LOCALS_JOIN: Out = "locals that differ at a join";
 /// A maker that captures a closure value that no `Kept` capture of it reads
 /// ([`binding_into`]). A retry reads a closure value in a part of a local
 /// through the `Kept` capture of the local ([`Retry::kept_parts`]).
@@ -871,6 +876,10 @@ struct Retry {
     /// reference to each changed place is an argument
     /// ([`COARSE_MORE_PLACES`]).
     narrow: bool,
+    /// The edges into the `Copy` node of a re-entry with other locals after
+    /// their nodes: each set of these edges gets its own starts of the
+    /// copied locals ([`reentry_starts`], [`LOCALS_JOIN`]).
+    rows: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2799,6 +2808,35 @@ pub fn mirrors(
             },
             other => other,
         };
+        // A re-entry whose edges into its `Copy` node have other locals:
+        // each set of edges gets its own starts (`Retry::rows`). That
+        // mirror is used only if the check of the embedding and `accepts`
+        // hold for it, and below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == LOCALS_JOIN => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        rows: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(LOCALS_JOIN);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
         let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
@@ -3110,7 +3148,7 @@ fn live_locals(
         }
         for &m in &node.succs {
             match live.get_mut(m).ok_or("a node out of range")? {
-                Some(old) if *old != next => return Err("locals that differ at a join"),
+                Some(old) if *old != next => return Err(LOCALS_JOIN),
                 Some(_) => {}
                 slot @ None => {
                     *slot = Some(next.clone());
@@ -3205,8 +3243,9 @@ fn reentry_starts(
     clos: &mut Vec<VarKind>,
     (copy_nodes, through): (&[usize], &[(usize, usize)]),
     unbound: &mut Vec<(usize, usize)>,
+    rows: bool,
 ) -> Result<BTreeSet<usize>, Out> {
-    const WHY: Out = "locals that differ at a join";
+    const WHY: Out = LOCALS_JOIN;
     let mut restarts = BTreeSet::new();
     if copy_nodes.is_empty() {
         return Ok(restarts);
@@ -3225,49 +3264,85 @@ fn reentry_starts(
         .max()
         .unwrap_or(0);
     let live = locals_without(out, nl, copy_nodes)?;
-    let mut starts: Vec<(usize, Vec<usize>)> = Vec::new();
+    // The starts before each `Copy` node: the nodes whose edges into the
+    // `Copy` node go through the starts (`None`: each node), and the locals
+    // that start.
+    let mut starts: Vec<(usize, Option<Vec<usize>>, Vec<usize>)> = Vec::new();
     for &c in copy_nodes {
         let Some(at_copy) = live.get(c).cloned().flatten() else {
             // No run reaches the `Copy` node.
             continue;
         };
-        let succs = out.get(c).map(|d| d.succs.clone()).unwrap_or_default();
-        let mut want: Option<Vec<usize>> = None;
-        for m in succs {
-            let at_ret = live.get(m).cloned().flatten().ok_or(WHY)?;
-            let mut xs = Vec::new();
-            for x in 0..nl {
-                match (at_copy.get(x), at_ret.get(x)) {
-                    (Some(false), Some(true)) => xs.push(x),
-                    (Some(a), Some(b)) if a == b => {}
-                    _ => return Err(WHY),
+        // With `rows`, the edges into the `Copy` node in sets of the same
+        // locals after the node of the edge: each set gets its own starts.
+        // Else one set: the locals that the first run into the node gives.
+        let ins: Vec<(Vec<bool>, Option<Vec<usize>>)> = if rows {
+            let mut by_row: BTreeMap<Vec<bool>, Vec<usize>> = BTreeMap::new();
+            for (q, d) in out.iter().enumerate() {
+                if !d.succs.contains(&c) {
+                    continue;
                 }
+                let Some(mut row) = live.get(q).cloned().flatten() else {
+                    continue;
+                };
+                if let EmbedInstr::Alloc { x } | EmbedInstr::Free { x } = d.instr {
+                    if let Some(b) = row.get_mut(x) {
+                        *b = matches!(d.instr, EmbedInstr::Alloc { .. });
+                    }
+                }
+                by_row.entry(row).or_default().push(q);
             }
-            if want.as_ref().is_some_and(|w| *w != xs) {
-                return Err(WHY);
+            by_row.into_iter().map(|(r, qs)| (r, Some(qs))).collect()
+        } else {
+            vec![(at_copy, None)]
+        };
+        let succs = out.get(c).map(|d| d.succs.clone()).unwrap_or_default();
+        let mut sets: Vec<(Option<Vec<usize>>, Vec<usize>)> = Vec::new();
+        for (at_in, from) in ins {
+            let mut want: Option<Vec<usize>> = None;
+            for &m in &succs {
+                let at_ret = live.get(m).cloned().flatten().ok_or(WHY)?;
+                let mut xs = Vec::new();
+                for x in 0..nl {
+                    match (at_in.get(x), at_ret.get(x)) {
+                        (Some(false), Some(true)) => xs.push(x),
+                        (Some(a), Some(b)) if a == b => {}
+                        _ => return Err(WHY),
+                    }
+                }
+                if want.as_ref().is_some_and(|w| *w != xs) {
+                    return Err(WHY);
+                }
+                want = Some(xs);
             }
-            want = Some(xs);
+            sets.push((from, want.unwrap_or_default()));
         }
-        let xs = want.unwrap_or_default();
         // A binding of the `Copy` node points into a copied local (or
         // borrows through a copied handle, `through`): that local starts
         // again here. Else the node binds nothing, and its kill is an end
-        // (the caller checks it with `ends_unread`).
+        // (the caller checks it with `ends_unread`). Each set of edges must
+        // agree.
         let via = through.iter().find(|&&(n, _)| n == c).map(|&(_, h)| h);
         if let Some(d) = out.get_mut(c) {
             if let EmbedInstr::Borrow { dst, x } | EmbedInstr::BorrowPath { dst, x, .. } = d.instr {
-                if !xs.contains(&via.unwrap_or(x)) {
+                let x = via.unwrap_or(x);
+                let n_in = sets.iter().filter(|(_, xs)| xs.contains(&x)).count();
+                if n_in == 0 {
                     d.instr = EmbedInstr::Nop;
                     unbound.push((c, dst));
+                } else if n_in != sets.len() {
+                    return Err(WHY);
                 }
             }
         }
-        if !xs.is_empty() {
-            starts.push((c, xs));
+        for (from, xs) in sets {
+            if !xs.is_empty() {
+                starts.push((c, from, xs));
+            }
         }
     }
     let mut calls: Vec<(usize, EmbedGroup)> = Vec::new();
-    for (c, xs) in starts {
+    for (c, mut from, xs) in starts {
         for x in xs {
             let t = groups.len();
             let g = EmbedGroup {
@@ -3282,11 +3357,12 @@ fn reentry_starts(
             }]);
             clos.push(None);
             restarts.insert(out.len());
-            insert_before(out, c, EmbedInstr::Alloc { x });
-            insert_before(out, c, EmbedInstr::Borrow { dst: t, x });
+            insert_from(out, &mut from, c, EmbedInstr::Alloc { x });
+            insert_from(out, &mut from, c, EmbedInstr::Borrow { dst: t, x });
             let k = out.len();
-            insert_before(
+            insert_from(
                 out,
+                &mut from,
                 c,
                 EmbedInstr::Call {
                     args: vec![(t, true)],
@@ -4967,6 +5043,7 @@ fn one_body_with(
         &mut clos,
         (&copy_nodes, &copy_rc),
         &mut unbound,
+        retry.rows,
     )?;
     if !ends_unread(&out, &unbound) {
         return Err(KILL_NOT_BOUND);
@@ -5062,7 +5139,7 @@ fn one_body_with(
     // The new references of a re-entry live from their borrow to the call
     // right after it: the check of the shape must hold with them.
     if reentered && !embed_errors(&m).is_empty() {
-        return Err("locals that differ at a join");
+        return Err(LOCALS_JOIN);
     }
     // A call that a `multi` resume runs again: the mirror runs the call
     // again before its `Ret` node (`reentered_rets`). It must hold with
@@ -6606,6 +6683,44 @@ fn insert_before(out: &mut Vec<EmbedNode>, n: usize, instr: EmbedInstr) {
         uses,
         gen: Vec::new(),
     });
+}
+
+/// [`insert_before`] for the edges into `n` from the nodes `from` only
+/// (`None`: from each node). Then `from` is the new node.
+fn insert_from(
+    out: &mut Vec<EmbedNode>,
+    from: &mut Option<Vec<usize>>,
+    n: usize,
+    instr: EmbedInstr,
+) {
+    let k = out.len();
+    match from {
+        None => insert_before(out, n, instr),
+        Some(qs) => {
+            for &q in qs.iter() {
+                if let Some(d) = out.get_mut(q) {
+                    for s in &mut d.succs {
+                        if *s == n {
+                            *s = k;
+                        }
+                    }
+                }
+            }
+            insert_before(out, n, instr);
+            // `insert_before` moved each other edge into `n` to the new node
+            // too: give these edges back to `n`.
+            for (q, d) in out.iter_mut().enumerate() {
+                if q != k && !qs.contains(&q) {
+                    for s in &mut d.succs {
+                        if *s == k {
+                            *s = n;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    *from = Some(vec![k]);
 }
 
 /// The `gen` facts of a change that B1 states with more invalidations than
