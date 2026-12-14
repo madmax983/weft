@@ -426,6 +426,27 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
                 return s!"perform: clause entry ends with {t}"
           return "perform: other"
         | _, _, _ => return "perform: shapes"
+      | .Scope sc dest _ _ => match env.prog.scopes[sc]? with
+        | some sd =>
+          if !dest.proj.isEmpty then return "scope: dest field"
+          if !bs.contains sd.body then return "scope: body out"
+          match env.prog.bodies[sd.body]? with
+          | some cb => match cb.params.toList with
+            | [scL] =>
+              if !Weft.Safety.scopeBodyB env tys sd cb scL then
+                if !cb.caps.isEmpty then return "scope body: caps"
+                if !cb.kont.isNone then return "scope body: kont"
+                for l in List.range cb.locals.size do
+                  if !(l == scL || Weft.Safety.plainKind (cb.locals[l]?.map (·.kind))) then
+                    return s!"scope body: local kind {reprStr (cb.locals[l]?.map (·.kind))}"
+                  if cb.foreign l then return "scope body: foreign local"
+                if Weft.Safety.envSizeB tys cb != 0 then return "scope body: env"
+                if !Weft.Safety.noRegionB env sd.body then return "scope body: region"
+                return "scope: body not ScopeBodyOk"
+              return "scope: ret"
+            | _ => return "scope: params"
+          | none => return "scope: no body"
+        | none => return "scope: no decl"
       | t => return s!"term {termName t}"
     | _, _, _ => continue
   return "other"

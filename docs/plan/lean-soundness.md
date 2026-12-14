@@ -2046,6 +2046,26 @@ Counts: 395 theorems, 725 bodies in the scalar fragment, 477 in the program frag
 (157 with a call). Mutations m10ja-m10jd (183). Next by `pwhy`: `term scope` 24,
 `call native run` 17, `call native with_timeout` 10.
 
+**Next after step 3f: upvar locals (lent cells).** `weftir pwhy` now splits `term scope`:
+17 scope bodies stop at an `Upvar` local, and 7 at a scope body that is out for another
+reason. The same block (step C of M9) also keeps many handled bodies out (`handle:
+handled body out`). A body that `Scope` or `Handle` starts gets, for each local of kind
+`Upvar s`, the cell of local `s` of the site frame (`bindsFor`, or a view). So the two
+frames share a cell, and `List.Pairwise Disj s.frames` in `StackInv0` is false. The
+plan (first cut):
+1. *Lent cells.* The site frame waits (`Waits`) while the child runs. Replace the
+   disjointness of the stack by disjointness of a *lent view*: a waiting code frame
+   below a frame of body `b` loses the cells of the locals `s` that `b` names with
+   `Upvar s` (`lentView env`). The site frame invariant reads the same view, so the
+   site does not own a lent cell while it waits.
+2. *Fragment check.* An upvar local has a data kind (`plainKind` of the site local),
+   the same kind in the two bodies, and it is in the init state of the site at the
+   terminator and in the init state of the child at entry and at each `Return` (the
+   child can assign it, but it does not move it).
+3. *Return.* At the `Return` of the child, the lent cells hold values of their kinds
+   (`At` of the child), so the site frame invariant holds again with the full cells.
+4. Views (`.view arr`, M7 part 2) of upvars stay out in the first cut.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
