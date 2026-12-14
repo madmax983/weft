@@ -16011,6 +16011,71 @@ body 1, goes from the gap to proved. Coverage (on main ef5b2d43): effects
 24 to 23. 0 disagreements.
 
 
+### A move in a clause of a value of the site: design (track P)
+
+`153_partial_linear` `clause_whole` body 0 was in the soundness gap with
+the reason "a linear value that another body shares". The clause consumes
+`t`, a linear value of the body around the `handle`:
+
+```
+let t = (begin(1), begin(2))
+handle Note { fn note(x) { let (a, b) = t; rollback(a); rollback(b); resume(()) } } in { note(1) }
+```
+
+The facts. `factgen::handlers::project` copies the rows of each part of a
+clause to the node that runs the part (the `perform`, or a call whose
+callee performs). So the `perform` of `note(1)` already has
+`moved_at(t, n)`: the move in the clause is a move at the `perform` for
+the checker. The glue of the effects mirror put the body out only because
+the clause node has a `moved_at` of a value of a frame of the body.
+
+The model needs no change. `eff_refines` asks for the slot of `t` only at
+a node where `live_linear(t, n)` holds. The facts end `t` at the `perform`,
+so the stub call of the mirror takes the slot there (`events`, `ends`),
+and no rule of `spec_live_ok` needs a node with no `moved_at`. The node of
+the clause is in the map of the clause body: `t` has no slot there, so
+`eff_moves_rest` checks W0302 there on the facts, and `spec_direct` holds
+for W0601 and W0602 (the clause does not give `t` a value). A handled body
+that does not perform keeps `t` live to its end (W0601, and the mirror
+fails the check). One that performs two times gets W0302 at the second
+`perform` (the node has the use of `t` of the clause), and body 0 is not
+accepted.
+
+Soundness finding. The copy of `project` made each move of a part a move
+on each path of the part. A clause that moves `t` only on some paths
+(`if c { rollback(t) }; resume(())`, or a clause that resumes only on the
+path that moves `t`) left `t` live after the `handle` on the other paths,
+but the facts ended it at the `perform`. The checker accepted the
+function, and the interpreter with `--unchecked --oracle` stops with "linear
+leak". The fix is in the facts, not in a rule: `kept_on_a_path`
+(`factgen/handlers.rs`) finds each variable that a path through the part
+(from a node where the part starts to a node where it stops: a `resume`,
+the end of the clause) can keep, and the run node gets `rest_linear` for
+it (a move in part). Then `ends_linear` does not hold there, `t` stays
+live, and the end of its scope is W0601. The note of the diagnostic names
+the clause (`rest_note`, `diagnose.rs`). Program
+`272_clause_some_paths.wf` has three bad cases (a move on one path, a
+`resume` only on the path of the move, a clause that runs at a call) and
+two clean cases.
+
+Glue (`one_body`, `factgen/eff_embed.rs`): a `moved_at` of a value of a
+frame at a node of another body (`moved_elsewhere`) no longer puts the
+body out. The body gets `relaxed`: if `eff_check` fails on the mirror,
+the body is out with the reason of before. `eff_refines` decides the rest.
+No new theorem and no new obligation: the Verus counts do not change.
+
+Test: `a_move_in_a_clause_is_a_move_at_the_perform`
+(`crates/weft-check/tests/eff_embed.rs`): `clause_whole` is in; `never`,
+`twice` and `some_paths` are not accepted.
+
+Corpus diff for each body: `153` `clause_whole` body 0 goes from the gap
+to proved; `153` `clause_part` body 0 stays correctly refused (W0601), with
+the reason "a value that a local handler spares" in place of "a linear
+value that another body shares"; program 272 is new. No other body
+changes. Coverage (on the branch of #317): borrowing 4992 to 5006, effects
+5246 to 5258, both 4740 to 4752, functions 2342 to 2349 (program 272 gives
+14, 11, 11 and 6 of these), the soundness gap 22 to 21. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

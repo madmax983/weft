@@ -4099,6 +4099,80 @@ fn joined_sigma(hx: &Handlers) -> BTreeMap<BodyId, Sigma> {
     joined
 }
 
+/// The variables of `vars` that the part of a clause with the rows `part`
+/// and the nodes `nodes` can keep: a path through the part from a node
+/// where the part starts to a node where it stops has no move that ends the
+/// variable (`moved_at` with no `rest_linear`). The part starts at a node
+/// with no predecessor or with a predecessor out of the part. It stops at a
+/// node with no successor or with a successor out of the part (a `resume`,
+/// the end of the clause). `edges` are the edges of the facts.
+///
+/// The facts give each move of the part at the node that runs the part. A
+/// move on some paths only is a move in part there (`rest_linear`): the
+/// value can still be live after that node.
+fn kept_on_a_path(
+    edges: &[(NodeId, NodeId)],
+    part: &FnFacts,
+    nodes: &HashSet<NodeId>,
+    vars: &[VarId],
+) -> Vec<VarId> {
+    if vars.is_empty() {
+        return Vec::new();
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    // The nodes with a predecessor in the part and none out of it.
+    let mut inner: HashSet<NodeId> = HashSet::new();
+    let mut entered: HashSet<NodeId> = HashSet::new();
+    let mut stops: HashSet<NodeId> = HashSet::new();
+    let mut has_succ: HashSet<NodeId> = HashSet::new();
+    for &(a, b) in edges {
+        match (nodes.contains(&a), nodes.contains(&b)) {
+            (true, true) => {
+                succ.entry(a).or_default().push(b);
+                inner.insert(b);
+            }
+            (true, false) => {
+                stops.insert(a);
+            }
+            (false, true) => {
+                entered.insert(b);
+            }
+            (false, false) => {}
+        }
+        has_succ.insert(a);
+    }
+    let starts: Vec<NodeId> = nodes
+        .iter()
+        .copied()
+        .filter(|x| !inner.contains(x) || entered.contains(x))
+        .collect();
+    let mut out: Vec<VarId> = Vec::new();
+    for &v in vars {
+        if out.contains(&v) {
+            continue;
+        }
+        let ends =
+            |x: &NodeId| part.moved_at.contains(&(v, *x)) && !part.rest_linear.contains(&(v, *x));
+        let mut work: Vec<NodeId> = starts.clone();
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut kept = false;
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) || ends(&x) {
+                continue;
+            }
+            if stops.contains(&x) || !has_succ.contains(&x) {
+                kept = true;
+                break;
+            }
+            work.extend(succ.get(&x).into_iter().flatten().copied());
+        }
+        if kept {
+            out.push(v);
+        }
+    }
+    out
+}
+
 /// Copies the facts of the nodes `nodes` of a clause to the node `n` that
 /// runs it, with σ `s`: the variables that are not in `own` and the places
 /// that the clause can see. A change of a place gets a `call_mut` with the
@@ -4129,6 +4203,15 @@ fn copy_part(
         .into_iter()
         .map(|v| (v, n))
         .collect();
+    // A value that the part moves only on some paths is still live after
+    // the run node on the other paths (W0601, W0602): the run node moves it
+    // only in part.
+    let moved: Vec<VarId> = new.moved_at.iter().map(|&(v, _)| v).collect();
+    new.rest_linear.extend(
+        kept_on_a_path(&facts.cfg_edge, part, nodes, &moved)
+            .into_iter()
+            .map(|v| (v, n)),
+    );
     let mut over = vars(&part.overwrites);
     // A new value of a variable outside the clause is a new value at the
     // run node on some paths: the old value can be overwritten, and the

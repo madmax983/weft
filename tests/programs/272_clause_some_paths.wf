@@ -1,0 +1,48 @@
+// The facts give the moves of a clause at the node that runs it (the
+// `perform`, or a call whose callee performs). A clause that moves a linear
+// value of the site only on some paths leaves it live on the other paths:
+// the node moves it only in part (`rest_linear`). So the end of its scope is
+// W0601. Before, the move counted on each path, and the interpreter with
+// `--oracle` found a leak of `t` where the checker found nothing.
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+effect Note { fn note(x: u64) }
+fn ping() / Note { note(1) }
+
+// The clause moves `t` only if `c` holds, then resumes.
+fn some_paths(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { if c { rollback(t) }; resume(()) } } in { note(1) }
+}   //~ W0601
+
+// The clause resumes only on the path that moves `t`. On the other path
+// the `handle` ends with `t` live.
+fn no_resume(c: bool) {
+    let t = begin(2)
+    handle Note { fn note(x) { if c { rollback(t); resume(()) } } } in { note(1) }
+}   //~ W0601
+
+// The clause runs at the call of `ping`.
+fn via_call(c: bool) {
+    let t = begin(3)
+    handle Note { fn note(x) { if c { rollback(t) }; resume(()) } } in { ping() }
+}   //~ W0601
+
+// Clean: the clause moves `t` on each path.
+fn each_path(c: bool) {
+    let t = begin(4)
+    handle Note { fn note(x) { if c { rollback(t) } else { rollback(t) }; resume(()) } } in { note(1) }
+}
+
+// Clean: a loop before the move.
+fn loop_then_move(c: bool) {
+    let t = begin(5)
+    handle Note { fn note(x) { while c { print(1) }; rollback(t); resume(()) } } in { note(1) }
+}
+
+fn main() {
+    each_path(true)
+    loop_then_move(false)
+}
