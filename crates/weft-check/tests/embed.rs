@@ -3873,3 +3873,88 @@ fn a_function_item_is_a_closure_value_with_no_captures() {
         "a result with no copy that the check does not see"
     );
 }
+
+/// A move of a whole local whose references point behind its `Box`
+/// (`docs/plan/core-ir.md` 6, "Moves that take references along"). In
+/// `154_unset_nested` `move_set`, `b.cur = &b.buf[1]`, then `let c = b` and
+/// `w.x = c`: the analysis takes the reference along to the destination
+/// (`transfer::relocate_moved`), so the fact variable of the destination has
+/// the group of the source with another root. The binding is a new borrow
+/// (`BorrowPath`) of that group, and the node uses the reference of the
+/// source. The body is in only if the mirror holds and refines the facts.
+/// Mutations: with no borrow at the move, the reference is unbound where a
+/// later node reads it; in `move_changed`, the reference is invalid at the
+/// move, and the mirror does not hold.
+#[test]
+fn a_move_takes_references_behind_a_box_along() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/154_unset_nested.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body(&src, "move_set").unwrap_or_else(|e| panic!("`move_set` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // Each of the three moves (`c = move b`, `_13 = move c`,
+    // `w.x = move _13`) is a borrow of the destination.
+    let moves = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| matches!(d.instr, EmbedInstr::BorrowPath { .. }) && !d.uses.is_empty())
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>()
+    };
+    let at = moves(&m);
+    assert!(at.len() >= 3, "{at:?}");
+    // With no borrow at the first move, a later move reads an unbound
+    // reference.
+    let mut bad = body(&src, "move_set").expect("in");
+    if let Some(d) = bad.nodes.get_mut(at[0]) {
+        d.instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a move with no borrow that the check does not see"
+    );
+    // A reference that a change invalidates before the move: the checker
+    // rejects the move (W0301), and the mirror is out or does not hold. The
+    // same move with no change is in.
+    let changed = "struct VF: !Move { v: Vec<u8>, cur: &u8 in self.v[] }
+fn mkv() -> Vec<u8> {
+    let v = Vec.new()
+    v.push(1)
+    v
+}
+fn move_changed() {
+    let b = Box.new(VF { v: mkv() })
+    b.cur = &b.v[0]
+    b.v.clear()
+    let c = b
+    print(c.cur + 0)
+}
+fn move_ok() {
+    let b = Box.new(VF { v: mkv() })
+    b.cur = &b.v[0]
+    let c = b
+    print(c.cur + 0)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+    if let Ok(m) = body(changed, "move_changed") {
+        assert!(!embed_errors(&m).is_empty() || !accepts(&m));
+    }
+    let m = body(changed, "move_ok").unwrap_or_else(|e| panic!("`move_ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty() && accepts(&m));
+}

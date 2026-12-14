@@ -66,6 +66,8 @@
 //!   reference of the maker (`through_captures`).
 //! - A variable whose places are not group paths and that no node of the
 //!   body reads is not in the mirror.
+//! - A move of a whole local whose references point behind its `Box` is a
+//!   new borrow of the destination (`moved_borrow`, in a retry only).
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -755,6 +757,9 @@ struct VarView<'a> {
     /// A function item constant into a closure value is a closure value
     /// with no captures ([`Retry::fn_items`]).
     fn_items: bool,
+    /// A move of a whole local whose references point behind its `Box` is a
+    /// new borrow of the destination ([`Retry::moves`], [`moved_borrow`]).
+    moves: bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -769,6 +774,10 @@ struct Retry {
     /// no captures ([`closure_values`]), so a local that holds a function
     /// item and later a closure value is one closure value.
     fn_items: bool,
+    /// A move of a whole local takes along the references that point
+    /// behind its `Box` (`transfer::relocate_moved`): the destination is a
+    /// new borrow of its own group ([`moved_borrow`]).
+    moves: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -1044,15 +1053,22 @@ fn binding_into(
         }
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
             let o = own(p, body, s.local);
-            from_source(f, &(view.used)(o), &[], dsts, view).or_else(|| {
-                // A copy of a local that the mirror does not follow: a new
-                // parameter stands for its value (`More::Untracked`).
-                let dst = dsts
-                    .iter()
-                    .copied()
-                    .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))?;
-                untracked(p, c, o).then_some((dst, EmbedInstr::Nop, More::Untracked))
-            })
+            from_source(f, &(view.used)(o), &[], dsts, view)
+                .or_else(|| {
+                    // A copy of a local that the mirror does not follow: a new
+                    // parameter stands for its value (`More::Untracked`).
+                    let dst = dsts
+                        .iter()
+                        .copied()
+                        .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))?;
+                    untracked(p, c, o).then_some((dst, EmbedInstr::Nop, More::Untracked))
+                })
+                .or_else(|| match rv {
+                    Rvalue::Use(Operand::Move(_)) if view.moves => {
+                        moved_borrow(c, (o, own(p, body, lhs.local)), lhs, dsts, view)
+                    }
+                    _ => None,
+                })
         }
         // A part of the value of a local, with no dereference (`copy x.f`,
         // `copy x.V.0`): the value of a variable with references is one
@@ -1132,6 +1148,94 @@ fn binding_into(
         _ => return Err("a binding that is not in the fragment"),
     };
     out.map(Some).ok_or(NO_VERSION)
+}
+
+/// The binding of a move `lhs = move o` of a whole local `o` whose
+/// references point behind its `Box` ([`Retry::moves`]). The analysis takes
+/// these references along (`transfer::relocate_moved`): the target of the
+/// `Box` does not move, so after the move they point below the destination
+/// local `d`. The fact variable of the destination has the group of the
+/// source with the root of `d`.
+///
+/// The binding is a new borrow of that group (`BorrowPath` of `d`). The node
+/// uses the variable of the source, so the check needs it valid at the move.
+/// Conditions:
+///
+/// - `lhs` is `d` or a part of `d` through fields only (inline steps add no
+///   label);
+/// - the one used variable of `o` has one group: root `o`, a path that is
+///   not empty (behind a `Box`), no wildcard;
+/// - a destination has one group: root `d`, no wildcard, and its place is
+///   the place of the source with the steps of `lhs` above it.
+///
+/// `None` in each other case.
+fn moved_borrow(
+    c: &Component,
+    (o, d): ((BodyId, LocalId), (BodyId, LocalId)),
+    lhs: &Place,
+    dsts: &[usize],
+    view: &VarView<'_>,
+) -> Option<Bound> {
+    if !lhs.proj.iter().all(|x| matches!(x, Proj::Field(_))) {
+        return None;
+    }
+    let ro = local_root(c, o)?;
+    let rd = local_root(c, d)?;
+    if ro == rd {
+        return None;
+    }
+    let srcs: Vec<usize> = (view.used)(o)
+        .into_iter()
+        .filter(|&i| !(view.clo)(i))
+        .collect();
+    let [src] = srcs.as_slice() else {
+        return None;
+    };
+    let sg = (view.group)(*src)?;
+    let [(ps, rs, path, false, _)] = sg.as_slice() else {
+        return None;
+    };
+    if *rs != ro || path.is_empty() {
+        return None;
+    }
+    let f = &c.facts;
+    let kinds = proj_kinds(&lhs.proj)?;
+    let src_steps = &f.place(*ps).steps;
+    dsts.iter().copied().find_map(|dst| {
+        let dg = (view.group)(dst)?;
+        let [(pd, r, gd, false, _)] = dg.as_slice() else {
+            return None;
+        };
+        // The place of the destination is the place of the source below
+        // `lhs`: the steps of `lhs`, then the steps of the source place.
+        let ds = &f.place(*pd).steps;
+        let cut = ds.len().checked_sub(src_steps.len())?;
+        let (pre, post) = ds.split_at(cut);
+        let pre: Vec<StepKind> = pre.iter().map(|x| x.kind).collect();
+        let fits = post == src_steps.as_slice() && steps_fit(&pre, &kinds, None);
+        (*r == rd && !gd.is_empty() && fits).then(|| {
+            (
+                dst,
+                EmbedInstr::BorrowPath {
+                    dst,
+                    x: rd,
+                    path: gd.clone(),
+                },
+                More::No,
+            )
+        })
+    })
+}
+
+/// The index of the root of local `o` in the groups, if `o` has a root.
+fn local_root(c: &Component, o: (BodyId, LocalId)) -> Option<usize> {
+    let root = c
+        .emitted
+        .roots
+        .local_roots()
+        .find(|(key, _)| *key == o)
+        .map(|(_, r)| r)?;
+    usize::try_from(c.facts.place(root).root.0).ok()
 }
 
 /// The binding of a copy `dst = copy q` through a reference (`q` is
@@ -2074,6 +2178,7 @@ pub fn mirrors(
                     i == 0,
                     Retry {
                         fn_items: true,
+                        moves: true,
                         ..Retry::default()
                     },
                 ),
@@ -3253,6 +3358,7 @@ fn one_body_with(
                 loose_clo: &loose_clo,
                 loose_load: &loose_load,
                 fn_items: retry.fn_items,
+                moves: retry.moves,
             };
             let cands: Vec<usize> = k
                 .iter()

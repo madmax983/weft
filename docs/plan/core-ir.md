@@ -15898,6 +15898,52 @@ Coverage (on main e7a7ff42 with #314): borrowing 4990 to 4991, both 4737
 to 4738, functions 2339 to 2340, the soundness gap 25 to 24. 0
 disagreements.
 
+### Moves that take references along (track P)
+
+`154_unset_nested` `move_set` was in the bucket "no version fits the
+binding". The body is:
+
+```
+let b = Box.new(Frame { buf: [5, 6, 7, 8] })
+b.cur = &b.buf[1]
+let c = b
+let w = Wrap { x: Box.new(Frame { buf: [1, 2, 3, 4] }), n: 0 }
+w.x.cur = &w.x.buf[0]
+w.x = c
+print(w.x.cur + 0)
+```
+
+The analysis takes the references that point behind the `Box` of a moved
+local along to the destination (`transfer::relocate_moved`, F8.1): the
+target of the `Box` does not move. So the fact variable of `c` has the
+place `c.*.buf[]`, and the variable of the source has `b.*.buf[]`. These
+groups have other roots, so no `Copy` fits (`from_source`).
+
+Glue behind the guard (`Retry::moves`, `moved_borrow`, `factgen/embed.rs`):
+in the retry of "no version fits the binding" (with `fn_items`), a move
+`lhs = move o` of a whole local is a new borrow (`BorrowPath`) of the group
+of the destination. Conditions: `lhs` is a local `d` or a part of `d`
+through fields only; the one used variable of `o` has one group, with root
+`o`, a path that is not empty and no wildcard; the destination has one
+group with root `d`, no wildcard, and its place is the place of the source
+with the steps of `lhs` above it. The node uses the variable of the
+source, so the check needs it valid at the move. The retry mirror is used
+only if `embed_errors` is empty, `accepts` holds and the mirror refines
+the facts. No model change and no new theorem.
+
+Corpus diff: only `move_set` changes (proved).
+
+Test: `a_move_takes_references_behind_a_box_along`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no borrow at the
+first move, a later move reads an unbound reference, and the check fails.
+A reference that a change invalidates before the move (`b.v.clear()`):
+the checker gives W0301, and the mirror does not hold (the interpreter
+with `--unchecked` stops: "a place does not exist").
+
+Coverage (on the gap19 branch, PR #315): borrowing 4991 to 4992, both
+4738 to 4739, functions 2340 to 2341, the soundness gap 24 to 23. 0
+disagreements.
+
 ### A `resume` that passes up only what the handled body can do: design (track P)
 
 `270_rerun_clause_copy` `once_only` body 1 (the clause of `log`) is in the
