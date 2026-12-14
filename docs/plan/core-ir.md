@@ -16724,6 +16724,27 @@ fact of the site itself moves, binds or overwrites it there (`kept`).
 Else a clause that only consumes the value (`finish`) keeps its move, and
 a use after the call is W0302.
 
+The overwrite that a clause gives only after a move (also when some paths
+end with the value moved) goes by the same rule, after all runs: only if
+the value is live before the node on each path (review of #329). The step
+checks each drop on the facts with all the drops, and puts back each drop
+that fails, until no drop fails. A move that stays at a node with more
+than one run is a move in part (`rest_linear`, `split_moves`) if a run
+does not touch the value or a path of a run stops with it live. Main has
+this hole too: two clauses at one call node, one consumes the value, the
+other does not touch it, and the site leaves it (W0601 was lost).
+
+Test: `each_fault_of_a_clause_value_is_an_error`
+(`crates/weft-cli/tests/clause_values.rs`) makes 378 programs: the value
+before the `handle` (live, `None`, moved), the body of each clause (a
+move, a move and a new value, a move and `None`, a new value on one
+branch, a new value with no move, no change), one clause or two clauses at
+one call node, and the site after the `handle` (consume, leave, read a
+reference). It runs `main` with `--unchecked --oracle` for each value of
+the conditions. Each program where the oracle finds a fault must have a
+checker error. The test prints the false positives (52 now; many are the
+empty value after a move, and the follow-up treats them).
+
 Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
 (`crates/weft-check/tests/eff_embed.rs`). Program
 `273_clause_rebind.wf` has four clean cases and five bad cases (an
@@ -16731,7 +16752,8 @@ overwrite of a live value, a new binding on one path only, a leak of the
 new value, an overwrite on one path, an empty value of a live value, a
 reference into the old value after the `perform`, a new value of a
 value that was `None`, two clauses at one call node where only one gives
-a new value). A clause that binds the new value
+a new value, a new value on one path of a value that was `None`, two
+clauses at one call node where only one consumes the value). A clause that binds the new value
 only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
 clean too, but its clause body stays out (the mirror holds the value on
 one path only). It is not in the corpus.
@@ -16757,7 +16779,8 @@ call node (`mixed`, `both_swap`): borrowing 5075, effects 5289, both 4806,
 functions 2386, the soundness gap 4. With main 95030159 (#331) merged in: borrowing
 5076, effects 5289, both 4807, functions 2387, the soundness gap 3. With main 3b89951a (#332, #334) merged in:
 borrowing 5079, effects 5289, both 4810, functions 2390, the soundness gap
-0.
+0. With the cases `half_from_none` and `one_moves`: borrowing 5084,
+effects 5292, both 4813, functions 2390, the soundness gap 0.
 
 ## 7. Estimates and risks
 

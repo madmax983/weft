@@ -97,15 +97,13 @@ fn leak_from_none() {
 }   //~ W0601
 
 // Two clauses run at the same call node. `swap` gives `t` a new value,
-// but `finish` only consumes it: after the call `t` can be moved. The
-// call node keeps the facts of both clauses, so the new value of `swap`
-// is an overwrite there too (W0601, as before this program).
+// but `finish` only consumes it: after the call `t` can be moved.
 fn mixed(c: bool) {
     let t = begin(1)
     handle Ops {
         fn swap() { rollback(t); t = begin(2); resume(()) }
         fn finish() { rollback(t); resume(()) }
-    } in { work(c) }   //~ W0601
+    } in { work(c) }
     rollback(t)   //~ W0302
 }
 
@@ -118,6 +116,23 @@ fn both_swap(c: bool) {
     } in { work(c) }
     rollback(t)
 }
+
+// `t` holds no linear value before the `perform`. The clause gives it a
+// new value only on one path, and the site does not consume it.
+fn half_from_none(c: bool) {
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { consume_option(t); if c { t = Some(begin(2)) }; resume(()) } } in { note(1) }
+}   //~ W0601
+
+// Two clauses at one call node: `finish` consumes `t`, and `swap` does
+// not touch it. On the path of `swap` the value is live after the call.
+fn one_moves(c: bool) {
+    let t = begin(1)
+    handle Ops {
+        fn swap() { resume(()) }
+        fn finish() { rollback(t); resume(()) }
+    } in { work(c) }
+}   //~ W0601
 
 fn main() {
     rebind()

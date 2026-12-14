@@ -3513,6 +3513,29 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .chain(&facts.rebound_at)
         .copied()
         .collect();
+    // The overwrites at a run node that a clause gives only after a move of
+    // the value on each path (`quiet`), and the overwrites that stay (of the
+    // site itself, or of a run that is not quiet). The renew step drops an
+    // overwrite of the first set only if the value is live before the node
+    // on each path: else the overwrite makes the new value live.
+    let mut ow_drop: BTreeSet<(VarId, NodeId)> = BTreeSet::new();
+    let mut ow_kept: HashSet<(VarId, NodeId)> = facts
+        .overwrites
+        .iter()
+        .chain(&facts.rebound_at)
+        .copied()
+        .collect();
+    // The number of runs at each run node: a call node can run more than
+    // one clause (`call_op_clauses`). For each variable that a run moves or
+    // renews at a node: the number of such runs, and if a path of one of
+    // them stops with the variable live ([`split_moves`]).
+    let mut runs_at: HashMap<NodeId, usize> = HashMap::new();
+    for r in &order {
+        if regions.contains_key(&r.clause) {
+            *runs_at.entry(r.node).or_default() += 1;
+        }
+    }
+    let mut touched: BTreeMap<(VarId, NodeId), (usize, bool)> = BTreeMap::new();
     let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
     for (k, &n) in t.table.iter() {
         key_of.entry(n).or_insert(*k);
@@ -3590,12 +3613,21 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         };
         // The variables that this run renews ([`renew`]).
         let mut mine: Vec<VarId> = Vec::new();
+        // The variables whose overwrite this run can drop.
+        let mut quiet_mine: Vec<VarId> = Vec::new();
         for (v, e) in ends {
             let moves = new.moved_at.iter().any(|&(w, _)| w == v);
+            let tv = touched.entry((v, r.node)).or_default();
+            tv.0 += 1;
+            tv.1 |= e.live;
             if renewed.contains(&v) {
                 // Each new value of the part comes after a move of the
                 // value on its path: no overwrite at the run node.
                 let quiet = !e.overwrite && !in_part(&part.overwrites, v);
+                if quiet {
+                    quiet_mine.push(v);
+                    ow_drop.insert((v, r.node));
+                }
                 // Each path that stops has the variable live (a new value
                 // after each move). The run node keeps the facts of
                 // `copy_part` (a move and an overwrite) for now. After all
@@ -3605,9 +3637,6 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                     renews.push((v, r.node, quiet));
                     mine.push(v);
                     continue;
-                }
-                if quiet {
-                    new.overwrites.retain(|&(w, _)| w != v);
                 }
             }
             if moves && e.live {
@@ -3702,6 +3731,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 .lends_mut
                 .extend(new.lends_mut.iter().map(|&(_, q)| (x, q)));
         }
+        ow_kept.extend(
+            new.overwrites
+                .iter()
+                .chain(&new.rebound_at)
+                .filter(|&&(w, x)| x != r.node || !quiet_mine.contains(&w))
+                .copied(),
+        );
         kept.extend(
             new.moved_at
                 .iter()
@@ -3722,7 +3758,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             }
         }
     }
-    renew(t, facts, &renews, &kept);
+    renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept));
+    split_moves(facts, &runs_at, &touched);
     // The rows that only a part of a clause of `z5` gives to a node that
     // runs it (the `pre` part at a run node, the `post` part at `Post`): no
     // row there before the projection, and no row of the projection of
@@ -4348,6 +4385,9 @@ fn kept_on_a_path(
     out
 }
 
+/// A variable at a node.
+type VarAt = (VarId, NodeId);
+
 /// The runs of a clause that moves a linear value `v` of the site and then
 /// binds a new value to it on each path (`renews`: the variable, the run
 /// node, and if no path of the clause overwrites a live value). If `v` is
@@ -4360,22 +4400,59 @@ fn kept_on_a_path(
 /// new value live. The facts stay too if another fact gives the move or the
 /// overwrite at that node (`kept`: the site itself, or a run of another
 /// clause at the same node that does not renew `v`).
+///
+/// The overwrite of a clause that gives a new value only after a move
+/// (`ow_drop`, also when some paths end with the value moved) goes by the
+/// same rule: only if the value is live before the node on each path, and
+/// no other fact gives the overwrite there (`ow_kept`).
 fn renew(
     t: &Tables<'_>,
     facts: &mut FnFacts,
     renews: &[(VarId, NodeId, bool)],
     kept: &HashSet<(VarId, NodeId)>,
+    (ow_drop, ow_kept): (&BTreeSet<VarAt>, &HashSet<VarAt>),
 ) {
-    if renews.is_empty() {
+    // The moves to drop: one entry for each (variable, node) where each run
+    // renews the variable. The overwrites to drop: each run there is quiet.
+    let mut moves: BTreeSet<(VarId, NodeId)> = renews
+        .iter()
+        .map(|&(v, n, _)| (v, n))
+        .filter(|vn| !kept.contains(vn))
+        .collect();
+    let mut ows: BTreeSet<(VarId, NodeId)> = ow_drop
+        .iter()
+        .filter(|vn| !ow_kept.contains(vn))
+        .copied()
+        .collect();
+    if moves.is_empty() && ows.is_empty() {
         return;
     }
-    // One entry for each (variable, node): each run there must renew the
-    // variable, and the overwrite goes only if no run overwrites a live
-    // value.
-    let mut at: BTreeMap<(VarId, NodeId), bool> = BTreeMap::new();
-    for &(v, n, quiet) in renews {
-        let q = at.entry((v, n)).or_insert(true);
-        *q = *q && quiet;
+    // Each drop needs the value live before its node on each path, on the
+    // facts with all the drops. A drop that fails comes back, and the check
+    // runs again (a move that comes back can end a value before another
+    // node). The sets only get smaller, so the loop ends.
+    loop {
+        let mut trial = facts.clone();
+        trial.moved_at.retain(|vn| !moves.contains(vn));
+        trial.overwrites.retain(|vn| !ows.contains(vn));
+        let mut vs: Vec<VarId> = moves.iter().chain(&ows).map(|&(v, _)| v).collect();
+        vs.sort();
+        vs.dedup();
+        let live: HashMap<VarId, Vec<bool>> = vs
+            .into_iter()
+            .map(|v| (v, live_before(&trial, v)))
+            .collect();
+        let ok = |&(v, n): &(VarId, NodeId)| {
+            live.get(&v)
+                .and_then(|l| l.get(n.index()).copied())
+                .unwrap_or(false)
+        };
+        let (m0, o0) = (moves.len(), ows.len());
+        moves.retain(ok);
+        ows.retain(ok);
+        if moves.len() == m0 && ows.len() == o0 {
+            break;
+        }
     }
     let owners: Vec<(PlaceId, VarId)> = t
         .roots
@@ -4387,32 +4464,33 @@ fn renew(
                 .filter_map(|(k, r)| t.vars.get(&VarKey::C(k.0, k.1)).map(|v| (r, v))),
         )
         .collect();
-    let live: Vec<(VarId, Vec<bool>)> = {
-        let mut vs: Vec<VarId> = renews.iter().map(|&(v, _, _)| v).collect();
-        vs.sort();
-        vs.dedup();
-        vs.into_iter().map(|v| (v, live_before(facts, v))).collect()
-    };
-    for (&(v, n), &quiet) in &at {
-        if kept.contains(&(v, n)) {
-            continue;
-        }
-        let before = live
-            .iter()
-            .find(|(w, _)| *w == v)
-            .and_then(|(_, l)| l.get(n.index()).copied())
-            .unwrap_or(false);
-        if !before {
-            continue;
-        }
-        facts.moved_at.retain(|&(w, x)| (w, x) != (v, n));
-        if quiet {
-            facts.overwrites.retain(|&(w, x)| (w, x) != (v, n));
-        }
+    facts.moved_at.retain(|vn| !moves.contains(vn));
+    facts.overwrites.retain(|vn| !ows.contains(vn));
+    for &(v, n) in &moves {
         for &(rt, o) in &owners {
             if o == v && !facts.releases_at.contains(&(n, rt)) {
                 facts.releases_at.push((n, rt));
             }
+        }
+    }
+}
+
+/// A run node with more than one run of a clause: each run is a path
+/// (`call_op_clauses`). A move of a variable at that node that stays after
+/// [`renew`] is a move of all of it only if each run moves it on each path.
+/// If a run does not touch the variable, or a path of a run stops with it
+/// live, the node moves it only in part (`rest_linear`): the value can still
+/// be live after the node (W0601).
+fn split_moves(
+    facts: &mut FnFacts,
+    runs_at: &HashMap<NodeId, usize>,
+    touched: &BTreeMap<(VarId, NodeId), (usize, bool)>,
+) {
+    for (&(v, n), &(count, live)) in touched {
+        let runs = runs_at.get(&n).copied().unwrap_or(0);
+        let part = count < runs || live;
+        if part && facts.moved_at.contains(&(v, n)) && !facts.rest_linear.contains(&(v, n)) {
+            facts.rest_linear.push((v, n));
         }
     }
 }

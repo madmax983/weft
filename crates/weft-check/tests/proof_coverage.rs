@@ -145,8 +145,8 @@ use weft_sema::Options;
 /// A version of a closure variable for each list of captures of its makers
 /// brought in one more (`132_scope_escape` `replaced`).
 /// Program 273 (a clause that moves a value of the site and binds a new
-/// value to it) brought in its 34 bodies.
-const BORROWING_BODIES: usize = 5079;
+/// value to it) brought in its 39 bodies.
+const BORROWING_BODIES: usize = 5084;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -182,9 +182,9 @@ const BORROWING_BODIES: usize = 5079;
 /// A move in a clause of a value of the site (the facts give it at the
 /// `perform`) brought in `153_partial_linear` `clause_whole`, and program
 /// 272 brought in 20 more.
-/// A clause that gives a value of the site back at its end brought in 22
+/// A clause that gives a value of the site back at its end brought in 25
 /// bodies of program 273.
-const EFFECTS_BODIES: usize = 5289;
+const EFFECTS_BODIES: usize = 5292;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -275,8 +275,8 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A version of a closure variable for each list of captures brought in one
 /// more (as for `BORROWING_BODIES`).
-/// Program 273 brought in 21 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4810;
+/// Program 273 brought in 24 more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4813;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
