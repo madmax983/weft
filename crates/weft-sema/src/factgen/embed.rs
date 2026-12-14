@@ -5002,23 +5002,6 @@ fn one_body_with(
     if coarse.is_some() || retry.handles {
         coarse_gens(&mut m);
     }
-    if std::env::var("G26_DBG").is_ok() {
-        eprintln!(
-            "G26 mirror coarse {coarse:?} errors {:?} accepts {}",
-            embed_errors(&m),
-            accepts(&m)
-        );
-        for (n, d) in m.nodes.iter().enumerate() {
-            eprintln!(
-                "{n}: {:?} succ {:?} kill {:?} uses {:?} gen {:?}",
-                d.instr, d.succs, d.kill, d.uses, d.gen
-            );
-        }
-        eprintln!(
-            "params {:?} groups {:?} clos {:?}",
-            m.params, m.groups, m.clos
-        );
-    }
     // A variable of joined versions has the facts of each version. The
     // checker found no error for each version, but the facts of the joined
     // variable can have more invalidations than one version. Then the body
@@ -5351,9 +5334,6 @@ fn fresh_results(
                 // A new parameter points into a local that exists at the
                 // entry: else no start state has it.
                 if gd.iter().any(|g| started.contains(&g.root)) {
-                    if std::env::var("G26_DBG").is_ok() {
-                        eprintln!("G26 fresh r {r} dst {dst} call {call} gd {gd:?} copy {copy} copies {} loads {:?} instr {:?}", copies.contains(&call), loads, out.get(call).map(|d| &d.instr));
-                    }
                     return Err(NOT_AT_ENTRY);
                 }
                 let t = groups.len();
