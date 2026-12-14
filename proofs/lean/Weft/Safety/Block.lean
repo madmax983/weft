@@ -258,6 +258,11 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
         (linOf tys bd dest.local).isSome)
+  -- A `spawn` (M10 part 3): a move of a whole function local with a value, as a child of
+  -- the scope of a whole scope capability local with a value, with no handle local.
+  | .Spawn _ (.Copy ⟨y, py⟩) (.Move ⟨x, px⟩) none _ =>
+    py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty && fnOf tys bd x && i.has x &&
+      x != y
   -- A `resume` of a whole continuation local with a value (M9 step B.2): the argument has
   -- a shape, and the result goes to a whole local.
   | .Resume ⟨kl, pk⟩ arg dest _ _ =>
@@ -272,7 +277,7 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. => true
+  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. | .Spawn .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

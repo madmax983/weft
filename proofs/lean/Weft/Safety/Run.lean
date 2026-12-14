@@ -343,7 +343,7 @@ theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     subst hw; exact .inl ⟨g, rfl⟩
 
 theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
     (h : InQ env tys B ann s ∨ Asleep env tys B ann s) :
     Safe (quantumRound env 0 fuel) s fun r s' =>
       (r = true → Queued env tys B ann s' ∨ Fin s' ∨ Asleep env tys B ann s') ∧
@@ -372,7 +372,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
         (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) (.inl hO.ok.2.2.2.2) hO.ok.2.1
         (by simp [tick, hO.expired]) (hO.scopes.of_view rfl) ?_
-        (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))) ?_
+        (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
+        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -437,7 +438,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact ⟨fun _ => Or.inr (.inl ⟨t, v, hO.tasks, hst, hv⟩), fun e => by cases e⟩
 
 theorem quantumLoop_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
     (h : InQ env tys B ann s ∨ Asleep env tys B ann s) :
     Safe (quantumLoop env 0 fuel) s fun _ s' =>
       Queued env tys B ann s' ∨ Fin s' ∨ Asleep env tys B ann s' := by
@@ -448,7 +449,7 @@ theorem quantumLoop_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun b s => b.1 = some () ∧ (Queued env tys B ann s ∨ Fin s ∨ Asleep env tys B ann s)) _ s
     ⟨rfl, h⟩ ?_) ?_
   · intro x _ b s hI
-    refine safe_bind _ _ s _ _ (quantumRound_safe env tys B ann hP fuel s hI.2) ?_
+    refine safe_bind _ _ s _ _ (quantumRound_safe env tys B ann hP hNS fuel s hI.2) ?_
     rintro r s1 ⟨h1, h2⟩
     cases r
     · exact safe_pure _ _ _ ⟨rfl, h2 rfl⟩
@@ -556,7 +557,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
   · exact .inr e
 
 theorem runQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
     (h : Ready env tys B ann s ∨ WokenC env tys B ann s) (hqe : QEmpty s) :
     Safe (runQuantum env 0 fuel) s fun _ s' =>
       Queued env tys B ann s' ∨ Fin s' ∨ Asleep env tys B ann s' := by
@@ -566,7 +567,7 @@ theorem runQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact startQuantum_safe env tys B ann s h hqe
     · exact startQuantum_woken env tys B ann hP s h hqe
   intro _ s1 h1
-  exact quantumLoop_safe env tys B ann hP fuel s1 (.inl h1)
+  exact quantumLoop_safe env tys B ann hP hNS fuel s1 (.inl h1)
 
 theorem below_lt (st : UInt64) (n : Nat) (h : 0 < n) : (below st n).2 < n := by
   unfold below
@@ -654,7 +655,7 @@ theorem ready_afterPick {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 /-- A round of the scheduler with a ready task: it runs a quantum of the task. -/
 theorem sched_ready (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
     (h : Ready env tys B ann s ∨ WokenC env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks = #[t]) (hst : t.st = .ready) (hsims : s.sims = #[]) (hQ : QAll0 s) (w : Nat)
     (hq : s.queues[w]? = some [0])
@@ -686,7 +687,7 @@ theorem sched_ready (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [← hq2]; rfl
       · rename_i hne
         exact hoth w2 q2 hq2 (Ne.symm hne)
-    have hr := runQuantum_safe env tys B ann hP fuel _ (ready_afterPick s w' h) hqe
+    have hr := runQuantum_safe env tys B ann hP hNS fuel _ (ready_afterPick s w' h) hqe
     unfold Safe at hr
     generalize StateT.run (ExceptT.run (runQuantum env 0 fuel)) (afterPick s w') = r at hr ⊢
     rcases r with ⟨e | r, s2⟩
@@ -793,13 +794,13 @@ def SchedInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
   Queued env tys B ann s ∨ Fin s ∨ Asleep env tys B ann s ∨ Woken env tys B ann s
 
 theorem schedRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
     (h : SchedInv env tys B ann s) :
     Safe (schedRound env fuel) s fun r s' =>
       (r = true → Fin s') ∧ (r = false → SchedInv env tys B ann s') := by
   rcases h with ⟨⟨t, hO, hst, hS⟩, w, hq, hoth⟩ | ⟨t, v, ht, hst, hv⟩ | ⟨W, ms, t, hO, hqe, hW, rfl⟩ |
     ⟨⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW⟩, w, hq, hoth⟩
-  · refine safe_mono _ _ _ _ (sched_ready env tys B ann hP fuel s (.inl ⟨t, hO, hst, hS⟩) t
+  · refine safe_mono _ _ _ _ (sched_ready env tys B ann hP hNS fuel s (.inl ⟨t, hO, hst, hS⟩) t
       hO.tasks hst hO.sims hO.queues w hq hoth) ?_
     rintro r s' ⟨rfl, h'⟩
     refine ⟨fun e => (by cases e), fun _ => ?_⟩
@@ -814,7 +815,7 @@ theorem schedRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · refine safe_mono _ _ _ _ (sched_asleep env tys B ann fuel W ms t hO hqe hW) ?_
     rintro r s' ⟨rfl, h'⟩
     exact ⟨fun e => (by cases e), fun _ => .inr (.inr (.inr h'))⟩
-  · refine safe_mono _ _ _ _ (sched_ready env tys B ann hP fuel s (.inr ⟨t, ht, h1, h2, h3, h4, h5,
+  · refine safe_mono _ _ _ _ (sched_ready env tys B ann hP hNS fuel s (.inr ⟨t, ht, h1, h2, h3, h4, h5,
       hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW⟩) t ht hst hsims hQ w hq hoth) ?_
     rintro r s' ⟨rfl, h'⟩
     refine ⟨fun e => (by cases e), fun _ => ?_⟩
@@ -824,7 +825,7 @@ theorem schedRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inl h'))
 
 theorem runAll_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
     (h : SchedInv env tys B ann s) :
     Safe (runAll env fuel) s fun _ s' => Fin s' := by
   unfold runAll
@@ -833,7 +834,7 @@ theorem runAll_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun b s => b.1 = none ∧ SchedInv env tys B ann s)
     (fun b s => b.1 = some () ∧ Fin s) _ s ⟨rfl, h⟩ ?_) ?_
   · intro x _ b s hI
-    refine safe_bind _ _ s _ _ (schedRound_safe env tys B ann hP fuel s hI.2) ?_
+    refine safe_bind _ _ s _ _ (schedRound_safe env tys B ann hP hNS fuel s hI.2) ?_
     rintro r s1 ⟨h1, h2⟩
     cases r
     · exact safe_pure _ _ _ ⟨rfl, h2 rfl⟩

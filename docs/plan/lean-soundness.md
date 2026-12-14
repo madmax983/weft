@@ -1884,6 +1884,34 @@ each scope are kept) replaces the scope size argument of the frame rules.
   `Others` with the new frame (its cell is new), and `TaskInv` of the new task (case
   `ready`). `TaskOkN` of a child needs `¬ AllAbort`: `NoScopeTerm` also excludes `Spawn`.
 
+**As built (step 3d.3, a `spawn` with no handle).**
+- *Fragment.* `callFrag` accepts `Spawn _ (copy ⟨y, []⟩) (move ⟨x, []⟩) none n`: `y` is a
+  scope capability local with a value, `x` a function local with a value, `x ≠ y`.
+  `ProgFrag.spawn`: each source of `x` is a closure with no capture, no parameter and
+  no `Vec` field, whose body is of `B`, and no reference holds `x` (`freeOf`). The Bool
+  check is `spawnSrcB` and the `Spawn` case of `callB`.
+- *Machine (`Spawn.lean`).* `run_spawn` gives the result of the terminator up to the
+  `goto`: `spawnState Q G sid pt`, with `Q` the state after the move and the allocation
+  of the result cell, and `G` the first frame of the closure body (`spawnFrame`).
+  `gotoSt_spawn`: the `goto` commutes with the task changes.
+- *Parent.* `spawn_step` proves the step with `kill_inv`, `inv_alloc`, `goto_at` and
+  `stack_framePost` (the post-state form of `stack_frame`). The successor is not the
+  entry block, so `PreMoveS` holds after the step.
+- *Child.* `spawn_child`: `StackInv0` and `PreMoveS` of the view of the new task (the
+  view with no frame and the heap before the allocation, then `start_inv`), and `OwnInv`
+  of the state after the step.
+- *Outcome.* `Spawned s s'` collects the facts. The spawn is not an outcome of
+  `task_step`: `stack_step` and `task_step` take `¬ AtSpawn` and `quantumRoundN` tests
+  `AtSpawn` before `task_step`. `Run.lean` (one task) takes `NoSpawn`.
+  `runInv_spawn` (RunN) gives `RunInv` after the step: `run_after_step` for the parent
+  state `P`, then the new task (case `ready`, in a run queue, a child of `sid` with a
+  larger number than the owner). No task waits for `sid`, because its owner runs.
+  `¬ AllAbort` (for `TaskOkN` of a child) comes from the function local: a function
+  local is not `plainL`, so its body is not `Abortable`.
+- 365 theorems. Mutations m10r (no `freeOf`), m10s (no `scpOf`), m10t (a closure with
+  captures). Yield: 711 scalar (was 700), 466 program (no change: the scope bodies
+  stop at a `join` or have upvars). Next: a handle destination (`tsk` local) and `join`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

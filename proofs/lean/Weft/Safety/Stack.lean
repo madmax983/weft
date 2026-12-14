@@ -259,6 +259,17 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∀ sc dest n u, blk.term.kind = .Scope sc dest n u →
     ∃ sd cb scL, env.prog.scopes[sc]? = some sd ∧ dest.proj = #[] ∧ B sd.body ∧
       ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local
+  /-- Each `spawn` of a body of `B` (M10 part 3) moves a function local whose sources are
+  closures with no capture and no parameter, whose bodies are of `B`. No reference holds
+  the function local. -/
+  spawn : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
+    ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
+    (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
+    ∀ site y x n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) none n →
+    (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
+      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
+      vecEnv tys c = false) ∧
+    freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),
@@ -1264,9 +1275,10 @@ theorem frame_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       ViewsOk tys bd s' g ws :=
   frame_keepP hfr hfr' hown hown' hks hc hd hvw hnew hgv hft.p
 
-/-- A step of the top frame that keeps it in its body, with the cells of the frame
-and their buffers as its footprint, keeps the stack invariant. -/
-theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
+/-- The state after a step of the top frame that keeps it in its body, with the cells of
+the frame and their buffers as its footprint, has the stack invariant (M10 part 3: the
+post-state form of `stack_frame`). -/
+theorem stack_framePost (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (f : Frame)
     (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
@@ -1275,14 +1287,12 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hpm : f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (hO : Others s)
     (hfe : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs)
-    (hstep : Safe (step env) s fun _ s' =>
-      (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
+    (s' : State)
+    (hpost : (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
         g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
       FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
-    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
-      FlowPM env tys s s' := by
-  refine safe_mono _ s _ _ hstep ?_
-  rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc, hgv⟩, hft⟩
+    ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧ FlowPM env tys s s' := by
+  obtain ⟨⟨g, hat', hnew, hgb, hgc, hgv⟩, hft⟩ := hpost
   have _hcm : CalmP s s' := hft.2.2.2.1
   have hOS : OthersStep s s' := by
     obtain ⟨xs0, hxs0⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
@@ -1313,6 +1323,26 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgc ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo⟩
   exact hpmS.imp id entryLoose_noVec
+
+/-- A step of the top frame that keeps it in its body, with the cells of the frame
+and their buffers as its footprint, keeps the stack invariant. -/
+theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (s : State) (f : Frame)
+    (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
+    (hch : f.chain = false) (hc : Chain env tys B ann s f.body f.henv ws)
+    (hd : List.Pairwise Disj s.frames) (hvw : ViewsOk tys bd s f ws)
+    (hpm : f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
+    (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (hO : Others s)
+    (hfe : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs)
+    (hstep : Safe (step env) s fun _ s' =>
+      (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
+        g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
+      FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' :=
+  safe_mono _ s _ _ hstep fun _ s' h =>
+    stack_framePost env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO hfe s' h
 
 /-- A step of the top frame inside its body keeps the stack invariant. -/
 theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -3783,13 +3813,32 @@ def AtScopeT (env : Env) (s : State) : Prop :=
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Scope sc dest n u
 
+/-- The top frame is at the end of a block whose terminator is a `spawn` (M10 part 3). -/
+def AtSpawn (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk site sc task dest n, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Spawn site sc task dest n
+
+/-- No body of `B` has a `spawn` (the scheduler with one task, `Run.lean`). -/
+def NoSpawn (env : Env) (B : BodyId → Prop) : Prop :=
+  ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
+    bd.blocks[k]? = some blk → ∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n
+
+theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
+    (h0 : StackInv0 env tys B ann s) : ¬ AtSpawn env s := by
+  rintro ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, -, hk⟩
+  obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+  rw [hfr] at hfr'; cases hfr'
+  exact h f.body bd hB hb f.block blk hblk site sc task dest n hk
+
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
-a `perform` and not at a `Scope`. -/
+a `perform` not at a `Scope` and not at a `spawn`. -/
 theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) :
+    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtSpawn env s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -3853,6 +3902,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact absurd ⟨f, ws, bd, blk, cap, op, args, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnp
     | Scope sc dest n u =>
       exact absurd ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnsc
+    | Spawn site sc task dest n =>
+      exact absurd ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩ hnsp
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by

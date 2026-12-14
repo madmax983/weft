@@ -694,7 +694,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hcn : t.cancel = false) (hex : s.expired = [])
     (hso : ScopesOk s)
-    (hnb : NoBlocked s) (hO : Others s) :
+    (hnb : NoBlocked s) (hO : Others s)
+    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSpawn env s)) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s'))) ∨
@@ -736,7 +737,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       hnb (stackInv_own hs).1
       (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex hso
-    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩))
+    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
+    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩))
     fun _ _ h => Or.inl h
 
 end Weft.Safety

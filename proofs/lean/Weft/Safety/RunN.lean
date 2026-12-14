@@ -10,6 +10,7 @@ in its run queue), a `sleep` (the task is asleep, with a timer) or the end of th
 -/
 import Weft.Safety.Run
 import Weft.Safety.Sched
+import Weft.Safety.Spawn
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
@@ -1394,6 +1395,175 @@ theorem RunInv.noBlocked {env : Env} {tys : Tys} {B : BodyId → Prop}
     · rw [hb] at h1; cases h1
     · exact stackInv0_code h5
 
+/-- A `spawn` keeps `RunInv` (M10 part 3, step 3d.3): `P` is the state of the parent
+after its step, `G` the first frame of the new task. The cells of `G` are new, and each
+cell of `P` is an address below them. -/
+theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {P : State} {G : Frame} {sid : Nat} {pt : Weft.Sem.Task}
+    {sc : ScopeRec} {H : Nat} (hR : RunInv env tys B ann P)
+    (h0 : StackInv0 env tys B ann P) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
+    (hsc : P.scopes[sid]? = some sc) (how : sc.owner = P.cur)
+    (h0n : StackInv0 env tys B ann (swState (spawnState P G sid pt) P.tasks.size))
+    (hpmn : PreMoveS env tys (swState (spawnState P G sid pt) P.tasks.size))
+    (hown : OwnInv (spawnState P G sid pt))
+    (hG : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → H ≤ a ∧ a < P.heap.size)
+    (hlt : ∀ a, IsCell P a → a < H) (hna : ¬ AllAbort env tys B) :
+    RunInv env tys B ann (spawnState P G sid pt) := by
+  have hc : P.cur < P.tasks.size := hR.cur
+  have hct : P.cur ≠ P.tasks.size := Nat.ne_of_lt hc
+  obtain ⟨eh, ek, ecp, efr, ect, eli, eid, ecur, etm, esm, eex, efl, eqs, esc⟩ :=
+    spawnState_eqs P G sid pt
+  have hsz := spawnState_size P G sid pt
+  have htS : ∀ j, j ≠ P.tasks.size → (spawnState P G sid pt).tasks[j]? = P.tasks[j]? :=
+    fun j hj => by rw [spawnState_tasks, ite_eq_right hj]
+  have htt : (spawnState P G sid pt).tasks[P.tasks.size]? = some (spawnRecW P G sid pt) := by
+    rw [spawnState_tasks]; simp
+  have hstk := stackOf_spawn P G sid pt hc
+  have hq : (qAll (spawnState P G sid pt)).Perm (qAll P ++ [P.tasks.size]) :=
+    qAll_enq { P with tasks := P.tasks.push (spawnRec G sid pt) } P.tasks.size (spawnRec G sid pt)
+      hR.qsize
+  have hrd : (spawnRecW P G sid pt).st = .ready := rfl
+  have hok' : TaskOkN env tys B (spawnRecW P G sid pt) := ⟨rfl, rfl, rfl, .inr hna⟩
+  have hwk' : (spawnRecW P G sid pt).wake = none := rfl
+  generalize spawnState P G sid pt = S at *
+  generalize hT : P.tasks.size = t at *
+  have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
+    fun j x hx => by rw [← hT]; exact Nat.ne_of_lt (lt_of_getElem? hx)
+  -- A cell of a stack of `P` is a cell of `P`.
+  have hcellP : ∀ k, ∀ w ∈ StackOf P k, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < H := by
+    intro k w hw l a ha
+    by_cases ek : k = P.cur
+    · subst ek; rw [stackOf_cur] at hw; exact hlt a (.inl ⟨w, hw, l, ha⟩)
+    · exact hlt a (.inr ⟨w, List.mem_append_right _ (mem_taskFrames_stackOf.mpr ⟨k, ek, hw⟩), l, ha⟩)
+  have hcellS : ∀ j, j ≠ t → ∀ w ∈ StackOf S j, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      a < H := fun j hj w hw l a ha => by
+    rw [hstk, ite_eq_right hj] at hw; exact hcellP j w hw l a ha
+  have hGc : ∀ w ∈ StackOf S t, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      H ≤ a ∧ a < P.heap.size := fun w hw l a ha => by
+    rw [hstk, ite_eq_left rfl] at hw
+    rw [List.mem_singleton.mp hw] at ha
+    exact hG l a ((cellOf_code G l a).mp ha)
+  have hks : P.kept.size ≤ P.heap.size := (stackInv_own hR.stk).2
+  have hks' : S.kept.size ≤ S.heap.size := by rw [ek, eh]; exact hks
+  have hcd : ∀ j, ClauseDone P j → ClauseDone S j :=
+    fun j hj => by unfold ClauseDone at hj ⊢; rw [ect]; exact hj
+  have hsk : ScopesKeep P S :=
+    ⟨by rw [esc]; simp, ecur, fun x sc0 hx => by
+      by_cases e : sid = x
+      · exact ⟨addChild t sc0, by rw [esc, Array.getElem?_modify, hx]; simp [e], rfl⟩
+      · exact ⟨sc0, by rw [esc, Array.getElem?_modify, hx]; simp [e], rfl⟩⟩
+  have hbg : BgKeep P S :=
+    ⟨fun a hca => ⟨keeps_of_eq (by rw [eh]), by rw [ecp]; exact hca⟩,
+      by rw [ect]; exact Nat.le_refl _, by rw [eid]; exact Nat.le_refl _, hcd, hsk⟩
+  have hS0 : StackInv0 env tys B ann S :=
+    stackInv0_keep h0 hpm efr
+      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli⟩)
+      hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hsk
+  have hnfS : NoFresh S := fun k r hk => hnf k r (by rw [← ect]; exact hk)
+  have hpmS : PreMoveS env tys S := fun f ws bd h hb => hpm f ws bd (efr ▸ h) hb
+  have hcf : contFrames S = contFrames P := by unfold contFrames; rw [ect]
+  obtain ⟨pr, hpr, hokr, hsusr, hwkr, hstr⟩ := hR.run
+  have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
+  refine ⟨⟨hcS, esm ▸ hR.sims, eex ▸ hR.expired, eqs ▸ hR.qsize, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    pr, by rw [ecur, htS _ hct]; exact hpr, hokr, hsusr, hwkr, hstr⟩,
+    .inl ⟨hS0, hnfS⟩, ?_⟩
+  · -- Sep
+    refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw l a ha => ?_⟩
+    · intro l1 l2 a h1 h2
+      by_cases ej : j = t
+      · rw [ej] at hw
+        exact absurd (hcellS k (fun e => hjk (ej.trans e.symm)) w' hw' l2 a h2)
+          (Nat.not_lt.mpr (hGc w hw l1 a h1).1)
+      by_cases ek : k = t
+      · rw [ek] at hw'
+        exact absurd (hcellS j ej w hw l1 a h1) (Nat.not_lt.mpr (hGc w' hw' l2 a h2).1)
+      rw [hstk, ite_eq_right ej] at hw; rw [hstk, ite_eq_right ek] at hw'
+      exact hR.sep.1 j k hjk w hw w' hw' l1 l2 a h1 h2
+    · rw [eh]
+      by_cases ej : j = t
+      · rw [ej] at hw; exact (hGc w hw l a ha).2
+      · rw [hstk, ite_eq_right ej] at hw; exact hR.sep.2 j (by rw [← ecur]; exact hj) w hw l a ha
+  · -- Others
+    intro w hw l a ha
+    obtain ⟨j, hj, hwj⟩ := mem_taskFrames_stackOf.mp hw
+    rw [eh, efr, hcf]
+    by_cases ej : j = t
+    · rw [ej] at hwj
+      obtain ⟨h1, h2⟩ := hGc w hwj l a ha
+      refine ⟨h2, fun w' hw' l' ha' => ?_⟩
+      exact absurd (hlt a (by
+        rcases List.mem_append.mp hw' with hw' | hw'
+        · exact .inl ⟨w', hw', l', ha'⟩
+        · exact .inr ⟨w', List.mem_append_left _ hw', l', ha'⟩)) (Nat.not_lt.mpr h1)
+    · rw [hstk, ite_eq_right ej] at hwj
+      exact hR.oth w (mem_taskFrames_stackOf.mpr ⟨j, by rw [← ecur]; exact hj, hwj⟩) l a ha
+  · -- TaskInv
+    intro j hj hjc
+    by_cases ej : j = t
+    · rw [ej] at hjc ⊢
+      have hv : TaskView S t = swState S t := by simp [TaskView, hjc]
+      exact ⟨_, htt, hok', .inl ⟨hrd, hwk', by rw [hv]; exact h0n, by rw [hv]; exact hpmn⟩⟩
+    · have hjP : j < P.tasks.size := by rw [hsz] at hj; rw [hT]; omega
+      exact taskInv_step (hR.task j hjP (by rw [← ecur]; exact hjc)) (by rw [← ecur]; exact hjc) ecur
+        hcS (htS j ej) (othersKept_of_eq eh ek eli) hbg hown hks'
+  · -- QInv
+    refine ⟨fun x hx => ?_, ?_, fun j r hj hr => ?_⟩
+    · rcases List.mem_append.mp (hq.mem_iff.mp hx) with hx | hx
+      · obtain ⟨r, hr, hrs⟩ := hR.q.ready x hx
+        exact ⟨r, by rw [htS x (hne x r hr)]; exact hr, hrs⟩
+      · rw [List.mem_singleton.mp hx]; exact ⟨_, htt, hrd⟩
+    · refine hq.nodup_iff.mpr ((List.perm_append_singleton t (qAll P)).nodup_iff.mpr
+        (List.nodup_cons.mpr ⟨fun hm => ?_, hR.q.nodup⟩))
+      obtain ⟨r, hr, -⟩ := hR.q.ready t hm
+      exact hne t r hr rfl
+    · refine hq.mem_iff.mpr ?_
+      by_cases ej : j = t
+      · rw [ej]; exact List.mem_append_right _ (List.mem_singleton_self _)
+      · exact List.mem_append_left _ (hR.q.cover j r (by rw [← htS j ej]; exact hj) hr)
+  · -- TmInv
+    refine ⟨fun e he => hR.tm.wake e (etm ▸ he), fun k r hk hb hsl => ?_,
+      fun k0 j seq v hm => ?_⟩
+    · by_cases ek : k = t
+      · rw [ek, htt] at hk; cases hk; rw [hrd] at hb; cases hb
+      · rw [etm]; exact hR.tm.cover k r (by rw [← htS k ek]; exact hk) hb hsl
+    · obtain ⟨r, hr, h1, h2⟩ := hR.tm.fresh k0 j seq v (etm ▸ hm)
+      exact ⟨r, by rw [htS j (hne j r hr)]; exact hr, h1, h2⟩
+  · -- ScopesOk
+    intro x sc' hx
+    rw [esc, Array.getElem?_modify] at hx
+    by_cases e : sid = x
+    · subst e
+      rw [hsc] at hx
+      simp only [↓reduceIte, Option.map_some, Option.some.injEq] at hx
+      subst hx
+      obtain ⟨hf, hch⟩ := hR.scopes sid sc hsc
+      refine ⟨hf, fun c hc' => ?_⟩
+      rcases List.mem_append.mp hc' with hc' | hc'
+      · exact hch c hc'
+      · rw [List.mem_singleton.mp hc']; show sc.owner < t; rw [how]; exact hc
+    · simp only [e, ↓reduceIte] at hx
+      exact hR.scopes x sc' hx
+  · -- WaitHeld
+    intro i r sid' hi hb hw
+    have hit : i ≠ t := fun e => by rw [e, htt] at hi; cases hi; rw [hrd] at hb; cases hb
+    rw [htS i hit] at hi
+    obtain ⟨sc0, hsc0, how0, hnd⟩ := hR.held i r sid' hi hb hw
+    have hsd : sid ≠ sid' := fun e => by
+      subst e
+      rw [hsc] at hsc0; cases hsc0
+      rw [how] at how0
+      subst how0
+      rw [hpr] at hi; cases hi
+      rw [hstr] at hb; cases hb
+    refine ⟨sc0, by rw [esc, Array.getElem?_modify]; simp [hsd, hsc0], how0, fun hcd' => hnd ?_⟩
+    intro c hc' tc htc
+    exact hcd' c hc' tc (by rw [htS c (hne c tc htc)]; exact htc)
+  · -- The flow.
+    rw [efl]
+    rcases hR.fl with e | ⟨e, -, -, -⟩
+    · exact .inl e
+    · exact .inr ⟨e, hS0, hnfS, hpmS⟩
+
 /-- The state in the loop of a quantum of task `c`: the task runs, or the quantum ended
 with a `sleep` or with the end of the task. -/
 def QState (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -1432,8 +1602,24 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       (safe_modify tick s (fun _ s1 => s1 = tick s) rfl) ?_
     rintro _ s1 rfl
     have hR1 := hR.ticked
+    by_cases hsp : (StackInv0 env tys B ann (tick s) ∧ NoFresh (tick s)) ∧ AtSpawn env (tick s)
+    · -- A `spawn` (M10 part 3).
+      refine safe_bind _ _ _ _ _ (spawn_step env tys B ann hP (tick s) hsp.1.1 hsp.1.2 hsp.2 t ht
+        hok.2.2.1 hR1.oth) ?_
+      rintro _ s' ⟨P, G, sid, pt, rfl, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
+        hG, hlt, hna⟩
+      have hnfP := hsp.1.2.keep hcm.conts
+      have hRP := run_after_step hR1.toRunBase rfl (.inl ⟨h0P, hnfP⟩) hcm.steady hOS.1
+        (Others.step' hR1.oth hOS.1 hOS.2.1 hcm.conts.2.2) hOS.2.2 (.inr ⟨h0P, hnfP, hpmP⟩)
+      have hv := hcm.steady.view
+      have hscP : P.scopes = (tick s).scopes := by
+        have e := hcm.1; simp only [schedView, Prod.mk.injEq] at e; exact e.2.2.2.2.2.1
+      have hR' := runInv_spawn hRP h0P hnfP hpmP (by rw [hscP]; exact hsc)
+        (by rw [hv.2.1]; exact how) h0n hpmn hown hG hlt hna
+      exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', by
+        rw [(spawnState_eqs P G sid pt).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ (stackInv_congr hS rfl rfl rfl rfl) t ht
-      (by rw [hok.1]; rfl) hok.2.2.2 hok.2.1 hR.expired hR1.scopes hR1.noBlocked hR1.oth) ?_
+      (by rw [hok.1]; rfl) hok.2.2.2 hok.2.1 hR.expired hR1.scopes hR1.noBlocked hR1.oth hsp) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
     · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg hpf
       have hcur : s'.cur = s.cur := by
