@@ -681,6 +681,15 @@ const LOAD_OUT: Out = "a load that is not in the fragment";
 /// ([`ref_binding`]). A retry reads a place of a `Kept` capture as a place
 /// of the maker ([`Retry::kept`]).
 const ROOTLESS: Out = "a borrow of a local with no root";
+/// The reason of a change of a place that no reference of the mirror can
+/// stand for. A retry gives each handle local of an `rc` group root with
+/// no handle place a group `h.*` ([`Retry::handles`]).
+const NO_REF: Out = "a change of a place with no reference to it";
+/// The reason of a borrow outside the fragment, such as a borrow through an
+/// `Rc` handle in a field (`&(*(*s).h).items`). A retry takes a handle in a
+/// field of a root as a handle of B1rc ([`Retry::handles`],
+/// [`field_handles`]).
+const BORROW_OUT: Out = "a borrow that is not in the fragment";
 /// The reason of a kill at the entry of a variable that is not a version
 /// of a parameter. A retry takes a version of a part of a parameter as a
 /// parameter ([`Retry::parts`]).
@@ -812,6 +821,9 @@ struct VarView<'a> {
     /// A borrow of a place of a `Kept` capture with no dereference is a
     /// borrow of the place of the maker ([`Retry::kept`]).
     kept: bool,
+    /// A load through an `Rc` handle whose owner holds no reference of
+    /// the slot copies a used variable that holds it ([`Retry::handles`]).
+    handles: bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -848,6 +860,11 @@ struct Retry {
     /// The entry of the top body binds a version of a part of a parameter
     /// (`f.cur` of a by-value parameter `f`) as a parameter ([`ENTRY_KILL`]).
     parts: bool,
+    /// Each handle local of an `rc` group root with no handle place gets
+    /// the group `h.*` ([`HANDLE_LABEL`]), so a call that changes the
+    /// group root gets a new reference through each such handle
+    /// ([`handle_temps`], [`NO_REF`]).
+    handles: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -1417,9 +1434,24 @@ fn load_binding(
     };
     let Some(at) = q.proj.iter().position(step) else {
         let srcs = (view.part_srcs)(qb, &above_box(&q));
-        return from_source(f, &srcs, &[], dsts, view)
-            .map(Some)
-            .ok_or(NO_VERSION);
+        if let Some(b) = from_source(f, &srcs, &[], dsts, view) {
+            return Ok(Some(b));
+        }
+        // The slot is in an `rc` object: a used variable that holds a
+        // reference of the object, as the copy of a reference.
+        if view.handles {
+            for &h in view.all_used {
+                if (view.clo)(h) || srcs.contains(&h) {
+                    continue;
+                }
+                if let Some(b @ (_, EmbedInstr::Copy { .. }, More::No)) =
+                    from_source(f, &[h], &[], dsts, view)
+                {
+                    return Ok(Some(b));
+                }
+            }
+        }
+        return Err(NO_VERSION);
     };
     let (pre, post) = q.proj.split_at(at);
     let Some((Proj::Deref(DerefKind::Ref), rest)) = post.split_first() else {
@@ -1734,6 +1766,37 @@ fn ref_binding(
         }
         return rc_borrow(c, *h, rest, dsts, view);
     }
+    // `&(*(*s).h).rest` for a reference `s` to a value with an `Rc` handle
+    // in a field (`Retry::handles`): a borrow through the handle in the
+    // referent of `s` (`field_handles`). The used reference of `s` must
+    // have one group, the root group of the referent.
+    if view.handles {
+        let at = q
+            .proj
+            .iter()
+            .position(|x| matches!(x, Proj::Deref(DerefKind::Rc)))
+            .unwrap_or(0);
+        if let (Some((Proj::Deref(DerefKind::Ref), mid)), Some((_, rest))) = (
+            q.proj.get(..at).and_then(<[Proj]>::split_first),
+            q.proj.get(at..).and_then(<[Proj]>::split_first),
+        ) {
+            if !mid.is_empty() && mid.iter().all(|x| matches!(x, Proj::Field(_))) {
+                let srcs: Vec<usize> = (view.used)(owner)
+                    .into_iter()
+                    .filter(|&v| !(view.clo)(v))
+                    .collect();
+                if let [src] = srcs.as_slice() {
+                    if let [(_, h, path, false, _)] =
+                        (view.group)(*src).unwrap_or_default().as_slice()
+                    {
+                        if path.is_empty() {
+                            return rc_borrow(c, *h, rest, dsts, view);
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some((Proj::Deref(DerefKind::Ref), rest)) = q.proj.split_first() {
         let kinds = proj_kinds(rest).ok_or("a borrow that is not in the fragment")?;
         return Ok(from_source(f, &(view.used)(owner), &kinds, dsts, view));
@@ -1834,6 +1897,82 @@ type RcBorrows = Vec<(usize, usize)>;
 /// group of its handle place for a borrow through an `Rc` handle.
 type NewRef = (EmbedInstr, EmbedGroup, Option<(usize, EmbedGroup)>);
 
+/// The handles of an `rc` object inside an `rc` object (`Rc<Rc<T>>`,
+/// `Retry::handles`). The one handle place of group root `r` is the handle
+/// place `x.*` of the group root `x` of the outer objects: the handle in
+/// each outer object. B1rc has no handle at a group root. If `x` has one
+/// handle `h` (a local, or a root with the handle in a field) and no node
+/// changes a place of `x`, then the handle in the object of `h` keeps its
+/// value while `h` holds that object: `h` holds the inner object too. So `h`
+/// is the handle of `r`, with the group of its own handle place, and a
+/// change or a free of `h` is a change of both objects.
+fn nest_handles(c: &Component, rc_handles: &mut RcHandles) {
+    let f = &c.facts;
+    let id = |p: PlaceId| usize::try_from(f.place(p).root.0).ok();
+    let rc_roots: BTreeSet<usize> = c.emitted.roots.rc_groups().filter_map(id).collect();
+    let changed: BTreeSet<usize> = f.mutates_at.iter().filter_map(|&(_, q)| id(q)).collect();
+    let nested: Vec<(usize, usize)> = rc_handles
+        .iter()
+        .filter_map(|(r, hs)| match hs.as_slice() {
+            [(x, _)] if rc_roots.contains(x) && !changed.contains(x) => Some((*r, *x)),
+            _ => None,
+        })
+        .collect();
+    for (r, x) in nested {
+        let outer = match rc_handles.get(&x).map(Vec::as_slice) {
+            Some([(h, Some(hg))]) if !rc_roots.contains(h) => (
+                *h,
+                EmbedGroup {
+                    root: hg.root,
+                    path: hg.path.clone(),
+                    wild: false,
+                },
+            ),
+            _ => continue,
+        };
+        rc_handles.insert(r, vec![(outer.0, Some(outer.1))]);
+    }
+}
+
+/// The handle places `(*s).h.*` in a field of a root (`Retry::handles`):
+/// each step above the last one (the handle step `.*`) is a field or a
+/// variant payload in the allocation of the root, and the root has no
+/// other handle place. Then the root is the handle of B1rc: a change of
+/// the field is a change of the root group, and the handle place has the
+/// group of the root with one label.
+fn field_handles(c: &Component) -> BTreeSet<PlaceId> {
+    let f = &c.facts;
+    let mut per_root: BTreeMap<weft_facts::RootId, Vec<PlaceId>> = BTreeMap::new();
+    for (hp, _) in c.emitted.roots.handle_groups() {
+        per_root.entry(f.place(hp).root).or_default().push(hp);
+    }
+    per_root
+        .into_values()
+        .filter_map(|hs| match hs.as_slice() {
+            [hp] => Some(*hp),
+            _ => None,
+        })
+        .filter(|&hp| {
+            let steps = &f.place(hp).steps;
+            match steps.split_last() {
+                Some((last, above)) => {
+                    !above.is_empty()
+                        && matches!(last.kind, StepKind::Deref)
+                        && above.iter().all(|s| {
+                            !s.unstable
+                                && !is_wild_step(s)
+                                && matches!(
+                                    s.kind,
+                                    StepKind::Field { .. } | StepKind::Variant { .. }
+                                )
+                        })
+                }
+                None => false,
+            }
+        })
+        .collect()
+}
+
 /// An empty `rc` table.
 const fn no_rc() -> EmbedRc {
     EmbedRc {
@@ -1859,13 +1998,18 @@ fn rc_table(c: &Component, m: &EmbedBody, borrows: &[(usize, usize)]) -> EmbedRc
         }
     }
     let mut handle = vec![None; m.nl];
+    let fields = field_handles(c);
     for (hp, g) in roots.handle_groups() {
         // A handle place right below a root: the handle of a local, or the
-        // handle that a reference parameter points to.
+        // handle that a reference parameter points to. A handle in a field
+        // of a root (`Retry::handles`) only if a node borrows through it.
         let Some(parent) = f.place(hp).parent else {
             continue;
         };
-        if f.place(parent).parent.is_some() {
+        if f.place(parent).parent.is_some()
+            && !(fields.contains(&hp)
+                && id(parent).is_some_and(|h| borrows.iter().any(|&(_, x)| x == h)))
+        {
             continue;
         }
         if let (Some(h), Some(r)) = (id(parent), id(g)) {
@@ -1873,6 +2017,49 @@ fn rc_table(c: &Component, m: &EmbedBody, borrows: &[(usize, usize)]) -> EmbedRc
                 if let Some(x) = handle.get_mut(h) {
                     *x = Some(r);
                 }
+            }
+        }
+    }
+    // A handle local with no handle place that a node borrows through
+    // (`Retry::handles`): the group root of its type.
+    for (hl, g) in roots.local_handles() {
+        if let (Some(h), Some(r)) = (id(hl), id(g)) {
+            if r < m.nl && borrows.iter().any(|&(_, x)| x == h) {
+                if let Some(x @ None) = handle.get_mut(h) {
+                    *x = Some(r);
+                }
+            }
+        }
+    }
+    // A handle of an object inside an object (`nest_handles`): a borrow
+    // through the outer handle `h` of a group root `x` that is the group of
+    // the handle place at the root of the group of `h`. Then `h` is the
+    // handle of `x`, and a group root is the handle of no group.
+    let mut nested = false;
+    for &(n, h) in borrows {
+        let Some(EmbedInstr::BorrowPath { x, .. }) = m.nodes.get(n).map(|d| &d.instr) else {
+            continue;
+        };
+        let Some(Some(outer)) = handle.get(h).copied() else {
+            continue;
+        };
+        let inner = roots.handle_groups().any(|(hp, g)| {
+            f.place(hp)
+                .parent
+                .is_some_and(|q| f.place(q).parent.is_none() && id(q) == Some(outer))
+                && id(g) == Some(*x)
+        });
+        if outer != *x && inner && root.get(outer).copied().unwrap_or(false) {
+            if let Some(e) = handle.get_mut(h) {
+                *e = Some(*x);
+                nested = true;
+            }
+        }
+    }
+    if nested {
+        for (h, e) in handle.iter_mut().enumerate() {
+            if root.get(h).copied().unwrap_or(false) {
+                *e = None;
             }
         }
     }
@@ -2509,6 +2696,39 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(ENTRY_KILL);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A call that changes an `rc` group root with no handle place: a
+        // new reference through each handle local of the type
+        // (`Retry::handles`). That mirror is used only if the check of the
+        // embedding and `accepts` hold for it, and below, if it refines the
+        // facts.
+        let mirror = match mirror {
+            Err(why) if why == NO_REF || why == BORROW_OUT => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        handles: true,
+                        owners: true,
+                        moves: true,
+                        fn_items: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(NO_REF);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -3500,12 +3720,15 @@ fn one_body_with(
     // The handles of the `rc` group roots: for each group root, each handle
     // place `h.*` of a local or of a reference parameter with the root of
     // its handle (B1rc).
-    let mut rc_handles: BTreeMap<usize, Vec<(usize, PlaceId)>> = BTreeMap::new();
+    let mut rc_handles: RcHandles = BTreeMap::new();
+    let fields = field_handles(c);
     for (hp, g) in e.roots.handle_groups() {
         let Some(parent) = f.place(hp).parent else {
             continue;
         };
-        if f.place(parent).parent.is_some() {
+        // A handle in a field of a root (`(*s).h`, `Retry::handles`): the
+        // root is the handle, if it has no other handle place.
+        if f.place(parent).parent.is_some() && !(retry.handles && fields.contains(&hp)) {
             continue;
         }
         let (Ok(h), Ok(r)) = (
@@ -3514,7 +3737,53 @@ fn one_body_with(
         ) else {
             continue;
         };
-        rc_handles.entry(r).or_default().push((h, hp));
+        // The group of the handle place: a group of `h` below its root. A
+        // handle in a field has one label: the field is in the root group.
+        let below_root = f.place(parent).parent.is_none();
+        let hg = match mut_groups.get(&hp) {
+            Some(Ok(g))
+                if g.root == h
+                    && !g.path.is_empty()
+                    && !g.wild
+                    && (below_root || g.path.len() == 1) =>
+            {
+                Some(EmbedGroup {
+                    root: g.root,
+                    path: g.path.clone(),
+                    wild: false,
+                })
+            }
+            _ => None,
+        };
+        rc_handles.entry(r).or_default().push((h, hg));
+    }
+    // An `rc` group root with no handle place: each handle local of its
+    // type gets a group of its own below its root, as the handle place
+    // `h.*` that no place of the facts goes through
+    // (`Retry::handles`).
+    if retry.handles && extra {
+        let mut made: RcHandles = BTreeMap::new();
+        for (hp, g) in e.roots.local_handles() {
+            let (Ok(h), Ok(r)) = (
+                usize::try_from(f.place(hp).root.0),
+                usize::try_from(f.place(g).root.0),
+            ) else {
+                continue;
+            };
+            if rc_handles.contains_key(&r) {
+                continue;
+            }
+            made.entry(r).or_default().push((
+                h,
+                Some(EmbedGroup {
+                    root: h,
+                    path: vec![HANDLE_LABEL],
+                    wild: false,
+                }),
+            ));
+        }
+        rc_handles.extend(made);
+        nest_handles(c, &mut rc_handles);
     }
     // The `rc` group roots: B1rc borrows from them only through a handle.
     let rc_roots: BTreeSet<usize> = e
@@ -3744,6 +4013,32 @@ fn one_body_with(
     // A copy of a whole local that binds a closure value from a used
     // variable that no version of the local is (`whole_clo_copy`).
     let loose_clo = Cell::new(false);
+    // The handle locals that exist before each node (`Retry::handles`): a
+    // borrow through a handle needs the handle in scope (B1rc, `rc_step`).
+    let pre_live: Vec<BTreeSet<usize>> = if retry.handles {
+        let starts: Vec<Option<EmbedInstr>> = nodes
+            .iter()
+            .enumerate()
+            .map(|(n, g)| lifetime(n, keys.get(g).copied()))
+            .collect();
+        let lsuccs: Vec<Vec<usize>> = nodes
+            .iter()
+            .map(|g| {
+                succs
+                    .get(*g)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| local.get(s).copied())
+                    .collect()
+            })
+            .collect();
+        must_live(&starts, &lsuccs, &handle_locals)
+    } else {
+        Vec::new()
+    };
+    // The handle `h` is in scope at node `n`, or no retry asks for it.
+    let in_scope =
+        |n: usize, h: usize| !retry.handles || pre_live.get(n).is_some_and(|l| l.contains(&h));
     for (n, &global) in nodes.iter().enumerate() {
         let mut extra_uses: Vec<usize> = Vec::new();
         // A use of two versions of one local: a join of the paths that give
@@ -3902,6 +4197,7 @@ fn one_body_with(
                 joins: retry.joins,
                 owners: retry.owners,
                 kept: retry.kept,
+                handles: retry.handles,
             };
             let cands: Vec<usize> = k
                 .iter()
@@ -4165,7 +4461,14 @@ fn one_body_with(
                                     arg_temps = true;
                                     vec![(instr, g, None)]
                                 } else {
-                                    let made = handle_temps(t, m, mut_groups, &rc_handles);
+                                    // A handle that the call moves gets a
+                                    // reference to itself instead (below).
+                                    let moved = moved_handles.get(&global);
+                                    let made = handle_temps(t, m, mut_groups, &rc_handles, &|h| {
+                                        in_scope(n, h)
+                                            && !(retry.handles
+                                                && moved.is_some_and(|x| x.contains(&h)))
+                                    });
                                     if made.is_empty() {
                                         return Err(why);
                                     }
@@ -4481,16 +4784,17 @@ fn one_body_with(
     let handle_places: BTreeMap<usize, EmbedGroup> = rc_handles
         .values()
         .flatten()
-        .filter_map(|&(h, hp)| match mut_groups.get(&hp) {
-            Some(Ok(g)) if g.root == h && !g.path.is_empty() && !g.wild => Some((
-                h,
-                EmbedGroup {
-                    root: g.root,
-                    path: g.path.clone(),
-                    wild: false,
-                },
-            )),
-            _ => None,
+        .filter_map(|(h, hg)| {
+            hg.as_ref().map(|g| {
+                (
+                    *h,
+                    EmbedGroup {
+                        root: g.root,
+                        path: g.path.clone(),
+                        wild: false,
+                    },
+                )
+            })
         })
         .collect();
     // A `Copy` node of a `multi` resume that ends a reference through an
@@ -4507,18 +4811,22 @@ fn one_body_with(
         (&rc_handles, &handle_places),
     );
     rc_borrows.extend(copy_rc.iter().copied());
-    let frames = if extra {
+    let mut frames = if extra {
         frame_binds(
             &mut out,
             &mut ends,
             (&keys, nodes),
             &group_of,
             (&rc_roots, &handle_places),
+            retry
+                .handles
+                .then_some((&rc_handles, &in_scope as &dyn Fn(usize, usize) -> bool)),
         )
     } else {
         FrameBinds::default()
     };
     let frame_bound = !frames.bound.is_empty();
+    rc_borrows.append(&mut frames.rc);
     // An end of a variable that is not a version: the node gives the
     // variable a value that the mirror does not follow (for example the
     // start of a local, which ends the parts of its old value). The mirror
@@ -4768,6 +5076,13 @@ fn one_body_with(
     if reentered {
         temp_gens(&mut out, &groups, &clos, fresh_end);
     }
+    // A copy of a reference through a handle (`Retry::handles`): the
+    // destination gets the group of each handle place of the source too
+    // (`handle_copies`), and each node gets the invalidations of its
+    // instruction in its `gen` facts (a `Free` of the handle).
+    if retry.handles {
+        handle_copies(&out, &mut groups, &handle_places);
+    }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
     let mut m = EmbedBody {
         nodes: out,
@@ -4780,7 +5095,7 @@ fn one_body_with(
     // A change that B1 states with more invalidations than the checker
     // (`coarse`): each node gets the invalidations of its instruction in
     // its `gen` facts (`coarse_gens`). The guard below decides the body.
-    if coarse.is_some() {
+    if coarse.is_some() || retry.handles {
         coarse_gens(&mut m);
     }
     // A variable of joined versions has the facts of each version. The
@@ -5708,6 +6023,7 @@ fn frame_binds<'g>(
     (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
     (rc_roots, handle_places): (&BTreeSet<usize>, &BTreeMap<usize, EmbedGroup>),
+    through: Option<Through<'_>>,
 ) -> FrameBinds {
     let mut res = FrameBinds::default();
     let rets: Vec<usize> = nodes
@@ -5720,11 +6036,23 @@ fn frame_binds<'g>(
         if !matches!(out.get(n).map(|d| &d.instr), Some(EmbedInstr::Nop)) {
             continue;
         }
-        let read: Vec<usize> = ends
+        let mut read: Vec<usize> = ends
             .iter()
             .filter(|&&(m, v)| m == n && !ends_unread(out, &[(m, v)]))
             .map(|&(_, v)| v)
             .collect();
+        // A variable with only groups of `rc` group roots (a version of a
+        // slot in an `rc` object, `Retry::handles`) that a later node kills
+        // again: that later kill binds it, so this node does not.
+        if through.is_some() {
+            let first = last_kill_of_call(out, ends, (keys, nodes), n, &read);
+            let rc_only = |v: usize| {
+                group_of(v).is_some_and(|gs| {
+                    !gs.is_empty() && gs.iter().all(|g| rc_roots.contains(&g.root))
+                })
+            };
+            read.retain(|&v| !(rc_only(v) && killed_after(out, first, v)));
+        }
         let Some(&rep) = read.first() else {
             continue;
         };
@@ -5754,15 +6082,28 @@ fn frame_binds<'g>(
         }
         // The borrow: a group that is not of a handle local or of an `rc`
         // group root.
-        let Some(at) = union
+        let plain = union
             .iter()
             .find(|g| !rc_roots.contains(&g.root) && !handle_places.contains_key(&g.root))
-            .or_else(|| union.iter().find(|g| !rc_roots.contains(&g.root)))
-        else {
-            continue;
-        };
-        let instr = borrow_of(rep, at.root, at.path.clone());
+            .or_else(|| union.iter().find(|g| !rc_roots.contains(&g.root)));
         let at_node = last_kill_of_call(out, ends, (keys, nodes), n, &read);
+        let instr = match (plain, through) {
+            (Some(at), _) => borrow_of(rep, at.root, at.path.clone()),
+            // Only groups of `rc` group roots (`Retry::handles`): a borrow
+            // through a handle of the root of a group that is not a
+            // wildcard group (B1rc), with the group of its handle place.
+            (None, Some((handles, in_scope))) => {
+                let Some((h, hg, x, path)) =
+                    rc_bind(out, &union, &read, at_node, handles, in_scope)
+                else {
+                    continue;
+                };
+                union.push(hg);
+                res.rc.push((at_node, h));
+                EmbedInstr::BorrowPath { dst: rep, x, path }
+            }
+            (None, None) => continue,
+        };
         for &o in read.iter().skip(1) {
             for d in out.iter_mut() {
                 subst_var(d, o, rep);
@@ -5778,9 +6119,121 @@ fn frame_binds<'g>(
     res
 }
 
+/// The destination of each `Copy` and `Load` gets each group of a handle
+/// place (`handle_places`) that the source (the held reference of a load)
+/// has (`Retry::handles`). B1rc reads a group of an `rc` group root only
+/// with the group of a handle place in the same set (`wit`), so a copy of
+/// a reference into an `rc` object keeps the handle. More groups make the
+/// copy stricter: a change of the handle invalidates it.
+fn handle_copies(
+    out: &[EmbedNode],
+    groups: &mut [Vec<EmbedGroup>],
+    handle_places: &BTreeMap<usize, EmbedGroup>,
+) {
+    let is_handle = |g: &EmbedGroup| {
+        handle_places
+            .get(&g.root)
+            .is_some_and(|h| h.path == g.path && !g.wild)
+    };
+    loop {
+        let mut changed = false;
+        for d in out {
+            let (dst, src) = match d.instr {
+                EmbedInstr::Copy { dst, src } => (dst, src),
+                EmbedInstr::Load { dst, held, .. } => (dst, held),
+                _ => continue,
+            };
+            let add: Vec<EmbedGroup> = groups
+                .get(src)
+                .into_iter()
+                .flatten()
+                .filter(|g| is_handle(g))
+                .filter(|g| {
+                    !groups
+                        .get(dst)
+                        .is_some_and(|x| x.iter().any(|y| y.root == g.root && y.path == g.path))
+                })
+                .map(|g| EmbedGroup {
+                    root: g.root,
+                    path: g.path.clone(),
+                    wild: false,
+                })
+                .collect();
+            if let Some(x) = groups.get_mut(dst).filter(|_| !add.is_empty()) {
+                x.extend(add);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// A node after node `at` kills variable `v` (the walk starts at the
+/// successors of `at`).
+fn killed_after(out: &[EmbedNode], at: usize, v: usize) -> bool {
+    let mut seen = vec![false; out.len()];
+    let mut work: Vec<usize> = out.get(at).map_or_else(Vec::new, |d| d.succs.clone());
+    while let Some(m) = work.pop() {
+        match seen.get_mut(m) {
+            Some(s) if !*s => *s = true,
+            _ => continue,
+        }
+        let Some(d) = out.get(m) else {
+            continue;
+        };
+        if d.kill.contains(&v) {
+            return true;
+        }
+        work.extend(d.succs.iter().copied());
+    }
+    false
+}
+
+/// The borrow through a handle for [`frame_binds`] (`Retry::handles`):
+/// the first group of `union` that is not a wildcard group and whose root is
+/// an `rc` group root, and a handle of that root with a group of its handle
+/// place, in scope at `at` and at each node that reads a variable of `read`.
+/// Gives the handle, the group of its handle place, the group root and the
+/// path.
+fn rc_bind(
+    out: &[EmbedNode],
+    union: &[EmbedGroup],
+    read: &[usize],
+    at: usize,
+    handles: &RcHandles,
+    in_scope: &dyn Fn(usize, usize) -> bool,
+) -> Option<(usize, EmbedGroup, usize, Vec<u32>)> {
+    let readers: Vec<usize> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| read.iter().any(|v| d.uses.contains(v)))
+        .map(|(m, _)| m)
+        .collect();
+    for g in union.iter().filter(|g| !g.wild) {
+        for (h, hg) in handles.get(&g.root).map_or(&[][..], Vec::as_slice) {
+            let Some(hg) = hg else { continue };
+            if in_scope(at, *h) && readers.iter().all(|&m| in_scope(m, *h)) {
+                let hg = EmbedGroup {
+                    root: hg.root,
+                    path: hg.path.clone(),
+                    wild: false,
+                };
+                return Some((*h, hg, g.root, g.path.clone()));
+            }
+        }
+    }
+    None
+}
+
 /// The handles of each `rc` group root: each handle local with its handle
 /// place `h.*`.
-type RcHandles = BTreeMap<usize, Vec<(usize, PlaceId)>>;
+type RcHandles = BTreeMap<usize, Vec<(usize, Option<EmbedGroup>)>>;
+
+/// The label of the group `h.*` of a handle local `h` with no handle
+/// place in the facts (`Retry::handles`). No path of the facts has it.
+const HANDLE_LABEL: u32 = u32::MAX;
 
 /// The references through an `Rc` handle that a `Copy` node of a `multi`
 /// resume binds again (B1rc). The copy of the frames gives each handle of
@@ -5816,7 +6269,7 @@ fn copy_rc_binds<'g>(
         let found = [(a, b), (b, a)].into_iter().find_map(|(hg, og)| {
             let (&h, _) = handle_places.iter().find(|(_, p)| same(hg, p))?;
             let of_root = rc_handles.get(&og.root)?;
-            (!og.wild && !og.path.is_empty() && of_root.iter().any(|&(x, _)| x == h))
+            (!og.wild && !og.path.is_empty() && of_root.iter().any(|(x, _)| *x == h))
                 .then(|| (h, og.root, og.path.clone()))
         });
         let Some((h, x, path)) = found else { continue };
@@ -5998,6 +6451,64 @@ fn copy_clo_binds<'g>(
     res
 }
 
+/// The locals of `known` that exist before each node on each path from the
+/// entry (node 0), with the `Alloc` and `Free` of `starts`
+/// (`Retry::handles`). A local that some node starts does not exist at the
+/// entry; each other local of `known` exists there. At a join, a local
+/// exists only if it exists on each edge into the node. A node that no path
+/// reaches has no local.
+fn must_live(
+    starts: &[Option<EmbedInstr>],
+    succs: &[Vec<usize>],
+    known: &BTreeSet<usize>,
+) -> Vec<BTreeSet<usize>> {
+    let started: BTreeSet<usize> = starts
+        .iter()
+        .filter_map(|i| match i {
+            Some(EmbedInstr::Alloc { x }) => Some(*x),
+            _ => None,
+        })
+        .collect();
+    let nn = starts.len();
+    let mut before: Vec<Option<BTreeSet<usize>>> = vec![None; nn];
+    if nn == 0 {
+        return Vec::new();
+    }
+    if let Some(b) = before.get_mut(0) {
+        *b = Some(known.difference(&started).copied().collect());
+    }
+    let mut work = vec![0usize];
+    while let Some(n) = work.pop() {
+        let Some(Some(cur)) = before.get(n).cloned() else {
+            continue;
+        };
+        let mut after = cur;
+        match starts.get(n) {
+            Some(Some(EmbedInstr::Alloc { x })) => {
+                after.insert(*x);
+            }
+            Some(Some(EmbedInstr::Free { x })) => {
+                after.remove(x);
+            }
+            _ => {}
+        }
+        for &s in succs.get(n).map_or(&[][..], Vec::as_slice) {
+            let Some(slot) = before.get_mut(s) else {
+                continue;
+            };
+            let next = match slot {
+                None => after.clone(),
+                Some(old) => old.intersection(&after).copied().collect(),
+            };
+            if slot.as_ref() != Some(&next) {
+                *slot = Some(next);
+                work.push(s);
+            }
+        }
+    }
+    before.into_iter().map(Option::unwrap_or_default).collect()
+}
+
 /// The node of the call of `Ret` node `n` that binds the variables `read`
 /// ([`frame_binds`]). The facts can kill them again after the `Ret` node,
 /// at the `FrameEnd` node of the call (a call that stores references into
@@ -6040,6 +6551,10 @@ fn last_kill_of_call(
     at
 }
 
+/// The handles of each `rc` group root and the test that handle `h` is in
+/// scope at node `n` ([`frame_binds`], `Retry::handles`).
+type Through<'a> = (&'a RcHandles, &'a dyn Fn(usize, usize) -> bool);
+
 /// The result of [`frame_binds`].
 #[derive(Default)]
 struct FrameBinds {
@@ -6047,6 +6562,9 @@ struct FrameBinds {
     bound: Vec<(usize, Vec<EmbedGroup>)>,
     /// The merged variables, each with the variable that stands for it.
     merged: Vec<(usize, usize)>,
+    /// The nodes that bind through an `Rc` handle, each with the handle
+    /// (`Retry::handles`).
+    rc: Vec<(usize, usize)>,
 }
 
 /// The reference variable `from` of node `d` is the variable `to`: in its
@@ -6115,18 +6633,19 @@ fn handle_temps(
     t: usize,
     m: PlaceId,
     mut_groups: &BTreeMap<PlaceId, Result<EmbedGroup, Out>>,
-    handles: &BTreeMap<usize, Vec<(usize, PlaceId)>>,
+    handles: &RcHandles,
+    in_scope: &dyn Fn(usize) -> bool,
 ) -> Vec<(EmbedInstr, EmbedGroup, usize, EmbedGroup)> {
     let Some(Ok(g)) = mut_groups.get(&m) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for &(h, hp) in handles.get(&g.root).map_or(&[][..], Vec::as_slice) {
-        let Some(Ok(hg)) = mut_groups.get(&hp) else {
+    for (h, hg) in handles.get(&g.root).map_or(&[][..], Vec::as_slice) {
+        let (h, Some(hg)) = (*h, hg) else {
             return Vec::new();
         };
-        if hg.root != h || hg.path.is_empty() || hg.wild {
-            return Vec::new();
+        if !in_scope(h) {
+            continue;
         }
         out.push((
             EmbedInstr::BorrowPath {

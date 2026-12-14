@@ -118,7 +118,13 @@ use weft_sema::Options;
 /// body 1 of `130_task_locals` `task_reads_kept`).
 /// A version of a part of a parameter at the entry as a parameter brought
 /// in one more (`73_immovable` `param_frame_set`).
-const BORROWING_BODIES: usize = 5006;
+/// An `Rc` handle in a field of a root, a handle local with no handle
+/// place, and the outer handle of `Rc<Rc<T>>` as handles of B1rc brought
+/// in 3 more (`33_rc_deps` `group_ret_s` and `receiver_field`,
+/// `184_rc_handle_copy` `main`).
+/// A binding right after a call that changes the root of a load brought in
+/// one more (`179_r3rt2_match_through_ref` `element_ref_ok`).
+const BORROWING_BODIES: usize = 5010;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -225,7 +231,10 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A version of a part of a parameter at the entry brought in one more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4754;
+/// More handles of B1rc brought in 3 more (as for `BORROWING_BODIES`).
+/// A binding right after a call brought in one more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4758;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -263,8 +272,10 @@ const PROVED_BODIES: usize = 4754;
 /// one more with a `resume` that passes up only what the handled body can
 /// do,
 /// three more with the test of a variant of a `Kept` capture,
-/// one more with a version of a part of a parameter at the entry).
-const PROVED_FUNCTIONS: usize = 2355;
+/// one more with a version of a part of a parameter at the entry,
+/// three more with more handles of B1rc,
+/// one more with a binding right after a call).
+const PROVED_FUNCTIONS: usize = 2359;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -360,7 +371,12 @@ const PROVED_FUNCTIONS: usize = 2355;
 /// and body 1 of `130_task_locals` `task_reads_kept` out.
 /// A version of a part of a parameter at the entry as a parameter moved
 /// `73_immovable` `param_frame_set` out.
-const GAP_BODIES: usize = 13;
+/// More handles of B1rc (a handle in a field, a handle local with no
+/// handle place, the outer handle of `Rc<Rc<T>>`) moved `33_rc_deps`
+/// `group_ret_s` and `receiver_field` and `184_rc_handle_copy` `main` out.
+/// A binding right after a call that changes the root of a load moved
+/// `179_r3rt2_match_through_ref` `element_ref_ok` out.
+const GAP_BODIES: usize = 9;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

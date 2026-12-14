@@ -21,7 +21,7 @@
 //!   the home of that root, or it can change the storage of that root;
 //! - each node that binds a variable whose home is a root that a load reads
 //!   has a store into that root, or comes right after calls that can change
-//!   the storage of that root ([`spec_after_call`]). A call changes the
+//!   the storage of that root (`spec_after_call`). A call changes the
 //!   storage behind a mutable argument (`v.push(x)`), but the IR has no
 //!   store of the new value. The glue names the value that the call left
 //!   in the cell with a binding at the next node.

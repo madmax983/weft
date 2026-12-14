@@ -94,6 +94,23 @@ fn touches(b: &EmbedBody, n: usize, x: usize) -> bool {
     args.iter().any(|&(v, m)| m && root_at(v))
 }
 
+/// Node `n` of mirror `b` comes right after calls that can change the
+/// storage of root `x` (`ir_stores::spec_after_call`): it is not the entry,
+/// and each node with an edge into it is a call that `touches` the root.
+fn after_call(b: &EmbedBody, n: usize, x: usize) -> bool {
+    n != 0
+        && b.nodes.iter().enumerate().all(|(p, d)| {
+            !d.succs.contains(&n)
+                || (matches!(
+                    d.instr,
+                    EmbedInstr::Call { .. }
+                        | EmbedInstr::CallRet { .. }
+                        | EmbedInstr::Invoke { .. }
+                        | EmbedInstr::CallClo { .. }
+                ) && touches(b, p, x))
+        })
+}
+
 /// The store `s` of mirror `b` with the homes `homes` is a binding of a
 /// variable with its home, or a node that changes its root.
 fn covered(b: &EmbedBody, homes: &[Option<usize>], s: &IrStore) -> bool {
@@ -397,7 +414,8 @@ fn load_roots(b: &EmbedBody) -> BTreeSet<usize> {
 /// the mirror does not explain:
 ///
 /// - the list loses the stores at a node that binds a variable with the
-///   home of a load root;
+///   home of a load root (but not at a node right after calls that can
+///   change that root, `spec_after_call`: the check needs no store there);
 /// - the list gets a store at a node that can write each root, at a node
 ///   that does not change a load root and binds no variable with that home.
 #[test]
@@ -462,7 +480,10 @@ fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
                 for n in 0..b.nodes.len() {
                     // Drop the stores at a node that binds a variable with
                     // the home of a load root.
-                    if roots.iter().any(|&x| binds_home(n, x)) {
+                    if roots
+                        .iter()
+                        .any(|&x| binds_home(n, x) && !after_call(b, n, x))
+                    {
                         let less: Vec<VStore> =
                             st.iter().filter(|s| s.node != n).copied().collect();
                         dropped += 1;
