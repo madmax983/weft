@@ -1122,7 +1122,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
   | .Handle h dest _ _ => handleB env tys bs bd h dest
   | .Scope sc dest _ _ => scopeB env tys bs bd sc dest
   | .Perform cap op args dest _ _ => performB env tys bs bd i cap op args dest
-  | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) none _ =>
+  | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) _ _ =>
     py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&
       freeOf (targets tys bd) i x
   | _ => true
@@ -1379,7 +1379,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk, callB] at this
     exact scopeB_sound this
-  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 site y x n hk
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 site y x dest n hk
     obtain ⟨bd', hbd', -, -, -, -, hcall⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     simp only [anno, hbd] at hc0 hi0

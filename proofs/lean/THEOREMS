@@ -366,3 +366,15 @@ Weft.Safety.SchedN.live
 Weft.Safety.schedRoundN
 Weft.Safety.runAllN
 Weft.Safety.sched_start
+Weft.Safety.run_dead_task
+Weft.Safety.own_store_task
+Weft.Safety.TsksAt.cast
+Weft.Safety.Frag.noTskAtRet
+Weft.Safety.entryC_noTsk
+Weft.Safety.entryCRun_noTsk
+Weft.Safety.ArgR.tskVal
+Weft.Safety.storeCell_alloc
+Weft.Safety.spawn_dest_comm
+Weft.Safety.run_spawnTask
+Weft.Safety.run_spawn_dest
+Weft.Safety.store_tsk_inv

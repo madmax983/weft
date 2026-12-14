@@ -48,9 +48,12 @@ theorem vtyOf_lin {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
               · simp [Option.map_eq_some_iff] at h
             · simp [Option.map_eq_some_iff] at h
             · split at h
-              · cases h
-              · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
-                  (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · split at h
+                · cases h
+                · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+                    (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
           | true =>
             simp only [hd, hl, ↓reduceIte] at h
             split at h
@@ -60,7 +63,10 @@ theorem vtyOf_lin {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 obtain ⟨_, _, rfl, _⟩ := h
                 exact ⟨args, d, rfl, hd, hl⟩
             · simp at h
-            · simp at h
+            · split at h
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · simp at h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 

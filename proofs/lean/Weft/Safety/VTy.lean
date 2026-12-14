@@ -301,16 +301,18 @@ def vtyOf : Nat → STy → Option VTy
           (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
             (.enm a)
         | .Extern .. =>
-          if d.linear then none else
+          -- A task handle is linear (it must be joined or detached), but its shape is
+          -- `tsk` (M10 part 3, step 3d.4).
+          if d.lang == some .Task then
+            match argEnv with
+            | [e] => (vtyOf n e).map .tsk
+            | _ => none
+          else if d.linear then none else
           if d.lang == some .String then some .str
           else if d.lang == some .Duration then some .dur
           else if d.lang == some .Vec then
             match argEnv with
             | [e] => (vtyOf n e).map .vec
-            | _ => none
-          else if d.lang == some .Task then
-            match argEnv with
-            | [e] => (vtyOf n e).map .tsk
             | _ => none
           else none
       | none => none

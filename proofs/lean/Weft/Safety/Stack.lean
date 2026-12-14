@@ -265,7 +265,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   spawn : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
-    ∀ site y x n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) none n →
+    ∀ site y x dest n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n →
     (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
       EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
       vecEnv tys c = false) ∧

@@ -279,7 +279,10 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
               · cases h
               · simp [Option.map_eq_some_iff] at h
             · simp at h
-            · simp at h
+            · split at h
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · simp at h
           | false =>
             simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
             split at h
@@ -290,9 +293,12 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 exact ⟨args, d, rfl, hd, hl⟩
             · simp [Option.map_eq_some_iff] at h
             · split at h
-              · cases h
-              · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
-                  (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · split at h
+                · cases h
+                · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+                    (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
@@ -321,7 +327,10 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
               · cases h
               · simp [Option.map_eq_some_iff] at h
             · simp at h
-            · simp at h
+            · split at h
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · simp at h
           | false =>
             simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
             split at h
@@ -332,9 +341,12 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
               obtain ⟨_, _, rfl, _⟩ := h
               exact ⟨args, rfl⟩
             · split at h
-              · cases h
-              · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
-                  (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · split at h
+                · cases h
+                · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+                    (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 

@@ -268,6 +268,12 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Spawn _ (.Copy ⟨y, py⟩) (.Move ⟨x, px⟩) none _ =>
     py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty && fnOf tys bd x && i.has x &&
       x != y
+  -- A `spawn` that stores the task handle in a whole task handle local (M10 part 3, step
+  -- 3d.4): the local is not the scope local, not the function local, and not an
+  -- environment local.
+  | .Spawn _ (.Copy ⟨y, py⟩) (.Move ⟨x, px⟩) (some ⟨l, pl⟩) _ =>
+    py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty && fnOf tys bd x && i.has x &&
+      x != y && pl.isEmpty && tskOf tys bd l && l != x && l != y && !isEnvL bd l
   -- A `resume` of a whole continuation local with a value (M9 step B.2): the argument has
   -- a shape, and the result goes to a whole local.
   | .Resume ⟨kl, pk⟩ arg dest _ _ =>

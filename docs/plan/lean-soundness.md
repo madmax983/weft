@@ -1943,6 +1943,36 @@ each scope are kept) replaces the scope size argument of the frame rules.
   `.task t` with `t` a child of a scope that the frame can reach, and the handle of
   `t` is live and not in `droppedTasks` (`HandleAt`). `join` needs it.
 
+**As built (step 3d.4).** The design changed in these points:
+- *Cells that hold a handle.* `freeBufs` and `NoTask` are not used. `OwnInv.tree` is a
+  disjunction: the cell holds a tree of buffers (as before), or it holds `.task t` and
+  owns no buffer. `own_store` takes this disjunction (`own_store_task`).
+- *`CellVal`.* The 5th case is `tskOf l ∧ ∃ t, v = .task t`. `NoLin (.task t)` is false,
+  so a handle is never in the other cases.
+- *`FrameInv.tsks`* (`TsksAt`, a structure with three fields): `held` (a local with
+  `tskOf` and a value holds `.task t`), `cell` (a cell that holds a task is a cell of a
+  handle local of the frame), `val` (the cell of a handle local holds a flat value or a
+  task). `TsksAt.cast` moves it over a step that keeps the locals and the cells.
+- *Fragment.* Three new fields of `Frag`: `tret` (the result local is not a handle
+  local), `tentry` (no entry local is a handle local; `entryC_noTsk`,
+  `entryCRun_noTsk`), `tedges` (the cell annotation keeps the handle locals on each
+  edge). `plainL` asks `!tskOf l`. `callFrag` accepts `dest = some ⟨l, []⟩` with
+  `tskOf l`, `l ≠ x`, `l ≠ y` and `isEnvL l = false`.
+- *Machine state.* `spawnState` takes the list `ds` of dropped handles
+  (`droppedTasks := ds ++ _`): `[]` with no destination, the old task of the cell with
+  a destination. `Spawned` has `∃ ds`.
+- *The step.* `run_spawn_dest` runs a spawn with a destination in the order "run the
+  task part, then store the handle" (`spawn_dest_comm`, `run_spawnTask`,
+  `run_dropVal_ft`, `storeCell_alloc`). `store_tsk_inv` gives the frame invariant after
+  the store. `spawn_step` proves both forms with one generic part after the store.
+- *A bug of the check.* `Task` is a linear extern type, and `vtyOf` gave `none` for each
+  linear extern before it looked at `lang = Task`. So `tskOf` was always false and the
+  fragment had no handle local. `vtyOf` now looks at `Task` first.
+- *Counts.* 377 theorems; mutations `m10u` to `m10z` (`m10s`, `m6n`, `m7zzc` changed).
+  The yield on the accepted corpus is the same (711 scalar, 466 program): each program
+  with a handle local also has a `join` (`weftir why`: "term join", 17 bodies), which is
+  the next step (3f).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
