@@ -16497,6 +16497,50 @@ Coverage (on main 5fe1f85e, after #324): borrowing 5009 to 5010, both
 disagreements. Verus: `weft-verified` 1073 to 1076, `proofs/link` 1855
 to 1860.
 
+### A late binding of a copy (track P)
+
+`117_late_nested` `main` was in the bucket "a result with no argument above
+it, with groups that the entry does not give". `let h = Holder { f: noop }`
+copies a closure value into `h.f`. The closure variable of `h` has the
+groups of the captures that `store_param(&h, &a, &b)` stores into it later,
+and the roots `a` and `b` start after the copy. A binding at the copy
+cannot hold references into locals that do not exist yet.
+
+Glue behind the guard (`Retry::late`, `factgen/embed.rs`), in the retry of
+that reason: the copy node becomes a `Nop`, and the binding is a choice of
+borrows of the groups right before the first node that can read or change
+the value (`late_borrows`). The walk from the copy follows the only
+successor of each node, through `Nop`, `Alloc` and `Free` nodes only. It
+stops at a node that uses or kills the variable, that borrows, starts or
+ends the root of its local, or that has `gen` facts. Each root of the
+groups must start on the walk. The retry mirror is used only if
+`embed_errors` is empty, `accepts` holds and the mirror refines the facts.
+
+Verus change (`ir_refine::spec_quiet`): the new node kills the variable at
+a place where the facts do not kill it. The check now also allows a kill
+of a mapped variable `v` on the walk to node `q` of the facts when `v` is
+valid at `q` in the facts (`spec_f_valid`: `q` is not in the least
+fixpoint of the `invalid` rules of `v`). The exec check
+`fact_valid_at` runs the verified `dataflow::propagate`. In
+`proofs/link` (`refine_link.rs`), `lemma_closed_mapped` now gives a closed
+set cut to the least fixpoint (`lemma_lfp_closed`): a walk that ends where
+`v` is valid does not reach a node of the fixpoint. `thm_refines_sound`
+does not change. Mutations fv1, fv2, fv3 are caught. weft-verified 1073
+to 1074, link 1855 to 1857 (borrowing 431, effects 210 do not change).
+
+Corpus diff: only `117_late_nested` `main` changes (gap to proved).
+
+Test: `a_late_copy_borrows_the_groups_where_they_start`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no late borrow, the
+mirror does not hold or does not refine the facts.
+
+Coverage (on main 840d782c): borrowing 5038 to 5039, both 4782 to 4783,
+functions 2372 to 2373, the soundness gap 7 to 6. 0 disagreements.
+With main 97d8aac8 (#326, #330) merged in: borrowing 5041, effects 5267,
+both 4785, functions 2374, the soundness gap 4.
+With main 1f352011 (#327) merged in: borrowing 5042, effects 5267, both
+4786, functions 2375, the soundness gap 3; weft-verified 1077, link 1862.
+
 ### A clause that moves a value of the site and binds it again (track P)
 
 A false positive of the checker. A clause moves a linear value of the site
@@ -16593,7 +16637,8 @@ effects 5283, both 4797, functions 2381, the soundness gap 6. With main 97d8aac8
 1f352011 (#327) merged in: borrowing 5068, effects 5284, both 4801,
 functions 2384, the soundness gap 4. With the cases of two clauses at one
 call node (`mixed`, `both_swap`): borrowing 5075, effects 5289, both 4806,
-functions 2386, the soundness gap 4.
+functions 2386, the soundness gap 4. With main 95030159 (#331) merged in: borrowing
+5076, effects 5289, both 4807, functions 2387, the soundness gap 3.
 
 ## 7. Estimates and risks
 
