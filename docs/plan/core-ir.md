@@ -16329,6 +16329,40 @@ changes. Coverage (on main after #317): the soundness gap 22 to 21, and
 borrowing 5031, effects 5267, both 4775, functions 2365, the soundness gap
 12. 0 disagreements.
 
+### Closure values of a part that a `Kept` capture reads (track P)
+
+`177_o3_5_field_closure_tasks` `ok_field_assigned` was in the bucket "a
+closure value that captures a closure value". The task closure
+`|| { let g = h.f; g() }` captures `h` (`Kept`), and the part `h.f`
+holds the closure value `|| v.push(2)`. The facts have a variable for the
+part `h.f`, and the maker and the spawn use it. A closure value that a
+`Kept` capture reads is not a captured reference of the maker
+(`kept_sources`), but the check took only a closure variable of a whole
+local (`S`), not of a part (`H`).
+
+Glue behind the guard (`Retry::kept_parts`, `factgen/embed.rs`), in the
+retry of that reason: the local of a part with a variable of its own is
+the local of its closure variable (`clo_local`). Then the maker does not
+capture it, and each run of the maker family gets it as a closure value
+too (`kept_runs_add`, `kept_runs_ok`): the spawn passes the captured
+references of `h.f`. The retry mirror is used only if `embed_errors` is
+empty, `accepts` holds and the mirror refines the facts. No model change
+and no new theorem.
+
+Corpus diff: only `ok_field_assigned` (gap to proved),
+`bad_field_assigned` (W0405) and `71_closure_modes` `rc_assigned_to_field`
+(W0401) change (out to proved).
+
+Test: `a_kept_capture_of_a_local_reads_the_closure_value_of_its_part`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no closure value of
+`h.f` at the run, the mirror does not hold or does not refine the facts.
+A read of a reference into `v` after the run (`bad_ref`) stays W0301.
+
+Coverage (on main 5fe1f85e): borrowing 5009 to 5012, both 4757 to 4760,
+functions 2358 to 2361, the soundness gap 10 to 9. 0 disagreements.
+With main 4db46338 (#323) merged in: borrowing 5037, effects 5267, both
+4781, functions 2371, the soundness gap 8.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
