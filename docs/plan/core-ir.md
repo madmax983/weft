@@ -16125,6 +16125,38 @@ functions 2347 to 2350, the soundness gap 19 to 17. 0 disagreements.
 With main 50709bcc (#317) merged in: effects 5246, both 4749, functions
 2351, the soundness gap 16.
 
+### Tests of a variant of a `Kept` capture (track P)
+
+Body 2 of `177_o3_5_field_closure_tasks` `ok_opt_field` and body 1 of
+`130_task_locals` `task_reads_kept` were in the bucket "a borrow of a local
+with no root". A closure body tests a variant of a value that it captures
+`Kept`: `match h.f { Some(g) => .. }` tests `env.k.f`, and `match o`
+tests `env.k`. The test binds its `W` variable as a borrow of the tested
+place. The environment local of a closure body has no root, but the facts
+borrow the place `src.f.Some` of the root of the captured variable `src`
+of the maker. A `Kept` capture is the cell of `src`, so `env.k.rest` (no
+dereference) is the value of `src.rest` when the closure runs.
+
+Glue behind the guard (`Retry::kept`, `factgen/embed.rs`), in the retry of
+that reason: `ref_binding` reads a place with no dereference through the
+`Kept` captures (`value_through_captures`), so the test is a `Borrow` of
+the root of `src`. The retry mirror is used only if `embed_errors` is
+empty, `accepts` holds and the mirror refines the facts. No model change
+and no new theorem.
+
+Corpus diff: only body 2 of `ok_opt_field`, `bad_opt_field` (W0405 at
+another body) and `132_scope_escape` `in_option` (W0405), and body 1 of `task_reads_kept` change (proved).
+
+Test: `the_test_of_a_kept_capture_borrows_the_place_of_the_maker`
+(`crates/weft-check/tests/embed.rs`). Mutation: with a borrow of another
+root at the test, the mirror does not refine the facts. A change of `v`
+before a run of the tested closure value (`kept_changed`) stays W0301.
+
+Coverage (on gap23): borrowing 5001 to 5005, both 4748 to 4752,
+functions 2350 to 2353, the soundness gap 17 to 15. 0 disagreements.
+With main 50709bcc (#317) merged in: effects 5246, both 4753, functions
+2354, the soundness gap 14.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

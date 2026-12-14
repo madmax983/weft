@@ -665,6 +665,10 @@ const NOT_IN_FRAGMENT: Out = "a binding that is not in the fragment";
 /// A retry follows a load through a `Box` or an `Rc` handle
 /// ([`Retry::owners`]).
 const LOAD_OUT: Out = "a load that is not in the fragment";
+/// The reason of a borrow of a local that has no root in the facts
+/// ([`ref_binding`]). A retry reads a place of a `Kept` capture as a place
+/// of the maker ([`Retry::kept`]).
+const ROOTLESS: Out = "a borrow of a local with no root";
 
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
@@ -789,6 +793,9 @@ struct VarView<'a> {
     /// A load through a `Box` or an `Rc` handle reads a part of the value
     /// of the owner ([`Retry::owners`], [`above_box`]).
     owners: bool,
+    /// A borrow of a place of a `Kept` capture with no dereference is a
+    /// borrow of the place of the maker ([`Retry::kept`]).
+    kept: bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -818,6 +825,10 @@ struct Retry {
     /// A load through a `Box` or an `Rc` handle (`copy (*b).f`) copies the
     /// variable of the owner `b` ([`above_box`], [`LOAD_OUT`]).
     owners: bool,
+    /// A borrow of `env.k.rest` with no dereference, for a `Kept` capture
+    /// `k` (the test of a variant of a captured value), is a borrow of
+    /// `src.rest` of the maker (`value_through_captures`, [`ROOTLESS`]).
+    kept: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -1661,6 +1672,14 @@ fn ref_binding(
 ) -> Result<Option<Bound>, Out> {
     let f = &c.facts;
     let (qb, q) = through_captures(p, body, q);
+    // In the retry [`Retry::kept`], a place `env.k.rest` with no
+    // dereference of a `Kept` capture (the test of a variant of a captured
+    // value) is `src.rest` of the maker: the facts borrow the root of `src`.
+    let (qb, q) = if view.kept && !q.proj.iter().any(|x| matches!(x, Proj::Deref(_))) {
+        value_through_captures(p, qb, &q)
+    } else {
+        (qb, q)
+    };
     let owner = own(p, qb, q.local);
     // `&(*h).rest` for an `Rc` handle local `h` (B1rc): a borrow through
     // the handle at the root of `h`.
@@ -1671,7 +1690,7 @@ fn ref_binding(
             .local_roots()
             .find(|(key, _)| *key == owner)
             .map(|(_, r)| r)
-            .ok_or("a borrow of a local with no root")?;
+            .ok_or(ROOTLESS)?;
         let h = usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
         return rc_borrow(c, h, rest, dsts, view);
     }
@@ -1731,7 +1750,7 @@ fn ref_binding(
         .local_roots()
         .find(|(key, _)| *key == owner)
         .map(|(_, r)| r)
-        .ok_or("a borrow of a local with no root")?;
+        .ok_or(ROOTLESS)?;
     let x = usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
     for &dst in dsts {
         let Some(dg) = (view.group)(dst) else {
@@ -2413,6 +2432,35 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(LOAD_OUT);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A borrow of a place of a `Kept` capture with no dereference: a
+        // borrow of the place of the maker (`Retry::kept`). That mirror is
+        // used only if the check of the embedding and `accepts` hold for
+        // it, and below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == ROOTLESS => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        kept: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(ROOTLESS);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -3591,6 +3639,7 @@ fn one_body_with(
                 moves: retry.moves,
                 joins: retry.joins,
                 owners: retry.owners,
+                kept: retry.kept,
             };
             let cands: Vec<usize> = k
                 .iter()

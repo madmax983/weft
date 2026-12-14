@@ -4193,3 +4193,88 @@ fn bad_box() {
         }
     }
 }
+
+/// Track P, gap24 (`Retry::kept`): the test of a variant of a `Kept`
+/// capture. `match h.f { Some(g) => .. }` in a closure body tests
+/// `env.k.f`, a place of the cell of the captured variable `src` of the
+/// maker, with no dereference. The facts borrow the place `src.f.Some` of
+/// the root of `src`. The retry reads `env.k.rest` as `src.rest`
+/// (`value_through_captures`), so the test is a `Borrow` of that root. The
+/// body is in only if the mirror holds and refines the facts. Mutation:
+/// with a borrow of another root at the test, the mirror does not refine
+/// the facts (or the check of the embedding fails). A change of `v` before
+/// a run of the tested closure value stays W0301.
+#[test]
+fn the_test_of_a_kept_capture_borrows_the_place_of_the_maker() {
+    for (file, name, k) in [
+        ("177_o3_5_field_closure_tasks.wf", "ok_opt_field", 2),
+        ("130_task_locals.wf", "task_reads_kept", 1),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(file);
+        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mk = || -> (EmbedBody, FactGraph, Refinement) {
+            let c = check_source("t.wf", &src, Options::from_markers(&src));
+            let built = weft_sema::irbuild::build(&c.analysis);
+            let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+            let comps = comps.expect("the components build");
+            let comp = comps
+                .iter()
+                .find(|x| x.facts.name == name)
+                .expect("the component");
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            let ms =
+                weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+            let one = ms.into_iter().nth(k).expect("a body");
+            let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+            let m = one
+                .mirror
+                .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+            (m, graph, r)
+        };
+        let (m, graph, r) = mk();
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        // The test is the first `Borrow` of the body.
+        let (n, x) = m
+            .nodes
+            .iter()
+            .enumerate()
+            .find_map(|(n, d)| match d.instr {
+                EmbedInstr::Borrow { x, .. } => Some((n, x)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name}: no borrow"));
+        let mut bad = mk().0;
+        if let EmbedInstr::Borrow { x: ref mut y, .. } = bad.nodes[n].instr {
+            *y = x + 1;
+        }
+        assert!(
+            !refines(&graph, &bad, &r) || !embed_errors(&bad).is_empty(),
+            "{name}: a test of another root that the check does not see"
+        );
+    }
+    let changed = "fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn kept_changed() {
+    let v = mk_v()
+    let o = Some(|| v.push(2))
+    let r = &v[0]
+    let f = || match o { Some(g) => g(), None => {} }
+    f()
+    print(r)
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+}
