@@ -6903,7 +6903,7 @@ fn insert_from(
 /// closure value valid (`spec_f_valid`). The new node invalidates nothing.
 fn remake_before_runs(out: &mut Vec<EmbedNode>, clos: &[Option<Vec<(usize, bool)>>]) {
     let caps_of = |c: usize| clos.get(c).cloned().flatten().filter(|k| !k.is_empty());
-    let mut runs: Vec<(usize, usize, Vec<(usize, bool)>)> = Vec::new();
+    let mut runs: Vec<(usize, EmbedInstr)> = Vec::new();
     for (n, d) in out.iter().enumerate() {
         let cs: Vec<usize> = match &d.instr {
             EmbedInstr::Invoke { clo, .. } => vec![*clo],
@@ -6911,16 +6911,19 @@ fn remake_before_runs(out: &mut Vec<EmbedNode>, clos: &[Option<Vec<(usize, bool)
             _ => Vec::new(),
         };
         for c in cs {
-            if let Some(k) = caps_of(c) {
-                runs.push((n, c, k));
+            if let Some(caps) = caps_of(c) {
+                runs.push((n, EmbedInstr::MkClosure { clo: c, caps }));
             }
         }
     }
-    for (n, c, caps) in runs {
-        let uses: Vec<usize> = caps.iter().map(|a| a.0).collect();
-        insert_before(out, n, EmbedInstr::MkClosure { clo: c, caps });
+    for (n, instr) in runs {
+        let (kill, uses) = match &instr {
+            EmbedInstr::MkClosure { clo, caps } => (vec![*clo], caps.iter().map(|a| a.0).collect()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        insert_before(out, n, instr);
         if let Some(d) = out.last_mut() {
-            d.kill = vec![c];
+            d.kill = kill;
             d.uses = uses;
         }
     }

@@ -4897,5 +4897,5 @@ fn a_run_of_a_closure_value_makes_it_again() {
                     || !refines(&bad_graph, b, &bad_r)),
         "`late_ref` is not proved"
     );
-    assert!(c.diags.iter().any(|d| d.code.to_string() == "W0301"));
+    assert!(c.diags.iter().any(|d| d.code == "W0301"));
 }
