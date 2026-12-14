@@ -2019,6 +2019,33 @@ frames of the record to `[]`. The design:
 6. *No deadlock.* A task that waits at a `join` waits for a task with a larger number
    that is not done: the argument of 3d.2b (`SchedN.live`) applies with no change.
 
+**As built (step 3f).** The design changed in these points:
+- *The handle names a record.* `TsksAt.res` gives `ResT s t`: `s.cur < t`, and the
+  record of `t` is in the task table with a scope (`x.scope ≠ none`). The machine reads
+  the record of `t` at a `join` (`taskOf` of a missing task is UB), so the record must
+  exist. The `spawn` step stores the handle before it pushes the record. So
+  `spawn_step` reads the parent in a virtual state with the new record
+  (`pushT P (vRec sid)`, `Spawn.lean`), and `runInv_spawn` takes `RunBase P`.
+- *A `join` is a step of the scheduler, like `spawn`.* A `join` changes the record of
+  another task (the handle becomes `consumed`, the result goes), so it is not `Calm`.
+  `stack_step` and `task_step` take `¬ AtTask` (`AtSpawn ∨ AtJoin`), and
+  `quantumRoundN` has a branch for each. `Join.lean`: `join_step` gives `Joined` (the
+  frame state `Q` with the old task records, and `s' = {Q with tasks := joinT Q.tasks t}`)
+  or `JWaited` (`jwaitState`, the joined task is not done, `s.cur < t`).
+  `runInv_join` (`RunN.lean`) gives `RunInv` after `Joined`: the records change only by
+  `RecMap` (state, wait and wait number stay), and the joined record stays done
+  (`TaskSt` case 4 allows no result for a child).
+- *`WaitHeld` is a structure.* Field `scope` is the old fact; field `join`: a task that
+  waits for a `join` of `j` has `i < j`, and `j` is not done. `sched_after_blk` is the
+  common proof of `sched_after_wait` and `sched_after_jwait`. `sched_after_end` keeps
+  `join` (a join waiter that stays blocked after the wakes waits for a task that is not
+  done). `SchedN.live` has a 6th case: a join waiter waits for a larger id.
+- *Destinations.* `dest_tail` (`Push.lean`) is the common tail of a terminator that
+  writes a whole destination local; `native_tail` uses it.
+Counts: 395 theorems, 725 bodies in the scalar fragment, 477 in the program fragment
+(157 with a call). Mutations m10ja-m10jd (183). Next by `pwhy`: `term scope` 24,
+`call native run` 17, `call native with_timeout` 10.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -383,3 +383,16 @@ Weft.Safety.chain_root
 Weft.Safety.rootFits_re
 Weft.Safety.rootOf_sw
 Weft.Safety.rootOf_tasks
+Weft.Safety.join_step
+Weft.Safety.runInv_join
+Weft.Safety.sched_after_blk
+Weft.Safety.sched_after_jwait
+Weft.Safety.callFrag_join
+Weft.Safety.run_join_block
+Weft.Safety.joinDone_safe
+Weft.Safety.ResT.keep
+Weft.Safety.dest_tail
+Weft.Safety.runBase_after_step
+Weft.Safety.StackInv0.pushT
+Weft.Safety.QInv.map
+Weft.Safety.WaitHeld.map
