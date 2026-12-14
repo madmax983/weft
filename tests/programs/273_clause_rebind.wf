@@ -9,6 +9,10 @@ linear struct Tx { id: u64 }
 fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
 fn begin(n: u64) -> Tx { Tx { id: n } }
 effect Note { fn note(x: u64) }
+linear struct Bag { items: Vec<u64> }
+    on abort = eat
+fn eat(b: Bag) { let Bag(v) = b; print(v.len()) }
+fn mk(n: u64) -> Bag { let v: Vec<u64> = Vec.new(); v.push(n); Bag { items: v } }
 
 // The clause consumes `t` and binds a new value. The site consumes it.
 fn rebind() {
@@ -70,6 +74,16 @@ fn empty_after_move() {
     let t = Some(begin(1))
     handle Note { fn note(x) { match t { Some(y) => rollback(y), None => () }; t = None; resume(()) } } in { note(1) }
     match t { Some(x) => rollback(x), None => () }
+}
+
+// The clause consumes `b` and binds a new value. The old value is freed:
+// a reference into it is not valid after the `perform`.
+fn stale_ref() {
+    let b = mk(1)
+    let r = &b.items
+    handle Note { fn note(x) { eat(b); b = mk(2); resume(()) } } in { note(1) }
+    print(r[0])   //~ W0301
+    eat(b)
 }
 
 fn main() {

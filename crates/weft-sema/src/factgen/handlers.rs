@@ -3362,6 +3362,18 @@ fn joined_in_clause(
 pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let p = t.p;
     let _ = t.tys;
+    // The roots that each local owns (`owner`; the facts get the rows
+    // later).
+    let owners: Vec<(PlaceId, VarId)> = t
+        .roots
+        .local_roots()
+        .filter_map(|(k, r)| t.vars.get(&VarKey::S(k.0, k.1)).map(|v| (r, v)))
+        .chain(
+            t.roots
+                .cell_roots()
+                .filter_map(|(k, r)| t.vars.get(&VarKey::C(k.0, k.1)).map(|v| (r, v))),
+        )
+        .collect();
     let ix = Index::new(p, t.table);
     // The join of σ over the runs of a clause (for `Post`).
     let joined = joined_sigma(hx);
@@ -3586,6 +3598,23 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 // after each move): the run node does not move it. It
                 // uses the old value.
                 if moves && e.live && !e.moved {
+                    // The move of the old value still frees its memory
+                    // (`frees_at`): a reference into the old value is not
+                    // valid after the run node. Only the move of the
+                    // variable goes. The new value replaces all of the old
+                    // value, so the free is of each root of the variable.
+                    let frees: Vec<(NodeId, PlaceId)> = new
+                        .moved_at
+                        .iter()
+                        .filter(|&&(w, _)| w == v)
+                        .flat_map(|&(_, p)| {
+                            owners
+                                .iter()
+                                .filter(|&&(_, o)| o == v)
+                                .map(move |&(rt, _)| (p, rt))
+                        })
+                        .collect();
+                    new.releases_at.extend(frees);
                     new.moved_at.retain(|&(w, _)| w != v);
                     continue;
                 }

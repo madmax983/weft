@@ -16469,13 +16469,17 @@ No new theorem and no new obligation: the Verus counts do not change.
 
 An empty value (`empty_at`, such as `t = None`) of a live value is an
 overwrite too (review of #329), but it does not make a moved value live
-again.
+again. When the run node drops the move, it keeps the free of the old
+value (review of #329): `releases_at` of each root that the variable owns,
+at the node of the move. So a reference into the old value is invalid
+after the run node (W0301), as `frees_at` gives for a move.
 
 Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
 (`crates/weft-check/tests/eff_embed.rs`). Program
 `273_clause_rebind.wf` has four clean cases and five bad cases (an
 overwrite of a live value, a new binding on one path only, a leak of the
-new value, an overwrite on one path, an empty value of a live value). A clause that binds the new value
+new value, an overwrite on one path, an empty value of a live value, a
+reference into the old value after the `perform`). A clause that binds the new value
 only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
 clean too, but its clause body stays out (the mirror holds the value on
 one path only). It is not in the corpus.
@@ -16490,7 +16494,9 @@ c3874510 (#325) merged in: borrowing 5054, effects 5277, both 4791,
 functions 2377, the soundness gap 8. With main 840d782c (#328) merged in:
 borrowing 5055, effects 5277, both 4792, functions 2378, the soundness gap
 7. With the empty cases (`empty_over`, `empty_after_move`): borrowing 5059,
-effects 5279, both 4794, functions 2379, the soundness gap 7.
+effects 5279, both 4794, functions 2379, the soundness gap 7. With the
+stale reference case and main 81e3ab40 (#326) merged in: borrowing 5062,
+effects 5283, both 4797, functions 2381, the soundness gap 6.
 
 ## 7. Estimates and risks
 
