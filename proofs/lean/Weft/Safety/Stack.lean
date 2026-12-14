@@ -161,15 +161,6 @@ def RootOk (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (
     (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
     ∃ l k, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some k ∧ RootKind d op k
 
-/-- The shape `k` of a task handle local `l` (type `tsk k`), M10 part 3, step 3f. -/
-def tskShape (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
-  match bd.locals[l]? with
-  | some d =>
-    match vtyOf tys 16 (.mk d.ty []) with
-    | some (.tsk k) => some k
-    | _ => none
-  | none => none
-
 /-- `k` is the shape of the result of a task handle local of a body of `B`. -/
 def HShape (env : Env) (tys : Tys) (B : BodyId → Prop) (k : VTy) : Prop :=
   ∃ (b : BodyId) (bd : Body) (l : LocalId), B b ∧ env.prog.bodies[b]? = some bd ∧
@@ -4100,18 +4091,34 @@ def AtSpawn (env : Env) (s : State) : Prop :=
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Spawn site sc task dest n
 
-/-- No body of `B` has a `spawn` (the scheduler with one task, `Run.lean`). -/
+/-- The top frame is at the end of a block whose terminator is a `join` (M10 part 3, step
+3f). -/
+def AtJoin (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk task dest n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Join task dest n u
+
+/-- The top frame is at a terminator that changes the task records: a `spawn` or a
+`join`. The scheduler runs these steps (`RunN.lean`), not `stack_step`. -/
+def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s
+
+/-- No body of `B` has a `spawn` or a `join` (the scheduler with one task, `Run.lean`). -/
 def NoSpawn (env : Env) (B : BodyId → Prop) : Prop :=
   ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
-    bd.blocks[k]? = some blk → ∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n
+    bd.blocks[k]? = some blk → (∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n) ∧
+      ∀ task dest n u, blk.term.kind ≠ .Join task dest n u
 
 theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
-    (h0 : StackInv0 env tys B ann s) : ¬ AtSpawn env s := by
-  rintro ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, -, hk⟩
-  obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
-  rw [hfr] at hfr'; cases hfr'
-  exact h f.body bd hB hb f.block blk hblk site sc task dest n hk
+    (h0 : StackInv0 env tys B ann s) : ¬ AtTask env s := by
+  rintro (⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, -, hk⟩ |
+    ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, -, hk⟩)
+  · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+    rw [hfr] at hfr'; cases hfr'
+    exact (h f.body bd hB hb f.block blk hblk).1 site sc task dest n hk
+  · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+    rw [hfr] at hfr'; cases hfr'
+    exact (h f.body bd hB hb f.block blk hblk).2 task dest n u hk
 
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
 a `perform` not at a `Scope` and not at a `spawn`. -/
@@ -4119,7 +4126,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtSpawn env s) :
+    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -4184,7 +4191,9 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | Scope sc dest n u =>
       exact absurd ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnsc
     | Spawn site sc task dest n =>
-      exact absurd ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩ hnsp
+      exact absurd (.inl ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩) hnsp
+    | Join task dest n u =>
+      exact absurd (.inr ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, hst, hkd⟩) hnsp
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by

@@ -771,7 +771,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hex : s.expired = []) (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
-    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtSpawn env s) :
+    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) := by

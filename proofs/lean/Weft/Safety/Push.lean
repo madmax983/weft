@@ -209,21 +209,22 @@ theorem run_native_len (env : Env) (s : State) (b a : Addr) (vs : List Val)
   simp only [run_bind, List.getD_cons_zero, run_derefVal_vec s b a hb, run_load s a _ ha]
   rfl
 
-/-- The end of a step of a frame at a call of a native function: the frame waits for
-the value `v` of the kind of its destination local, the value goes to the cell of the
-local, and the frame goes on at the next block. Only the cell of the destination
-changes. -/
-theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
+/-- The end of a step of a frame at a terminator with a destination local `l` and a
+next block `n` (a call of a native function, a `join`): the frame waits for the value `v`
+of the kind of the local, the value goes to the cell of the local, and the frame goes on
+at block `n`. Only the cell of the destination changes. -/
+theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (fs : List SFrame) (hfrag : Frag tys bd ca ia)
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (htys : env.tys = tys)
     (blk : Block) (c0 i0 : Cells) (hblk : bd.blocks[f.block]? = some blk)
     (hc0 : ca[f.block]? = some (some c0)) (hi0 : ia[f.block]? = some (some i0))
-    (hcl : blk.cleanup = false) (fn : FnId) (ty : Array TyId) (args : Array Operand)
-    (l : LocalId) (caps : CapArgs) (n : BlockId) (u : Option BlockId)
-    (hk : blk.term.kind = .Call (.Fn fn ty) args ⟨l, #[]⟩ caps (some n) u)
+    (hcl : blk.cleanup = false) (l : LocalId) (n : BlockId)
+    (hug : UsesOnly blk.term.kind.useOps) (hmu : CellOp.use l ∈ blk.term.kind.useOps)
+    (henv : isEnvL bd l = false) (hn : n ∈ blk.term.kind.normalSuccs)
+    (hed : blk.term.kind.edgeOps n = Place.writeOps ⟨l, #[]⟩)
     (hfr : s.frames = .code f :: fs) (hch : f.chain = false)
     (hinv : FrameInv tys bd s f (c0.run (stmtsOps bd blk blk.stmts.size))
-      ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)))
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env v) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
@@ -231,20 +232,15 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
-  have hug : UsesOnly blk.term.kind.useOps := by
-    rw [hk]
-    exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
-      (usesOnly_place _)
   -- The cell of the destination.
   obtain ⟨-, hops, -, -⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
   have hcl' : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
     simp only [Bool.and_eq_true] at hops
     refine opsOk_uses bd _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
-      (mem_envOps ?_ (hfrag.dests _ _ hblk _ _ _ _ _ _ hk))
-    rw [hk]; simp [TermKind.useOps, Place.useOps]
+      (mem_envOps hmu henv)
   obtain ⟨b, hbc⟩ := hinv.cell l hcl'
-  have hsz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)).size := by
+  have hsz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)).size := by
     rw [← hinv.fsz]; exact lt_of_getElem? hbc
   -- The frame waits.
   let g1 : Frame := { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }
@@ -253,7 +249,7 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     show (withTop s g1).frames = _
     simp only [withTop, hfr]
   have hinvW : FrameInv tys bd W g1 (c0.run (stmtsOps bd blk blk.stmts.size))
-      ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)) :=
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)) :=
     inv_move hinv ⟨fs, hfrW⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (capture_withTop _ _) (by rw [hfrW]; show fs = s.frames.tail; rw [hfr]; rfl)
       (lins_withTop _ _)
@@ -282,27 +278,25 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     hst htop rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)
     (by rw [htl]; show fs = W.frames.tail; rw [hfrW]; rfl) (by rw [hli]; rfl)
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
-  obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
+  have hns : n ∈ blk.term.kind.succs := List.mem_append_left _ hn
+  obtain ⟨t, ht, hsub⟩ := hsucc n hns
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
-  obtain ⟨t', ht', -, hsub'⟩ := hisucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
+  obtain ⟨t', ht', -, hsub'⟩ := hisucc n hns
   have hnl : n < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   have hncl : bd.blocks[n].cleanup = false := by
-    obtain ⟨b', hb', hc'⟩ := (hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl).2.2 n
-      (by rw [hk]; simp [TermKind.normalSuccs])
+    obtain ⟨b', hb', hc'⟩ := (hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl).2.2 n hn
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub
-  rw [Body.initBlockOps, run_append, ← stmtsInit_all, hk] at hsub'
-  simp only [TermKind.initOps, List.nil_append, TermKind.edgeOps, ↓reduceIte,
-    Place.writeOps, Array.isEmpty_empty] at hsub'
-  have htc := hfrag.tedges f.block blk c0 hblk hc0 n
-    (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) t ht
+  rw [Body.initBlockOps, run_append, ← stmtsInit_all, hed] at hsub'
+  simp only [Place.writeOps, Array.isEmpty_empty, ↓reduceIte] at hsub'
+  have htc := hfrag.tedges f.block blk c0 hblk hc0 n hns t ht
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
   have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩⟩⟩, ?_⟩
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hns⟩⟩⟩, ?_⟩
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = s.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]; exact congrArg Array.size (heap_withTop _ _)
@@ -315,6 +309,31 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
     exact congrArg (·[x]?) (heap_withTop _ _)
   · exact ⟨by rw [hkept]; exact congrArg (·.getD x false) (kept_withTop _ _),
       by rw [hcapt]; exact congrArg (·.getD x false) (capture_withTop' _ _)⟩
+
+/-- The end of a step of a frame at a call of a native function (`dest_tail`). -/
+theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
+    (f : Frame) (fs : List SFrame) (hfrag : Frag tys bd ca ia)
+    (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (htys : env.tys = tys)
+    (blk : Block) (c0 i0 : Cells) (hblk : bd.blocks[f.block]? = some blk)
+    (hc0 : ca[f.block]? = some (some c0)) (hi0 : ia[f.block]? = some (some i0))
+    (hcl : blk.cleanup = false) (fn : FnId) (ty : Array TyId) (args : Array Operand)
+    (l : LocalId) (caps : CapArgs) (n : BlockId) (u : Option BlockId)
+    (hk : blk.term.kind = .Call (.Fn fn ty) args ⟨l, #[]⟩ caps (some n) u)
+    (hfr : s.frames = .code f :: fs) (hch : f.chain = false)
+    (hinv : FrameInv tys bd s f (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)))
+    (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
+    Safe (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env v) s fun _ s' =>
+      (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
+        g.chain = f.chain ∧ Moved bd f g) ∧ FootP f O s s' :=
+  dest_tail env tys bd ca ia s f fs hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl l n
+    (by
+      rw [hk]
+      exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
+        (usesOnly_place _))
+    (by rw [hk]; simp [TermKind.useOps, Place.useOps]) (hfrag.dests _ _ hblk _ _ _ _ _ _ hk)
+    (by rw [hk]; simp [TermKind.normalSuccs]) (by rw [hk]; simp [TermKind.edgeOps])
+    hfr hch (by rw [hk]; simpa [TermKind.initOps] using hinv) k hkl v hv
 
 /-- The buffer of a `Vec` whose buffers are known holds a list. -/
 theorem vec_list {h : Array (Option Val)} {a : Addr} {n : Nat}

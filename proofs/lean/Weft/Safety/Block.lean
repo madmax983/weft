@@ -274,6 +274,12 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Spawn _ (.Copy ⟨y, py⟩) (.Move ⟨x, px⟩) (some ⟨l, pl⟩) _ =>
     py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty && fnOf tys bd x && i.has x &&
       x != y && pl.isEmpty && tskOf tys bd l && l != x && l != y && !isEnvL bd l
+  -- A `join` (M10 part 3, step 3f): a move of a whole task handle local with a value; the
+  -- result goes to a whole local of the shape of the result of the handle, which is not
+  -- the handle local and not an environment local.
+  | .Join (.Move ⟨h, ph⟩) ⟨d, pd⟩ _ _ =>
+    ph.isEmpty && i.has h && tskOf tys bd h && freeOf (targets tys bd) i h && pd.isEmpty &&
+      (kindOf tys bd d).isSome && kindOf tys bd d == tskShape tys bd h && d != h && !isEnvL bd d
   -- A `resume` of a whole continuation local with a value (M9 step B.2): the argument has
   -- a shape, and the result goes to a whole local.
   | .Resume ⟨kl, pk⟩ arg dest _ _ =>
@@ -288,7 +294,8 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. | .Spawn .. => true
+  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. | .Spawn .. | .Join .. =>
+    true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

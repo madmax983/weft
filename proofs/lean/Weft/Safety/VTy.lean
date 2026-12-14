@@ -499,6 +499,15 @@ def tskOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
     | _ => false
   | none => false
 
+/-- The shape `k` of a task handle local `l` (type `tsk k`), M10 part 3, step 3f. -/
+def tskShape (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some (.tsk k) => some k
+    | _ => none
+  | none => none
+
 /-- The shape of a task handle local is `tsk k`. -/
 theorem tskOf_eq {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l = true) :
     ∃ d k, bd.locals[l]? = some d ∧ vtyOf tys 16 (.mk d.ty []) = some (.tsk k) := by
