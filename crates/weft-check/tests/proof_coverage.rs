@@ -122,7 +122,11 @@ use weft_sema::Options;
 /// place, and the outer handle of `Rc<Rc<T>>` as handles of B1rc brought
 /// in 3 more (`33_rc_deps` `group_ret_s` and `receiver_field`,
 /// `184_rc_handle_copy` `main`).
-const BORROWING_BODIES: usize = 5009;
+/// A closure value in a part of a local that a `Kept` capture reads, not
+/// captured by the maker, brought in 3 more (`177_o3_5_field_closure_tasks`
+/// `ok_field_assigned` and `bad_field_assigned`, `71_closure_modes`
+/// `rc_assigned_to_field`).
+const BORROWING_BODIES: usize = 5012;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -230,7 +234,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// A version of a part of a parameter at the entry brought in one more (as
 /// for `BORROWING_BODIES`).
 /// More handles of B1rc brought in 3 more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4757;
+/// A closure value of a part that a `Kept` capture reads brought in 3 more
+/// (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4760;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -269,8 +275,9 @@ const PROVED_BODIES: usize = 4757;
 /// do,
 /// three more with the test of a variant of a `Kept` capture,
 /// one more with a version of a part of a parameter at the entry,
-/// three more with more handles of B1rc).
-const PROVED_FUNCTIONS: usize = 2358;
+/// three more with more handles of B1rc,
+/// three more with a closure value of a part that a `Kept` capture reads).
+const PROVED_FUNCTIONS: usize = 2361;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -369,7 +376,9 @@ const PROVED_FUNCTIONS: usize = 2358;
 /// More handles of B1rc (a handle in a field, a handle local with no
 /// handle place, the outer handle of `Rc<Rc<T>>`) moved `33_rc_deps`
 /// `group_ret_s` and `receiver_field` and `184_rc_handle_copy` `main` out.
-const GAP_BODIES: usize = 10;
+/// A closure value of a part that a `Kept` capture reads moved
+/// `177_o3_5_field_closure_tasks` `ok_field_assigned` out.
+const GAP_BODIES: usize = 9;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
