@@ -1775,3 +1775,92 @@ fn main() {}
         "a mutation that the check does not see: {mu:?}"
     );
 }
+
+/// A clause that moves a linear value of the body around its `handle` and
+/// then binds a new value to it (track P, `273_clause_rebind`).
+///
+/// The value is live after the node that runs the clause: the facts give
+/// neither the move nor the new binding to that node
+/// (`factgen::handlers`). Before, the checker found W0601 and W0302 there.
+/// The mirror of the clause body gives the value back at its end.
+///
+/// - `rebind`, `rebind_twice`, `rebind_no_resume`: the checker has no
+///   error, and each body is in.
+/// - `rebind_if`: the clause binds the new value only on the path that
+///   moves the value. The checker has no error. The clause body is out
+///   (the mirror holds the value on one path only), but no body is a
+///   disagreement.
+/// - `over`, `half`, `leak`, `branch_over`: the errors stay.
+#[test]
+fn a_clause_that_binds_a_value_of_the_site_again_gives_it_back() {
+    let src = "effect Note { fn note(x: u64) }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn rebind() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+    rollback(t)
+}
+fn rebind_twice() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(x); resume(()) } } in { note(2); note(3) }
+    rollback(t)
+}
+fn rebind_no_resume() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2) } } in { note(1) }
+    rollback(t)
+}
+fn rebind_if(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { if c { rollback(t); t = begin(2) }; resume(()) } } in { note(1) }
+    rollback(t)
+}
+fn over() {
+    let t = begin(1)
+    handle Note { fn note(x) { t = begin(2); resume(()) } } in { note(1) }   //~ W0601
+    rollback(t)
+}
+fn half(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); if c { t = begin(2) }; resume(()) } } in { note(1) }
+    rollback(t)   //~ W0302
+}
+fn leak() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+}   //~ W0601
+fn branch_over(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { if c { rollback(t) }; t = begin(2); resume(()) } } in { note(1) }   //~ W0601
+    rollback(t)
+}
+fn main() {}
+";
+    // The four bad functions have one error each. The others have none.
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let mut got: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
+    got.sort();
+    assert_eq!(got, ["W0302", "W0601", "W0601", "W0601"], "{got:?}");
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for f in ["rebind", "rebind_twice", "rebind_no_resume"] {
+        let v = of(f);
+        assert!(v.len() > 1, "`{f}`: {v:?}");
+        assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
+    }
+    assert!(
+        !vs.iter()
+            .any(|(_, v)| matches!(v, Verdict::Disagreement(_) | Verdict::CheckerOnly)),
+        "{vs:?}"
+    );
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}

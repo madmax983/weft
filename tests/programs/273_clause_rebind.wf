@@ -1,0 +1,144 @@
+// A clause that moves a linear value of the site and then binds a new
+// value to it gives the value back to the site: the value is live after
+// the node that runs the clause. Before, the facts gave the move and the
+// new binding to that node, so the checker found W0601 (an overwrite of
+// a live value) and W0302 (a use after the move) where the interpreter
+// with `--oracle` found no error.
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn consume_option(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+effect Note { fn note(x: u64) }
+effect Ops { fn swap(), fn finish() }
+fn work(c: bool) / Ops { if c { swap() } else { finish() } }
+linear struct Bag { items: Vec<u64> }
+    on abort = eat
+fn eat(b: Bag) { let Bag(v) = b; print(v.len()) }
+fn mk(n: u64) -> Bag { let v: Vec<u64> = Vec.new(); v.push(n); Bag { items: v } }
+
+// The clause consumes `t` and binds a new value. The site consumes it.
+fn rebind() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+    rollback(t)
+}
+
+// The clause runs two times. Each run gets the value of the run before.
+fn rebind_twice() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(x); resume(()) } } in { note(2); note(3) }
+    rollback(t)
+}
+
+// The clause does not resume. The `handle` ends with the new value.
+fn rebind_no_resume() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2) } } in { note(1) }
+    rollback(t)
+}
+
+// The clause binds a new value while the old value is live.
+fn over() {
+    let t = begin(1)
+    handle Note { fn note(x) { t = begin(2); resume(()) } } in { note(1) }   //~ W0601
+    rollback(t)
+}
+
+// The clause binds a new value only on one path.
+fn half(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); if c { t = begin(2) }; resume(()) } } in { note(1) }
+    rollback(t)   //~ W0302
+}
+
+// The site does not consume the new value.
+fn leak() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+}   //~ W0601
+
+// On one path the old value is live at the new binding.
+fn branch_over(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { if c { rollback(t) }; t = begin(2); resume(()) } } in { note(1) }   //~ W0601
+    rollback(t)
+}
+
+// The clause gives `t` an empty value while the old value is live.
+fn empty_over() {
+    let t = Some(begin(1))
+    handle Note { fn note(x) { t = None; resume(()) } } in { note(1) }   //~ W0601
+    match t { Some(x) => rollback(x), None => () }
+}
+
+// The clause consumes `t` and then gives it an empty value.
+fn empty_after_move() {
+    let t = Some(begin(1))
+    handle Note { fn note(x) { match t { Some(y) => rollback(y), None => () }; t = None; resume(()) } } in { note(1) }
+    match t { Some(x) => rollback(x), None => () }
+}
+
+// The clause consumes `b` and binds a new value. The old value is freed:
+// a reference into it is not valid after the `perform`.
+fn stale_ref() {
+    let b = mk(1)
+    let r = &b.items
+    handle Note { fn note(x) { eat(b); b = mk(2); resume(()) } } in { note(1) }
+    print(r[0])   //~ W0301
+    eat(b)
+}
+
+// `t` holds no linear value before the `perform` (`None`). The clause
+// gives it a new value, and the site does not consume it.
+fn leak_from_none() {
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { consume_option(t); t = Some(begin(2)); resume(()) } } in { note(1) }
+}   //~ W0601
+
+// Two clauses run at the same call node. `swap` gives `t` a new value,
+// but `finish` only consumes it: after the call `t` can be moved.
+fn mixed(c: bool) {
+    let t = begin(1)
+    handle Ops {
+        fn swap() { rollback(t); t = begin(2); resume(()) }
+        fn finish() { rollback(t); resume(()) }
+    } in { work(c) }
+    rollback(t)   //~ W0302
+}
+
+// Both clauses at the call node give `t` a new value.
+fn both_swap(c: bool) {
+    let t = begin(1)
+    handle Ops {
+        fn swap() { rollback(t); t = begin(2); resume(()) }
+        fn finish() { rollback(t); t = begin(3); resume(()) }
+    } in { work(c) }
+    rollback(t)
+}
+
+// `t` holds no linear value before the `perform`. The clause gives it a
+// new value only on one path, and the site does not consume it.
+fn half_from_none(c: bool) {
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { consume_option(t); if c { t = Some(begin(2)) }; resume(()) } } in { note(1) }
+}   //~ W0601
+
+// Two clauses at one call node: `finish` consumes `t`, and `swap` does
+// not touch it. On the path of `swap` the value is live after the call.
+fn one_moves(c: bool) {
+    let t = begin(1)
+    handle Ops {
+        fn swap() { resume(()) }
+        fn finish() { rollback(t); resume(()) }
+    } in { work(c) }
+}   //~ W0601
+
+fn main() {
+    rebind()
+    rebind_twice()
+    rebind_no_resume()
+    empty_after_move()
+    both_swap(true)
+    both_swap(false)
+}

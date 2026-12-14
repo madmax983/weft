@@ -16658,6 +16658,130 @@ Coverage (on gap30): borrowing 5044 to 5045, both 4788 to 4789, functions
 2377 to 2378, the soundness gap 1 to 0. Effects 5267 (no change). 0
 disagreements. No body of the corpus is in the soundness gap now.
 
+### A clause that moves a value of the site and binds it again (track P)
+
+A false positive of the checker. A clause moves a linear value of the site
+and then binds a new value to it:
+
+```weft
+let t = begin(1)
+handle Note { fn note(x) { rollback(t); t = begin(2); resume(()) } } in { note(1) }
+rollback(t)
+```
+
+The value is live after the `perform`. Before, the facts gave the move and
+the new binding of the clause to the `perform` node (`copy_part`,
+`factgen/handlers.rs`). The new binding became `overwrites` there. So the
+checker found W0601 (an overwrite of a live value) at the `perform` and
+W0302 at `rollback(t)`. The interpreter with `--oracle` runs these
+programs with no error.
+
+Fact generation (`kept_on_a_path`, `factgen/handlers.rs`): the walk of the
+clause body now keeps for each value a state "moved" or "live". A node that
+binds the value again (`rebound_at` and not `empty_at`) makes it live. A
+new binding while the value is live is an overwrite. At each stop of the
+clause the walk records the state (`PathEnds`: live, moved, overwrite). At
+the `perform` node:
+
+- If no path has an overwrite, the `overwrites` of the new binding goes.
+- If the value is live at each stop, the `moved_at` goes (the clause gives
+  the value back).
+- Otherwise, if the value is live on some paths, `rest_linear` stays, as
+  in program 272.
+
+No rule of `spec/weft.dl` changes.
+
+Glue (`factgen/eff_embed.rs`):
+
+- `one_body`: a `rebound_at` of a value of a frame at a node of another
+  body (a clause body) no longer puts the body out. The body gets
+  `relaxed`, as for a `moved_at` there.
+- `build_frame`: at the end of the root frame of a clause body, a live
+  linear value whose scope ends in no frame of the body goes back to the
+  body that runs the clause (a `Consume` before the `Return`). The facts
+  give the value to the `perform` node, and the mirror of that body checks
+  it there.
+
+No new theorem and no new obligation: the Verus counts do not change.
+
+An empty value (`empty_at`, such as `t = None`) of a live value is an
+overwrite too (review of #329), but it does not make a moved value live
+again. When the run node drops the move, it keeps the free of the old
+value (review of #329): `releases_at` of each root that the variable owns,
+at the node of the move. So a reference into the old value is invalid
+after the run node (W0301), as `frees_at` gives for a move.
+
+The move and the overwrite go only if the value is live before the run
+node on each path (review of #329, `renew` and `live_before`: a must
+analysis of the rules of `live_linear` on the facts, after all runs). A
+value with no linear part before the run node (`let t: Option<Tx> = None`)
+keeps the facts of `copy_part`: the overwrite makes the new value live, so
+the end of its scope is W0601. Main (the code of #323) has the same W0601
+for this case. The step works on each pair (variable, run node): a call
+node can run more than one clause (`call_op_clauses`). The move and the
+overwrite go only if each run at that node renews the variable, and no
+fact of the site itself moves, binds or overwrites it there (`kept`).
+Else a clause that only consumes the value (`finish`) keeps its move, and
+a use after the call is W0302.
+
+The overwrite that a clause gives only after a move (also when some paths
+end with the value moved) goes by the same rule, after all runs: only if
+the value is live before the node on each path (review of #329). The step
+checks each drop on the facts with all the drops, and puts back each drop
+that fails, until no drop fails. A move that stays at a node with more
+than one run is a move in part (`rest_linear`, `split_moves`) if a run
+does not touch the value or a path of a run stops with it live. Main has
+this hole too: two clauses at one call node, one consumes the value, the
+other does not touch it, and the site leaves it (W0601 was lost).
+
+Test: `each_fault_of_a_clause_value_is_an_error`
+(`crates/weft-cli/tests/clause_values.rs`) makes 378 programs: the value
+before the `handle` (live, `None`, moved), the body of each clause (a
+move, a move and a new value, a move and `None`, a new value on one
+branch, a new value with no move, no change), one clause or two clauses at
+one call node, and the site after the `handle` (consume, leave, read a
+reference). It runs `main` with `--unchecked --oracle` for each value of
+the conditions. Each program where the oracle finds a fault must have a
+checker error. The test prints the false positives (52 now; many are the
+empty value after a move, and the follow-up treats them).
+
+Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
+(`crates/weft-check/tests/eff_embed.rs`). Program
+`273_clause_rebind.wf` has four clean cases and five bad cases (an
+overwrite of a live value, a new binding on one path only, a leak of the
+new value, an overwrite on one path, an empty value of a live value, a
+reference into the old value after the `perform`, a new value of a
+value that was `None`, two clauses at one call node where only one gives
+a new value, a new value on one path of a value that was `None`, two
+clauses at one call node where only one consumes the value). A clause that binds the new value
+only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
+clean too, but its clause body stays out (the mirror holds the value on
+one path only). It is not in the corpus.
+
+Corpus diff for each body: `72_linear_drops` `clause_overwrite` body 0
+stays correctly refused, with the reason "a linear value of a handled body
+and its site" in place of "a linear value that another body shares".
+Program 273 is new: 17 borrowing, 10 effects, 10 both, 6 functions. No
+other body changes. On main 4db46338: borrowing 5051, effects 5277, both
+4788, functions 2374, the soundness gap 9. 0 disagreements. With main
+c3874510 (#325) merged in: borrowing 5054, effects 5277, both 4791,
+functions 2377, the soundness gap 8. With main 840d782c (#328) merged in:
+borrowing 5055, effects 5277, both 4792, functions 2378, the soundness gap
+7. With the empty cases (`empty_over`, `empty_after_move`): borrowing 5059,
+effects 5279, both 4794, functions 2379, the soundness gap 7. With the
+stale reference case and main 81e3ab40 (#326) merged in: borrowing 5062,
+effects 5283, both 4797, functions 2381, the soundness gap 6. With main 97d8aac8
+(#330) merged in, and the case of a value that was `None`: borrowing
+5067, effects 5284, both 4800, functions 2383, the soundness gap 5. With main
+1f352011 (#327) merged in: borrowing 5068, effects 5284, both 4801,
+functions 2384, the soundness gap 4. With the cases of two clauses at one
+call node (`mixed`, `both_swap`): borrowing 5075, effects 5289, both 4806,
+functions 2386, the soundness gap 4. With main 95030159 (#331) merged in: borrowing
+5076, effects 5289, both 4807, functions 2387, the soundness gap 3. With main 3b89951a (#332, #334) merged in:
+borrowing 5079, effects 5289, both 4810, functions 2390, the soundness gap
+0. With the cases `half_from_none` and `one_moves`: borrowing 5084,
+effects 5292, both 4813, functions 2390, the soundness gap 0.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
