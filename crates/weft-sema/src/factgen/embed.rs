@@ -70,6 +70,8 @@
 //!   new borrow of the destination (`moved_borrow`, in a retry only).
 //! - A variable that a closure body uses, with no use at a run and no `gen`
 //!   fact in the body, has no mirror variable (`drop_vars`, in a retry only).
+//! - An aggregate with more operands that hold references is a choice of a
+//!   copy of each operand (`choice_binding`, in a retry only).
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -657,6 +659,21 @@ const NO_VERSION: Out = "no version fits the binding";
 /// not bind, and that no run in another body uses.
 const UNRUN: Out = "a captured reference with no use at a run";
 
+/// A binding that the fragment does not cover ([`statement_binding`]).
+const NOT_IN_FRAGMENT: Out = "a binding that is not in the fragment";
+/// The reason of a load that the mirror cannot follow ([`load_binding`]).
+/// A retry follows a load through a `Box` or an `Rc` handle
+/// ([`Retry::owners`]).
+const LOAD_OUT: Out = "a load that is not in the fragment";
+/// The reason of a borrow of a local that has no root in the facts
+/// ([`ref_binding`]). A retry reads a place of a `Kept` capture as a place
+/// of the maker ([`Retry::kept`]).
+const ROOTLESS: Out = "a borrow of a local with no root";
+/// The reason of a kill at the entry of a variable that is not a version
+/// of a parameter. A retry takes a version of a part of a parameter as a
+/// parameter ([`Retry::parts`]).
+const ENTRY_KILL: Out = "a kill at the entry that is not a parameter";
+
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
 const COARSE_CAPTURE: &str = "a closure value that captures a reference with more places";
@@ -724,6 +741,14 @@ enum More {
     /// instruction is a `Nop` until `one_body` gives the load a new
     /// parameter as the held reference (`fresh_results`).
     Load(usize),
+    /// An aggregate with more operands that hold references
+    /// ([`Retry::joins`]): the instruction copies the first one, and a new
+    /// node next to the node copies each of these (`branch_borrows`).
+    Choice(Vec<usize>),
+    /// An aggregate of constants only ([`Retry::joins`]): the value holds no
+    /// reference. As `Untracked`, but `fresh_results` can borrow the groups
+    /// of the destination at the node.
+    Empty,
 }
 
 /// The variables of a mirror and what the glue knows of each one.
@@ -766,6 +791,15 @@ struct VarView<'a> {
     /// A move of a whole local whose references point behind its `Box` is a
     /// new borrow of the destination ([`Retry::moves`], [`moved_borrow`]).
     moves: bool,
+    /// An aggregate with more operands that hold references is a choice of
+    /// copies ([`Retry::joins`]).
+    joins: bool,
+    /// A load through a `Box` or an `Rc` handle reads a part of the value
+    /// of the owner ([`Retry::owners`], [`above_box`]).
+    owners: bool,
+    /// A borrow of a place of a `Kept` capture with no dereference is a
+    /// borrow of the place of the maker ([`Retry::kept`]).
+    kept: bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -788,6 +822,20 @@ struct Retry {
     /// a run in another body and no `gen` fact in the body, has no mirror
     /// variable ([`UNRUN`], [`drop_vars`]).
     unrun: bool,
+    /// An aggregate with more operands that hold references (`(&a, &b)`,
+    /// `More(&v[0], l)`) is a choice of a copy of each operand
+    /// (`More::Choice`, `branch_borrows`).
+    joins: bool,
+    /// A load through a `Box` or an `Rc` handle (`copy (*b).f`) copies the
+    /// variable of the owner `b` ([`above_box`], [`LOAD_OUT`]).
+    owners: bool,
+    /// A borrow of `env.k.rest` with no dereference, for a `Kept` capture
+    /// `k` (the test of a variant of a captured value), is a borrow of
+    /// `src.rest` of the maker (`value_through_captures`, [`ROOTLESS`]).
+    kept: bool,
+    /// The entry of the top body binds a version of a part of a parameter
+    /// (`f.cur` of a by-value parameter `f`) as a parameter ([`ENTRY_KILL`]).
+    parts: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -1133,18 +1181,25 @@ fn binding_into(
                         if !srcs.is_empty() {
                             held.push(srcs);
                         } else if (view.holds)(l) {
-                            return Err("a binding that is not in the fragment");
+                            return Err(NOT_IN_FRAGMENT);
                         } else {
                             placeless &= no_places(p, c, l);
                         }
                     }
-                    _ => return Err("a binding that is not in the fragment"),
+                    _ => return Err(NOT_IN_FRAGMENT),
                 }
             }
+            let consts = ops.iter().all(|o| matches!(o, Operand::Const(_)));
             match held.as_slice() {
                 [srcs] => from_source(f, srcs, &[], dsts, view),
+                [] if consts && fresh && view.joins => {
+                    fresh_binding(dsts, view).map(|(dst, instr, _)| (dst, instr, More::Empty))
+                }
                 [] if placeless && fresh => fresh_binding(dsts, view),
-                _ => return Err("a binding that is not in the fragment"),
+                more if view.joins => {
+                    Some(choice_binding(f, more, dsts, view).ok_or(NOT_IN_FRAGMENT)?)
+                }
+                _ => return Err(NOT_IN_FRAGMENT),
             }
         }
         // A constant (a function item) holds no reference of the body: a
@@ -1155,7 +1210,7 @@ fn binding_into(
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) => {
             return load_binding(p, c, (body, s), dsts, view);
         }
-        _ => return Err("a binding that is not in the fragment"),
+        _ => return Err(NOT_IN_FRAGMENT),
     };
     out.map(Some).ok_or(NO_VERSION)
 }
@@ -1237,6 +1292,69 @@ fn moved_borrow(
     })
 }
 
+/// The binding of an aggregate with more operands that hold references
+/// ([`Retry::joins`]): `held` has the used variables of each such operand.
+/// The value holds a reference of each operand, and the variable of the
+/// facts has the places of all of them (B1m: one reference with a set of
+/// places). Each operand must be a `Copy` into one destination. The node
+/// copies the first one, and a new node next to it copies each other one
+/// (`More::Choice`, `branch_borrows`): a run takes one of them. So the
+/// check needs each operand valid where the destination is used.
+fn choice_binding(
+    f: &FnFacts,
+    held: &[Vec<usize>],
+    dsts: &[usize],
+    view: &VarView<'_>,
+) -> Option<Bound> {
+    let mut dst = None;
+    let mut srcs = Vec::new();
+    for h in held {
+        let (d, EmbedInstr::Copy { src, .. }, More::No) = from_source(f, h, &[], dsts, view)?
+        else {
+            return None;
+        };
+        if dst.is_some_and(|x| x != d) {
+            return None;
+        }
+        dst = Some(d);
+        srcs.push(src);
+    }
+    let dst = dst?;
+    let (&first, rest) = srcs.split_first()?;
+    Some((
+        dst,
+        EmbedInstr::Copy { dst, src: first },
+        More::Choice(rest.to_vec()),
+    ))
+}
+
+/// The binding of a borrow `&(*x.p).rest` through a part `x.p` whose
+/// variable has more places than the destination ([`Retry::joins`]): the
+/// value of `x` holds more references (`(&a, &b)`), and the variable of the
+/// facts has the places of all of them, so no `Copy` or `Child` fits. Each
+/// group of the destination is at or below a group of the one source, with
+/// no wildcard. A new parameter with the groups of the destination stands
+/// for the reference (`More::Untracked`, `fresh_results`): the check needs
+/// it valid from the entry to each use, which is stricter than the borrow.
+/// The node uses the source, so the check needs it valid there too.
+fn part_subset(srcs: &[usize], dsts: &[usize], view: &VarView<'_>) -> Option<Bound> {
+    let srcs: Vec<usize> = srcs.iter().copied().filter(|&i| !(view.clo)(i)).collect();
+    let [src] = srcs.as_slice() else {
+        return None;
+    };
+    let sg = (view.group)(*src)?;
+    dsts.iter().copied().find_map(|dst| {
+        let dg = (view.group)(dst)?;
+        let below = !dg.is_empty()
+            && dg.iter().all(|(_, rd, gd, wd, _)| {
+                !wd && sg
+                    .iter()
+                    .any(|(_, rs, gs, ws, _)| !ws && rs == rd && gd.starts_with(gs))
+            });
+        below.then_some((dst, EmbedInstr::Nop, More::Untracked))
+    })
+}
+
 /// The index of the root of local `o` in the groups, if `o` has a root.
 fn local_root(c: &Component, o: (BodyId, LocalId)) -> Option<usize> {
     let root = c
@@ -1274,11 +1392,19 @@ fn load_binding(
     dsts: &[usize],
     view: &VarView<'_>,
 ) -> Result<Option<Bound>, Out> {
-    const OUT: Out = "a load that is not in the fragment";
+    const OUT: Out = LOAD_OUT;
     let f = &c.facts;
     let (qb, q) = through_captures(p, body, q);
-    let Some(at) = q.proj.iter().position(|x| matches!(x, Proj::Deref(_))) else {
-        let srcs = (view.part_srcs)(qb, &q);
+    // A `Box` or an `Rc` dereference above the first dereference of a
+    // reference is a step of the value of its owner ([`above_box`]), only
+    // in the retry [`Retry::owners`].
+    let step = |x: &Proj| match x {
+        Proj::Deref(DerefKind::Ref) => true,
+        Proj::Deref(_) => !view.owners,
+        _ => false,
+    };
+    let Some(at) = q.proj.iter().position(step) else {
+        let srcs = (view.part_srcs)(qb, &above_box(&q));
         return from_source(f, &srcs, &[], dsts, view)
             .map(Some)
             .ok_or(NO_VERSION);
@@ -1295,10 +1421,10 @@ fn load_binding(
     } else {
         (view.part_srcs)(
             qb,
-            &Place {
+            &above_box(&Place {
                 local: q.local,
                 proj: pre.to_vec(),
-            },
+            }),
         )
     };
     let srcs: Vec<usize> = srcs
@@ -1338,6 +1464,25 @@ fn load_binding(
         .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))
         .ok_or(NO_VERSION)?;
     Ok(Some((dst, EmbedInstr::Nop, More::Load(src))))
+}
+
+/// The place above the first `Box` or `Rc` dereference of `q` (`q` if it
+/// has none). The facts have no part below such a step (`move_path`): the
+/// variable of the owner (the `Box` or the `Rc` handle) holds the
+/// references of the value behind it. A copy from it gives the destination
+/// all the references of the owner. That can be more than the value holds,
+/// so the mirror is only stricter. The caller keeps the mirror only if it
+/// refines the facts ([`Retry::owners`]).
+fn above_box(q: &Place) -> Place {
+    let at = q
+        .proj
+        .iter()
+        .position(|x| matches!(x, Proj::Deref(DerefKind::Box | DerefKind::Rc)))
+        .unwrap_or(q.proj.len());
+    Place {
+        local: q.local,
+        proj: q.proj.iter().take(at).cloned().collect(),
+    }
 }
 
 /// True if the mirror does not follow the value of local `o`: no variable
@@ -1534,6 +1679,14 @@ fn ref_binding(
 ) -> Result<Option<Bound>, Out> {
     let f = &c.facts;
     let (qb, q) = through_captures(p, body, q);
+    // In the retry [`Retry::kept`], a place `env.k.rest` with no
+    // dereference of a `Kept` capture (the test of a variant of a captured
+    // value) is `src.rest` of the maker: the facts borrow the root of `src`.
+    let (qb, q) = if view.kept && !q.proj.iter().any(|x| matches!(x, Proj::Deref(_))) {
+        value_through_captures(p, qb, &q)
+    } else {
+        (qb, q)
+    };
     let owner = own(p, qb, q.local);
     // `&(*h).rest` for an `Rc` handle local `h` (B1rc): a borrow through
     // the handle at the root of `h`.
@@ -1544,7 +1697,7 @@ fn ref_binding(
             .local_roots()
             .find(|(key, _)| *key == owner)
             .map(|(_, r)| r)
-            .ok_or("a borrow of a local with no root")?;
+            .ok_or(ROOTLESS)?;
         let h = usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
         return rc_borrow(c, h, rest, dsts, view);
     }
@@ -1594,7 +1747,8 @@ fn ref_binding(
             proj: pre.to_vec(),
         };
         let srcs = (view.part_srcs)(qb, &part);
-        return Ok(from_source(f, &srcs, &kinds, dsts, view));
+        return Ok(from_source(f, &srcs, &kinds, dsts, view)
+            .or_else(|| view.joins.then(|| part_subset(&srcs, dsts, view)).flatten()));
     }
     let kinds = proj_kinds(&q.proj).ok_or("a borrow that is not in the fragment")?;
     let root = c
@@ -1603,7 +1757,7 @@ fn ref_binding(
         .local_roots()
         .find(|(key, _)| *key == owner)
         .map(|(_, r)| r)
-        .ok_or("a borrow of a local with no root")?;
+        .ok_or(ROOTLESS)?;
     let x = usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
     for &dst in dsts {
         let Some(dg) = (view.group)(dst) else {
@@ -2227,6 +2381,122 @@ pub fn mirrors(
             ) {
                 Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
                     retried = Some(UNRUN);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // An aggregate with more operands that hold references: a choice of
+        // a copy of each operand (`Retry::joins`). That mirror is used only
+        // if the check of the embedding and `accepts` hold for it, and
+        // below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == NOT_IN_FRAGMENT => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        joins: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(NOT_IN_FRAGMENT);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A load through a `Box` or an `Rc` handle: a copy of the variable
+        // of the owner (`Retry::owners`). That mirror is used only if the
+        // check of the embedding and `accepts` hold for it, and below, if it
+        // refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == LOAD_OUT => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        owners: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(LOAD_OUT);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A borrow of a place of a `Kept` capture with no dereference: a
+        // borrow of the place of the maker (`Retry::kept`). That mirror is
+        // used only if the check of the embedding and `accepts` hold for
+        // it, and below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == ROOTLESS => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        kept: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(ROOTLESS);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
+        // A kill at the entry of a version of a part of a parameter: a
+        // parameter (`Retry::parts`). That mirror is used only if the check
+        // of the embedding and `accepts` hold for it, and below, if it
+        // refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == ENTRY_KILL => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        parts: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(ENTRY_KILL);
                     Ok(x)
                 }
                 _ => Err(why),
@@ -3245,11 +3515,15 @@ fn one_body_with(
     let mut rc_borrows: Vec<(usize, usize)> = Vec::new();
     // The `Main` nodes of the calls with a result that no argument is above.
     let mut fresh: Vec<usize> = Vec::new();
+    // The new nodes of a choice of copies (`More::Choice`).
+    let mut choices: Vec<(usize, EmbedInstr)> = Vec::new();
     // A load with a new parameter at a node with other references (`load_binding`).
     let loose_load = Cell::new(false);
     // The nodes of `fresh` that copy a local that the mirror does not
     // follow (`untracked`): only a new parameter can stand for it.
     let mut untracked: Vec<usize> = Vec::new();
+    // The `Ret` nodes of values with no reference (`More::Empty`).
+    let mut empties: Vec<usize> = Vec::new();
     // The nodes of `untracked` that load a value of the caller, each with
     // the source of the load.
     let mut loads: Vec<(usize, usize)> = Vec::new();
@@ -3279,8 +3553,20 @@ fn one_body_with(
             // captures (or the continuation).
             if top {
                 for &v in &k {
-                    if !local_of(v).is_some_and(|(b, l)| b == body_id && body.params.contains(&l)) {
-                        return Err("a kill at the entry that is not a parameter");
+                    let param =
+                        |(b, l): (BodyId, LocalId)| b == body_id && body.params.contains(&l);
+                    // In the retry `Retry::parts`, a version of a part of a
+                    // parameter (`f.cur` of a parameter `f`) is a parameter
+                    // too: the caller gives the value of the part.
+                    let part = || {
+                        retry.parts
+                            && vars
+                                .get(v)
+                                .and_then(|x| part_of.get(x))
+                                .is_some_and(|(pk, _)| param(*pk))
+                    };
+                    if !local_of(v).is_some_and(param) && !part() {
+                        return Err(ENTRY_KILL);
                     }
                 }
             } else if key.is_some() {
@@ -3399,6 +3685,9 @@ fn one_body_with(
                 loose_load: &loose_load,
                 fn_items: retry.fn_items,
                 moves: retry.moves,
+                joins: retry.joins,
+                owners: retry.owners,
+                kept: retry.kept,
             };
             let cands: Vec<usize> = k
                 .iter()
@@ -3487,6 +3776,14 @@ fn one_body_with(
                 untracked.push(n);
                 Some((dst, EmbedInstr::Ret { dst, call: n }))
             }
+            // A value with no reference: as `Untracked`, and
+            // `fresh_results` can borrow the groups of the destination.
+            Some((dst, _, More::Empty)) => {
+                fresh.push(n);
+                untracked.push(n);
+                empties.push(n);
+                Some((dst, EmbedInstr::Ret { dst, call: n }))
+            }
             Some((dst, instr, More::Rc(h))) => {
                 rc_borrows.push((n, h));
                 Some((dst, instr))
@@ -3498,6 +3795,14 @@ fn one_body_with(
                 untracked.push(n);
                 loads.push((n, src));
                 Some((dst, EmbedInstr::Ret { dst, call: n }))
+            }
+            // A choice of copies: a new node next to the node copies each
+            // other operand (`branch_borrows`, before `fresh_results`).
+            Some((dst, instr, More::Choice(srcs))) => {
+                for src in srcs {
+                    choices.push((n, EmbedInstr::Copy { dst, src }));
+                }
+                Some((dst, instr))
             }
             b => b.map(|(dst, instr, _)| (dst, instr)),
         };
@@ -4175,12 +4480,17 @@ fn one_body_with(
         temp_gens(&mut out, &groups, &clos, first_join);
     }
     let first_new = groups.len();
+    let chose = !choices.is_empty();
+    for (r, instr) in choices {
+        branch_borrows(&mut out, r, instr);
+    }
     let (probe, descended) = fresh_results(
         &mut out,
         &mut groups,
         &mut clos,
         &mut params,
         (&fresh, &untracked, &loads),
+        &empties,
     )?;
     if groups.len() > first_new {
         temp_gens(&mut out, &groups, &clos, first_new);
@@ -4346,6 +4656,11 @@ fn one_body_with(
         && (!embed_errors(&m).is_empty() || !accepts(&m))
     {
         return Err(KILL_NOT_BOUND);
+    }
+    // A choice of copies of the operands of an aggregate: the mirror must
+    // hold with it.
+    if chose && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(NOT_IN_FRAGMENT);
     }
     // A run that gets the closure values that its `Kept` captures read:
     // the mirror must hold with them.
@@ -4518,6 +4833,7 @@ fn fresh_results(
     clos: &mut Vec<VarKind>,
     params: &mut Vec<usize>,
     (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
+    empties: &[usize],
 ) -> Result<(Vec<Probe>, bool), Out> {
     let mut probe = Vec::new();
     let mut alts = Vec::new();
@@ -4542,12 +4858,16 @@ fn fresh_results(
             return Err("a result that is a closure value");
         }
         let gd = groups.get(dst).ok_or("no group")?;
+        // A value with no reference (`More::Empty`) with a root that a node
+        // starts: a borrow of its groups at the node, as for a result.
+        let copy = copies.contains(&call)
+            && !(empties.contains(&call) && gd.iter().any(|g| started.contains(&g.root)));
         let new = match gd.as_slice() {
-            [g] if !g.wild && !copies.contains(&call) => borrow_of(dst, g.root, g.path.clone()),
+            [g] if !g.wild && !copy => borrow_of(dst, g.root, g.path.clone()),
             // More groups, none a wildcard, with a root that a node starts:
             // a choice of borrows, one for each group (`branch_borrows`).
             [first, rest @ ..]
-                if !copies.contains(&call)
+                if !copy
                     && gd.iter().all(|g| !g.wild)
                     && gd.iter().any(|g| started.contains(&g.root)) =>
             {

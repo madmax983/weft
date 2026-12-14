@@ -16010,7 +16010,6 @@ body 1, goes from the gap to proved. Coverage (on main ef5b2d43): effects
 5245 to 5246, both 4738 to 4739, functions 2340 to 2341, the soundness gap
 24 to 23. 0 disagreements.
 
-
 ### Variables of a closure body with no use at a run (track P)
 
 Body 1 (the closure body) of `116_rc_stores` `closure_param_group` and
@@ -16047,6 +16046,144 @@ body reads it, and the check fails. A change before the run
 
 Coverage (on gap20): borrowing 4992 to 4996, both 4739 to 4743,
 functions 2341 to 2345, the soundness gap 23 to 21. 0 disagreements.
+
+### Aggregates of more references (track P)
+
+`107_held_refs` `tuple_scalar` and `186_recursive_list_loop`
+`refs_before` were in the bucket "a binding that is not in the fragment".
+Each builds an aggregate with two operands that hold references:
+`let t = (&v[0], &v[0].kids[0])` and `l = More(&v[0], l)`. The variable of
+the facts has the places of both operands (B1m: one reference with a set
+of places), and one `Copy` copies one operand only.
+
+Glue behind the guard (`Retry::joins`, `factgen/embed.rs`), in the retry
+of that reason:
+
+- `choice_binding`: each operand is a `Copy` into one destination. The
+  node copies the first operand, and a new node next to it
+  (`branch_borrows`) copies each other one (`More::Choice`). A run takes
+  one of them, so the check needs each operand valid where the
+  destination is used, as B1m reads a reference with more places.
+- `part_subset`: a borrow `&(*x.p).rest` through a part whose variable
+  has more places than the destination (`&t.1.hp`). Each group of the
+  destination is at or below a group of the one source. A new parameter
+  with the groups of the destination stands for it (`More::Untracked`):
+  the check needs it valid from the entry to each use, which is stricter
+  than the borrow. The node uses the source, so the check needs the
+  source valid there too.
+- An aggregate of constants only (`End`) holds no reference
+  (`More::Empty`). When a node of the body starts a root of the
+  destination, `fresh_results` borrows the groups of the destination at
+  the node, as for a call result, in place of a new parameter.
+
+The retry mirror is used only if `embed_errors` is empty, `accepts` holds
+and the mirror refines the facts. No model change and no new theorem.
+
+Corpus diff: only `tuple_scalar` and `refs_before` change (proved).
+
+Test: `an_aggregate_of_more_references_is_a_choice_of_copies`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no copy on one side
+of the choice, the destination is unbound where a later node reads it,
+and the check fails. A change of `v` before a read of `t.0`
+(`tuple_changed`) stays W0301.
+
+Coverage (on gap21): borrowing 4996 to 4998, both 4743 to 4745,
+functions 2345 to 2347, the soundness gap 21 to 19. 0 disagreements.
+
+### Loads through a `Box` or an `Rc` handle (track P)
+
+Body 2 of `177_o3_5_field_closure_tasks` `ok_boxed_struct` and
+`176_unknown_runs` `made_in_rc` were in the bucket "a load that is not in
+the fragment". Each copies a closure value out of a value behind an owner:
+`copy (*h).f` for a `Box` `h` (through the `ByRef` capture of `h`), and
+`copy (*b).0` for an `Rc` handle `b`. `load_binding` took only a
+dereference of a reference.
+
+The facts have no part below a `Box` or an `Rc` dereference
+(`transfer::move_path`). The variable of the owner holds the references of
+the value behind it, and the facts use it at the load. Glue behind the
+guard (`Retry::owners`, `factgen/embed.rs`), in the retry of that reason:
+`above_box` cuts the place at its first `Box` or `Rc` dereference, and the
+load is a `Copy` from the variable of that place (`part_srcs`). The
+destination then holds all the references of the owner. That can be more
+than the value holds, so the mirror is only stricter.
+
+The retry mirror is used only if `embed_errors` is empty, `accepts` holds
+and the mirror refines the facts. No model change and no new theorem.
+
+Corpus diff: only body 2 of `ok_boxed_struct` and `bad_boxed_struct`
+(W0405 at another body) and body 0 of `made_in_rc` change (proved).
+
+Test: `a_load_through_a_box_or_an_rc_handle_copies_the_owner`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no copy at the load,
+the destination is unbound where the run reads it, and the check fails. A
+change of `v` before the run of the loaded closure value (`bad_rc`,
+`bad_box`) stays W0301.
+
+Coverage (on gap22): borrowing 4998 to 5001, both 4745 to 4748,
+functions 2347 to 2350, the soundness gap 19 to 17. 0 disagreements.
+With main 50709bcc (#317) merged in: effects 5246, both 4749, functions
+2351, the soundness gap 16.
+
+### Tests of a variant of a `Kept` capture (track P)
+
+Body 2 of `177_o3_5_field_closure_tasks` `ok_opt_field` and body 1 of
+`130_task_locals` `task_reads_kept` were in the bucket "a borrow of a local
+with no root". A closure body tests a variant of a value that it captures
+`Kept`: `match h.f { Some(g) => .. }` tests `env.k.f`, and `match o`
+tests `env.k`. The test binds its `W` variable as a borrow of the tested
+place. The environment local of a closure body has no root, but the facts
+borrow the place `src.f.Some` of the root of the captured variable `src`
+of the maker. A `Kept` capture is the cell of `src`, so `env.k.rest` (no
+dereference) is the value of `src.rest` when the closure runs.
+
+Glue behind the guard (`Retry::kept`, `factgen/embed.rs`), in the retry of
+that reason: `ref_binding` reads a place with no dereference through the
+`Kept` captures (`value_through_captures`), so the test is a `Borrow` of
+the root of `src`. The retry mirror is used only if `embed_errors` is
+empty, `accepts` holds and the mirror refines the facts. No model change
+and no new theorem.
+
+Corpus diff: only body 2 of `ok_opt_field`, `bad_opt_field` (W0405 at
+another body) and `132_scope_escape` `in_option` (W0405), and body 1 of `task_reads_kept` change (proved).
+
+Test: `the_test_of_a_kept_capture_borrows_the_place_of_the_maker`
+(`crates/weft-check/tests/embed.rs`). Mutation: with a borrow of another
+root at the test, the mirror does not refine the facts. A change of `v`
+before a run of the tested closure value (`kept_changed`) stays W0301.
+
+Coverage (on gap23): borrowing 5001 to 5005, both 4748 to 4752,
+functions 2350 to 2353, the soundness gap 17 to 15. 0 disagreements.
+With main 50709bcc (#317) merged in: effects 5246, both 4753, functions
+2354, the soundness gap 14.
+
+### Parts of a parameter at the entry (track P)
+
+`73_immovable` `param_frame_set` was in the bucket "a kill at the entry
+that is not a parameter". The body gets a by-value parameter `f: Frame`
+and writes `f.cur = &f.buf[1]` before it reads `f.cur`. The facts have a
+variable for the part `f.cur` (a part with a variable of its own), and the
+entry kills its versions: the caller gives the value of the part. The
+entry of the top body took only versions of whole parameters.
+
+Glue behind the guard (`Retry::parts`, `factgen/embed.rs`), in the retry
+of that reason: a version of a part of a parameter of the body is a
+parameter of the mirror too. The retry mirror is used only if
+`embed_errors` is empty, `accepts` holds and the mirror refines the
+facts. No model change and no new theorem.
+
+Corpus diff: only `param_frame_set` changes (proved).
+
+Test: `a_part_of_a_parameter_at_the_entry_is_a_parameter`
+(`crates/weft-check/tests/embed.rs`). The parts as parameters do not
+change the check: the body binds `f.cur` before it reads it. Mutation:
+with no binding of `f` at the entry, the check of the embedding fails. A
+read of `f.cur` that no write sets stays W0304 (`param_frame`).
+
+Coverage (on gap24): borrowing 5005 to 5006, both 4752 to 4753,
+functions 2353 to 2354, the soundness gap 15 to 14. 0 disagreements.
+With main 50709bcc (#317) merged in: effects 5246, both 4754, functions
+2355, the soundness gap 13.
 
 ### A move in a clause of a value of the site: design (track P)
 
@@ -16131,8 +16268,8 @@ value that another body shares"; program 272 is new. No other body
 changes. Coverage (on main after #317): borrowing 4992 to 5011, effects
 5246 to 5262, both 4740 to 4756, functions 2342 to 2351 (program 272 gives
 19, 15, 15 and 8 of these), the soundness gap 22 to 21. 0 disagreements.
-With main after #318: borrowing 5015, effects 5262, both 4760, functions
-2355, the soundness gap 19.
+With main after #322: borrowing 5025, effects 5262, both 4770, functions
+2364, the soundness gap 12.
 
 ## 7. Estimates and risks
 
