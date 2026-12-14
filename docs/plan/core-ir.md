@@ -16448,6 +16448,55 @@ other body changes. Coverage (on gap26b): borrowing 5038 to 5040, both
 4782 to 4784, functions 2372 to 2373, the soundness gap 7 to 6. Effects
 5267 (no change). 0 disagreements.
 
+### Bindings right after a call (track P)
+
+`179_r3rt2_match_through_ref` `element_ref_ok` was in the gap with the
+reason "a load whose held reference is not the last store into its slot".
+The body does `v.push(Some(&world.entities[0]))`, then `p = &v[0]` and a
+load through `p`. The held reference of the load is the version of `v`.
+The call `push` gets `&mut v`, so it can change the storage of `v`
+(`spec_touches`), and the IR has no store of the new value. So no binding
+of the version of `v` comes after the call, and `ir_held::held_ok` fails.
+The facts do not rebind the version at the call: the checker gives it the
+places of all the values that the call can put into `v` (`points_into`).
+
+Glue (`call_stores`, `factgen/embed.rs`): when `held_ok` fails, for each
+root whose loads have one held reference `h` with that home, the node
+right after each call that can change the storage of the root (a `Nop`
+with no facts and no other predecessor) binds `h` again. It is a choice:
+a copy of `h` (the old value stays) and, on a new node next to it, a copy
+of each reference argument of the call whose groups `h` has. The node
+does not kill `h` (the facts do not rebind it), so each invalidation of
+`h` stays, and the check of the facts is only stricter. The mirror is used
+only if `embed_errors`, `accepts`, `held_ok`, `stores_ok` and `refines`
+hold for it; else the mirror stays as it was.
+
+Verus change (`crates/weft-verified/src/ir_stores.rs`,
+`proofs/link/src/stores_link.rs`): a binding of a variable whose home is a
+root that a load reads needs a store of the IR into that root, or it must
+come right after calls that can change that root (`spec_after_call`: not
+the entry, and each edge into the node comes from a call with a mutable
+argument with a group of the root, `spec_call_touches`; a `Write`, an
+`Alloc` and a `Free` are no calls). In an IR trace (`ir_cell_next`), such
+a binding puts its value into the cell, as a binding at a store does.
+`lemma_cell_next` and `thm_ir_trace_slot_trace` hold with the new rule.
+New trusted claim (L2-glue, as "at a store the value of the binding is the
+value that the IR writes"): right after the call, the value of the binding
+is the value that the call left in the cell. The glue makes it a choice of
+the values that the callee can put there. Vacuity guard
+`ex_after_call_not_vacuous`. Mutations ac1 to ac4 (each caught).
+
+Corpus diff: only `element_ref_ok` changes (proved). Test:
+`a_binding_right_after_a_call_names_the_new_value_of_the_slot`
+(`crates/weft-check/tests/embed.rs`), with two mutations: with no binding
+after the call `held_ok` fails, and with the binding but no call before
+it `stores_ok` fails. The bad case `element_ref` stays refused.
+
+Coverage (on main 5fe1f85e, after #324): borrowing 5009 to 5010, both
+4757 to 4758, functions 2358 to 2359, the soundness gap 10 to 9. 0
+disagreements. Verus: `weft-verified` 1073 to 1076, `proofs/link` 1855
+to 1860.
+
 ### A late binding of a copy (track P)
 
 `117_late_nested` `main` was in the bucket "a result with no argument above
@@ -16489,6 +16538,8 @@ Coverage (on main 840d782c): borrowing 5038 to 5039, both 4782 to 4783,
 functions 2372 to 2373, the soundness gap 7 to 6. 0 disagreements.
 With main 97d8aac8 (#326, #330) merged in: borrowing 5041, effects 5267,
 both 4785, functions 2374, the soundness gap 4.
+With main 1f352011 (#327) merged in: borrowing 5042, effects 5267, both
+4786, functions 2375, the soundness gap 3; weft-verified 1077, link 1862.
 
 ## 7. Estimates and risks
 
