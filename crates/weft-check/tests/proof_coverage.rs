@@ -105,7 +105,10 @@ use weft_sema::Options;
 /// the body, with no mirror variable, brought in 4 more (body 1 of
 /// `116_rc_stores` `closure_param_group`, `closure_param` and
 /// `closure_param_hof`, and of `117_late_nested` `part_after`).
-const BORROWING_BODIES: usize = 4996;
+/// An aggregate with more operands that hold references as a choice of
+/// copies brought in 2 more (`107_held_refs` `tuple_scalar`,
+/// `186_recursive_list_loop` `refs_before`).
+const BORROWING_BODIES: usize = 4998;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -204,7 +207,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// one more (as for `EFFECTS_BODIES`).
 /// A variable of a closure body with no use at a run brought in 4 more (as
 /// for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4744;
+/// An aggregate with more operands that hold references brought in 2 more
+/// (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4746;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -238,8 +243,9 @@ const PROVED_BODIES: usize = 4744;
 /// one more with a move that takes references behind a `Box` along,
 /// one more with a `resume` that passes up only what the handled body can
 /// do,
-/// four more with a variable of a closure body with no use at a run).
-const PROVED_FUNCTIONS: usize = 2346;
+/// four more with a variable of a closure body with no use at a run,
+/// two more with an aggregate with more operands that hold references).
+const PROVED_FUNCTIONS: usize = 2348;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -324,7 +330,10 @@ const PROVED_FUNCTIONS: usize = 2346;
 /// A variable of a closure body with no use at a run moved body 1 of
 /// `116_rc_stores` `closure_param_group` and of `117_late_nested`
 /// `part_after` out.
-const GAP_BODIES: usize = 20;
+/// An aggregate with more operands that hold references as a choice of
+/// copies moved `107_held_refs` `tuple_scalar` and `186_recursive_list_loop`
+/// `refs_before` out.
+const GAP_BODIES: usize = 18;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

@@ -16048,6 +16048,49 @@ body reads it, and the check fails. A change before the run
 Coverage (on gap20): borrowing 4992 to 4996, both 4739 to 4743,
 functions 2341 to 2345, the soundness gap 23 to 21. 0 disagreements.
 
+### Aggregates of more references (track P)
+
+`107_held_refs` `tuple_scalar` and `186_recursive_list_loop`
+`refs_before` were in the bucket "a binding that is not in the fragment".
+Each builds an aggregate with two operands that hold references:
+`let t = (&v[0], &v[0].kids[0])` and `l = More(&v[0], l)`. The variable of
+the facts has the places of both operands (B1m: one reference with a set
+of places), and one `Copy` copies one operand only.
+
+Glue behind the guard (`Retry::joins`, `factgen/embed.rs`), in the retry
+of that reason:
+
+- `choice_binding`: each operand is a `Copy` into one destination. The
+  node copies the first operand, and a new node next to it
+  (`branch_borrows`) copies each other one (`More::Choice`). A run takes
+  one of them, so the check needs each operand valid where the
+  destination is used, as B1m reads a reference with more places.
+- `part_subset`: a borrow `&(*x.p).rest` through a part whose variable
+  has more places than the destination (`&t.1.hp`). Each group of the
+  destination is at or below a group of the one source. A new parameter
+  with the groups of the destination stands for it (`More::Untracked`):
+  the check needs it valid from the entry to each use, which is stricter
+  than the borrow. The node uses the source, so the check needs the
+  source valid there too.
+- An aggregate of constants only (`End`) holds no reference
+  (`More::Empty`). When a node of the body starts a root of the
+  destination, `fresh_results` borrows the groups of the destination at
+  the node, as for a call result, in place of a new parameter.
+
+The retry mirror is used only if `embed_errors` is empty, `accepts` holds
+and the mirror refines the facts. No model change and no new theorem.
+
+Corpus diff: only `tuple_scalar` and `refs_before` change (proved).
+
+Test: `an_aggregate_of_more_references_is_a_choice_of_copies`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no copy on one side
+of the choice, the destination is unbound where a later node reads it,
+and the check fails. A change of `v` before a read of `t.0`
+(`tuple_changed`) stays W0301.
+
+Coverage (on gap21): borrowing 4996 to 4998, both 4743 to 4745,
+functions 2345 to 2347, the soundness gap 21 to 19. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
