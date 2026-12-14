@@ -105,7 +105,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx),
     fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk,
     ⟨fun l hl hk => h.tsks.1 l (has_of_sub hi l hl) hk,
-      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv)⟩⟩
+      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3⟩⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)

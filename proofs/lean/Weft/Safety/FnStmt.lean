@@ -150,7 +150,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hk : keptL bd x = true) : FrameInv tys bd (keptSet s a) f c i := by
   refine ⟨h.top, h.noEnv, fun l b hb => ?_, h.distinct, h.cell, h.init, h.refs,
     by simpa [keptSet] using h.ksz, h.fsz, h.csz, own_keptSet h.own (isCell_top h.top hx),
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl⟩
   obtain ⟨hk', hv⟩ := h.live l b hb
   refine ⟨?_, hv⟩
   by_cases e : b = a
@@ -989,7 +989,8 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_fn hfn)) hiS,
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_fn hfn)) hiS,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_fn hfn)) hiS (by
-      rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩ <;> intro _ e' <;> cases e')⟩
+      rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩ <;> intro _ e' <;> cases e')
+      (.inl (tskOf_of_fn hfn))⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

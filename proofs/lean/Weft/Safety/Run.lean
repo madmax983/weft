@@ -976,12 +976,16 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     rcases hq with hq | ⟨k', hk, -⟩
     · exact absurd hq hne
     · rw [scpOf_of_kind hk] at hv0; cases hv0
-  · refine ⟨fun l hl hv0 => ?_, fun l a t hv0 ha hat => ?_⟩
+  · refine ⟨fun l hl hv0 => ?_, fun l a t hv0 ha hat => ?_, fun l a t hv0 ha hat => ?_⟩
     · obtain ⟨hne, hc⟩ := entryI_has cb l hl
       obtain ⟨a, ha⟩ := hhas l hc
       obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
       rcases hq with hq | ⟨k', hk, -⟩
       · exact absurd hq hne
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
+    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · rw [hq, htr] at hv0; cases hv0
       · rw [tskOf_of_kind hk] at hv0; cases hv0
     · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
       rcases hq with hq | ⟨k', hk, -⟩

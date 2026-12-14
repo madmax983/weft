@@ -913,6 +913,19 @@ theorem ArgR.notTask {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · rcases hv with ⟨fn, h, -⟩ | ⟨c, cs, os, e, h, -⟩ <;> cases h
   · exact (flat_of_linOf hk hv).notTask t rfl
 
+/-- The value of a cell of a new frame for a task handle local is flat (the result cell,
+which holds `moved`): no parameter is a task handle local. -/
+theorem ArgR.tskVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
+    (h : ArgR tys cb s H l v) (htk : tskOf tys cb l = true) : Flat v ∨ ∃ t, v = .task t := by
+  rcases h with ⟨-, rfl⟩ | ⟨k, hk, -⟩ | ⟨k, b, ps, w, hr, -⟩ | ⟨e, b, he, -⟩ | ⟨hfl, -⟩ |
+      ⟨k, hk, -⟩
+  · exact .inl flat_moved
+  · rw [tskOf_of_kind hk] at htk; cases htk
+  · rw [tskOf_of_ref hr] at htk; cases htk
+  · rw [tskOf_of_vec he] at htk; cases htk
+  · rw [tskOf_of_fn hfl] at htk; cases htk
+  · rw [tskOf_of_own (linOf_own hk).1] at htk; cases htk
+
 /-- The new frame of a call of a body of the fragment keeps the frame invariant with
 the cells and the values at the entry, and only new cells are its cells. The values of
 the arguments are loose: the new cells own their buffers. -/
@@ -1029,7 +1042,11 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro l a t htk ha hv
       obtain ⟨-, v, hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
-      exact absurd rfl (hq.notTask t))⟩⟩, hfr, ?_, ?_, ?_⟩
+      exact absurd rfl (hq.notTask t)), (by
+      intro l a v htk ha hv
+      obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
+      rw [hv] at hv'; cases hv'
+      exact hq.tskVal htk)⟩⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
