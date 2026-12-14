@@ -29,7 +29,7 @@ theorem perform_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (deliver env v) (withTop s { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
-        g.chain = f.chain ∧ Moved bd f g) ∧ Foot f O s s' := by
+        g.chain = f.chain ∧ Moved bd f g) ∧ FootP f O s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk

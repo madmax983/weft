@@ -345,7 +345,7 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | n + 1, v =>
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
-    | .fnItem _ | .cap _ _ | .kont _ => some []
+    | .fnItem _ | .cap _ _ | .kont _ | .scope _ => some []
     | .closure _ _ os _ => treeBufsO h n os
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => treeBufsL h n vs
     | .vec b =>
@@ -389,7 +389,7 @@ def freeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | n + 1, v =>
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
-    | .fnItem _ | .closure .. | .cap _ _ | .kont _ => some []
+    | .fnItem _ | .closure .. | .cap _ _ | .kont _ | .scope _ => some []
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => freeBufsL h n vs
     | .vec b =>
       match h[b]? with
@@ -779,6 +779,49 @@ def treeDepth : Nat := flatDepth + 1
 of a performer until a `resume` puts them back on the stack. -/
 def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
 
+/-- The frames of the tasks that do not run (M10 part 2). The `frames` field of the
+current task is stale while it runs, so it is not in the list. -/
+def taskFrames (s : State) : List SFrame :=
+  (List.range s.tasks.size).flatMap fun i =>
+    if i = s.cur then [] else ((s.tasks[i]?).map (·.frames)).getD []
+
+@[simp] theorem taskFrames_setFrames (s : State) (w : List SFrame) :
+    taskFrames { s with frames := w } = taskFrames s := rfl
+
+theorem taskFrames_withTop (s : State) (f : Frame) : taskFrames (withTop s f) = taskFrames s := by
+  unfold withTop; split <;> rfl
+
+/-- The frames of the other tasks stay the same (M10): the default proof for the state
+changes of the frame lemmas. `Own.lean` adds rules. -/
+syntax "tasks_eq" : tactic
+macro_rules
+  | `(tactic| tasks_eq) => `(tactic| first
+    | rfl
+    | (simp only [taskFrames_withTop]; done)
+    | simp_all [taskFrames_withTop])
+
+/-- The frames that do not run now: the frames of the continuations and of the other
+tasks. -/
+def parkFrames (s : State) : List SFrame := contFrames s ++ taskFrames s
+
+/-- With one task at index 0, which runs, no other task holds frames. -/
+theorem taskFrames_size_one {s : State} (h : s.tasks.size = 1) (hc : s.cur = 0) :
+    taskFrames s = [] := by
+  unfold taskFrames; rw [h, hc]; rfl
+
+/-- With one task, which runs, no other task holds frames. -/
+theorem taskFrames_one {s : State} {t : Weft.Sem.Task} (h : s.tasks = #[t]) (hc : s.cur = 0) :
+    taskFrames s = [] := by
+  unfold taskFrames; rw [h, hc]; rfl
+
+theorem park_of_cont {s : State} {w : SFrame} (h : w ∈ contFrames s) : w ∈ parkFrames s :=
+  List.mem_append_left _ h
+
+/-- With no frames of other tasks, the parked frames are the frames of the
+continuations. -/
+theorem park_eq {s : State} (h : taskFrames s = []) : parkFrames s = contFrames s := by
+  rw [parkFrames, h, List.append_nil]
+
 /-- A continuation keeps its frames and its kind; its state stays, or a continuation
 that is not fresh is dropped (M9: the end of a clause). -/
 def ContSame (r r' : ContRec) : Prop :=
@@ -787,7 +830,8 @@ def ContSame (r r' : ContRec) : Prop :=
 /-- The continuations of `s'` are the continuations of `s` up to `ContSame` (M9). -/
 def ContsSame (s s' : State) : Prop :=
   s'.conts.size = s.conts.size ∧
-    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+    (∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r') ∧
+    taskFrames s' = taskFrames s
 
 theorem contSame_refl (r : ContRec) : ContSame r r := ⟨rfl, rfl, .inl rfl⟩
 
@@ -800,20 +844,22 @@ theorem ContSame.trans {r1 r2 r3 : ContRec} (h1 : ContSame r1 r2) (h2 : ContSame
   · exact .inr ⟨n1, e2.trans d1⟩
   · exact .inr ⟨n1, d2⟩
 
-theorem contsSame_of_eq {s s' : State} (h : s'.conts = s.conts) : ContsSame s s' :=
-  ⟨by rw [h], fun k r hr => ⟨r, by rw [h]; exact hr, contSame_refl r⟩⟩
+theorem contsSame_of_eq {s s' : State} (h : s'.conts = s.conts)
+    (ht : taskFrames s' = taskFrames s := by tasks_eq) : ContsSame s s' :=
+  ⟨by rw [h], fun k r hr => ⟨r, by rw [h]; exact hr, contSame_refl r⟩, ht⟩
 
 theorem contsSame_refl (s : State) : ContsSame s s := contsSame_of_eq rfl
 
 theorem ContsSame.trans {s1 s2 s3 : State} (h1 : ContsSame s1 s2) (h2 : ContsSame s2 s3) :
     ContsSame s1 s3 := by
-  refine ⟨h2.1.trans h1.1, fun k r hr => ?_⟩
-  obtain ⟨r2, hr2, h12⟩ := h1.2 k r hr
-  obtain ⟨r3, hr3, h23⟩ := h2.2 k r2 hr2
+  refine ⟨h2.1.trans h1.1, fun k r hr => ?_, h2.2.2.trans h1.2.2⟩
+  obtain ⟨r2, hr2, h12⟩ := h1.2.1 k r hr
+  obtain ⟨r3, hr3, h23⟩ := h2.2.1 k r2 hr2
   exact ⟨r3, hr3, h12.trans h23⟩
 
-theorem ContsSame.eq_right {s s1 s' : State} (h : ContsSame s s1) (e : s'.conts = s1.conts) :
-    ContsSame s s' := h.trans (contsSame_of_eq e)
+theorem ContsSame.eq_right {s s1 s' : State} (h : ContsSame s s1) (e : s'.conts = s1.conts)
+    (ht : taskFrames s' = taskFrames s1 := by tasks_eq) :
+    ContsSame s s' := h.trans (contsSame_of_eq e ht)
 
 theorem ContsSame.size {s s' : State} (h : ContsSame s s') : s'.conts.size = s.conts.size := h.1
 
@@ -827,17 +873,22 @@ theorem ContsSame.frames {s s' : State} (h : ContsSame s s') : contFrames s' = c
     · intro k h1 h2
       simp only [List.getElem_map, Array.getElem_toList]
       have hk : k < s.conts.size := by simpa using h2
-      obtain ⟨r', hr', hs⟩ := h.2 k s.conts[k] (Array.getElem?_eq_getElem hk)
+      obtain ⟨r', hr', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
       rw [Array.getElem?_eq_getElem (by simpa using h1)] at hr'
       cases hr'
       exact hs.1
   simp only [List.flatMap_def, hm]
 
+/-- States with the same continuations and other tasks up to `ContsSame` have the same
+parked frames. -/
+theorem ContsSame.park {s s' : State} (h : ContsSame s s') : parkFrames s' = parkFrames s := by
+  unfold parkFrames; rw [h.frames, h.2.2]
+
 /-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
 frame of a continuation (M9). -/
 def IsCell (s : State) (a : Addr) : Prop :=
   (∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a) ∨
-    ∃ w ∈ contFrames s, ∃ l : LocalId, w.cellOf l = some a
+    ∃ w ∈ parkFrames s, ∃ l : LocalId, w.cellOf l = some a
 
 /-- The buffers of the value at address `a` (none if it has no value, or if its
 value is not a tree). -/

@@ -229,8 +229,8 @@ theorem isCell_top {s : State} {f : Frame} {l : LocalId} {a : Addr} (ht : TopIs 
 /-- A cell of a frame of a continuation is a cell of a state with the same
 continuations. -/
 theorem isCell_cont {s s' : State} {a : Addr} (hc : ContsSame s s')
-    (h : ∃ w ∈ contFrames s', ∃ l : LocalId, w.cellOf l = some a) : IsCell s a :=
-  .inr (by rw [hc.frames] at h; exact h)
+    (h : ∃ w ∈ parkFrames s', ∃ l : LocalId, w.cellOf l = some a) : IsCell s a :=
+  .inr (by rw [hc.park] at h; exact h)
 
 /-- The cells of a state with the same frames and continuations. -/
 theorem isCell_frames {s s' : State} {a : Addr} (hf : s'.frames = s.frames)
@@ -240,7 +240,7 @@ theorem isCell_frames {s s' : State} {a : Addr} (hf : s'.frames = s.frames)
   · exact isCell_cont hc h
 
 /-- With no frame in a continuation, a cell is a cell of a frame of the stack. -/
-theorem IsCell.fr {s : State} {a : Addr} (h : IsCell s a) (hn : contFrames s = []) :
+theorem IsCell.fr {s : State} {a : Addr} (h : IsCell s a) (hn : parkFrames s = []) :
     ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a := by
   rcases h with h | ⟨w, hw, -⟩
   · exact h
@@ -260,6 +260,12 @@ macro "lins_eq" : tactic =>
 theorem conts_withTop (s : State) (f : Frame) : (withTop s f).conts = s.conts := by
   unfold withTop; split <;> rfl
 
+theorem scopes_withTop (s : State) (f : Frame) : (withTop s f).scopes = s.scopes := by
+  unfold withTop; split <;> rfl
+
+theorem cur_withTop (s : State) (f : Frame) : (withTop s f).cur = s.cur := by
+  unfold withTop; split <;> rfl
+
 /-- The continuations stay the same (M9): the default proof for the state changes of
 the frame lemmas. `Inv.lean` adds a rule that reads a `Calm` hypothesis. -/
 syntax "conts_eq" : tactic
@@ -270,6 +276,14 @@ macro_rules
     | (simp (config := { zetaDelta := true }) [conts_withTop, allocState, freeState, storeCell];
         done)
     | simp_all [conts_withTop])
+
+macro_rules
+  | `(tactic| tasks_eq) => `(tactic| first
+    | (simp (config := { zetaDelta := true }) only [taskFrames_withTop] <;> rfl)
+    | (simp [taskFrames_withTop, allocState, freeState, storeCell]; done)
+    | (simp (config := { zetaDelta := true }) [taskFrames_withTop, allocState, freeState,
+        storeCell]; done)
+    | simp_all [taskFrames_withTop])
 
 /-- The continuations stay the same up to `ContsSame` (M9): the default proof for the
 state changes of the frame lemmas. `Inv.lean` adds rules that read a `Calm`
@@ -589,7 +603,7 @@ theorem isCell_withTop {s : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
     · exact Or.inr ⟨l, (cellOf_code g l a).mp hl⟩
     · exact Or.inl (.inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩)
   · refine Or.inl (.inr ?_)
-    have : contFrames (withTop s g) = contFrames s := by
+    have : parkFrames (withTop s g) = parkFrames s := by
       unfold withTop; split <;> rfl
     rw [← this]; exact hk
 
@@ -725,7 +739,7 @@ theorem own_eq {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.ke
   own_cells h hh hk hcp (fun _ h => Or.inl (by
     rcases h with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hf ▸ hw, l, hl⟩
-    · exact .inr ⟨w, by rw [← hct.frames]; exact hw, l, hl⟩)) hlz
+    · exact .inr ⟨w, by rw [← hct.park]; exact hw, l, hl⟩)) hlz
 
 /-- The cells after a change of the top frame to a frame with the same cells. -/
 theorem isCell_same_top {s s' : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
@@ -742,7 +756,7 @@ theorem isCell_same_top {s s' : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
     · refine isCell_top ⟨_, hfs⟩ (l := l) ?_
       rw [← hc]; exact (cellOf_code g l a).mp hl
     · exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩
-  · exact .inr ⟨w, by rw [← hct.frames]; exact hw, l, hl⟩
+  · exact .inr ⟨w, by rw [← hct.park]; exact hw, l, hl⟩
 
 /-- A state that keeps the heap and the `kept` table below the old size, whose new
 allocations hold flat values, and whose new cells are new allocations. -/
