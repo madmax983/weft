@@ -580,6 +580,80 @@ theorem handledB_sound {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {c
     rw [hblk] at hen
     simpa using hen
 
+/-- The check of `ScopeBodyOk` (M10 part 3) for the scope body `cb` of scope `sd` with
+the scope capability local `scL`. -/
+def scopeBodyB (env : Env) (tys : Tys) (sd : ScopeDecl) (cb : Body) (scL : LocalId) : Bool :=
+  decide (cb.params = #[scL]) && cb.caps.isEmpty && cb.kont.isNone &&
+  (match cb.locals[scL]?.map (·.kind) with
+    | some LocalKind.ScopeCap => true
+    | _ => false) &&
+  (List.range cb.locals.size).all (fun l =>
+    (l == scL || plainKind (cb.locals[l]?.map (·.kind))) && !cb.foreign l) &&
+  decide (cb.ret < cb.locals.size) && decide (cb.ret ≠ scL) && decide (scL < cb.locals.size) &&
+  scpOf tys cb scL && noRegionB env sd.body &&
+  (match cb.blocks[cb.entry]? with
+    | some blk => !blk.cleanup
+    | none => true) &&
+  envSizeB tys cb == 0
+
+theorem scopeBodyB_sound {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {scL : LocalId}
+    (hb : env.prog.bodies[sd.body]? = some cb) (h : scopeBodyB env tys sd cb scL = true) :
+    ScopeBodyOk env tys sd cb scL := by
+  simp only [scopeBodyB, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq,
+    Bool.not_eq_true', beq_iff_eq, Bool.or_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hsk⟩, hl⟩, hr⟩, hrn⟩, hsl⟩, hsc⟩, hreg⟩, hen⟩, hz⟩ := h
+  refine ⟨hb, hp, (by simpa using hc), (by simpa using hk), ?_, (fun l hl' hne => ?_), ?_, hr, hrn, hsl,
+    hsc, noRegionB_sound env _ hreg, ?_, hz⟩
+  · revert hsk
+    generalize cb.locals[scL]?.map (·.kind) = ok
+    rcases ok with _ | k
+    · simp
+    · cases k <;> simp
+  · rcases (hl l hl').1 with e | e
+    · exact absurd e hne
+    · exact e
+  · intro l
+    by_cases hlt : l < cb.locals.size
+    · exact (hl l hlt).2
+    · simp only [Body.foreign, Body.localKind?]
+      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+      rfl
+  · intro blk hblk
+    rw [hblk] at hen
+    simpa using hen
+
+/-- The check of a `Scope` terminator of body `bd` (M10 part 3): the scope body is a body
+of `bs` of `ScopeBodyOk`, whose result fits the destination. -/
+def scopeB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (sc : ScopeId)
+    (dest : Place) : Bool :=
+  match env.prog.scopes[sc]? with
+  | some sd => decide (dest.proj = #[]) && bs.contains sd.body &&
+    (match env.prog.bodies[sd.body]? with
+      | some cb => match cb.params.toList with
+        | [scL] => scopeBodyB env tys sd cb scL && retB tys cb bd dest.local
+        | _ => false
+      | none => false)
+  | none => false
+
+theorem scopeB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {sc : ScopeId}
+    {dest : Place} (h : scopeB env tys bs bd sc dest = true) :
+    ∃ sd cb scL, env.prog.scopes[sc]? = some sd ∧ dest.proj = #[] ∧ sd.body ∈ bs ∧
+      ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local := by
+  unfold scopeB at h
+  split at h
+  · rename_i sd hsd
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h
+    obtain ⟨⟨hp, hm⟩, hb⟩ := h
+    split at hb
+    · rename_i cb hcb
+      split at hb
+      · rename_i scL _
+        simp only [Bool.and_eq_true] at hb
+        exact ⟨sd, cb, scL, hsd, hp, hm, scopeBodyB_sound hcb hb.1, retB_sound hb.2⟩
+      · cases hb
+    · cases hb
+  · cases h
+
 /-- The check of a clause body of the fragment: it has no upvar local. -/
 def clausesB (env : Env) (hd : HandlerDecl) : Bool :=
   hd.clauses.toList.all fun p => match env.prog.bodies[p.2]? with
@@ -766,18 +840,33 @@ theorem plainL_none {tys : Tys} {bd : Body} {l : LocalId} (h : bd.locals[l]? = n
     plainL tys bd l = true := by
   simp [plainL, vecOf, ownOf, fnOf, h]
 
+/-- The terminator is not a `Scope` (M10 part 2). -/
+def notScopeB : TermKind → Bool
+  | .Scope .. => false
+  | _ => true
+
+/-- The check of `NoScopeTerm`. -/
+def noScopeB (bd : Body) : Bool := bd.blocks.all fun blk => notScopeB blk.term.kind
+
+theorem noScopeB_sound {bd : Body} (h : noScopeB bd = true) : NoScopeTerm bd := by
+  intro b blk sc d n u hblk e
+  have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+  rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+  have := (Array.all_eq_true.mp h) b hlt
+  rw [e] at this; cases this
+
 /-- The check of `Abortable` for body `b`. -/
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
-  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd)
+  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd) && noScopeB bd
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
     (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable tys bd := by
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  refine ⟨lightBodyB_sound h.1, fun l => ?_⟩
+  refine ⟨lightBodyB_sound h.1.1, fun l => ?_, noScopeB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact h.2 l hl
+  · exact h.1.2 l hl
   · exact plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))
 
 /-- The entry block of body `cb` ends with `Return`. -/
@@ -968,6 +1057,43 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
     · cases h
   · cases h
 
+/-- The check of a source of the function local of a `spawn` (M10 part 3): a closure with
+no capture whose body is in `bs` and has no parameter. -/
+def spawnSrcB (env : Env) (tys : Tys) (bs : List BodyId) : FnSrc → Bool
+  | .clo c => match env.prog.closures[c]? with
+    | some d => match env.prog.bodies[d.body]? with
+      | some cb =>
+        bs.contains d.body && entryOkB env d.body cb && (parsOf cb).isEmpty &&
+          (match cb.kind with
+           | .Closure c' => c' == c
+           | _ => false) && envSize tys c == 0 && !vecEnv tys c
+      | none => false
+    | none => false
+  | .item _ => false
+
+theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {src : FnSrc}
+    (h : spawnSrcB env tys bs src = true) :
+    ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ cb_id ∈ bs ∧
+      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
+      vecEnv tys c = false := by
+  cases src with
+  | item _ => simp [spawnSrcB] at h
+  | clo c =>
+    simp only [spawnSrcB] at h
+    split at h
+    · rename_i d hd
+      split at h
+      · rename_i cb hcb
+        simp only [Bool.and_eq_true, List.contains_iff_mem, List.isEmpty_iff, beq_iff_eq,
+          Bool.not_eq_true'] at h
+        obtain ⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩ := h
+        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,
+          hv⟩
+        revert hk
+        cases cb.kind <;> simp
+      · cases h
+    · cases h
+
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
 kind of the result. -/
@@ -994,7 +1120,11 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
         ((targets tys bd).getD y []).all (i.run (args.toList.flatMap Operand.initOps)).has) &&
       ((targets tys bd).getD x []).all (i.run (args.toList.flatMap Operand.initOps)).has
   | .Handle h dest _ _ => handleB env tys bs bd h dest
+  | .Scope sc dest _ _ => scopeB env tys bs bd sc dest
   | .Perform cap op args dest _ _ => performB env tys bs bd i cap op args dest
+  | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) none _ =>
+    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&
+      freeOf (targets tys bd) i x
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
@@ -1189,7 +1319,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1.1, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -1241,6 +1371,23 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk, callB] at this
     exact performB_sound this
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 sc dest n u hk
+    obtain ⟨bd', hbd', -, -, -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk, callB] at this
+    exact scopeB_sound this
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 site y x n hk
+    obtain ⟨bd', hbd', -, -, -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk, callB, Bool.and_eq_true, List.all_eq_true] at this
+    obtain ⟨⟨-, hall⟩, hfree⟩ := this
+    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree⟩
   · intro b bd hB hbd k t ht l hl
     simp only [anno, hbd] at ht
     rcases ht with ht | ht
