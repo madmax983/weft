@@ -16237,6 +16237,217 @@ of a reference through the old handle after `s.h = mk()` stays W0301.
 Coverage (on gap25): borrowing 5006 to 5009, both 4754 to 4757,
 functions 2355 to 2358, the soundness gap 13 to 10. 0 disagreements.
 
+### A move in a clause of a value of the site: design (track P)
+
+`153_partial_linear` `clause_whole` body 0 was in the soundness gap with
+the reason "a linear value that another body shares". The clause consumes
+`t`, a linear value of the body around the `handle`:
+
+```
+let t = (begin(1), begin(2))
+handle Note { fn note(x) { let (a, b) = t; rollback(a); rollback(b); resume(()) } } in { note(1) }
+```
+
+The facts. `factgen::handlers::project` copies the rows of each part of a
+clause to the node that runs the part (the `perform`, or a call whose
+callee performs). So the `perform` of `note(1)` already has
+`moved_at(t, n)`: the move in the clause is a move at the `perform` for
+the checker. The glue of the effects mirror put the body out only because
+the clause node has a `moved_at` of a value of a frame of the body.
+
+The model needs no change. `eff_refines` asks for the slot of `t` only at
+a node where `live_linear(t, n)` holds. The facts end `t` at the `perform`,
+so the stub call of the mirror takes the slot there (`events`, `ends`),
+and no rule of `spec_live_ok` needs a node with no `moved_at`. The node of
+the clause is in the map of the clause body: `t` has no slot there, so
+`eff_moves_rest` checks W0302 there on the facts, and `spec_direct` holds
+for W0601 and W0602 (the clause does not give `t` a value). A handled body
+that does not perform keeps `t` live to its end (W0601, and the mirror
+fails the check). One that performs two times gets W0302 at the second
+`perform` (the node has the use of `t` of the clause), and body 0 is not
+accepted.
+
+Soundness finding. The copy of `project` made each move of a part a move
+on each path of the part. A clause that moves `t` only on some paths
+(`if c { rollback(t) }; resume(())`, or a clause that resumes only on the
+path that moves `t`) left `t` live after the `handle` on the other paths,
+but the facts ended it at the `perform`. The checker accepted the
+function, and the interpreter with `--unchecked --oracle` stops with "linear
+leak". An abort in the clause before the move (`stop(); unlock(l)`, with
+no `on abort` on `l`) is the same hole: the facts had no W0602, and the
+interpreter stops ("has no `on abort`, so the unwinder cannot finish it").
+
+The fix is in the facts, not in a rule: `kept_on_a_path`
+(`factgen/handlers.rs`) finds each variable that a path through the part
+can keep, and the run node gets `rest_linear` for it (a move in part).
+Then `ends_linear` does not hold there: `t` stays live (W0601 at the end of
+its scope), and an abort at the node with `t` live is W0602. The paths:
+
+- A path starts at the entry of the clause and at each node with a
+  predecessor out of the part (the code after a `resume`). A node with no
+  predecessor (code after `fail`) is no start: else
+  `f15/abort/e02_clause_moves_then_fails_outer_c` got a false W0601.
+- A path stops at a node with no successor or with an edge out of the
+  part: a `resume`, the end of the clause, and an abort path that leaves
+  the clause, for a value with no `on abort` only (the unwinder finishes
+  a value with `on abort`). An abort path that a `handle` in the clause
+  catches goes on at its `Landing` (a review found a false W0601 there:
+  `handle Fail { .. } in { fail("x") }; unlock(l); resume(())`). The
+  return of a call that does not return (a `Ret` node with no successor)
+  is no stop. An edge into a `Copy` node is no stop: the node after it is
+  a start.
+
+The note of the diagnostic names the clause (`rest_note`, `diagnose.rs`).
+Program `272_clause_some_paths.wf` has five bad cases (a move on one path,
+a `resume` only on the path of the move, a clause that runs at a call, an
+abort before the move, an abort after a caught abort) and four clean cases
+(one with an abort that the clause catches). The gate: only
+`r0g/d5_after_resume_move` changes (a `choose` after the `resume` can abort
+before `eat(t)`: W0602 again, as in the old pipeline, and W0601; the
+program stays rejected; a new `changed` entry in `tests/gate/ledger.toml`).
+For an abort that leaves the scope of the value, the W0601 at the end is a
+second error next to the W0602 of the node: the facts have no relation for
+"live only on an abort path".
+
+Glue (`one_body`, `factgen/eff_embed.rs`): a `moved_at` of a value of a
+frame at a node of another body (`moved_elsewhere`) no longer puts the
+body out. The body gets `relaxed`: if `eff_check` fails on the mirror,
+the body is out with the reason of before. `eff_refines` decides the rest.
+No new theorem and no new obligation: the Verus counts do not change.
+
+Test: `a_move_in_a_clause_is_a_move_at_the_perform`
+(`crates/weft-check/tests/eff_embed.rs`): `clause_whole` is in; `never`,
+`twice` and `some_paths` are not accepted.
+
+Corpus diff for each body: `153` `clause_whole` body 0 goes from the gap
+to proved; `153` `clause_part` body 0 stays correctly refused (W0601), with
+the reason "a value that a local handler spares" in place of "a linear
+value that another body shares"; program 272 is new. No other body
+changes. Coverage (on main after #317): the soundness gap 22 to 21, and
+`clause_whole` adds one to effects, both and functions. Program 272 gives
+25 borrowing, 20 effects, 20 both and 9 functions. With main after #322:
+borrowing 5031, effects 5267, both 4775, functions 2365, the soundness gap
+12. 0 disagreements.
+
+### Closure values of a part that a `Kept` capture reads (track P)
+
+`177_o3_5_field_closure_tasks` `ok_field_assigned` was in the bucket "a
+closure value that captures a closure value". The task closure
+`|| { let g = h.f; g() }` captures `h` (`Kept`), and the part `h.f`
+holds the closure value `|| v.push(2)`. The facts have a variable for the
+part `h.f`, and the maker and the spawn use it. A closure value that a
+`Kept` capture reads is not a captured reference of the maker
+(`kept_sources`), but the check took only a closure variable of a whole
+local (`S`), not of a part (`H`).
+
+Glue behind the guard (`Retry::kept_parts`, `factgen/embed.rs`), in the
+retry of that reason: the local of a part with a variable of its own is
+the local of its closure variable (`clo_local`). Then the maker does not
+capture it, and each run of the maker family gets it as a closure value
+too (`kept_runs_add`, `kept_runs_ok`): the spawn passes the captured
+references of `h.f`. The retry mirror is used only if `embed_errors` is
+empty, `accepts` holds and the mirror refines the facts. No model change
+and no new theorem.
+
+Corpus diff: only `ok_field_assigned` (gap to proved),
+`bad_field_assigned` (W0405) and `71_closure_modes` `rc_assigned_to_field`
+(W0401) change (out to proved).
+
+Test: `a_kept_capture_of_a_local_reads_the_closure_value_of_its_part`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no closure value of
+`h.f` at the run, the mirror does not hold or does not refine the facts.
+A read of a reference into `v` after the run (`bad_ref`) stays W0301.
+
+Coverage (on main 5fe1f85e): borrowing 5009 to 5012, both 4757 to 4760,
+functions 2358 to 2361, the soundness gap 10 to 9. 0 disagreements.
+With main 4db46338 (#323) merged in: borrowing 5037, effects 5267, both
+4781, functions 2371, the soundness gap 8.
+
+### A call that changes some places of an argument with more places (track P)
+
+`165_store_through_held_ref` `no_change` was in the bucket "a change of
+one place of a reference with more places". `put(&v, &out)` with
+`mut(out..)` changes `inner` through the reference that `out` holds. After
+the call `inner` holds `&v[0]`, so that reference has the places of
+`inner` and of `v`. B1m changes each place of a mutable argument
+(`coarse_gens`), so the mirror invalidated the references into `v`, but the
+checker changes only `inner` (`mutates_at`).
+
+Glue behind the guard (`Retry::narrow`, `factgen/embed.rs`), in the retry
+of that reason: such an argument is not mutable, and a new reference to
+each changed place of it is a mutable argument of the call. A new node
+right before the call borrows the place (`temp_borrow`, as for a change of
+a place with no reference to it). The call then changes the places that
+the checker changes, and the argument stays a use. A variable below the
+group of a new reference that the call does not invalidate puts the body
+out. The retry mirror is used only if `embed_errors` is empty, `accepts`
+holds and the mirror refines the facts. No model change and no new
+theorem.
+
+Corpus diff: only `no_change` changes (gap to proved).
+
+Test: `a_call_that_changes_some_places_of_an_argument_borrows_them`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no borrow node for
+the new reference, the check of the embedding fails. A reference into
+`inner` across the call (`bad_q`) stays W0301.
+
+Coverage (on gap26): borrowing 5012 to 5013, both 4760 to 4761,
+functions 2361 to 2362, the soundness gap 9 to 8. 0 disagreements.
+With main 4db46338 (#323) and gap26 merged in: borrowing 5038, effects
+5267, both 4782, functions 2372, the soundness gap 7.
+
+### Errors in the copy of a callee (track P)
+
+`231_resumed_fn_values` `main` was in the gap with the reason "the facts
+of the mirror have a use of an invalid reference". The facts of `main`
+hold a copy of the callees `outer_bad` and `outer_direct_bad` (plan stage
+R0k-a): a clause of `main` gives them a function value, and the run of
+that value clears `v` while `r` points into it. The report of the checker
+on the facts of `main` has these W0301 errors. The diagnostics point into
+the declarations of the callees, so the gap class took `main` as a
+function with no error. But the run of `main` runs the copies:
+`weft run --unchecked --oracle` stops with "a read of a freed cell" at
+line 57 (in `outer_bad`, called from `main`). So no proof of `main` can
+hold, and a mirror for each function is not correct here.
+
+Change (`crates/weft-check/src/proof.rs`): `fn_has_error` also gives true
+when the report of the checker on the facts of the body has a violation
+(`bridge::violation_keys`). Each such violation has an error diagnostic
+(`driver::cover`), so the checker rejects the function. No rejection
+changes, and no proof changes.
+
+Corpus diff: only the class of `231` `main` body 0 changes (gap to
+correctly refused). Test: `an_error_in_the_copy_of_a_callee_refuses_the_caller`
+(`crates/weft-check/tests/proof_coverage.rs`). The soundness gap 13 to 12 (on main
+e2feea0f); with main 5fe1f85e (#324) merged in: 10 to 9.
+
+### Starts of their own for each set of edges into a re-entry (track P)
+
+Body 0 of `221_kont_rows` `rest_ok` (and of `rest_bad`, whose error is in
+the clause body) was out with "locals that differ at a join". A `multi`
+re-entry has a `Copy` node. The glue puts the starts of the copied locals
+before that node (`reentry_starts`, `factgen/embed.rs`). The edges into
+the `Copy` node come from nodes with other locals: the first run of the
+clause and a later run (after `k(10)`) do not have the same live locals.
+One set of starts for all edges cannot fit both.
+
+Glue behind the guard (`Retry::rows`): in the retry of that reason, the
+edges into each `Copy` node go in sets with the same locals after the node
+of the edge. Each set gets its own chain of starts (`insert_from`). The
+binding of the `Copy` node must be the same for each set; else the body is
+out with the old reason. The retry mirror is kept only if `embed_errors`
+is empty, and `accepts` and `refines` hold. No model change.
+
+Test: `each_edge_into_a_reentry_gets_its_own_starts`
+(`crates/weft-check/tests/embed.rs`). It fails without the change.
+
+Corpus diff for each body: `221_kont_rows` `rest_ok` body 0 goes from
+the gap to proved, and `rest_bad` body 0 goes from correctly refused to
+proved (the function stays rejected: its error is in the clause body). No
+other body changes. Coverage (on gap26b): borrowing 5038 to 5040, both
+4782 to 4784, functions 2372 to 2373, the soundness gap 7 to 6. Effects
+5267 (no change). 0 disagreements.
+
 ### Bindings right after a call (track P)
 
 `179_r3rt2_match_through_ref` `element_ref_ok` was in the gap with the

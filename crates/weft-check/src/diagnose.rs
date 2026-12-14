@@ -981,12 +981,22 @@ fn linear_subject(info: &weft_facts::VarInfo) -> String {
 }
 
 /// Adds a note to a diagnostic of W0601 or W0602 about variable `var` if a
-/// move of a part of it left the other linear parts (`rest_linear`).
+/// move of a part of it left the other linear parts (`rest_linear`), or if
+/// a clause moved it only on some paths.
 fn rest_note(f: &FnFacts, var: VarId, d: Diagnostic) -> Diagnostic {
     let Some(&(_, n)) = f.rest_linear.iter().find(|&&(v, _)| v == var) else {
         return d;
     };
     let info = f.var(var);
+    // No part moves at the node: a clause that runs there moves the value
+    // only on some paths.
+    if !f.moved_part.iter().any(|&(_, x)| x == n) {
+        let hint = format!(
+            "the clause that runs here moves `{}` only on some paths; on the other paths it is still live after this point",
+            info.name
+        );
+        return d.note_at(hint, node_span(f, n));
+    }
     d.note_at(rest_hint(&info.name, &info.ty), node_span(f, n))
 }
 

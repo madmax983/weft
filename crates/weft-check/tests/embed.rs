@@ -4525,6 +4525,269 @@ fn store_ok(s: &S) / mut(s.h, Cell2) {
     }
 }
 
+/// Track P, gap26 (`Retry::kept_parts`): a maker with a `Kept` capture of a
+/// local whose part holds a closure value. In `ok_field_assigned` the task
+/// closure captures `h` (`Kept`), and the part `h.f` holds a closure value
+/// that captures `&mut v`. The facts use the closure variable of `h.f` at
+/// the maker and at the spawn. The retry takes the local of the part as the
+/// local of the closure variable: the maker does not capture it, and the run
+/// (the spawn) gets it as a closure value too (`kept_runs_add`). The body is
+/// in only if the mirror holds and refines the facts. Mutation: with no
+/// closure value of `h.f` at the run, the run does not pass `&mut v`, and
+/// the mirror does not refine the facts. A read of a reference into `v`
+/// after the run stays W0301 (`bad_ref`).
+#[test]
+fn a_kept_capture_of_a_local_reads_the_closure_value_of_its_part() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/177_o3_5_field_closure_tasks.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "ok_field_assigned")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`ok_field_assigned` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The run of the task closure gets the closure value of `h.f` too.
+    let (n, extra) = m
+        .nodes
+        .iter()
+        .enumerate()
+        .find_map(|(n, d)| match &d.instr {
+            EmbedInstr::CallClo { clos, .. } if clos.len() == 2 => Some((n, clos[1])),
+            _ => None,
+        })
+        .expect("a run with the closure value of the part");
+    let mut bad = mk().0;
+    if let EmbedInstr::CallClo { clos, .. } = &mut bad.nodes[n].instr {
+        clos.retain(|&c| c != extra);
+    }
+    bad.nodes[n].uses.retain(|&u| u != extra);
+    assert!(
+        !refines(&graph, &bad, &r) || !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a run that does not pass what the part captures"
+    );
+    let (_, codes) = mirrors_of(
+        "struct H { f: fn() }
+fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn bad_ref() {
+    let v = mk_v()
+    let h = H { f: || print(0) }
+    h.f = || v.push(2)
+    let r = &v[0]
+    scope { s =>
+        let t = s.spawn(|| { let g = h.f; g() })
+        t.join()
+    }
+    print(r)
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+}
+
+/// Track P, gap26 (`Retry::narrow`): a call changes only some places of a
+/// mutable argument with more places. In `no_change`, `put(&v, &out)` with
+/// `mut(out..)` changes `inner` through the reference that `out` holds.
+/// That reference has the places of `inner` and of `v` (after the call
+/// `inner` holds `&v[0]`). B1m changes each place of a mutable argument, so
+/// it invalidated the references into `v`; the checker does not. The retry
+/// passes that argument as not mutable, and a new mutable borrow of each
+/// changed place (`inner`) is an argument of the call. The body is in only
+/// if the mirror holds and refines the facts. Mutation: with no borrow
+/// node for the new reference, the check of the embedding fails. A
+/// reference into `inner` across the call stays W0301 (`bad_q`).
+#[test]
+fn a_call_that_changes_some_places_of_an_argument_borrows_them() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/165_store_through_held_ref.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "no_change")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`no_change` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The call with a new mutable reference that a new node borrows.
+    let nv = m.groups.len();
+    let (t, b) =
+        m.nodes
+            .iter()
+            .find_map(|d| match &d.instr {
+                EmbedInstr::Call { args } if args.len() == 4 => {
+                    let t = args.iter().find(|a| a.1 && !d.kill.contains(&a.0))?.0;
+                    let b = m.nodes.iter().position(
+                        |e| matches!(e.instr, EmbedInstr::Borrow { dst, .. } if dst == t),
+                    )?;
+                    Some((t, b))
+                }
+                _ => None,
+            })
+            .expect("a call with a new mutable reference");
+    assert!(t < nv);
+    let mut bad = mk().0;
+    bad.nodes[b].instr = EmbedInstr::Nop;
+    bad.nodes[b].kill.retain(|&k| k != t);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad) || !refines(&graph, &bad, &r),
+        "a call with an unbound new reference"
+    );
+    let (_, codes) = mirrors_of(
+        "struct Entity { hp: i32, id: u64 }
+fn ent(id: u64) -> Entity { Entity { hp: 1, id: id } }
+fn put(v: &Vec<Entity>, out: &Vec<&Vec<&Entity>>) / mut(out..) { out[0].push(&v[0]) }
+fn bad_q() {
+    let v = Vec.new()
+    v.push(ent(1))
+    let e = ent(2)
+    let inner = Vec.new()
+    inner.push(&e)
+    let q = &inner[0]
+    let out = Vec.new()
+    out.push(&inner)
+    put(&v, &out)
+    print(q.hp)
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+}
+
+/// Track P, gap26 (`Retry::rows`): the edges into the `Copy` node of a
+/// re-entry with other locals. In `rest_ok` a `multi` resume runs the rest
+/// of the body again from two ends: the end of the body (after `w` ends)
+/// and the end of the handle (`w` still exists). The starts of the copied
+/// locals before the `Copy` node fit only one of them. The retry gives each
+/// set of edges its own starts: `w` and the local of the clause start again
+/// after the end of the body, and only the local of the clause after the
+/// end of the handle. The body is in only if the mirror holds and refines
+/// the facts. Mutation: with no starts on the edge from the end of the
+/// handle, the locals at the `Copy` node differ, and the check of the
+/// embedding fails. `rest_bad` (a read of `p` after the run) stays W0301.
+#[test]
+fn each_edge_into_a_reentry_gets_its_own_starts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/221_kont_rows.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = |name: &str| -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let codes: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
+        assert_eq!(codes, ["W0301"]);
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        (m, graph, r)
+    };
+    for name in ["rest_ok", "rest_bad"] {
+        let (m, graph, r) = mk(name);
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        // `rest_bad` reads `p` after the run in the clause body: the mirror
+        // of that body rejects it (the hand-off of the corpus).
+        if name == "rest_ok" {
+            assert!(accepts(&m), "{name}");
+        }
+        // Two chains of starts end at one node: the `Copy` node.
+        let ends: Vec<usize> = m
+            .nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::Call { ref args } if args.len() == 1))
+            .filter_map(|d| d.succs.first().copied())
+            .filter(|&s| matches!(m.nodes[s].instr, EmbedInstr::Nop))
+            .collect();
+        let copy = ends
+            .iter()
+            .copied()
+            .find(|&s| ends.iter().filter(|&&x| x == s).count() == 2)
+            .unwrap_or_else(|| panic!("{name}: two chains of starts"));
+        // The first node of the shorter chain: an `Alloc` whose chain is 3
+        // nodes long, with an edge from a node out of the chains.
+        let short = (0..m.nodes.len())
+            .find(|&a| {
+                matches!(m.nodes[a].instr, EmbedInstr::Alloc { .. })
+                    && m.nodes[a]
+                        .succs
+                        .first()
+                        .and_then(|&b| m.nodes[b].succs.first())
+                        .and_then(|&k| m.nodes[k].succs.first())
+                        == Some(&copy)
+                    && m.nodes.iter().any(|d| {
+                        d.succs.contains(&a) && !matches!(d.instr, EmbedInstr::Call { .. })
+                    })
+            })
+            .unwrap_or_else(|| panic!("{name}: the short chain"));
+        let mut bad = mk(name).0;
+        for d in &mut bad.nodes {
+            for s in &mut d.succs {
+                if *s == short {
+                    *s = copy;
+                }
+            }
+        }
+        assert!(
+            !embed_errors(&bad).is_empty(),
+            "{name}: a re-entry with no starts on one edge"
+        );
+    }
+}
+
 /// `179_r3rt2_match_through_ref` `element_ref_ok`: `v.push(Some(&e))` with
 /// `&mut v` can put a new value into the slot of `v`, and `&v[0]` then
 /// loads it. The IR has no store of that value, so the held reference of

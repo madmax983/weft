@@ -122,9 +122,21 @@ use weft_sema::Options;
 /// place, and the outer handle of `Rc<Rc<T>>` as handles of B1rc brought
 /// in 3 more (`33_rc_deps` `group_ret_s` and `receiver_field`,
 /// `184_rc_handle_copy` `main`).
+/// Program 272 (a clause that moves a value of the site only on some paths)
+/// brought in its 25 bodies.
+/// A closure value in a part of a local that a `Kept` capture reads, not
+/// captured by the maker, brought in 3 more (`177_o3_5_field_closure_tasks`
+/// `ok_field_assigned` and `bad_field_assigned`, `71_closure_modes`
+/// `rc_assigned_to_field`).
+/// A call that changes only some places of a mutable argument with more
+/// places, as new mutable references to the changed places, brought in one
+/// more (`165_store_through_held_ref` `no_change`).
+/// Starts of their own for each set of edges into a `Copy` node (the
+/// locals differ at the join) brought in 2 more (`221_kont_rows` `rest_ok`
+/// and `rest_bad`, body 0,
 /// A binding right after a call that changes the root of a load brought in
 /// one more (`179_r3rt2_match_through_ref` `element_ref_ok`).
-const BORROWING_BODIES: usize = 5010;
+const BORROWING_BODIES: usize = 5041;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -157,7 +169,10 @@ const BORROWING_BODIES: usize = 5010;
 /// `block_then_task`, `closure_then_task` and `clause_then_task`).
 /// A `resume` that passes up only what the handled body can do (the
 /// `rups` of a clause) brought in `270_rerun_clause_copy` `once_only`, body 1.
-const EFFECTS_BODIES: usize = 5246;
+/// A move in a clause of a value of the site (the facts give it at the
+/// `perform`) brought in `153_partial_linear` `clause_whole`, and program
+/// 272 brought in 20 more.
+const EFFECTS_BODIES: usize = 5267;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -232,9 +247,17 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// A version of a part of a parameter at the entry brought in one more (as
 /// for `BORROWING_BODIES`).
 /// More handles of B1rc brought in 3 more (as for `BORROWING_BODIES`).
+/// A move in a clause of a value of the site brought in one more, and
+/// program 272 brought in 20 more (as for `EFFECTS_BODIES`).
+/// A closure value of a part that a `Kept` capture reads brought in 3 more
+/// (as for `BORROWING_BODIES`).
+/// New mutable references to the changed places of an argument brought in
+/// one more (as for `BORROWING_BODIES`).
+/// Starts of their own for each set of edges into a `Copy` node brought in
+/// 2 more (as for `BORROWING_BODIES`,
 /// A binding right after a call brought in one more (as for
 /// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4758;
+const PROVED_BODIES: usize = 4785;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -274,8 +297,15 @@ const PROVED_BODIES: usize = 4758;
 /// three more with the test of a variant of a `Kept` capture,
 /// one more with a version of a part of a parameter at the entry,
 /// three more with more handles of B1rc,
+/// one more with a move in a clause of a value of the site, nine of
+/// program 272,
+/// three more with a closure value of a part that a `Kept` capture reads,
+/// one more with new mutable references to the changed places of an
+/// argument,
+/// one more with starts of their own for each set of edges into a `Copy`
+/// node,
 /// one more with a binding right after a call).
-const PROVED_FUNCTIONS: usize = 2359;
+const PROVED_FUNCTIONS: usize = 2374;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -374,9 +404,21 @@ const PROVED_FUNCTIONS: usize = 2359;
 /// More handles of B1rc (a handle in a field, a handle local with no
 /// handle place, the outer handle of `Rc<Rc<T>>`) moved `33_rc_deps`
 /// `group_ret_s` and `receiver_field` and `184_rc_handle_copy` `main` out.
+/// A move in a clause of a value of the site moved `153_partial_linear`
+/// `clause_whole` out.
+/// A closure value of a part that a `Kept` capture reads moved
+/// `177_o3_5_field_closure_tasks` `ok_field_assigned` out.
+/// New mutable references to the changed places of an argument moved
+/// `165_store_through_held_ref` `no_change` out.
+/// A violation in the report of the checker on the facts of a function is
+/// an error of the function (`proof::fn_has_error`): `231_resumed_fn_values`
+/// `main`, whose facts hold the bad copies of its callees, is correctly
+/// refused.
+/// Starts of their own for each set of edges into a `Copy` node moved
+/// `221_kont_rows` `rest_ok` out.
 /// A binding right after a call that changes the root of a load moved
 /// `179_r3rt2_match_through_ref` `element_ref_ok` out.
-const GAP_BODIES: usize = 9;
+const GAP_BODIES: usize = 4;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -540,6 +582,45 @@ fn a_task_resume_is_correctly_refused_not_a_gap() {
         "{:?}",
         cov.classes(&c)
     );
+}
+
+/// The facts of `main` of `231_resumed_fn_values` hold a copy of the
+/// callees `outer_bad` and `outer_direct_bad` (plan stage R0k-a). A clause
+/// of `main` gives them a function value that clears `v` while `r` points
+/// into it. So the report of `main` has W0301 errors, and the run of `main`
+/// reads a freed cell. The diagnostics point into the callees, but the
+/// error is in the facts of `main`: its body is correctly refused, not a
+/// gap. `quiet_ok` and `outside_ok` have no error, and their proofs hold.
+#[test]
+fn an_error_in_the_copy_of_a_callee_refuses_the_caller() {
+    let src = corpus_program("231_resumed_fn_values.wf");
+    let c = check_source(
+        "231_resumed_fn_values.wf",
+        &src,
+        Options::from_markers(&src),
+    );
+    assert!(!c.ok(), "{:?}", c.diags);
+    let cov = coverage(&c);
+    let classes = cov.classes(&c);
+    let class_of = |name: &str| -> Vec<GapClass> {
+        classes
+            .iter()
+            .filter(|(j, _, _)| cov.functions[*j].name == name)
+            .map(|&(_, _, g)| g)
+            .collect()
+    };
+    let main = class_of("main");
+    assert!(
+        main.first() == Some(&GapClass::Refused) && main.iter().all(|g| !g.is_gap()),
+        "main: {main:?}"
+    );
+    for name in ["quiet_ok", "outside_ok"] {
+        let got = class_of(name);
+        assert!(
+            !got.is_empty() && got.iter().all(|&g| g == GapClass::Proved),
+            "{name}: {got:?}"
+        );
+    }
 }
 
 /// The proof of the function `name` of the coverage of `src`.

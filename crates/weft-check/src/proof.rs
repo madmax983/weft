@@ -407,9 +407,10 @@ impl FnProof {
 ///
 /// A body with no proof is a gap only if the checker accepts its function.
 /// A body counts as correctly refused only when the checker reports an
-/// error in its own function ([`fn_has_error`]). An error in another
-/// function of the program does not count: the function can be in another
-/// program with no such error.
+/// error in its own function ([`fn_has_error`]): an error diagnostic in its
+/// declaration, or a violation in the report of the checker on its facts.
+/// An error in another function of the program does not count: the
+/// function can be in another program with no such error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GapClass {
     /// The two certificates hold.
@@ -458,10 +459,23 @@ fn decl_span(c: &Checked, i: usize) -> Option<(usize, Span)> {
     crate::driver::decl_span(&c.analysis, i)
 }
 
-/// True if the checker reports an error in the declaration of body `i` of
-/// `c` (the function or the test).
+/// True if the checker reports an error in body `i` of `c` (the function
+/// or the test): an error diagnostic in its declaration, or a violation in
+/// the report of the checker on the facts of the body.
+///
+/// The facts of a function can hold a copy of a callee (plan stage R0k-a).
+/// A violation in that copy is an error of the function: its run runs the
+/// copy. The diagnostic points into the declaration of the callee, but
+/// each violation of a report has an error diagnostic
+/// (`driver::cover`), so the checker rejects the function.
 #[must_use]
 pub fn fn_has_error(c: &Checked, i: usize) -> bool {
+    if c.reports
+        .get(i)
+        .is_some_and(|r| !crate::bridge::violation_keys(&r.violations).is_empty())
+    {
+        return true;
+    }
     let Some((unit, span)) = decl_span(c, i) else {
         return false;
     };
