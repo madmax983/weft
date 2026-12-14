@@ -2,13 +2,18 @@
 // `perform`, or a call whose callee performs). A clause that moves a linear
 // value of the site only on some paths leaves it live on the other paths:
 // the node moves it only in part (`rest_linear`). So the end of its scope is
-// W0601. Before, the move counted on each path, and the interpreter with
-// `--oracle` found a leak of `t` where the checker found nothing.
+// W0601. An abort in the clause before the move is such a path for a value
+// with no `on abort` (W0602 at the node). Before, the move counted on each
+// path, and the interpreter with `--oracle` found a leak of `t` (or an
+// unwind of a value with no `on abort`) where the checker found nothing.
 linear struct Tx { id: u64 }
     on abort = rollback
 fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
 fn begin(n: u64) -> Tx { Tx { id: n } }
+linear struct Lock { id: u64 }
+fn unlock(l: Lock) { let Lock(i) = l; print(i) }
 effect Note { fn note(x: u64) }
+effect Stop { fn stop() }
 fn ping() / Note { note(1) }
 
 // The clause moves `t` only if `c` holds, then resumes.
@@ -29,6 +34,20 @@ fn via_call(c: bool) {
     let t = begin(3)
     handle Note { fn note(x) { if c { rollback(t) }; resume(()) } } in { ping() }
 }   //~ W0601
+
+// The clause can abort at `stop` before it moves `l`, and `Lock` has no
+// `on abort`: `l` is live at the `perform` on that abort (W0602). The node
+// moves `l` only in part, so the end of its scope is W0601 too.
+fn abort_first() / Stop {
+    let l = Lock { id: 6 }
+    handle Note { fn note(x) { stop(); unlock(l); resume(()) } } in { note(1) }   //~ W0602
+}   //~ W0601
+
+// Clean: `Tx` has `on abort`, so the unwinder finishes `t` on the abort.
+fn abort_first_on_abort() / Stop {
+    let t = begin(7)
+    handle Note { fn note(x) { stop(); rollback(t); resume(()) } } in { note(1) }
+}
 
 // Clean: the clause moves `t` on each path.
 fn each_path(c: bool) {

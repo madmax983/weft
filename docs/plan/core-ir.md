@@ -16047,16 +16047,35 @@ on each path of the part. A clause that moves `t` only on some paths
 path that moves `t`) left `t` live after the `handle` on the other paths,
 but the facts ended it at the `perform`. The checker accepted the
 function, and the interpreter with `--unchecked --oracle` stops with "linear
-leak". The fix is in the facts, not in a rule: `kept_on_a_path`
+leak". An abort in the clause before the move (`stop(); unlock(l)`, with
+no `on abort` on `l`) is the same hole: the facts had no W0602, and the
+interpreter stops ("has no `on abort`, so the unwinder cannot finish it").
+
+The fix is in the facts, not in a rule: `kept_on_a_path`
 (`factgen/handlers.rs`) finds each variable that a path through the part
-(from a node where the part starts to a node where it stops: a `resume`,
-the end of the clause) can keep, and the run node gets `rest_linear` for
-it (a move in part). Then `ends_linear` does not hold there, `t` stays
-live, and the end of its scope is W0601. The note of the diagnostic names
-the clause (`rest_note`, `diagnose.rs`). Program
-`272_clause_some_paths.wf` has three bad cases (a move on one path, a
-`resume` only on the path of the move, a clause that runs at a call) and
-two clean cases.
+can keep, and the run node gets `rest_linear` for it (a move in part).
+Then `ends_linear` does not hold there: `t` stays live (W0601 at the end of
+its scope), and an abort at the node with `t` live is W0602. The paths:
+
+- A path starts at the entry of the clause and at each node with a
+  predecessor out of the part (the code after a `resume`). A node with no
+  predecessor (code after `fail`) is no start: else
+  `f15/abort/e02_clause_moves_then_fails_outer_c` got a false W0601.
+- A path stops at a node with no successor or with an edge out of the
+  part: a `resume`, the end of the clause, and an abort path for a value
+  with no `on abort` only (the unwinder finishes a value with `on abort`).
+  An edge into a `Copy` node is no stop: the node after it is a start.
+
+The note of the diagnostic names the clause (`rest_note`, `diagnose.rs`).
+Program `272_clause_some_paths.wf` has four bad cases (a move on one path,
+a `resume` only on the path of the move, a clause that runs at a call, an
+abort before the move) and three clean cases. The gate: only
+`r0g/d5_after_resume_move` changes (a `choose` after the `resume` can abort
+before `eat(t)`: W0602 again, as in the old pipeline, and W0601; the
+program stays rejected; a new `changed` entry in `tests/gate/ledger.toml`).
+For an abort that leaves the scope of the value, the W0601 at the end is a
+second error next to the W0602 of the node: the facts have no relation for
+"live only on an abort path".
 
 Glue (`one_body`, `factgen/eff_embed.rs`): a `moved_at` of a value of a
 frame at a node of another body (`moved_elsewhere`) no longer puts the
@@ -16072,9 +16091,9 @@ Corpus diff for each body: `153` `clause_whole` body 0 goes from the gap
 to proved; `153` `clause_part` body 0 stays correctly refused (W0601), with
 the reason "a value that a local handler spares" in place of "a linear
 value that another body shares"; program 272 is new. No other body
-changes. Coverage (on the branch of #317): borrowing 4992 to 5006, effects
-5246 to 5258, both 4740 to 4752, functions 2342 to 2349 (program 272 gives
-14, 11, 11 and 6 of these), the soundness gap 22 to 21. 0 disagreements.
+changes. Coverage (on main after #317): borrowing 4992 to 5011, effects
+5246 to 5262, both 4740 to 4756, functions 2342 to 2351 (program 272 gives
+19, 15, 15 and 8 of these), the soundness gap 22 to 21. 0 disagreements.
 
 ## 7. Estimates and risks
 
