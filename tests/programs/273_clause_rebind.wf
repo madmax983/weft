@@ -10,6 +10,8 @@ fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
 fn begin(n: u64) -> Tx { Tx { id: n } }
 fn consume_option(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
 effect Note { fn note(x: u64) }
+effect Ops { fn swap(), fn finish() }
+fn work(c: bool) / Ops { if c { swap() } else { finish() } }
 linear struct Bag { items: Vec<u64> }
     on abort = eat
 fn eat(b: Bag) { let Bag(v) = b; print(v.len()) }
@@ -94,9 +96,34 @@ fn leak_from_none() {
     handle Note { fn note(x) { consume_option(t); t = Some(begin(2)); resume(()) } } in { note(1) }
 }   //~ W0601
 
+// Two clauses run at the same call node. `swap` gives `t` a new value,
+// but `finish` only consumes it: after the call `t` can be moved. The
+// call node keeps the facts of both clauses, so the new value of `swap`
+// is an overwrite there too (W0601, as before this program).
+fn mixed(c: bool) {
+    let t = begin(1)
+    handle Ops {
+        fn swap() { rollback(t); t = begin(2); resume(()) }
+        fn finish() { rollback(t); resume(()) }
+    } in { work(c) }   //~ W0601
+    rollback(t)   //~ W0302
+}
+
+// Both clauses at the call node give `t` a new value.
+fn both_swap(c: bool) {
+    let t = begin(1)
+    handle Ops {
+        fn swap() { rollback(t); t = begin(2); resume(()) }
+        fn finish() { rollback(t); t = begin(3); resume(()) }
+    } in { work(c) }
+    rollback(t)
+}
+
 fn main() {
     rebind()
     rebind_twice()
     rebind_no_resume()
     empty_after_move()
+    both_swap(true)
+    both_swap(false)
 }

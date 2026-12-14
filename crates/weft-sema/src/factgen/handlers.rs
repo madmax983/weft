@@ -3502,6 +3502,17 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The runs of a clause that moves a linear value of the site and binds
     // a new value to it on each path ([`renew`]).
     let mut renews: Vec<(VarId, NodeId, bool)> = Vec::new();
+    // The pairs (variable, node) whose move or overwrite at the node does
+    // not come only from such runs: a fact of the site itself, or a run of
+    // another clause at the same node that does not renew the variable.
+    // The renew step keeps their facts.
+    let mut kept: HashSet<(VarId, NodeId)> = facts
+        .moved_at
+        .iter()
+        .chain(&facts.overwrites)
+        .chain(&facts.rebound_at)
+        .copied()
+        .collect();
     let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
     for (k, &n) in t.table.iter() {
         key_of.entry(n).or_insert(*k);
@@ -3577,6 +3588,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         let in_part = |rows: &[(VarId, NodeId)], v: VarId| {
             rows.iter().any(|&(w, x)| w == v && nodes.contains(&x))
         };
+        // The variables that this run renews ([`renew`]).
+        let mut mine: Vec<VarId> = Vec::new();
         for (v, e) in ends {
             let moves = new.moved_at.iter().any(|&(w, _)| w == v);
             if renewed.contains(&v) {
@@ -3590,6 +3603,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 // path, the move and the overwrite go ([`renew`]).
                 if moves && e.live && !e.moved {
                     renews.push((v, r.node, quiet));
+                    mine.push(v);
                     continue;
                 }
                 if quiet {
@@ -3688,6 +3702,14 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 .lends_mut
                 .extend(new.lends_mut.iter().map(|&(_, q)| (x, q)));
         }
+        kept.extend(
+            new.moved_at
+                .iter()
+                .chain(&new.overwrites)
+                .chain(&new.rebound_at)
+                .filter(|&&(w, x)| x != r.node || !mine.contains(&w))
+                .copied(),
+        );
         add_rows(facts, &new);
         if let Some(c) = clause_of.get(&r.node) {
             add_rows(parts.entry(*c).or_default(), &new);
@@ -3700,7 +3722,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             }
         }
     }
-    renew(t, facts, &renews);
+    renew(t, facts, &renews, &kept);
     // The rows that only a part of a clause of `z5` gives to a node that
     // runs it (the `pre` part at a run node, the `post` part at `Post`): no
     // row there before the projection, and no row of the projection of
@@ -4335,10 +4357,25 @@ fn kept_on_a_path(
 /// of the old value still frees its memory: the run node gets `releases_at`
 /// of each root of `v`. Else (`v` can hold no value before the run node,
 /// such as `None`) the facts of `copy_part` stay: the overwrite makes the
-/// new value live.
-fn renew(t: &Tables<'_>, facts: &mut FnFacts, renews: &[(VarId, NodeId, bool)]) {
+/// new value live. The facts stay too if another fact gives the move or the
+/// overwrite at that node (`kept`: the site itself, or a run of another
+/// clause at the same node that does not renew `v`).
+fn renew(
+    t: &Tables<'_>,
+    facts: &mut FnFacts,
+    renews: &[(VarId, NodeId, bool)],
+    kept: &HashSet<(VarId, NodeId)>,
+) {
     if renews.is_empty() {
         return;
+    }
+    // One entry for each (variable, node): each run there must renew the
+    // variable, and the overwrite goes only if no run overwrites a live
+    // value.
+    let mut at: BTreeMap<(VarId, NodeId), bool> = BTreeMap::new();
+    for &(v, n, quiet) in renews {
+        let q = at.entry((v, n)).or_insert(true);
+        *q = *q && quiet;
     }
     let owners: Vec<(PlaceId, VarId)> = t
         .roots
@@ -4356,7 +4393,10 @@ fn renew(t: &Tables<'_>, facts: &mut FnFacts, renews: &[(VarId, NodeId, bool)]) 
         vs.dedup();
         vs.into_iter().map(|v| (v, live_before(facts, v))).collect()
     };
-    for &(v, n, quiet) in renews {
+    for (&(v, n), &quiet) in &at {
+        if kept.contains(&(v, n)) {
+            continue;
+        }
         let before = live
             .iter()
             .find(|(w, _)| *w == v)

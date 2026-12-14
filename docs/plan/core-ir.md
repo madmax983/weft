@@ -16556,7 +16556,12 @@ analysis of the rules of `live_linear` on the facts, after all runs). A
 value with no linear part before the run node (`let t: Option<Tx> = None`)
 keeps the facts of `copy_part`: the overwrite makes the new value live, so
 the end of its scope is W0601. Main (the code of #323) has the same W0601
-for this case.
+for this case. The step works on each pair (variable, run node): a call
+node can run more than one clause (`call_op_clauses`). The move and the
+overwrite go only if each run at that node renews the variable, and no
+fact of the site itself moves, binds or overwrites it there (`kept`).
+Else a clause that only consumes the value (`finish`) keeps its move, and
+a use after the call is W0302.
 
 Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
 (`crates/weft-check/tests/eff_embed.rs`). Program
@@ -16564,7 +16569,8 @@ Test: `a_clause_that_binds_a_value_of_the_site_again_gives_it_back`
 overwrite of a live value, a new binding on one path only, a leak of the
 new value, an overwrite on one path, an empty value of a live value, a
 reference into the old value after the `perform`, a new value of a
-value that was `None`). A clause that binds the new value
+value that was `None`, two clauses at one call node where only one gives
+a new value). A clause that binds the new value
 only on the path of the move (`if c { rollback(t); t = begin(2) }`) is
 clean too, but its clause body stays out (the mirror holds the value on
 one path only). It is not in the corpus.
@@ -16585,7 +16591,9 @@ effects 5283, both 4797, functions 2381, the soundness gap 6. With main 97d8aac8
 (#330) merged in, and the case of a value that was `None`: borrowing
 5067, effects 5284, both 4800, functions 2383, the soundness gap 5. With main
 1f352011 (#327) merged in: borrowing 5068, effects 5284, both 4801,
-functions 2384, the soundness gap 4.
+functions 2384, the soundness gap 4. With the cases of two clauses at one
+call node (`mixed`, `both_swap`): borrowing 5075, effects 5289, both 4806,
+functions 2386, the soundness gap 4.
 
 ## 7. Estimates and risks
 

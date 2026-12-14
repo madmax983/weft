@@ -137,8 +137,8 @@ use weft_sema::Options;
 /// A binding right after a call that changes the root of a load brought in
 /// one more (`179_r3rt2_match_through_ref` `element_ref_ok`).
 /// Program 273 (a clause that moves a value of the site and binds a new
-/// value to it) brought in its 27 bodies.
-const BORROWING_BODIES: usize = 5068;
+/// value to it) brought in its 34 bodies.
+const BORROWING_BODIES: usize = 5075;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -174,9 +174,9 @@ const BORROWING_BODIES: usize = 5068;
 /// A move in a clause of a value of the site (the facts give it at the
 /// `perform`) brought in `153_partial_linear` `clause_whole`, and program
 /// 272 brought in 20 more.
-/// A clause that gives a value of the site back at its end brought in 17
+/// A clause that gives a value of the site back at its end brought in 22
 /// bodies of program 273.
-const EFFECTS_BODIES: usize = 5284;
+const EFFECTS_BODIES: usize = 5289;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -261,8 +261,8 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// 2 more (as for `BORROWING_BODIES`,
 /// A binding right after a call brought in one more (as for
 /// `BORROWING_BODIES`).
-/// Program 273 brought in 16 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4801;
+/// Program 273 brought in 21 more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4806;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -310,8 +310,8 @@ const PROVED_BODIES: usize = 4801;
 /// one more with starts of their own for each set of edges into a `Copy`
 /// node,
 /// one more with a binding right after a call,
-/// and ten of program 273).
-const PROVED_FUNCTIONS: usize = 2384;
+/// and twelve of program 273).
+const PROVED_FUNCTIONS: usize = 2386;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
