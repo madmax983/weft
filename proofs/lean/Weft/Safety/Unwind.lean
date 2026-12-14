@@ -167,7 +167,7 @@ theorem gotoC_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Stat
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
     Safe (goto env b) s fun _ s' =>
       (∃ g, AtC env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+        FootP f O s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -182,7 +182,7 @@ theorem gotoC_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Stat
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, hch, htys⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
-    foot_frames f s s' hh hk hcp htl hcm⟩
+    footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
 
@@ -194,7 +194,7 @@ theorem gotoC_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : St
     (he : f.stmt = blk.stmts.size) (b : BlockId) (hg : blk.term.kind = .Goto b) :
     Safe (step env) s fun _ s' =>
       (∃ g, AtC env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+        FootP f O s s' := by
   obtain ⟨hb, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, hle, hinv⟩, hch, htys⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   obtain ⟨fs, hfr⟩ := hinv.top

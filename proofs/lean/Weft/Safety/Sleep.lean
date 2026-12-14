@@ -42,10 +42,38 @@ theorem run_callFn_sleep (env : Env) (fn : FnId) (d : FnDecl) (dv : Val)
 
 
 
-/-- The state after `sleepFor ms` blocks task `cur` with one timer (M10 part 1). -/
+/-- Key `k` comes before key `key` in the timer list. -/
+def keyLt (key k : Nat × Nat) : Bool := k.1 < key.1 || (k.1 == key.1 && k.2 < key.2)
+
+/-- The timer list after `addTimer` puts the timer `tm` with the key `key` in it: after
+the timers with a smaller key (M10 part 2). -/
+def insTimer (ts : List ((Nat × Nat) × Timer)) (key : Nat × Nat) (tm : Timer) :
+    List ((Nat × Nat) × Timer) :=
+  ts.filter (fun x => keyLt key x.1) ++ [(key, tm)] ++ ts.filter (fun x => !keyLt key x.1)
+
+@[simp] theorem insTimer_nil (key : Nat × Nat) (tm : Timer) : insTimer [] key tm = [(key, tm)] :=
+  rfl
+
+/-- The timers of the list and the new one are the timers after `insTimer`. -/
+theorem mem_insTimer {ts : List ((Nat × Nat) × Timer)} {key : Nat × Nat} {tm : Timer}
+    {x : (Nat × Nat) × Timer} : x ∈ insTimer ts key tm ↔ x = (key, tm) ∨ x ∈ ts := by
+  unfold insTimer
+  simp only [List.mem_append, List.mem_filter, List.mem_singleton]
+  constructor
+  · rintro ((⟨h, -⟩ | h) | ⟨h, -⟩)
+    · exact .inr h
+    · exact .inl h
+    · exact .inr h
+  · rintro (h | h)
+    · exact .inl (.inr h)
+    · cases hb : keyLt key x.1
+      · exact .inr ⟨h, rfl⟩
+      · exact .inl (.inl ⟨h, rfl⟩)
+
+/-- The state after `sleepFor ms` blocks task `cur` with a timer (M10 part 1). -/
 def sleptState (W : State) (seq : Nat) (ms : Nat) : State :=
   { W with timerSeq := W.timerSeq + 1,
-           timers := [((W.now + ms, W.timerSeq + 1), .wake W.cur seq .unit)],
+           timers := insTimer W.timers (W.now + ms, W.timerSeq + 1) (.wake W.cur seq .unit),
            tasks := W.tasks.modify W.cur fun x =>
              { x with st := .blocked, wait := some .sleep, suspended := true },
            flow := .block }
@@ -53,7 +81,7 @@ def sleptState (W : State) (seq : Nat) (ms : Nat) : State :=
 /-- `checkInterrupt` does nothing in a task that is not cancelled, with no expired
 timeout and no scope frame. -/
 theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) :
+    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s) :
     StateT.run (ExceptT.run checkInterrupt) s = (.ok false, s) := by
   unfold checkInterrupt lateTimeout liveFrames defers framesOf taskOf
   simp only [run_bind, run_get, ht, run_pure, hcn, Bool.false_and, Bool.false_eq_true,
@@ -62,17 +90,23 @@ theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s
   · rfl
   · intro x hx
     rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ <;> rfl
+      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+    show (match s.scopes[sid]? with
+      | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s.cur then some sid else none
+      | none => none) = none
+    rcases e : s.scopes[sid]? with _ | sc
+    · rfl
+    · simp [(hso sid sc e).1]
 
 /-- `sleepFor` blocks the task with one timer. -/
 theorem run_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames)
-    (htm : s.timers = []) (ms : Nat) :
+    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s)
+    (ms : Nat) :
     StateT.run (ExceptT.run (sleepFor ms)) s = (.ok (), sleptState s t.waitSeq ms) := by
   unfold sleepFor
-  simp only [run_bind, run_checkInterrupt_false s t ht hcn hex hc]
+  simp only [run_bind, run_checkInterrupt_false s t ht hcn hex hc hso]
   unfold taskOf addTimer block setTask
-  simp only [run_bind, run_get, ht, run_pure, htm, run_modify, Bool.false_eq_true, ↓reduceIte]
+  simp only [run_bind, run_get, ht, run_pure, run_modify, Bool.false_eq_true, ↓reduceIte]
   rfl
 
 
@@ -93,7 +127,7 @@ theorem run_durArg (v : Val) (hv : DurV v) (s : State) :
 /-- The rest of a call of `sleep` has no UB: it faults, or it blocks the task. -/
 theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Weft.Sem.Task)
     (ht : W.tasks[W.cur]? = some t) (hcn : t.cancel = false) (hex : W.expired = [])
-    (hc : AllCode W.frames) (htm : W.timers = []) (hdv : DurV dv) (hse : SleepEnv env)
+    (hc : AllCode W.frames) (hso : ScopesOk W) (hdv : DurV dv) (hse : SleepEnv env)
     (hnh : ∀ e op, (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
       hd.effect ≠ e) → findH W.frames e op henv = none) :
     Safe (sleepRest env dv henv) W fun _ s' => ∃ ms, s' = sleptState W t.waitSeq ms := by
@@ -104,7 +138,7 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
   | none =>
     unfold Safe
     simp only [run_bind, hms]
-    rw [run_sleepFor W t ht hcn hex hc htm ms]
+    rw [run_sleepFor W t ht hcn hex hc hso ms]
     exact ⟨ms, rfl⟩
   | some e =>
     obtain ⟨d, j, hd, hstd, hn, hj, hnoh⟩ := hse e hf
@@ -131,7 +165,7 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
     · simp only [hcz, ↓reduceIte, run_bind]; exact trivial
     simp only [Bool.not_eq_true] at hcz
     simp only [hcz, Bool.false_eq_true, ↓reduceIte, run_bind, hms]
-    rw [run_sleepFor W t ht hcn hex hc htm ms]
+    rw [run_sleepFor W t ht hcn hex hc hso ms]
     exact ⟨ms, rfl⟩
 
 
@@ -155,7 +189,7 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (deliver env v) W fun _ s' =>
       (∃ g', At env tys bd ca ia s' g' ∧ g'.cells = g.cells ∧ g'.body = g.body ∧
-        g'.chain = g.chain ∧ Moved bd g g') ∧ Foot g O W s' := by
+        g'.chain = g.chain ∧ Moved bd g g') ∧ FootP g O W s' := by
   have hlt : g.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[g.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -219,9 +253,9 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
   · exact ⟨by rw [hkept], by rw [hcapt]⟩
 
 
-/-- The stack while the task sleeps (M10 part 1): the top frame waits for a unit at a
+/-- The stack of a task that sleeps (M10 part 1): the top frame waits for a unit at a
 call of `sleep`, and the frames below it are as in `StackInv0`. -/
-def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+def SleepInv0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ (f : Frame) (ws : List SFrame) (bd : Body) (blk : Block) (c0 i0 : Cells) (fn : FnId)
     (ty : Array TyId) (args : Array Operand) (l : LocalId) (caps : CapArgs) (n : BlockId)
@@ -236,7 +270,12 @@ def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     Chain env tys B ann s f.body f.henv ws ∧ List.Pairwise Disj s.frames ∧
     ViewsOk tys bd s f ws ∧
     (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
-    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧ NoFresh s
+    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = []
+
+/-- The stack while the task sleeps, with no fresh continuation. -/
+def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  SleepInv0 env tys B ann s ∧ NoFresh s
 
 /-- A step at a call of `sleep` (M10 part 1) has no UB: it faults (no run time), or the
 task blocks with one timer and the top frame waits for a unit. -/
@@ -244,9 +283,9 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hsl : AtSleep env tys ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = []) (htm : s.timers = []) :
+    (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s) :
     Safe (step env) s fun _ s' => ∃ W ms, SleepInv env tys B ann W ∧
-      s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s := by
+      s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, fn, ty, args, dest, caps, n, u, i0', hfr', hb', hblk, hst, hkd,
@@ -315,7 +354,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨g1, rfl⟩
       · exact chain_code ws f.body f.henv hc w hw)
-    (by rw [hsv.2.2.2.2.1]; exact htm) hdv hse
+    (hso.of_view hsvW) hdv hse
     (fun e op hnoh => by rw [hWf]; exact findH_noHandler hc e op g1 hnoh)
   unfold Safe at hsafe
   revert hsafe
@@ -323,7 +362,11 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rcases r with ⟨e | ⟨⟩, s'⟩
   · cases e <;> simp
   intro ⟨ms, hms⟩
-  refine ⟨W, ms, ?_, hms, hsvW⟩
+  refine ⟨W, ms, ?_, hms, hsvW, othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
+    (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h⟩)
+      hcmW.conts.frames,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW.p⟩
   subst hg1
   have hinvW : FrameInv tys bd W { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ }
       (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -334,60 +377,69 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hcW, hdW, hvwW⟩ := frame_keep (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
     hfr hWf hinv.own hinvW.own hinvW.ksz hc hd hvw (fun l' a h => .inl ⟨l', h⟩)
     ⟨rfl, rfl, rfl, .inl rfl⟩ hftW
-  exact ⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
+  exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo, hnf.keep hcmW.conts⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo⟩, hnf.keep hcmW.conts⟩
 
 /-- The wake of a task that sleeps (M10 part 1): the unit goes to the destination of the
 top frame, which goes on at its next block. The stack is `StackInv0` again. -/
 theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (h : SleepInv env tys B ann s) :
-    Safe (deliver env .unit) s fun _ s' => (StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Calm s s' := by
-  obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
-    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hnf⟩ := h
+    (h : SleepInv env tys B ann s) (hO : Others s) :
+    Safe (deliver env .unit) s fun _ s' =>
+      (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s') ∧ OthersStep s s') ∧
+        PreMoveS env tys s' := by
+  obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
+    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
     hch hp hinv .unit hkl .unit trivial) ?_
   rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv⟩, hft⟩
-  have _hcm : Calm s s' := hft.2.2.2.1
-  refine ⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩
+  have _hcm : CalmP s s' := hft.2.2.2.1
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
   rw [hxs, hfr] at htl
   simp only [List.tail_cons] at htl
   subst htl
-  obtain ⟨hc', hd', hvw'⟩ := frame_keep hfr hxs hinv.own
+  have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
+    rcases hgv.2.2.2 with h' | ⟨blk', hblk', hs⟩
+    · rcases hpm with h | h
+      · exact .inl (by rw [h']; exact h)
+      · exact .inr h
+    · exact .inl fun he => hfrag.entry _ _ hblk' (he ▸ hs)
+  refine ⟨⟨⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
+    (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) _hcm.conts.frames,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft⟩,
+    preMoveS_top hxs (hgb ▸ hb) hpmS⟩
+  obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
     (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) hgv hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgch ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo⟩
-  rcases hgv.2.2.2 with h' | ⟨blk', hblk', hs⟩
-  · rcases hpm with h | h
-    · exact .inl (by rw [h']; exact h)
-    · exact .inr (entryLoose_noVec h)
-  · exact .inl fun he => hfrag.entry _ _ hblk' (he ▸ hs)
+  exact hpmS.imp id entryLoose_noVec
 
 /-- `SleepInv` does not depend on the parts of the state that the scheduler changes. -/
 theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : SleepInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) : SleepInv env tys B ann s' := by
-  obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
-    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hnf⟩ := h
-  refine ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hf.trans hfr, hB, hb, hr, htys,
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') :
+    SleepInv env tys B ann s' := by
+  obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
+    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
+  refine ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hf.trans hfr, hB, hb, hr, htys,
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
-    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli, ?_, hf ▸ hd,
+    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc), ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩, hpm,
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, hnf.keep hct⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo⟩, hnf.keep hct⟩
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
-    (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
+    (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)) (hsco := hsc)
 
 
 end Weft.Safety

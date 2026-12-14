@@ -3958,3 +3958,71 @@ fn move_ok() {
     let m = body(changed, "move_ok").unwrap_or_else(|e| panic!("`move_ok` is out: {e}"));
     assert!(embed_errors(&m).is_empty() && accepts(&m));
 }
+
+/// A variable that a closure body uses, with no use at a run of the closure
+/// and no `gen` fact in the closure body (`docs/plan/core-ir.md` 6,
+/// "Variables of a closure body with no use at a run"). In
+/// `117_late_nested` `part_after` and `116_rc_stores` `closure_param_group`,
+/// the facts give the closure body a variable that no run uses and that no
+/// node of the body invalidates. The mirror of the closure body has no
+/// variable for it (`Retry::unrun`): `ir_refine::refines` permits that. The
+/// body is in only if the mirror holds and refines the facts. Mutation:
+/// with the captured reference unbound at the entry, the check fails. A
+/// change before the run (`part_late`) stays a W0301 error.
+#[test]
+fn a_variable_with_no_use_at_a_run_has_no_mirror_variable() {
+    let body = |src: &str, name: &str, k: usize| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .nth(k)
+            .expect("a body")
+            .1
+    };
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let late = read("117_late_nested.wf");
+    let rc = read("116_rc_stores.wf");
+    for (src, name) in [(&late, "part_after"), (&rc, "closure_param_group")] {
+        let m = body(src, name, 1).unwrap_or_else(|e| panic!("`{name}` body 1 is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+    }
+    // With no parameter at the entry, the captured reference is unbound
+    // where the closure body reads it.
+    let mut bad = body(&late, "part_after", 1).expect("in");
+    bad.params.clear();
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "an unbound capture that the check does not see"
+    );
+    // The part gets a new value and a change before the run: the checker
+    // gives W0301, and the outer body does not hold.
+    let changed = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn part_late(world: &World, d: &Entity) / mut(world.entities) {
+    let t = (d, 1)
+    let f = || print(t.0.hp)
+    t.0 = &world.entities[0]
+    world.entities.clear()
+    f()
+}
+";
+    let (_, codes) = mirrors_of(changed);
+    assert_eq!(codes, ["W0301"]);
+    if let Ok(m) = body(changed, "part_late", 0) {
+        assert!(!embed_errors(&m).is_empty() || !accepts(&m));
+    }
+}

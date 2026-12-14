@@ -17,14 +17,9 @@ open Weft.Sem Weft.IR
 def NoCells (ms : List SFrame) : Prop := ∀ w ∈ ms, ∀ l : LocalId, w.cellOf l = none
 
 theorem noCells_marks {s : State} {ms : List SFrame} (h : MarkList s ms) : NoCells ms := by
-  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩
+  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩ | ⟨k, rfl⟩
   · intro w hw; cases hw
-  · intro w hw l
-    rw [List.mem_singleton.mp hw]
-    rfl
-  · intro w hw l
-    rw [List.mem_singleton.mp hw]
-    rfl
+  all_goals intro w hw l; rw [List.mem_singleton.mp hw]; rfl
 
 /-- A frame invariant stays when frames with no cell go below the frame. -/
 theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -57,7 +52,7 @@ open Weft.Sem Weft.IR
 theorem inv_noCaps {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys { cb with caps := #[] } s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps⟩
 
 /-- `mkFrame` of a body with no parameter and one capability local `capL` (a handled
 body, M9): the result local and the capability local get new cells. -/
@@ -293,7 +288,7 @@ theorem entryI_noCaps_none {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body
       rw [entryC, envClear_has, hc]
       simp only [Bool.true_and, Bool.not_eq_true']
       exact isEnvL_plain (cb := noCaps cb) hok.plain l
-    rcases entry_has _ _ _ he l hcE with hp | hp
+    rcases entry_has _ _ _ he.base l hcE with hp | hp
     · simp [parsOf, noCaps, hok.params] at hp
     · exact hne hp
 
@@ -313,7 +308,7 @@ theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y 
 theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
     (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
-    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns, h.konts⟩
+    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps⟩
 
 /-- The cells at the entry of a handled body: the cells of the analysis with the
 capability local. -/
@@ -343,7 +338,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
   intro R G
   have he := handled_entryOk hok
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv (envWith env hd.handled (noCaps cb)) tys hd.handled
-    (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next) [] s fs hfr he hks
+    (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next) [] s fs hfr he.base hks
     (by simp [parsOf, noCaps, hok.params]) (fun _ h => by simp at h) hown (loose_nil s) hlt #[]
   generalize hS : callState hd.handled (noCaps cb) ((hd.effect, s.nextId) :: f.henv) f dest (some next)
     [] s #[] = S at h1 h2 h3 h4 h5
