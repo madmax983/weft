@@ -2564,9 +2564,9 @@ fn main() {}
 /// A closure value that captures a reference with more places (B1m): the
 /// mirror changes each place of the capture. The body is in when the
 /// mirror holds with that change (`mk_late`). It is out with the reason of
-/// the change when the larger change makes the mirror fail
-/// (`late_ref_valid`: the closure runs after a change of one of the
-/// places, to which the capture no longer points).
+/// the change when the larger change makes the mirror fail, also with a new
+/// make of the closure value before the run (`late_ref`: the closure runs
+/// after a change of the place to which the capture points).
 #[test]
 fn a_capture_with_more_places_is_in_when_the_mirror_holds() {
     let src = "struct Entity { hp: i32 }
@@ -2577,12 +2577,11 @@ fn mk_late(a: &World, b: &World) -> fn() {
     r = &b.entities[0]
     f
 }
-fn late_ref_valid(world: &World, d: &Entity) / mut(world.entities) {
+fn late_ref(world: &World, d: &Entity) / mut(world.entities) {
     let r = d
     let f = || print(r.hp)
-    world.entities.clear()
-    world.entities.push(Entity { hp: 2 })
     r = &world.entities[0]
+    world.entities.clear()
     f()
 }
 fn main() {}
@@ -2601,7 +2600,7 @@ fn main() {}
     };
     // The guard: the larger change of the capture makes the mirror fail.
     assert_eq!(
-        body("late_ref_valid").err(),
+        body("late_ref").err(),
         Some("a closure value that captures a reference with more places")
     );
     let get = || body("mk_late").unwrap_or_else(|e| panic!("`mk_late` is out: {e}"));
