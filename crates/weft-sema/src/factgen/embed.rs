@@ -866,6 +866,11 @@ struct Retry {
     /// group root gets a new reference through each such handle
     /// ([`handle_temps`], [`NO_REF`]).
     handles: bool,
+    /// A call that changes only some places of a mutable argument with
+    /// more places: the argument is not mutable, and a new mutable
+    /// reference to each changed place is an argument
+    /// ([`COARSE_MORE_PLACES`]).
+    narrow: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2764,6 +2769,36 @@ pub fn mirrors(
             },
             other => other,
         };
+        // A call that changes only some places of a mutable argument with
+        // more places: new mutable references to the changed places
+        // (`Retry::narrow`). That mirror is used only if the check of the
+        // embedding and `accepts` hold for it, and below, if it refines the
+        // facts.
+        let mirror = match mirror {
+            Err(why) if why == COARSE_MORE_PLACES => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        narrow: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(COARSE_MORE_PLACES);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
         let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
@@ -3544,6 +3579,9 @@ fn one_body_with(
         .collect();
     // A new reference of a call that borrows a root of `entry_roots`.
     let mut arg_temps = false;
+    // A mutable argument with more places that the call changes only in
+    // part: new mutable references to the changed places (`Retry::narrow`).
+    let mut narrowed = false;
     // The handles of the `rc` group roots: for each group root, each handle
     // place `h.*` of a local or of a reference parameter with the root of
     // its handle (B1rc).
@@ -4185,6 +4223,7 @@ fn one_body_with(
             let ms = muts.get(n).map_or(&[][..], Vec::as_slice);
             let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);
             let mut args = Vec::new();
+            let mut narrow_args = Vec::new();
             for &i in &used {
                 let v = vars.get(i).ok_or("a variable out of range")?;
                 let places = gs.get(v).map(|g| &g.0).ok_or("no group")?;
@@ -4201,12 +4240,40 @@ fn one_body_with(
                                 ga.iter().any(|m| gw.iter().any(|p| group_below(m, p)))
                             })
                     });
+                    // With `narrow`, the argument is not mutable, and a new
+                    // mutable reference to each changed place of it is an
+                    // argument (`temp_borrow`).
+                    if missed && retry.narrow {
+                        let changed_places: Vec<PlaceId> =
+                            places.iter().copied().filter(|q| ms.contains(q)).collect();
+                        narrowed = true;
+                        args.push((i, false));
+                        for m in changed_places {
+                            let t = vars.len() + temps.len();
+                            let (instr, g) = temp_borrow(t, m, mut_groups, &local_roots)
+                                .or_else(|_| temp_borrow(t, m, mut_groups, &entry_roots))
+                                .map_err(|_| COARSE_MORE_PLACES)?;
+                            let below = (0..vars.len()).any(|w| {
+                                !gen_here.contains(&w)
+                                    && group_of(w)
+                                        .is_some_and(|gw| gw.iter().any(|q| group_below(&g, q)))
+                            });
+                            if below || n == 0 {
+                                return Err(COARSE_MORE_PLACES);
+                            }
+                            temps.push((n, instr, g));
+                            narrow_args.push((t, true));
+                            extra_uses.push(t);
+                        }
+                        continue;
+                    }
                     if missed {
                         coarse.get_or_insert(COARSE_MORE_PLACES);
                     }
                 }
                 args.push((i, changed > 0));
             }
+            args.extend(narrow_args);
             // A change through a reference at an inline part (a field)
             // whose group is above the group of a reference into another
             // part: B1 changes the whole allocation, so it kills more than
@@ -4970,6 +5037,11 @@ fn one_body_with(
         return Err(
             "a join of versions of a part that the copy of the bound version does not state",
         );
+    }
+    // New mutable references to the changed places of an argument with
+    // more places: the mirror must hold with them.
+    if narrowed && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(COARSE_MORE_PLACES);
     }
     // A change that B1 states with more invalidations than the checker
     // (`coarse`): the mirror must hold with the larger change. Then the
