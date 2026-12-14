@@ -4585,3 +4585,89 @@ fn bad_ref() {
     );
     assert_eq!(codes, ["W0301"]);
 }
+
+/// Track P, gap26 (`Retry::narrow`): a call changes only some places of a
+/// mutable argument with more places. In `no_change`, `put(&v, &out)` with
+/// `mut(out..)` changes `inner` through the reference that `out` holds.
+/// That reference has the places of `inner` and of `v` (after the call
+/// `inner` holds `&v[0]`). B1m changes each place of a mutable argument, so
+/// it invalidated the references into `v`; the checker does not. The retry
+/// passes that argument as not mutable, and a new mutable borrow of each
+/// changed place (`inner`) is an argument of the call. The body is in only
+/// if the mirror holds and refines the facts. Mutation: with no borrow
+/// node for the new reference, the check of the embedding fails. A
+/// reference into `inner` across the call stays W0301 (`bad_q`).
+#[test]
+fn a_call_that_changes_some_places_of_an_argument_borrows_them() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/165_store_through_held_ref.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "no_change")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`no_change` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The call with a new mutable reference that a new node borrows.
+    let nv = m.groups.len();
+    let (t, b) =
+        m.nodes
+            .iter()
+            .find_map(|d| match &d.instr {
+                EmbedInstr::Call { args } if args.len() == 4 => {
+                    let t = args.iter().find(|a| a.1 && !d.kill.contains(&a.0))?.0;
+                    let b = m.nodes.iter().position(
+                        |e| matches!(e.instr, EmbedInstr::Borrow { dst, .. } if dst == t),
+                    )?;
+                    Some((t, b))
+                }
+                _ => None,
+            })
+            .expect("a call with a new mutable reference");
+    assert!(t < nv);
+    let mut bad = mk().0;
+    bad.nodes[b].instr = EmbedInstr::Nop;
+    bad.nodes[b].kill.retain(|&k| k != t);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad) || !refines(&graph, &bad, &r),
+        "a call with an unbound new reference"
+    );
+    let (_, codes) = mirrors_of(
+        "struct Entity { hp: i32, id: u64 }
+fn ent(id: u64) -> Entity { Entity { hp: 1, id: id } }
+fn put(v: &Vec<Entity>, out: &Vec<&Vec<&Entity>>) / mut(out..) { out[0].push(&v[0]) }
+fn bad_q() {
+    let v = Vec.new()
+    v.push(ent(1))
+    let e = ent(2)
+    let inner = Vec.new()
+    inner.push(&e)
+    let q = &inner[0]
+    let out = Vec.new()
+    out.push(&inner)
+    put(&v, &out)
+    print(q.hp)
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+}

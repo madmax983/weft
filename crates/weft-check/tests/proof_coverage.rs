@@ -128,7 +128,10 @@ use weft_sema::Options;
 /// captured by the maker, brought in 3 more (`177_o3_5_field_closure_tasks`
 /// `ok_field_assigned` and `bad_field_assigned`, `71_closure_modes`
 /// `rc_assigned_to_field`).
-const BORROWING_BODIES: usize = 5037;
+/// A call that changes only some places of a mutable argument with more
+/// places, as new mutable references to the changed places, brought in one
+/// more (`165_store_through_held_ref` `no_change`).
+const BORROWING_BODIES: usize = 5038;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -243,7 +246,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// program 272 brought in 20 more (as for `EFFECTS_BODIES`).
 /// A closure value of a part that a `Kept` capture reads brought in 3 more
 /// (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4781;
+/// New mutable references to the changed places of an argument brought in
+/// one more (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4782;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -284,9 +289,11 @@ const PROVED_BODIES: usize = 4781;
 /// one more with a version of a part of a parameter at the entry,
 /// three more with more handles of B1rc,
 /// one more with a move in a clause of a value of the site, nine of
-/// program 272, and
-/// three more with a closure value of a part that a `Kept` capture reads).
-const PROVED_FUNCTIONS: usize = 2371;
+/// program 272,
+/// three more with a closure value of a part that a `Kept` capture reads,
+/// one more with new mutable references to the changed places of an
+/// argument).
+const PROVED_FUNCTIONS: usize = 2372;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -389,7 +396,9 @@ const PROVED_FUNCTIONS: usize = 2371;
 /// `clause_whole` out.
 /// A closure value of a part that a `Kept` capture reads moved
 /// `177_o3_5_field_closure_tasks` `ok_field_assigned` out.
-const GAP_BODIES: usize = 8;
+/// New mutable references to the changed places of an argument moved
+/// `165_store_through_held_ref` `no_change` out.
+const GAP_BODIES: usize = 7;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
