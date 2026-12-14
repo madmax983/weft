@@ -54,7 +54,7 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
-      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ Calm s s' := by
+      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -137,6 +137,18 @@ theorem deliver_handle (env : Env) (s : State) (i : Nat) (c : List Clause) (o : 
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
+/-- A value that comes to a `scope` mark goes to the frame below it (M10 part 2). -/
+theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
+    (rest : List SFrame) (v : Val) (hfr : s.frames = .scope sid :: .code g :: rest) :
+    StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (deliver env v)) { s with frames := .code g :: rest } := by
+  unfold deliver
+  rw [deepFuel_succ]
+  conv => lhs; unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+  rw [run_pop _ _ _ hfr]
+  exact deliver_go_code env _ g rest v rfl 99998 99999
+
 /-- Continuation `k` of `s` has resumed or is dropped, it holds no frame, and it is a
 `once` continuation (M9): the end of its clause only drops it. -/
 def ClauseDone (s : State) (k : Nat) : Prop :=
@@ -146,7 +158,7 @@ def ClauseDone (s : State) (k : Nat) : Prop :=
 theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
     ClauseDone s' k := by
   obtain ⟨r, hr, hst, hfr, hm⟩ := h
-  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2 k r hr
+  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2.1 k r hr
   refine ⟨r', hr', ?_, hf'.trans hfr, hm'.trans hm⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
@@ -160,7 +172,7 @@ def dropCont (s : State) (k : Nat) (r : ContRec) : State :=
 /-- The end of a clause keeps the continuations up to `ContsSame`. -/
 theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st ≠ .fresh) : ContsSame s (dropCont s k r) := by
-  refine ⟨by simp [dropCont], fun j q hq => ?_⟩
+  refine ⟨by simp [dropCont], fun j q hq => ?_, rfl⟩
   by_cases e : j = k
   · subst e
     rw [hr] at hq; cases hq
@@ -174,7 +186,7 @@ theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]?
 /-- The end of a clause is `Calm`. -/
 theorem calm_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st ≠ .fresh) : Calm s (dropCont s k r) :=
-  ⟨rfl, .inl rfl, contsSame_dropCont hr hst, Nat.le_refl _⟩
+  ⟨rfl, rfl, contsSame_dropCont hr hst, Nat.le_refl _⟩
 
 /-- `deliver` at a clause mark of a continuation that has resumed (M9): the mark goes,
 the continuation is dropped, and the value goes to the frame below. -/
@@ -214,7 +226,8 @@ theorem deliver_clause (env : Env) (s : State) (k : Nat) (r : ContRec) (g : Fram
 /-- The frames between a frame that returns and the frame that waits for it (M9):
 none, one `handle` mark, or the clause mark of a continuation that has resumed. -/
 def MarkList (s : State) (ms : List SFrame) : Prop :=
-  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ ∃ k, ms = [.clause k] ∧ ClauseDone s k
+  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
+    ∃ sid, ms = [.scope sid]
 
 /-- `Return` of a frame whose result cell holds `v`, to a caller frame that waits in
 a whole plain local of `OwnInv`: the callee's own cells are dropped, the old value of
@@ -238,7 +251,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
         (popState (storeCell s a .moved) bd f (.code g :: rest)) b) b v).heap ∧
       s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧
-      Calm s s' := by
+      CalmP s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have e0 : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
@@ -256,9 +269,11 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
         StateT.run (ExceptT.run (deliver env v)) S ∧ Calm s2 S ∧ S.heap = s2.heap ∧
       S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
-    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩
     · exact ⟨s2, rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · exact ⟨s2, deliver_handle env _ i c o g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rotate_left
+    · exact ⟨s2, deliver_scope env _ sid g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · have hr2 : s2.conts[k]? = some r := by
         show (endState s1 _).conts[k]? = _
         rw [endState_eq]; exact hr
@@ -341,7 +356,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
-        Foot f O s s' := by
+        FootP f O s s' := by
   obtain ⟨hb, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, htys⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
@@ -417,8 +432,12 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
     (by rw [hli]; show W.lins = (dropBufs W.heap W b).lins; rw [hfrS.1])
     (by first
-      | exact (contsSame_of_eq (by simp [storeCell, conts_dropBufs])).trans hcm.conts
-      | exact hcm.conts.eq_right (by simp [storeCell, conts_dropBufs]))
+      | exact (contsSame_of_eq (by simp [storeCell, conts_dropBufs])
+          (by rw [taskFrames_storeCell, taskFrames_dropBufs])).trans hcm.conts
+      | exact hcm.conts.eq_right (by simp [storeCell, conts_dropBufs])
+          (by rw [taskFrames_storeCell, taskFrames_dropBufs]))
+    (hsc := ScopesKeep.trans (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs])
+      (by simp [storeCell, cur_dropBufs])) hcm.scopesLe)
   obtain ⟨-, -, -, hsucc⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
   obtain ⟨t, ht, hsub⟩ := hsucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   obtain ⟨-, -, hisucc⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0

@@ -1514,6 +1514,404 @@ in the program, tasks other than the root task (`spawn`, `run`, `with_timeout`).
   m10d (`fireTimers` with the wrong wait number: the task never wakes, a deadlock).
 - Yield: 669 scalar, 470 program (157 with a call), from 417 (105). 313 theorems.
 
+### 4.4p M10 design, part 2: tasks in a scope
+
+`weftir why` gives `term scope` (55 bodies) and `term spawn` (53) as the largest
+reasons why bodies are out of the scalar fragment. Part 2 adds more than one task: a
+`scope` block, `spawn` of a function item or a closure in it, `join` of a handle, and
+the wait of the scope for its children (`ScopeWait`).
+
+**Separation of the stacks.** The cells of the frames of each task are cells of the
+state. `IsCell` today holds the cells of `s.frames` and of the frames of the
+continuations (`contFrames`). Part 2 adds the frames of each task other than the
+current task (`taskFrames s`: the `frames` field of each task `t ≠ s.cur`; the field of
+the current task is stale while it runs). `OwnInv` then holds for the cells of all
+stacks, and two stacks share no cell. `ContsSame` also says that the current task and
+the frames of the other tasks do not change; a step of the machine keeps them (`Calm`
+keeps `s.tasks`). `switchTo` moves `s.frames` into the task and the frames of the
+next task out of it: the set of cells does not change. A step of the current task
+changes only cells of its top frame and new cells (`Foot`), so the stacks of the
+other tasks keep their invariant (`chain_keep`, as for the frames below the top of a
+stack).
+
+**The invariant of a task that does not run** (`Parked`): its stack is a stack of the
+fragment (`StackInv` of the state with its frames) with the facts that its state
+needs:
+- ready and new: one code frame at the entry of a body of the fragment (`spawnTask`:
+  `valueFrame` of a function item or a closure with no arguments);
+- ready after a preempt: `StackInv` as in part 1;
+- blocked at a `Join` or a `ScopeWait`: the top frame is at the terminator, which runs
+  again when the task wakes (no pending destination);
+- asleep: `SleepInv` (part 1);
+- done: no frame, a result of the kind of the body result (first cut: a scalar, so the
+  result holds no buffer and no linear id).
+
+**No deadlock.** A blocked task waits only on its children (first cut: a `Task`
+handle stays in the frames of the task that spawned it: the check refuses a capture
+or an argument of kind `Task`). A child has a larger task id than its parent. So the
+task with the largest id among the tasks that are not done is not blocked on a task:
+it is ready, or it sleeps with a timer. The scheduler always has a task to run or a
+timer to fire.
+
+**The check.** `Scope`: the scope body is of the fragment, with a scope local; the
+destination is a whole local of kind unit. `Spawn`: the scope operand is the scope
+local, the task operand is a function item or a closure value whose body is of the
+fragment, with no parameters and a scalar result; the destination is a whole local
+of kind `Task`. `Join`: the operand is a whole local of kind `Task` (moved), the
+destination a whole local of the kind of the result. `ScopeWait`: on the scope local.
+A failed child (`childFailed`) cancels its siblings and the owner fails: the first cut
+asks for no `Fail` that leaves a child body (`FailOk` of M9 is for the root task
+only), so `childFailed` is not reached; a later part adds it.
+
+Parts:
+
+1. `taskFrames` in `IsCell` and `ContsSame`; the old proofs go through with the new
+   definitions (no yield change).
+2. The scheduler with N tasks: `pick` of any ready task, `Parked` for each task that
+   does not run, `switchTo`, the end of a quantum of one task while others wait.
+3. `Scope`, `Spawn` (a new task with an entry frame), `Join` and `ScopeWait` (block
+   and wake, `wakeWaiters`), the end of a child task (`endTask` with a scalar).
+4. No deadlock: the measure of the largest task id that is not done.
+
+Not in part 2: `Fork`, `Detach`, `with_timeout`, `sim.run`, cancel, failed children,
+results with buffers or linear values, handles that move to other tasks.
+
+**As built (M10 part 2, part 1).** `Bufs.lean`: `taskFrames s` (the frames of each task
+other than `s.cur`), `parkFrames s := contFrames s ++ taskFrames s`. The second
+disjunct of `IsCell` and the frames of `LinFoot` use `parkFrames`. `ContsSame` has a
+third conjunct `taskFrames s' = taskFrames s`; `contsSame_of_eq` and
+`ContsSame.eq_right` take it as a default argument (tactic `tasks_eq`, with rules in
+`Bufs`, `Own`, `Drop`, `Return` and `Run`). `ContsSame.park` replaces
+`ContsSame.frames` where the cells of the state are read. `IsCell.fr` takes
+`parkFrames s = []`. The stack lemmas of M5..M9 read the cells of all parked frames:
+they take `taskFrames s = []` (`stack_step`, `task_step`, the `stack_*` lemmas,
+`stack_perform`, `stack_clause_ret`, `fail_framesU`), and `FramesU` has a field `nt`.
+The scheduler gives it from `One` (`taskFrames_one`, `taskFrames_size_one`). Part 2
+replaces this hypothesis with `Parked` for each other task. No yield change
+(669 scalar / 470 program); 313 theorems.
+
+**As built (M10 part 2, step 2a).** `Stack.lean`: `Others s` (each cell of another
+task is an address of the heap and no cell of a frame of the stack or of a
+continuation), `OthersKept s s'` (those cells keep their values, `kept` flags and live
+linear ids), `CellsFrom s s'` (each cell of a frame after the step is an old cell or a
+new address) and `OthersStep := OthersKept ∧ CellsFrom`. `Others.step'` gives `Others s'`
+after a step. Each `stack_*` lemma takes `Others s` in place of `taskFrames s = []` and
+gives `OthersStep` (`othersKept_of_foot`: `Foot` and `Others` give `Keeps`). `FramesU`
+has the field `ot : Others (virt s W)` in place of `nt`; `RestKeep` keeps the cells of
+the other tasks (`keep_endState_ot`, `dead_U`). `stack_step` and `task_step` take
+`Others s` and give `OthersKept s s' ∧ Others s'`. 313 theorems, no yield change.
+
+**Design of the rest of part 2.**
+- *Where a quantum ends.* A quantum ends at a `preempt` (a back edge of a code frame
+  that is not in chain mode), at a block or a yield of a native call, or at the end of
+  the task. None of these is in a clause body before its `resume` or in an unwinding.
+  So a task that does not run has the stack invariant of case 1 (`StackInv0` and no
+  fresh continuation). To show it, `Calm` keeps the flow exactly; only `goto_post`
+  gives the weaker relation with `preempt`, and its users give `StackInv0`.
+  `stack_step` gives `s'.flow = s.flow ∨ (StackInv0 s' ∧ NoFresh s')`.
+- *The state of a task that does not run* is the state after `switchTo i`
+  (`swState s i`): the frames of the running task go to its task record. The cells of
+  `swState s i` are the cells of `s`.
+- *The frame rule for parked stacks.* `stack_step` gives the facts that `chain_keep`
+  and `inv_keep` need for the frames of the other tasks: `OthersKept`, the capture cells
+  keep, `OwnInv s'`, the sizes of `kept` and `conts`, `nextId`, and `ClauseDone`. Then
+  `StackInv0 (swState s i)` gives `StackInv0 (swState s' i)`.
+- *The scheduler invariant* at the start of a round: no fresh continuation; for each
+  task that is not done its `Parked` facts (ready and in one run queue, blocked at a
+  `Join` or a `ScopeWait`, or asleep); the stacks are pairwise disjoint (`Others`).
+
+**As built (step 2c).** `BgKeep s s'` (the capture cells keep, `conts.size` and
+`nextId` do not go down, a done clause stays done) is the third part of `OthersStep`
+and of the posts of `stack_step` and `task_step` (`RestKeep.bg` for the unwinder
+steps). `Switch.lean`: `swState s i` (the state after `switchTo i`, `run_switchTo`),
+`isCell_sw` (the same cells as `s`), `own_sw`, and `stackInv0_sw`: a step of the
+running task keeps `StackInv0 (swState s i)` of each other task `i`. The top frame of a
+stack that does not run is not at the entry block of a body with a `Vec` field in its
+environment (a goto never goes to the entry block, `hfe`), so `PreMove` keeps with no
+look at the heap.
+
+**Design of step 2d (the scheduler with N tasks).**
+- *Views.* `StackOf s j` is `s.frames` for `j = s.cur` and the `frames` field of task
+  `j` for the others. `TaskView s j` is `s` for `j = s.cur` and `swState s j` for the
+  others: the state in which the stack of task `j` is on top.
+- *Separation.* `Sep s`: the stacks of two tasks have no cell in common, and each cell
+  of a stack that does not run is an address of the heap. `Sep s` gives `Others s`
+  when no continuation holds frames. A step of the running task keeps `Sep`: the
+  other stacks do not change, and `Others s'` is the rest.
+- *The invariant of a task.* For each task `j` that does not run, by its state: ready
+  (`StackInv0 (TaskView s j)`, the strong `PreMove`, `TaskOk`, and `j` is in the run
+  queues once); done (a result, in no queue); asleep (`SleepInv` of its view and one
+  timer `.wake j seq` with its `waitSeq`). Each entry of a run queue is a ready task.
+- *A round.* `pick` gives the front of a queue: a ready task. `switchTo` gives its view
+  (`TaskView`), and the old running task gets its own view. The steps of the quantum
+  keep the invariant of each other task (`stackInv0_sw` and a frame rule for
+  `SleepInv`). The end of the quantum: preempt (ready, back in its queue), sleep
+  (`addTimer` with the other timers in the list), or the end of the task (done).
+- *Timers.* `fireTimers` wakes the tasks whose timers are due, in their order;
+  `advanceToNextTimer` when no task is ready.
+- *Parts.* 2d.1 `StackOf`, `TaskView`, `Sep` and their step and switch lemmas;
+  2d.2 the invariant of a task and its frame rule; 2d.3 the round with N ready tasks;
+  2d.4 the timers of N tasks; 2d.5 `runAll_safe` and the main theorem on the new
+  invariant (the old single-task invariant is its case with one task).
+
+**As built (steps 2d.4 and 2d.5).** `RunN.lean` has the scheduler with N tasks.
+- *Between two rounds* `SchedN s`: the current task is a task, no simulation, no
+  expired timeout, no fresh continuation, `Sep`, `OwnInv`, `TaskInv` of each task,
+  the run queues (`QInv`: each entry is a ready task, no entry twice, each ready task
+  is in a queue) and the timers (`TmInv`: each timer wakes a task with `()`, each
+  asleep task has a timer with its `waitSeq`).
+- *In a quantum* `RunInv s` (= `RunBase` and the stack of the running task): the other
+  tasks keep `TaskInv` (`taskInv_step`), and the flow is `cont`, or `preempt` with
+  `StackInv0`, `NoFresh` and `PreMoveS`. A step that changes the flow gives
+  `PreMoveS` (step 2d.4a, `FlowPM`): a preempted task is not at a body entry.
+- *States that differ only in the scheduler part* (`SchedEq`: the same heap and the
+  same stack for each task) keep `TaskInv` (`taskInv_rec`, `viewEq`).
+- *The round of a quantum* (`quantumRoundN`): a step (`run_after_step`), the end of the
+  task (`sched_after_end`), a `sleep` (`sched_after_sleep`), or a preempt
+  (`sched_preempt`). `QState` is the state of the loop (`quantumLoopN`).
+- *The start of a quantum* (`startQuantumN`): `Popped S P c` is the state after the
+  pick of task `c`. `switchTo c` gives `TaskView P c` (`run_switchTo_view`).
+  `runBase_start` gives `RunBase` of the state after the changes of the record of `c`.
+  A ready task can be suspended with no value (a new task: the record of the root task
+  starts with `suspended := true`); a woken task gets `()` (`sleep_wake`).
+- *The timers* (`fireTimers_safe`, `advance_safe`, `sched_wake`, `sched_timer`,
+  `sched_advance`): a due timer wakes its task, which goes to a run queue.
+- *No deadlock* (`SchedN.live`): while task 0 is not done it is ready (so in a queue)
+  or asleep (so it has a timer). `schedRoundN` uses it at the `ub` of `schedRound`.
+- *The main theorem* (`mainProg_safe`, `runMain_safe`) now uses `sched_start` (the
+  `enqueue 0` of the root task gives `SchedN`) and `runAllN`. The single-task
+  lemmas of `Run.lean` stay; the main theorem does not use them. 336 theorems; the
+  yield does not change (a program can not start a second task yet: part 3).
+  Mutations m10e (a preempted task is not put back in a queue), m10f (no
+  `advanceToNextTimer` when the queues are empty) and m10g (`wake` does not enqueue
+  the task).
+
+**Design of part 3 (scopes, spawn, join).** The IR of a scope (`docs/ir.md` 5.29):
+the parent frame runs `dest = scope s -> [next]`; the machine pushes a `.scope sid`
+frame and the frame of the scope body, which gets the scope value `.scope sid` in its
+`ScopeCap` local. The body spawns tasks (`spawn sp(copy scope, task) -> [next]`),
+joins them (`join move h -> [next]`, which runs again after a block), waits for the
+rest (`scope_wait scope -> [next]`, also again after a block) and returns; the return
+pops the `.scope` frame and gives `()` to the parent. Steps:
+- *3a. Values and shapes.* `VTy.scp` (the `Scope` type) and `VTy.tsk` (the `Task<T>`
+  type with a scalar `T`). `ValOk`: `.scope sid` and `.task t`. A `Task` local is not
+  data: a drop of a handle adds it to `droppedTasks` (`dropVal`), a copy is not in the
+  fragment, and only `spawn` writes and `join` moves it. The check (`ProgCheck`) of the
+  four terminators, with the limits of the first cut below.
+- *3b. The scope table.* `ScopeInv s`: for each `.scope sid` frame of the stack of task
+  `j`, `scopes[sid]` exists, its owner is `j`, it has no failure and is not propagated,
+  and each child `c` of it is a task with `c > j`, `scope = some sid`, the handle
+  `live` or `consumed`. The `.scope sid` frame goes into `Chain` (between the scope
+  body frame and the frame that waits at the `Scope` terminator) and into `AllCode`;
+  `checkInterrupt` finds no scope with a failure, so it does nothing.
+- *3c. `Scope` and `ScopeWait` with all children done* (`stack_scope`,
+  `stack_scopeWait`): a new scope with no child, the frame of the body at its entry
+  (`at_entry`), and the return through the `.scope` frame.
+- *3d. `Spawn` of a function item* with no parameters and a scalar result: a new task
+  with an entry frame, ready, in a run queue (`TaskInv` case 1). `TaskOkN` allows
+  `scope = some sid` (a child). The handle `.task t` goes to the destination.
+- *3e. Blocks and the end of a child.* `TaskSt` gets a case for a task blocked at a
+  `Join` or a `ScopeWait` (the stack is `StackInv0` at the terminator, no value
+  waits; the terminator runs again after `wake`). `endTask` of a child gives its
+  scalar result (`finishTask`); `wakeWaiters` wakes each task whose wait holds. The
+  invariant: a blocked task waits for a child that is not done.
+- *3f. `Join`* of a done child: the handle is consumed, the result goes to the
+  destination (`joinDone`, `deliver`).
+- *Part 4. No deadlock.* A task waits only for its children, and a child has a larger
+  id. So the task with the largest id that is not done is ready or asleep: the run
+  queues have a task or a timer can fire (`SchedN.live` with blocked tasks).
+First cut: a `Scope` or a `Task` value stays in the frames of the task that made it
+(the check refuses a capture, an argument or a result of these kinds); a spawned task
+is a function item with no parameters or a closure with data captures only; no `Fail`
+leaves a child body (no `childFailed`); no `Fork`, `Detach`, cancel or `with_timeout`.
+
+**As built (step 3b).** `Chain` has a 4th case: `.scope sid :: .code g :: fs`, where
+`g` waits at a `Scope` terminator (`AtScope`) and the scope body has the handlers of
+`g`. `AllCode`, `chain_cases`, `chain_mem` and `MarkList` (`return_drop`) have a
+`.scope` case; `deliver` pops a `.scope` frame (`deliver_scope`). `Abortable` also asks
+`NoScopeTerm` (checked by `noScopeB` in `abortB`): a body that can abort has no `Scope`
+terminator, so a `Fail` and a scope are never in one program of the first cut, and no
+child fails. The scope table invariant of the first cut is only `ScopesOk s` (no scope
+has a failure). It is a hypothesis of `safe_checkInterrupt`, `run_checkInterrupt_false`,
+`stack_step`, `task_step` and `sleep_step`, and a field of `One`, `WokenC`, `SchedN` and
+`RunBase`. A step that keeps the scheduler view keeps it (`ScopesOk.of_view`); the
+tactic `scope_none` closes the `.scope` case of `checkInterrupt`. The other facts of
+`ScopeInv` (owner, children) come with 3c and 3d, where the first scope is made.
+Yield: 664 scalar / 465 program, the same.
+
+**As built (step 3c.1).** A scope capability local is tracked like a continuation local.
+`VTy.noVec .scp = false`, so a `.scp` local is not flat; `scpOf` (the type of the local
+is `.scp`) has the same lemmas as `kontOf`. `FrameInv` has a last field `scps`
+(`ScpsAt`): each initialized `.scp` local has a cell that holds `.scope sid` with
+`sid < s.scopes.size`. The `init` field gets the premise `scpOf = false`, and a move
+(`move_inv`) asks it too. `Keeps` keeps a `.scope` value (`keeps_scope`), so `ScpsAt`
+is kept when the table of scopes does not get smaller (`ScpsAt.keep`). This fact is a
+new argument of `inv_keep`, `inv_move`, `waits_keep`, `parked_keep`, `chain_keep`,
+`stackInv0_keep`, `sleepInv0_keep` and the `_congr` lemmas (default tactic
+`scopes_le`: `Calm`/`CalmP`/`Still.scopesLe`, or simp on the state). `BgKeep` has a 5th
+conjunct (the scopes do not get fewer), `SchedEq` a field `scopes` (equal), and
+`RestKeep.bg` takes the `Still` fact. ScopeWait needs `ScpsAt` (it reads the scope of
+the capability and gives UB on a bad id). Yield: 664 / 465, the same; 336 theorems.
+
+**As built (step 3c.2).** The `Scope` terminator is a step of the stack proof
+(`stack_scope` in `Stack.lean`, like `stack_handle`). `Steady s s'` now lets the step push
+scopes: the view of `s'` equals the view of `s` with another table `sc` of scopes, and
+`ScopesUp s.scopes sc` (no fewer scopes, no new scope failure). `ProgFrag` has a field
+`scope`: the scope body is a body of the fragment, `ScopeBodyOk` (new file `Scope.lean`:
+one parameter, the scope capability local of kind `ScopeCap` and type `.scp`, all other
+locals plain, no capabilities, no continuation, no environment), and its result fits the
+destination (`RetOk`). `Frag` has a field `sdests` (the destination is not an environment
+local). `EntryBase` is `EntryOk` without `plain`, so that `entry_inv` applies with a
+`ScopeCap` local: `noPars` removes it from the parameters, and `store_scp_inv` then adds
+its cell (`.scope sid`, `sid < size`). `WTerm` has a 4th case: a frame that waits at a
+`Scope` terminator. The Bool checks are `scopeBodyB`/`scopeB` in `ProgCheck.lean`.
+Yield: 698 scalar (a `Scope` terminator is now a leaf of the scalar fragment) / 465
+program, the same: each scope body of the corpus spawns a task (step 3d). 336 theorems;
+mutations m10j-m10l (scope destination, scope local kind, scope body in the fragment).
+
+**As built (step 3c.3).** A `ScopeWait ⟨x, []⟩` terminator is a step inside the frame
+(`termFrag`, `step_at`, `run_scopeWait_term` in `Block.lean`): `x` has a value and is a
+scope capability local, so `ScpsAt` gives a cell with `.scope sid` and `sid < size`. In
+the first cut each scope is clean (`ScopeClean`: no failure and no child task, since the
+fragment has no `spawn`). `ScopesOk` (now in `Inv.lean`) says that all scopes are clean,
+and `ScopesUp` keeps it. Then the wait does not block and goes to its next block.
+`step_at`, `stack_inner` and `stack_step0` take `ScopesOk s`. Step 3d (spawn) changes
+`ScopeClean` to allow children. Yield: 700 scalar / 466 program (156 with a call);
+mutations m10m (clean scope with children), m10n (`ScopeWait` on a local that is not a
+scope capability).
+
+**Design of steps 3d to 3f (detail).** The corpus has no scope body without a `spawn`, so
+the yield of part 3 comes only when 3d, 3e and 3f are all done. Each step still lands
+green on its own. The invariants:
+- *Scope table.* `ScopeClean sc` becomes `ScopeOk s sid sc`: no failure, and each child
+  `c` is a task `c < tasks.size` with `sc.owner < c` and `scope = some sid`. A new scope
+  has no child; `spawn` adds the new task (its id is the size of the table, so it is
+  larger than the owner).
+- *Task records.* `TaskOkN` allows `scope = some sid` when the task is a child of `sid`,
+  and a handle that is `consumed` (after `join`).
+- *Task handles.* A local of shape `tsk k` (`Task<T>`, `T` scalar) with a value holds
+  `.task t` with `t < tasks.size` and `TaskRet s t k`: while `t` is not done, its root
+  frame is a frame of a body whose result has shape `k`; when it is done, its result is
+  `.ok v` with `ValOk k v`, or it was taken by a `join` (handle `consumed`). This is a
+  `FrameInv` field like `scps` (`TsksAt`).
+- *Spawn (3d).* A new step outcome `Spawned s s'` besides `Steady`: `tasks` gets one
+  record (ready, in the run queue of the worker of the parent), the scope gets the
+  child, and the new task has `TaskInv` (case `ready`: its stack is one frame at the
+  entry of a function item with no parameter, `StackInv0` with an empty `Chain`).
+  `run_after_spawn` (RunN) gives `RunInv` of the state after the step: `QInv` with the
+  new entry, `TaskInv` of the new task, `Sep` and `Others` with the new frame.
+- *Blocks (3e).* `TaskSt` gets a case `waiting`: `st = .blocked`, `wait = some (.scope
+  sid)` or `some (.join c)`, `suspended`, no wake value, and the stack is `StackInv0`
+  with the top frame at the terminator (it runs again after `wake`). Its wait does not
+  hold: a child of `sid`, or `c`, is not done. `endTask` of a child calls `finishTask`
+  and `wakeWaiters`, which wakes each waiting task whose wait holds now (the case
+  goes to `ready`).
+- *Join (3f).* A `Join` of a done child: `joinDone` consumes the handle and gives the
+  result to the destination (`deliver`, like the return of a call).
+- *No deadlock (part 4).* A waiting task waits for a child with a larger id that is not
+  done. So the task with the largest id that is not done is not waiting: it is ready
+  (in a run queue) or asleep (a timer can fire).
+
+**As built (step 3d.1).** `AllAbort env tys B` (each body is `Abortable`) is the premise
+that an unwinding can reach the end of a task. The 3rd case of `StackInv` is `UnwF ∧
+AllAbort`. `TaskOkN` allows `scope = some _` only when `¬ AllAbort`: a child of a scope
+does not fail (no `childFailed`). Mutation m10o.
+
+**As built (step 3d.2a).** A scope capability local knows its owner: `ScpsAt` gives a
+scope record with `owner = s.cur`. `ScopesKeep s s'` (size, current task and the owner of
+each scope are kept) replaces the scope size argument of the frame rules.
+
+**As built (step 3d.2b, a `ScopeWait` that blocks).**
+- `ScopeOk sc`: no failure, and each child has a larger task number than the owner.
+  `ScopesUp` appends only clean scopes.
+- A `ScopeWait` on a scope with a child that is not done (`AtWaitB`) blocks the task
+  (`Wait.lean`: `run_scopeWait_block`, `wait_step`, the outcome `Waited`). `step_at`
+  takes `¬ AtWaitB`. `task_step` has a 4th outcome `Waited`.
+- `TaskSt` has a 5th case: blocked on `.scope sid`, suspended, no wake value,
+  `StackInv0` and `PreMoveS` (the terminator runs again after the wake).
+- `SchedN` and `RunBase` have a field `held` (`WaitHeld`): a task that waits for a scope
+  owns it, and a child of the scope is not done.
+- `TmInv` has a field `fresh`: the wait number of a timer is not more than the wait
+  number of its task, and equal only while the task sleeps. So a timer of an old
+  `sleep` does not wake a task that waits for a scope (`sched_timer`). `cover` is only for
+  sleeping tasks. `TmInv.mono` transports it over a change of task records (`TmStep`).
+- The end of a task (`Task.lean`): `finishTask_safe` and `wakeWaiters_safe` compute the
+  wakes. `readyList` is the list of the first loop of `wakeWaiters`, and `WakeRun` is the
+  loop of the wakes. `Ended s s'` is now: a state `D` with the task done, no frame and
+  the scheduler view of `s`, then `WakeRun D (readyList D)`, then flow `done`.
+  `NoBlocked` (the premise of the end) is now: a blocked task is not the running task
+  and has no simulation (`WakeOk`).
+- `sched_after_end` (`RunN.lean`): `sched_done0` (the old proof, `SchedN0` = `SchedN`
+  without `held`), `WakeRun.transport` (the wakes from the state with the final heap),
+  `wake_sched0` (a woken task goes from case 5 to case `ready`), `wakeRun_sched0` and
+  `wakeRun_blocked` (a task that still waits is not in `readyList`, so a child of its
+  scope is not done). `sched_after_wait` gives `SchedN` after a `Waited` step.
+- No deadlock (`SchedN.live`): by induction on `size - j`, a task that is not done is
+  ready, asleep, or waits for a child with a larger number that is not done. So some
+  task can run or a timer can fire.
+- One task (`Run.lean`): `Waited` is not possible (a child would be a second task), and
+  `Ended.solo` gives the old form of the end.
+- 351 theorems. Mutations m10p (no `owner < c` in `ScopeOk`), m10q (a wake keeps the wait
+  number). Yield: no change (no `spawn` yet).
+
+**Design of step 3d.3 (a `spawn` of a closure with no capture).**
+- *Scope of the first cut.* `Spawn site sc (move ⟨x, []⟩) dest n`: `sc` is a copy or a
+  move of a whole scope capability local with a value (`ScpsAt`: `.scope sid`, owner the
+  running task), `x` is a whole function local with a value whose sources are closures
+  with no capture (`envSize = 0`, so the value is `.closure c [] [] h`) and whose bodies
+  are of `B`, with no parameter. First `dest = none`; a task handle local (`tsk`) comes
+  next. A trial of the Bool check on the corpus: +11 scalar bodies with `dest = none`,
+  +29 with a destination. The program yield needs `join` (step 3f): 15 scope bodies stop
+  at a `join`.
+- *Machine (`Spawn.lean`).* The run of the terminator is: the move of `x` (`storeCell`),
+  the allocation of the result cell of the new frame (`valueFrame`, `mkFrame` with no
+  argument), the push of the task record, `enqueue`, the child in the scope, the drop of
+  the handle (`droppedTasks`), then `goto n`. `goto` changes only the frames and the flow,
+  so it commutes with the task changes: the state after the step is
+  `spawnState P G sid pt` where `P` is the state after the move, the allocation and the
+  `goto` with no new task.
+- *Parent.* `P` is a step of the top frame (`stack_frame` with the post-state as a
+  premise, `stack_framePost`): `kill_inv`, `inv_alloc`, `goto_at`. So `StackInv0 P`,
+  `CalmP s P`, `OthersStep s P`, `FlowPM`.
+- *Child.* The view of the new task is `mainState` of the state with no frame and the
+  heap before the allocation (`start_inv`), so `FrameInv` and `StackInv0` of a stack of
+  one frame at the entry (empty `Chain`). `OwnInv` of that state comes from `OwnInv` after
+  the move: the cells are the same (the frames of the parent are now in its task record).
+- *Outcome.* `Spawned s s'` is a 5th outcome of `task_step` (the spawn is taken before
+  `stack_step`, as `AtWaitB`). `run_after_spawn` (RunN) gives `RunInv s'`: `QInv` with
+  the new entry, `TmInv` (no timer of the new task), `ScopesOk` (the child is larger than
+  the owner), `WaitHeld` (the owner of `sid` runs, so no task waits for `sid`), `Sep` and
+  `Others` with the new frame (its cell is new), and `TaskInv` of the new task (case
+  `ready`). `TaskOkN` of a child needs `¬ AllAbort`: `NoScopeTerm` also excludes `Spawn`.
+
+**As built (step 3d.3, a `spawn` with no handle).**
+- *Fragment.* `callFrag` accepts `Spawn _ (copy ⟨y, []⟩) (move ⟨x, []⟩) none n`: `y` is a
+  scope capability local with a value, `x` a function local with a value, `x ≠ y`.
+  `ProgFrag.spawn`: each source of `x` is a closure with no capture, no parameter and
+  no `Vec` field, whose body is of `B`, and no reference holds `x` (`freeOf`). The Bool
+  check is `spawnSrcB` and the `Spawn` case of `callB`.
+- *Machine (`Spawn.lean`).* `run_spawn` gives the result of the terminator up to the
+  `goto`: `spawnState Q G sid pt`, with `Q` the state after the move and the allocation
+  of the result cell, and `G` the first frame of the closure body (`spawnFrame`).
+  `gotoSt_spawn`: the `goto` commutes with the task changes.
+- *Parent.* `spawn_step` proves the step with `kill_inv`, `inv_alloc`, `goto_at` and
+  `stack_framePost` (the post-state form of `stack_frame`). The successor is not the
+  entry block, so `PreMoveS` holds after the step.
+- *Child.* `spawn_child`: `StackInv0` and `PreMoveS` of the view of the new task (the
+  view with no frame and the heap before the allocation, then `start_inv`), and `OwnInv`
+  of the state after the step.
+- *Outcome.* `Spawned s s'` collects the facts. The spawn is not an outcome of
+  `task_step`: `stack_step` and `task_step` take `¬ AtSpawn` and `quantumRoundN` tests
+  `AtSpawn` before `task_step`. `Run.lean` (one task) takes `NoSpawn`.
+  `runInv_spawn` (RunN) gives `RunInv` after the step: `run_after_step` for the parent
+  state `P`, then the new task (case `ready`, in a run queue, a child of `sid` with a
+  larger number than the owner). No task waits for `sid`, because its owner runs.
+  `¬ AllAbort` (for `TaskOkN` of a child) comes from the function local: a function
+  local is not `plainL`, so its body is not `Abortable`.
+- 365 theorems. Mutations m10r (no `freeOf`), m10s (no `scpOf`), m10t (a closure with
+  captures). Yield: 711 scalar (was 700), 466 program (no change: the scope bodies
+  stop at a `join` or have upvars). Next: a handle destination (`tsk` local) and `join`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

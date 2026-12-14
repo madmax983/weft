@@ -155,14 +155,18 @@ pub open spec fn spec_chain_ok(blk: crate::eff_embed::VBlock, first: int, len: i
 /// keeps slot `s`: a call whose callee can perform a `once` operation and
 /// that does not take the slot, or a `resume` with a capability of a
 /// `once` operation in scope.
-pub open spec fn spec_abort_point(p: crate::eff_embed::VProg, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat) -> bool {
+pub open spec fn spec_abort_point(p: crate::eff_embed::VProg, sig: crate::eff_embed::VSig, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat) -> bool {
     match i {
         crate::eff_embed::VInstr::Call { block, moves, .. } => block < p.blocks.len() && crate::eff_embed::v_any_mode(
             p,
             p.blocks[block as int].sig.caps,
             OpMode::Once,
         ) && !moves.contains(s),
-        crate::eff_embed::VInstr::Resume => crate::eff_embed::v_any_mode(p, a.env, OpMode::Once),
+        crate::eff_embed::VInstr::Resume => crate::eff_embed::v_rups_in(sig, a.env) && crate::eff_embed::v_any_mode(
+            p,
+            crate::eff_embed::v_resume_ups(sig, a.env),
+            OpMode::Once,
+        ),
         _ => false,
     }
 }
@@ -203,7 +207,7 @@ pub open spec fn spec_acquire_kept(blk: crate::eff_embed::VBlock, first: int, le
 /// the value out of the slot.
 pub open spec fn spec_aborts_at(p: crate::eff_embed::VProg, blk: crate::eff_embed::VBlock, first: int, len: int, s: nat) -> bool {
     exists|j: int|
-        0 <= j < len && #[trigger] spec_abort_point(p, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
+        0 <= j < len && #[trigger] spec_abort_point(p, blk.sig, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
             && spec_kept(blk, first, j, s)
 }
 
@@ -385,11 +389,15 @@ pub open spec fn spec_is_consume(i: crate::eff_embed::VInstr, s: nat) -> bool {
 /// that can copy the frame and that keeps slot `s`: a call whose callee
 /// can perform a `multi` operation and that does not take the slot, or a
 /// `resume` with a capability of a `multi` operation in scope.
-pub open spec fn spec_copy_point(p: crate::eff_embed::VProg, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat) -> bool {
+pub open spec fn spec_copy_point(p: crate::eff_embed::VProg, sig: crate::eff_embed::VSig, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat) -> bool {
     match i {
         crate::eff_embed::VInstr::Call { block, moves, .. } => !moves.contains(s) && block < p.blocks.len()
             && crate::eff_embed::v_any_mode(p, p.blocks[block as int].sig.caps, OpMode::Multi),
-        crate::eff_embed::VInstr::Resume => crate::eff_embed::v_any_mode(p, a.env, OpMode::Multi),
+        crate::eff_embed::VInstr::Resume => crate::eff_embed::v_rups_in(sig, a.env) && crate::eff_embed::v_any_mode(
+            p,
+            crate::eff_embed::v_resume_ups(sig, a.env),
+            OpMode::Multi,
+        ),
         _ => false,
     }
 }
@@ -406,7 +414,7 @@ pub open spec fn spec_use_at(blk: crate::eff_embed::VBlock, first: int, len: int
 /// `s`, with the slot live there exactly when `mid` holds.
 pub open spec fn spec_copy_at(p: crate::eff_embed::VProg, blk: crate::eff_embed::VBlock, first: int, len: int, s: nat, mid: bool) -> bool {
     exists|j: int|
-        0 <= j < len && #[trigger] spec_copy_point(p, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
+        0 <= j < len && #[trigger] spec_copy_point(p, blk.sig, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
             && s < blk.nodes[first + j].ann.lin.len() && (blk.nodes[first + j].ann.lin[s as int] is Some) == mid
 }
 
@@ -928,9 +936,9 @@ fn any_once(p: &EffProg, es: &[usize]) -> (r: bool)
 }
 
 /// [`spec_abort_point`].
-fn abort_point(p: &EffProg, a: &crate::eff_embed::EffAnn, i: &EffInstr, s: usize) -> (r: bool)
+fn abort_point(p: &EffProg, sig: &crate::eff_embed::EffSig, a: &crate::eff_embed::EffAnn, i: &EffInstr, s: usize) -> (r: bool)
     ensures
-        r == spec_abort_point(p@, a@, i@, s as nat),
+        r == spec_abort_point(p@, sig@, a@, i@, s as nat),
 {
     match i {
         EffInstr::Call { block, moves, .. } => {
@@ -941,7 +949,10 @@ fn abort_point(p: &EffProg, a: &crate::eff_embed::EffAnn, i: &EffInstr, s: usize
             assert(crate::eff_embed::nats(caps@) == p@.blocks[*block as int].sig.caps);
             any_once(p, caps.as_slice()) && !holds_nat(moves.as_slice(), s)
         },
-        EffInstr::Resume => any_once(p, a.env.as_slice()),
+        EffInstr::Resume => match crate::eff_embed::rups_effects(sig, a.env.as_slice()) {
+            Some(ups) => any_once(p, ups.as_slice()),
+            None => false,
+        },
         _ => false,
     }
 }
@@ -1003,10 +1014,10 @@ pub enum Find {
 }
 
 /// The node with instruction `i` and state `a` is what `what` looks for.
-pub open spec fn spec_found(p: crate::eff_embed::VProg, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat, what: Find) -> bool {
+pub open spec fn spec_found(p: crate::eff_embed::VProg, sig: crate::eff_embed::VSig, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat, what: Find) -> bool {
     match what {
         Find::Acquire => spec_is_acquire(i, s),
-        Find::Abort => spec_abort_point(p, a, i, s),
+        Find::Abort => spec_abort_point(p, sig, a, i, s),
         Find::Cancel => spec_cancel_call(p, i, s),
     }
 }
@@ -1021,6 +1032,7 @@ fn scan(p: &EffProg, b: usize, first: usize, len: usize, s: usize, what: Find) -
         r ==> exists|j: int|
             0 <= j < len && #[trigger] spec_found(
                 p@,
+                p@.blocks[b as int].sig,
                 p@.blocks[b as int].nodes[first + j].ann,
                 p@.blocks[b as int].nodes[first + j].instr,
                 s as nat,
@@ -1047,11 +1059,11 @@ fn scan(p: &EffProg, b: usize, first: usize, len: usize, s: usize, what: Find) -
         assert(nd@ == vb.nodes[first + j]);
         let hit = match what {
             Find::Acquire => is_acquire(&nd.instr, s),
-            Find::Abort => abort_point(p, &nd.ann, &nd.instr, s),
+            Find::Abort => abort_point(p, &blk.sig, &nd.ann, &nd.instr, s),
             Find::Cancel => cancel_call(p, &nd.instr, s),
         };
         if hit {
-            assert(spec_found(p@, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat, what));
+            assert(spec_found(p@, vb.sig, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat, what));
             return true;
         }
         if removes(&nd.instr, s) {
@@ -1839,9 +1851,9 @@ fn any_multi(p: &EffProg, es: &[usize]) -> (r: bool)
 }
 
 /// [`spec_copy_point`].
-fn copy_point(p: &EffProg, a: &crate::eff_embed::EffAnn, i: &EffInstr, s: usize) -> (r: bool)
+fn copy_point(p: &EffProg, sig: &crate::eff_embed::EffSig, a: &crate::eff_embed::EffAnn, i: &EffInstr, s: usize) -> (r: bool)
     ensures
-        r == spec_copy_point(p@, a@, i@, s as nat),
+        r == spec_copy_point(p@, sig@, a@, i@, s as nat),
 {
     match i {
         EffInstr::Call { block, moves, .. } => {
@@ -1852,7 +1864,10 @@ fn copy_point(p: &EffProg, a: &crate::eff_embed::EffAnn, i: &EffInstr, s: usize)
             assert(crate::eff_embed::nats(caps@) == p@.blocks[*block as int].sig.caps);
             any_multi(p, caps.as_slice())
         },
-        EffInstr::Resume => any_multi(p, a.env.as_slice()),
+        EffInstr::Resume => match crate::eff_embed::rups_effects(sig, a.env.as_slice()) {
+            Some(ups) => any_multi(p, ups.as_slice()),
+            None => false,
+        },
         _ => false,
     }
 }
@@ -1927,8 +1942,8 @@ fn find_copy(p: &EffProg, b: usize, first: usize, len: usize, s: usize, mid: boo
     {
         let nd = &blk.nodes[first + j];
         assert(nd@ == vb.nodes[first + j]);
-        if copy_point(p, &nd.ann, &nd.instr, s) && s < nd.ann.lin.len() && nd.ann.lin[s].is_some() == mid {
-            assert(spec_copy_point(p@, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat));
+        if copy_point(p, &blk.sig, &nd.ann, &nd.instr, s) && s < nd.ann.lin.len() && nd.ann.lin[s].is_some() == mid {
+            assert(spec_copy_point(p@, vb.sig, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat));
             return true;
         }
         j += 1;

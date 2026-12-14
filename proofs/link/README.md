@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 61 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1843 verified, 0 errors
+verification results:: 1855 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -1546,8 +1546,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 321 mutations make
-the link fail. For 137 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 326 mutations make
+the link fail. For 142 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1887,6 +1887,11 @@ that postcondition.
 | rh2 | B1rc: a reference to a handle itself can have a group below the root of the handle (`spec_cell_arg`, `cell_arg`; spec and exec). | yes | `rc_link.rs` (`lemma_cell_set`) |
 | rh3 | B1rc: `cell_call` accepts a shared argument that is a reference to the handle (exec only). | no | `weft-verified ir_rc.rs` |
 | rh4 | B1rc: a move of a borrowed handle is in B1rc at each node that is not a `Call` (`spec_cell_call`; spec only). | no | `weft-verified ir_rc.rs`, `rc_link.rs` |
+| ru1 | Track P `rups`: `v_handle_ok` does not need a quiet body for a clause with `rups` (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| ru2 | Track P `rups`: `v_quiet_body` lets a successor of a perform be any node (spec only). | yes | `eff_link.rs` (`lemma_quiet_body`) |
+| ru3 | Track P `rups`: the `Resume` rule of `v_instr_ok` does not need the indexes of `rups` in the environment (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Resume`) |
+| ru4 | Track P `rups`: at a `resume`, `spec_abort_point` counts the whole environment, not only the effects that the `resume` passes up (spec and exec). | yes | `eff_refine_link.rs` (W0602) |
+| ru5 | Track P `rups`: at a `resume`, `spec_copy_point` counts the whole environment (spec and exec). | yes | `affine_link.rs` (`lemma_no_live_copy`) |
 
 ## What stays only tested
 
