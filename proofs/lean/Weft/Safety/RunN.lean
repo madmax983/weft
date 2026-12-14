@@ -1400,32 +1400,32 @@ after its step, `G` the first frame of the new task. The cells of `G` are new, a
 cell of `P` is an address below them. -/
 theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {P : State} {G : Frame} {sid : Nat} {pt : Weft.Sem.Task}
-    {sc : ScopeRec} {H : Nat} (hR : RunInv env tys B ann P)
+    {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunInv env tys B ann P)
     (h0 : StackInv0 env tys B ann P) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
     (hsc : P.scopes[sid]? = some sc) (how : sc.owner = P.cur)
-    (h0n : StackInv0 env tys B ann (swState (spawnState P G sid pt) P.tasks.size))
-    (hpmn : PreMoveS env tys (swState (spawnState P G sid pt) P.tasks.size))
-    (hown : OwnInv (spawnState P G sid pt))
+    (h0n : StackInv0 env tys B ann (swState (spawnState P G sid pt ds) P.tasks.size))
+    (hpmn : PreMoveS env tys (swState (spawnState P G sid pt ds) P.tasks.size))
+    (hown : OwnInv (spawnState P G sid pt ds))
     (hG : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → H ≤ a ∧ a < P.heap.size)
     (hlt : ∀ a, IsCell P a → a < H) (hna : ¬ AllAbort env tys B) :
-    RunInv env tys B ann (spawnState P G sid pt) := by
+    RunInv env tys B ann (spawnState P G sid pt ds) := by
   have hc : P.cur < P.tasks.size := hR.cur
   have hct : P.cur ≠ P.tasks.size := Nat.ne_of_lt hc
   obtain ⟨eh, ek, ecp, efr, ect, eli, eid, ecur, etm, esm, eex, efl, eqs, esc⟩ :=
-    spawnState_eqs P G sid pt
-  have hsz := spawnState_size P G sid pt
-  have htS : ∀ j, j ≠ P.tasks.size → (spawnState P G sid pt).tasks[j]? = P.tasks[j]? :=
+    spawnState_eqs P G sid pt ds
+  have hsz := spawnState_size P G sid pt ds
+  have htS : ∀ j, j ≠ P.tasks.size → (spawnState P G sid pt ds).tasks[j]? = P.tasks[j]? :=
     fun j hj => by rw [spawnState_tasks, ite_eq_right hj]
-  have htt : (spawnState P G sid pt).tasks[P.tasks.size]? = some (spawnRecW P G sid pt) := by
+  have htt : (spawnState P G sid pt ds).tasks[P.tasks.size]? = some (spawnRecW P G sid pt) := by
     rw [spawnState_tasks]; simp
-  have hstk := stackOf_spawn P G sid pt hc
-  have hq : (qAll (spawnState P G sid pt)).Perm (qAll P ++ [P.tasks.size]) :=
+  have hstk := stackOf_spawn P G sid pt ds hc
+  have hq : (qAll (spawnState P G sid pt ds)).Perm (qAll P ++ [P.tasks.size]) :=
     qAll_enq { P with tasks := P.tasks.push (spawnRec G sid pt) } P.tasks.size (spawnRec G sid pt)
       hR.qsize
   have hrd : (spawnRecW P G sid pt).st = .ready := rfl
   have hok' : TaskOkN env tys B (spawnRecW P G sid pt) := ⟨rfl, rfl, rfl, .inr hna⟩
   have hwk' : (spawnRecW P G sid pt).wake = none := rfl
-  generalize spawnState P G sid pt = S at *
+  generalize spawnState P G sid pt ds = S at *
   generalize hT : P.tasks.size = t at *
   have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
     fun j x hx => by rw [← hT]; exact Nat.ne_of_lt (lt_of_getElem? hx)
@@ -1606,7 +1606,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     · -- A `spawn` (M10 part 3).
       refine safe_bind _ _ _ _ _ (spawn_step env tys B ann hP (tick s) hsp.1.1 hsp.1.2 hsp.2 t ht
         hok.2.2.1 hR1.oth) ?_
-      rintro _ s' ⟨P, G, sid, pt, rfl, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
+      rintro _ s' ⟨P, G, sid, pt, ds, rfl, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
         hG, hlt, hna⟩
       have hnfP := hsp.1.2.keep hcm.conts
       have hRP := run_after_step hR1.toRunBase rfl (.inl ⟨h0P, hnfP⟩) hcm.steady hOS.1
@@ -1617,7 +1617,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hR' := runInv_spawn hRP h0P hnfP hpmP (by rw [hscP]; exact hsc)
         (by rw [hv.2.1]; exact how) h0n hpmn hown hG hlt hna
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', by
-        rw [(spawnState_eqs P G sid pt).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
+        rw [(spawnState_eqs P G sid pt ds).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ (stackInv_congr hS rfl rfl rfl rfl) t ht
       (by rw [hok.1]; rfl) hok.2.2.2 hok.2.1 hR.expired hR1.scopes hR1.noBlocked hR1.oth hsp) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
