@@ -20,7 +20,11 @@
 //!   the cell of a root that a load reads, the node binds a variable with
 //!   the home of that root, or it can change the storage of that root;
 //! - each node that binds a variable whose home is a root that a load reads
-//!   has a store into that root.
+//!   has a store into that root, or comes right after calls that can change
+//!   the storage of that root (`spec_after_call`). A call changes the
+//!   storage behind a mutable argument (`v.push(x)`), but the IR has no
+//!   store of the new value. The glue names the value that the call left
+//!   in the cell with a binding at the next node.
 //!
 //! A root that no load reads is not checked: no load reads its cell, so no
 //! run reads the value in it (`thm_ir_trace_slot_trace` of `proofs/link`).
@@ -95,6 +99,26 @@ pub open spec fn spec_explains(b: EmbedBody, homes: Seq<Option<usize>>, n: int, 
     spec_binds_home(b, homes, n, x) || crate::ir_held::spec_touches(b, n, x)
 }
 
+/// Node `n` runs a call that can change the storage of the root `x`: a
+/// mutable argument (an explicit argument or a captured reference) with a
+/// group of that root. A `Write`, an `Alloc` and a `Free` are not calls.
+pub open spec fn spec_call_touches(b: EmbedBody, n: int, x: usize) -> bool {
+    match b.nodes@[n].instr {
+        EmbedInstr::Write { .. } | EmbedInstr::Alloc { .. } | EmbedInstr::Free { .. } => false,
+        _ => crate::ir_held::spec_touches(b, n, x),
+    }
+}
+
+/// Node `n` comes right after calls that can change the storage of the
+/// root `x`: it is not the entry, and each edge into it comes from a node
+/// that runs such a call ([`spec_call_touches`]).
+pub open spec fn spec_after_call(b: EmbedBody, n: int, x: usize) -> bool {
+    &&& n != 0
+    &&& forall|p: int, j: int|
+        0 <= p < b.nodes@.len() && 0 <= j < b.nodes@[p].succs@.len() && #[trigger] b.nodes@[p].succs@[j] == n
+            ==> spec_call_touches(b, p, x)
+}
+
 /// The stores of the list fit the mirror and its homes (the module doc).
 pub open spec fn spec_stores_ok(b: EmbedBody, homes: Seq<Option<usize>>, stores: Seq<IrStore>) -> bool {
     &&& forall|i: int| 0 <= i < stores.len() ==> #[trigger] stores[i].node < b.nodes@.len()
@@ -111,7 +135,7 @@ pub open spec fn spec_stores_ok(b: EmbedBody, homes: Seq<Option<usize>>, stores:
             stores,
             n,
             x,
-        )
+        ) || spec_after_call(b, n, x)
 }
 
 /// The roots that the loads of the mirror read, as a list.
@@ -211,6 +235,59 @@ fn store_at(b: &EmbedBody, stores: &[IrStore], n: usize, x: usize) -> (r: bool)
     false
 }
 
+/// `spec_call_touches`.
+fn call_touches(b: &EmbedBody, n: usize, x: usize) -> (r: bool)
+    requires
+        n < b.nodes@.len(),
+    ensures
+        r == spec_call_touches(*b, n as int, x),
+{
+    match &b.nodes[n].instr {
+        EmbedInstr::Write { .. } | EmbedInstr::Alloc { .. } | EmbedInstr::Free { .. } => false,
+        _ => crate::ir_held::touches(b, n, x),
+    }
+}
+
+/// `spec_after_call`.
+fn after_call(b: &EmbedBody, n: usize, x: usize) -> (r: bool)
+    ensures
+        r == spec_after_call(*b, n as int, x),
+{
+    if n == 0 {
+        return false;
+    }
+    let mut p: usize = 0;
+    while p < b.nodes.len()
+        invariant
+            n != 0,
+            p <= b.nodes@.len(),
+            forall|q: int, j: int|
+                0 <= q < p && 0 <= j < b.nodes@[q].succs@.len() && #[trigger] b.nodes@[q].succs@[j] == n
+                    ==> spec_call_touches(*b, q, x),
+        decreases b.nodes.len() - p,
+    {
+        let into = crate::ir_refine::holds_item(b.nodes[p].succs.as_slice(), n);
+        if into && !call_touches(b, p, x) {
+            proof {
+                let j = choose|j: int| 0 <= j < b.nodes@[p as int].succs@.len() && b.nodes@[p as int].succs@[j] == n;
+                assert(b.nodes@[p as int].succs@[j] == n);
+            }
+            return false;
+        }
+        proof {
+            assert forall|q: int, j: int|
+                0 <= q < p + 1 && 0 <= j < b.nodes@[q].succs@.len() && #[trigger] b.nodes@[q].succs@[j] == n
+                    implies spec_call_touches(*b, q, x) by {
+                if q == p {
+                    assert(b.nodes@[p as int].succs@.contains(n));
+                }
+            }
+        }
+        p += 1;
+    }
+    true
+}
+
 /// The check of the stores of the IR against the mirror `b` and its homes:
 /// true exactly when `spec_stores_ok` holds.
 pub fn stores_ok(b: &EmbedBody, homes: &[Option<usize>], stores: &[IrStore]) -> (r: bool)
@@ -284,7 +361,7 @@ pub fn stores_ok(b: &EmbedBody, homes: &[Option<usize>], stores: &[IrStore]) -> 
                     stores@,
                     m,
                     x,
-                ),
+                ) || spec_after_call(*b, m, x),
         decreases b.nodes.len() - n,
     {
         let bv = crate::ir_held::bound_var(&b.nodes[n].instr);
@@ -310,7 +387,7 @@ pub fn stores_ok(b: &EmbedBody, homes: &[Option<usize>], stores: &[IrStore]) -> 
                 }
                 j += 1;
             }
-            if read && !store_at(b, stores, n, x) {
+            if read && !store_at(b, stores, n, x) && !after_call(b, n, x) {
                 proof {
                     assert(lr@.contains(x));
                     assert(crate::ir_embed::spec_binds(b.nodes@[n as int].instr, (vx->0).0));
@@ -326,7 +403,7 @@ pub fn stores_ok(b: &EmbedBody, homes: &[Option<usize>], stores: &[IrStore]) -> 
                     stores@,
                     n as int,
                     y,
-                ) by {
+                ) || spec_after_call(*b, n as int, y) by {
                 let w = choose|w: usize| #[trigger] crate::ir_embed::spec_binds(b.nodes@[n as int].instr, w)
                     && crate::ir_held::spec_home_is(homes@, w, y);
                 assert(bv == Some(w));

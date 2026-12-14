@@ -133,8 +133,10 @@ use weft_sema::Options;
 /// more (`165_store_through_held_ref` `no_change`).
 /// Starts of their own for each set of edges into a `Copy` node (the
 /// locals differ at the join) brought in 2 more (`221_kont_rows` `rest_ok`
-/// and `rest_bad`, body 0).
-const BORROWING_BODIES: usize = 5040;
+/// and `rest_bad`, body 0,
+/// A binding right after a call that changes the root of a load brought in
+/// one more (`179_r3rt2_match_through_ref` `element_ref_ok`).
+const BORROWING_BODIES: usize = 5041;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -252,8 +254,10 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// New mutable references to the changed places of an argument brought in
 /// one more (as for `BORROWING_BODIES`).
 /// Starts of their own for each set of edges into a `Copy` node brought in
-/// 2 more (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4784;
+/// 2 more (as for `BORROWING_BODIES`,
+/// A binding right after a call brought in one more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4785;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -299,8 +303,9 @@ const PROVED_BODIES: usize = 4784;
 /// one more with new mutable references to the changed places of an
 /// argument,
 /// one more with starts of their own for each set of edges into a `Copy`
-/// node).
-const PROVED_FUNCTIONS: usize = 2373;
+/// node,
+/// one more with a binding right after a call).
+const PROVED_FUNCTIONS: usize = 2374;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -411,7 +416,9 @@ const PROVED_FUNCTIONS: usize = 2373;
 /// refused.
 /// Starts of their own for each set of edges into a `Copy` node moved
 /// `221_kont_rows` `rest_ok` out.
-const GAP_BODIES: usize = 5;
+/// A binding right after a call that changes the root of a load moved
+/// `179_r3rt2_match_through_ref` `element_ref_ok` out.
+const GAP_BODIES: usize = 4;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

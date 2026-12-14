@@ -180,6 +180,16 @@
 //! node is a `Call` (`reentered_rets`). The body is in only if
 //! `embed_errors` and `accepts` hold.
 //!
+//! A load after a call that changes the storage of its root
+//! (`docs/plan/core-ir.md` 6, "Bindings right after a call"): the call
+//! (`v.push(x)`) can put a new value into the slot that the load reads, so
+//! the held reference is no longer the last store into the slot
+//! (`ir_held::held_ok`). The node right after the call binds the held
+//! reference again: a choice of a copy of its old value and of a copy of
+//! each reference argument of the call that its groups hold
+//! (`call_stores`). The mirror is used only if `embed_errors`, `accepts`,
+//! `held_ok`, `stores_ok` and `refines` hold for it.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -195,8 +205,10 @@ use weft_verified::copies::fact_graph;
 use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
+use weft_verified::ir_held::held_ok;
 use weft_verified::ir_rc::EmbedRc;
 use weft_verified::ir_refine::{refines, FactGraph, Refinement};
+use weft_verified::ir_stores::stores_ok;
 
 use super::nodes::{NodeKey, Phase, TERM};
 use super::vars::VarKey;
@@ -2897,9 +2909,211 @@ pub fn mirrors(
                 one.keys = super::stores::node_keys(&fact_keys, &one);
             }
         }
+        // A load after a call that changes the storage of its root: the
+        // node right after the call binds the held reference again
+        // (`call_stores`). That mirror is used only if the check of the
+        // embedding, `accepts`, `held_ok` and `stores_ok` hold for it, and
+        // if it refines the facts. Else the change is undone.
+        let edit = match &mut one.mirror {
+            Ok(m) if !held_ok(m, &one.homes) => call_stores(m, &one.homes),
+            _ => None,
+        };
+        if let Some(edit) = edit {
+            // A new node borrows through no `Rc` handle.
+            let n = one.mirror.as_ref().map_or(0, |m| m.nodes.len());
+            one.rc.through.resize(n, None);
+            let graph = graph.get_or_insert_with(|| {
+                let gv: Vec<(usize, usize)> =
+                    gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
+                fact_graph(&f.rows(), &gv)
+            });
+            one.keys = super::stores::node_keys(&fact_keys, &one);
+            let stores = super::stores::ir_stores(p, c, &one.keys);
+            let holds = match (&*graph, &one.mirror) {
+                (Some(g), Ok(m)) => {
+                    embed_errors(m).is_empty()
+                        && accepts(m)
+                        && held_ok(m, &one.homes)
+                        && refinement(g, &one).is_some_and(|r| refines(g, m, &r))
+                        && stores_ok(
+                            m,
+                            &one.homes,
+                            &super::stores::to_verified(p, c, &one, &stores),
+                        )
+                }
+                _ => false,
+            };
+            if !holds {
+                if let Ok(m) = &mut one.mirror {
+                    undo_call_stores(m, &edit);
+                }
+                one.rc.through.truncate(edit.nodes);
+                one.keys = super::stores::node_keys(&fact_keys, &one);
+            }
+        }
         out.push(one);
     }
     Ok(out)
+}
+
+/// Binds the held reference of a load again right after each call that can
+/// change the storage of the root of the load, if `held_ok` fails on the
+/// mirror `m` with the homes `homes`.
+///
+/// A call with a mutable argument whose group has the root `x` (for
+/// example `v.push(x)` with `&mut v`) can put a new value into the slot of
+/// `x`. The IR has no store of that value, so a load of the slot after the
+/// call does not read the held reference (`ir_held::held_ok`). The callee
+/// can put into the slot only a reference that it gets: the old value of
+/// the slot or a reference argument. The checker gives the version of the
+/// local the places of all of them (`points_into`).
+///
+/// So for each root `x` whose loads all have one held reference `h` with
+/// the home `x`, and each call node that can change the storage of `x`
+/// with one successor `s` that is a `Nop` with no other predecessor and
+/// no facts, `s` binds `h` with a copy of itself (the old value stays),
+/// and a new node next to `s` binds `h` with a copy of each reference
+/// argument of the call whose groups `h` has (`branch_borrows`). The node
+/// does not kill `h`: the facts do not rebind it, and a binding with no
+/// kill keeps each invalidation of `h` (the check of the facts is only
+/// stricter). `ir_stores::stores_ok` accepts the binding with no store of
+/// the IR, because each edge into `s` comes from such a call
+/// (`spec_after_call`).
+///
+/// Changes the mirror in place. Gives what changed ([`CallStores`]), or
+/// `None` if no node changes. The caller then needs `embed_errors`,
+/// `accepts`, `held_ok`, `stores_ok` and `refines`, else it undoes the
+/// change ([`undo_call_stores`]).
+fn call_stores(m: &mut EmbedBody, homes: &[Option<usize>]) -> Option<CallStores> {
+    // The one held reference of the loads of each root, or `None` if the
+    // loads of the root have other held references.
+    let mut held: BTreeMap<usize, Option<usize>> = BTreeMap::new();
+    for d in &m.nodes {
+        let EmbedInstr::Load { src, held: h, .. } = d.instr else {
+            continue;
+        };
+        let Some(x) = m.groups.get(src).and_then(|g| g.first()).map(|g| g.root) else {
+            continue;
+        };
+        let e = held.entry(x).or_insert(Some(h));
+        if *e != Some(h) {
+            *e = None;
+        }
+    }
+    let held: BTreeMap<usize, usize> = held
+        .into_iter()
+        .filter_map(|(x, h)| h.map(|h| (x, h)))
+        .filter(|&(x, h)| homes.get(h).copied().flatten() == Some(x))
+        .collect();
+    if held.is_empty() {
+        return None;
+    }
+    let mut preds: Vec<usize> = vec![0; m.nodes.len()];
+    for d in &m.nodes {
+        for &q in &d.succs {
+            if let Some(c) = preds.get_mut(q) {
+                *c += 1;
+            }
+        }
+    }
+    let same =
+        |a: &EmbedGroup, b: &EmbedGroup| a.root == b.root && a.path == b.path && a.wild == b.wild;
+    let groups_of = |v: usize| m.groups.get(v).map_or(&[][..], Vec::as_slice);
+    // The binding nodes `(s, h, sources)`.
+    let mut plan: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    for d in &m.nodes {
+        let args: &[(usize, bool)] = match &d.instr {
+            EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => args,
+            _ => continue,
+        };
+        let [s] = d.succs.as_slice() else { continue };
+        let s = *s;
+        let quiet = m.nodes.get(s).is_some_and(|n| {
+            matches!(n.instr, EmbedInstr::Nop)
+                && n.kill.is_empty()
+                && n.uses.is_empty()
+                && n.gen.is_empty()
+        });
+        if s == 0 || !quiet || preds.get(s) != Some(&1) {
+            continue;
+        }
+        // The root that the call changes, with its held reference.
+        let mut hit = held.iter().filter(|&(&x, _)| {
+            args.iter()
+                .any(|&(a, is_mut)| is_mut && groups_of(a).iter().any(|g| g.root == x))
+        });
+        let (Some((_, &h)), None) = (hit.next(), hit.next()) else {
+            continue;
+        };
+        // The reference arguments that the callee can put into the slot:
+        // each group of the argument is a group of `h`.
+        let srcs: Vec<usize> = args
+            .iter()
+            .filter(|&&(a, is_mut)| {
+                !is_mut
+                    && a != h
+                    && m.clos.get(a).is_some_and(Option::is_none)
+                    && !groups_of(a).is_empty()
+                    && groups_of(a)
+                        .iter()
+                        .all(|g| groups_of(h).iter().any(|y| same(g, y)))
+            })
+            .map(|&(a, _)| a)
+            .collect();
+        plan.push((s, h, srcs));
+    }
+    if plan.is_empty() {
+        return None;
+    }
+    let edit = CallStores {
+        nodes: m.nodes.len(),
+        live: m.live.len(),
+        bound: plan.iter().map(|p| p.0).collect(),
+    };
+    for (s, h, srcs) in plan {
+        if let Some(n) = m.nodes.get_mut(s) {
+            n.instr = EmbedInstr::Copy { dst: h, src: h };
+            n.uses = vec![h];
+        }
+        for a in srcs {
+            branch_borrows(&mut m.nodes, s, EmbedInstr::Copy { dst: h, src: a });
+            if let Some(n) = m.nodes.last_mut() {
+                n.uses = vec![a];
+            }
+            // The new node has the locals of `s`.
+            if let Some(l) = m.live.get(s).cloned() {
+                m.live.push(l);
+            }
+        }
+    }
+    Some(edit)
+}
+
+/// What [`call_stores`] changed: the count of nodes and of rows of `live`
+/// before, and the nodes that it made bindings (they were `Nop` nodes
+/// with no facts).
+struct CallStores {
+    /// The count of nodes before.
+    nodes: usize,
+    /// The count of rows of `live` before.
+    live: usize,
+    /// The nodes that bind the held reference.
+    bound: Vec<usize>,
+}
+
+/// Undoes the change `edit` of [`call_stores`] on the mirror `m`.
+fn undo_call_stores(m: &mut EmbedBody, edit: &CallStores) {
+    m.nodes.truncate(edit.nodes);
+    m.live.truncate(edit.live);
+    for d in &mut m.nodes {
+        d.succs.retain(|&q| q < edit.nodes);
+    }
+    for &s in &edit.bound {
+        if let Some(n) = m.nodes.get_mut(s) {
+            n.instr = EmbedInstr::Nop;
+            n.uses.clear();
+        }
+    }
 }
 
 /// The home of each variable of the facts (`weft_verified::ir_held`): the
