@@ -1912,6 +1912,37 @@ each scope are kept) replaces the scope size argument of the frame rules.
   captures). Yield: 711 scalar (was 700), 466 program (no change: the scope bodies
   stop at a `join` or have upvars). Next: a handle destination (`tsk` local) and `join`.
 
+**Design of step 3d.4 (a `spawn` into a task handle local).**
+- *Machine.* With `dest = some ⟨l, []⟩` the step loads the cell of `l`, drops its old
+  value (`dropVal`) and stores `.task t`. A later `Dead l` drops `.task t`: `dropVal`
+  only puts `t` on `droppedTasks` (no field of the invariants reads it), then frees the
+  cell.
+- *Cells that hold a handle.* Today no cell holds `.task t`: `treeBufs` and `freeBufs`
+  give `none` on it, so `OwnInv.tree` excludes it. The step adds:
+  1. `treeBufs (.task _) = some []` (a handle owns no buffer). `freeBufs` stays `none`
+     on a task, so the drop lemmas (`run_dropVal_tree`, `dropCell_free`) keep their
+     form and get a premise `NoTask v` (no task in the value) where they come from
+     `treeBufs`.
+  2. `CellVal` gets a 5th case: `tskOf l ∧ ∃ t, v = .task t`. The other cases have no
+     task (`NoLin`, `Flat`, `.vec`, closures with no task in their owned cells).
+  3. `Dead l` of a handle cell: `run_dead_task` (the drop is `droppedTasks := t :: _`,
+     then `free a`), and `dead_inv` takes the case.
+  4. The end of a frame (`Return`, `return_drop`) drops each own cell with the tree
+     model. The fragment asks that no handle local has a cell at a `Return` (`c.has l
+     = false` for each `tskOf l`), so `return_drop` sees no task. A handle local is not
+     an argument, a capture or a result (`tskOf` is not a kind of the fragment for
+     those).
+  5. `plainL` also asks `!tskOf l`. So a body with a handle local is not `Abortable`,
+     and no unwinding of the first cut meets a live handle (the unwinder would cancel
+     the task: `unwindLin` of `.task`).
+- *Fragment.* `callFrag` accepts `dest = some ⟨l, []⟩` with `tskOf l`, `l ≠ x`, `l ≠
+  y`, and `l` with a cell (`c.has l`). The init state after the terminator has `l`
+  (`edgeOps` of `Spawn` gives `setOps l`), so the frame invariant needs `vals` of a
+  handle local: `ValOk (.tsk k) (.task t)` (already `True`).
+- *Later (join, step 3f).* The handle invariant: a handle local with a value holds
+  `.task t` with `t` a child of a scope that the frame can reach, and the handle of
+  `t` is live and not in `droppedTasks` (`HandleAt`). `join` needs it.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
