@@ -22,6 +22,12 @@ def swTasks (s : State) : Array Weft.Sem.Task :=
 def swState (s : State) (i : Nat) : State :=
   { s with tasks := swTasks s, cur := i, frames := (((swTasks s)[i]?).map (·.frames)).getD [] }
 
+/-- In the view of a task, the record of the task has the frames of the stack: the
+bottom frame of the record is the bottom frame of the stack (M10 part 3, step 3f). -/
+theorem rootOf_sw (s : State) (i : Nat) : RootOf (swState s i) = lastBody (swState s i).frames := by
+  unfold RootOf swState
+  cases (swTasks s)[i]? <;> simp [lastBody]
+
 /-- The views of task `i` keep the scopes when the state keeps them. -/
 theorem ScopesKeep.sw {s s' : State} (h : ScopesKeep s s') (i : Nat) :
     ScopesKeep (swState s i) (swState s' i) :=
@@ -150,7 +156,8 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       Keeps S S' a ∧ S'.capture.getD a false = true)
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
-    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S') :
+    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -162,7 +169,8 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     chain_keep ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
-      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco,
+      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
+      (rootFits_re hC (hfr ▸ hro)),
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -190,6 +198,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   stackInv0_keep h hpm (by rw [swState_frames _ hi', swState_frames _ hi, htk])
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1 (own_sw hi' hc' hown) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
+    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 

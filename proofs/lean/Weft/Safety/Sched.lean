@@ -23,7 +23,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       Keeps S S' a ∧ S'.capture.getD a false = true)
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
-    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S') :
+    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
     SleepInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩ := h
@@ -40,7 +41,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     chain_keep ws f.body f.henv hc (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
-      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco,
+      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
+      (rootFits_re hc (hfr ▸ hro)),
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, hpm, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -63,6 +65,7 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   sleepInv0_keep h (by rw [swState_frames _ hi', swState_frames _ hi, htk])
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1 (own_sw hi' hc' hown) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
+    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
 
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
 no cancel, no simulation, a live handle. A child of a scope (M10 part 3) is only in a

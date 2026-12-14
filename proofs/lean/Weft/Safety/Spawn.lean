@@ -544,7 +544,9 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
       · show V.cur = (allocState (argCells cb [] S0).2 .moved).cur
         rw [argCells_nil]; rfl
   have hSc : S'.cur < S'.tasks.size := by rw [spawnState_size]; exact Nat.lt_succ_of_lt hPc'
-  refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl, trivial, by rw [hVfr]; exact List.pairwise_singleton _ _,
+  refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl,
+    (fun x hx => by rw [rootOf_sw, hVfr] at hx; simp [lastBody] at hx; exact hx.symm),
+    by rw [hVfr]; exact List.pairwise_singleton _ _,
     views_entry (by simp [hz]) (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl

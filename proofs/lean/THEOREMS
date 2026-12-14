@@ -378,3 +378,8 @@ Weft.Safety.spawn_dest_comm
 Weft.Safety.run_spawnTask
 Weft.Safety.run_spawn_dest
 Weft.Safety.store_tsk_inv
+chain_lastBody
+chain_root
+rootFits_re
+rootOf_sw
+rootOf_tasks

@@ -526,6 +526,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       ScopesKeep.of_eq (by rw [scopes_of_view hRS.2.2.1, scopes_of_view hSn.2.1])
         (by rw [cur_of_view hRS.2.2.1, cur_of_view hSn.2.1])
     have hscR : ScopesKeep s R := _hcm1.scopesLe.trans hscR1
+    have hrtR : RootOf R = RootOf s := by
+      rw [rootOf_of_view hRS.2.2.1, rootOf_of_view hSn.2.1, _hcm1.rootOf]
     have hold : ∀ a, a < s1.heap.size → R.heap[a]? = s1.heap[a]? ∧
         R.kept.getD a false = s1.kept.getD a false ∧
         R.capture.getD a false = s1.capture.getD a false := by
@@ -717,7 +719,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
-        hctR hRn hcdR hscR
+        hctR hRn hcdR hscR (fun h => h.of_eq hrtR)
     · rw [hRc, Array.getElem?_push, hk1]; simp
     · intro j r' hj hr'
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
@@ -738,6 +740,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw y a hy => (hbelow w hw y a hy).1) hcapk
     · rw [hf1b, hf1h]
       exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
+        (fun h => h.of_eq hrtR)
     · refine _hcm1.still.trans ⟨?_, ?_⟩
       · rw [hRS.2.2.1, hSn.2.1]
       · rw [hRS.2.2.2, hSn.2.2]
