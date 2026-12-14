@@ -16185,6 +16185,58 @@ functions 2353 to 2354, the soundness gap 15 to 14. 0 disagreements.
 With main 50709bcc (#317) merged in: effects 5246, both 4754, functions
 2355, the soundness gap 13.
 
+### More handles of B1rc: a field, no handle place, `Rc<Rc<T>>` (track P)
+
+Three gap bodies borrow through an `Rc` handle that is not a handle of
+B1rc. B1rc (`proofs/borrowing/src/rc.rs`) has a handle local `h`, the
+group of its handle place `h.*` below its root, and a change of the
+handle only at a call with a mutable argument at the root of `h` or at
+the free of `h` (`fp_handle`). It does not ask where the handle is in
+the program. So the glue can name more handles, if each fits that
+form. No model change and no new theorem.
+
+- `33_rc_deps` `group_ret_s` and `receiver_field` ("a borrow that is not
+  in the fragment"): `&(*(*s).h).items`, a handle in a field of the
+  referent of a reference parameter. The steps above the handle step are
+  fields, so the handle place has the group of the root of the referent
+  with one label, and a change of the field is a change of the root
+  group (a store `s.h = mk()` is a call with `s` as a mutable argument).
+  If the root has one handle place, the root is the handle
+  (`field_handles`).
+- `184_rc_handle_copy` `main` ("a change of a place with no reference to
+  it"): `copy_of_handle(k.clone())` changes `Bag` (`mut(Bag)`), and no
+  place of the facts goes through a `Bag` handle. Each handle local of
+  the type gets a group `h.*` with a label of its own (`HANDLE_LABEL`,
+  `Roots::local_handles`), and the call gets a new reference through
+  each handle that exists at the node (`must_live`) and that the call
+  does not move. The version of the slot of `Bag.refs` that the call
+  stores is bound at the last kill of the call (`frame_binds`, `rc_bind`):
+  a borrow through a handle that exists there and at each node that
+  reads it. A copy of such a reference gets the group of the handle
+  (`handle_copies`), and each node gets the invalidations of its
+  instruction (`coarse_gens`). A load `copy (*(*c)).refs[i]` copies the
+  used variable that holds the slot. The `Cache` objects are behind
+  `Rc<Rc<Cache>>`: the inner handle is at a group root, which B1rc does
+  not have. If the outer group root has one handle `c` and no node
+  changes it, `c` holds the inner object too, so `c` is the handle of
+  `Cache` (`nest_handles`, and `rc_table`).
+
+All of it is in one retry (`Retry::handles`) of the two reasons. The
+retry mirror is used only if `embed_errors` is empty, `accepts` holds and
+the mirror refines the facts. The B1rc checks `ir_rc::rc_ok` and
+`rc_moves_ok` stay as they are.
+
+Corpus diff: only the three bodies change (gap to proved).
+
+Test: `a_handle_in_a_field_or_with_no_handle_place_is_a_handle_of_b1rc`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no group of the
+handle in a reference that a node borrows through it, `rc_ok` fails;
+with the outer group root as the group root of `c`, `rc_ok` fails. A use
+of a reference through the old handle after `s.h = mk()` stays W0301.
+
+Coverage (on gap25): borrowing 5006 to 5009, both 4754 to 4757,
+functions 2355 to 2358, the soundness gap 13 to 10. 0 disagreements.
+
 ### A move in a clause of a value of the site: design (track P)
 
 `153_partial_linear` `clause_whole` body 0 was in the soundness gap with

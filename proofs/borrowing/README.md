@@ -335,8 +335,14 @@ body borrows through a new mutable reference to the handle itself. The verified 
 other move of such a handle outside the proofs, and the link theorem
 `thm_ir_rc_no_ub_checked` has it as a hypothesis.
 
-Limits. A new value of a handle is a call that changes its root group in the mirror. Handles in fields and behind references are not
-handles of B1rc: a borrow through them is outside the mirror.
+Limits. A new value of a handle is a call that changes its root group in the mirror. B1rc does
+not ask where the handle is in the program, so the glue (`factgen/embed.rs`, `Retry::handles`)
+names three more kinds of handles, each a local with a group below its root: a root whose one
+handle place is in a field (`(*s).h.*`: the root of the referent of `s` is the handle), a handle
+local with no handle place in the facts (a group `h.*` with a label of its own), and the outer
+handle of `Rc<Rc<T>>` when no node changes the outer objects (it holds the inner object too). A
+handle at a group root (in each object of an `rc` type) is not a handle of B1rc: a borrow through
+it is outside the mirror.
 
 ### Load (a reference that a referent holds; track P)
 

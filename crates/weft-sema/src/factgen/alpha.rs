@@ -103,6 +103,15 @@ pub enum Role {
     Gret(u32, bool),
 }
 
+/// The key of the group root of the `rc` type `inner` (the target of an
+/// `Rc`): its definition, or the type.
+fn group_key(tys: &TyTable, inner: TyId) -> GroupKey {
+    match tys.try_get(inner) {
+        Some(Ty::Adt(a, _)) => GroupKey::Adt(*a),
+        _ => GroupKey::Ty(inner),
+    }
+}
+
 /// The roots of one component, made when α first needs them.
 #[derive(Clone, Debug, Default)]
 pub struct Roots {
@@ -157,6 +166,9 @@ pub struct Roots {
     /// The closure bodies whose parameter roots are `Arg` roots
     /// ([`Roots::closure_params`]).
     arg_params: HashSet<BodyId>,
+    /// The key of the `rc` type of the target of each local root whose
+    /// local is an `Rc` handle (`Rc<T>`): the key of `T`.
+    local_handles: HashMap<PlaceId, GroupKey>,
 }
 
 /// The fact places of an IR place.
@@ -343,7 +355,20 @@ impl Roots {
         let r = facts.add_root(local_text(tys, d), kind);
         self.locals.insert(key, r);
         self.roles.insert(facts.place(r).root, Role::Local(key));
+        if let Some((Lang::Rc, [inner, ..])) = tys.lang(d.ty) {
+            self.local_handles.insert(r, group_key(tys, *inner));
+        }
         Ok(r)
+    }
+
+    /// Each local root whose local is an `Rc` handle, with the group root
+    /// of its `rc` type, if α made that group root. A handle local can have
+    /// no handle place `h.*` ([`Roots::handle_groups`]): no place of the
+    /// facts goes through it.
+    pub fn local_handles(&self) -> impl Iterator<Item = (PlaceId, PlaceId)> + '_ {
+        self.local_handles
+            .iter()
+            .filter_map(|(h, k)| self.groups.get(k).map(|g| (*h, *g)))
     }
 
     /// The `Param` root of parameter `i` of body `body`, with the text
@@ -713,10 +738,7 @@ impl Roots {
 
     /// The group root of the `rc` type `inner` (the target of an `Rc`).
     pub fn group(&mut self, tys: &TyTable, facts: &mut FnFacts, inner: TyId) -> PlaceId {
-        let key = match tys.try_get(inner) {
-            Some(Ty::Adt(a, _)) => GroupKey::Adt(*a),
-            _ => GroupKey::Ty(inner),
-        };
+        let key = group_key(tys, inner);
         if let Some(&r) = self.groups.get(&key) {
             return r;
         }
