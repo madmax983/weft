@@ -139,7 +139,10 @@ use weft_sema::Options;
 /// A copy whose groups have roots that start after it, bound late (right
 /// before the first node that reads or changes the value), brought in one
 /// more (`117_late_nested` `main`).
-const BORROWING_BODIES: usize = 5042;
+/// A new make of a closure value right before each run, for a closure value
+/// that captures a reference with more places, brought in 2 more
+/// (`111_late_capture` `late_ref_valid`, `117_late_nested` `nested_valid`).
+const BORROWING_BODIES: usize = 5044;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -262,7 +265,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A late binding of a copy brought in one more (as for
 /// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4786;
+/// A new make of a closure value before each run brought in 2 more (as for
+/// `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4788;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -310,8 +315,9 @@ const PROVED_BODIES: usize = 4786;
 /// one more with starts of their own for each set of edges into a `Copy`
 /// node,
 /// one more with a binding right after a call,
-/// one more with a late binding of a copy).
-const PROVED_FUNCTIONS: usize = 2375;
+/// one more with a late binding of a copy,
+/// two more with a new make of a closure value before each run).
+const PROVED_FUNCTIONS: usize = 2377;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -426,7 +432,9 @@ const PROVED_FUNCTIONS: usize = 2375;
 /// `179_r3rt2_match_through_ref` `element_ref_ok` out.
 /// A late binding of a copy whose groups have roots that start after it
 /// moved `117_late_nested` `main` out.
-const GAP_BODIES: usize = 3;
+/// A new make of a closure value before each run moved `111_late_capture`
+/// `late_ref_valid` and `117_late_nested` `nested_valid` out.
+const GAP_BODIES: usize = 1;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

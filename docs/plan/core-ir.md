@@ -16541,6 +16541,46 @@ both 4785, functions 2374, the soundness gap 4.
 With main 1f352011 (#327) merged in: borrowing 5042, effects 5267, both
 4786, functions 2375, the soundness gap 3; weft-verified 1077, link 1862.
 
+### A new make of a closure value before each run (track P)
+
+`111_late_capture` `late_ref_valid` and `117_late_nested` `nested_valid`
+were in the bucket "a closure value that captures a reference with more
+places". `let f = || print(r.hp)` captures `r`, and `r` gets the places of
+`d` and of `world.entities[0]`. `world.entities.clear()` invalidates `r`,
+and `r = &world.entities[0]` gives `r` a valid value before `f()`. B1m
+makes the closure value invalid at the change (`coarse_gens`: a closure
+value is invalid when one of its captured references is), and it stays
+invalid until it is made again. But a closure captures its references by
+place: the run reads the value of `r` at the run. The facts have no
+`points_into` for the closure value, so they never make it invalid.
+
+Glue behind the guard (`Retry::remake`, `factgen/embed.rs`), in the retry
+of that reason: right before each node that runs a closure value or passes
+it to a call (`Invoke`, `CallClo`), a new `MkClosure` node makes the
+closure value again with its captured references (`remake_before_runs`).
+The new node kills the closure value and uses its captured references. It
+invalidates nothing. The facts do not kill the closure value there, so
+`ir_refine::refines` permits the kill only where the facts have the closure
+value valid (`spec_f_valid`, the relaxation of "A late binding of a copy").
+The retry mirror is used only if `embed_errors` is empty, `accepts` holds
+and the mirror refines the facts. No model change and no new theorem.
+
+In `late_ref` the change comes after the new value of `r`, so the captured
+reference is invalid at the run: `accepts` fails, the body stays out, and
+the checker gives W0301.
+
+Corpus diff: only `late_ref_valid` and `nested_valid` change (gap to
+proved).
+
+Test: `a_run_of_a_closure_value_makes_it_again`
+(`crates/weft-check/tests/embed.rs`). Mutation: with no new make, the
+mirror does not hold or does not refine the facts.
+
+Coverage (on gap29 with main 1f352011): borrowing 5042 to 5044, both
+4786 to 4788, functions 2375 to 2377, the soundness gap 3 to 1. Effects
+5267 (no change). 0 disagreements. The one body left in the gap is
+`132_scope_escape` `replaced`.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
