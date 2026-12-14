@@ -16396,6 +16396,58 @@ functions 2361 to 2362, the soundness gap 9 to 8. 0 disagreements.
 With main 4db46338 (#323) and gap26 merged in: borrowing 5038, effects
 5267, both 4782, functions 2372, the soundness gap 7.
 
+### Errors in the copy of a callee (track P)
+
+`231_resumed_fn_values` `main` was in the gap with the reason "the facts
+of the mirror have a use of an invalid reference". The facts of `main`
+hold a copy of the callees `outer_bad` and `outer_direct_bad` (plan stage
+R0k-a): a clause of `main` gives them a function value, and the run of
+that value clears `v` while `r` points into it. The report of the checker
+on the facts of `main` has these W0301 errors. The diagnostics point into
+the declarations of the callees, so the gap class took `main` as a
+function with no error. But the run of `main` runs the copies:
+`weft run --unchecked --oracle` stops with "a read of a freed cell" at
+line 57 (in `outer_bad`, called from `main`). So no proof of `main` can
+hold, and a mirror for each function is not correct here.
+
+Change (`crates/weft-check/src/proof.rs`): `fn_has_error` also gives true
+when the report of the checker on the facts of the body has a violation
+(`bridge::violation_keys`). Each such violation has an error diagnostic
+(`driver::cover`), so the checker rejects the function. No rejection
+changes, and no proof changes.
+
+Corpus diff: only the class of `231` `main` body 0 changes (gap to
+correctly refused). Test: `an_error_in_the_copy_of_a_callee_refuses_the_caller`
+(`crates/weft-check/tests/proof_coverage.rs`). The soundness gap 13 to 12 (on main
+e2feea0f); with main 5fe1f85e (#324) merged in: 10 to 9.
+
+### Starts of their own for each set of edges into a re-entry (track P)
+
+Body 0 of `221_kont_rows` `rest_ok` (and of `rest_bad`, whose error is in
+the clause body) was out with "locals that differ at a join". A `multi`
+re-entry has a `Copy` node. The glue puts the starts of the copied locals
+before that node (`reentry_starts`, `factgen/embed.rs`). The edges into
+the `Copy` node come from nodes with other locals: the first run of the
+clause and a later run (after `k(10)`) do not have the same live locals.
+One set of starts for all edges cannot fit both.
+
+Glue behind the guard (`Retry::rows`): in the retry of that reason, the
+edges into each `Copy` node go in sets with the same locals after the node
+of the edge. Each set gets its own chain of starts (`insert_from`). The
+binding of the `Copy` node must be the same for each set; else the body is
+out with the old reason. The retry mirror is kept only if `embed_errors`
+is empty, and `accepts` and `refines` hold. No model change.
+
+Test: `each_edge_into_a_reentry_gets_its_own_starts`
+(`crates/weft-check/tests/embed.rs`). It fails without the change.
+
+Corpus diff for each body: `221_kont_rows` `rest_ok` body 0 goes from
+the gap to proved, and `rest_bad` body 0 goes from correctly refused to
+proved (the function stays rejected: its error is in the clause body). No
+other body changes. Coverage (on gap26b): borrowing 5038 to 5040, both
+4782 to 4784, functions 2372 to 2373, the soundness gap 7 to 6. Effects
+5267 (no change). 0 disagreements.
+
 ### A late binding of a copy (track P)
 
 `117_late_nested` `main` was in the bucket "a result with no argument above
@@ -16435,6 +16487,8 @@ mirror does not hold or does not refine the facts.
 
 Coverage (on main 840d782c): borrowing 5038 to 5039, both 4782 to 4783,
 functions 2372 to 2373, the soundness gap 7 to 6. 0 disagreements.
+With main 97d8aac8 (#326, #330) merged in: borrowing 5041, effects 5267,
+both 4785, functions 2374, the soundness gap 4.
 
 ## 7. Estimates and risks
 
