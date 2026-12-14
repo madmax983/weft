@@ -16087,6 +16087,32 @@ before a run of the tested closure value (`kept_changed`) stays W0301.
 Coverage (on gap23): borrowing 5001 to 5005, both 4748 to 4752,
 functions 2350 to 2353, the soundness gap 17 to 15. 0 disagreements.
 
+### Parts of a parameter at the entry (track P)
+
+`73_immovable` `param_frame_set` was in the bucket "a kill at the entry
+that is not a parameter". The body gets a by-value parameter `f: Frame`
+and writes `f.cur = &f.buf[1]` before it reads `f.cur`. The facts have a
+variable for the part `f.cur` (a part with a variable of its own), and the
+entry kills its versions: the caller gives the value of the part. The
+entry of the top body took only versions of whole parameters.
+
+Glue behind the guard (`Retry::parts`, `factgen/embed.rs`), in the retry
+of that reason: a version of a part of a parameter of the body is a
+parameter of the mirror too. The retry mirror is used only if
+`embed_errors` is empty, `accepts` holds and the mirror refines the
+facts. No model change and no new theorem.
+
+Corpus diff: only `param_frame_set` changes (proved).
+
+Test: `a_part_of_a_parameter_at_the_entry_is_a_parameter`
+(`crates/weft-check/tests/embed.rs`). The parts as parameters do not
+change the check: the body binds `f.cur` before it reads it. Mutation:
+with no binding of `f` at the entry, the check of the embedding fails. A
+read of `f.cur` that no write sets stays W0304 (`param_frame`).
+
+Coverage (on gap24): borrowing 5005 to 5006, both 4752 to 4753,
+functions 2353 to 2354, the soundness gap 15 to 14. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

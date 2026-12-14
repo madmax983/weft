@@ -116,7 +116,9 @@ use weft_sema::Options;
 /// the maker brought in 4 more (body 2 of `177_o3_5_field_closure_tasks`
 /// `ok_opt_field` and `bad_opt_field`, of `132_scope_escape` `in_option`,
 /// body 1 of `130_task_locals` `task_reads_kept`).
-const BORROWING_BODIES: usize = 5005;
+/// A version of a part of a parameter at the entry as a parameter brought
+/// in one more (`73_immovable` `param_frame_set`).
+const BORROWING_BODIES: usize = 5006;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -217,7 +219,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// The test of a variant of a `Kept` capture brought in 4 more (as for
 /// `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4752;
+/// A version of a part of a parameter at the entry brought in one more (as
+/// for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4753;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -252,8 +256,9 @@ const PROVED_BODIES: usize = 4752;
 /// four more with a variable of a closure body with no use at a run,
 /// two more with an aggregate with more operands that hold references,
 /// three more with a load through a `Box` or an `Rc` handle,
-/// three more with the test of a variant of a `Kept` capture).
-const PROVED_FUNCTIONS: usize = 2353;
+/// three more with the test of a variant of a `Kept` capture,
+/// one more with a version of a part of a parameter at the entry).
+const PROVED_FUNCTIONS: usize = 2354;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -345,7 +350,9 @@ const PROVED_FUNCTIONS: usize = 2353;
 /// The test of a variant of a `Kept` capture as a borrow of the place of
 /// the maker moved body 2 of `177_o3_5_field_closure_tasks` `ok_opt_field`
 /// and body 1 of `130_task_locals` `task_reads_kept` out.
-const GAP_BODIES: usize = 15;
+/// A version of a part of a parameter at the entry as a parameter moved
+/// `73_immovable` `param_frame_set` out.
+const GAP_BODIES: usize = 14;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

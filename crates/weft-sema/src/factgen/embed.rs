@@ -669,6 +669,10 @@ const LOAD_OUT: Out = "a load that is not in the fragment";
 /// ([`ref_binding`]). A retry reads a place of a `Kept` capture as a place
 /// of the maker ([`Retry::kept`]).
 const ROOTLESS: Out = "a borrow of a local with no root";
+/// The reason of a kill at the entry of a variable that is not a version
+/// of a parameter. A retry takes a version of a part of a parameter as a
+/// parameter ([`Retry::parts`]).
+const ENTRY_KILL: Out = "a kill at the entry that is not a parameter";
 
 /// A closure value that captures a reference with more places: B1m
 /// changes each place of the captured reference at a run.
@@ -829,6 +833,9 @@ struct Retry {
     /// `k` (the test of a variant of a captured value), is a borrow of
     /// `src.rest` of the maker (`value_through_captures`, [`ROOTLESS`]).
     kept: bool,
+    /// The entry of the top body binds a version of a part of a parameter
+    /// (`f.cur` of a by-value parameter `f`) as a parameter ([`ENTRY_KILL`]).
+    parts: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -2467,6 +2474,35 @@ pub fn mirrors(
             },
             other => other,
         };
+        // A kill at the entry of a version of a part of a parameter: a
+        // parameter (`Retry::parts`). That mirror is used only if the check
+        // of the embedding and `accepts` hold for it, and below, if it
+        // refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == ENTRY_KILL => match one_body(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (
+                    b,
+                    i == 0,
+                    Retry {
+                        parts: true,
+                        ..Retry::default()
+                    },
+                ),
+                &nodes,
+                &succs,
+            ) {
+                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
+                    retried = Some(ENTRY_KILL);
+                    Ok(x)
+                }
+                _ => Err(why),
+            },
+            other => other,
+        };
         let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
@@ -3517,8 +3553,20 @@ fn one_body_with(
             // captures (or the continuation).
             if top {
                 for &v in &k {
-                    if !local_of(v).is_some_and(|(b, l)| b == body_id && body.params.contains(&l)) {
-                        return Err("a kill at the entry that is not a parameter");
+                    let param =
+                        |(b, l): (BodyId, LocalId)| b == body_id && body.params.contains(&l);
+                    // In the retry `Retry::parts`, a version of a part of a
+                    // parameter (`f.cur` of a parameter `f`) is a parameter
+                    // too: the caller gives the value of the part.
+                    let part = || {
+                        retry.parts
+                            && vars
+                                .get(v)
+                                .and_then(|x| part_of.get(x))
+                                .is_some_and(|(pk, _)| param(*pk))
+                    };
+                    if !local_of(v).is_some_and(param) && !part() {
+                        return Err(ENTRY_KILL);
                     }
                 }
             } else if key.is_some() {
