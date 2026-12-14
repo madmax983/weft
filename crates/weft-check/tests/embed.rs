@@ -4341,6 +4341,172 @@ fn param_frame(f: Frame) {
     assert_eq!(codes, ["W0304"]);
 }
 
+/// Track P, b1rcg (`Retry::handles`): `rc` groups with no handle local of
+/// B1rc. In `33_rc_deps` the handle is a field of the referent of a
+/// reference parameter (`&(*(*s).h).items`): the root of the referent is
+/// the handle (`field_handles`). In `184_rc_handle_copy` `main` a call
+/// changes an `rc` group root that no place of the facts reaches through a
+/// handle: each handle local gets a group `h.*` (`HANDLE_LABEL`), and the
+/// version of a slot in an object that a call stores is a borrow through a
+/// handle at the end of the call. The `Cache` objects are behind
+/// `Rc<Rc<Cache>>`: the outer handle `c` holds the inner object
+/// (`nest_handles`). Each body is in only if the mirror holds, refines the
+/// facts, and meets B1rc (`rc_ok`). Mutations: with no group of the handle
+/// in a reference that a node borrows through the handle, or with the
+/// outer group root as the group root of the outer handle, `rc_ok` fails.
+/// A use after a new value of the handle in the field stays W0301.
+#[test]
+fn a_handle_in_a_field_or_with_no_handle_place_is_a_handle_of_b1rc() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    for (file, name) in [
+        ("33_rc_deps.wf", "group_ret_s"),
+        ("33_rc_deps.wf", "receiver_field"),
+        ("184_rc_handle_copy.wf", "main"),
+    ] {
+        let src = read(file);
+        let mk = || -> (EmbedBody, EmbedRc, FactGraph, Refinement) {
+            let c = check_source("t.wf", &src, Options::from_markers(&src));
+            let built = weft_sema::irbuild::build(&c.analysis);
+            let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+            let comps = comps.expect("the components build");
+            let comp = comps
+                .iter()
+                .find(|x| x.facts.name == name)
+                .expect("the component");
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            let ms =
+                weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+            let one = ms.into_iter().next().expect("a body");
+            let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+            let rc = one.rc;
+            let m = one
+                .mirror
+                .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+            (m, rc, graph, r)
+        };
+        let (m, rc, graph, r) = mk();
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        assert!(rc_ok(&m, &rc), "{name}: B1rc holds");
+        assert!(
+            rc.through.iter().any(Option::is_some),
+            "{name}: a borrow through a handle"
+        );
+        // Mutation: the references that a node borrows through a handle
+        // lose the group of the handle.
+        let (mut bad, bad_rc, _, _) = mk();
+        for (n, h) in bad_rc.through.iter().enumerate() {
+            let (Some(h), Some(dst)) = (
+                h,
+                match bad.nodes[n].instr {
+                    EmbedInstr::BorrowPath { dst, .. } => Some(dst),
+                    _ => None,
+                },
+            ) else {
+                continue;
+            };
+            bad.groups[dst].retain(|g| g.root != *h);
+        }
+        assert!(
+            !rc_ok(&bad, &bad_rc),
+            "{name}: a borrow through a handle with no group of the handle"
+        );
+    }
+    // Mutation: the outer handle `c` of `Rc<Rc<Cache>>` is the handle of
+    // the outer objects again, not of the `Cache` objects.
+    let src = read("184_rc_handle_copy.wf");
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == "main")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let one = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+        .expect("the mirrors")
+        .into_iter()
+        .next()
+        .expect("a body");
+    let m = one.mirror.expect("`main` is in");
+    let mut rc = one.rc;
+    let outer = (0..rc.root.len())
+        .find(|&x| {
+            rc.root[x]
+                && rc.handle.iter().flatten().all(|&r| r != x)
+                && comp.emitted.roots.handle_groups().any(|(hp, _)| {
+                    comp.facts
+                        .place(hp)
+                        .parent
+                        .is_some_and(|q| usize::try_from(comp.facts.place(q).root.0) == Ok(x))
+                })
+        })
+        .expect("the group root of the outer objects");
+    let mut changed = false;
+    for (h, e) in rc.handle.iter_mut().enumerate() {
+        let inner = e.is_some_and(|r| {
+            comp.emitted.roots.handle_groups().any(|(hp, g)| {
+                usize::try_from(comp.facts.place(hp).root.0) == Ok(outer)
+                    && usize::try_from(comp.facts.place(g).root.0) == Ok(r)
+            })
+        });
+        if inner && rc.through.iter().flatten().any(|&x| x == h) {
+            *e = Some(outer);
+            changed = true;
+        }
+    }
+    assert!(changed, "an outer handle of `Rc<Rc<Cache>>`");
+    assert!(
+        !rc_ok(&m, &rc),
+        "a borrow through the outer handle of the wrong group"
+    );
+    // A new value of a handle in a field, then a use of a reference
+    // through the old one, stays W0301.
+    let (comps, codes) = mirrors_of(
+        "struct Cell2 { items: Vec<u64>, n: u64 }
+struct S { h: Rc<Cell2>, k: u64 }
+fn mk() -> Rc<Cell2> { Rc.new(Cell2 { items: Vec.new(), n: 4 }) }
+fn store_then(s: &S) / mut(s.h, Cell2) {
+    let r = &s.h.items
+    s.h = mk()
+    print(r.len())
+}
+fn store_ok(s: &S) / mut(s.h, Cell2) {
+    s.h = mk()
+    let r = &s.h.items
+    print(r.len())
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+    for (name, ms) in comps {
+        for (_, m) in ms {
+            let Ok(m) = m else { continue };
+            if name == "store_then" {
+                assert!(!embed_errors(&m).is_empty() || !accepts(&m), "{name}");
+            } else {
+                assert!(embed_errors(&m).is_empty() && accepts(&m), "{name}");
+            }
+        }
+    }
+}
+
 /// Track P, gap26 (`Retry::kept_parts`): a maker with a `Kept` capture of a
 /// local whose part holds a closure value. In `ok_field_assigned` the task
 /// closure captures `h` (`Kept`), and the part `h.f` holds a closure value
