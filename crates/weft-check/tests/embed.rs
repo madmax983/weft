@@ -4340,3 +4340,82 @@ fn param_frame(f: Frame) {
     );
     assert_eq!(codes, ["W0304"]);
 }
+
+/// Track P, gap26 (`Retry::kept_parts`): a maker with a `Kept` capture of a
+/// local whose part holds a closure value. In `ok_field_assigned` the task
+/// closure captures `h` (`Kept`), and the part `h.f` holds a closure value
+/// that captures `&mut v`. The facts use the closure variable of `h.f` at
+/// the maker and at the spawn. The retry takes the local of the part as the
+/// local of the closure variable: the maker does not capture it, and the run
+/// (the spawn) gets it as a closure value too (`kept_runs_add`). The body is
+/// in only if the mirror holds and refines the facts. Mutation: with no
+/// closure value of `h.f` at the run, the run does not pass `&mut v`, and
+/// the mirror does not refine the facts. A read of a reference into `v`
+/// after the run stays W0301 (`bad_ref`).
+#[test]
+fn a_kept_capture_of_a_local_reads_the_closure_value_of_its_part() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/177_o3_5_field_closure_tasks.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mk = || -> (EmbedBody, FactGraph, Refinement) {
+        let c = check_source("t.wf", &src, Options::from_markers(&src));
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let comps = comps.expect("the components build");
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == "ok_field_assigned")
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let graph =
+            weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+        let m = one
+            .mirror
+            .unwrap_or_else(|e| panic!("`ok_field_assigned` is out: {e}"));
+        (m, graph, r)
+    };
+    let (m, graph, r) = mk();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // The run of the task closure gets the closure value of `h.f` too.
+    let (n, extra) = m
+        .nodes
+        .iter()
+        .enumerate()
+        .find_map(|(n, d)| match &d.instr {
+            EmbedInstr::CallClo { clos, .. } if clos.len() == 2 => Some((n, clos[1])),
+            _ => None,
+        })
+        .expect("a run with the closure value of the part");
+    let mut bad = mk().0;
+    if let EmbedInstr::CallClo { clos, .. } = &mut bad.nodes[n].instr {
+        clos.retain(|&c| c != extra);
+    }
+    bad.nodes[n].uses.retain(|&u| u != extra);
+    assert!(
+        !refines(&graph, &bad, &r) || !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a run that does not pass what the part captures"
+    );
+    let (_, codes) = mirrors_of(
+        "struct H { f: fn() }
+fn mk_v() -> Vec<u64> { let v: Vec<u64> = Vec.new(); v.push(1); v }
+fn bad_ref() {
+    let v = mk_v()
+    let h = H { f: || print(0) }
+    h.f = || v.push(2)
+    let r = &v[0]
+    scope { s =>
+        let t = s.spawn(|| { let g = h.f; g() })
+        t.join()
+    }
+    print(r)
+}
+",
+    );
+    assert_eq!(codes, ["W0301"]);
+}
