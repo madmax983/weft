@@ -16872,6 +16872,45 @@ zero times. Coverage: borrowing 5108, effects 5312, both 4833, functions
 24 bodies to borrowing, 20 to effects and both, and 8 functions. 0
 disagreements.
 
+### Callees that do not return, and performs in a nested body (track P)
+
+The test `crates/weft-cli/tests/clause_values.rs` has more shapes of the
+callee: it performs one time or two times and then fails (`fail` to a
+handler in `case`, or to `main`), it fails before it performs, it performs
+two times and then an outer clause does not resume (`Stop`), and it
+performs in a handled body, in a clause of another handler, in a scope
+body or in a block. A handled body whose handler has a clause that does
+not resume on each path is a shape too. The test has 3402 programs.
+
+Holes: 0. A call node always has a `Ret` node (`nodes::phases_with`), also
+when the callee does not return: the second run of a clause goes there. A
+fault of that run (a use after a move) is an error at `Ret`. On the abort
+path the state is the state after one run, and the second run of one
+clause gives no state that one run does not give.
+
+False positive (review of #335): `perform_counts` used only the sure sites
+of the body itself. A callee that performs the effect in a handled body
+or a scope body on each path got the effect in `skips`, and the site got a
+spurious W0601. Now `sure_blocks` (`analysis/summarize.rs`) lifts a sure
+site of an inner body to the block of its `handle` or `scope` in the body
+around it, if each normal path of the inner body to its `Return` goes
+through a sure site. For a handled body, each clause of its handler must
+also resume on each path to its `Return` (`resumes_each_time`): a clause
+that does not resume stops the handled body before its sites. A site in a
+clause or a closure does not count (fail-closed: `skips`).
+
+Count of false positives, with the same 3213 programs: 690 before, 688
+after (`live_inhandle_move_leave`, `live_inscope_move_leave`). The
+callees that perform in a handled body or a scope body now have the same
+false positives as `work1()`. The other new false positives are not of
+this change: a site in a clause of another handler (4 more than
+`work1()`), and an abort that can come before the run of the clause
+(`once_fail`, `maybe_fail`, and a `fail` that leaves `case`).
+
+Program 273 has new cases: `call_nested_moves` (clean) and
+`call_nested_stops` (W0601). Coverage: borrowing 5116, effects 5319, both
+4840, functions 2401, the soundness gap 0. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

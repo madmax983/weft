@@ -7,7 +7,9 @@
 //! one branch, a new value with no move, no change, a read), how the
 //! callee runs the clauses (one clause once, zero times or once, two times
 //! in a row, in a loop; two clauses on two branches, or one after the
-//! other), and what the site does after the `handle`
+//! other; a callee that performs and then fails or stops; a callee that
+//! performs in a handled body, a clause, a scope or a block), and what the
+//! site does after the `handle`
 //! (it consumes the value, it leaves it, or it reads a reference that it
 //! took before the `handle` and then consumes the value). It checks each
 //! program and runs `main` with `--unchecked --oracle` for each value of
@@ -38,6 +40,24 @@ fn looped() / One {
 }
 fn both() / Ops { one(); two() }
 fn maybe(c: bool) / One { if c { solo() } }
+effect Nop { fn nop() }
+effect Stop { fn stop() }
+fn once_fail() / One, fail { solo(); fail(\"x\") }
+fn twice_fail() / One, fail { solo(); solo(); fail(\"x\") }
+fn maybe_fail(c: bool) / One, fail { solo(); if c { fail(\"x\") } }
+fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
+fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
+fn twice_stop() / One, Stop { solo(); solo(); stop() }
+fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
+fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
+fn in_handle_stop(c: bool) / One {
+    handle Nop { fn nop() { if c { resume(()) } } } in { nop(); solo() }
+}
+fn in_clause() / One { handle Nop { fn nop() { solo(); resume(()) } } in { nop() } }
+fn in_scope() / One, async { scope { s => solo() } }
+fn in_scope2() / One, async { scope { s => solo(); solo() } }
+fn in_block(c: bool) / One { if c { { solo() } } else { { let k = 1; solo() } } }
+fn in_both_handle() / Ops { handle Nop { fn nop() { resume(()) } } in { one(); nop(); two() } }
 ";
 
 /// The value of `t` before the `handle`.
@@ -60,15 +80,58 @@ const BODIES: [(&str, &str); 7] = [
 
 /// How the handled code performs the operations: for one clause, once, two
 /// times in a row, or in a loop; for two clauses, one of them on a branch,
-/// or the two in a row.
-const CALLEES: [(&str, usize, &str); 6] = [
-    ("", 1, "work1()"),
-    ("maybe", 1, "maybe(c)"),
-    ("twice", 1, "twice()"),
-    ("loop", 1, "looped()"),
-    ("", 2, "work(c)"),
-    ("seq", 2, "both()"),
+/// or the two in a row. The callee can also perform and then not return (it
+/// fails, or an outer clause does not resume), or perform in a body in its
+/// body (a handled body, a clause, a scope). The last field is the frame of
+/// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it, a
+/// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
+/// it, or a row with `async`.
+const CALLEES: [(&str, usize, &str, Wrap); 24] = [
+    ("", 1, "work1()", Wrap::Plain),
+    ("maybe", 1, "maybe(c)", Wrap::Plain),
+    ("twice", 1, "twice()", Wrap::Plain),
+    ("loop", 1, "looped()", Wrap::Plain),
+    ("", 2, "work(c)", Wrap::Plain),
+    ("seq", 2, "both()", Wrap::Plain),
+    ("oncefail", 1, "once_fail()", Wrap::FailIn),
+    ("twicefail", 1, "twice_fail()", Wrap::FailIn),
+    ("maybefail", 1, "maybe_fail(c)", Wrap::FailIn),
+    ("seqfail", 2, "both_fail()", Wrap::FailIn),
+    ("oncefailout", 1, "once_fail()", Wrap::FailOut),
+    ("twicefailout", 1, "twice_fail()", Wrap::FailOut),
+    ("seqfailout", 2, "both_fail()", Wrap::FailOut),
+    ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
+    ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
+    ("twicestop", 1, "twice_stop()", Wrap::Stop),
+    ("inhandle", 1, "in_handle()", Wrap::Plain),
+    ("inhandle2", 1, "in_handle2()", Wrap::Plain),
+    ("inhandlestop", 1, "in_handle_stop(c)", Wrap::Plain),
+    ("inclause", 1, "in_clause()", Wrap::Plain),
+    ("inscope", 1, "in_scope()", Wrap::Async),
+    ("inscope2", 1, "in_scope2()", Wrap::Async),
+    ("inblock", 1, "in_block(c)", Wrap::Plain),
+    ("seqinhandle", 2, "in_both_handle()", Wrap::Plain),
 ];
+
+/// The frame of the `handle` of a case.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrap {
+    /// No frame.
+    Plain,
+    /// A handler of `Fail` in `case`, around the `handle`.
+    FailIn,
+    /// `case` can fail: `main` handles `Fail`.
+    FailOut,
+    /// A handler of `Stop` with no resume, around the `handle`.
+    Stop,
+    /// `case` and `main` perform `async`.
+    Async,
+}
+
+/// The callees that read `c`.
+fn reads_c(run: &str) -> bool {
+    run.contains("(c)")
+}
 
 /// What the site does after the `handle`: the code before and after it.
 const AFTERS: [(&str, &str, &str); 3] = [
@@ -80,11 +143,12 @@ const AFTERS: [(&str, &str, &str); 3] = [
 struct Case {
     name: String,
     src: String,
+    wrap: Wrap,
     /// The values of `(c, d)` for each run of the oracle.
     runs: Vec<(bool, bool)>,
 }
 
-fn case(init: &str, bodies: &[&str], run: &str, after: (&str, &str)) -> String {
+fn case(init: &str, bodies: &[&str], (run, wrap): (&str, Wrap), after: (&str, &str)) -> String {
     let mut s = String::from(HEAD);
     let clauses = match bodies {
         [one] => format!("        fn solo() {{ {one}; resume(()) }}\n"),
@@ -94,9 +158,23 @@ fn case(init: &str, bodies: &[&str], run: &str, after: (&str, &str)) -> String {
         _ => unreachable!(),
     };
     let eff = if bodies.len() == 1 { "One" } else { "Ops" };
+    let inner = format!("handle {eff} {{\n{clauses}    }} in {{ {run} }}");
+    let (row, handled) = match wrap {
+        Wrap::Plain => ("", inner),
+        Wrap::FailIn => (
+            "",
+            format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{\n    {inner}\n    }}"),
+        ),
+        Wrap::FailOut => (" / fail", inner),
+        Wrap::Stop => (
+            "",
+            format!("handle Stop {{ fn stop() {{ print(1) }} }} in {{\n    {inner}\n    }}"),
+        ),
+        Wrap::Async => (" / async", inner),
+    };
     let _ = write!(
         s,
-        "fn case(c: bool, d: bool) {{\n    {init}\n    {}handle {eff} {{\n{clauses}    }} in {{ {run} }}\n    {}\n}}\n",
+        "fn case(c: bool, d: bool){row} {{\n    {init}\n    {}{handled}\n    {}\n}}\n",
         after.0, after.1
     );
     s
@@ -112,7 +190,7 @@ fn cases() -> Vec<Case> {
                     shapes.push(vec![a, b]);
                 }
             }
-            for (shape, (cname, arity, run)) in shapes
+            for (shape, (cname, _, run, wrap)) in shapes
                 .iter()
                 .flat_map(|sh| CALLEES.iter().map(move |cl| (sh, *cl)))
                 .filter(|(sh, cl)| sh.len() == cl.1)
@@ -120,7 +198,7 @@ fn cases() -> Vec<Case> {
                 let names: Vec<&str> = shape.iter().map(|b| b.0).collect();
                 let bodies: Vec<&str> = shape.iter().map(|b| b.1).collect();
                 // Only `work(c)` reads `c`.
-                let two = (arity == 2 && cname.is_empty()) || cname == "maybe";
+                let two = reads_c(run);
                 let branch = bodies.iter().any(|b| b.contains("if d"));
                 let mut runs = Vec::new();
                 for c in [true, false] {
@@ -137,7 +215,8 @@ fn cases() -> Vec<Case> {
                 };
                 out.push(Case {
                     name: format!("{iname}_{callee}{}_{aname}", names.join("_")),
-                    src: case(init, &bodies, run, (pre, post)),
+                    src: case(init, &bodies, (run, wrap), (pre, post)),
+                    wrap,
                     runs,
                 });
             }
@@ -157,13 +236,24 @@ fn weft(args: &[&str]) -> weft_cli::Output {
     weft_cli::run(&args).expect("command runs")
 }
 
+/// The `main` of a case that calls `case(c, d)` (`call`).
+fn main_of(c: &Case, call: &str) -> String {
+    match c.wrap {
+        Wrap::FailOut => {
+            format!("fn main() {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ {call} }} }}\n")
+        }
+        Wrap::Async => format!("fn main() / async {{ {call} }}\n"),
+        _ => format!("fn main() {{ {call} }}\n"),
+    }
+}
+
 /// The result of one case: the checker rejects it, the oracle finds a fault
 /// in a run, and the text of the check.
 fn verdict(c: &Case, d: &Path) -> (bool, bool, String) {
     let base = d.join(format!("{}.wf", c.name));
     std::fs::write(
         &base,
-        format!("{}fn main() {{ case(true, true) }}\n", c.src),
+        format!("{}{}", c.src, main_of(c, "case(true, true)")),
     )
     .unwrap();
     let checked = weft(&["check", &base.display().to_string()]);
@@ -171,7 +261,11 @@ fn verdict(c: &Case, d: &Path) -> (bool, bool, String) {
     let mut fault = false;
     for &(x, y) in &c.runs {
         let p = d.join(format!("{}_{x}_{y}.wf", c.name));
-        std::fs::write(&p, format!("{}fn main() {{ case({x}, {y}) }}\n", c.src)).unwrap();
+        std::fs::write(
+            &p,
+            format!("{}{}", c.src, main_of(c, &format!("case({x}, {y})"))),
+        )
+        .unwrap();
         let out = weft(&[
             "run",
             &p.display().to_string(),
@@ -189,7 +283,12 @@ fn verdict(c: &Case, d: &Path) -> (bool, bool, String) {
 
 #[test]
 fn each_fault_of_a_clause_value_is_an_error() {
-    let all = cases();
+    // `CLAUSE_VALUES_ONLY=text` runs only the cases whose name has `text`.
+    let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
+    let all: Vec<Case> = cases()
+        .into_iter()
+        .filter(|c| c.name.contains(&only))
+        .collect();
     let d = dir();
     let results: Vec<(String, bool, bool, String)> = std::thread::scope(|s| {
         // Four threads, each with a part of the cases.
