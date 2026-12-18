@@ -17001,7 +17001,7 @@ mirrors leave it out:
   into the scope body).
 - Effects (`eff_embed`, `Cfg::dead`): a move, a new value or a use of a
   value of the body at a node that no entry reaches does not put the body
-  out (`SHARED`). With no change, 9 bodies that the checker correctly
+  out (`SHARED`). With no change, 8 bodies that the checker correctly
   refuses (`04b_linear_bad` `aborts`, `70_type_props` `tuple_mixed`, ...)
   went out of the effects model.
 
@@ -17033,7 +17033,9 @@ change):
 | `inclause` | 14 | 14 |
 | all | 719 | 526 |
 
-The other shapes do not change. What stays:
+The other shapes do not change. The new shape `seqparam` (441 programs)
+has 92 false positives and 0 holes (5 holes on main). With it the test has
+3906 programs, 618 false positives, 0 holes. What stays:
 
 - `seq`: most of the 73 are of the same kinds as `work(c)`: an empty value
   (`t = None`, no `empty_at`), a value that was `None` before, and a new
@@ -17048,12 +17050,19 @@ The other shapes do not change. What stays:
   (`PerformSites` has no node of a clause copy), so the effect is in
   `again` and `skips`.
 
-Program 273 has new cases: `call_seq_moves` and `call_fails_out` and
+Program 273 has new cases: `call_seq_moves`, `call_fails_out` and
 `call_fails_in` (clean), `call_seq_twice_moves` (W0302),
 `call_fails_first` (W0601) and `call_seq_fails_raw` (W0602; its W0601 is a
-false positive of the new value of a moved value). `call_seq_reads` loses
-its W0601. Program 70 `bare_vec` loses its W0601: `risky` never returns,
-so no path gets to the end of the body.
+false positive of the new value of a moved value), and `call_param_moves`
+(W0302). `call_seq_reads` loses its W0601. Program 70 `bare_vec` loses its
+W0601: `risky` never returns, so no path gets to the end of the body. The
+W0602 tests of `crates/weft-check/tests/diagnostics.rs` get a `risky` that
+can return, so each of its calls is on a path.
+
+Coverage: borrowing 5144, effects 5342, both 4863, functions 2411, the
+soundness gap 0; the effects model rejects 215 bodies. Only program 273
+brings in bodies (28 to borrowing, 23 to effects and both, 10 functions).
+0 disagreements.
 
 ## 7. Estimates and risks
 
