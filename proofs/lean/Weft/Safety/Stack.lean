@@ -3718,6 +3718,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
   have hf1h : f1.henv = f.henv := by rw [← hf1]
   have hf1b : f1.body = f.body := by rw [← hf1]
+  have hf1l : f1.lent = f.lent := by rw [← hf1]
   generalize hS3 : resumeState { s1 with frames := .code f1 :: ws } k' r'' = s3 at hNF3 ⊢
   have h3heap : s3.heap = s1.heap := by rw [← hS3]; rfl
   have h3kept : s3.kept = s1.kept := by rw [← hS3]; rfl

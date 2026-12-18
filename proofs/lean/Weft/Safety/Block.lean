@@ -43,7 +43,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
-    (hsc : ScopesKeep s s' := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha hct))
@@ -67,7 +67,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     h.scps.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
       (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) hsc,
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => by rw [hc])
-      (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc⟩
+      (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc, hle ▸ h.lent⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -105,7 +105,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx),
     fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk,
     ⟨fun l hl hk => h.tsks.1 l (has_of_sub hi l hl) hk,
-      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩⟩
+      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)

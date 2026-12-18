@@ -309,6 +309,9 @@ theorem noVecSrcs_clo {tys : Tys} {S : List FnSrc} {c : ClosureId} (h : noVecSrc
 /-- Proves that two frames have the same handler list. -/
 macro "henv_eq" : tactic => `(tactic| first | rfl | assumption | (simp_all; done))
 
+/-- Proves that a frame keeps its lent locals (`Frame.lent`). -/
+macro "lent_eq" : tactic => `(tactic| first | rfl | assumption | (simp_all; done))
+
 /-- The cells of a closure value in frame `f` with init state `i` (M7 parts 2 and 3): one
 cell for each field of the environment. Cell `j` is the cell of a local `x` with a value
 that a closure aggregate of the body captures, and `x` has the shape of field `j` (a kept

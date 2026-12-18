@@ -52,7 +52,7 @@ open Weft.Sem Weft.IR
 theorem inv_noCaps {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys { cb with caps := #[] } s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
 /-- `mkFrame` of a body with no parameter and one capability local `capL` (a handled
 body, M9): the result local and the capability local get new cells. -/
@@ -308,7 +308,7 @@ theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y 
 theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
     (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
-    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl⟩
+    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
 /-- The cells at the entry of a handled body: the cells of the analysis with the
 capability local. -/

@@ -377,6 +377,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [List.tail_cons] at htl
     rw [hxs, htl]
   generalize hf1 : ({ f with pending := some ⟨dest, some n⟩ } : Frame) = f1
+  have hf1l : f1.lent = f.lent := by rw [← hf1]
   have hw2 : withTop s1 f1 = { s1 with frames := .code f1 :: ws } := by
     unfold withTop; rw [hs1f]
   rw [hw2]

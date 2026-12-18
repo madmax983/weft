@@ -340,6 +340,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   unfold Safe
   rw [run_callFn_sleep env fn d dv ⟨l, #[]⟩ (some nn) s1 f ⟨ws, hs1f⟩ hd' hdb hi hnm]
   generalize hg1 : ({ f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } : Frame) = g1
+  have hg1l : g1.lent = f.lent := by rw [← hg1]
   generalize hW : withTop s1 g1 = W
   have hWf : W.frames = .code g1 :: ws := by rw [← hW]; unfold withTop; rw [hs1f]
   have hftW : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s W := by

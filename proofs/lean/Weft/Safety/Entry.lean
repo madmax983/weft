@@ -1053,7 +1053,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro l a t htk ha hv
       obtain ⟨-, v, hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
-      exact absurd rfl (hq.notTask t))⟩⟩, hfr, ?_, ?_, ?_⟩
+      exact absurd rfl (hq.notTask t))⟩, fun _ h => nomatch h⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
