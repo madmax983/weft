@@ -381,6 +381,8 @@ fn body_worst_case(
             .effect_ids()
             .map(|e| crate::effects::identity(prog, e))
             .collect();
+        inf.again.clone_from(&inf.named);
+        inf.skips.clone_from(&inf.named);
         inf.all_performed = true;
     }
     inf.raises = true;
@@ -522,6 +524,23 @@ fn effect_multi(prog: &crate::Program, e: &str) -> bool {
     crate::effects::by_identity(prog, e).is_some_and(|id| prog.effects[id].has_multi())
 }
 
+/// The parts `perform_once` and `perform_sure` of summary `s` from the
+/// effects of the row of `inf` and its parts `again` and `skips`.
+pub fn count_parts(s: &mut Summary, inf: &Inferred) {
+    s.perform_once = inf
+        .named
+        .iter()
+        .filter(|e| !inf.again.contains(*e))
+        .cloned()
+        .collect();
+    s.perform_sure = inf
+        .named
+        .iter()
+        .filter(|e| !inf.skips.contains(*e))
+        .cloned()
+        .collect();
+}
+
 /// The parts of a summary that effect inference gives (`docs/ir.md` 6.8).
 ///
 /// They are the row (the changed places and the effects), and the parts
@@ -545,6 +564,12 @@ pub struct Inferred {
     /// Each effect of `named` is performed: a stated row, or a function with
     /// no body.
     pub all_performed: bool,
+    /// The effects that the body can perform more than once on a path
+    /// (`Summary::perform_once` has the others).
+    pub again: BTreeSet<String>,
+    /// The effects that the body can return without
+    /// (`Summary::perform_sure` has the others).
+    pub skips: BTreeSet<String>,
     /// The body can raise a failure that the runtime makes.
     pub raises: bool,
     /// The body can end with a failed `assert`, also in a callee (part
@@ -773,6 +798,12 @@ impl Inferred {
         for n in &o.performed {
             grew |= self.performed.insert(n.clone());
         }
+        for n in &o.again {
+            grew |= self.again.insert(n.clone());
+        }
+        for n in &o.skips {
+            grew |= self.skips.insert(n.clone());
+        }
         if o.all_performed && !self.all_performed {
             self.all_performed = true;
             grew = true;
@@ -909,6 +940,10 @@ impl Inferred {
             out.muts.push((sig_place(m), idx));
         }
         out.named.clone_from(&e.named);
+        // A row has no counts: each effect can be performed zero times or
+        // more than once.
+        out.again.clone_from(&e.named);
+        out.skips.clone_from(&e.named);
         out.all_performed = sig.declared;
         out.raises = e.raises;
         out.multi = e.multi;
@@ -1213,6 +1248,7 @@ pub fn build(
     // performs it, issue #187) is a perform of the row: no abort, no
     // `multi`, and no lend at the call. The run of the closure does these.
     let performed = |n: &String| inf.all_performed || inf.performed.contains(n);
+    count_parts(&mut s, inf);
     for name in &inf.named {
         let perform = Perform {
             effect: name.clone(),

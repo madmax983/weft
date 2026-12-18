@@ -312,7 +312,18 @@ pub fn summarize(
         })
         .cloned()
         .collect();
+    let names: std::collections::BTreeSet<String> = out
+        .named
+        .iter()
+        .chain(&sig.effects.named)
+        .cloned()
+        .collect();
+    (out.again, out.skips) = perform_counts(ir, facts, (entry, nodes), fv, &names);
     out.named.extend(made_named);
+    // An effect that only a closure that the body gives performs: the body
+    // does not perform it.
+    let made: Vec<String> = out.named.difference(&names).cloned().collect();
+    out.skips.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
     out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots), comp, nodes);
@@ -628,6 +639,9 @@ pub struct FnParts<'a> {
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
+    /// The site of each node that performs an effect through the row, with
+    /// the counts of `Handlers::perform_counts` ([`PerformSites`]).
+    pub perform_sites: &'a PerformSites,
     /// The task handles of the interface that the body joins on each path
     /// (part `joins`, plan stage F18).
     pub joins: &'a [u32],
@@ -840,6 +854,77 @@ fn runs_of(
             || (!tasks.is_empty() && sites_seq);
     }
     out
+}
+
+/// The site and the counts of each node that performs an effect.
+///
+/// The site is the body and the block of a node that performs an effect
+/// through the row. The counts are of `Handlers::perform_counts`: true if
+/// the node performs the effect at most once, and true if it performs it on
+/// each path that returns.
+pub type PerformSites = std::collections::BTreeMap<
+    (weft_facts::NodeId, String),
+    (weft_ir::BodyId, weft_ir::BlockId, bool, bool),
+>;
+
+/// The effects of `names` that body `entry` can perform more than once on a
+/// path (`again`), and the effects that it can return without (`skips`).
+///
+/// The sites are the nodes of `escapes_at` before node `nodes` that are not
+/// only for the row. An effect with a site that `sites` does not have is in
+/// both sets. An effect is in `again` if a site can perform it more than
+/// once, if one path goes through two sites, or if a loop runs a site
+/// again. An effect is in `skips` if a path of `entry` to a `Return` goes
+/// through no site of `entry` that performs it each time. An effect that a
+/// task of the body performs (`FnParts::task_effects`) is in both sets.
+pub fn perform_counts(
+    ir: &weft_ir::Program,
+    facts: &FnFacts,
+    (entry, nodes): (BodyId, usize),
+    fv: &FnParts<'_>,
+    names: &std::collections::BTreeSet<String>,
+) -> (
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeSet<String>,
+) {
+    let mut again = std::collections::BTreeSet::new();
+    let mut skips = std::collections::BTreeSet::new();
+    for e in names {
+        let mut sites = Vec::new();
+        let mut sure = std::collections::BTreeSet::new();
+        let mut known = true;
+        let mut many = false;
+        // Two nodes of one block (a call that runs again at its `Ret`) are
+        // two sites on one path.
+        let at: std::collections::BTreeSet<weft_facts::NodeId> = facts
+            .escapes_at
+            .iter()
+            .filter(|(n, f)| {
+                f == e && n.index() < nodes && !fv.row_only_at.contains(&(*n, f.clone()))
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        for n in at {
+            let Some(&(b, blk, once, each)) = fv.perform_sites.get(&(n, e.clone())) else {
+                known = false;
+                continue;
+            };
+            many |= !once;
+            sites.push((b, blk));
+            if each && b == entry {
+                sure.insert(blk);
+            }
+        }
+        // A task of the body can perform the effect too, at no site.
+        known &= !fv.task_effects.contains(e);
+        if !known || many || one_path(ir, &sites) || sites.iter().any(|&x| in_loop(ir, x)) {
+            again.insert(e.clone());
+        }
+        if !known || ir.body(entry).is_none_or(|b| returns_without(b, &sure)) {
+            skips.insert(e.clone());
+        }
+    }
+    (again, skips)
 }
 
 /// True if one path runs two of the run sites `sites` (a body and the block
@@ -1726,6 +1811,10 @@ pub fn closure(
         out.performs.insert(pf);
     }
     out.aborts.extend(aborts.iter().cloned());
+    let names: BTreeSet<String> = facts.escapes_at.iter().map(|(_, e)| e.clone()).collect();
+    let (again, skips) = perform_counts(ir, facts, (body, usize::MAX), fv, &names);
+    out.perform_once = names.difference(&again).cloned().collect();
+    out.perform_sure = names.difference(&skips).cloned().collect();
     // A perform through a captured capability (plan stage F16): an
     // operation of the handler of the capability, whose clause runs at the
     // node that runs the closure.

@@ -848,6 +848,16 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 .and_then(|d| em.tys.effects().get(d.effect.index()))
                 .map(|e| e.identity.clone());
         em.facts.performs_at.push((n, cap));
+        // How many times the callee performs the effect
+        // (`Handlers::perform_counts`, from its summary). With no count, it
+        // can perform it zero times or more than once.
+        let (once, sure) = effect
+            .as_ref()
+            .and_then(|e| em.hx.perform_counts.get(&(n, e.clone())).copied())
+            .unwrap_or((false, false));
+        // A node that is not a call of a function (a `join`, a wait) runs
+        // the clause at most once: it gives one failure of a task.
+        let once = once || !matches!(t, TermKind::Call { .. });
         if let Some(e) = effect {
             // A handler with no clause for an operation passes it on (stage
             // R0d): to a caller (the effect leaves the function), or out of
@@ -876,7 +886,22 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // Only the clauses of the operations that the call can perform to
         // the handler run there (plan stage R0z P-OP).
         let clauses = clause::call_op_clauses(em.p, em.tys, h, ops.as_ref());
-        let again = nodes.ret.filter(|_| rerun && !clause::multi_twice(em.p, h));
+        // A callee that can perform the effect more than once runs the
+        // clauses again: the clauses also run at `Ret`, after the first
+        // run. A callee that can perform it zero times runs no clause on a
+        // path: the node has a run that does not touch the values of the
+        // site (`project`). A run at `Ret` can be no run too.
+        let rerun = rerun && !clause::multi_twice(em.p, h);
+        let again = nodes.ret.filter(|_| rerun || !once);
+        if let Some(r) = again.filter(|_| !rerun) {
+            em.hx.repeat_runs.insert((r, h));
+        }
+        if !sure {
+            em.hx.maybe_runs.insert((n, h));
+        }
+        if let Some(r) = nodes.ret.filter(|_| !once) {
+            em.hx.maybe_runs.insert((r, h));
+        }
         for (_, clause) in clauses {
             let (args, deps) = gv.sigma(em.p, em.tys, clause);
             for at_node in std::iter::once(n).chain(again) {
@@ -3535,6 +3560,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             *runs_at.entry(r.node).or_default() += 1;
         }
     }
+    // A call whose callee can perform the effect zero times: one more run
+    // that does not touch the values of the site.
+    for &(n, _) in &hx.maybe_runs {
+        if let Some(k) = runs_at.get_mut(&n) {
+            *k += 1;
+        }
+    }
     let mut touched: BTreeMap<(VarId, NodeId), (usize, bool)> = BTreeMap::new();
     let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
     for (k, &n) in t.table.iter() {
@@ -3578,6 +3610,11 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             (&s, &r.ins, r.given.as_deref()),
             (r.node, cap),
         );
+        // A run again at `Ret` of a callee that performs the effect more
+        // than once gets the arguments of `Main`: `Main` checks them.
+        if hx.repeat_runs.contains(&(r.node, r.handler)) {
+            new.call_mut.clear();
+        }
         // A value that the part moves only on some paths is still live after
         // the run node on the other paths (W0601, W0602): the run node moves
         // it only in part.
@@ -3590,22 +3627,28 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             Some(k) if matches!(k.phase, Phase::Ret | Phase::FrameEnd) => Leave::Return,
             _ => Leave::Normal,
         };
-        // The linear variables of the site that the part gives a new value
-        // (`copy_part` makes each one an overwrite at the run node).
+        // The variables of the site that the part gives a new value
+        // (`copy_part` makes each one an overwrite at the run node): a
+        // linear value, or a value that the part moves (such as a `once`
+        // closure that the part calls and then binds again).
+        let moves_of = |v: VarId| new.moved_at.iter().any(|&(w, _)| w == v);
         let renewed: Vec<VarId> = part
             .rebound_at
             .iter()
             .filter(|(v, x)| {
-                nodes.contains(x) && !own.contains(v) && locals.contains(v) && facts.var(*v).linear
+                nodes.contains(x)
+                    && !own.contains(v)
+                    && locals.contains(v)
+                    && (facts.var(*v).linear || moves_of(*v))
             })
             .map(|&(v, _)| v)
             .collect();
-        let moved: Vec<(VarId, bool)> = new
+        let moved: Vec<(VarId, bool, bool)> = new
             .moved_at
             .iter()
             .map(|&(v, _)| v)
             .chain(renewed.iter().copied())
-            .map(|v| (v, facts.var(v).has_on_abort))
+            .map(|v| (v, facts.var(v).has_on_abort, facts.var(v).linear))
             .collect();
         let ends = kept_on_a_path((&facts.cfg_edge, &leave), part, (nodes, entry), &moved);
         let in_part = |rows: &[(VarId, NodeId)], v: VarId| {
@@ -4272,7 +4315,7 @@ fn kept_on_a_path(
     (edges, leave): PartEdges<'_>,
     part: &FnFacts,
     (nodes, entry): (&HashSet<NodeId>, Option<NodeId>),
-    vars: &[(VarId, bool)],
+    vars: &[(VarId, bool, bool)],
 ) -> Vec<(VarId, PathEnds)> {
     if vars.is_empty() {
         return Vec::new();
@@ -4344,7 +4387,7 @@ fn kept_on_a_path(
         .chain(entry.filter(|x| nodes.contains(x)))
         .collect();
     let mut out: Vec<(VarId, PathEnds)> = Vec::new();
-    for &(v, on_abort) in vars {
+    for &(v, on_abort, linear) in vars {
         if out.iter().any(|(w, _)| *w == v) {
             continue;
         }
@@ -4355,7 +4398,9 @@ fn kept_on_a_path(
         // make a moved variable live again.
         let binds = |x: &NodeId| part.rebound_at.contains(&(v, *x));
         // A new value with a linear part (`rebound_at` with no `empty_at`).
-        let renews = |x: &NodeId| binds(x) && !part.empty_at.contains(&(v, *x));
+        // A value that is not linear (a `once` closure) has a value again
+        // after each new value.
+        let renews = |x: &NodeId| binds(x) && (!linear || !part.empty_at.contains(&(v, *x)));
         // The walk goes on after a move: the variable is moved on the path
         // until a new value.
         let mut work: Vec<(NodeId, bool)> = starts.iter().map(|&x| (x, false)).collect();
@@ -4513,10 +4558,15 @@ fn live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
         }
         out
     };
+    // A value that is not linear (a `once` closure) has a value after each
+    // new value: `empty_at` only says that it has no linear part. An
+    // `overwrites` (a new value on some paths) does not stop `moved` for it.
+    let none: [(VarId, NodeId); 0] = [];
+    let linear = facts.var(v).linear;
     let (rb, empty, ow) = (
         at(&facts.rebound_at),
-        at(&facts.empty_at),
-        at(&facts.overwrites),
+        at(if linear { &facts.empty_at } else { &none }),
+        at(if linear { &facts.overwrites } else { &none }),
     );
     let (mv, rest, end, unw) = (
         at(&facts.moved_at),

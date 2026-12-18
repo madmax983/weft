@@ -145,8 +145,9 @@ use weft_sema::Options;
 /// A version of a closure variable for each list of captures of its makers
 /// brought in one more (`132_scope_escape` `replaced`).
 /// Program 273 (a clause that moves a value of the site and binds a new
-/// value to it) brought in its 39 bodies.
-const BORROWING_BODIES: usize = 5084;
+/// value to it) brought in its 39 bodies. Its cases of clauses that a
+/// callee runs zero times or more than once brought in 24 more.
+const BORROWING_BODIES: usize = 5108;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -183,8 +184,9 @@ const BORROWING_BODIES: usize = 5084;
 /// `perform`) brought in `153_partial_linear` `clause_whole`, and program
 /// 272 brought in 20 more.
 /// A clause that gives a value of the site back at its end brought in 25
-/// bodies of program 273.
-const EFFECTS_BODIES: usize = 5292;
+/// bodies of program 273, and its cases of clauses that a callee runs zero
+/// times or more than once 20 more.
+const EFFECTS_BODIES: usize = 5312;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -275,8 +277,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// `BORROWING_BODIES`).
 /// A version of a closure variable for each list of captures brought in one
 /// more (as for `BORROWING_BODIES`).
-/// Program 273 brought in 24 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4813;
+/// Program 273 brought in 24 more (as for `EFFECTS_BODIES`), and 20 more
+/// with its cases of clauses that a callee runs zero times or more than once.
+const PROVED_BODIES: usize = 4833;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -328,8 +331,9 @@ const PROVED_BODIES: usize = 4813;
 /// two more with a new make of a closure value before each run,
 /// one more with a version of a closure variable for each list of
 /// captures,
-/// and twelve of program 273).
-const PROVED_FUNCTIONS: usize = 2390;
+/// and twelve of program 273, and eight more of its cases of clauses that
+/// a callee runs zero times or more than once).
+const PROVED_FUNCTIONS: usize = 2398;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
