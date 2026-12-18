@@ -2054,27 +2054,29 @@ handled body out`). A body that `Scope` or `Handle` starts gets, for each local 
 cell, and `List.Pairwise Disj s.frames` in `StackInv0` is false. In the corpus most
 upvars are read only: capabilities (`Cap<Fail>`), integers, references.
 
-Design (first cut: read-only upvars):
-1. *A ghost field.* `Frame.lent : List LocalId` (default `[]`): the upvar locals that
-   got a cell of the site. `mkFrame` sets it after the loop of the locals, as a pure
-   function of the body and the binds. No step reads it, so the machine does the same
-   steps (the differential test does not change). `SFrame.cellOf` gives no cell for a
-   local in `lent`: the cell stays a cell of the site frame only. So `Disj`, `IsCell`
-   and the ownership facts do not change, and the site keeps the cell while it waits.
-2. *Read only.* The fragment check of a body with upvars: no statement or terminator
-   writes, moves, borrows, kills (`Dead`) or drops an upvar local, and the cell and
-   init states of each reachable block have each upvar local. So a step of the child
-   does not change a lent cell: `Keeps` of the site frame holds as before.
-3. *The child frame.* `FrameInv` reads cells with `f.cells`, so an upvar local has its
-   cell and a value of its kind (the kind of the site local, which is the same type).
-   `FrameInv` gets a field: each local of `lent` is an upvar local of the body. A
-   lemma `cellOf_code'` gives the `SFrame.cellOf` of a local that is not an upvar.
-4. *Entry and return.* `Scope` (and later `Handle`) passes the binds: the entry lemma
-   shows the lent cells are cells of the site with values of the kinds. `Return` of the
-   child: `endFrame` skips foreign locals (`ownCells`), so the lent cells stay.
-Steps: C1 the ghost field and `cellOf` (a refactor: each frame of the fragment has
-`lent = []`); C2 the read-only check and the scope bodies with upvars; C3 handled
-bodies and clauses with upvars; later, upvars that the child writes.
+Design (revised 2026-12-18; the child owns the lent cells while the site waits):
+1. *A ghost field on the child.* `Frame.lent : List LocalId` (default `[]`): the upvar
+   locals that got a cell of the site. `mkFrame` sets it (`lentOf`). No step reads it,
+   so the machine does the same steps (diff-run 164/164 same). Done (C1).
+2. *Disjoint frames.* `Disj x y` (frame `x` above frame `y`) reads the cells that `x`
+   owns (`SFrame.ownCell`: not a local of `x.lent`) against all cells of `y`. A lent
+   cell of a child is a cell of its site.
+3. *The child frame* has `FrameInv` on its full cells: it can read and write its upvar
+   locals. The field `FrameInv.lent` says: each lent local is an upvar local whose cell
+   is the cell of its source local in the site (the first code frame below), and the
+   source is not lent in the site (first cut: no upvar of an upvar).
+4. *The site frame* (`Waits` below a frame of body `b`) has `FrameInv` on its *unlent
+   view*: the cells, the cell state and the init state without the source locals of
+   `b`. So a step of the child that writes a lent cell keeps the site invariant. `Waits`
+   also keeps the frame-only facts of the full site frame (distinct cells).
+5. *No statement proof changes*: `Foot` stays on all cells of the top frame.
+6. *Entry and return.* `Scope` gives the binds; the child `FrameInv` gets the values
+   of the lent cells from the site invariant. At the `Return` of the child, each upvar
+   local is in its init state with the same type as the source, so the full site
+   `FrameInv` comes back. `endFrame` skips foreign locals, so the lent cells stay.
+Steps: C1 ghost field (done); C2a `FrameInv.lent` (done, upvar part); D1 `Disj` on own
+cells of the upper frame; D2 `SiteCell` in `FrameInv.lent`; D3 `Waits` on the unlent
+view; D4 scope bodies with upvars (entry, return, check); D5 handled bodies.
 
 ### 4.5 Keeping the two models in step
 
