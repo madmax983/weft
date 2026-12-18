@@ -74,7 +74,7 @@ theorem run_mkFrameKont (env : Env) (b : BodyId) (cb : Body) (args : List Val) (
       rw [List.filterMap_eq_nil_iff]
       intro r hr
       simp [hreg r hr]
-    simp only [hc, argCells]
+    simp only [hc, argCells, lentOf_nil]
     have hsz : ∀ (t : State), (allocState t Val.moved).heap.size = t.heap.size + 1 := by
       intro t; simp [allocState]
     simp only [hsz]

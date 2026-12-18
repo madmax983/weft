@@ -97,7 +97,7 @@ theorem run_mkFrameCap (env : Env) (b : BodyId) (cb : Body) (henv : HEnv) (c : V
       rw [List.filterMap_eq_nil_iff]
       intro r hr
       simp [hreg r hr]
-    simp only [hc]
+    simp only [hc, lentOf_nil]
     have hsz : (allocState s Val.moved).heap.size = s.heap.size + 1 := by simp [allocState]
     rw [hsz]
     rfl

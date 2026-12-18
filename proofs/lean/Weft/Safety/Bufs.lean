@@ -765,6 +765,30 @@ def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
   | .code f, l => f.cells[l]?.join
   | _, _ => none
 
+/-- The cell of local `l` of a stack frame that the frame owns: not a cell of the site
+that an upvar local names (`Frame.lent`). Two frames share only such cells. -/
+def _root_.Weft.Sem.SFrame.ownCell : SFrame → LocalId → Option Addr
+  | .code f, l => if l ∈ f.lent then none else f.cells[l]?.join
+  | _, _ => none
+
+theorem ownCell_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.ownCell l = some a) :
+    w.cellOf l = some a := by
+  cases w with
+  | code f =>
+    simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
+    split at h
+    · cases h
+    · exact h
+  | _ => cases h
+
+theorem ownCell_of_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.cellOf l = some a)
+    (hl : ∀ f, w = .code f → l ∉ f.lent) : w.ownCell l = some a := by
+  cases w with
+  | code f =>
+    simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
+    simp only [hl f rfl, ↓reduceIte]; exact h
+  | _ => cases h
+
 theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
     (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
   simp only [SFrame.cellOf]

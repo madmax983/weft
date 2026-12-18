@@ -128,6 +128,9 @@ theorem foldl_envStep (cb : Body) (caps : Array Addr) : ∀ (xs : List LocalId)
     simp only [List.foldl_cons, envStep]
     split <;> exact foldl_envStep cb caps xs _ _ _
 
+@[simp] theorem lentOf_nil (bd : Body) : lentOf bd [] = [] := by
+  simp [lentOf]
+
 theorem run_mkFrame (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
     (caps : Array Addr) (s : State) (hb : env.prog.bodies[b]? = some cb)
     (hlen : (parsOf cb).length = args.length) (hcaps : cb.caps = #[]) (hkont : cb.kont = none)
@@ -161,7 +164,7 @@ theorem run_mkFrame (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv
       rw [List.filterMap_eq_nil_iff]
       intro r hr
       simp [hreg r hr]
-    simp only [hc, argCells]
+    simp only [hc, argCells, lentOf_nil]
     rfl
   · intro l hl bs st
     have := hloc l (List.mem_range.mp hl)

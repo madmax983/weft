@@ -74,6 +74,9 @@ structure Frame where
   saved : List HEnv := []
   /-- The frame runs its cleanup chain (unwind mode, `docs/ir.md` 8.2). -/
   chain : Bool := false
+  /-- The upvar locals that have a cell of the site (a ghost field for the proofs: no
+  step reads it). -/
+  lent : List LocalId := []
   deriving Repr, Inhabited
 
 /-- How a handled body or a clause names a local of its site. -/
@@ -1206,6 +1209,12 @@ def dropFrames.go (fuel : Nat) (env : Env) (fs : List SFrame) : M Unit :=
 @[inherit_doc dropFrames.go]
 def dropFrames (env : Env) (fs : List SFrame) : M Unit := dropFrames.go deepFuel env fs
 
+/-- The upvar locals of body `bd` that the binds give a cell of the site. -/
+def lentOf (bd : Body) (binds : List (LocalId × Bind)) : List LocalId :=
+  (List.range bd.locals.size).filter fun l =>
+    (bd.locals[l]?.map (·.kind)) matches some (LocalKind.Upvar _) &&
+      (binds.lookup l) matches some (.cell _)
+
 /-- Makes a frame of body `b` (`code_frame`). The arguments go to the parameters.
 `envCaps` are the capture cells of a closure; `binds` name the cells of the site
 for the upvar locals; `capVal` is the capability of a handled body, and `kontVal`
@@ -1247,7 +1256,8 @@ def mkFrame (env : Env) (b : BodyId) (args : List Val) (henv : HEnv)
     | _ => pure ()
   let copyEnvs := env.prog.regions.toList.filterMap fun r =>
     if r.body == b then r.env_local.map (·, r.value) else none
-  return { body := b, block := bd.entry, stmt := 0, cells, views, copyEnvs, henv, owned }
+  let lent := lentOf bd binds
+  return { body := b, block := bd.entry, stmt := 0, cells, views, copyEnvs, henv, owned, lent }
 
 /-- Pushes a code frame and enters its first block. -/
 def pushCode (env : Env) (f : Frame) : M Unit := do
