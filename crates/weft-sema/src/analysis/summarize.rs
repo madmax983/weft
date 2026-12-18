@@ -978,26 +978,14 @@ fn sure_blocks(
     sure.remove(&entry).unwrap_or_default()
 }
 
-/// True if clause body `cb` resumes on each normal path to its `Return`: a
-/// resume point of the clause itself, or a `scope` that has one
-/// (`clause::resume_term`, `clause::resume_scope`).
+/// True if clause body `cb` resumes on each normal path to its `Return`.
+///
+/// The clause must not land (`clause::lands`): a path with no resume point
+/// of the clause itself, and no `scope` whose scope body resumes on each of
+/// its paths (review of #336: a resume on one branch of a scope body is not
+/// enough).
 fn resumes_each_time(ir: &weft_ir::Program, cb: BodyId) -> bool {
-    let Some(b) = ir.body(cb) else {
-        return false;
-    };
-    let points: std::collections::BTreeSet<weft_ir::BlockId> = b
-        .blocks
-        .iter()
-        .enumerate()
-        .filter(|(_, blk)| !blk.cleanup)
-        .filter_map(|(i, blk)| {
-            let k = weft_ir::BlockId(u32::try_from(i).ok()?);
-            (super::clause::resume_term(ir, cb, k, &blk.term.kind)
-                || super::clause::resume_scope(ir, cb, &blk.term.kind, cb).is_some())
-            .then_some(k)
-        })
-        .collect();
-    !returns_without(b, &points)
+    ir.body(cb).is_some() && !super::clause::lands(ir, cb)
 }
 
 /// True if one path runs two of the run sites `sites` (a body and the block

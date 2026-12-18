@@ -53,6 +53,9 @@ fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(
 fn in_handle_stop(c: bool) / One {
     handle Nop { fn nop() { if c { resume(()) } } } in { nop(); solo() }
 }
+fn in_scope_stop(c: bool) / One, async {
+    handle Nop { fn nop() { scope { s => if c { resume(()) } } } } in { nop(); solo() }
+}
 fn in_clause() / One { handle Nop { fn nop() { solo(); resume(()) } } in { nop() } }
 fn in_scope() / One, async { scope { s => solo() } }
 fn in_scope2() / One, async { scope { s => solo(); solo() } }
@@ -86,7 +89,7 @@ const BODIES: [(&str, &str); 7] = [
 /// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it, a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 24] = [
+const CALLEES: [(&str, usize, &str, Wrap); 25] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -106,6 +109,7 @@ const CALLEES: [(&str, usize, &str, Wrap); 24] = [
     ("inhandle", 1, "in_handle()", Wrap::Plain),
     ("inhandle2", 1, "in_handle2()", Wrap::Plain),
     ("inhandlestop", 1, "in_handle_stop(c)", Wrap::Plain),
+    ("inscopestop", 1, "in_scope_stop(c)", Wrap::Async),
     ("inclause", 1, "in_clause()", Wrap::Plain),
     ("inscope", 1, "in_scope()", Wrap::Async),
     ("inscope2", 1, "in_scope2()", Wrap::Async),

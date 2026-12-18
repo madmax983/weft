@@ -16880,7 +16880,8 @@ handler in `case`, or to `main`), it fails before it performs, it performs
 two times and then an outer clause does not resume (`Stop`), and it
 performs in a handled body, in a clause of another handler, in a scope
 body or in a block. A handled body whose handler has a clause that does
-not resume on each path is a shape too. The test has 3402 programs.
+not resume on each path is a shape too, also with the `resume` in a scope
+body on one branch only. The test has 3465 programs.
 
 Holes: 0. A call node always has a `Ret` node (`nodes::phases_with`), also
 when the callee does not return: the second run of a clause goes there. A
@@ -16896,7 +16897,12 @@ site of an inner body to the block of its `handle` or `scope` in the body
 around it, if each normal path of the inner body to its `Return` goes
 through a sure site. For a handled body, each clause of its handler must
 also resume on each path to its `Return` (`resumes_each_time`): a clause
-that does not resume stops the handled body before its sites. A site in a
+that does not resume stops the handled body before its sites. The test is
+`clause::lands` (review of #336): a `scope` in the clause counts as a
+resume only if its scope body resumes on each of its paths. A first
+version took each `scope` with a resume point
+(`scope { s => if c { resume(()) } }`), and the test found a hole there
+(`live_inscopestop_move_leave`). A site in a
 clause or a closure does not count (fail-closed: `skips`).
 
 Count of false positives, with the same 3213 programs: 690 before, 688
