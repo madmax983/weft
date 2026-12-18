@@ -875,6 +875,9 @@ pub struct Emitted {
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`).
     pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
+    /// The site and the counts of each node that performs an effect through
+    /// the row (`perform_sites`).
+    pub perform_sites: crate::analysis::summarize::PerformSites,
     /// A call of the entry body applies a summary with the part
     /// `caller_muts` and passes it on (stage R0h fix,
     /// `Handlers::caller_muts_at`).
@@ -1585,7 +1588,9 @@ pub fn emit_parts(
         x => x.clone(),
     };
     let row_bounds = flows::finish(saved_bounds);
+    let perform_sites = perform_sites(&hx, &table);
     Ok(Emitted {
+        perform_sites,
         row_bounds,
         row_refs,
         drops: found.drops,
@@ -2773,6 +2778,7 @@ fn closure_summary(
             cap_performs: &hx.cap_performs,
             cap_callers: &hx.cap_callers,
             row_only_at: &hx.row_only_at,
+            perform_sites: &perform_sites(&hx, &table),
             joins: &joins,
             abort_joins: &abort_joins,
             then_runs: &closure_then,
@@ -3205,6 +3211,9 @@ fn merge_handlers(
     into.cap_performs.append(&mut from.cap_performs);
     into.cap_callers.append(&mut from.cap_callers);
     into.row_only_at.append(&mut from.row_only_at);
+    into.perform_counts.append(&mut from.perform_counts);
+    into.maybe_runs.append(&mut from.maybe_runs);
+    into.repeat_runs.append(&mut from.repeat_runs);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);
@@ -6874,6 +6883,24 @@ fn worst_case(a: &Analysis, built: &Built, f: crate::FnId, sig: &mut crate::FnSi
     } else {
         worst
     };
+}
+
+/// The body and the block of each node of `hx.perform_counts`, with its
+/// counts (`Handlers::perform_counts`). A node that `table` does not have is
+/// not there.
+fn perform_sites(
+    hx: &crate::analysis::clause::Handlers,
+    table: &nodes::NodeTable,
+) -> crate::analysis::summarize::PerformSites {
+    let keys: std::collections::HashMap<weft_facts::NodeId, nodes::NodeKey> =
+        table.iter().map(|(k, n)| (*n, *k)).collect();
+    hx.perform_counts
+        .iter()
+        .filter_map(|((n, e), &(once, sure))| {
+            keys.get(n)
+                .map(|k| ((*n, e.clone()), (k.body, k.block, once, sure)))
+        })
+        .collect()
 }
 
 #[cfg(test)]

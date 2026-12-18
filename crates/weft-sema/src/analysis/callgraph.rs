@@ -214,6 +214,8 @@ fn stated(
     out.reentry.clone_from(&body.reentry);
     out.row_bounds.clone_from(&body.row_bounds);
     out.held_results.clone_from(&body.held_results);
+    out.again.clone_from(&body.again);
+    out.skips.clone_from(&body.skips);
     out
 }
 
@@ -257,6 +259,7 @@ fn summary_of(
                 }
             }
             sig::put_parts(&mut sum, inf);
+            sig::count_parts(&mut sum, inf);
             sum.gives_frame = inf.gives_frame;
             sum.frame_held = inf.frame_held.iter().cloned().collect();
             sum.row_refs.clone_from(&inf.row_refs);
@@ -566,6 +569,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 cap_performs: &[],
                                 cap_callers: &[],
                                 row_only_at: &e.row_only_at,
+                                perform_sites: &e.perform_sites,
                                 joins: &e.joins,
                                 abort_joins: &e.abort_joins,
                                 then_runs: &e.then_runs,

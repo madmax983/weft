@@ -16,6 +16,11 @@ linear struct Bag { items: Vec<u64> }
     on abort = eat
 fn eat(b: Bag) { let Bag(v) = b; print(v.len()) }
 fn mk(n: u64) -> Bag { let v: Vec<u64> = Vec.new(); v.push(n); Bag { items: v } }
+fn note_twice() / Note { note(1); note(2) }
+fn note_maybe(c: bool) / Note { if c { note(1) } }
+fn swap_then_finish() / Ops { swap(); finish() }
+fn count(v: Vec<u64>) { print(v.len()) }
+fn has(o: &Option<Tx>) -> bool { match o { Some(x) => true, None => false } }
 
 // The clause consumes `t` and binds a new value. The site consumes it.
 fn rebind() {
@@ -134,7 +139,67 @@ fn one_moves(c: bool) {
     } in { work(c) }
 }   //~ W0601
 
+// The callee performs two times, so the clause runs two times at the call.
+// The second run consumes `t` again.
+fn call_twice_moves() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { note_twice() }   //~ W0302
+}
+
+// Clean: each run at the call consumes `t` and binds a new value.
+fn call_twice_renews() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); t = begin(x); resume(()) } } in { note_twice() }
+    rollback(t)
+}
+
+// The callee can perform zero times: on that path `t` is live after the
+// call, and the site does not consume it.
+fn call_maybe_moves(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { note_maybe(c) }
+}   //~ W0601
+
+// The callee performs `swap`, then `finish`, at one call. `swap` consumes
+// `t`, and then `finish` reads it. The checker counts the performs of the
+// effect, not of each operation: it also finds a path where no run
+// consumes `t` (W0601).
+fn call_seq_reads() {
+    let t = Some(begin(1))
+    handle Ops {
+        fn swap() { consume_option(t); resume(()) }
+        fn finish() { print(has(&t)); resume(()) }
+    } in { swap_then_finish() }   //~ W0302
+}   //~ W0601
+
+// Clean: the clause calls the `once` closure `k`, and then binds a new
+// `once` closure to it. The site calls the new closure.
+fn once_renewed() {
+    let a: Vec<u64> = Vec.new()
+    let k = || count(a)
+    handle Note { fn note(x) { k(); let b: Vec<u64> = Vec.new(); k = || count(b); resume(()) } } in { note(1) }
+    k()
+}
+
+// Clean: the clause moves `a` (not linear) and binds a new value.
+fn moved_renewed() {
+    let a: Vec<u64> = Vec.new()
+    handle Note { fn note(x) { count(a); a = Vec.new(); resume(()) } } in { note(1) }
+    count(a)
+}
+
+// The clause calls `k` and binds a new closure only after the `resume`:
+// the handled body calls `k` again while it has no value.
+fn once_after_resume() {
+    let a: Vec<u64> = Vec.new()
+    let k = || count(a)
+    handle Note { fn note(x) { k(); resume(()); let b: Vec<u64> = Vec.new(); k = || count(b) } } in { note(1); k() }   //~ W0502
+}
+
 fn main() {
+    call_twice_renews()
+    once_renewed()
+    moved_renewed()
     rebind()
     rebind_twice()
     rebind_no_resume()

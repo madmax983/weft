@@ -16782,6 +16782,96 @@ borrowing 5079, effects 5289, both 4810, functions 2390, the soundness gap
 0. With the cases `half_from_none` and `one_moves`: borrowing 5084,
 effects 5292, both 4813, functions 2390, the soundness gap 0.
 
+### Clauses that a callee runs zero times or more than once (track P)
+
+The differential test `crates/weft-cli/tests/clause_values.rs` now has more
+shapes: a clause body that reads the value (`print(peek(&t))`), and the way
+the callee runs the clauses. For one clause: once, zero times or once
+(`if c { solo() }`), two times in a row, and two times in a loop. For two
+clauses: one on each branch, or one after the other (`one(); two()`). The
+test has 1134 programs.
+
+Before this change the test found 14 holes, all at a call node. The facts
+ran each clause at a call one time, at `Main`. A callee that performs two
+times (in a row, in a loop, or two operations one after the other) ran the
+clause again with the value that the first run moved: the oracle stops
+with "a value is used after it was moved". A callee that can perform zero
+times left the value live: the oracle stops with a linear leak. The model
+of a call is older than #329 (one run at `Main`), and the test of #329 did
+not have these shapes.
+
+The change:
+
+- Each summary has two new parts: `perform_once`, the effects that the body
+  performs at most once on each path, and `perform_sure`, the effects that it
+  performs on each path that returns (`analysis/summary.rs`). Inference
+  gives `again` and `skips` (`Inferred`, `analysis/sig.rs`), the effects not
+  in these parts: they only grow in the fixpoint. A row from a signature
+  with no body has no counts: each effect is in `again` and `skips`.
+- `perform_counts` (`analysis/summarize.rs`) finds the parts from the sites
+  of `escapes_at`. A perform counts one time. A call counts as the summary
+  of the callee says (`Handlers::perform_counts`, `analysis/apply.rs`). An
+  effect is in `again` if a site can perform it more than once, if one path
+  goes through two sites (`one_path`), or if a loop runs a site
+  (`in_loop`). It is in `skips` if a path of the body to a `Return` goes
+  through no site that performs it each time (`returns_without`). A site
+  with no count, or a task of the body that performs the effect, makes the
+  effect go in both. The summary of a closure gets
+  the parts in the same way.
+- `call_clauses` (`factgen/handlers.rs`): if the callee can perform the
+  effect of a handler more than once, its clauses also run at `Ret`, as for
+  a `multi` resume. That run does not give `call_mut` (`Handlers::repeat_runs`):
+  `Main` checks the arguments. If the callee can perform the effect zero
+  times, or at `Ret`, the node has one more run that does not touch the
+  values of the site (`Handlers::maybe_runs`). `split_moves` then gives
+  `rest_linear` to a move there. A node that is not a call of a function
+  (a `join`) runs the clause at most once: it gives one failure of a task.
+
+The counts are for an effect, not for each operation. So for `one(); two()`
+each clause can run at `Main` and again at `Ret`. This is sound, but some
+programs get a false positive (`call_seq_reads` in program 273 gets a W0601
+too).
+
+Two false positives of the follow-up list:
+
+- A clause that calls a `once` closure of the site and then binds a new
+  closure to it (`k(); k = || count(b)`), or that moves a value that is not
+  linear and binds it again, gave W0502 or W0302 at the site. Now the
+  renewal of [`renew`] also takes each variable of the site that the part
+  moves and binds again, not only a linear variable. For a variable that is
+  not linear, a new value always gives it a value (`empty_at` only says that
+  the value has no linear part), in `kept_on_a_path` and in `live_before`;
+  `overwrites` does not count for it in `live_before`. The probe
+  `rr3_clean.wf` `overwritten` has a `resume` of a captured continuation
+  (F16): with the W0502 gone, the program gets W0708 for F16. So it stays
+  rejected (a new `changed` entry in `tests/gate/ledger.toml`). The probe
+  `d14_fnparam_clause_moves_site_value_resume.wf` gets its W0302 at the call
+  of the function value, which can perform more than once (a new `moved`
+  entry).
+- `clause_rows` does not copy `empty_at`. With `empty_at`, the walk sees
+  `consume_option(t); t = None` as a move: the run node keeps the move, and
+  a read of `t` (`None`) after the `handle` is W0302. In the test this made
+  18 new false positives (the site consumes `t` after the `handle`) and
+  removed 4 (the site leaves `t`), and the clean case `empty_after_move` of
+  program 273 became W0302. With no `empty_at` the empty value is a live
+  value: the site must consume it. That is sound. The precise fact needs a
+  node after the run node for the empty binding (a move at the run node, then
+  `rebound_at` and `empty_at`); a `perform` has one node only. So this
+  change does not copy `empty_at`.
+
+Program 273 has new cases: `call_twice_moves` (W0302), `call_maybe_moves`
+(W0601), `call_seq_reads` (W0302 and W0601), `once_after_resume` (W0502),
+and the clean cases `call_twice_renews`, `once_renewed` and `moved_renewed`.
+
+The test: 1134 programs, 0 holes (14 before), 181 false positives (170
+before, with the same shapes). Of the 378 programs of #329, the count of
+false positives does not change (52). The new false positives are of the
+new shapes: 11 more of `one(); two()` and 7 of a callee that can perform
+zero times. Coverage: borrowing 5108, effects 5312, both 4833, functions
+2398, the soundness gap 0. Only program 273 changes: the new cases bring in
+24 bodies to borrowing, 20 to effects and both, and 8 functions. 0
+disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

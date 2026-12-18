@@ -583,6 +583,15 @@ pub struct Summary {
     /// The operations that the body performs.
     pub performs: BTreeSet<Perform>,
     /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body performs at most once on each path. An effect that is not
+    /// here can be performed more than once: a clause of a handler of a
+    /// caller can run more than once at the call.
+    pub perform_once: BTreeSet<String>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body performs on each path that returns. An effect that is not
+    /// here can be performed zero times.
+    pub perform_sure: BTreeSet<String>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
     /// are only in the row (issue #187): a closure that the body gives back
     /// or stores performs them when it runs, and the body does not. A call
     /// of the function gives them to the row of the caller, but runs no

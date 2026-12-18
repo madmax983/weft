@@ -200,6 +200,21 @@ pub struct Handlers {
     /// `Summary::row_only`): a local handler of the effect runs no clause
     /// there, and the summary of the body does not perform it.
     pub row_only_at: BTreeSet<(weft_facts::NodeId, String)>,
+    /// For each node and each effect that the node performs through the row:
+    /// true if the node performs it at most once on a path, and true if it
+    /// performs it on each path that returns (`Summary::perform_once`,
+    /// `Summary::perform_sure`). A node with no entry can perform the effect
+    /// zero times or more than once.
+    pub perform_counts: BTreeMap<(weft_facts::NodeId, String), (bool, bool)>,
+    /// The nodes that run the clauses of a handler at a call where the
+    /// callee can perform the effect zero times: each such pair is a run
+    /// that does not touch the values of the site (`project`).
+    pub maybe_runs: BTreeSet<(weft_facts::NodeId, HandlerId)>,
+    /// The `Ret` nodes that run the clauses of a handler again only because
+    /// the callee can perform the effect more than once (not a `multi`
+    /// resume). The `Main` node checks the arguments of the call for them
+    /// (`call_mut`).
+    pub repeat_runs: BTreeSet<(weft_facts::NodeId, HandlerId)>,
     /// The nodes of [`Self::cap_performs`] whose capture is a capture of a
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].

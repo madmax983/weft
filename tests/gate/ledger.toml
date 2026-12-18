@@ -11472,3 +11472,21 @@ files = [
 codes = ["W0503", "W0601", "W0602"]
 reason = "track P (a move in a clause of a value of the site, `docs/plan/core-ir.md`): the facts give each move of a clause at the node that runs the part of the clause, and a move that a path through the part can miss is now a move in part there (`rest_linear`, `factgen::handlers::kept_on_a_path`). Here the `choose` after the `resume` can abort before `eat(t)`, and `t` has no `on abort`: the `Post` node gives W0602 again (as the old pipeline does), and `t` stays live after it (W0601 at the `Copy` binding and at the end). The program stays rejected (the interpreter stops: a linear value was consumed twice). Before, the stage R0g entry accepted the program with W0503 alone"
 stage = "track P"
+
+[[entry]]
+class = "moved"
+files = [
+    "tests/gate/probes/fixes/f17/fnval_row/d14_fnparam_clause_moves_site_value_resume.wf",
+]
+codes = ["W0302"]
+reason = "track P (clauses that a callee runs zero times or more than once, `docs/plan/core-ir.md`): the call `h()` runs a function value that the body does not know, so it can perform `log` more than once. The clause now runs again at the `Ret` node of the call, and that run moves `s` again: the first W0302 of `s` is at the call (line 8), not at `print(s.len())` (line 10). The program stays rejected"
+stage = "track P"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/rr3_clean.wf",
+]
+codes = ["W0313", "W0502", "W0708"]
+reason = "track P (a clause that calls a `once` closure of the site and binds a new one, `docs/plan/core-ir.md`): the false W0502 of `overwritten` goes away, because the clause gives `k` a new value after the call. With no error of the facts left, the program gets W0708 for the `resume` of a captured continuation (stage F16) of `timeout_block`, as each program with a construct that the facts do not model. The program stays rejected"
+stage = "track P"

@@ -4,8 +4,10 @@
 //! The test makes each program of a small set of shapes: the value before
 //! the `handle` (live, `None`, moved), the body of each clause (a move, a
 //! move and a new live value, a move and `None`, a move and a new value on
-//! one branch, a new value with no move, no change), one clause or two
-//! clauses at one call node, and what the site does after the `handle`
+//! one branch, a new value with no move, no change, a read), how the
+//! callee runs the clauses (one clause once, zero times or once, two times
+//! in a row, in a loop; two clauses on two branches, or one after the
+//! other), and what the site does after the `handle`
 //! (it consumes the value, it leaves it, or it reads a reference that it
 //! took before the `handle` and then consumes the value). It checks each
 //! program and runs `main` with `--unchecked --oracle` for each value of
@@ -29,6 +31,13 @@ effect Ops { fn one(), fn two() }
 fn work(c: bool) / Ops { if c { one() } else { two() } }
 effect One { fn solo() }
 fn work1() / One { solo() }
+fn twice() / One { solo(); solo() }
+fn looped() / One {
+    let i = 0
+    while i < 2 { solo(); i = i + 1 }
+}
+fn both() / Ops { one(); two() }
+fn maybe(c: bool) / One { if c { solo() } }
 ";
 
 /// The value of `t` before the `handle`.
@@ -39,13 +48,26 @@ const INITS: [(&str, &str); 3] = [
 ];
 
 /// The body of a clause, before its `resume`.
-const BODIES: [(&str, &str); 6] = [
+const BODIES: [(&str, &str); 7] = [
     ("move", "eat(t)"),
     ("renew", "eat(t); t = Some(begin(2))"),
     ("empty", "eat(t); t = None"),
     ("branch", "eat(t); if d { t = Some(begin(2)) }"),
     ("over", "t = Some(begin(3))"),
     ("none", "print(0)"),
+    ("read", "print(peek(&t))"),
+];
+
+/// How the handled code performs the operations: for one clause, once, two
+/// times in a row, or in a loop; for two clauses, one of them on a branch,
+/// or the two in a row.
+const CALLEES: [(&str, usize, &str); 6] = [
+    ("", 1, "work1()"),
+    ("maybe", 1, "maybe(c)"),
+    ("twice", 1, "twice()"),
+    ("loop", 1, "looped()"),
+    ("", 2, "work(c)"),
+    ("seq", 2, "both()"),
 ];
 
 /// What the site does after the `handle`: the code before and after it.
@@ -62,7 +84,7 @@ struct Case {
     runs: Vec<(bool, bool)>,
 }
 
-fn case(init: &str, bodies: &[&str], after: (&str, &str)) -> String {
+fn case(init: &str, bodies: &[&str], run: &str, after: (&str, &str)) -> String {
     let mut s = String::from(HEAD);
     let clauses = match bodies {
         [one] => format!("        fn solo() {{ {one}; resume(()) }}\n"),
@@ -71,11 +93,7 @@ fn case(init: &str, bodies: &[&str], after: (&str, &str)) -> String {
         ),
         _ => unreachable!(),
     };
-    let (eff, run) = if bodies.len() == 1 {
-        ("One", "work1()")
-    } else {
-        ("Ops", "work(c)")
-    };
+    let eff = if bodies.len() == 1 { "One" } else { "Ops" };
     let _ = write!(
         s,
         "fn case(c: bool, d: bool) {{\n    {init}\n    {}handle {eff} {{\n{clauses}    }} in {{ {run} }}\n    {}\n}}\n",
@@ -94,10 +112,15 @@ fn cases() -> Vec<Case> {
                     shapes.push(vec![a, b]);
                 }
             }
-            for shape in shapes {
+            for (shape, (cname, arity, run)) in shapes
+                .iter()
+                .flat_map(|sh| CALLEES.iter().map(move |cl| (sh, *cl)))
+                .filter(|(sh, cl)| sh.len() == cl.1)
+            {
                 let names: Vec<&str> = shape.iter().map(|b| b.0).collect();
                 let bodies: Vec<&str> = shape.iter().map(|b| b.1).collect();
-                let two = bodies.len() == 2;
+                // Only `work(c)` reads `c`.
+                let two = (arity == 2 && cname.is_empty()) || cname == "maybe";
                 let branch = bodies.iter().any(|b| b.contains("if d"));
                 let mut runs = Vec::new();
                 for c in [true, false] {
@@ -107,9 +130,14 @@ fn cases() -> Vec<Case> {
                         }
                     }
                 }
+                let callee = if cname.is_empty() {
+                    String::new()
+                } else {
+                    format!("{cname}_")
+                };
                 out.push(Case {
-                    name: format!("{iname}_{}_{aname}", names.join("_")),
-                    src: case(init, &bodies, (pre, post)),
+                    name: format!("{iname}_{callee}{}_{aname}", names.join("_")),
+                    src: case(init, &bodies, run, (pre, post)),
                     runs,
                 });
             }

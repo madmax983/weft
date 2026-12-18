@@ -1861,6 +1861,18 @@ pub fn main(
         match pf.cap {
             CapIface::Row => {
                 cx.facts.escapes_at.push((n, pf.effect.clone()));
+                // How many times the callee performs the effect. A second
+                // summary at the node that performs it too can perform it
+                // again.
+                let c = (
+                    sum.perform_once.contains(&pf.effect),
+                    sum.perform_sure.contains(&pf.effect),
+                );
+                cx.hx
+                    .perform_counts
+                    .entry((n, pf.effect.clone()))
+                    .and_modify(|x| *x = (false, x.1 && c.1))
+                    .or_insert(c);
                 if sum.row_only.contains(&pf.effect) {
                     cx.hx.row_only_at.insert((n, pf.effect.clone()));
                 }
