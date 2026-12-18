@@ -847,17 +847,19 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 .get(h.index())
                 .and_then(|d| em.tys.effects().get(d.effect.index()))
                 .map(|e| e.identity.clone());
+        let effect_id = effect.clone();
         em.facts.performs_at.push((n, cap));
         // How many times the callee performs the effect
         // (`Handlers::perform_counts`, from its summary). With no count, it
         // can perform it zero times or more than once.
-        let (once, sure) = effect
+        let count = effect
             .as_ref()
-            .and_then(|e| em.hx.perform_counts.get(&(n, e.clone())).copied())
-            .unwrap_or((false, false));
+            .and_then(|e| em.hx.perform_counts.get(&(n, e.clone())).cloned())
+            .unwrap_or_default();
         // A node that is not a call of a function (a `join`, a wait) runs
         // the clause at most once: it gives one failure of a task.
-        let once = once || !matches!(t, TermKind::Call { .. });
+        let call = matches!(t, TermKind::Call { .. });
+        let once = count.once || !call;
         if let Some(e) = effect {
             // A handler with no clause for an operation passes it on (stage
             // R0d): to a caller (the effect leaves the function), or out of
@@ -896,15 +898,70 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         if let Some(r) = again.filter(|_| !rerun) {
             em.hx.repeat_runs.insert((r, h));
         }
-        if !sure {
+        if !count.sure {
             em.hx.maybe_runs.insert((n, h));
         }
-        if let Some(r) = nodes.ret.filter(|_| !once) {
+        // A callee that performs the effect two times on each path that
+        // returns runs a clause at `Ret` each time.
+        if let Some(r) = nodes.ret.filter(|_| !(once || count.twice && call)) {
             em.hx.maybe_runs.insert((r, h));
         }
-        for (_, clause) in clauses {
+        // The order of the operations (track P): the first run (at `Main`)
+        // is of an operation that can be first or lead, the run at `Ret` is
+        // of an operation that follows. With a `multi` resume or a re-entry
+        // each clause runs at each node. A callee that can abort leaves the
+        // call after the run at `Main` (`nodes::abort_phases`): that state
+        // can be after each operation, so a clause can run at `Main` for the
+        // abort too.
+        let order = count
+            .order
+            .as_ref()
+            .filter(|o| call && !rerun && o.all().next().is_some());
+        let aborts = (nodes.may_abort || !nodes.aborts.is_empty())
+            && aborts_after_run(em, h, effect_id.as_deref(), &count, &clauses);
+        // An abort that goes past the function only finishes the values
+        // that are live. A clause that cannot abort and does not give a new
+        // value to a value of the site that the abort cannot finish
+        // (`writes_site`) changes nothing that the abort checks: with no
+        // run of it at `Main`, the abort finishes more values or other
+        // values that it can finish. So it need not run at `Main` for the
+        // abort.
+        let past = aborts
+            && super::frames::destinations(em.p, em.tys, em.sums, body, t)
+                .iter()
+                .all(|d| matches!(d, super::frames::Dest::Past));
+        let for_abort: BTreeSet<BodyId> = clauses
+            .iter()
+            .map(|&(_, c)| c)
+            .filter(|&c| aborts && !(past && !writes_site(em.p, c) && !clause_may_abort(em, c)))
+            .collect();
+        // A clause of the handler runs at `Main` on each path before each
+        // abort of the callee: a run of another handler there (such as the
+        // clause of a local `Fail` handler that the abort runs) comes after
+        // it (`split_moves`).
+        if call
+            && !rerun
+            && count.sure
+            && count.early
+            && !clauses.iter().any(|&(_, c)| clause_may_abort(em, c))
+        {
+            em.hx.certain_runs.insert((n, h));
+        }
+        let runs_at = |(op, c): (weft_ir::OpIdx, BodyId), at: NodeId| {
+            order.is_none_or(|o| {
+                if at == n {
+                    o.first.contains(&op.0) || o.lead.contains(&op.0) || for_abort.contains(&c)
+                } else {
+                    o.follow.contains(&op.0)
+                }
+            })
+        };
+        for (op, clause) in clauses {
             let (args, deps) = gv.sigma(em.p, em.tys, clause);
-            for at_node in std::iter::once(n).chain(again) {
+            for at_node in std::iter::once(n)
+                .chain(again)
+                .filter(|&x| runs_at((op, clause), x))
+            {
                 em.hx.runs.push(ClauseRun {
                     node: at_node,
                     handler: h,
@@ -925,6 +982,100 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     // After the local handlers: an operation that one of them passes on out
     // of the closure is a perform through a capture (stage R0d).
     captured_calls(em, nodes, st, t)
+}
+
+/// True if a call node with the count `count` of the effect `effect` of
+/// handler `h` can abort after a run of a clause of `clauses` (track P).
+///
+/// The callee can abort in a way other than a perform of `effect`, or
+/// through a perform of `effect` if a clause of `h` can end with no resume
+/// (`lands`). The code of a clause can abort too: a terminator of the
+/// clause body other than a branch, a `resume` or a `Return`, or a call of
+/// a function whose summary has an abort.
+fn aborts_after_run(
+    em: &Em<'_>,
+    h: HandlerId,
+    effect: Option<&str>,
+    count: &clause::SiteCount,
+    clauses: &[(weft_ir::OpIdx, BodyId)],
+) -> bool {
+    let Some(d) = em.p.handlers.get(h.index()) else {
+        return true;
+    };
+    let resumes = d.clauses.iter().all(|&(_, c)| !clause::lands(em.p, c));
+    let callee = count
+        .abort_by
+        .as_ref()
+        .is_none_or(|by| by.iter().any(|f| Some(f.as_str()) != effect || !resumes));
+    callee || clauses.iter().any(|&(_, c)| clause_may_abort(em, c))
+}
+
+/// True if clause body `cb` can give a value of the site (an upvar local)
+/// that an abort cannot finish a new value or a change: an assignment to it
+/// or into it, a reference to it, a terminator that writes it, or a body
+/// inside the clause (a `handle`, a `scope`, a task).
+///
+/// An abort can finish a value with no linear part, or a linear value with
+/// `on abort`. A function value, a value of a generic type and a field of a
+/// closure environment count as values that it cannot finish.
+fn writes_site(p: &Program, cb: BodyId) -> bool {
+    let Some(b) = p.body(cb) else {
+        return true;
+    };
+    let site = |q: &weft_ir::Place| {
+        b.local(q.local).is_none_or(|d| match d.kind {
+            weft_ir::LocalKind::Upvar(_) => {
+                (d.props.linear && !d.props.on_abort) || d.props.callable || d.props.generic
+            }
+            weft_ir::LocalKind::Env | weft_ir::LocalKind::CopyEnv(_) => true,
+            _ => false,
+        })
+    };
+    b.blocks.iter().filter(|blk| !blk.cleanup).any(|blk| {
+        let stmts = blk.stmts.iter().any(|st| match &st.kind {
+            weft_ir::StmtKind::Assign(q, rv) => {
+                site(q) || matches!(rv, weft_ir::Rvalue::Ref(r) if site(r))
+            }
+            weft_ir::StmtKind::Drop(q) | weft_ir::StmtKind::Uninit(q) => site(q),
+            _ => false,
+        });
+        let term = match &blk.term.kind {
+            TermKind::Goto(_)
+            | TermKind::Switch { .. }
+            | TermKind::Return
+            | TermKind::Unreachable
+            | TermKind::Call { .. }
+            | TermKind::Perform { .. }
+            | TermKind::Resume { .. } => blk.term.kind.dest().is_some_and(site),
+            _ => true,
+        };
+        stmts || term
+    })
+}
+
+/// True if the code of clause body `cb` can abort: a terminator other
+/// than a branch, a `resume` or a `Return`, or a call of a function whose
+/// summary has an abort (or no summary).
+fn clause_may_abort(em: &Em<'_>, cb: BodyId) -> bool {
+    let Some(b) = em.p.body(cb) else {
+        return true;
+    };
+    // A cleanup block runs only on an abort.
+    b.blocks
+        .iter()
+        .filter(|blk| !blk.cleanup)
+        .any(|blk| match &blk.term.kind {
+            TermKind::Goto(_)
+            | TermKind::Switch { .. }
+            | TermKind::Return
+            | TermKind::Unreachable
+            | TermKind::Resume { .. } => false,
+            TermKind::Call {
+                callee: weft_ir::Callee::Fn(g, _),
+                ..
+            } => em.sums.get(*g).map_or(true, |s| !s.aborts.is_empty()),
+            _ => true,
+        })
 }
 
 /// A call in a closure body whose effect goes to a capability that the
@@ -3554,10 +3705,17 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // one clause (`call_op_clauses`). For each variable that a run moves or
     // renews at a node: the number of such runs, and if a path of one of
     // them stops with the variable live ([`split_moves`]).
+    // The runs of each certain handler (`Handlers::certain_runs`) at a node, and
+    // for each variable, the runs of that handler that move it on each path.
+    let mut certain_at: HashMap<(NodeId, HandlerId), usize> = HashMap::new();
+    let mut certain_moves: HashMap<(VarId, NodeId, HandlerId), usize> = HashMap::new();
     let mut runs_at: HashMap<NodeId, usize> = HashMap::new();
     for r in &order {
         if regions.contains_key(&r.clause) {
             *runs_at.entry(r.node).or_default() += 1;
+            if hx.certain_runs.contains(&(r.node, r.handler)) {
+                *certain_at.entry((r.node, r.handler)).or_default() += 1;
+            }
         }
     }
     // A call whose callee can perform the effect zero times: one more run
@@ -3663,6 +3821,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             let tv = touched.entry((v, r.node)).or_default();
             tv.0 += 1;
             tv.1 |= e.live;
+            if moves && !e.live && hx.certain_runs.contains(&(r.node, r.handler)) {
+                *certain_moves.entry((v, r.node, r.handler)).or_default() += 1;
+            }
             if renewed.contains(&v) {
                 // Each new value of the part comes after a move of the
                 // value on its path: no overwrite at the run node.
@@ -3802,7 +3963,17 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         }
     }
     renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept));
-    split_moves(facts, &runs_at, &touched);
+    // A variable that each run of a certain handler at a node moves on each
+    // path, and that no other run there touches, is moved in full.
+    let full: BTreeSet<(VarId, NodeId)> = certain_moves
+        .iter()
+        .filter(|&(&(v, n, h), &k)| {
+            certain_at.get(&(n, h)) == Some(&k)
+                && touched.get(&(v, n)).is_some_and(|t| t.0 == k && !t.1)
+        })
+        .map(|(&(v, n, _), _)| (v, n))
+        .collect();
+    split_moves(facts, &runs_at, &touched, &full);
     // The rows that only a part of a clause of `z5` gives to a node that
     // runs it (the `pre` part at a run node, the `post` part at `Post`): no
     // row there before the projection, and no row of the projection of
@@ -4525,15 +4696,18 @@ fn renew(
 /// [`renew`] is a move of all of it only if each run moves it on each path.
 /// If a run does not touch the variable, or a path of a run stops with it
 /// live, the node moves it only in part (`rest_linear`): the value can still
-/// be live after the node (W0601).
+/// be live after the node (W0601). A move in `full` is a move of all of it:
+/// each run of a handler that runs on each path before the other runs
+/// moves it, and no other run touches it.
 fn split_moves(
     facts: &mut FnFacts,
     runs_at: &HashMap<NodeId, usize>,
     touched: &BTreeMap<(VarId, NodeId), (usize, bool)>,
+    full: &BTreeSet<(VarId, NodeId)>,
 ) {
     for (&(v, n), &(count, live)) in touched {
         let runs = runs_at.get(&n).copied().unwrap_or(0);
-        let part = count < runs || live;
+        let part = (count < runs || live) && !full.contains(&(v, n));
         if part && facts.moved_at.contains(&(v, n)) && !facts.rest_linear.contains(&(v, n)) {
             facts.rest_linear.push((v, n));
         }

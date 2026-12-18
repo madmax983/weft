@@ -568,6 +568,46 @@ impl RowRefs {
     }
 }
 
+/// The order of the operations of one effect on the paths of a body (the
+/// runs of the clauses at a call, track P).
+///
+/// For each pair of performs of the effect on one path, the first is in
+/// `lead` and the second is in `follow`. The first perform of each path is
+/// in `first`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpOrder {
+    /// The operations (`OpIdx`) that can be the first perform of the effect
+    /// on a path.
+    pub first: BTreeSet<u32>,
+    /// The operations that a perform of the effect can come after.
+    pub lead: BTreeSet<u32>,
+    /// The operations that can come after a perform of the effect.
+    pub follow: BTreeSet<u32>,
+}
+
+impl OpOrder {
+    /// The order of `self`, then `other` on one path, or the two in the
+    /// other order: each operation of the two can lead and follow.
+    #[must_use]
+    pub fn both(&self, other: &Self) -> Self {
+        let all: BTreeSet<u32> = self.all().chain(other.all()).collect();
+        Self {
+            first: all.clone(),
+            lead: all.clone(),
+            follow: all,
+        }
+    }
+
+    /// Each operation of `self`.
+    pub fn all(&self) -> impl Iterator<Item = u32> + '_ {
+        self.first
+            .iter()
+            .chain(&self.lead)
+            .chain(&self.follow)
+            .copied()
+    }
+}
+
 /// The parts of a summary (`docs/ir.md` 6.7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -591,6 +631,23 @@ pub struct Summary {
     /// the body performs on each path that returns. An effect that is not
     /// here can be performed zero times.
     pub perform_sure: BTreeSet<String>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body performs two times or more on each path that returns.
+    pub perform_twice: BTreeSet<String>,
+    /// For each effect of [`Summary::performs`] (through `CapIface::Row`),
+    /// the order of its operations on the paths of the body. An effect
+    /// that is not here can perform each operation first, last and after
+    /// another operation.
+    pub perform_order: BTreeMap<String, OpOrder>,
+    /// The body never returns: each path performs `fail` (a clause of
+    /// `Fail.fail` cannot resume, W0504) or calls a function that never
+    /// returns. A call of the body has no normal successor.
+    pub no_return: bool,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body performs on each path before it can abort, and before it
+    /// returns. A clause of a handler of such an effect at a call runs
+    /// before each abort of the callee.
+    pub perform_early: BTreeSet<String>,
     /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
     /// are only in the row (issue #187): a closure that the body gives back
     /// or stores performs them when it runs, and the body does not. A call

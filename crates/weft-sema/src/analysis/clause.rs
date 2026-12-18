@@ -63,6 +63,67 @@ type Seeds = Vec<(BlockId, State)>;
 /// value can be the result of `resume` in another run of a clause.
 const POST_ROUNDS: usize = 8;
 
+/// How many times a node performs an effect through the row, and the order
+/// of its operations (`Summary::perform_once`, `Summary::perform_sure`,
+/// `Summary::perform_twice`, `Summary::perform_order`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiteCount {
+    /// The node performs the effect at most once on a path.
+    pub once: bool,
+    /// The node performs the effect on each path that returns.
+    pub sure: bool,
+    /// The node performs the effect two times or more on each path that
+    /// returns.
+    pub twice: bool,
+    /// The node performs the effect on each path before it can abort
+    /// (`Summary::perform_early`).
+    pub early: bool,
+    /// The order of the operations. `None`: each operation can lead and
+    /// follow.
+    pub order: Option<super::summary::OpOrder>,
+    /// The effects whose performs are the only aborts of the node. `None`:
+    /// the node can abort in other ways too.
+    pub abort_by: Option<BTreeSet<String>>,
+}
+
+impl SiteCount {
+    /// The count of a node that performs operation `op` one time.
+    #[must_use]
+    pub fn perform(op: u32) -> Self {
+        Self {
+            once: true,
+            sure: true,
+            twice: false,
+            early: true,
+            order: Some(super::summary::OpOrder {
+                first: [op].into(),
+                lead: BTreeSet::new(),
+                follow: BTreeSet::new(),
+            }),
+            abort_by: None,
+        }
+    }
+
+    /// The count of a node that performs the effect for `self` and for
+    /// `other` too: the node can perform it more than once, and in each
+    /// order. The two need not both run, so the node is not sure to
+    /// perform it two times.
+    pub fn add(&mut self, other: &Self) {
+        self.once = false;
+        self.sure = self.sure && other.sure;
+        self.twice = false;
+        self.early = false;
+        self.order = match (&self.order, &other.order) {
+            (Some(a), Some(b)) => Some(a.both(b)),
+            _ => None,
+        };
+        self.abort_by = match (&self.abort_by, &other.abort_by) {
+            (Some(a), Some(b)) => Some(a.union(b).cloned().collect()),
+            _ => None,
+        };
+    }
+}
+
 /// What the analysis keeps about the handlers of one component, and the
 /// run nodes of the clauses in the facts.
 #[derive(Clone, Debug, Default)]
@@ -201,11 +262,10 @@ pub struct Handlers {
     /// there, and the summary of the body does not perform it.
     pub row_only_at: BTreeSet<(weft_facts::NodeId, String)>,
     /// For each node and each effect that the node performs through the row:
-    /// true if the node performs it at most once on a path, and true if it
-    /// performs it on each path that returns (`Summary::perform_once`,
-    /// `Summary::perform_sure`). A node with no entry can perform the effect
-    /// zero times or more than once.
-    pub perform_counts: BTreeMap<(weft_facts::NodeId, String), (bool, bool)>,
+    /// how many times the node performs it, and the order of its operations
+    /// ([`SiteCount`]). A node with no entry can perform the effect zero
+    /// times or more than once.
+    pub perform_counts: BTreeMap<(weft_facts::NodeId, String), SiteCount>,
     /// The nodes that run the clauses of a handler at a call where the
     /// callee can perform the effect zero times: each such pair is a run
     /// that does not touch the values of the site (`project`).
@@ -215,6 +275,12 @@ pub struct Handlers {
     /// resume). The `Main` node checks the arguments of the call for them
     /// (`call_mut`).
     pub repeat_runs: BTreeSet<(weft_facts::NodeId, HandlerId)>,
+    /// The `Main` nodes of calls where a clause of a handler runs on each
+    /// path before each abort of the callee (`SiteCount::early`), and no
+    /// clause of the handler that runs there can abort. A run of another
+    /// handler at the node comes after it, not in place of it
+    /// (`split_moves`).
+    pub certain_runs: BTreeSet<(weft_facts::NodeId, HandlerId)>,
     /// The nodes of [`Self::cap_performs`] whose capture is a capture of a
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].

@@ -6526,11 +6526,12 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
     if captured.is_none() {
         em.facts.escapes_at.push((n, out.effect.clone()));
         // A perform performs the effect one time.
+        let one = crate::analysis::clause::SiteCount::perform(op.0);
         em.hx
             .perform_counts
             .entry((n, out.effect.clone()))
-            .and_modify(|x| x.0 = false)
-            .or_insert((true, true));
+            .and_modify(|x| x.add(&one))
+            .or_insert(one);
     }
     if nodes.may_abort {
         em.facts.may_abort.push(n);

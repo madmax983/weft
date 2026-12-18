@@ -318,12 +318,24 @@ pub fn summarize(
         .chain(&sig.effects.named)
         .cloned()
         .collect();
-    (out.again, out.skips) = perform_counts(ir, facts, (entry, nodes), fv, &names);
+    let counts = perform_counts((ir, sums), facts, (entry, nodes), fv, &names);
+    out.again = counts.again;
+    out.skips = counts.skips;
+    out.under_two = counts.under_two;
+    out.unordered = counts.unordered;
+    out.late = counts.late;
+    out.returns = body_returns(ir, tys, sums, entry);
+    out.firsts = counts.firsts;
+    out.leads = counts.leads;
+    out.follows = counts.follows;
     out.named.extend(made_named);
     // An effect that only a closure that the body gives performs: the body
     // does not perform it.
     let made: Vec<String> = out.named.difference(&names).cloned().collect();
-    out.skips.extend(made);
+    out.skips.extend(made.iter().cloned());
+    out.under_two.extend(made.iter().cloned());
+    out.late.extend(made.iter().cloned());
+    out.unordered.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
     out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots), comp, nodes);
@@ -859,38 +871,71 @@ fn runs_of(
 /// The site and the counts of each node that performs an effect.
 ///
 /// The site is the body and the block of a node that performs an effect
-/// through the row. The counts are of `Handlers::perform_counts`: true if
-/// the node performs the effect at most once, and true if it performs it on
-/// each path that returns.
+/// through the row. The counts are of `Handlers::perform_counts`.
 pub type PerformSites = std::collections::BTreeMap<
     (weft_facts::NodeId, String),
-    (weft_ir::BodyId, weft_ir::BlockId, bool, bool),
+    (weft_ir::BodyId, weft_ir::BlockId, super::clause::SiteCount),
 >;
 
-/// The effects of `names` that body `entry` can perform more than once on a
-/// path (`again`), and the effects that it can return without (`skips`).
+/// The counts of the effects of a body ([`perform_counts`]). Each part is a
+/// part of `Inferred`.
+#[derive(Default)]
+pub struct Counts {
+    /// The effects that the body can perform more than once on a path.
+    pub again: std::collections::BTreeSet<String>,
+    /// The effects that the body can return without.
+    pub skips: std::collections::BTreeSet<String>,
+    /// The effects that the body can perform fewer than two times on a path
+    /// that returns.
+    pub under_two: std::collections::BTreeSet<String>,
+    /// The effects with no known order of their operations.
+    pub unordered: std::collections::BTreeSet<String>,
+    /// The effects that a path can perform after an abort point, or not
+    /// at all.
+    pub late: std::collections::BTreeSet<String>,
+    /// The operations that can be first (`OpOrder::first`).
+    pub firsts: std::collections::BTreeSet<(String, u32)>,
+    /// The operations that can lead (`OpOrder::lead`).
+    pub leads: std::collections::BTreeSet<(String, u32)>,
+    /// The operations that can follow (`OpOrder::follow`).
+    pub follows: std::collections::BTreeSet<(String, u32)>,
+}
+
+/// The counts of the effects of `names` in body `entry`.
 ///
 /// The sites are the nodes of `escapes_at` before node `nodes` that are not
 /// only for the row. An effect with a site that `sites` does not have is in
-/// both sets. An effect is in `again` if a site can perform it more than
-/// once, if one path goes through two sites, or if a loop runs a site
-/// again. An effect is in `skips` if a path of `entry` to a `Return` goes
-/// through no site of `entry` that performs it each time. An effect that a
-/// task of the body performs (`FnParts::task_effects`) is in both sets.
+/// each set of effects. An effect is in `again` if a site can perform it
+/// more than once, if one path goes through two sites, or if a loop runs a
+/// site again. An effect is in `skips` if a path of `entry` to a `Return`
+/// goes through no site of `entry` that performs it each time. An effect
+/// that a task of the body performs (`FnParts::task_effects`) is in each set
+/// of effects.
+///
+/// An effect is in `late` unless each normal path of `entry` to a `Return`
+/// or to a terminator that can abort goes through a block of `entry` with a
+/// site that performs it each time before it can abort.
+///
+/// An effect is in `under_two` unless two blocks of `entry` that are on
+/// each path to a `Return` perform it each time, or one such block has a
+/// site that performs it two times each time. The order of the operations
+/// (track P): an operation of a site is in `firsts` if it is first in the
+/// site and a path from the entry gets to the site through no block that
+/// performs the effect each time. It is in `leads` if it leads in the site,
+/// or if a path goes from the site to a site (also the same site again).
+/// It is in `follows` if it follows in the site, or if a path goes to the
+/// site from a site. An effect with a site with no order is in `unordered`.
 pub fn perform_counts(
-    ir: &weft_ir::Program,
+    (ir, sums): (&weft_ir::Program, &Summaries),
     facts: &FnFacts,
     (entry, nodes): (BodyId, usize),
     fv: &FnParts<'_>,
     names: &std::collections::BTreeSet<String>,
-) -> (
-    std::collections::BTreeSet<String>,
-    std::collections::BTreeSet<String>,
-) {
-    let mut again = std::collections::BTreeSet::new();
-    let mut skips = std::collections::BTreeSet::new();
+) -> Counts {
+    let mut out = Counts::default();
     for e in names {
         let mut sites = Vec::new();
+        let mut counts = Vec::new();
         let mut sure: BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>> =
             BTreeMap::new();
         let mut known = true;
@@ -906,27 +951,253 @@ pub fn perform_counts(
             .map(|(n, _)| *n)
             .collect();
         for n in at {
-            let Some(&(b, blk, once, each)) = fv.perform_sites.get(&(n, e.clone())) else {
+            let Some((b, blk, c)) = fv.perform_sites.get(&(n, e.clone())) else {
                 known = false;
                 continue;
             };
-            many |= !once;
-            sites.push((b, blk));
-            if each {
-                sure.entry(b).or_default().insert(blk);
+            many |= !c.once;
+            sites.push((*b, *blk));
+            counts.push(c);
+            if c.sure {
+                sure.entry(*b).or_default().insert(*blk);
             }
         }
         // A task of the body can perform the effect too, at no site.
         known &= !fv.task_effects.contains(e);
         if !known || many || one_path(ir, &sites) || sites.iter().any(|&x| in_loop(ir, x)) {
-            again.insert(e.clone());
+            out.again.insert(e.clone());
         }
+        // The blocks of `entry` with a site that performs the effect each
+        // time before it can abort.
+        let early_at: std::collections::BTreeSet<weft_ir::BlockId> = sites
+            .iter()
+            .zip(&counts)
+            .filter(|((b, _), c)| *b == entry && c.sure && c.early)
+            .map(|((_, blk), _)| *blk)
+            .collect();
+        if !known
+            || ir
+                .body(entry)
+                .is_none_or(|b| aborts_or_returns_without(b, sums, &early_at))
+        {
+            out.late.insert(e.clone());
+        }
+        // The blocks of `entry` with a site that performs the effect two
+        // times each time.
+        let twice_at: std::collections::BTreeSet<weft_ir::BlockId> = sites
+            .iter()
+            .zip(&counts)
+            .filter(|((b, _), c)| *b == entry && c.sure && c.twice)
+            .map(|((_, blk), _)| *blk)
+            .collect();
         let sure = sure_blocks(ir, entry, sure);
         if !known || ir.body(entry).is_none_or(|b| returns_without(b, &sure)) {
-            skips.insert(e.clone());
+            out.skips.insert(e.clone());
+        }
+        if !known
+            || ir
+                .body(entry)
+                .is_none_or(|b| !twice_each(b, &sure, &twice_at))
+        {
+            out.under_two.insert(e.clone());
+        }
+        if !known || counts.iter().any(|c| c.order.is_none()) {
+            out.unordered.insert(e.clone());
+            continue;
+        }
+        // A site after a block that performs the effect each time does not
+        // perform it first.
+        for (i, c) in counts.iter().enumerate() {
+            let Some(o) = &c.order else {
+                continue;
+            };
+            let x = sites.get(i).copied();
+            let looped = x.is_none_or(|x| in_loop(ir, x));
+            let later = looped
+                || sites
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &y)| j != i && x.is_none_or(|x| before(ir, x, y)));
+            let earlier = looped
+                || sites
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &y)| j != i && x.is_none_or(|x| before(ir, y, x)));
+            let first = x.is_none_or(|x| can_be_first(ir, entry, &sure, x));
+            let op = |op: u32| (e.clone(), op);
+            if first {
+                out.firsts.extend(o.first.iter().map(|&k| op(k)));
+            }
+            out.leads.extend(o.lead.iter().map(|&k| op(k)));
+            out.follows.extend(o.follow.iter().map(|&k| op(k)));
+            if later {
+                out.leads.extend(o.all().map(op));
+            }
+            if earlier {
+                out.follows.extend(o.all().map(op));
+            }
         }
     }
-    (again, skips)
+    out
+}
+
+/// True if a normal path of body `entry` from its entry reaches a `Return`.
+///
+/// A path stops at a perform of `Fail` through the row (a clause of
+/// `Fail.fail` cannot resume, W0504), at a perform whose local clause has
+/// no `resume` (`clause::perform_never_returns`), and at a call of a
+/// function whose summary never returns (`Summary::no_return`).
+pub fn body_returns(ir: &weft_ir::Program, tys: &TyTable, sums: &Summaries, entry: BodyId) -> bool {
+    let Some(b) = ir.body(entry) else {
+        return true;
+    };
+    let stops = |t: &TermKind| match t {
+        TermKind::Perform {
+            cap: weft_ir::CapOperand::Row(e),
+            ..
+        } => tys
+            .effects()
+            .get(e.index())
+            .is_some_and(|d| d.identity == "Fail"),
+        TermKind::Call {
+            callee: Callee::Fn(g, _),
+            ..
+        } => sums.get(*g).is_ok_and(|s| s.no_return),
+        _ => super::clause::perform_never_returns(ir, entry, t),
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![b.entry];
+    while let Some(id) = work.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(blk) = b.blocks.get(id.index()) else {
+            continue;
+        };
+        if blk.cleanup || stops(&blk.term.kind) {
+            continue;
+        }
+        if matches!(blk.term.kind, TermKind::Return) {
+            return true;
+        }
+        work.extend(blk.term.kind.normal_successors());
+    }
+    false
+}
+
+/// True if site `x` (a body and a block) can run before each block of
+/// `sure` of body `entry` on a path: a path from the entry of `entry` to the
+/// block of `x` (or of the `handle` or `scope` that runs it) goes through
+/// no other block of `sure`. A site whose place the function does not find,
+/// or in no body that `entry` runs, can be first.
+fn can_be_first(
+    ir: &weft_ir::Program,
+    entry: BodyId,
+    sure: &std::collections::BTreeSet<weft_ir::BlockId>,
+    x: (weft_ir::BodyId, weft_ir::BlockId),
+) -> bool {
+    let Some(at) =
+        site_chain(ir, x).and_then(|c| c.iter().find(|(b, _)| *b == entry).map(|&(_, blk)| blk))
+    else {
+        return true;
+    };
+    let Some(b) = ir.body(entry) else {
+        return true;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![b.entry];
+    while let Some(id) = work.pop() {
+        if id == at {
+            return true;
+        }
+        if !seen.insert(id) || sure.contains(&id) {
+            continue;
+        }
+        let Some(blk) = b.blocks.get(id.index()) else {
+            continue;
+        };
+        if blk.cleanup {
+            continue;
+        }
+        work.extend(blk.term.kind.normal_successors());
+    }
+    false
+}
+
+/// True if a normal path of body `b` from its entry reaches a `Return` or a
+/// terminator that can abort with no block of `blocks` on it. A call of a
+/// function whose summary in `sums` has no abort cannot abort.
+fn aborts_or_returns_without(
+    b: &weft_ir::Body,
+    sums: &Summaries,
+    blocks: &std::collections::BTreeSet<weft_ir::BlockId>,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![b.entry];
+    while let Some(id) = work.pop() {
+        if !seen.insert(id) || blocks.contains(&id) {
+            continue;
+        }
+        let Some(blk) = b.blocks.get(id.index()) else {
+            continue;
+        };
+        if blk.cleanup {
+            continue;
+        }
+        let t = &blk.term.kind;
+        let aborts = match t {
+            TermKind::Call {
+                callee: Callee::Fn(g, _),
+                ..
+            } => sums.get(*g).map_or(true, |s| !s.aborts.is_empty()),
+            _ => t.can_abort(),
+        };
+        if aborts || matches!(t, TermKind::Return) {
+            return true;
+        }
+        work.extend(t.normal_successors());
+    }
+    false
+}
+
+/// True if each normal path of body `b` from its entry to a `Return` goes
+/// through two blocks of `sure`, or through a block of `twice`. A block of
+/// `twice` must be a block of `sure`.
+fn twice_each(
+    b: &weft_ir::Body,
+    sure: &std::collections::BTreeSet<weft_ir::BlockId>,
+    twice: &std::collections::BTreeSet<weft_ir::BlockId>,
+) -> bool {
+    // The blocks of `sure` on each path to a `Return`.
+    let each: Vec<weft_ir::BlockId> = sure
+        .iter()
+        .copied()
+        .filter(|&x| !returns_without(b, &[x].into()))
+        .collect();
+    each.len() >= 2 || each.iter().any(|x| twice.contains(x))
+}
+
+/// True if a path runs site `a` and then site `b` (a body and the block of
+/// its run node). Two sites at one block are on one path in each order. A
+/// site whose place in the bodies the function does not find comes before
+/// and after each other site.
+fn before(
+    ir: &weft_ir::Program,
+    a: (weft_ir::BodyId, weft_ir::BlockId),
+    b: (weft_ir::BodyId, weft_ir::BlockId),
+) -> bool {
+    let (Some(ca), Some(cb)) = (site_chain(ir, a), site_chain(ir, b)) else {
+        return true;
+    };
+    let common = ca.iter().find_map(|&(body, x)| {
+        cb.iter()
+            .find(|(c, _)| *c == body)
+            .map(|&(_, y)| (body, x, y))
+    });
+    let Some((body, x, y)) = common else {
+        return true;
+    };
+    x == y || reaches(ir, body, x, y)
 }
 
 /// The blocks of body `entry` that perform an effect on each path that
@@ -1884,9 +2155,22 @@ pub fn closure(
     }
     out.aborts.extend(aborts.iter().cloned());
     let names: BTreeSet<String> = facts.escapes_at.iter().map(|(_, e)| e.clone()).collect();
-    let (again, skips) = perform_counts(ir, facts, (body, usize::MAX), fv, &names);
-    out.perform_once = names.difference(&again).cloned().collect();
-    out.perform_sure = names.difference(&skips).cloned().collect();
+    let counts = perform_counts((ir, sums), facts, (body, usize::MAX), fv, &names);
+    let inf = Inferred {
+        named: names,
+        again: counts.again,
+        skips: counts.skips,
+        under_two: counts.under_two,
+        unordered: counts.unordered,
+        late: counts.late,
+        // A closure body can return: `no_return` is only for functions.
+        returns: true,
+        firsts: counts.firsts,
+        leads: counts.leads,
+        follows: counts.follows,
+        ..Inferred::default()
+    };
+    super::sig::count_parts(&mut out, &inf);
     // A perform through a captured capability (plan stage F16): an
     // operation of the handler of the capability, whose clause runs at the
     // node that runs the closure.

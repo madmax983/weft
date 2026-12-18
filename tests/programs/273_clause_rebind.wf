@@ -24,6 +24,12 @@ fn has(o: &Option<Tx>) -> bool { match o { Some(x) => true, None => false } }
 effect Tick { fn tick() }
 fn note_nested() / Note { handle Tick { fn tick() { resume(()) } } in { note(1); tick() } }
 fn note_or_tick() / Note { handle Tick { fn tick() { () } } in { tick(); note(1) } }
+fn finish_swap_swap() / Ops { finish(); swap(); swap() }
+fn note_fail() / Note, fail { note(1); fail("x") }
+fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
+fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
+linear struct Raw { id: u64 }
+fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
 
 // The clause consumes `t` and binds a new value. The site consumes it.
 fn rebind() {
@@ -164,16 +170,76 @@ fn call_maybe_moves(c: bool) {
 }   //~ W0601
 
 // The callee performs `swap`, then `finish`, at one call. `swap` consumes
-// `t`, and then `finish` reads it. The checker counts the performs of the
-// effect, not of each operation: it also finds a path where no run
-// consumes `t` (W0601).
+// `t`, and then `finish` reads it.
 fn call_seq_reads() {
     let t = Some(begin(1))
     handle Ops {
         fn swap() { consume_option(t); resume(()) }
         fn finish() { print(has(&t)); resume(()) }
     } in { swap_then_finish() }   //~ W0302
+}
+
+// Clean: the callee performs `swap`, then `finish`. The order of the
+// operations is known: `swap` runs first and consumes `t`, and `finish`
+// runs after it.
+fn call_seq_moves() {
+    let t = Some(begin(1))
+    handle Ops {
+        fn swap() { consume_option(t); resume(()) }
+        fn finish() { print(0); resume(()) }
+    } in { swap_then_finish() }
+}
+
+// The callee performs `finish`, then `swap` two times: the second `swap`
+// consumes `t` again.
+fn call_seq_twice_moves() {
+    let t = Some(begin(1))
+    handle Ops {
+        fn swap() { consume_option(t); resume(()) }
+        fn finish() { print(0); resume(()) }
+    } in { finish_swap_swap() }   //~ W0302
+}
+
+// Clean: the callee performs `note` and then fails. The failure leaves the
+// function, so the code after the call does not run.
+fn call_fails_out() / fail {
+    let t = begin(1)
+    handle Note { fn note(x) { print(x); resume(()) } } in { note_fail() }
+    rollback(t)
+}
+
+// Clean: the callee performs `note` and then fails to a local handler. The
+// clause runs before the failure, and it consumes `t`.
+fn call_fails_in() {
+    let t = begin(1)
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Note { fn note(x) { rollback(t); resume(()) } } in { note_fail() }
+    }
+}
+
+// The callee can fail before it performs `note`: `t` can be live after
+// the local handler of `Fail`.
+fn call_fails_first(c: bool) {
+    let t = begin(1)
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Note { fn note(x) { rollback(t); resume(()) } } in { fail_note(c) }
+    }
 }   //~ W0601
+
+// The callee performs `swap`, then `finish`, and then fails past the
+// function. `finish` gives `r` a value with no `on abort`: the failure
+// cannot finish it (W0602). The new value after the move is an overwrite
+// at the call too (W0601, a false positive of the run of a clause that
+// binds a moved value).
+fn call_seq_fails_raw() / fail {
+    let r = Some(Raw { id: 1 })
+    drop_raw(r)
+    handle Ops {
+        fn swap() { print(0); resume(()) }
+        fn finish() { r = Some(Raw { id: 2 }); resume(()) }   //~ W0602
+    } in { swap_finish_fail() }   //~ W0601
+    drop_raw(r)
+}
 
 // Clean: the clause calls the `once` closure `k`, and then binds a new
 // `once` closure to it. The site calls the new closure.
@@ -216,6 +282,9 @@ fn call_nested_stops() {
 
 fn main() {
     call_nested_moves()
+    call_seq_moves()
+    call_fails_in()
+    handle Fail { fn fail(m) { print(m) } } in { call_fails_out() }
     call_twice_renews()
     once_renewed()
     moved_renewed()

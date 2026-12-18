@@ -3797,7 +3797,8 @@ impl Frames {
     }
 
     /// True if the terminator of block `block` of body `body` is a perform
-    /// whose clause has no `resume`: it has no normal successor.
+    /// whose clause has no `resume`, or a call of a function that never
+    /// returns (`Summary::no_return`): it has no normal successor.
     pub fn no_return(&self, body: BodyId, block: BlockId) -> bool {
         self.noreturn.contains(&(body, block))
     }
@@ -3828,7 +3829,9 @@ impl Frames {
                     continue;
                 }
                 let block = BlockId(u32::try_from(i).unwrap_or(u32::MAX));
-                if crate::analysis::clause::perform_never_returns(p, body, &blk.term.kind) {
+                if crate::analysis::clause::perform_never_returns(p, body, &blk.term.kind)
+                    || call_never_returns(sums, &blk.term.kind)
+                {
                     self.noreturn.insert((body, block));
                 }
                 // A call that runs a clause of a local handler while a task
@@ -4389,6 +4392,18 @@ impl Weights<'_> {
             blk = BlockId(u32::try_from(i).unwrap_or(u32::MAX));
         }
         2
+    }
+}
+
+/// True if terminator `t` is a call of a function whose summary in `sums`
+/// never returns (`Summary::no_return`, track P).
+fn call_never_returns(sums: &Summaries, t: &TermKind) -> bool {
+    match t {
+        TermKind::Call {
+            callee: Callee::Fn(g, _),
+            ..
+        } => sums.get(*g).is_ok_and(|s| s.no_return),
+        _ => false,
     }
 }
 

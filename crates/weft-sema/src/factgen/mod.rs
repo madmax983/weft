@@ -3214,6 +3214,7 @@ fn merge_handlers(
     into.perform_counts.append(&mut from.perform_counts);
     into.maybe_runs.append(&mut from.maybe_runs);
     into.repeat_runs.append(&mut from.repeat_runs);
+    into.certain_runs.append(&mut from.certain_runs);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);
@@ -6896,9 +6897,9 @@ fn perform_sites(
         table.iter().map(|(k, n)| (*n, *k)).collect();
     hx.perform_counts
         .iter()
-        .filter_map(|((n, e), &(once, sure))| {
+        .filter_map(|((n, e), c)| {
             keys.get(n)
-                .map(|k| ((*n, e.clone()), (k.body, k.block, once, sure)))
+                .map(|k| ((*n, e.clone()), (k.body, k.block, c.clone())))
         })
         .collect()
 }
