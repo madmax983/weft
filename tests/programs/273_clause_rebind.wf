@@ -21,6 +21,9 @@ fn note_maybe(c: bool) / Note { if c { note(1) } }
 fn swap_then_finish() / Ops { swap(); finish() }
 fn count(v: Vec<u64>) { print(v.len()) }
 fn has(o: &Option<Tx>) -> bool { match o { Some(x) => true, None => false } }
+effect Tick { fn tick() }
+fn note_nested() / Note { handle Tick { fn tick() { resume(()) } } in { note(1); tick() } }
+fn note_or_tick() / Note { handle Tick { fn tick() { () } } in { tick(); note(1) } }
 
 // The clause consumes `t` and binds a new value. The site consumes it.
 fn rebind() {
@@ -196,7 +199,23 @@ fn once_after_resume() {
     handle Note { fn note(x) { k(); resume(()); let b: Vec<u64> = Vec.new(); k = || count(b) } } in { note(1); k() }   //~ W0502
 }
 
+// Clean: the callee performs `note` in a handled body. Each clause of that
+// handler resumes, so the body always runs to its end. The clause runs one
+// time at the call, and it consumes `t`.
+fn call_nested_moves() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { note_nested() }
+}
+
+// The clause of `tick` does not resume. The handled body stops before
+// `note`, so `t` can be live after the call.
+fn call_nested_stops() {
+    let t = begin(1)
+    handle Note { fn note(x) { rollback(t); resume(()) } } in { note_or_tick() }
+}   //~ W0601
+
 fn main() {
+    call_nested_moves()
     call_twice_renews()
     once_renewed()
     moved_renewed()

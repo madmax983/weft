@@ -891,7 +891,8 @@ pub fn perform_counts(
     let mut skips = std::collections::BTreeSet::new();
     for e in names {
         let mut sites = Vec::new();
-        let mut sure = std::collections::BTreeSet::new();
+        let mut sure: BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>> =
+            BTreeMap::new();
         let mut known = true;
         let mut many = false;
         // Two nodes of one block (a call that runs again at its `Ret`) are
@@ -911,8 +912,8 @@ pub fn perform_counts(
             };
             many |= !once;
             sites.push((b, blk));
-            if each && b == entry {
-                sure.insert(blk);
+            if each {
+                sure.entry(b).or_default().insert(blk);
             }
         }
         // A task of the body can perform the effect too, at no site.
@@ -920,11 +921,71 @@ pub fn perform_counts(
         if !known || many || one_path(ir, &sites) || sites.iter().any(|&x| in_loop(ir, x)) {
             again.insert(e.clone());
         }
+        let sure = sure_blocks(ir, entry, sure);
         if !known || ir.body(entry).is_none_or(|b| returns_without(b, &sure)) {
             skips.insert(e.clone());
         }
     }
     (again, skips)
+}
+
+/// The blocks of body `entry` that perform an effect on each path that
+/// returns, from the sure sites `sure` (a body and its blocks).
+///
+/// A site in a scope body or in a handled body counts in the body around
+/// it, at the block of its `scope` or `handle` (review of #335), if each
+/// normal path of the inner body to a `Return` goes through a sure site.
+/// For a handled body, each clause of its handler must also resume on each
+/// path to its `Return` ([`resumes_each_time`]): a clause that does not
+/// resume stops the handled body before its sites. A site in a body of
+/// another kind (a closure, a clause) does not count.
+fn sure_blocks(
+    ir: &weft_ir::Program,
+    entry: BodyId,
+    mut sure: BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>>,
+) -> std::collections::BTreeSet<weft_ir::BlockId> {
+    for _ in 0..=ir.bodies.len() {
+        let mut changed = false;
+        let inner: Vec<BodyId> = sure.keys().copied().filter(|b| *b != entry).collect();
+        for b in inner {
+            let Some(body) = ir.body(b) else {
+                continue;
+            };
+            let blocks = sure.get(&b).cloned().unwrap_or_default();
+            if returns_without(body, &blocks) {
+                continue;
+            }
+            let whole = match body.kind {
+                weft_ir::BodyKind::Handled(h) => ir
+                    .handlers
+                    .get(h.index())
+                    .is_some_and(|d| d.clauses.iter().all(|&(_, c)| resumes_each_time(ir, c))),
+                weft_ir::BodyKind::Scope(_) => true,
+                _ => false,
+            };
+            let (true, Some(up)) = (whole, body.parent) else {
+                continue;
+            };
+            let Some(at) = nest_block(ir, up, body.kind) else {
+                continue;
+            };
+            changed |= sure.entry(up).or_default().insert(at);
+        }
+        if !changed {
+            break;
+        }
+    }
+    sure.remove(&entry).unwrap_or_default()
+}
+
+/// True if clause body `cb` resumes on each normal path to its `Return`.
+///
+/// The clause must not land (`clause::lands`): a path with no resume point
+/// of the clause itself, and no `scope` whose scope body resumes on each of
+/// its paths (review of #336: a resume on one branch of a scope body is not
+/// enough).
+fn resumes_each_time(ir: &weft_ir::Program, cb: BodyId) -> bool {
+    ir.body(cb).is_some() && !super::clause::lands(ir, cb)
 }
 
 /// True if one path runs two of the run sites `sites` (a body and the block
@@ -979,7 +1040,7 @@ fn site_chain(
     ir: &weft_ir::Program,
     x: (weft_ir::BodyId, weft_ir::BlockId),
 ) -> Option<Vec<(weft_ir::BodyId, weft_ir::BlockId)>> {
-    use weft_ir::{BodyKind, TermKind};
+    use weft_ir::BodyKind;
     let mut out = vec![x];
     let mut at = x.0;
     for _ in 0..=ir.bodies.len() {
@@ -987,19 +1048,30 @@ fn site_chain(
         let (Some(up), BodyKind::Handled(_) | BodyKind::Scope(_)) = (b.parent, b.kind) else {
             return Some(out);
         };
-        let site = ir.body(up)?;
-        let pos = site
-            .blocks
-            .iter()
-            .position(|blk| match (b.kind, &blk.term.kind) {
-                (BodyKind::Handled(h), TermKind::Handle { handler, .. }) => *handler == h,
-                (BodyKind::Scope(k), TermKind::Scope { scope, .. }) => *scope == k,
-                _ => false,
-            })?;
-        out.push((up, weft_ir::BlockId(u32::try_from(pos).ok()?)));
+        out.push((up, nest_block(ir, up, b.kind)?));
         at = up;
     }
     None
+}
+
+/// The block of body `up` whose `handle` or `scope` terminator runs the
+/// inner body of kind `kind` (a handled body or a scope body).
+fn nest_block(
+    ir: &weft_ir::Program,
+    up: BodyId,
+    kind: weft_ir::BodyKind,
+) -> Option<weft_ir::BlockId> {
+    use weft_ir::BodyKind;
+    let pos = ir
+        .body(up)?
+        .blocks
+        .iter()
+        .position(|blk| match (kind, &blk.term.kind) {
+            (BodyKind::Handled(h), TermKind::Handle { handler, .. }) => *handler == h,
+            (BodyKind::Scope(k), TermKind::Scope { scope, .. }) => *scope == k,
+            _ => false,
+        })?;
+    Some(weft_ir::BlockId(u32::try_from(pos).ok()?))
 }
 
 /// True if a path of body `body` goes from the terminator of block `from` to
