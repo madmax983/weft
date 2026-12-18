@@ -1864,14 +1864,27 @@ pub fn main(
                 // How many times the callee performs the effect. A second
                 // summary at the node that performs it too can perform it
                 // again.
-                let c = (
-                    sum.perform_once.contains(&pf.effect),
-                    sum.perform_sure.contains(&pf.effect),
-                );
+                let c = super::clause::SiteCount {
+                    once: sum.perform_once.contains(&pf.effect),
+                    sure: sum.perform_sure.contains(&pf.effect),
+                    twice: sum.perform_twice.contains(&pf.effect),
+                    early: sum.perform_early.contains(&pf.effect),
+                    order: sum.perform_order.get(&pf.effect).cloned(),
+                    abort_by: sum
+                        .aborts
+                        .iter()
+                        .map(|a| match a {
+                            super::summary::Abort::Perform(q) if q.cap == CapIface::Row => {
+                                Some(q.effect.clone())
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                };
                 cx.hx
                     .perform_counts
                     .entry((n, pf.effect.clone()))
-                    .and_modify(|x| *x = (false, x.1 && c.1))
+                    .and_modify(|x| x.add(&c))
                     .or_insert(c);
                 if sum.row_only.contains(&pf.effect) {
                     cx.hx.row_only_at.insert((n, pf.effect.clone()));

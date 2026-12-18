@@ -147,8 +147,10 @@ use weft_sema::Options;
 /// Program 273 (a clause that moves a value of the site and binds a new
 /// value to it) brought in its 39 bodies. Its cases of clauses that a
 /// callee runs zero times or more than once brought in 24 more. Its cases
-/// of a callee that performs in a handled body brought in 8 more.
-const BORROWING_BODIES: usize = 5116;
+/// of a callee that performs in a handled body brought in 8 more. Its cases
+/// of the order of the operations at a call and of callees that do not
+/// return brought in 28 more.
+const BORROWING_BODIES: usize = 5144;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -187,8 +189,9 @@ const BORROWING_BODIES: usize = 5116;
 /// A clause that gives a value of the site back at its end brought in 25
 /// bodies of program 273, and its cases of clauses that a callee runs zero
 /// times or more than once 20 more, and its cases of a callee that
-/// performs in a handled body 7 more.
-const EFFECTS_BODIES: usize = 5319;
+/// performs in a handled body 7 more, and its cases of the order of the
+/// operations at a call and of callees that do not return 23 more.
+const EFFECTS_BODIES: usize = 5342;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -200,8 +203,9 @@ const EFFECTS_BODIES: usize = 5319;
 /// with W0302 or W0502 of a linear value, two with the second and the
 /// third rules of W0503. The capture of a continuation (plan stage F16)
 /// moved one clause with W0502 here. The bad cases of
-/// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one.
-const EFFECTS_BY_MODEL: usize = 213;
+/// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one. The bad
+/// cases of program 273 of the order of the operations at a call add two.
+const EFFECTS_BY_MODEL: usize = 215;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
@@ -281,8 +285,10 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more (as for `BORROWING_BODIES`).
 /// Program 273 brought in 24 more (as for `EFFECTS_BODIES`), and 20 more
 /// with its cases of clauses that a callee runs zero times or more than once,
-/// and 7 more with its cases of a callee that performs in a handled body.
-const PROVED_BODIES: usize = 4840;
+/// and 7 more with its cases of a callee that performs in a handled body,
+/// and 23 more with its cases of the order of the operations at a call and
+/// of callees that do not return.
+const PROVED_BODIES: usize = 4863;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -336,8 +342,10 @@ const PROVED_BODIES: usize = 4840;
 /// captures,
 /// and twelve of program 273, and eight more of its cases of clauses that
 /// a callee runs zero times or more than once, and three more of its cases
-/// of a callee that performs in a handled body).
-const PROVED_FUNCTIONS: usize = 2401;
+/// of a callee that performs in a handled body, and ten more of its cases
+/// of the order of the operations at a call and of callees that do not
+/// return).
+const PROVED_FUNCTIONS: usize = 2411;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

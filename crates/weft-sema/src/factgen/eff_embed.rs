@@ -234,6 +234,15 @@ pub fn eff_mirrors(
         }
     }
     let kont_makes = kont_makes(p, &keys);
+    let mut dead = vec![true; f.nodes.len()];
+    let mut work: Vec<usize> = entries.iter().map(|&(_, n)| n).collect();
+    while let Some(a) = work.pop() {
+        match dead.get_mut(a) {
+            Some(d) if *d => *d = false,
+            _ => continue,
+        }
+        work.extend(all.get(a).map_or(&[][..], Vec::as_slice));
+    }
     let cfg = Cfg {
         succs,
         all,
@@ -243,6 +252,7 @@ pub fn eff_mirrors(
         keys,
         sites,
         kont_makes,
+        dead,
     };
     let ix = Index::new(f);
     let mut out = Vec::with_capacity(entries.len());
@@ -465,6 +475,10 @@ struct Cfg {
     sites: Vec<Site>,
     /// The nodes that make a closure with a `Kont` capture ([`kont_makes`]).
     kont_makes: Vec<bool>,
+    /// The nodes that no search from an entry reaches along each edge (the
+    /// code after a call of a function that never returns, track P). No run
+    /// gets there: the facts at these nodes do not count.
+    dead: Vec<bool>,
 }
 
 /// The nodes of the keys `keys` that make a closure with a `Kont` capture:
@@ -1216,10 +1230,14 @@ fn one_body(
     // change of the value by another body.
     let copies = nodes.iter().any(|&n| flag(&ix.multi, n));
     let copy_here = |n: usize| copies && flag(&cfg.copy, n);
+    let dead = |n: usize| flag(&cfg.dead, n);
     let outside_at = |v: usize, n: usize| {
         let Some(&h) = home.get(&v) else {
             return false;
         };
+        if dead(n) {
+            return false;
+        }
         match fs.at(n) {
             Some(fi) => !fs.inside(fi, h),
             None => !value_node(n),
@@ -1234,8 +1252,9 @@ fn one_body(
     // `eff_moves_rest` checks W0302 there on the facts (the value has no
     // slot in the clause body). If the check fails on the mirror, the body
     // is out with the reason of before.
-    let moved_elsewhere =
-        |v: usize, n: usize| home.contains_key(&v) && fs.at(n).is_none() && !value_node(n);
+    let moved_elsewhere = |v: usize, n: usize| {
+        home.contains_key(&v) && fs.at(n).is_none() && !value_node(n) && !dead(n)
+    };
     let mut moved_any = false;
     let mut rebound_any = false;
     let outside = f
@@ -1269,7 +1288,7 @@ fn one_body(
     // value stays out.
     let used_elsewhere = f.uses.iter().any(|&(v, n)| {
         let (v, n) = (v.index(), n.index());
-        home.contains_key(&v) && fs.at(n).is_none() && !value_node(n)
+        home.contains_key(&v) && fs.at(n).is_none() && !value_node(n) && !dead(n)
     });
     let used_outside = f.uses.iter().any(|&(v, n)| {
         let (v, n) = (v.index(), n.index());

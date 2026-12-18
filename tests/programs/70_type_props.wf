@@ -58,11 +58,12 @@ fn guarded() / fail {
 }
 
 // A `Vec` with no written type gets its element type later in the body.
+// `risky` never returns, so no path gets to the end of the body.
 fn bare_vec() / fail {
     let v = Vec.new()
     v.push(Tok { id: 6 })
     risky()   //~ W0602
-}   //~ W0601
+}
 fn bare_vec_ok() -> Vec<Tok> {
     let v = Vec.new()
     v.push(mint())

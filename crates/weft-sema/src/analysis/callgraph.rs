@@ -216,6 +216,13 @@ fn stated(
     out.held_results.clone_from(&body.held_results);
     out.again.clone_from(&body.again);
     out.skips.clone_from(&body.skips);
+    out.under_two.clone_from(&body.under_two);
+    out.unordered.clone_from(&body.unordered);
+    out.returns = body.returns;
+    out.late.clone_from(&body.late);
+    out.firsts.clone_from(&body.firsts);
+    out.leads.clone_from(&body.leads);
+    out.follows.clone_from(&body.follows);
     out
 }
 

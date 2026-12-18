@@ -16917,6 +16917,153 @@ Program 273 has new cases: `call_nested_moves` (clean) and
 `call_nested_stops` (W0601). Coverage: borrowing 5116, effects 5319, both
 4840, functions 2401, the soundness gap 0. 0 disagreements.
 
+### The order of the operations at a call, and callees that do not return (track P)
+
+The differential test `crates/weft-cli/tests/clause_values.rs` found 719
+false positives on main 80b9fed3, and 0 holes. This change removes 193 of
+them, and closes a hole of main that a new shape of the test finds.
+
+A hole of main (#335). A callee that performs an operation and runs a
+function value that performs another operation of the effect
+(`fn run_two(f: fn()) / Ops { one(); f() }`) has a count of one perform:
+the summary of the callee does not see the run of `f`. The run of the
+function value applies at the `Ret` node of the call, and `call_clauses`
+read only the count at `Main`. So each clause ran once, at `Main`, and a
+second move of a value of the site was lost. The new shape `seqparam` of
+the test found 5 holes on main (`live_seqparam_move_move_leave`, ...).
+Now `call_clauses` adds the count of the `Ret` node of the call to the
+count of `Main` (`SiteCount::add`: the call performs the effect more
+than once, in each order). Program 273 has the case
+`call_param_moves` (W0302).
+
+The order of the operations. Before, the counts of a callee were for each
+effect: for `one(); two()` the clauses of `one` and `two` both ran at
+`Main` and again at `Ret`, and the run at `Ret` could be no run. Now each
+summary has, for each effect, the order of its operations
+(`Summary::perform_order`, `OpOrder` in `analysis/summary.rs`):
+
+- `first`: the operations that can be the first perform of the effect on
+  a path;
+- `lead`: the operations that a perform of the effect can come after;
+- `follow`: the operations that can come after a perform of the effect.
+
+For each pair of performs on one path, the first is in `lead` and the
+second is in `follow`. `perform_counts` (`analysis/summarize.rs`) gets the
+sets from the sites. A perform gives `first = {op}`. A site adds its sets.
+Its operations go to `lead` if a path goes from it to a site (also itself,
+in a loop), and to `follow` if a path goes to it from a site
+(`before`). Its `first` stays only if a path from the entry gets to it
+through no block that performs the effect each time (`can_be_first`). A
+site with no order makes the effect `unordered` (each operation can be
+first, lead and follow).
+
+`call_clauses` (`factgen/handlers.rs`) runs at `Main` only the clauses of
+the operations of `first` and `lead`, and at `Ret` only the clauses of
+`follow`. Each pair of runs on a path is a pair (`Main`, `Ret`), as before.
+A `multi` resume or a re-entry still runs each clause at each node. So does
+a call where the operation of a clause is not in the order: the call can
+perform it in another way (a function value that it runs, an operation that
+a handler in the callee passes on). A new
+part `perform_twice` says that the callee performs the effect two times or
+more on each path that returns (two blocks of the body on each such path,
+or one block whose site performs it two times): then the run at `Ret` is
+not a maybe run.
+
+A callee that can abort leaves the call after `Main`
+(`nodes::abort_phases`). The state there can be after any operation, so a
+clause that is not in `first` or `lead` runs at `Main` too
+(`aborts_after_run`). Two exceptions: the callee aborts only through a
+perform of the effect of the handler, and each clause of the handler
+resumes (`clause::lands`); or each destination of the abort is past the
+function, the clause cannot abort (`clause_may_abort`), and it gives no
+new value to a value of the site that an abort cannot finish
+(`writes_site`: a linear type with no `on abort`, a function value, a
+generic value). Such an abort only finishes live values with `on abort`.
+
+Callees that do not return. A new part `Summary::no_return`: each path of
+the body performs `fail` through the row (a clause of `Fail.fail` cannot
+resume, W0504), a perform whose local clause does not resume, or a call of
+a function that never returns (`summarize::body_returns`). The inference
+part `returns` only grows in the fixpoint. A call of such a function has no
+normal successor (`Frames::no_return`, `frames::call_never_returns`), as a
+perform whose clause has no `resume`. The `Ret` node of the call stays: the
+second run of a clause goes there.
+
+The code after such a call is in the facts, but no entry reaches it. The
+mirrors leave it out:
+
+- Borrowing (`embed::unreached_into`): before, only a node with no
+  predecessor whose successors are in the body got a `Nop` node of the
+  mirror. Now each node that no entry reaches (`embed::unreached`) gets
+  one when each of its successors has a node of the mirror, so a chain of
+  such nodes gets in. With no change, `190_closure_tasks`
+  `guard_into_task` had no proof (the edge from the code after `risky()`
+  into the scope body).
+- Effects (`eff_embed`, `Cfg::dead`): a move, a new value or a use of a
+  value of the body at a node that no entry reaches does not put the body
+  out (`SHARED`). With no change, 8 bodies that the checker correctly
+  refuses (`04b_linear_bad` `aborts`, `70_type_props` `tuple_mixed`, ...)
+  went out of the effects model.
+
+Runs before an abort. A new part `Summary::perform_early`: the body
+performs the effect on each path before a terminator that can abort, and
+before it returns (`aborts_or_returns_without`; a call of a function whose
+summary has no abort cannot abort). At a call where the count is sure and
+early, and no clause of the handler can abort, the run at `Main` is certain
+(`Handlers::certain_runs`): a run of another handler at that node (such as
+the clause of a local `Fail` handler that the abort runs) comes after it.
+`split_moves` then keeps a move of all of a variable if each run of the
+certain handler moves it on each path and no other run touches it.
+
+No rule of `spec/weft.dl` changes. No new theorem.
+
+False positives of the test, per callee shape (main 80b9fed3, then this
+change):
+
+| shape | before | after |
+|---|---|---|
+| `seq` (`one(); two()`) | 92 | 73 |
+| `seqfail` (fails to a handler in `case`) | 92 | 87 |
+| `seqfailout` (a `fail` that leaves `case`) | 183 | 54 |
+| `seqinhandle` | 92 | 87 |
+| `oncefail` | 11 | 10 |
+| `maybefail` | 11 | 10 |
+| `oncefailout` | 28 | 2 |
+| `twicefailout` | 14 | 7 |
+| `inclause` | 14 | 14 |
+| all | 719 | 526 |
+
+The other shapes do not change. The new shape `seqparam` (441 programs)
+has 92 false positives and 0 holes (5 holes on main). With it the test has
+3906 programs, 618 false positives, 0 holes. What stays:
+
+- `seq`: most of the 73 are of the same kinds as `work(c)`: an empty value
+  (`t = None`, no `empty_at`), a value that was `None` before, and a new
+  value of a moved value at a run node (`overwrites`, not `rebound_at`).
+- `seqfail`: the abort goes to a local handler, so each clause runs at
+  `Main` for the abort. The precise state there is after one run of
+  `first` or `lead` and then runs of `follow`: an abort edge from `Ret` or
+  a run on the abort path.
+- `seqfailout`: a clause of `follow` that gives a value of the site a new
+  value runs at `Main` for the abort.
+- `inclause`: a site in a clause of another handler has no count
+  (`PerformSites` has no node of a clause copy), so the effect is in
+  `again` and `skips`.
+
+Program 273 has new cases: `call_seq_moves`, `call_fails_out` and
+`call_fails_in` (clean), `call_seq_twice_moves` (W0302),
+`call_fails_first` (W0601) and `call_seq_fails_raw` (W0602; its W0601 is a
+false positive of the new value of a moved value), and `call_param_moves`
+(W0302). `call_seq_reads` loses its W0601. Program 70 `bare_vec` loses its
+W0601: `risky` never returns, so no path gets to the end of the body. The
+W0602 tests of `crates/weft-check/tests/diagnostics.rs` get a `risky` that
+can return, so each of its calls is on a path.
+
+Coverage: borrowing 5144, effects 5342, both 4863, functions 2411, the
+soundness gap 0; the effects model rejects 215 bodies. Only program 273
+brings in bodies (28 to borrowing, 23 to effects and both, 10 functions).
+0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
