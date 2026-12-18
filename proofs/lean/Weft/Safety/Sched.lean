@@ -23,7 +23,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       Keeps S S' a ∧ S'.capture.getD a false = true)
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
-    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S') :
+    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
     SleepInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩ := h
@@ -40,7 +41,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     chain_keep ws f.body f.henv hc (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
-      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco,
+      (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
+      (rootFits_re hc (hfr ▸ hro)),
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, hpm, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -63,27 +65,38 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   sleepInv0_keep h (by rw [swState_frames _ hi', swState_frames _ hi, htk])
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1 (own_sw hi' hc' hown) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
+    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
+
+/-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
+no scope, it has no result (it runs, or a `join` took the result), or its result is a value
+of each shape of a task handle. -/
+def ResFits (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
+  t.scope = none ∨ t.result = none ∨ ∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v
 
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
-no cancel, no simulation, a live handle. A child of a scope (M10 part 3) is only in a
+no cancel, no simulation, a handle that the unwinder did not end (a `join` consumes the
+handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
 program where not each body is `Abortable` (so no `Fail` aborts a child). -/
 def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
-  t.handle = .live ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B)
+  t.handle ≠ .aborted ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B) ∧
+    ResFits env tys B t
 
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong
 `PreMove`; no value waits, and the task can be suspended); ready after the timer of its `sleep` woke it (the value `()` waits, the
-stack waits for it: `SleepInv0`); asleep (`SleepInv0`); done with a result and no
-frame; or blocked at a `ScopeWait` (M10 part 3: `StackInv0` at the terminator, which runs
-again when the task wakes). -/
+stack waits for it: `SleepInv0`); asleep (`SleepInv0`); done with no frame (and with a
+result, for a task in no scope: a `join` takes the result of a child); or blocked at a
+`ScopeWait` or a `join` (M10 part 3: `StackInv0` at the terminator, which runs again when
+the task wakes). -/
 def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (S : State) (t : Weft.Sem.Task) : Prop :=
   (t.st = .ready ∧ t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S) ∨
     (t.st = .ready ∧ t.suspended = true ∧ t.wake = some .unit ∧ SleepInv0 env tys B ann S) ∨
     (t.st = .blocked ∧ t.wait = some .sleep ∧ t.suspended = true ∧ t.wake = none ∧
       SleepInv0 env tys B ann S) ∨
-    (t.st = .done ∧ (∃ r, t.result = some r) ∧ S.frames = []) ∨
-    (t.st = .blocked ∧ (∃ sid, t.wait = some (.scope sid)) ∧ t.suspended = true ∧
+    (t.st = .done ∧ (t.scope = none → ∃ r, t.result = some r) ∧ S.frames = []) ∨
+    (t.st = .blocked ∧ ((∃ sid, t.wait = some (.scope sid)) ∨ ∃ j, t.wait = some (.join j)) ∧
+      t.suspended = true ∧
       t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S)
 
 /-- The invariant of task `j`, which does not run. -/

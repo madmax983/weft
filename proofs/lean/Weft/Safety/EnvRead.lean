@@ -653,7 +653,7 @@ theorem env_vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f 
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local s f r a 99999 hinv.top (plain_of_inv hinv ha),
     run_load s a old ho,
-    run_dropVal_flat old s (hflat.flat (vecOf_of_vref hrk) (ownOf_of_vref hrk) (fnOf_of_vref hrk)),
+    run_dropVal_flat old s (hflat.flat (vecOf_of_vref hrk) (ownOf_of_vref hrk) (fnOf_of_vref hrk) (tskOf_of_vref hrk)),
     run_store_cell s a old v ho]
   exact ⟨vref_store_inv hinv r a ha v (.inr hv) hsz, foot_storeCell f s r a v ha⟩
 

@@ -1912,6 +1912,160 @@ each scope are kept) replaces the scope size argument of the frame rules.
   captures). Yield: 711 scalar (was 700), 466 program (no change: the scope bodies
   stop at a `join` or have upvars). Next: a handle destination (`tsk` local) and `join`.
 
+**Design of step 3d.4 (a `spawn` into a task handle local).**
+- *Machine.* With `dest = some ⟨l, []⟩` the step loads the cell of `l`, drops its old
+  value (`dropVal`) and stores `.task t`. A later `Dead l` drops `.task t`: `dropVal`
+  only puts `t` on `droppedTasks` (no field of the invariants reads it), then frees the
+  cell.
+- *Cells that hold a handle.* Today no cell holds `.task t`: `treeBufs` and `freeBufs`
+  give `none` on it, so `OwnInv.tree` excludes it. The step adds:
+  1. `treeBufs (.task _) = some []` (a handle owns no buffer). `freeBufs` stays `none`
+     on a task, so the drop lemmas (`run_dropVal_tree`, `dropCell_free`) keep their
+     form and get a premise `NoTask v` (no task in the value) where they come from
+     `treeBufs`.
+  2. `CellVal` gets a 5th case: `tskOf l ∧ ∃ t, v = .task t`. The other cases have no
+     task (`NoLin`, `Flat`, `.vec`, closures with no task in their owned cells).
+  3. `Dead l` of a handle cell: `run_dead_task` (the drop is `droppedTasks := t :: _`,
+     then `free a`), and `dead_inv` takes the case.
+  4. The end of a frame (`Return`, `return_drop`) drops each own cell with the tree
+     model. The fragment asks that no handle local has a cell at a `Return` (`c.has l
+     = false` for each `tskOf l`), so `return_drop` sees no task. A handle local is not
+     an argument, a capture or a result (`tskOf` is not a kind of the fragment for
+     those).
+  5. `plainL` also asks `!tskOf l`. So a body with a handle local is not `Abortable`,
+     and no unwinding of the first cut meets a live handle (the unwinder would cancel
+     the task: `unwindLin` of `.task`).
+- *Fragment.* `callFrag` accepts `dest = some ⟨l, []⟩` with `tskOf l`, `l ≠ x`, `l ≠
+  y`, and `l` with a cell (`c.has l`). The init state after the terminator has `l`
+  (`edgeOps` of `Spawn` gives `setOps l`), so the frame invariant needs `vals` of a
+  handle local: `ValOk (.tsk k) (.task t)` (already `True`).
+- *Later (join, step 3f).* The handle invariant: a handle local with a value holds
+  `.task t` with `t` a child of a scope that the frame can reach, and the handle of
+  `t` is live and not in `droppedTasks` (`HandleAt`). `join` needs it.
+
+**As built (step 3d.4).** The design changed in these points:
+- *Cells that hold a handle.* `freeBufs` and `NoTask` are not used. `OwnInv.tree` is a
+  disjunction: the cell holds a tree of buffers (as before), or it holds `.task t` and
+  owns no buffer. `own_store` takes this disjunction (`own_store_task`).
+- *`CellVal`.* The 5th case is `tskOf l ∧ ∃ t, v = .task t`. `NoLin (.task t)` is false,
+  so a handle is never in the other cases.
+- *`FrameInv.tsks`* (`TsksAt`, a structure with three fields): `held` (a local with
+  `tskOf` and a value holds `.task t`), `cell` (a cell that holds a task is a cell of a
+  handle local of the frame), `val` (the cell of a handle local holds a flat value or a
+  task). `TsksAt.cast` moves it over a step that keeps the locals and the cells.
+- *Fragment.* Three new fields of `Frag`: `tret` (the result local is not a handle
+  local), `tentry` (no entry local is a handle local; `entryC_noTsk`,
+  `entryCRun_noTsk`), `tedges` (the cell annotation keeps the handle locals on each
+  edge). `plainL` asks `!tskOf l`. `callFrag` accepts `dest = some ⟨l, []⟩` with
+  `tskOf l`, `l ≠ x`, `l ≠ y` and `isEnvL l = false`.
+- *Machine state.* `spawnState` takes the list `ds` of dropped handles
+  (`droppedTasks := ds ++ _`): `[]` with no destination, the old task of the cell with
+  a destination. `Spawned` has `∃ ds`.
+- *The step.* `run_spawn_dest` runs a spawn with a destination in the order "run the
+  task part, then store the handle" (`spawn_dest_comm`, `run_spawnTask`,
+  `run_dropVal_ft`, `storeCell_alloc`). `store_tsk_inv` gives the frame invariant after
+  the store. `spawn_step` proves both forms with one generic part after the store.
+- *A bug of the check.* `Task` is a linear extern type, and `vtyOf` gave `none` for each
+  linear extern before it looked at `lang = Task`. So `tskOf` was always false and the
+  fragment had no handle local. `vtyOf` now looks at `Task` first.
+- *Counts.* 377 theorems; mutations `m10u` to `m10z` (`m10s`, `m6n`, `m7zzc` changed).
+  The yield on the accepted corpus is the same (711 scalar, 466 program): each program
+  with a handle local also has a `join` (`weftir why`: "term join", 17 bodies), which is
+  the next step (3f).
+
+**Design of step 3f (`join`).** `join move h -> dest [next]` reads the handle `.task t`
+of the local `h`. If task `t` is not done, the task blocks (`block (.join t)`) and the
+terminator runs again after the wake. If `t` is done, `h` gets `.moved`, the frame waits
+for `dest`, and `joinDone` consumes the handle and gives the result `v` to the frame
+(`deliver`). A handle that is not live, or a result that is gone, is a fault (not UB).
+The proof needs to know that `v` fits the shape `k` of `dest` (`ValOk k v`). The type of
+`h` is `Task<T>`, and `T` has the shape `k`. The check of `spawn` asks that the result of
+the spawned function has the type `T`. So the hard part is to know, at the `join`, which
+body is the root frame of task `t`. The machine does not keep it: `finishTask` sets the
+frames of the record to `[]`. The design:
+1. *The root of a stack.* The base of `Chain` (the empty list below the bottom frame) is
+   not `True` but `RootFits s b`: if the frames in the record of the current task end
+   with a code frame `g` (`getLast?`), then `g.body = b`. The record of the running
+   task keeps the frames of its last switch (or of its spawn), and its bottom frame does
+   not change while the task runs. So `chain_bottom` gives: the bottom code frame of the
+   stack has the same body as the bottom of the record. A step that keeps the task
+   records and the current task keeps `RootFits` (a new default argument of `chain_keep`,
+   like `ScopesKeep`). For task 0 the record has no frame, so `RootFits` holds.
+2. *The handle invariant.* `FrameInv` has no `Env`, so the frame cannot say which body
+   a task runs. `TsksAt` gets a 4th field `res` with no `Env`: a handle local that
+   holds `.task t` has `s.cur < t` (a child has a larger id than its parent). This fact
+   reads only `s.cur`, so a `spawn` keeps it in the views of the other tasks, and it
+   holds in the state between the store of the handle and the push of the new record.
+   (A first try said "the record of `t` is in a scope that the current task owns". That
+   fact is false in that state, and a new record breaks it in the views of the other
+   tasks.) `ScopesKeep` gets a 4th part `TasksOld`: each task record stays, with its
+   scope. The facts with `Env` are in the task records (`TaskInv`):
+   - `TaskOkN` of a child: if its record ends with a code frame of body `b`, the result
+     local of `b` has each handle shape `K` of the fragment (`RetAll`), and a child that
+     is not done has such a frame. The check of `spawn` asks `RetAll` of each target. In
+     the first cut, this means that all task handles of a program have one shape.
+   - `TaskSt` of a done child: its result is gone (a `join` took it) or `.ok v` with
+     `ValOk K v` for each handle shape `K`.
+3. *The end of a child.* `stack_last` gives the result `v` of the bottom body `b`;
+   `RootFits` says that `b` is the bottom of the record, and `TaskOkN` gives `RetAll b`.
+   So `v` fits each handle shape.
+4. *The `join` steps.* `callFrag` accepts `join move h -> ⟨d, []⟩` with `tskOf h`, a
+   destination of the shape `k` of `h`, and `d ≠ h`. A `join` of a task that is not done
+   is a `Waited` outcome with `wait = some (.join t)`; `TaskSt` case 5 and `WaitHeld`
+   allow it (the task waits for `t`, and `t > cur`). `wakeWaiters` already wakes it. A
+   `join` of a done task is a step of the stack (`stack_join`), like the return of a call.
+5. *Task records.* `TaskOkN` asks `handle ≠ .aborted` in place of `handle = .live` (a
+   `join` sets the handle to `consumed`).
+6. *No deadlock.* A task that waits at a `join` waits for a task with a larger number
+   that is not done: the argument of 3d.2b (`SchedN.live`) applies with no change.
+
+**As built (step 3f).** The design changed in these points:
+- *The handle names a record.* `TsksAt.res` gives `ResT s t`: `s.cur < t`, and the
+  record of `t` is in the task table with a scope (`x.scope ≠ none`). The machine reads
+  the record of `t` at a `join` (`taskOf` of a missing task is UB), so the record must
+  exist. The `spawn` step stores the handle before it pushes the record. So
+  `spawn_step` reads the parent in a virtual state with the new record
+  (`pushT P (vRec sid)`, `Spawn.lean`), and `runInv_spawn` takes `RunBase P`.
+- *A `join` is a step of the scheduler, like `spawn`.* A `join` changes the record of
+  another task (the handle becomes `consumed`, the result goes), so it is not `Calm`.
+  `stack_step` and `task_step` take `¬ AtTask` (`AtSpawn ∨ AtJoin`), and
+  `quantumRoundN` has a branch for each. `Join.lean`: `join_step` gives `Joined` (the
+  frame state `Q` with the old task records, and `s' = {Q with tasks := joinT Q.tasks t}`)
+  or `JWaited` (`jwaitState`, the joined task is not done, `s.cur < t`).
+  `runInv_join` (`RunN.lean`) gives `RunInv` after `Joined`: the records change only by
+  `RecMap` (state, wait and wait number stay), and the joined record stays done
+  (`TaskSt` case 4 allows no result for a child).
+- *`WaitHeld` is a structure.* Field `scope` is the old fact; field `join`: a task that
+  waits for a `join` of `j` has `i < j`, and `j` is not done. `sched_after_blk` is the
+  common proof of `sched_after_wait` and `sched_after_jwait`. `sched_after_end` keeps
+  `join` (a join waiter that stays blocked after the wakes waits for a task that is not
+  done). `SchedN.live` has a 6th case: a join waiter waits for a larger id.
+- *Destinations.* `dest_tail` (`Push.lean`) is the common tail of a terminator that
+  writes a whole destination local; `native_tail` uses it.
+Counts: 395 theorems, 725 bodies in the scalar fragment, 477 in the program fragment
+(157 with a call). Mutations m10ja-m10jd (183). Next by `pwhy`: `term scope` 24,
+`call native run` 17, `call native with_timeout` 10.
+
+**Next after step 3f: upvar locals (lent cells).** `weftir pwhy` now splits `term scope`:
+17 scope bodies stop at an `Upvar` local, and 7 at a scope body that is out for another
+reason. The same block (step C of M9) also keeps many handled bodies out (`handle:
+handled body out`). A body that `Scope` or `Handle` starts gets, for each local of kind
+`Upvar s`, the cell of local `s` of the site frame (`bindsFor`, or a view). So the two
+frames share a cell, and `List.Pairwise Disj s.frames` in `StackInv0` is false. The
+plan (first cut):
+1. *Lent cells.* The site frame waits (`Waits`) while the child runs. Replace the
+   disjointness of the stack by disjointness of a *lent view*: a waiting code frame
+   below a frame of body `b` loses the cells of the locals `s` that `b` names with
+   `Upvar s` (`lentView env`). The site frame invariant reads the same view, so the
+   site does not own a lent cell while it waits.
+2. *Fragment check.* An upvar local has a data kind (`plainKind` of the site local),
+   the same kind in the two bodies, and it is in the init state of the site at the
+   terminator and in the init state of the child at entry and at each `Return` (the
+   child can assign it, but it does not move it).
+3. *Return.* At the `Return` of the child, the lent cells hold values of their kinds
+   (`At` of the child), so the site frame invariant holds again with the full cells.
+4. Views (`.view arr`, M7 part 2) of upvars stay out in the first cut.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -80,8 +80,9 @@ theorem run_unwindExit (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Lis
     simp only [run_bind, run_get]
     split
     · rename_i v hv
-      obtain ⟨hbt, hnd'⟩ := dropCell_free s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
       have hnv : NoLin v := hnl a (List.mem_cons_self ..) v (ht ▸ hv)
+      obtain ⟨hbt, hnd'⟩ := dropCell_free s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
+        hnv.notTask
       simp only [extractLinear, run_bind,
         run_extractLinear_noLin flatDepth deepFuel v t hnv (by decide),
         run_dropVal_free v t _ hbt hnd', List.contains_nil, Bool.not_false, ↓reduceIte,
@@ -185,6 +186,7 @@ theorem gotoC_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Stat
     footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
+    (hfrag.tedges f.block blk c0 hblk hc0 b hs t ht)
 
 /-- The step of a frame in chain mode at the `Goto` that ends a cleanup block of `CFrag`:
 the frame comes to the start of the next cleanup block. -/

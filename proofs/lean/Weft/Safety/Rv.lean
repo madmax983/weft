@@ -135,7 +135,7 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         · cases h
       | some k0 =>
         rw [hk0] at h
-        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0)
+        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0)
         rw [hk0] at hk'
         cases hk'
         exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk h
@@ -279,7 +279,10 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
               · cases h
               · simp [Option.map_eq_some_iff] at h
             · simp at h
-            · simp at h
+            · split at h
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · simp at h
           | false =>
             simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
             split at h
@@ -290,9 +293,12 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 exact ⟨args, d, rfl, hd, hl⟩
             · simp [Option.map_eq_some_iff] at h
             · split at h
-              · cases h
-              · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
-                  (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · split at h
+                · cases h
+                · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+                    (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
@@ -321,7 +327,10 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
               · cases h
               · simp [Option.map_eq_some_iff] at h
             · simp at h
-            · simp at h
+            · split at h
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · simp at h
           | false =>
             simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
             split at h
@@ -332,9 +341,12 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
               obtain ⟨_, _, rfl, _⟩ := h
               exact ⟨args, rfl⟩
             · split at h
-              · cases h
-              · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
-                  (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
+              · generalize List.map (fun x => STy.mk x []) args.toList = L at h
+                rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
+              · split at h
+                · cases h
+                · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
+                    (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 

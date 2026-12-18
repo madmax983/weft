@@ -85,6 +85,7 @@ theorem run_clause_return (env : Env) (cb : Body) (s : State) (f g : Frame) (k :
     (hown : OwnInv (storeCell s a .moved))
     (hcl : ∀ x ∈ ownList (storeCell s a .moved) cb f, IsCell (storeCell s a .moved) x)
     (hnd : (ownList (storeCell s a .moved) cb f).Nodup)
+    (hnt : NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) cb f))
     (hr : s.conts[k]? = some r) (hst : r.st = .fresh) :
     StateT.run (ExceptT.run (execTerm env cb .Return)) s =
       (.ok (), freshDrop (popState (storeCell s a .moved) cb f (.code g :: rest)) k r g rest v) := by
@@ -97,7 +98,7 @@ theorem run_clause_return (env : Env) (cb : Body) (s : State) (f g : Frame) (k :
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f cb hb hown hcl hnd]
+      run_endFrame env _ f cb hb hown hcl hnd hnt]
     rw [run_pop _ (.code f) (.clause k :: .code g :: rest) (by rw [frames_endState]; exact hfr)]
     rfl
   rw [e0]
@@ -227,11 +228,11 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨kv, hkcb, hkl⟩ : ∃ kv, kindOf tys bd bd.ret = some kv ∧ kindOf tys bdg l = some kv := by
     rcases hro with h | ⟨e, hecb, -⟩ | ⟨k1, hkcb, -⟩
     · exact h
-    · rw [hpr.1.1] at hecb; cases hecb
-    · rw [(linOf_own hkcb).1] at hpr; cases hpr.1.2
+    · rw [hpr.1.1.1] at hecb; cases hecb
+    · rw [(linOf_own hkcb).1] at hpr; cases hpr.1.1.2
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
-    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb)
+    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   -- The state after the move of the result and the end of the clause frame.
   have hca : IsCell s a := isCell_top hinv.top ha
@@ -244,7 +245,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   unfold Safe
   rw [run_step_code env s f _ bd blk hfr he hblk]
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkR]
-  rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 hk hrst]
+  rw [run_clause_return env bd s f g k r fs a v hfr he ha hv hown1 hcl1 hnd1 (ownList_noTask hinv a hax (hfrag.noTskAtRet hblk hc0 hkR)) hk hrst]
   show (UnwD env tys B ann _ ∧ Still s _) ∧ OthersStep s _
   have h1h : ∀ x, x ≠ a → (storeCell s a .moved).heap[x]? = s.heap[x]? := fun x hx => by
     rw [heap_storeCell s a x _ hax]; simp [Ne.symm hx]
@@ -330,6 +331,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']
     exact ScopesKeep.of_eq (by show (endState _ _).scopes = _; rw [endState_eq]; rfl)
       (by show (endState _ _).cur = _; rw [endState_eq]; rfl)
+      (.of_eq (by show (endState _ _).tasks = _; rw [endState_eq]; rfl))
+  have hs'r : RootOf s' = RootOf s := by
+    rw [← hs']; show RootOf (endState _ _) = _; unfold RootOf; rw [endState_eq]; rfl
   have hs't : taskFrames s' = taskFrames s := by
     rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
   have hFU : FramesU env s' W :=
@@ -368,6 +372,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
+      (fun h => h.of_eq hs'r)
     rintro j ⟨r', hr', hst', hfr', hm'⟩
     have hjk : k ≠ j := by
       rintro rfl; rw [hk] at hr'; cases hr'; exact hst' hrst
@@ -449,7 +454,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b0, hbc⟩ := hinvg.cell l hcl
   obtain ⟨-, old, ho, hcv⟩ := hinvg.live l b0 hbc
-  have hfo : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)
+  have hfo : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl) (tskOf_of_kind hkl)
   have hlsz : l < ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
       (args.toList.flatMap Operand.initOps)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
@@ -506,7 +511,9 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)
     (by rw [hxs]; show _ = s.frames.tail; rw [hfr]; rfl) (by rw [hli]; rfl)
     (ContsSame.trans (contsSame_of_eq rfl) hcm.conts)
-  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
+  have htc := hfragg.tedges g.block blkg c0g hblkg hc0g n hn1 t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht') htc
   -- A cell of a frame below keeps its value.
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       Keeps s s' x ∧ s'.kept.getD x false = s.kept.getD x false := by
@@ -690,7 +697,8 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwD env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') : UnwD env tys B ann s' := by
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s) :
+    UnwD env tys B ann s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   have hU' : UnwInvR env (.deliver v) (.code g :: fs) s' := by
     obtain ⟨W, ⟨pre, hfr, hFU⟩ | ⟨g2, hfr, hCA, hFU⟩⟩ := hU
@@ -709,6 +717,6 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc
+    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
 
 end Weft.Safety

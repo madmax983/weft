@@ -39,6 +39,10 @@ theorem scpOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = t
     scpOf tys bd l = false :=
   scpOf_false fun d hd hv => by rw [vtyOf_of_fn h d hd] at hv; cases hv
 
+theorem tskOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = true) :
+    tskOf tys bd l = false :=
+  tskOf_false fun d _ hd hv => by rw [vtyOf_of_fn h d hd] at hv; cases hv
+
 theorem kindOf_of_fn {tys : Tys} {bd : Body} {l : LocalId} (h : fnOf tys bd l = true) :
     kindOf tys bd l = none := by
   unfold kindOf

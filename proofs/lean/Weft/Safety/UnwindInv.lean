@@ -253,7 +253,7 @@ theorem dead_U {env : Env} {bd : Body} {s : State} {g : Frame} {rest fs : List S
           by_cases hv : g.views.lookup l = none
           · exact hv
           · exact absurd hcl (((hgU.body.choose_spec.2.2).2 l hv).2 a)
-        obtain ⟨v, hv, -⟩ := hgU.cells l a hcl
+        obtain ⟨v, hv, hnlv⟩ := hgU.cells l a hcl
         have hown := own_real hU hs hr
         have hW : TopIs (virt s (.code g :: fs)) g := ⟨fs, rfl⟩
         have hsz : (g.cells.set! l none).size = g.cells.size := by
@@ -284,7 +284,7 @@ theorem dead_U {env : Env} {bd : Body} {s : State} {g : Frame} {rest fs : List S
           refine ⟨(dropState s.heap s a).heap, g.cells.set! l none, ?_, hsz, hsub,
             fun w hw => hkeepW w (List.mem_cons_of_mem _ hw), fun x hx => ?_,
             size_dropState _ _ _, fun w hw l' x hx => ?_, ?_⟩
-          · rw [run_dead_drop env bd s g l a v ht hpl hfor hk hv hown]
+          · rw [run_dead_drop env bd s g l a v ht hpl hfor hk hv hown hnlv.notTask]
             congr 1
             rw [withTop_eq (s := dropState s.heap s a) (by rw [dropState_eq]; exact hs)]
             rw [dropState_eq s.heap s a]
@@ -498,8 +498,9 @@ theorem run_unwindFrame_free (env : Env) (bd : Body) (s : State) (f : Frame) (mo
       simp only [run_bind, run_get]
       split
       · rename_i v hv
-        obtain ⟨hbt, hnd'⟩ := dropCell_free _ t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
         have hnv : NoLin v := hnl a (List.mem_cons_self ..) v (ht ▸ hv)
+        obtain ⟨hbt, hnd'⟩ := dropCell_free _ t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
+          hnv.notTask
         simp only [extractLinear, run_bind,
           run_extractLinear_noLin flatDepth deepFuel v t hnv (by decide),
           run_dropVal_free v t _ hbt hnd', List.contains_nil, Bool.not_false, ↓reduceIte,

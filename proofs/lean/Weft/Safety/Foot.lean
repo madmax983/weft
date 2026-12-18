@@ -128,11 +128,17 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
     obtain ⟨⟨⟨⟨hfor, hcl⟩, _⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
-    obtain ⟨-, v, hv, -⟩ := hinv.live l a ha
+    obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
     unfold Safe
     cases hkept : s.kept.getD a false with
     | false =>
-      rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
+      by_cases htv : ∃ t, v = .task t
+      · obtain ⟨t, rfl⟩ := htv
+        rw [run_dead_task env bd s f l a t hinv.top (plain_of_inv hinv ha) hfor hkept hv,
+          taskDropState, withTop_dropped]
+        exact (foot_withTop f _ s _ (foot_drop f s l a ha (hO l a ha))).dropped _
+      rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own
+        (fun t e => htv ⟨t, e⟩)]
       exact foot_withTop f _ s _ (foot_drop f s l a ha (hO l a ha))
     | true =>
       rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hkept]
@@ -207,7 +213,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
     obtain ⟨⟨⟨⟨hfor, hcl⟩, _⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
-    obtain ⟨-, v, hv, -⟩ := hinv.live l a ha
+    obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
     have hl : l < f.cells.size := lt_of_getElem? ha
     unfold Safe
     have key : ∀ D : State, TopIs D f → ∀ g, TopIs (withTop D { f with cells := f.cells.set! l none }) g →
@@ -223,7 +229,12 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         exact Or.inl ⟨l', h'⟩
     cases hkept : s.kept.getD a false with
     | false =>
-      rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
+      by_cases htv : ∃ t, v = .task t
+      · obtain ⟨t, rfl⟩ := htv
+        rw [run_dead_task env bd s f l a t hinv.top (plain_of_inv hinv ha) hfor hkept hv]
+        exact key (taskDropState s a t) (topIs_dropState _ s f a hinv.top)
+      rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own
+        (fun t e => htv ⟨t, e⟩)]
       exact key _ (topIs_dropState _ s f a hinv.top)
     | true =>
       rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hkept]

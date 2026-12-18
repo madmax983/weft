@@ -211,6 +211,40 @@ theorem kontOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     cases hv
   · cases h
 
+theorem tskOf_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : ownOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d _ hd hv => ?_
+  unfold ownOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  split at h
+  · rename_i hf; simp [VTy.isAgg] at hf
+  · cases h
+
+theorem tskOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d _ hd hv => ?_
+  unfold refKindOf at h
+  rw [hd] at h
+  simp only at h
+  split at h
+  · rename_i t env hu
+    simp only [vtyOf, hu] at hv
+    cases hv
+  · cases h
+
+theorem tskOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d _ hd hv => ?_
+  unfold vrefOf at h
+  rw [hd] at h
+  simp only at h
+  split at h
+  · rename_i t env hu
+    simp only [vtyOf, hu] at hv
+    cases hv
+  · cases h
+
 theorem scpOf_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     (h : ownOf tys bd l = some k) : scpOf tys bd l = false := by
   refine scpOf_false fun d hd hv => ?_
