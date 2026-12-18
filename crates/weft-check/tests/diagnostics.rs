@@ -43,7 +43,7 @@ fn w0702_names_a_user_effect_as_written() {
 
 #[test]
 fn w0602_is_reported_once_for_each_value() {
-    let src = "linear struct Lock { id: u64 }\nfn release(l: Lock) { let Lock(i) = l }\nfn risky() / fail { fail(\"no\") }\n\nfn f() / fail {\n    let l = Lock { id: 1 }\n    risky()\n    risky()\n    risky()\n    release(l)\n}\n";
+    let src = "linear struct Lock { id: u64 }\nfn release(l: Lock) { let Lock(i) = l }\nfn risky() / fail { let c = true; if c { fail(\"no\") } }\n\nfn f() / fail {\n    let l = Lock { id: 1 }\n    risky()\n    risky()\n    risky()\n    release(l)\n}\n";
     let d = diags(src, "W0602");
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(
@@ -58,7 +58,7 @@ fn w0602_is_reported_once_for_each_value() {
 #[test]
 fn w0602_lists_at_most_five_other_sites() {
     let mut src = String::from(
-        "linear struct Lock { id: u64 }\nfn release(l: Lock) { let Lock(i) = l }\nfn risky() / fail { fail(\"no\") }\n\nfn f() / fail {\n    let l = Lock { id: 1 }\n",
+        "linear struct Lock { id: u64 }\nfn release(l: Lock) { let Lock(i) = l }\nfn risky() / fail { let c = true; if c { fail(\"no\") } }\n\nfn f() / fail {\n    let l = Lock { id: 1 }\n",
     );
     src.push_str(&"    risky()\n".repeat(8));
     src.push_str("    release(l)\n}\n");
@@ -70,8 +70,10 @@ fn w0602_lists_at_most_five_other_sites() {
     );
 }
 
-/// The prelude of the W0602 tests: a linear type with no `on abort`.
-const LOCK: &str = "linear struct Lock { id: u64 }\nfn release(l: Lock) { let Lock(i) = l }\nfn risky() / fail { fail(\"no\") }\n\n";
+/// The prelude of the W0602 tests: a linear type with no `on abort`. `risky`
+/// can return, so each call of it is on a path (a function that never returns
+/// has no path after its call).
+const LOCK: &str = "linear struct Lock { id: u64 }\nfn release(l: Lock) { let Lock(i) = l }\nfn risky() / fail { let c = true; if c { fail(\"no\") } }\n\n";
 
 #[test]
 fn w0602_names_one_other_site_and_each_line_once() {

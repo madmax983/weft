@@ -2115,11 +2115,13 @@ fn rc_table(c: &Component, m: &EmbedBody, borrows: &[(usize, usize)]) -> EmbedRc
     }
 }
 
-/// The nodes of the facts with no predecessor, outside each island, whose
-/// successors are all in the island `nodes`.
+/// The nodes of the facts that no entry reaches (`dead`), outside each
+/// island, whose successors are all in the island `nodes` or are such
+/// nodes too.
 ///
-/// An example is a `handle landing` that no entry reaches. No run gets to
-/// such a node. But the
+/// An example is a `handle landing` that no entry reaches, or the code
+/// after a call of a function that never returns (`Summary::no_return`,
+/// track P). No run gets to such a node. But the
 /// facts of the checker invalidate variables there, and the invalid state
 /// follows the edges into the body. So the mirror gets a `Nop` node for
 /// each one, with the same `gen` and `uses` facts and the same edges, and
@@ -2130,61 +2132,87 @@ fn unreached_into(
     gen: &BTreeSet<(VarId, NodeId)>,
     nodes: &[usize],
     succs: &[Vec<usize>],
-    has_pred: &[bool],
+    dead: &[bool],
     vars: &VarMap,
     m: &mut EmbedBody,
 ) -> Vec<(NodeId, usize)> {
-    let local: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+    let mut local: BTreeMap<usize, usize> =
+        nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     let f = &c.facts;
     let mut out = Vec::new();
-    for (a, ss) in succs.iter().enumerate() {
-        if has_pred.get(a).copied().unwrap_or(true) || local.contains_key(&a) || ss.is_empty() {
-            continue;
-        }
-        let Some(to) = ss
-            .iter()
-            .map(|b| local.get(b).copied())
-            .collect::<Option<Vec<usize>>>()
-        else {
-            continue;
-        };
-        let Some(row) = to.first().and_then(|&t| m.live.get(t)).cloned() else {
-            continue;
-        };
-        if to.iter().any(|&t| m.live.get(t) != Some(&row)) {
-            continue;
-        }
-        let Ok(id) = u32::try_from(a) else {
-            continue;
-        };
-        let id = NodeId(id);
-        let mut gens: Vec<usize> = Vec::new();
-        for &(v, n) in gen {
-            if let (true, Some(&i)) = (n == id, vars.get(&v)) {
-                if !gens.contains(&i) {
-                    gens.push(i);
+    // A chain of such nodes: a node gets its mirror node after each of its
+    // successors has one.
+    loop {
+        let mut grew = false;
+        for (a, ss) in succs.iter().enumerate() {
+            if !dead.get(a).copied().unwrap_or(false) || local.contains_key(&a) || ss.is_empty() {
+                continue;
+            }
+            let Some(to) = ss
+                .iter()
+                .map(|b| local.get(b).copied())
+                .collect::<Option<Vec<usize>>>()
+            else {
+                continue;
+            };
+            let Some(row) = to.first().and_then(|&t| m.live.get(t)).cloned() else {
+                continue;
+            };
+            if to.iter().any(|&t| m.live.get(t) != Some(&row)) {
+                continue;
+            }
+            let Ok(id) = u32::try_from(a) else {
+                continue;
+            };
+            let id = NodeId(id);
+            let mut gens: Vec<usize> = Vec::new();
+            for &(v, n) in gen {
+                if let (true, Some(&i)) = (n == id, vars.get(&v)) {
+                    if !gens.contains(&i) {
+                        gens.push(i);
+                    }
                 }
             }
-        }
-        let mut uses: Vec<usize> = Vec::new();
-        for &(v, n) in &f.uses {
-            if let (true, Some(&i)) = (n == id, vars.get(&v)) {
-                if !uses.contains(&i) {
-                    uses.push(i);
+            let mut uses: Vec<usize> = Vec::new();
+            for &(v, n) in &f.uses {
+                if let (true, Some(&i)) = (n == id, vars.get(&v)) {
+                    if !uses.contains(&i) {
+                        uses.push(i);
+                    }
                 }
             }
+            local.insert(a, m.nodes.len());
+            out.push((id, m.nodes.len()));
+            m.nodes.push(EmbedNode {
+                instr: EmbedInstr::Nop,
+                succs: to,
+                kill: Vec::new(),
+                uses,
+                gen: gens,
+            });
+            m.live.push(row);
+            grew = true;
         }
-        out.push((id, m.nodes.len()));
-        m.nodes.push(EmbedNode {
-            instr: EmbedInstr::Nop,
-            succs: to,
-            kill: Vec::new(),
-            uses,
-            gen: gens,
-        });
-        m.live.push(row);
+        if !grew {
+            break;
+        }
     }
     out
+}
+
+/// For each node of the facts: true if no search from an entry of
+/// `entries` along the edges `succs` reaches it.
+fn unreached(entries: &[(BodyId, usize)], succs: &[Vec<usize>]) -> Vec<bool> {
+    let mut dead = vec![true; succs.len()];
+    let mut work: Vec<usize> = entries.iter().map(|&(_, n)| n).collect();
+    while let Some(a) = work.pop() {
+        match dead.get_mut(a) {
+            Some(d) if *d => *d = false,
+            _ => continue,
+        }
+        work.extend(succs.get(a).map_or(&[][..], Vec::as_slice));
+    }
+    dead
 }
 
 /// The mirror variable of each variable of the facts that has one.
@@ -2444,6 +2472,8 @@ pub fn mirrors(
         succs,
         has_pred,
     } = islands(c)?;
+    // The nodes that no entry reaches ([`unreached_into`]).
+    let dead = unreached(&entries, &succs);
     // The handle places `h.*` of the handles of locals and of reference
     // parameters (B1rc).
     let handles: Vec<PlaceId> = c.emitted.roots.handle_groups().map(|(hp, _)| hp).collect();
@@ -2934,7 +2964,7 @@ pub fn mirrors(
         };
         let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
-                let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
+                let landings = unreached_into(c, gen, &nodes, &succs, &dead, &vars, &mut m);
                 if inert_gens(f, gen, &succs, &nodes, &landings) {
                     (
                         Err("an edge into the body from nodes that invalidate its references"),

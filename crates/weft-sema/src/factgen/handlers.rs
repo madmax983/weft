@@ -852,10 +852,20 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // How many times the callee performs the effect
         // (`Handlers::perform_counts`, from its summary). With no count, it
         // can perform it zero times or more than once.
-        let count = effect
+        let mut count = effect
             .as_ref()
             .and_then(|e| em.hx.perform_counts.get(&(n, e.clone())).cloned())
             .unwrap_or_default();
+        // A run at `Ret` of a function value that the callee gets (its
+        // summary applies there) performs the effect too: the call performs
+        // it more than once, in an order that the counts do not know.
+        if let Some(c) = nodes
+            .ret
+            .zip(effect.as_ref())
+            .and_then(|(r, e)| em.hx.perform_counts.get(&(r, e.clone())))
+        {
+            count.add(c);
+        }
         // A node that is not a call of a function (a `join`, a wait) runs
         // the clause at most once: it gives one failure of a task.
         let call = matches!(t, TermKind::Call { .. });
@@ -909,14 +919,15 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // The order of the operations (track P): the first run (at `Main`)
         // is of an operation that can be first or lead, the run at `Ret` is
         // of an operation that follows. With a `multi` resume or a re-entry
-        // each clause runs at each node. A callee that can abort leaves the
+        // each clause runs at each node. So does each clause if the order
+        // does not have the operation of a clause: the call can perform it
+        // in another way (such as a function value that it runs). A callee that can abort leaves the
         // call after the run at `Main` (`nodes::abort_phases`): that state
         // can be after each operation, so a clause can run at `Main` for the
         // abort too.
-        let order = count
-            .order
-            .as_ref()
-            .filter(|o| call && !rerun && o.all().next().is_some());
+        let order = count.order.as_ref().filter(|o| {
+            call && !rerun && clauses.iter().all(|&(op, _)| o.all().any(|k| k == op.0))
+        });
         let aborts = (nodes.may_abort || !nodes.aborts.is_empty())
             && aborts_after_run(em, h, effect_id.as_deref(), &count, &clauses);
         // An abort that goes past the function only finishes the values

@@ -28,6 +28,8 @@ fn finish_swap_swap() / Ops { finish(); swap(); swap() }
 fn note_fail() / Note, fail { note(1); fail("x") }
 fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
 fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
+fn swap_then_run(f: fn()) / Ops { swap(); f() }
+fn do_finish() / Ops { finish() }
 linear struct Raw { id: u64 }
 fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
 
@@ -198,6 +200,17 @@ fn call_seq_twice_moves() {
         fn swap() { consume_option(t); resume(()) }
         fn finish() { print(0); resume(()) }
     } in { finish_swap_swap() }   //~ W0302
+}
+
+// The callee performs `swap`, and then runs a function value that performs
+// `finish`. The summary of the callee does not count the perform of the
+// function value: its run at the call counts too. Each clause consumes `t`.
+fn call_param_moves() {
+    let t = Some(begin(1))
+    handle Ops {
+        fn swap() { consume_option(t); resume(()) }
+        fn finish() { consume_option(t); resume(()) }
+    } in { swap_then_run(do_finish) }   //~ W0302
 }
 
 // Clean: the callee performs `note` and then fails. The failure leaves the

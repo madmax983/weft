@@ -8,7 +8,8 @@
 //! callee runs the clauses (one clause once, zero times or once, two times
 //! in a row, in a loop; two clauses on two branches, or one after the
 //! other; a callee that performs and then fails or stops; a callee that
-//! performs in a handled body, a clause, a scope or a block), and what the
+//! performs in a handled body, a clause, a scope or a block; a callee that
+//! runs a function value that performs an operation), and what the
 //! site does after the `handle`
 //! (it consumes the value, it leaves it, or it reads a reference that it
 //! took before the `handle` and then consumes the value). It checks each
@@ -61,6 +62,8 @@ fn in_scope() / One, async { scope { s => solo() } }
 fn in_scope2() / One, async { scope { s => solo(); solo() } }
 fn in_block(c: bool) / One { if c { { solo() } } else { { let k = 1; solo() } } }
 fn in_both_handle() / Ops { handle Nop { fn nop() { resume(()) } } in { one(); nop(); two() } }
+fn do_two() / Ops { two() }
+fn run_two(f: fn()) / Ops { one(); f() }
 ";
 
 /// The value of `t` before the `handle`.
@@ -85,11 +88,12 @@ const BODIES: [(&str, &str); 7] = [
 /// times in a row, or in a loop; for two clauses, one of them on a branch,
 /// or the two in a row. The callee can also perform and then not return (it
 /// fails, or an outer clause does not resume), or perform in a body in its
-/// body (a handled body, a clause, a scope). The last field is the frame of
+/// body (a handled body, a clause, a scope), or perform one operation and
+/// run a function value that performs the other. The last field is the frame of
 /// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it, a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 25] = [
+const CALLEES: [(&str, usize, &str, Wrap); 26] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -115,6 +119,7 @@ const CALLEES: [(&str, usize, &str, Wrap); 25] = [
     ("inscope2", 1, "in_scope2()", Wrap::Async),
     ("inblock", 1, "in_block(c)", Wrap::Plain),
     ("seqinhandle", 2, "in_both_handle()", Wrap::Plain),
+    ("seqparam", 2, "run_two(do_two)", Wrap::Plain),
 ];
 
 /// The frame of the `handle` of a case.
