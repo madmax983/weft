@@ -442,7 +442,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       have hfe' := hfe
       simp only [failEff] at hfe
       simp only [hfe]
-      obtain ⟨d, hd, hstd, hn, -⟩ := htm.2 e hfe'
+      obtain ⟨d, hd, hstd, hn⟩ := htm.2.1 e hfe'
       have hf0 : findH S0.frames e (failOp env e) hh = none := hfh e hfe'
       unfold failOp at hf0
       unfold perform findHandler

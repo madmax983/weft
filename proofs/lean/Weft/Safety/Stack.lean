@@ -210,24 +210,20 @@ def TmH (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
       ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
         (parsOf cbb).map (kindOf tys cbb) = [some VTy.str] ∧ RetAbort env tys B cbb
 
-/-- A `with_timeout` of the fragment (U5): each body of `B` can abort, and the `fail` of
-`Fail` after a timeout goes to the root handler (no handler of the program takes it). -/
+/-- A `with_timeout` of the fragment (U5): each body of `B` can abort, the `fail` of a
+timeout is the `fail` of the standard `Fail`, and a handler of the program can take it
+only as `TmH` allows (U5e). -/
 def TmOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
-  AllAbort env tys B ∧ ∀ e, failEff env = some e → ∃ d, env.tys.effects[e]? = some d ∧
-    isStd env e = true ∧ d.name = "Fail" ∧
-    ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e
+  AllAbort env tys B ∧ (∀ e, failEff env = some e → ∃ d, env.tys.effects[e]? = some d ∧
+    isStd env e = true ∧ d.name = "Fail") ∧ TmH env tys B
 
-/-- With no handler of `Fail` in the program, `TmH` holds. -/
 theorem TmOk.tmH {env : Env} {tys : Tys} {B : BodyId → Prop} (h : TmOk env tys B) :
-    TmH env tys B := fun e he hid hd hg hde => by
-  obtain ⟨d, -, -, -, hn⟩ := h.2 e he
-  exact absurd hde (hn hid hd hg)
+    TmH env tys B := h.2.2
 
 /-- A call of `with_timeout` (U5d) in init state `i`: the deadline is a `Duration` or an
 integer, the body is a closure local with no parameter that it moves, and each closure
 that the local can hold has a body of `B` whose result fits the destination. A timeout
-fails with the standard `Fail` and no handler, so each body must be able to abort
-(`TmOk`). -/
+fails with the standard `Fail`, so each body must be able to abort (`TmOk`). -/
 def TimeoutCall (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) (i : Cells) (fn : FnId)
     (args : Array Operand) (dest : Place) (n : Option BlockId) : Prop :=
   ∃ d dv x l nn k, args = #[dv, .Move ⟨x, #[]⟩] ∧ dest = ⟨l, #[]⟩ ∧ n = some nn ∧

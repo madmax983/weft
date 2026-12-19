@@ -490,7 +490,7 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
         return s!"with_timeout: a body can not abort ({w}){fh}"
       | none => return "with_timeout: a body can not abort"
     | none => pure ()
-    if !Weft.Safety.tmOkB env tys bs then return "with_timeout: Fail has a handler"
+    if !Weft.Safety.tmOkB env tys bs then return "with_timeout: a Fail clause can not take the timeout"
     return "with_timeout: other"
   | _ => return "with_timeout: shape"
 

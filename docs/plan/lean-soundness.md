@@ -2716,6 +2716,31 @@ mark. `TmH` (`Stack.lean`) is the condition on the clauses of the `fail` operati
 `RetAbort`. `UnwT` and `UnwTS` say "no handler of the `fail` operation" with `failOp`.
 Not yet used: part 4 adds the `StackInv` case and the fire sites.
 
+**As built (U5e part 4, 2026-12-19).** `StackInv` has a 6th case `UnwTH`, and
+`stack_step` runs `unwTH_end` or `unwTH_step` for it. Each fire site (`late_ok`, so
+`sleep`, `wait`, `join`, the end of `UnwD` and `stack_resume`) gives `UnwT` (no handler
+of the `fail` on the frames) or `UnwTH` (a handler takes it). For `UnwTH` the `Waits`
+and the `Chain` of the frames below the mark move through the foot of the step, as in
+`stack_perform`. The ids of the handler marks of the parked frame are now part of the
+`Parked` case of `FreshInv`, so `UnwTH` needs no fact on them.
+
+A preempt in the unwinding of `UnwTH` is possible, so `TaskSt` has a 7th case:
+`UnwTHS` (`Sched.lean`) keeps `UnwInvRS` for the unwinding, and `Waits` and `Chain` of
+the frames below it in the state with only these frames (`atG`). `wc_move` moves them
+between states with the same heap; `unwTHS_sw` is the frame rule. The last conjunct of
+`UnwTH` (no expired mark in the live frames) must hold while the task waits in its
+queue. A step of another task deletes ids only (`VStep.exp`, `TmD.sub`, a new argument
+of `taskInv_step`). The timers fire only when no task is ready (`pick` gives none): the
+new fact `SusRd` (each ready task is suspended; the task of `UnwTHS` is not) holds then,
+and each wake keeps it, so `SchedN.exp` can refute the 7th case.
+
+`TmOk` is now `AllAbort`, the `fail` of a timeout is the standard `Fail`, and `TmH`:
+the check `tmOkB` asks that `fail` is not `multi` and that each clause of it in a
+handler of the program passes `tmClauseB` (`ClauseOk`, one text parameter,
+`retAbortB`). Mutation `mup`. Yield: unchanged. Of the 22 `with_timeout` calls of the
+corpus, 13 have a body that can not abort (10 of them for linear locals: they need
+`on abort`, U5f) and 9 a closure body out of the fragment.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -1234,12 +1234,39 @@ theorem tmoSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {l 
       · cases h
     · cases h
 
-/-- The check of `TmOk` (U5d). -/
+/-- The check of a clause of `fail` that takes the `fail` of a timeout (U5e): a body of
+`bs` of `ClauseOk` with one text parameter that can not `resume` (`RetAbort`). -/
+def tmClauseB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
+  bs.contains b && match env.prog.bodies[b]? with
+    | some cbb => match cbb.kont with
+      | some (kl, _) => clauseOkB env tys b cbb kl &&
+        decide ((parsOf cbb).map (kindOf tys cbb) = [some VTy.str]) && retAbortB env tys bs cbb
+      | none => false
+    | none => false
+
+theorem tmClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {b : BodyId}
+    (h : tmClauseB env tys bs b = true) :
+    ∃ cbb kl, b ∈ bs ∧ ClauseOk env tys b cbb kl ∧
+      (parsOf cbb).map (kindOf tys cbb) = [some VTy.str] ∧ RetAbort env tys (· ∈ bs) cbb := by
+  simp only [tmClauseB, Bool.and_eq_true, List.contains_iff_mem] at h
+  obtain ⟨hm, h⟩ := h
+  split at h
+  · rename_i cbb hcb
+    split at h
+    · rename_i kl t _
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      exact ⟨cbb, kl, hm, clauseOkB_sound hcb h.1.1, h.1.2, retAbortB_sound h.2⟩
+    · cases h
+  · cases h
+
+/-- The check of `TmOk` (U5d, U5e). -/
 def tmOkB (env : Env) (tys : Tys) (bs : List BodyId) : Bool :=
   bs.all (abortB env tys) && match failEff env with
     | some e => match env.tys.effects[e]? with
-      | some d => isStd env e && d.name == "Fail" &&
-          env.prog.handlers.toList.all (fun hd => hd.effect != e)
+      | some d => isStd env e && d.name == "Fail" && match d.ops[failOp env e]? with
+        | some od => !od.multi && env.prog.handlers.toList.all fun hd => hd.effect != e ||
+            hd.clauses.toList.all fun p => p.1 != failOp env e || tmClauseB env tys bs p.2
+        | none => env.prog.handlers.toList.all fun hd => hd.effect != e
       | none => false
     | none => true
 
@@ -1247,15 +1274,36 @@ theorem tmOkB_sound {env : Env} {tys : Tys} {bs : List BodyId} (h : tmOkB env ty
     TmOk env tys (· ∈ bs) := by
   simp only [tmOkB, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨hab, hf⟩ := h
-  refine ⟨fun b bd hB hb => abortB_sound (hab b hB) hb, fun e he => ?_⟩
-  rw [he] at hf
-  simp only at hf
-  split at hf
-  · rename_i d hd
-    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, bne_iff_ne, ne_eq] at hf
-    obtain ⟨⟨hstd, hn⟩, hh⟩ := hf
-    exact ⟨d, hd, hstd, hn, fun hid hd' hg => hh hd' (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hg))⟩
-  · cases hf
+  refine ⟨fun b bd hB hb => abortB_sound (hab b hB) hb, fun e he => ?_, fun e he hid hd hg hde => ?_⟩
+  · rw [he] at hf
+    simp only at hf
+    split at hf
+    · rename_i d hd
+      simp only [Bool.and_eq_true, beq_iff_eq] at hf
+      exact ⟨d, hd, hf.1.1, hf.1.2⟩
+    · cases hf
+  · rw [he] at hf
+    simp only at hf
+    split at hf
+    · rename_i d hdd
+      simp only [Bool.and_eq_true] at hf
+      obtain ⟨-, hf⟩ := hf
+      have hmem : hd ∈ env.prog.handlers.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hg)
+      split at hf
+      · rename_i od hod
+        simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, Bool.or_eq_true,
+          bne_iff_ne, ne_eq] at hf
+        obtain ⟨hmul, hall⟩ := hf
+        refine ⟨d, od, hdd, hod, hmul, fun p hp hop => ?_⟩
+        rcases hall hd hmem with h1 | h1
+        · exact absurd hde h1
+        rcases h1 p hp with h2 | h2
+        · exact absurd hop h2
+        obtain ⟨cbb, kl, hm, hok, hpk, hra⟩ := tmClauseB_sound h2
+        exact ⟨cbb, kl, hm, hok, hpk, hra⟩
+      · simp only [List.all_eq_true, bne_iff_ne, ne_eq] at hf
+        exact absurd hde (hf hd hmem)
+    · cases hf
 
 /-- The check of a call of `with_timeout` (U5d), with the declaration `d` of the callee. -/
 def timeoutB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (d : FnDecl)
