@@ -300,10 +300,10 @@ theorem late_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
     {s : State} (h : SleepInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) {S' : State}
     (hL : LateFire s S') :
-    (UnwT env tys B S' ∧ StillD s S') ∧ OthersStep s S' := by
-  obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, -, -, -, -, -, -, -, -, -,
+    ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
+  obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, hty, -, -, -, -, -, -, -, -,
     hinv, hc, hd, -, -, -, hfo⟩ := h
-  exact late_here hP hfr hB hb hr hfo hc hd hnf hO hinv hL
+  exact late_here hP hfr hB hb hr hfo hc hd hnf hO hinv hty hL
 
 /-- The stack while the task sleeps, with no fresh continuation. -/
 def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -320,7 +320,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => (∃ W ms, SleepInv env tys B ann W ∧
       s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W) ∨
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
-      ((UnwT env tys B s' ∧ StillD s s') ∧ OthersStep s s') := by
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, fn, ty, args, dest, caps, n, u, i0', hfr', hb', hblk, hst, hkd,
@@ -407,7 +407,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact .inr (.inl ⟨⟨⟨hU, hca hcn⟩, hst⟩, hos⟩)
   · -- An expired timeout fires (U5b).
     subst hWe
-    exact .inr (.inr (late_ok hP hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft _ hL))
+    exact .inr (.inr (late_ok hP hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft _ hat.tyEq hL))
   refine .inl ⟨W, ms, ?_, hms, hsvW, othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h,

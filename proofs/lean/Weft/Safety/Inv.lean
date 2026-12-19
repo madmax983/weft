@@ -2581,6 +2581,9 @@ theorem TmD.refl (s : State) : TmD s s := ⟨[], [], by simp [tmDels, tmKeep_nil
 theorem TmD.empty {s s' : State} (h : TmD s s') (he : s.expired = []) : s'.expired = [] := by
   obtain ⟨ids, xs, -, e⟩ := h; rw [e]; simp [tmDels, he]
 
+theorem TmD.sub {s s' : State} (h : TmD s s') : ∀ z ∈ s'.expired, z ∈ s.expired := by
+  obtain ⟨ids, xs, -, e⟩ := h; intro z hz; rw [e] at hz; exact (List.mem_filter.mp hz).1
+
 theorem TmD.timers_nil {s s' : State} (h : TmD s s') (he : s.timers = []) : s'.timers = [] := by
   obtain ⟨ids, xs, e, -⟩ := h; rw [e]; simp [tmDels, he]
 

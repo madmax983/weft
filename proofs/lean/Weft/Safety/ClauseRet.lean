@@ -175,7 +175,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
+    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
   subst hws
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body

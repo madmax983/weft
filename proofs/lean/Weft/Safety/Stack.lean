@@ -872,11 +872,12 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     r.frames = .code f0 :: (Q ++ [.handle i c o]) ∧ contFrames s = r.frames ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
-    (Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∨
+    ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+        ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
         AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
-    (∀ p ∈ f0.henv, p.2 < s.nextId) ∧ ∃ cl ∈ c, cl.body = f.body
+    ∃ cl ∈ c, cl.body = f.body
 
 /-- A frame that waits keeps its invariant in a new state where its cells and the
 cells of the frames below it have the same contents. -/
@@ -2077,10 +2078,11 @@ theorem ContsSame.back {s s' : State} (hc : ContsSame s s') {j : Nat} {r' : Cont
 call of `with_timeout`, U5e) has a frame invariant and the facts of a frame of `B`. -/
 theorem parkedT_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {f0 : Frame} {fs : List SFrame} {vk : VTy}
-    {X : Prop} (h : Parked env tys B ann s f0 fs vk ∨ ((∃ b0, Waits env tys B ann s f0 fs b0) ∧ X)) :
+    {X Y : Prop}
+    (h : (Parked env tys B ann s f0 fs vk ∧ Y) ∨ ((∃ b0, Waits env tys B ann s f0 fs b0) ∧ X)) :
     B f0.body ∧ f0.owned = [] ∧ ∃ bd c i, env.prog.bodies[f0.body]? = some bd ∧
       FrameInv tys bd { s with frames := .code f0 :: fs } f0 c i := by
-  rcases h with h | ⟨⟨b0, h⟩, -⟩
+  rcases h with ⟨h, -⟩ | ⟨⟨b0, h⟩, -⟩
   · obtain ⟨bd, _, _, _, _, _, _, _, _, _, hb, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
     exact ⟨h.inB, h.owned, bd, _, _, hb, hinv⟩
   · obtain ⟨bd, _, _, _, _, _, _, _, hb, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
@@ -2120,7 +2122,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hk : s.conts[k]? = some r) (hrst : r.st = .fresh)
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false)
-    (hpk : Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∨
+    (hpk : (Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+        ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧ X))
     (hcq : Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs))
     (hh : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
@@ -2139,7 +2142,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       r'.frames = r.frames) ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s'.conts[j]? = some r' →
       r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
-    (Parked env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) vk ∨
+    ((Parked env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+        ∀ p ∈ f0.henv, p.2 < s'.nextId) ∨
       ((∃ b0, Waits env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧ X)) ∧
     Chain env tys B ann s' f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) := by
   have hct : s.conts.size ≤ s'.conts.size := Nat.le_of_eq hcs.size.symm
@@ -2158,7 +2162,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
       (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
-    hpk.imp (fun hpk => parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco)
+    hpk.imp (fun ⟨hpk, hi⟩ => ⟨parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
+        fun p hp => Nat.lt_of_lt_of_le (hi p hp) hnid⟩)
       (fun ⟨⟨b0, hw0⟩, hx⟩ => ⟨⟨b0, waits_keep f0 _ b0 hw0 hh hkc hks hown hsub hlk hct hsco⟩, hx⟩),
     chain_keep _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
@@ -2184,7 +2189,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) :
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
+    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -2292,7 +2297,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
     hgv.2.1.trans hfo, ?_, hgbl.trans hent, hgb ▸ hra, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
-    fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) _hcm.nextId, hgb ▸ hcl0⟩
+    hgb ▸ hcl0⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
     rcases entry_lite hP hB hb hblk hle (fun h => absurd h (Nat.ne_of_lt hlt0')) with h | h
     · exact absurd hent h
@@ -4482,7 +4487,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
+    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -4501,7 +4506,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   · rw [← hent, hblk] at hblkR; cases hblkR
     exact absurd hkR (hnr f ws hfr bd blk hb hblk)
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
-  replace hpk := hpk.resolve_right fun ⟨_, _, ⟨blkR, hblkR, hkR⟩, _⟩ => by
+  obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, ⟨blkR, hblkR, hkR⟩, _⟩ => by
     rw [← hent, hblk] at hblkR; cases hblkR
     exact hnr f ws hfr bd blk hb hblk hkR
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
@@ -4514,7 +4519,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       (a : Addr), w.cellOf l = some a → a < s.heap.size := by
     intro w hw l a ha
     rcases List.mem_cons.mp hw with rfl | hw
-    · obtain ⟨-, -, _, _, _, -, hinv0⟩ := parkedT_inv (X := False) (.inl hpk)
+    · obtain ⟨-, -, _, _, _, -, hinv0⟩ := parkedT_inv (X := False) (.inl ⟨hpk, hid0⟩)
       exact addr_lt hinv0 ((cellOf_code _ l a).mp ha)
     · exact chain_lt _ f0.body hcq w hw l a ha
   have hWL : ∀ w ∈ ws ++ contFrames s,

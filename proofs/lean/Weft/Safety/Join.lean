@@ -265,7 +265,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hrf : ∀ (t : Nat) (x : Weft.Sem.Task), s.cur < t → s.tasks[t]? = some x → ResFits env tys B x) :
     Safe (step env) s fun _ s' => Joined env tys B ann s s' ∨ JWaited env tys B ann s s' ∨
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
-      ((UnwT env tys B s' ∧ StillD s s') ∧ OthersStep s s') := by
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have h0' := h0
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, task, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hj
@@ -327,7 +327,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp only [run_bind, run_get, run_modify, run_pure]
         exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct⟩)
       · simp only [↓reduceIte, run_pure]
-        exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv hL)))
+        exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hL)))
     · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
       exact .inr (.inr (.inl (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled)))
   -- The task is done: the run up to `joinDone`.

@@ -22,7 +22,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hrt : RootOf s' = RootOf s) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := h
+    hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _)
   have hcfe := hct.frames
@@ -44,7 +44,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hent, hra, hwg',
     hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
-    hoth', hpk', hcq', fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) hn, hcl0⟩
+    hoth', hpk', hcq', hcl0⟩
 
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -302,7 +302,7 @@ def StackInvU (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
 theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     StackInvU env tys B ann s := by
-  rcases h with h | h | h | h | ⟨hh, rest, hU, hks, -⟩ | ⟨g, fs, -, hU, -, -, -, -, hks, -⟩
+  rcases h with h | h | h | h | ⟨hh, rest, hU, hks, -⟩ | ⟨g, fs, -, hU, -, -, -, hks, -⟩
   · exact .inl h
   · exact .inr (.inl h)
   · exact .inr (.inr (.inl h))

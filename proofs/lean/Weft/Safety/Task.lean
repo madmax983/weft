@@ -753,7 +753,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
-          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s')) ∨
+          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s' ∨
+            UnwTH env tys B ann s')) ∨
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
         Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' := by
   by_cases htc : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTimeoutC env tys B ann s
@@ -767,8 +768,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inl ⟨W, ms, t, hW, ht, rfl, hv⟩))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
-        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
@@ -776,8 +776,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inr (.inl h)))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
-        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)

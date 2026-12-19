@@ -61,7 +61,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk s) (hO : Others s) :
     Safe (step env) s fun _ s' => Waited env tys B ann s s' ∨
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
-      ((UnwT env tys B s' ∧ StillD s s') ∧ OthersStep s s') := by
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have h0' := h0
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, x, o, n, u, a, sid, sc, hfr', hb', hblk, hst, hkd, ha, hv, hsc,
@@ -117,7 +117,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [run_bind, run_get, run_modify, run_pure]
       exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how, hnd⟩
     · simp only [↓reduceIte, run_pure]
-      exact .inr (.inr (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hL))
+      exact .inr (.inr (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq hL))
   · rw [run_scopeWait_cancel env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
       t ht hcn hac]
     exact .inr (.inl (abort_here hP (hca hcn) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv .cancelled))
