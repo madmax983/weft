@@ -122,7 +122,7 @@ the other cells keep their values. -/
 theorem frameU_moved {env : Env} {s s' : State} {f : Frame} {a : Addr} (h : FrameU env s f)
     (hh : ∀ x, x ≠ a → s'.heap[x]? = s.heap[x]?) (ha : s'.heap[a]? = some (some .moved)) :
     FrameU env s' f := by
-  refine ⟨h.body, h.noRegion, h.owned, fun l x hx => ?_, h.distinct⟩
+  refine ⟨h.body, h.noRegion, h.owned, fun l x hx => ?_, h.distinct, h.lent⟩
   by_cases e : x = a
   · subst e; exact ⟨_, ha, noLin_moved⟩
   · rw [hh x e]; exact h.cells l x hx
@@ -257,10 +257,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   let S1 : State := { storeCell s a .moved with conts := dropConts s.conts k r }
   have hnf1 : NoFresh S1 := noFresh_dropConts hrm hoth rfl
   have hd2 : List.Pairwise Disj (.code f :: W) := by
-    rw [hfr, hcf] at hd
-    have h2 : List.Pairwise Disj (.code f :: ((.code g :: fs) ++ r.frames)) :=
-      List.Pairwise.sublist (List.Sublist.cons_cons _ (List.Sublist.cons _ (List.Sublist.refl _))) hd
-    exact (List.Perm.pairwise_iff Disj.symm (List.Perm.cons _ List.perm_append_comm)).mp h2
+    rw [hcf] at hd
+    exact hd.sublist (List.Sublist.cons_cons _ (List.Sublist.cons _ (List.Sublist.refl _)))
   have hdf := (List.pairwise_cons.mp hd2).1
   have hfU : FrameU env s f :=
     frameInv_U hinv he (hab _ _ hB he) (hP.body _ hB).choose_spec.2.2 hfo
@@ -298,7 +296,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨f, rfl, frameU_moved hfU h1h h1a⟩
       have hna : ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x → x ≠ a := fun l' x hx e =>
-        hdf w hw bd.ret l' x ((cellOf_code f bd.ret x).mpr (e ▸ ha)) hx
+        hdf w hw bd.ret l' x (ownCell_code (hinv.notLent hfrag.uret) (e ▸ ha)) hx
       rcases hWU w hw with ⟨g', rfl, hU⟩ | hm
       · exact .inl ⟨g', rfl, frameU_keep hU fun l' x hx =>
           keeps_of_eq (h1h x (hna l' x ((cellOf_code g' l' x).mpr hx)))⟩
@@ -337,8 +335,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hs't : taskFrames s' = taskFrames s := by
     rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
   have hFU : FramesU env s' W :=
-    framesU_congr (framesU_pop bd hFU1) hs'h hs'k hs'cp hs'l hs'c hs't
-  obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1
+    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't
+  obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1 he
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw
   have hh : ∀ w ∈ (SFrame.code g :: fs), ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
@@ -346,7 +344,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw l' x hx
     refine ⟨keeps_of_eq ?_, by rw [hs'k]⟩
     rw [hs'h, hk1 w (hgW w hw) l' x hx]
-    exact h1h x fun e => hdf w (hgW w hw) bd.ret l' x ((cellOf_code f bd.ret x).mpr (e ▸ ha)) hx
+    exact h1h x fun e => hdf w (hgW w hw) bd.ret l' x
+      (ownCell_code (hinv.notLent hfrag.uret) (e ▸ ha)) hx
   have hcapa : s.capture.getD a false = false := hinv.own.capC a hca
   have hkc : ∀ x : Addr, s.capture.getD x false = true →
       Keeps s s' x ∧ s'.capture.getD x false = true := by
@@ -454,6 +453,10 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b0, hbc⟩ := hinvg.cell l hcl
   obtain ⟨-, old, ho, hcv⟩ := hinvg.live l b0 hbc
+  have hulg : l ∉ g.lent := by
+    refine hinvg.notLent ?_
+    rcases hwt with ⟨callee, caps, u, hkg, -⟩ | ⟨hh, hd, u, hkg, -⟩ | ⟨kl, arg, u, hh, hd, hkg, -⟩ |
+      ⟨sc, sd, u, hkg, -⟩ <;> exact hfragg.udests _ _ hblkg _ (by rw [hkg]; rfl)
   have hfo : Flat old := hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl) (tskOf_of_kind hkl)
   have hlsz : l < ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
       (args.toList.flatMap Operand.initOps)).size := by
@@ -518,7 +521,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       Keeps s s' x ∧ s'.kept.getD x false = s.kept.getD x false := by
     intro w hw l' x hx
-    have hxb : x ≠ b0 := fun e => hdg w hw l l' x ((cellOf_code g l x).mpr (e ▸ hbc)) hx
+    have hxb : x ≠ b0 := fun e => hdg w hw l l' x (ownCell_code hulg (e ▸ hbc)) hx
     exact ⟨keeps_of_eq (hsh x hxb), by rw [hkept]⟩
   have hks : s'.kept.size ≤ s'.heap.size := by
     rw [hkept, hheap, storeCell_size]; exact hks0

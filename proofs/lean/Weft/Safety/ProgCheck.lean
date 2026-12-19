@@ -98,14 +98,14 @@ def refArgOf (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : O
     if p.isEmpty && i.has r && !prot.contains r && (refKindOf tys bd r).isSome &&
         refKindOf tys bd r == refKindOf tys cb l then some r else none
   | .Move ⟨r, p⟩ =>
-    if keptL bd r then none else
+    if keptL bd r || upvarL bd r then none else
     if p.isEmpty && i.has r && !prot.contains r && (refKindOf tys bd r).isSome &&
         refKindOf tys bd r == refKindOf tys cb l then some r else none
   | _ => none
 
 theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId}
     {o : Operand} {l r : LocalId} (h : refArgOf tys bd cb i prot o l = some r) :
-    ∃ k : VTy, (o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false)) ∧
+    ∃ k : VTy, (o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false ∧ upvarL bd r = false)) ∧
       i.has r = true ∧ r ∉ prot ∧ refKindOf tys bd r = some k ∧ refKindOf tys cb l = some k := by
   have key : ∀ (r' : LocalId) (p : Array Proj),
       (if p.isEmpty && i.has r' && !prot.contains r' && (refKindOf tys bd r').isSome &&
@@ -133,9 +133,12 @@ theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List Local
     cases hkl : keptL bd r' with
     | true => simp [hkl] at h
     | false =>
-      simp only [hkl, Bool.false_eq_true, ↓reduceIte] at h
+    cases hul : upvarL bd r' with
+    | true => simp [hkl, hul] at h
+    | false =>
+      simp only [hkl, hul, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨rfl, rfl, k, h1, h2, h3, h4⟩ := key r' p h
-      exact ⟨k, Or.inr ⟨rfl, hkl⟩, h1, h2, h3, h4⟩
+      exact ⟨k, Or.inr ⟨rfl, hkl, hul⟩, h1, h2, h3, h4⟩
   | Const _ => simp [refArgOf] at h
 
 /-- A function argument as a check (M7 part 4): a copy or a move of a whole function
@@ -145,7 +148,7 @@ def fnArgB (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : Ope
     (l : LocalId) : Bool :=
   match o with
   | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ =>
-    px.isEmpty && (o matches .Copy _ || freeOf (targets tys bd) i x) && i.has x &&
+    px.isEmpty && (o matches .Copy _ || (freeOf (targets tys bd) i x && !upvarL bd x)) && i.has x &&
       !(prot ++ fnProt tys bd i x).contains x && fnOf tys bd x && fnOf tys cb l &&
       ((fnSrcs tys bd).getD x []).all (fun y => ((fnSrcs tys cb).getD l []).contains y) &&
       ((targets tys bd).getD x []).all i.has &&
@@ -161,7 +164,8 @@ def fnArgProt (tys : Tys) (bd : Body) (i : Cells) : Operand → List LocalId
 
 theorem fnArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId}
     {o : Operand} {l : LocalId} (h : fnArgB tys bd cb i prot o l = true) :
-    ∃ x : LocalId, (o = .Copy ⟨x, #[]⟩ ∨ (o = .Move ⟨x, #[]⟩ ∧ freeOf (targets tys bd) i x = true)) ∧
+    ∃ x : LocalId, (o = .Copy ⟨x, #[]⟩ ∨ (o = .Move ⟨x, #[]⟩ ∧ freeOf (targets tys bd) i x = true ∧
+        upvarL bd x = false)) ∧
       i.has x = true ∧ x ∉ prot ++ fnProt tys bd i x ∧ fnOf tys bd x = true ∧
       fnOf tys cb l = true ∧ (∀ y ∈ (fnSrcs tys bd).getD x [], y ∈ (fnSrcs tys cb).getD l []) ∧
       (∀ z ∈ (targets tys bd).getD x [], i.has z = true) ∧
@@ -195,10 +199,10 @@ theorem fnArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId
   | Move p =>
     obtain ⟨x, px⟩ := p
     simp only [fnArgB, Bool.and_eq_true, Bool.not_eq_true', Bool.false_or] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hfree⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩, hnv⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hfree, hux⟩, hi⟩, hxp⟩, hfx⟩, hfl⟩, h1⟩, h2⟩, h3⟩, hnv⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
-    exact ⟨x, .inr ⟨rfl, hfree⟩, hi, by simpa using hxp, hfx, hfl, (tail x h1 h2 h3).1,
+    exact ⟨x, .inr ⟨rfl, hfree, hux⟩, hi, by simpa using hxp, hfx, hfl, (tail x h1 h2 h3).1,
       (tail x h1 h2 h3).2.1, (tail x h1 h2 h3).2.2, hnv, rfl⟩
   | Const _ => simp [fnArgB] at h
 
@@ -217,6 +221,7 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
     (match o with
      | .Move ⟨x, px⟩ =>
        px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
+         !upvarL bd x &&
          (match vecOf tys bd x with
           | some e => vecOf tys cb l == some e
           | none => false) &&
@@ -227,6 +232,7 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
     (match o with
      | .Move ⟨x, px⟩ =>
        px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
+         !upvarL bd x &&
          (match linOf tys bd x with
           | some k => linOf tys cb l == some k
           | none => false) &&
@@ -247,13 +253,13 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     · split at h
       · rename_i x px
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-        obtain ⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hv⟩, ht⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hux⟩, hv⟩, ht⟩ := h
         have hp' : px = #[] := by simpa using hp
         subst hp'
         split at hv
         · rename_i k hk
           exact Or.inr (Or.inr (Or.inr (Or.inr ⟨x, k, rfl, hx, by simpa using hxp, hk,
-            by simpa using hv, hfree, argsTypedB_sound tys bd cb os ls _ _ ht⟩)))
+            by simpa using hv, hfree, hux, argsTypedB_sound tys bd cb os ls _ _ ht⟩)))
         · cases hv
       · cases h
     rotate_right
@@ -279,12 +285,12 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     · split at h
       · rename_i x px
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-        obtain ⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hv⟩, ht⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hux⟩, hv⟩, ht⟩ := h
         have hp' : px = #[] := by simpa using hp
         subst hp'
         split at hv
         · rename_i e he
-          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree,
+          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree, hux,
             argsTypedB_sound tys bd cb os ls _ _ ht⟩))
         · cases hv
       · cases h
@@ -350,7 +356,7 @@ def pushB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDec
     match args.toList with
     | [.Move ⟨r, pr⟩, o] =>
       pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
-        ((targets tys bd).getD r []).all i.has && !keptL bd r &&
+        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r &&
         (match vrefOf tys bd r with
          | some e => opKindM tys bd (i.run [.kill r]) o == some e
          | none => false)
@@ -367,14 +373,14 @@ theorem pushB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} 
   split at ha
   · rename_i r pr o hargs
     simp only [Bool.and_eq_true] at ha
-    obtain ⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, htg⟩, hkr⟩, hm⟩ := ha
+    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, htg⟩, hkr⟩, hur⟩, hm⟩ := ha
     split at hm
     · rename_i e he
       simp only [beq_iff_eq] at hm
       have hpr' : pr = #[] := by simpa using hpr
       subst hpr'
       exact ⟨r, o, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hm, hkl,
-        List.all_eq_true.mp htg, by simpa using hkr⟩
+        List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
     · cases hm
   · cases ha
 
@@ -387,7 +393,7 @@ def lenB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl
     match args.toList with
     | [.Move ⟨r, pr⟩] =>
       pr.isEmpty && i.has r && freeOf (targets tys bd) i r && (vrefOf tys bd r).isSome &&
-        ((targets tys bd).getD r []).all i.has && !keptL bd r
+        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r
     | _ => false
 
 theorem lenB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
@@ -401,11 +407,11 @@ theorem lenB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
   split at ha
   · rename_i r pr hargs
     simp only [Bool.and_eq_true, Option.isSome_iff_exists] at ha
-    obtain ⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, e, he⟩, htg⟩, hkr⟩ := ha
+    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, e, he⟩, htg⟩, hkr⟩, hur⟩ := ha
     have hpr' : pr = #[] := by simpa using hpr
     subst hpr'
     exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
-      List.all_eq_true.mp htg, by simpa using hkr⟩
+      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
   · cases ha
 
 /-- The check of `SleepEnv`. -/
@@ -1150,7 +1156,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
   | .Perform cap op args dest _ _ => performB env tys bs bd i cap op args dest
   | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) _ _ =>
     py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&
-      freeOf (targets tys bd) i x
+      freeOf (targets tys bd) i x && !upvarL bd x
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
@@ -1412,8 +1418,8 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     have hkl : k < bd.blocks.size := lt_of_getElem? hblk
     have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
     simp only [hblk, hc0, hi0, hk, callB, Bool.and_eq_true, List.all_eq_true] at this
-    obtain ⟨⟨-, hall⟩, hfree⟩ := this
-    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree⟩
+    obtain ⟨⟨⟨-, hall⟩, hfree⟩, hux⟩ := this
+    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree, by simpa using hux⟩
   · intro b bd hB hbd k t ht l hl
     simp only [anno, hbd] at ht
     rcases ht with ht | ht

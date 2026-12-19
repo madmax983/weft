@@ -348,7 +348,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
   have hI : capL < (entryI (noCaps cb)).size := by rw [size_entryI]; exact hok.capLt
   have L := live_inv_st tys (noCaps cb) S G0 _ _ capL h1 hI
     (by simp [freeOf, entryI_noCaps_none hok]) (isEnvL_plain (cb := noCaps cb) hok.plain capL)
-    (by simp [capFree, entryI_noCaps_none hok])
+    (by simp [capFree, entryI_noCaps_none hok]) (by rw [← hG0]; simp [entryFrame])
   have hcl : capL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! capL (some S.heap.size) } : Frame).cells[capL]? =
       some (some S.heap.size) := by

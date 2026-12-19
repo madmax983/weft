@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Stmt.lean"
 s = p.read_text()
-old = '    capFree tys bd i l\n  | .Dead l'
+old = '    capFree tys bd i l && !upvarL bd l\n  | .Dead l'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '    true\n  | .Dead l'))
+p.write_text(s.replace(old, '    !upvarL bd l\n  | .Dead l'))

@@ -424,7 +424,7 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
   have hI : scL < (entryI (noPars cb)).size := by rw [size_entryI]; exact hok.scLt
   have L := live_inv_st tys (noPars cb) S G0 _ _ scL h1 hI
     (by simp [freeOf, entryI_noPars_none hok]) (hok.isEnv scL)
-    (by simp [capFree, entryI_noPars_none hok])
+    (by simp [capFree, entryI_noPars_none hok]) (by rw [← hG0]; simp [entryFrame])
   have hcl : scL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! scL (some S.heap.size) } : Frame).cells[scL]? =
       some (some S.heap.size) := by

@@ -58,7 +58,8 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     h.scps.keep (fun x hx hkx => ?_) (fun _ _ _ => rfl) (fun x a hx hkx ha => ?_)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
-      (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])), h.lent⟩
+      (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl)⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -184,7 +185,7 @@ reference with a value can point to it. -/
 def vecRvOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) : Rvalue → Bool
   | .Use (.Move ⟨x, px⟩) =>
     px.isEmpty && i.has x && (vecOf tys bd l).isSome && vecOf tys bd x == vecOf tys bd l &&
-      freeOf (targets tys bd) i x
+      freeOf (targets tys bd) i x && !upvarL bd x
   | _ => false
 
 /-- An assignment of an rvalue of `vecRvOk` to a whole `Vec` local with a cell: no UB,
@@ -192,7 +193,8 @@ the frame invariant with the init ops of the statement, and a footprint in the f
 and the buffers of its cells. -/
 theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (l : LocalId) (rv : Rvalue)
-    (hcl : c.has l = true) (hsz : l < i.size) (h : vecRvOk tys bd i l rv = true)
+    (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
+    (h : vecRvOk tys bd i l rv = true)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
@@ -200,12 +202,13 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   match rv, h with
   | .Use (.Move ⟨x, px⟩), h =>
     simp only [vecRvOk, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨hp, hi⟩, hvl⟩, hxl⟩, hfree⟩ := h
+    obtain ⟨⟨⟨⟨⟨hp, hi⟩, hvl⟩, hxl⟩, hfree⟩, hux⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
     obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hvl
     have hvx : (vecOf tys bd x).isSome = true := by rw [hxl]; exact hvl
-    obtain ⟨ax, b0, hax, hb0, hinv1, hf1⟩ := move_vec_inv (O := O) hinv x hi hvx hfree
+    obtain ⟨ax, b0, hax, hb0, hinv1, hf1⟩ :=
+      move_vec_inv (O := O) hinv x hi hvx hfree (by simpa using hux)
     have haxz : ax < s.heap.size := lt_of_getElem? hb0
     have hcx : IsCell s ax := isCell_top hinv.top hax
     -- The buffers of `x` before the move.
@@ -395,7 +398,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 the frame invariant with the init ops of the statement, and a footprint in the frame. -/
 theorem vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (r : LocalId) (rv : Rvalue)
-    (hcl : c.has r = true) (hsz : r < i.size) (h : vrefRvOk tys bd i r rv = true) :
+    (hcl : c.has r = true) (hsz : r < i.size) (hu : upvarL bd r = false)
+    (h : vrefRvOk tys bd i r rv = true) :
     Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
         Foot f O s s' := by

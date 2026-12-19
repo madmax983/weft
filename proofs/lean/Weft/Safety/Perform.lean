@@ -306,7 +306,8 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     env tys bd _ _ s1 f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl cap op args l n u hkd
     hs1f hch hinv1 k hkl v hv) ?_
   rintro _ s' ⟨⟨g, hg, hgc, hgb, hgch, hgm⟩, hf4⟩
-  exact ⟨⟨g, hg, fun l' a h => Or.inl ⟨l', by rw [← hgc]; exact h⟩, hgb, hgch, hgm⟩,
+  exact ⟨⟨g, hg, fun l' a h => Or.inl ⟨l', by rw [← hgc]; exact h, fun hm => hgm.2.2.2.2 ▸ hm⟩,
+    hgb, hgch, hgm⟩,
     footP_trans hft hf4⟩
 
 /-- A `perform` (M9 step B.2) from a stack with no fresh continuation has no UB. It
@@ -413,12 +414,12 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hc1] at hw'; cases hw'
     have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hat.noRegion hfo
     have hgU : FrameU env s1 f1 := by
-      rw [← hf1]; exact ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct⟩
+      rw [← hf1]; exact ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent⟩
     rw [List.append_nil]
     refine framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft
       (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
         (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
-      (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) (by rw [← hf1]) hgU)
+      (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) (by rw [← hf1]) hgU (by rw [← hf1]))
       rfl rfl rfl rfl rfl
   | some t =>
     refine safe_mono _ _ (fun _ s' => (FreshInv env tys B ann s' ∧ Still s s') ∧ OthersStep s s')
@@ -546,8 +547,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         Keeps s R a ∧ R.kept.getD a false = s.kept.getD a false := by
       intro w hw l' a ha
       have hal := hlt w hw l' a ha
-      have hnf' : ∀ j : LocalId, f.cells[j]? ≠ some (some a) :=
-        fun j hj => hdf w hw j l' a ((cellOf_code f j a).mpr hj) ha
+      have hnf' : ∀ j : LocalId, j ∉ f.lent → f.cells[j]? ≠ some (some a) :=
+        fun j hn hj => hdf w hw j l' a (ownCell_code hn hj) ha
       obtain ⟨hk1, hk2, -⟩ := hft.2.1 a hal hnf'
         (hO1 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l', ha⟩))
       obtain ⟨hk3, hk4, -⟩ := hold a (Nat.lt_of_lt_of_le hal hs1)
@@ -581,7 +582,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hlkW : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
         ∀ (l' : LocalId) (a : Addr), w.cellOf l' = some a → LinKeepAt s R a :=
       fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 hRl (List.mem_append_left _ hw) ha
-        (hlt w hw l' a ha) (fun j hj => hdf w hw j l' a ((cellOf_code f j a).mpr hj) ha)
+        (hlt w hw l' a ha) (fun j hn hj => hdf w hw j l' a (ownCell_code hn hj) ha)
         (hO1 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l', ha⟩))
     have hctR : s.conts.size ≤ R.conts.size := by
       rw [hRc, Array.size_push, _hcm1.conts.size]; exact Nat.le_succ _
@@ -671,39 +672,33 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun t ht => sub_cEntryI hok ht) (fun l hk => by
           rw [cEntryC]; exact entryCRun_noTsk (entryLocals_noKont cbb) hfc.tentry
             (tskOf_of_kont hok.kind) l hk) E1
-    · -- No two frames have a cell in common.
-      rw [hRf, hcfR]
+    · -- No two frames have a cell in common. The parked frames stay above `g`.
+      rw [hcfR]
       have hdA : List.Pairwise Disj (.code f1 ::
           (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs)) :=
         List.pairwise_cons.mpr ⟨fun w hw l₁ l₂ a h₁ h₂ => hdf w hw l₁ l₂ a
-          ((cellOf_code f l₁ a).mpr (hf1c ▸ (cellOf_code f1 l₁ a).mp h₁)) h₂,
-          (List.pairwise_cons.mp hd0).2⟩
-      have hperm : (SFrame.code f1 ::
-          (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs)).Perm
-          (SFrame.code g :: fs ++ SFrame.code f1 :: (Q ++ [SFrame.handle id' (plainClauses hd') o'])) := by
-        have e : (SFrame.code f1 ::
-            (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs)) =
-            (SFrame.code f1 :: (Q ++ [SFrame.handle id' (plainClauses hd') o'])) ++
-              (SFrame.code g :: fs) := by simp
-        rw [e]; exact List.perm_append_comm
-      have hdB := hdA.perm hperm (fun h l₁ l₂ a h₁ h₂ => h l₂ l₁ a h₂ h₁)
-      have hold' : ∀ w ∈ (SFrame.code g :: fs ++
-          SFrame.code f1 :: (Q ++ [SFrame.handle id' (plainClauses hd') o'])),
+          (ownCell_same hf1c hf1l h₁) h₂, (List.pairwise_cons.mp hd0).2⟩
+      have e : (SFrame.code f1 :: (Q ++ [SFrame.handle id' (plainClauses hd') o'])) ++
+          (SFrame.code g :: fs) =
+          SFrame.code f1 :: (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs) := by
+        simp
+      rw [e]
+      have hold' : ∀ w ∈ (SFrame.code f1 ::
+          (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs)),
           ∀ (y : LocalId) (a : Addr), w.cellOf y = some a → a < s1.heap.size := by
         intro w hw y a ha
-        have hw' := hperm.symm.subset hw
-        rcases List.mem_cons.mp hw' with rfl | hw'
+        rcases List.mem_cons.mp hw with rfl | hw'
         · exact hfle y a (hf1c ▸ (cellOf_code _ y a).mp ha)
         · exact Nat.lt_of_lt_of_le (hlt w hw' y a ha) hs1
-      refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_, hdB⟩⟩
+      refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_, hdA⟩⟩
       · intro w hw l₁ l₂ a h₁ h₂
-        have hge := E4 l₁ a ((cellOf_code G l₁ a).mp h₁)
+        have hge := E4 l₁ a ((cellOf_code G l₁ a).mp (ownCell_cellOf h₁))
         rw [hSh] at hge
         rcases List.mem_cons.mp hw with rfl | hw
         · simp [SFrame.cellOf] at h₂
         · exact absurd (hold' w hw l₂ a h₂) (Nat.not_lt.mpr hge)
       · intro w _ l₁ l₂ a h₁ _
-        simp [SFrame.cellOf] at h₁
+        simp [SFrame.ownCell] at h₁
     · -- The frame `g` waits for the clause body.
       rw [hGb]
       exact waits_keep g fs cl.body hWg

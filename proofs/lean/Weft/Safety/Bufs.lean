@@ -789,6 +789,26 @@ theorem ownCell_of_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.cellOf l 
     simp only [hl f rfl, ↓reduceIte]; exact h
   | _ => cases h
 
+theorem ownCell_code {f : Frame} {l : LocalId} {a : Addr} (hn : l ∉ f.lent)
+    (h : f.cells[l]? = some (some a)) : (SFrame.code f).ownCell l = some a := by
+  simp only [SFrame.ownCell, hn, ↓reduceIte]; simp [h]
+
+theorem ownCell_code_inv {f : Frame} {l : LocalId} {a : Addr}
+    (h : (SFrame.code f).ownCell l = some a) : l ∉ f.lent ∧ f.cells[l]? = some (some a) := by
+  simp only [SFrame.ownCell] at h
+  split at h
+  · cases h
+  · rename_i hn
+    refine ⟨hn, ?_⟩
+    cases hc : f.cells[l]? with
+    | none => simp [hc] at h
+    | some v => simp [hc] at h; rw [h]
+
+theorem ownCell_same {f g : Frame} {l : LocalId} {a : Addr} (hc : g.cells = f.cells)
+    (hl : g.lent = f.lent) (h : (SFrame.code g).ownCell l = some a) :
+    (SFrame.code f).ownCell l = some a := by
+  simp only [SFrame.ownCell, hc, hl] at h ⊢; exact h
+
 theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
     (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
   simp only [SFrame.cellOf]

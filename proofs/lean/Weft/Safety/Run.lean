@@ -42,7 +42,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hf, hcfe]; exact hd, hent, hra, hwg',
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hent, hra, hwg',
     hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
     hoth', hpk', hcq', fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) hn, hcl0⟩
 

@@ -396,3 +396,8 @@ Weft.Safety.runBase_after_step
 Weft.Safety.StackInv0.pushT
 Weft.Safety.QInv.map
 Weft.Safety.WaitHeld.map
+Weft.Safety.pairwise_swap3
+Weft.Safety.ownedIn_of_lentIn
+Weft.Safety.chain_lentIn
+Weft.Safety.FrameU.notLent
+Weft.Safety.FrameInv.notLent

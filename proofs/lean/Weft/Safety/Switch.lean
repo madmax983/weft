@@ -267,7 +267,7 @@ theorem stackOf_sw {s : State} {j : Nat} (hj : j ≠ s.cur) (hc : s.cur < s.task
 /-- The stacks of two tasks have no cell in common, and each cell of a stack that does
 not run is an address of the heap. -/
 def Sep (s : State) : Prop :=
-  (∀ j k, j ≠ k → ∀ w ∈ StackOf s j, ∀ w' ∈ StackOf s k, Disj w w') ∧
+  (∀ j k, j ≠ k → ∀ w ∈ StackOf s j, ∀ w' ∈ StackOf s k, DisjR w w') ∧
   ∀ j, j ≠ s.cur → ∀ w ∈ StackOf s j, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
     a < s.heap.size
 

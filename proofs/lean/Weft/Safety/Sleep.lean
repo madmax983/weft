@@ -244,13 +244,14 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩⟩⟩, ?_⟩
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩⟩, ?_⟩
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = W.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]
   refine ⟨by rw [hSz]; exact Nat.le_refl _, fun x hx hnf _ => ⟨keeps_of_eq ?_, ?_⟩,
     by rw [htl, hfr]; rfl, hcm, linFoot_of_eq hli⟩
-  · have hxb : x ≠ b := fun e' => hnf l (e' ▸ hbc)
+  · have hxb : x ≠ b := fun e' =>
+      hnf l (hinv.notLent (hfrag.udests _ _ hblk _ (by rw [hk]; rfl))) (e' ▸ hbc)
     rw [hheap, storeCell_heap]
     simp only [Ne.symm hxb, false_and, ↓reduceIte]
   · exact ⟨by rw [hkept], by rw [hcapt]⟩
@@ -368,7 +369,8 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   intro ⟨ms, hms⟩
   refine ⟨W, ms, ?_, hms, hsvW, othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
-    cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h⟩)
+    cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h,
+      fun h => by rw [← hg1]; exact h⟩)
       hcmW.conts.frames,
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW.p⟩
   subst hg1
@@ -379,8 +381,8 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact inv_move hinv1 ⟨ws, by rw [hW]; exact hWf⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (capture_withTop _ _) (by rw [hW, hWf, hs1f]; rfl) (lins_withTop _ _)
   obtain ⟨hcW, hdW, hvwW⟩ := frame_keep (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
-    hfr hWf hinv.own hinvW.own hinvW.ksz hc hd hvw (fun l' a h => .inl ⟨l', h⟩)
-    ⟨rfl, rfl, rfl, .inl rfl⟩ hftW
+    hfr hWf hinv.own hinvW.own hinvW.ksz hc hd hvw (fun l' a h => .inl ⟨l', h, id⟩)
+    ⟨rfl, rfl, rfl, .inl rfl, rfl⟩ hftW
   exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo⟩, hnf.keep hcmW.conts⟩
@@ -407,20 +409,20 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [List.tail_cons] at htl
   subst htl
   have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
-    rcases hgv.2.2.2 with h' | ⟨blk', hblk', hs⟩
+    rcases hgv.2.2.2.1 with h' | ⟨blk', hblk', hs⟩
     · rcases hpm with h | h
       · exact .inl (by rw [h']; exact h)
       · exact .inr h
     · exact .inl fun he => hfrag.entry _ _ hblk' (he ▸ hs)
   refine ⟨⟨⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
-    cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) _hcm.conts.frames,
+    cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) _hcm.conts.frames,
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft⟩,
     preMoveS_top hxs (hgb ▸ hb) hpmS⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
-    (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h'⟩) hgv hft
+    (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) hgv hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgch ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo⟩
   exact hpmS.imp id entryLoose_noVec

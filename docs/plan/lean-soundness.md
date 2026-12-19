@@ -2054,29 +2054,47 @@ handled body out`). A body that `Scope` or `Handle` starts gets, for each local 
 cell, and `List.Pairwise Disj s.frames` in `StackInv0` is false. In the corpus most
 upvars are read only: capabilities (`Cap<Fail>`), integers, references.
 
-Design (revised 2026-12-18; the child owns the lent cells while the site waits):
+Design (revised 2026-12-19; read-only lent cells). An earlier revision let the child
+write its lent cells and gave the site an "unlent view" (steps D1-D5). That needs a
+second `FrameInv` of the site, so it was replaced by this design:
 1. *A ghost field on the child.* `Frame.lent : List LocalId` (default `[]`): the upvar
    locals that got a cell of the site. `mkFrame` sets it (`lentOf`). No step reads it,
    so the machine does the same steps (diff-run 164/164 same). Done (C1).
-2. *Disjoint frames.* `Disj x y` (frame `x` above frame `y`) reads the cells that `x`
-   owns (`SFrame.ownCell`: not a local of `x.lent`) against all cells of `y`. A lent
-   cell of a child is a cell of its site.
-3. *The child frame* has `FrameInv` on its full cells: it can read and write its upvar
-   locals. The field `FrameInv.lent` says: each lent local is an upvar local whose cell
-   is the cell of its source local in the site (the first code frame below), and the
-   source is not lent in the site (first cut: no upvar of an upvar).
-4. *The site frame* (`Waits` below a frame of body `b`) has `FrameInv` on its *unlent
-   view*: the cells, the cell state and the init state without the source locals of
-   `b`. So a step of the child that writes a lent cell keeps the site invariant. `Waits`
-   also keeps the frame-only facts of the full site frame (distinct cells).
-5. *No statement proof changes*: `Foot` stays on all cells of the top frame.
-6. *Entry and return.* `Scope` gives the binds; the child `FrameInv` gets the values
-   of the lent cells from the site invariant. At the `Return` of the child, each upvar
-   local is in its init state with the same type as the source, so the full site
-   `FrameInv` comes back. `endFrame` skips foreign locals, so the lent cells stay.
-Steps: C1 ghost field (done); C2a `FrameInv.lent` (done, upvar part); D1 `Disj` on own
-cells of the upper frame; D2 `SiteCell` in `FrameInv.lent`; D3 `Waits` on the unlent
-view; D4 scope bodies with upvars (entry, return, check); D5 handled bodies.
+2. *Own cells.* `SFrame.ownCell` is the cell of a local that is not in `lent`.
+   `Disj x y` (frame `x` above frame `y` in the list) reads the own cells of `x` against
+   all cells of `y`: it is not symmetric. A lent cell of a child is a cell of a frame
+   below it (`FrameInv.lent`: `LentOk`). Two frames of other tasks use `DisjR` (all
+   cells against all cells).
+3. *No write of an upvar local.* The checks refuse a write, a `Live`, a `Consume` and
+   a move of a whole upvar local (`!upvarL` in `stmtFrag`, `opKindM`, the argument
+   checks, `Vec.push`/`Vec.len`, `spawn`, `join`) and a destination that is an upvar
+   local (`Frag.udests`, `Frag.uret`). `FrameInv.notLent` turns `upvarL = false` into
+   `l ∉ f.lent`.
+4. *Footprints on own cells.* `Foot`, `FootP` and `LinFoot` keep the cells of the
+   frames below except the own cells of the top frame (`∀ l ∉ f.lent, ...`), so a lent
+   cell keeps its value through each step of the child. `NewCells` keeps the lent part.
+5. *Frame order.* A swap of frames (a `resume`, the return of a clause) uses
+   `pairwise_swap3` with `OwnedIn` (each cell of the moved frames is an own cell of a
+   frame of them or of a frame below both parts; from `LentIn`: `lentIn_head`,
+   `waits_lentIn`, `chain_lentIn`). In `FreshInv` the parked frames are in `Disj` order
+   below the clause frame and above the frame `g` at the `handle`, because a parked frame
+   can have lent cells of `g`. So `perform` and the clause return need no swap.
+6. *Frames of an unwinding.* `FrameU.lent`: only upvar locals hold lent cells;
+   `FrameU.notLent`. `framesU_pop` and `keep_endState` take the body of the frame.
+7. *Entry and return (next).* `Scope` gives the binds; the child `FrameInv` gets the
+   values of the lent cells from the site invariant (`mkFrame` binds, the "all cells
+   new" fact of `stack_scope` keeps only own cells). `endFrame` skips foreign locals, so
+   the lent cells stay with the site.
+Steps: C1 ghost field (done); C2a `FrameInv.lent` (done); R1 own-cell `Disj` and
+footprints, no write of an upvar local (done, see "As built (R1)"); R2 scope entry with
+lent cells; R3 scope bodies with upvars in the fragment; R4 handled bodies.
+
+As built (R1, 2026-12-19): all of items 2-6. The checks of item 3 take 17 bodies out of
+the scalar fragment (bodies that write or move an upvar local, or that capture one in a
+closure: `cloOpsOk` asks `!upvarL` because the capture marks the cell kept). Mutations
+m10ua, m10ub; 21 older mutation scripts follow the changed lines. Counts: 400 theorems,
+708 bodies in the scalar fragment, 475 in the program fragment (157 with a call).
+`weftir why` names a write of an upvar local.
 
 ### 4.5 Keeping the two models in step
 

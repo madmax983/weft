@@ -355,6 +355,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     (hi : d.intrinsic = none) (hx : env.externs.find? (·.f == fn) = none)
     (hn : d.name = "Vec.new") (e : VTy) (he : vecOf tys bd l = some e) (hch : f.chain = false)
     (hlt0 : ∀ a, IsCell s a → a < s.heap.size) (b : Addr) (hbc : f.cells[l]? = some (some b))
+    (hu : upvarL bd l = false)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
@@ -460,8 +461,8 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
-    fun l' a h => Or.inl ⟨l', h⟩, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩⟩⟩, ?_⟩
+    fun l' a h => Or.inl ⟨l', h, id⟩, rfl, by simp [hch],
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩⟩, ?_⟩
   -- The footprint: the cell of `l`, its old buffers and the new buffer change.
   have hSz : s'.heap.size = s.heap.size + 1 := by
     rw [hheap]
@@ -472,7 +473,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   refine ⟨by rw [hSz]; exact Nat.le_succ _, fun x hx hnf hnO => ⟨keeps_of_eq ?_, ?_⟩,
     by rw [htl, hfr]; rfl, hcm.trans ((calm_withTop s1 g1).trans (calm_same rfl rfl)),
     linFoot_of_eq (by rw [hli]; show (withTop s1 g1).lins = s.lins; rw [lins_withTop]; rfl)⟩
-  · have hxb : x ≠ b := fun e' => hnf l (e' ▸ hbc)
+  · have hxb : x ≠ b := fun e' => hnf l (hinv.notLent hu) (e' ▸ hbc)
     have hxB : x ∉ bufsAt W.heap b := by
       rw [hbufW b (isCell_top ⟨fs, hfrW⟩ hbc)]; exact fun hm => hnO (hO l b hbc x hm)
     rw [hheap, storeCell_heap, hfrS.2.2 x]

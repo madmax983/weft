@@ -291,7 +291,12 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                 | _ => "")
               | none => ""
             | _ => ""
-          out := out.push s!"stmt {stmtName st}{extra}"
+          let up := match st with
+            | .Assign p _ | .Consume p => p.proj.isEmpty && Weft.Safety.upvarL bd p.local
+            | .Live l => Weft.Safety.upvarL bd l
+            | _ => false
+          out := out.push (if up then s!"stmt {stmtName st}: write of an upvar local"
+            else s!"stmt {stmtName st}{extra}")
       let i1 := i0.run (Weft.Safety.stmtsInit blk blk.stmts.size)
       let t := blk.term.kind
       if !((t matches .Return) || Weft.Safety.callFrag tys bd i1 t ||

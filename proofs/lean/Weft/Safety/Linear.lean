@@ -259,7 +259,7 @@ UB, the frame invariant with the init ops of the statement, and a footprint in t
 frame. -/
 theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId)
-    (rv : Rvalue) (k : VTy) (hcl : c.has l = true) (hsz : l < i.size)
+    (rv : Rvalue) (k : VTy) (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
     (hk : linOf tys bd l = some k) (hrv : linRvKind tys bd i rv = some k) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
@@ -316,7 +316,7 @@ def linAssignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) 
 
 theorem lin_assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId)
-    (rv : Rvalue) (hcl : c.has l = true) (hsz : l < i.size)
+    (rv : Rvalue) (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
     (h : linAssignOk tys bd i l rv = true) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
@@ -326,7 +326,7 @@ theorem lin_assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
   · rename_i k k' hk hk'
     have e : k = k' := by simpa using h
     subst e
-    exact lin_assign_step env htys hinv l rv k hcl hsz hk hk'
+    exact lin_assign_step env htys hinv l rv k hcl hsz hu hk hk'
   · cases h
 
 /-! ### `Consume` of a linear local (M8 part 1, step 2)
@@ -371,7 +371,7 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
 state, and the step has the footprint of the frame. -/
 theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
-    (hisz : l < i.size) {k : VTy} (hk : linOf tys bd l = some k) :
+    (hisz : l < i.size) {k : VTy} (hk : linOf tys bd l = some k) (hu : upvarL bd l = false) :
     Safe (execStmt env bd (.Consume ⟨l, #[]⟩)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run [.kill l]) ∧ Foot f O s s' := by
   obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hi (linOf_own hk).1
@@ -418,7 +418,7 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
           · exact .inr ⟨w, hw, l', hb⟩
         have := hinv.own.luniq b a m hcb hca hbn hcan
         subst this
-        exact hnf l ha
+        exact hnf l (hinv.notLent hu) ha
       · exact .inl (hkeep m oa' hne h)
   | _ => exact hvk.elim
 

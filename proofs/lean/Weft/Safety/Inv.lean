@@ -565,6 +565,18 @@ def upvarL (bd : Body) (l : LocalId) : Bool :=
   | some (LocalKind.Upvar _) => true
   | _ => false
 
+/-- A local that keeps its cell at `Dead` (`Body.foreign`) is not an upvar local. -/
+theorem upvarL_of_foreign {bd : Body} {l : LocalId} (h : bd.foreign l = false) :
+    upvarL bd l = false := by
+  unfold Body.foreign Body.localKind? at h
+  unfold upvarL
+  revert h
+  generalize bd.locals[l]?.map (·.kind) = k
+  intro h
+  rcases k with _ | k
+  · rfl
+  · cases k <;> simp_all
+
 theorem upvarL_of_lentOf {bd : Body} {binds : List (LocalId × Bind)} {l : LocalId}
     (h : l ∈ lentOf bd binds) : upvarL bd l = true := by
   simp only [lentOf, List.mem_filter, Bool.and_eq_true] at h
@@ -575,6 +587,20 @@ theorem upvarL_of_lentOf {bd : Body} {binds : List (LocalId × Bind)} {l : Local
   rcases k with _ | k
   · simp
   · cases k <;> simp
+
+/-- A lent local `l` of frame `f` (`Frame.lent`) holds a cell of a frame below `f`: the
+cell of the source local of the upvar local in the site. -/
+def LentOk (s : State) (f : Frame) (l : LocalId) : Prop :=
+  ∃ a, f.cells[l]? = some (some a) ∧ ∃ w ∈ s.frames.tail, ∃ l', w.cellOf l' = some a
+
+theorem lent_mono {bd : Body} {s s' : State} {f g : Frame}
+    (h : ∀ l ∈ f.lent, upvarL bd l = true ∧ LentOk s f l) (ht : TailSub s s')
+    (hl : g.lent = f.lent) (hc : ∀ l ∈ f.lent, g.cells[l]? = f.cells[l]?) :
+    ∀ l ∈ g.lent, upvarL bd l = true ∧ LentOk s' g l := by
+  intro l hm
+  rw [hl] at hm
+  obtain ⟨hu, a, ha, hw⟩ := h l hm
+  exact ⟨hu, a, by rw [hc l hm]; exact ha, ht a hw⟩
 
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
@@ -624,8 +650,19 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
   scps : ScpsAt tys bd s f i
   /-- The task handle locals (M10 part 3). -/
   tsks : TsksAt tys bd s f c i
-  /-- Each local with a cell of the site is an upvar local (`Frame.lent`). -/
-  lent : ∀ l ∈ f.lent, upvarL bd l = true
+  /-- Each local with a cell of the site is an upvar local (`Frame.lent`), and a frame
+  below owns its cell. -/
+  lent : ∀ l ∈ f.lent, upvarL bd l = true ∧ LentOk s f l
+
+/-- A local that is not an upvar local is not lent: the frame owns its cell. -/
+theorem FrameInv.notLent {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) {l : LocalId} (hu : upvarL bd l = false) : l ∉ f.lent :=
+  fun hl => by rw [(h.lent l hl).1] at hu; cases hu
+
+/-- Proves that a local of a frame is not lent (`Frame.lent`): a written local is not an
+upvar local. -/
+macro "lent_ok" : tactic =>
+  `(tactic| first | assumption | (apply FrameInv.notLent <;> assumption))
 
 /-- Each local with a value has a cell with a value. -/
 theorem FrameInv.val {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -1723,7 +1760,7 @@ theorem addr_lt {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
 theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hi : l < i.size)
     (hfree : freeOf (targets tys bd) i l = true) (henv : isEnvL bd l = false)
-    (hcf : capFree tys bd i l = true) :
+    (hcf : capFree tys bd i l = true) (hnl : l ∉ f.lent) :
     FrameInv tys bd (withTop (allocState s .moved) { f with cells := f.cells.set! l (some s.heap.size) })
       { f with cells := f.cells.set! l (some s.heap.size) } (c.run [.live l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := hinv.fsz ▸ hi
@@ -1737,7 +1774,10 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       · subst he; exact .inr henv
       · simp only [he, ↓reduceIte] at ha'; exact .inl ha'), ?_, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_live hinv.own hinv.top, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, hinv.lent⟩
+    ?_, ?_, lent_mono hinv.lent (TailSub.of_eq (by
+      rw [tail_withTop']; simp [allocState])) rfl (fun j hj => by
+        have hne : l ≠ j := fun e => hnl (e ▸ hj)
+        simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne, ↓reduceIte])⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     rw [heap_withTop, kept_withTop]
@@ -1999,13 +2039,13 @@ theorem heap_free (s : State) (a b : Addr) (ha : a < s.heap.size) :
 theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hi : l < i.size)
     (hfree : freeOf (targets tys bd) i l = true) (henv : isEnvL bd l = false)
-    (hcf : capFree tys bd i l = true) :
+    (hcf : capFree tys bd i l = true) (hu : upvarL bd l = false) :
     Safe (execStmt env bd (.Live l)) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run [.live l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := hinv.fsz ▸ hi
   unfold Safe
   rw [run_live env bd s f l hinv.top hl]
-  exact ⟨_, live_inv_st tys bd s f c i l hinv hi hfree henv hcf⟩
+  exact ⟨_, live_inv_st tys bd s f c i l hinv hi hfree henv hcf (hinv.notLent hu)⟩
 /-- The frame invariant after `Dead l`, from the state `D` where the machine dropped the
 cell `a` of `l` (`dropState`), or kept it (a kept cell, M7 part 2): `D` keeps each
 address that is not `a` and not a buffer of `a`. -/
@@ -2017,7 +2057,8 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     (hDh : ∀ b, b ≠ a → b ∉ bufsAt s.heap a → D.heap[b]? = s.heap[b]?)
     (hDk : D.kept = s.kept) (hDs : D.heap.size = s.heap.size) (hDf : D.frames = s.frames)
     (hDc : D.capture = s.capture) (hDo : OwnInv (withTop D { f with cells := f.cells.set! l none }))
-    (hDl : D.lins = s.lins) (hDct : D.conts = s.conts) (hDsc : ScopesKeep s D) :
+    (hDl : D.lins = s.lins) (hDct : D.conts = s.conts) (hDsc : ScopesKeep s D)
+    (hu : upvarL bd l = false) :
     FrameInv tys bd (withTop D { f with cells := f.cells.set! l none })
       { f with cells := f.cells.set! l none } (c.run [.kill l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := lt_of_getElem? ha
@@ -2031,7 +2072,10 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       by_cases he : l = l'
       · simp [he] at ha'
       · simp only [he, ↓reduceIte] at ha'; exact .inl ha'), ?_, ?_, ?_, ?_, ?_, ?_,
-    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], hDo, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hinv.lent⟩
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], hDo, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    lent_mono hinv.lent (TailSub.of_eq (by rw [tail_withTop', hDf])) rfl (fun j hj => by
+        have hne : l ≠ j := fun e => hinv.notLent hu (e ▸ hj)
+        simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne, ↓reduceIte])⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     by_cases he : l = l'
@@ -2498,7 +2542,7 @@ def LinFoot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   ∀ (n : Nat) (oa : Bool), s.lins[n]? = some (LinSt.live, oa) →
     s'.lins[n]? = some (LinSt.live, oa) ∨
     ∀ w ∈ s.frames.tail ++ parkFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
-      b < s.heap.size → (∀ l' : LocalId, f.cells[l']? ≠ some (some b)) → ¬ O b →
+      b < s.heap.size → (∀ l' : LocalId, l' ∉ f.lent → f.cells[l']? ≠ some (some b)) → ¬ O b →
       cellId s.heap b ≠ some n
 
 theorem linFoot_of_eq {f : Frame} {s s' : State} (e : s'.lins = s.lins) : LinFoot f O s s' :=
@@ -2512,7 +2556,7 @@ footprint for each `O`. The live linear records of the frames below stay live
 (`LinFoot`, M8). -/
 def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
-  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, l ∉ f.lent → f.cells[l]? ≠ some (some b)) → ¬ O b →
     Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false ∧
       s'.capture.getD b false = s.capture.getD b false) ∧
   s'.frames.tail = s.frames.tail ∧ Calm s s' ∧ LinFoot f O s s'
@@ -2520,7 +2564,7 @@ def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
 /-- `Foot` with `CalmP`: the step may end the quantum at a back edge (`goto`). -/
 def FootP (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
-  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, l ∉ f.lent → f.cells[l]? ≠ some (some b)) → ¬ O b →
     Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false ∧
       s'.capture.getD b false = s.capture.getD b false) ∧
   s'.frames.tail = s.frames.tail ∧ CalmP s s' ∧ LinFoot f O s s'
@@ -2537,10 +2581,11 @@ theorem foot_refl (f : Frame) (s : State) : Foot f O s s :=
     linFoot_of_eq rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
-    (ha : f.cells[l]? = some (some a)) : Foot f O s (storeCell s a x) := by
+    (ha : f.cells[l]? = some (some a)) (hl : l ∉ f.lent := by lent_ok) :
+    Foot f O s (storeCell s a x) := by
   refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl, calm_same rfl rfl,
     linFoot_of_eq rfl⟩
-  have hne : a ≠ b := fun h => hb l (h ▸ ha)
+  have hne : a ≠ b := fun h => hb l hl (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
@@ -2610,7 +2655,7 @@ the cell holds no value, the local leaves the init state, and the invariant hold
 theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) (a : Addr)
     (ha : f.cells[l]? = some (some a)) (hfree : freeOf (targets tys bd) i l = true)
-    (hkk : (∀ e, ¬ LocalFits tys bd l e) ∨ keptL bd l = false) :
+    (hkk : (∀ e, ¬ LocalFits tys bd l e) ∨ keptL bd l = false) (hu : upvarL bd l = false) :
     FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
   have hasz : a < s.heap.size := addr_lt hinv ha
@@ -2620,7 +2665,7 @@ theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     · rw [Cells.has] at hi; simp [Array.getD, Nat.not_lt.mpr h] at hi
   have hkl : (i.run [.kill l]).has l = false := by
     rw [has_kill i l l hisz]; simp
-  refine ⟨?_, foot_storeCell f s l a .moved ha⟩
+  refine ⟨?_, foot_storeCell f s l a .moved ha (hinv.notLent hu)⟩
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
     by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved,
@@ -2709,25 +2754,27 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hn : refKindOf tys bd l = none) (hvn : vecOf tys bd l = none)
     (hvr : vrefOf tys bd l = none) (ho : ownOf tys bd l = none) (hf : fnOf tys bd l = false)
     (hkt : kontOf tys bd l = false) (hsct : scpOf tys bd l = false) (htkt : tskOf tys bd l = false)
-    (hfree : freeOf (targets tys bd) i l = true) (hkl : keptL bd l = false) :
+    (hfree : freeOf (targets tys bd) i l = true) (hkl : keptL bd l = false)
+    (hu : upvarL bd l = false) :
     ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
       s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi hn hvn hvr ho hf hkt hsct htkt
-  exact ⟨a, v, k, ha, hv, hk, hvk, kill_inv hinv l hi a ha hfree (.inr hkl)⟩
+  exact ⟨a, v, k, ha, hv, hk, hvk, kill_inv hinv l hi a ha hfree (.inr hkl) hu⟩
 
 /-- A move out of a whole `Vec` local with a value: the value is `.vec b`, the cell
 holds no value, the local leaves the init state, and the invariant holds. -/
 theorem move_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
-    (hv : (vecOf tys bd l).isSome = true) (hfree : freeOf (targets tys bd) i l = true) :
+    (hv : (vecOf tys bd l).isSome = true) (hfree : freeOf (targets tys bd) i l = true)
+    (hu : upvarL bd l = false) :
     ∃ (a b : Addr), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.vec b)) ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, b, ha, hb⟩ := hinv.vecs l hi hv
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hv
-  exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree (.inl (notFits_of_vec he))⟩
+  exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree (.inl (notFits_of_vec he)) hu⟩
 
 /-- An owning local has no field shape (M8). -/
 theorem notFits_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
@@ -2744,20 +2791,22 @@ the local, the cell holds no value, the local leaves the init state, and the inv
 holds. -/
 theorem move_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) {k : VTy}
-    (hk : linOf tys bd l = some k) (hfree : freeOf (targets tys bd) i l = true) :
+    (hk : linOf tys bd l = some k) (hfree : freeOf (targets tys bd) i l = true)
+    (hu : upvarL bd l = false) :
     ∃ (a : Addr) (v : Val), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       ValOk k v ∧ LinLive s v ∧ FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hi (linOf_own hk).1
   exact ⟨a, v, ha, hv, hvk, hlv,
-    kill_inv hinv l hi a ha hfree (.inl (notFits_of_own (linOf_own hk).1))⟩
+    kill_inv hinv l hi a ha hfree (.inl (notFits_of_own (linOf_own hk).1)) hu⟩
 
 /-- A move out of a whole reference local with a value: the value is a good
 reference, the cell holds no value, the local leaves the init state, and the
 invariant holds. -/
 theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (r : LocalId) (hi : i.has r = true)
-    (hr : (refKindOf tys bd r).isSome = true) (hkl : keptL bd r = false) :
+    (hr : (refKindOf tys bd r).isSome = true) (hkl : keptL bd r = false)
+    (hu : upvarL bd r = false) :
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       RefAt tys bd s f r v ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill r]) ∧
@@ -2923,7 +2972,7 @@ and a state with the invariant (its moves leave the init state `i1`); the store 
 the invariant, and the footprint is the frame. -/
 theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i1 : Cells)
     (l : LocalId) (rv : Rvalue) (k : VTy) (hcl : c.has l = true)
-    (hk : kindOf tys bd l = some k) (hsz : l < i1.size)
+    (hk : kindOf tys bd l = some k) (hsz : l < i1.size) (hu : upvarL bd l = false)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
       ValOk k v ∧ FrameInv tys bd s' f c i1 ∧ Foot f O s s') :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s'' =>
@@ -2972,7 +3021,7 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
     h.konts.keep (fun _ hl _ => hl) (fun _ _ _ => rfl) (fun l a _ _ ha => (hh l a ha).1) hct,
     h.scps.keep (fun _ hl _ => hl) (fun _ _ _ => rfl) (fun l a _ _ ha => (hh l a ha).1) hsc,
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => rfl) (fun l a _ ha => (hh l a ha).1)
-      (fun _ _ hc => hc) hsc, h.lent⟩
+      (fun _ _ hc => hc) hsc, lent_mono h.lent htl rfl (fun _ _ => rfl)⟩
   · intro l a ha
     obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
     exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_cellVal (hh l a ha).1 hv hf⟩
@@ -3067,6 +3116,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         (kept_dropState _ _ _) (size_dropState _ _ _) (by rw [dropState_eq]) (capture_dropState _ _ _)
         (own_deadDrop hinv.own hinv.top ha) (lins_dropState _ _ _) (by rw [dropState_eq])
         (ScopesKeep.of_eq (by rw [dropState_eq]) (by rw [dropState_eq]) (.of_eq (by rw [dropState_eq])))
+        (upvarL_of_foreign hfor)
       exact h0.dropped _
     rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hk hv hinv.own
       (fun t e => htv ⟨t, e⟩)]
@@ -3074,10 +3124,11 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       (topIs_dropState s.heap s f a hinv.top) (fun b hb hbb => heap_dropState _ _ _ _ hb hbb)
       (kept_dropState _ _ _) (size_dropState _ _ _) (by rw [dropState_eq]) (capture_dropState _ _ _)
       (own_deadDrop hinv.own hinv.top ha) (lins_dropState _ _ _) (by rw [dropState_eq])
-      (ScopesKeep.of_eq (by rw [dropState_eq]) (by rw [dropState_eq]) (.of_eq (by rw [dropState_eq])))⟩
+      (ScopesKeep.of_eq (by rw [dropState_eq]) (by rw [dropState_eq]) (.of_eq (by rw [dropState_eq])))
+      (upvarL_of_foreign hfor)⟩
   | true =>
     rw [run_dead_kept env bd s f l a hinv.top (plain_of_inv hinv ha) hfor hk]
     exact ⟨_, dead_inv_at tys bd s f c i l hinv hc hi hfree hcf a ha s hinv.top (fun _ _ _ => rfl)
-      rfl rfl rfl rfl (own_deadKept hinv.own hinv.top) rfl rfl (ScopesKeep.refl _)⟩
+      rfl rfl rfl rfl (own_deadKept hinv.own hinv.top) rfl rfl (ScopesKeep.refl _) (upvarL_of_foreign hfor)⟩
 
 end Weft.Safety

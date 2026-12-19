@@ -42,14 +42,14 @@ theorem notFits_of_tsk {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l
 theorem callFrag_join {tys : Tys} {bd : Body} {i : Cells} {task : Operand} {dest : Place}
     {n : BlockId} {u : Option BlockId} (h : callFrag tys bd i (.Join task dest n u) = true) :
     ∃ x d k, task = .Move ⟨x, #[]⟩ ∧ dest = ⟨d, #[]⟩ ∧ i.has x = true ∧ tskOf tys bd x = true ∧
-      freeOf (targets tys bd) i x = true ∧ kindOf tys bd d = some k ∧ tskShape tys bd x = some k ∧
-      d ≠ x ∧ isEnvL bd d = false := by
+      freeOf (targets tys bd) i x = true ∧ upvarL bd x = false ∧ kindOf tys bd d = some k ∧
+      tskShape tys bd x = some k ∧ d ≠ x ∧ isEnvL bd d = false := by
   rcases task with ⟨⟨x, px⟩⟩ | ⟨⟨x, px⟩⟩ | _ <;> rcases dest with ⟨d, pd⟩ <;> simp [callFrag] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hpx, hx⟩, htx⟩, hfx⟩, hpd⟩, hks0⟩, hks⟩, hne⟩, hev⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hpx, hx⟩, htx⟩, hfx⟩, hux⟩, hpd⟩, hks0⟩, hks⟩, hne⟩, hev⟩ := h
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hks0
   subst hpx; subst hpd
   rw [hk] at hks
-  exact ⟨x, d, k, rfl, rfl, hx, htx, hfx, hk, hks.symm, hne, hev⟩
+  exact ⟨x, d, k, rfl, rfl, hx, htx, hfx, hux, hk, hks.symm, hne, hev⟩
 
 /-- The run of a `join` of a task that is done, up to `joinDone`: the move of the handle
 and the wait of the frame for the result. -/
@@ -286,7 +286,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact h
     · rw [hkd] at h; simp [termFrag] at h
   rw [hkd] at hcf
-  obtain ⟨x, d, k, rfl, rfl, hhx, htx, hfx, hkdk, hks, hdx, hev⟩ := callFrag_join hcf
+  obtain ⟨x, d, k, rfl, rfl, hhx, htx, hfx, hux, hkdk, hks, hdx, hev⟩ := callFrag_join hcf
   obtain ⟨a, t, ha, hv⟩ := hinv.tsks.held x hhx htx
   obtain ⟨hct, xr, hxr, hxsc⟩ := hinv.tsks.res x a t htx ha hv
   have hpl := plain_of_inv hinv ha
@@ -319,7 +319,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (h k hsh)
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
   -- The move of the handle.
-  obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx a ha hfx (.inl (notFits_of_tsk htx))
+  obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux
   let S0 := storeCell s a .moved
   have hRT : Retask S0 (joinT S0.tasks t) := retask_joinT S0 t
   have hinvT := hinvK.retask hRT
@@ -336,8 +336,8 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have htl := dest_tail (O := O) env tys bd (ann f.body).1 (ann f.body).2
     { S0 with tasks := joinT S0.tasks t } f ws hfrag hb hnr htys blk c0 i0 hblk hc0 hi0 hcl d n hug
     (by rw [hkd]; simp [TermKind.useOps, Operand.useOps, Place.useOps]) hev
-    (by rw [hkd]; simp [TermKind.normalSuccs]) (by rw [hkd]; simp [TermKind.edgeOps]) hfr hch hinvT'
-    k hkdk
+    (by rw [hkd]; simp [TermKind.normalSuccs]) (by rw [hkd]; simp [TermKind.edgeOps]) hfr hch
+    (hfrag.udests _ _ hblk _ (by rw [hkd]; rfl)) hinvT' k hkdk
   refine joinDone_safe env t f.henv _ xr _ (by rw [tasks_withTop]; exact hxr)
     (hres.imp id fun ⟨v, hv, _⟩ => ⟨v, hv⟩) (withTop { S0 with tasks := joinT S0.tasks t }
       { f with pending := some ⟨⟨d, #[]⟩, some n⟩ })
@@ -362,7 +362,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hftQ : FootP f O S0 Q :=
     footP_retask hfp s.tasks hRT.symm.taskFrames hRS.taskFrames
   have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw hpm' hid hfo hO
-    hfrag.entry Q ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h⟩, hgb, hgch, hmv⟩,
+    hfrag.entry Q ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
       footP_trans hftK hftQ⟩
   obtain ⟨xs, hxs⟩ := hatQ.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have hpmQ : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by

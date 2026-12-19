@@ -325,7 +325,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     rw [← hS, ← hG0]; simp only [callState, hw]; rfl
   have hI : kl < (entryI (noKont cb)).size := by rw [size_entryI]; exact hok.klLt
   have L := live_inv_st tys (noKont cb) S G0 _ _ kl h1 hI hok.free
-    (isEnvL_plain (cb := noKont cb) hok.plain kl) hok.capf
+    (isEnvL_plain (cb := noKont cb) hok.plain kl) hok.capf (by rw [← hG0]; simp [entryFrame])
   have hcl : kl < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! kl (some S.heap.size) } : Frame).cells[kl]? =
       some (some S.heap.size) := by

@@ -23,7 +23,8 @@ theorem cellVal_plain {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (h : CellV
 theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (hb : env.prog.bodies[f.body]? = some bd)
     (hab : Abortable tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
-  refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct⟩
+  refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
+    fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
   exact ⟨v, hv, cellVal_plain hcv (hab.2.1 l)⟩
 
@@ -34,7 +35,7 @@ theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     (h : Waits env tys B ann s g fs b) : FrameU env s g := by
   obtain ⟨bd, _, _, _, _, _, _, _, hbd, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
   have hU := frameInv_U hinv hbd (hab _ _ h.inB hbd) (hP.body _ h.inB).choose_spec.2.2 h.owned
-  exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct⟩
+  exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct, hU.lent⟩
 
 theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} (hP : ProgFrag env tys B ann)
@@ -98,7 +99,7 @@ value of a flat shape. -/
 theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
     (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a) :
     FrameU env s' g := by
-  refine ⟨h.body, h.noRegion, h.owned, fun l a ha => ?_, h.distinct⟩
+  refine ⟨h.body, h.noRegion, h.owned, fun l a ha => ?_, h.distinct, h.lent⟩
   obtain ⟨v, hv, hn⟩ := h.cells l a ha
   rcases hk l a ha with e | ⟨k, w, w', ⟨-, hfl⟩, -, hw', -, hok⟩
   · exact ⟨v, by rw [e]; exact hv, hn⟩
@@ -124,7 +125,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hinv1 : FrameInv tys bd s1 f c i) (hft : Foot f O s s1)
     (hO : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ¬ O a)
     (hlt : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size)
-    (hgc : g.cells = f.cells) (hgU : FrameU env s1 g) :
+    (hgc : g.cells = f.cells) (hgU : FrameU env s1 g) (hgl : g.lent = f.lent := by lent_eq) :
     FramesU env s1 (.code g :: ws) := by
   rw [hfr] at hd
   have hdf := (List.pairwise_cons.mp hd).1
@@ -135,9 +136,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
       (by rw [hs1f]; rfl) h (contsSame_of_eq rfl)
   · refine List.pairwise_cons.mpr ⟨fun w hw l1 l2 a h1 h2 => ?_, (List.pairwise_cons.mp hd).2⟩
-    have h1' := (cellOf_code g l1 a).mp h1
-    rw [hgc] at h1'
-    exact hdf w hw l1 l2 a ((cellOf_code f l1 a).mpr h1') h2
+    exact hdf w hw l1 l2 a (ownCell_same hgc hgl h1) h2
   · intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, hgU⟩
@@ -145,7 +144,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     · refine .inl ⟨g', rfl, frameU_keep hU fun l a ha => ?_⟩
       have ha' := (cellOf_code g' l a).mpr ha
       exact (hft.2.1 a (hlt _ hw l a ha')
-        (fun j hj => hdf _ hw j l a ((cellOf_code f j a).mpr hj) ha') (hO _ hw l a ha')).1
+        (fun j hn hj => hdf _ hw j l a (ownCell_code hn hj) ha') (hO _ hw l a ha')).1
     · exact .inr (hm.keep hcs)
   · rw [hfr]
     rcases List.mem_cons.mp hw with rfl | hw
@@ -206,7 +205,7 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
-    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct⟩
+    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
       rw [hh]; exact hf.cells l a ha
     · exact .inr (hm.keep hct)
 

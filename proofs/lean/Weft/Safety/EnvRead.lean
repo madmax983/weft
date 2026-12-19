@@ -391,7 +391,8 @@ def envRvOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bo
 init ops of the statement, and a footprint in the frame. -/
 theorem env_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f) (l : LocalId)
-    (rv : Rvalue) (hcl : c.has l = true) (hsz : l < i.size) (h : envRvOk tys bd i l rv = true) :
+    (rv : Rvalue) (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
+    (h : envRvOk tys bd i l rv = true) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
@@ -405,7 +406,7 @@ theorem env_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     have hi1 : i.run rv.initOps = i := run_usesOnly i _ (usesOnly_rvKindV hk)
     rw [hops, show ∀ (u : Cells) (a b : List CellOp), u.run (a ++ b) = (u.run a).run b from
       fun _ _ _ => List.foldl_append .., hi1]
-    refine assign_gen env tys bd s f c i l rv k hcl hk' hsz ?_
+    refine assign_gen env tys bd s f c i l rv k hcl hk' hsz hu ?_
     refine safe_mono _ s _ _ (rvKindV_safe env hinv hvw rv k hk) ?_
     rintro v s' ⟨hs, hv⟩
     rw [hs]
@@ -555,11 +556,11 @@ theorem env_ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
 theorem env_ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
     (hvr : ViewRefs tys bd s f) (r : LocalId) (rv : Rvalue) (hcl : c.has r = true)
-    (hsz : r < i.size) (h : envRefOk tys bd r rv = true) :
+    (hsz : r < i.size) (hu : upvarL bd r = false) (h : envRefOk tys bd r rv = true) :
     Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
         Foot f O s s' :=
-  ref_assign_of env r rv hcl hsz (env_ref_rv_step (O := O) env hinv hvw hvr r rv h)
+  ref_assign_of env r rv hcl hsz hu (env_ref_rv_step (O := O) env hinv hvw hvr r rv h)
 
 /-- The element kind of field `j` of the environment of body `bd`, for a field that holds
 a reference to a `Vec` (M7 part 3). -/
@@ -626,7 +627,7 @@ theorem env_vref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fr
 theorem env_vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
     (hvr : ViewRefs tys bd s f) (r : LocalId) (rv : Rvalue) (hcl : c.has r = true)
-    (hsz : r < i.size) (h : envVRefOk tys bd r rv = true) :
+    (hsz : r < i.size) (hu : upvarL bd r = false) (h : envVRefOk tys bd r rv = true) :
     Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
         Foot f O s s' := by

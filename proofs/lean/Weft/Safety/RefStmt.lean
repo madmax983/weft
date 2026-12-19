@@ -348,6 +348,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
 reference for the local (`RefAt`) with no UB. -/
 theorem ref_assign_of (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (r : LocalId) (rv : Rvalue) (hcl : c.has r = true) (hsz : r < i.size)
+    (hu : upvarL bd r = false)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
       RefAt tys bd s' f r v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s') :
     Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
@@ -376,15 +377,16 @@ theorem ref_assign_of (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame
       (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact tskOf_of_ref hk)),
     run_store_cell s' a old v ho]
   exact ⟨ref_store_inv hinv' r a ha v hv (by rw [size_run]; exact hsz),
-    foot_trans hfoot (foot_storeCell f s' r a v ha)⟩
+    foot_trans hfoot (foot_storeCell f s' r a v ha (hinv'.notLent hu))⟩
 
 /-- An assignment of an rvalue of `refRvOk` to a whole reference local with a cell. -/
 theorem ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (r : LocalId) (rv : Rvalue)
-    (hcl : c.has r = true) (hsz : r < i.size) (h : refRvOk tys bd i r rv = true) :
+    (hcl : c.has r = true) (hsz : r < i.size) (hu : upvarL bd r = false)
+    (h : refRvOk tys bd i r rv = true) :
     Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
         Foot f O s s' :=
-  ref_assign_of env r rv hcl hsz (ref_rv_step (O := O) env hinv r rv h)
+  ref_assign_of env r rv hcl hsz hu (ref_rv_step (O := O) env hinv r rv h)
 
 end Weft.Safety

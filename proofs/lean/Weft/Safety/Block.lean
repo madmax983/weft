@@ -67,7 +67,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     h.scps.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
       (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) hsc,
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => by rw [hc])
-      (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc, hle ▸ h.lent⟩
+      (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc,
+    lent_mono h.lent (.of_eq htl) hle (fun l _ => by rw [hc])⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -278,7 +279,8 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   -- result goes to a whole local of the shape of the result of the handle, which is not
   -- the handle local and not an environment local.
   | .Join (.Move ⟨h, ph⟩) ⟨d, pd⟩ _ _ =>
-    ph.isEmpty && i.has h && tskOf tys bd h && freeOf (targets tys bd) i h && pd.isEmpty &&
+    ph.isEmpty && i.has h && tskOf tys bd h && freeOf (targets tys bd) i h && !upvarL bd h &&
+      pd.isEmpty &&
       (kindOf tys bd d).isSome && kindOf tys bd d == tskShape tys bd h && d != h && !isEnvL bd d
   -- A `resume` of a whole continuation local with a value (M9 step B.2): the argument has
   -- a shape, and the result goes to a whole local.
@@ -514,6 +516,13 @@ theorem initOkBE_sound (bd : Body) (ann : CellAnn) (h : initOkBE bd ann = true) 
     rw [Array.getElem?_eq_getElem hi] at this
     exact initBlockOkBE_sound bd ann i _ this
 
+/-- The local that a terminator writes its result to, if it has one. -/
+def termDest : TermKind → Option LocalId
+  | .Call _ _ d _ _ _ | .Handle _ d _ _ | .Resume _ _ d _ _ | .Perform _ _ _ d _ _
+  | .Scope _ d _ _ | .Join _ d _ _ | .Fork _ _ d _ _ | .IterNext _ d _ _ => some d.local
+  | .Spawn _ _ _ (some d) _ => some d.local
+  | _ => none
+
 /-- Body `bd` is of the fragment with the cell annotation `ca` and the init
 annotation `ia`: each block that is not a cleanup block is of the fragment. -/
 structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
@@ -556,6 +565,12 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
     ca[b]? = some (some c0) → ∀ k ∈ blk.term.kind.succs, ∀ t : Cells, ca[k]? = some (some t) →
     ∀ l : LocalId, tskOf tys bd l = true → (c0.run (bd.blockOps blk)).has l = true →
       t.has l = true
+  /-- No terminator writes its result to an upvar local: an upvar local of a frame can
+  hold a cell of the site (`Frame.lent`), and the frame does not write such a cell. -/
+  udests : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
+    ∀ d, termDest blk.term.kind = some d → upvarL bd d = false
+  /-- The result local is not an upvar local. -/
+  uret : upvarL bd bd.ret = false
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -580,7 +595,8 @@ theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
 and owned cells, and the same block or a successor of the block (M7 part 5). -/
 def Moved (bd : Body) (f g : Frame) : Prop :=
   g.views = f.views ∧ g.owned = f.owned ∧ g.henv = f.henv ∧
-    (g.block = f.block ∨ ∃ blk, bd.blocks[f.block]? = some blk ∧ g.block ∈ blk.term.kind.succs)
+    (g.block = f.block ∨ ∃ blk, bd.blocks[f.block]? = some blk ∧ g.block ∈ blk.term.kind.succs) ∧
+    g.lent = f.lent
 
 /-- A `Goto` to a successor of a block of the fragment from the end of the block comes
 to the start of the successor. -/
@@ -608,7 +624,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
-    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩⟩⟩,
+    fun l a h => Or.inl ⟨l, h, id⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩, rfl⟩⟩,
     footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
@@ -767,7 +783,7 @@ theorem stmt_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     hclo hlt hk) ?_
   rintro _ s' ⟨⟨cs, h3, hnc⟩, hfoot⟩
   exact ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-    hcl, hk, h3⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl⟩, rfl⟩, hfoot⟩
+    hcl, hk, h3⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl, rfl⟩, rfl⟩, hfoot⟩
 
 /-- A step of the machine from a state at a body of the fragment, not at a `Return`,
 has no UB and comes to a state at the body again. -/
@@ -951,18 +967,26 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
     | .Scope _ d _ _ => !isEnvL bd d.local
     | _ => true) &&
   !isEnvL bd bd.ret && !tskOf tys bd bd.ret && tedgesB tys bd ca &&
-  bd.entryLocals.all (fun l => !tskOf tys bd l)
+  bd.entryLocals.all (fun l => !tskOf tys bd l) &&
+  (bd.blocks.toList.all fun blk => match termDest blk.term.kind with
+    | some d => !upvarL bd d
+    | none => true) &&
+  !upvarL bd bd.ret
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩, htr⟩, hte⟩, hten⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩, htr⟩, hte⟩, hten⟩, hud⟩, hur⟩ := h
   refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?blocks, fun b i0 hi0 => ?closed,
     fun b blk hblk hm => ?entry, fun b blk hblk callee args d caps n u hkd => ?dests,
     fun b blk hblk h d n u hkd => ?hdests, fun b blk hblk kont arg d n u hkd => ?rdests,
     fun b blk hblk cap op args d n u hkd => ?pdests, fun b blk hblk sc d n u hkd => ?sdests,
     by simpa using hrt, by simpa using htr, fun l hl => by simpa using hten l hl,
-    tedgesB_sound hte⟩
+    tedgesB_sound hte, fun b blk hblk d hd => ?udests, by simpa using hur⟩
+  case udests =>
+    have := hud blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
+    rw [hd] at this
+    simpa using this
   case sdests =>
     have := hds blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
     rw [hkd] at this

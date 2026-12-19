@@ -36,6 +36,17 @@ structure FrameU (env : Env) (s : State) (f : Frame) : Prop where
   cells : CellsNoLin s f
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) →
     f.cells[l₂]? = some (some a) → l₁ = l₂
+  /-- Only upvar locals of the body hold lent cells. -/
+  lent : ∀ bd, env.prog.bodies[f.body]? = some bd → ∀ l ∈ f.lent, upvarL bd l = true
+
+/-- A local of the body that is not foreign holds no lent cell in a frame of an
+unwinding. -/
+theorem FrameU.notLent {env : Env} {s : State} {f : Frame} {bd : Body} {l : LocalId}
+    (h : FrameU env s f) (hb : env.prog.bodies[f.body]? = some bd)
+    (hfor : bd.foreign l = false) : l ∉ f.lent := fun hl => by
+  have := h.lent bd hb l hl
+  rw [upvarL_of_foreign hfor] at this
+  cases this
 
 /-- A mark of an unwinding of the first cut: a `handle` mark, or the clause mark of a
 continuation of the state. -/
@@ -124,7 +135,7 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       rwa [e1, ht] at hw'
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
-    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct⟩
+    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
       rw [hh]; exact hf.cells l a ha
     · exact .inr (hm.congr hc)
   · exact noFresh_congr h.nf hc
@@ -163,24 +174,27 @@ theorem framesU_shrink {env : Env} {s s' : State} {g g' : Frame} {fs : List SFra
     (ho : g'.owned = g.owned) (hct : s'.conts = s.conts)
     (hheap : ∀ w ∈ (SFrame.code g' :: fs), ∀ (l : LocalId) (x : Addr), w.cellOf l = some x →
       s'.heap[x]? = s.heap[x]?) (hz : s.heap.size ≤ s'.heap.size)
-    (ht : taskFrames s' = taskFrames s := by tasks_eq) : FramesU env s' (.code g' :: fs) := by
+    (ht : taskFrames s' = taskFrames s := by tasks_eq) (hle : g'.lent = g.lent := by lent_eq) :
+    FramesU env s' (.code g' :: fs) := by
   have hd := h.disj
   rw [List.pairwise_cons] at hd
   refine ⟨hown, List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h1 h2 => ?_, hd.2⟩, ?_,
     noFresh_congr h.nf hct, h.ot.virt (fun w hw l a ha => ?_) (by unfold contFrames; rw [hct])
       ht hz⟩
-  · exact hd.1 y hy l₁ l₂ a ((cellOf_code g l₁ a).mpr (hsub l₁ a ((cellOf_code g' l₁ a).mp h1))) h2
+  · obtain ⟨hn, hc1⟩ := ownCell_code_inv h1
+    exact hd.1 y hy l₁ l₂ a (ownCell_code (hle ▸ hn) (hsub l₁ a hc1)) h2
   · intro w hw
     rcases List.mem_cons.mp hw with rfl | hw'
     · have hU := h.top
       obtain ⟨bd, hbd, hl, he⟩ := hU.body
       refine .inl ⟨g', rfl, ⟨⟨bd, hb ▸ hbd, hl, he.cells hc hv fun l a ha _ => .inl (hsub l a ha)⟩,
         hb ▸ hU.noRegion, ho ▸ hU.owned, fun l a ha => ?_,
-        fun l₁ l₂ a h1 h2 => hU.distinct l₁ l₂ a (hsub _ _ h1) (hsub _ _ h2)⟩⟩
+        fun l₁ l₂ a h1 h2 => hU.distinct l₁ l₂ a (hsub _ _ h1) (hsub _ _ h2),
+        fun bd' hbd' l hl => hU.lent bd' (hb ▸ hbd') l (hle ▸ hl)⟩⟩
       rw [hheap _ (List.mem_cons_self ..) l a ((cellOf_code g' l a).mpr ha)]
       exact hU.cells l a (hsub l a ha)
     · rcases h.each w (List.mem_cons_of_mem _ hw') with ⟨f, rfl, hU⟩ | hm
-      · refine .inl ⟨f, rfl, hU.body, hU.noRegion, hU.owned, fun l a ha => ?_, hU.distinct⟩
+      · refine .inl ⟨f, rfl, hU.body, hU.noRegion, hU.owned, fun l a ha => ?_, hU.distinct, hU.lent⟩
         rw [hheap _ (List.mem_cons_of_mem _ hw') l a ((cellOf_code f l a).mpr ha)]
         exact hU.cells l a ha
       · exact .inr (hm.congr hct)
@@ -205,7 +219,8 @@ theorem set_none_sub {c : Array (Option Addr)} {l l' : LocalId} {b : Addr}
 of `l` (if it has one), the heap changes, and the frames of the unwinding keep `FramesU`. -/
 theorem dead_U {env : Env} {bd : Body} {s : State} {g : Frame} {rest fs : List SFrame}
     {l : LocalId} (hU : FramesU env s (.code g :: fs)) (hs : s.frames = .code g :: rest)
-    (hr : ∀ w ∈ rest, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → w ∈ fs) :
+    (hr : ∀ w ∈ rest, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → w ∈ fs)
+    (hbd : env.prog.bodies[g.body]? = some bd) :
     ∃ (h' : Array (Option Val)) (cs : Array (Option Addr)),
       StateT.run (ExceptT.run (execStmt env bd (.Dead l))) s =
         (.ok (), { s with heap := h', frames := .code { g with cells := cs } :: rest }) ∧
@@ -277,7 +292,7 @@ theorem dead_U {env : Env} {bd : Body} {s : State} {g : Frame} {rest fs : List S
                 exact h1.2 (hgU.distinct l' l x h1.1 hcl)
               · have hd := hU.disj
                 rw [List.pairwise_cons] at hd
-                exact hd.1 w hw' l l' x ((cellOf_code g l x).mpr hcl) hx
+                exact hd.1 w hw' l l' x (ownCell_code (hgU.notLent hbd hfor) hcl) hx
             have hxb : x ∉ bufsAt s.heap a := fun hb =>
               (hU.own.out a x (isCell_top hW hcl) hb).1 hxW
             exact heap_dropState s.heap s a x hxa hxb
@@ -351,7 +366,7 @@ theorem unwindValue_U {env : Env} {bd : Body} {s : State} {g : Frame} (hgU : Fra
 /-- The end of the first frame `f` of an unwinding (its own cells dropped) keeps
 `FramesU` for the frames below it. -/
 theorem framesU_pop {env : Env} {s : State} {f : Frame} {more : List SFrame} (bd : Body)
-    (h : FramesU env s (.code f :: more)) :
+    (h : FramesU env s (.code f :: more)) (hbd : env.prog.bodies[f.body]? = some bd) :
     FramesU env { s with heap := (endState s (ownList s bd f)).heap } more := by
   have hd := h.disj
   rw [List.pairwise_cons] at hd
@@ -360,8 +375,8 @@ theorem framesU_pop {env : Env} {s : State} {f : Frame} {more : List SFrame} (bd
     exact .inl ⟨.code f, List.mem_cons_self .., j, (cellOf_code f j x).mpr hj⟩
   have hLm : ∀ x ∈ ownList s bd f, ∀ w ∈ more, ∀ l, w.cellOf l = some x → False := by
     intro x hx w hw l hl
-    obtain ⟨j, hj⟩ := mem_ownList hx
-    exact hd.1 w hw j l x ((cellOf_code f j x).mpr hj) hl
+    obtain ⟨j, hfj, hj⟩ := mem_ownList_fg hx
+    exact hd.1 w hw j l x (ownCell_code (h.top.notLent hbd hfj) hj) hl
   have hmc : ∀ w ∈ more, ∀ l x, w.cellOf l = some x → IsCell (virt s (.code f :: more)) x :=
     fun w hw l x hl => .inl ⟨w, List.mem_cons_of_mem _ hw, l, hl⟩
   have hsame : ∀ w ∈ more, ∀ l x, w.cellOf l = some x →
@@ -391,7 +406,7 @@ theorem framesU_pop {env : Env} {s : State} {f : Frame} {more : List SFrame} (bd
         · exact (h.own.out a x (hL a ha) hb).1 (.inr ⟨w, List.mem_append_right _ hw, l, hl⟩)
   · intro w hw
     rcases h.each w (List.mem_cons_of_mem _ hw) with ⟨f', rfl, hU⟩ | hm
-    · refine .inl ⟨f', rfl, hU.body, hU.noRegion, hU.owned, fun l a ha => ?_, hU.distinct⟩
+    · refine .inl ⟨f', rfl, hU.body, hU.noRegion, hU.owned, fun l a ha => ?_, hU.distinct, hU.lent⟩
       show ∃ v, (endState s (ownList s bd f)).heap[a]? = some (some v) ∧ NoLin v
       rw [hsame _ hw l a ((cellOf_code f' l a).mpr ha)]
       exact hU.cells l a ha
@@ -401,7 +416,7 @@ theorem framesU_pop {env : Env} {s : State} {f : Frame} {more : List SFrame} (bd
 /-- The drop of the own cells of the top frame of an unwinding keeps the values of the
 cells of the frames below it and of the capture cells. -/
 theorem keep_endState {env : Env} {s : State} {f : Frame} {V : List SFrame} (bd : Body)
-    (h : FramesU env s (.code f :: V)) :
+    (h : FramesU env s (.code f :: V)) (hbd : env.prog.bodies[f.body]? = some bd) :
     (∀ w ∈ V, ∀ (l : LocalId) (x : Addr), w.cellOf l = some x →
       (endState s (ownList s bd f)).heap[x]? = s.heap[x]?) ∧
     (∀ x, s.capture.getD x false = true → (endState s (ownList s bd f)).heap[x]? = s.heap[x]?) := by
@@ -412,8 +427,8 @@ theorem keep_endState {env : Env} {s : State} {f : Frame} {V : List SFrame} (bd 
     exact .inl ⟨.code f, List.mem_cons_self .., j, (cellOf_code f j x).mpr hj⟩
   refine ⟨fun w hw l x hl => heap_endState s _ x (fun hx => ?_) fun a ha hb => ?_,
     fun x hx => heap_endState s _ x (fun hm => ?_) fun a ha hb => ?_⟩
-  · obtain ⟨j, hj⟩ := mem_ownList hx
-    exact hd.1 w hw j l x ((cellOf_code f j x).mpr hj) hl
+  · obtain ⟨j, hfj, hj⟩ := mem_ownList_fg hx
+    exact hd.1 w hw j l x (ownCell_code (h.top.notLent hbd hfj) hj) hl
   · exact (h.own.out a x (hL a ha) hb).1 (.inl ⟨w, List.mem_cons_of_mem _ hw, l, hl⟩)
   · have h2 : s.capture.getD x false = false := h.own.capC x (hL x hm)
     rw [h2] at hx; cases hx
@@ -601,7 +616,7 @@ theorem framesU_conts {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       exact .inr ⟨w, List.mem_append_right _ hw', l, hl⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
-    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct⟩
+    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
       rw [hh]; exact hf.cells l a ha
     · rcases hm with hm | ⟨k, r, rfl, hr⟩
       · exact .inr (.inl hm)
@@ -674,10 +689,11 @@ theorem framesU_same {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame
     (hv : g'.views = g.views) (hc : g'.copyEnvs = g.copyEnvs) (ho : g'.owned = g.owned)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : s'.conts = s.conts)
-    (ht : taskFrames s' = taskFrames s := by tasks_eq) : FramesU env s' (.code g' :: fs) := by
+    (ht : taskFrames s' = taskFrames s := by tasks_eq) (hle : g'.lent = g.lent := by lent_eq) :
+    FramesU env s' (.code g' :: fs) := by
   have h' := framesU_congr h hh hk hcp hl hct ht
   refine framesU_shrink h' ?_ (fun l b hb' => hcl ▸ hb') hb hv hc ho rfl (fun _ _ _ _ _ => rfl)
-    (Nat.le_refl _) rfl
+    (Nat.le_refl _) rfl hle
   refine own_subC h'.own rfl rfl rfl (fun a ⟨w, hw, l, hl'⟩ => ?_)
   rcases List.mem_cons.mp hw with rfl | hw'
   · refine .inl ⟨.code g, List.mem_cons_self .., l, ?_⟩
@@ -748,8 +764,8 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more rest : List SFrame)
       unfold Safe
       rw [run_unwindFrame_free env bd _ f more [] after true [] rest _ rfl hbd hpad hU.owned h1.own
         (ownList_nodup hU.distinct) ?_]
-      · obtain ⟨k1, k2⟩ := keep_endState bd h1
-        exact ⟨⟨more, .inl ⟨true, rfl, framesU_pop bd h1⟩⟩, still_hf _ _ _,
+      · obtain ⟨k1, k2⟩ := keep_endState bd h1 hbd
+        exact ⟨⟨more, .inl ⟨true, rfl, framesU_pop bd h1 hbd⟩⟩, still_hf _ _ _,
           fun w hw l a ha => k1 w (List.mem_append_right _ hw) l a ha, k2, rfl, rfl, rfl,
           contsSame_of_eq rfl, rfl, size_endState _ _, keep_endState_ot bd h1⟩
       · intro a ha v hv
@@ -826,7 +842,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs rest : List SFrame) (a
     generalize blk.stmts[g.stmt].kind = kd at hls
     cases kd with
     | Dead l =>
-      obtain ⟨h', cs, hrun, -, -, hk1, hk2, hsz', hk3, hF⟩ := dead_U (l := l) (bd := bd) hU2 rfl hr
+      obtain ⟨h', cs, hrun, -, -, hk1, hk2, hsz', hk3, hF⟩ := dead_U (l := l) (bd := bd) hU2 rfl hr hbd
       rw [hrun]
       refine ⟨⟨fs, .inr ⟨_, rfl, ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩,
         framesU_congr hF rfl rfl rfl rfl rfl⟩⟩, ⟨rfl, rfl⟩,
@@ -852,11 +868,11 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs rest : List SFrame) (a
         (fun a ha => by obtain ⟨j, hj⟩ := mem_ownList ha; exact isCell_top ht hj)
         (ownList_nodup hgU.distinct) ?_]
       · refine ⟨⟨fs, .inl ⟨true, rfl, ?_⟩⟩, ?_⟩
-        · refine framesU_congr (framesU_pop bd h) rfl (kept_endState _ _) (capture_endState _ _)
+        · refine framesU_congr (framesU_pop bd h hbd) rfl (kept_endState _ _) (capture_endState _ _)
             (lins_endState _ _) ?_
           show (endState s _).conts = s.conts
           rw [endState_eq]
-        · obtain ⟨k1, k2⟩ := keep_endState bd h
+        · obtain ⟨k1, k2⟩ := keep_endState bd h hbd
           show Still s { endState s (ownList s bd g) with frames := _ } ∧
             RestKeep rest s { endState s (ownList s bd g) with frames := _ }
           rw [endState_eq]

@@ -758,7 +758,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hkd] at h; simp [termFrag] at h
   rw [hkd] at hcf
   obtain ⟨y, x, rfl, rfl, hhy, hsy, hfx, hhx, hxy, hdest⟩ := callFrag_spawn hcf
-  obtain ⟨hsrc, hfree⟩ := hP.spawn f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 site y x dest n hkd
+  obtain ⟨hsrc, hfree, hux⟩ := hP.spawn f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 site y x dest n hkd
   obtain ⟨ay, sid, hay, hvy, sc, hsc, how⟩ := hinv.scps y hhy hsy
   obtain ⟨ax, v, hax, hvx, hfv, hko⟩ := hinv.fns x hhx hfx
   -- The value of the function local is a closure with no capture.
@@ -790,7 +790,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact chain_lt _ f.body hc w hw' l a hl
     · exact lt_park hnc hO hw hl
   -- The move of the function local.
-  obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx ax hax hfree (.inl (notFits_of_fn hfx))
+  obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx ax hax hfree (.inl (notFits_of_fn hfx)) hux
   let Q0 := storeCell s ax .moved
   have hcode : AllCode s.frames := stackInv0_code h0'
   have hsn : n ∈ blk.term.kind.normalSuccs := by rw [hkd]; simp [TermKind.normalSuccs]
@@ -866,7 +866,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         simpa [TermKind.useOps, TermKind.initOps, TermKind.edgeOps, Operand.initOps, Cells.run,
           Operand.useOps, Place.useOps, Place.readOps, Place.writeOps, Cells.step] using hinvS
       · rw [hxd]
-        exact foot_trans (foot_trans hftK ((foot_refl f Q0).dropped xd)) (foot_storeCell f _ l al _ hal)
+        exact foot_trans (foot_trans hftK ((foot_refl f Q0).dropped xd)) (foot_storeCell f _ l al _ hal
+          (hl := hinv.notLent (hfrag.udests _ _ hblk _ (by rw [hkd]; rfl))))
       · rw [hxd]; simp [storeCell, Q0]
       all_goals try (rw [hxd]; rfl)
       rw [hkd, run_spawn_dest env bd s f site y x l n ay ax al sid c f.henv d cb pt old ⟨ws, hfr⟩ hpy

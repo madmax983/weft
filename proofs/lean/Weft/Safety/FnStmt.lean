@@ -53,14 +53,14 @@ def cloOpsOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (c : ClosureId)
   (List.range ops.size).all fun j =>
     match ops[j]? with
     | some (.Copy ⟨x, p⟩) =>
-      p.isEmpty && i.has x && capL bd c x &&
+      p.isEmpty && i.has x && capL bd c x && !upvarL bd x &&
         (match envField tys c j with
          | some (.val k) => kindOf tys bd x == some k
          | some (.ref k) => refKindOf tys bd x == some k
          | some (.vref e) => vrefOf tys bd x == some e
          | _ => false)
     | some (.Move ⟨r, p⟩) =>
-      p.isEmpty && i.has r && !keptL bd r && freeOf (targets tys bd) i r &&
+      p.isEmpty && i.has r && !keptL bd r && !upvarL bd r && freeOf (targets tys bd) i r &&
         (match envField tys c j with
          | some (.vref e) => vrefOf tys bd r == some e
          | some (.vec e) => vecOf tys bd r == some e
@@ -80,13 +80,13 @@ theorem cloOpsOk_nodup {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {c : Cl
 theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {c : ClosureId}
     {ops : Array Operand} (h : cloOpsOk tys bd i l c ops = true) (j : Nat) (hj : j < ops.size) :
     (∃ (x : LocalId) (e : EnvF), ops[j] = .Copy ⟨x, #[]⟩ ∧ i.has x = true ∧ capL bd c x = true ∧
-      LocalFits tys bd x e ∧ envField tys c j = some e) ∨
+      upvarL bd x = false ∧ LocalFits tys bd x e ∧ envField tys c j = some e) ∨
     (∃ (r : LocalId) (e : VTy), ops[j] = .Move ⟨r, #[]⟩ ∧ i.has r = true ∧ keptL bd r = false ∧
-      freeOf (targets tys bd) i r = true ∧ envField tys c j = some (.vref e) ∧
+      upvarL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ envField tys c j = some (.vref e) ∧
       vrefOf tys bd r = some e ∧
       ∀ y ∈ (targets tys bd).getD r [], y ∈ (targets tys bd).getD l []) ∨
     (∃ (r : LocalId) (e : VTy), ops[j] = .Move ⟨r, #[]⟩ ∧ i.has r = true ∧ keptL bd r = false ∧
-      freeOf (targets tys bd) i r = true ∧ envField tys c j = some (.vec e) ∧
+      upvarL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ envField tys c j = some (.vec e) ∧
       vecOf tys bd r = some e) := by
   simp only [cloOpsOk, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   have hj' := h.2 j hj
@@ -94,27 +94,28 @@ theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {c : Closu
   split at hj'
   · rename_i x p he
     simp only [Bool.and_eq_true, Array.isEmpty_iff] at hj'
-    obtain ⟨⟨⟨hp, hi⟩, hc⟩, hk⟩ := hj'
+    obtain ⟨⟨⟨⟨hp, hi⟩, hc⟩, hux⟩, hk⟩ := hj'
+    have hux : upvarL bd x = false := by simpa using hux
     subst hp
     refine .inl ?_
     split at hk
     · rename_i k hf
-      exact ⟨x, .val k, Option.some.inj he, hi, hc, (by simpa using hk : kindOf tys bd x = some k), hf⟩
+      exact ⟨x, .val k, Option.some.inj he, hi, hc, hux, (by simpa using hk : kindOf tys bd x = some k), hf⟩
     · rename_i k hf
-      exact ⟨x, .ref k, Option.some.inj he, hi, hc, (by simpa using hk : refKindOf tys bd x = some k), hf⟩
+      exact ⟨x, .ref k, Option.some.inj he, hi, hc, hux, (by simpa using hk : refKindOf tys bd x = some k), hf⟩
     · rename_i k hf
-      exact ⟨x, .vref k, Option.some.inj he, hi, hc, (by simpa using hk : vrefOf tys bd x = some k), hf⟩
+      exact ⟨x, .vref k, Option.some.inj he, hi, hc, hux, (by simpa using hk : vrefOf tys bd x = some k), hf⟩
     · cases hk
   · rename_i r p he
     simp only [Bool.and_eq_true, Array.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
       List.contains_iff_mem] at hj'
-    obtain ⟨⟨⟨⟨⟨hp, hi⟩, hkl⟩, hfr⟩, hk⟩, hsub⟩ := hj'
+    obtain ⟨⟨⟨⟨⟨⟨hp, hi⟩, hkl⟩, hur⟩, hfr⟩, hk⟩, hsub⟩ := hj'
     subst hp
     split at hk
     · rename_i k hf
-      exact .inr (.inl ⟨r, k, Option.some.inj he, hi, hkl, hfr, hf, by simpa using hk, hsub⟩)
+      exact .inr (.inl ⟨r, k, Option.some.inj he, hi, hkl, hur, hfr, hf, by simpa using hk, hsub⟩)
     · rename_i k hf
-      exact .inr (.inr ⟨r, k, Option.some.inj he, hi, hkl, hfr, hf, by simpa using hk⟩)
+      exact .inr (.inr ⟨r, k, Option.some.inj he, hi, hkl, hur, hfr, hf, by simpa using hk⟩)
     · cases hk
   · cases hj'
 
@@ -158,8 +159,8 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
   · rw [kept_keptSet s a b e]; exact hk'
 
 theorem foot_keptSet {f : Frame} {s : State} {x : LocalId} {a : Addr}
-    (hx : f.cells[x]? = some (some a)) : Foot f O s (keptSet s a) :=
-  ⟨Nat.le_refl _, fun b _ hb _ => ⟨Or.inl rfl, kept_keptSet s a b (fun e => hb x (e ▸ hx)), rfl⟩, rfl,
+    (hx : f.cells[x]? = some (some a)) (hl : x ∉ f.lent := by lent_ok) : Foot f O s (keptSet s a) :=
+  ⟨Nat.le_refl _, fun b _ hb _ => ⟨Or.inl rfl, kept_keptSet s a b (fun e => hb x hl (e ▸ hx)), rfl⟩, rfl,
     calm_same rfl rfl, linFoot_of_eq (by lins_eq)⟩
 
 /-- The state with the capture flag of address `a` set (`mkClosure`, a `ByRef` capture). -/
@@ -359,11 +360,13 @@ receiver local with a value, or a `ByMove` capture that moves a whole `Vec` loca
 a value (part 5). -/
 def CapPre (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (p : Capture × Operand) : Prop :=
   (p.1.mode = .Kept ∧ ∃ x a, p.2 = .Copy ⟨x, #[]⟩ ∧ f.cells[x]? = some (some a) ∧
-    keptL bd x = true) ∨
+    keptL bd x = true ∧ upvarL bd x = false) ∨
   (p.1.mode = .ByRef ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩ ∧ (vrefOf tys bd r).isSome = true ∧
-    keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true) ∨
+    keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true ∧
+    upvarL bd r = false) ∨
   (p.1.mode = .ByMove ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩ ∧ (vecOf tys bd r).isSome = true ∧
-    keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true)
+    keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true ∧
+    upvarL bd r = false)
 
 theorem freeOf_mono {tg : Array (List LocalId)} {i i' : Cells} {x : LocalId}
     (h : freeOf tg i x = true) (hi : ∀ y, i'.has y = true → i.has y = true) :
@@ -591,8 +594,8 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         CapCell tys bd (capStep f p s).1 f (i.run p.2.initOps) q a) ∧
       ∀ os, OwnLoose s os → OwnLoose (capStep f p s).1 (os ++ capOwn1 f p s) := by
   obtain ⟨cap, o⟩ := p
-  rcases hp with ⟨hm, x, a, rfl, hxa, hk⟩ | ⟨hm, r, rfl, hrv, hkl, hfree, hri⟩ |
-    ⟨hm, r, rfl, hrv, hkl, hfree, hri⟩
+  rcases hp with ⟨hm, x, a, rfl, hxa, hk, hux⟩ | ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur⟩ |
+    ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur⟩
   · -- A kept capture: set the `kept` flag of the cell of `x`.
     replace hm : cap.mode = .Kept := hm
     have hc : opCell f (.Copy ⟨x, #[]⟩) = a := by simp [opCell, hxa]
@@ -618,7 +621,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     obtain ⟨ar, v, har, hv, hra⟩ := hinv.vrefs r hri hrv
     have hrsz : r < i.size := lt_of_has hri
     have hn : s.heap.size = (storeCell s ar .moved).heap.size := by simp [storeCell]
-    obtain ⟨h1, hf1⟩ := kill_inv (O := O) hinv r hri ar har hfree (.inr hkl)
+    obtain ⟨h1, hf1⟩ := kill_inv (O := O) hinv r hri ar har hfree (.inr hkl) hur
     have hc : moveCell f (.Move ⟨r, #[]⟩) = ar := by simp [moveCell, har]
     have hva : valAt s ar = v := by simp [valAt, hv]
     have hS : (capStep f (cap, .Move ⟨r, #[]⟩) s).1 =
@@ -739,7 +742,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     have hrsz : r < i.size := lt_of_has hri
     have hasz : ar < s.heap.size := addr_lt hinv har
     have hn : s.heap.size = (storeCell s ar .moved).heap.size := by simp [storeCell]
-    obtain ⟨h1, hf1⟩ := kill_inv (O := O) hinv r hri ar har hfree (.inr hkl)
+    obtain ⟨h1, hf1⟩ := kill_inv (O := O) hinv r hri ar har hfree (.inr hkl) hur
     have hc : moveCell f (.Move ⟨r, #[]⟩) = ar := by simp [moveCell, har]
     have hva : valAt s ar = .vec u := by simp [valAt, hv]
     have hS : (capStep f (cap, .Move ⟨r, #[]⟩) s).1 =
@@ -829,7 +832,7 @@ theorem has_run_capOp {tys : Tys} {bd : Body} {f : Frame} {i : Cells} {p : Captu
     (hp : CapPre tys bd f i p) {y : LocalId} (hy : i.has y = true) (hm : y ∉ p.2.moved) :
     (i.run p.2.initOps).has y = true := by
   obtain ⟨cap, o⟩ := p
-  rcases hp with ⟨-, x, a, rfl, -, -⟩ | ⟨-, r, rfl, -, -, -, hri⟩ | ⟨-, r, rfl, -, -, -, hri⟩
+  rcases hp with ⟨-, x, a, rfl, -, -⟩ | ⟨-, r, rfl, -, -, -, hri, -⟩ | ⟨-, r, rfl, -, -, -, hri, -⟩
   · rw [run_usesOnly i _ (by
       intro op hop
       simp [Operand.initOps, Place.readOps] at hop
@@ -870,13 +873,13 @@ theorem inv_capFold {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
         have hr' : r ∈ L.flatMap (fun p => p.2.moved) :=
           List.mem_flatMap.mpr ⟨q, hq, by rw [ho]; simp [Operand.moved]⟩
         exact hnd'.2.2 r hr r hr' rfl
-      rcases hpre q (List.mem_cons_of_mem _ hq) with h | ⟨hm, r, ho, hrv, hkl, hfree, hri⟩ |
-        ⟨hm, r, ho, hrv, hkl, hfree, hri⟩
+      rcases hpre q (List.mem_cons_of_mem _ hq) with h | ⟨hm, r, ho, hrv, hkl, hfree, hri, hur⟩ |
+        ⟨hm, r, ho, hrv, hkl, hfree, hri, hur⟩
       · exact .inl h
       · exact .inr (.inl ⟨hm, r, ho, hrv, hkl, freeOf_mono hfree hi1,
-          has_run_capOp hpp hri (hmv r ho)⟩)
+          has_run_capOp hpp hri (hmv r ho), hur⟩)
       · exact .inr (.inr ⟨hm, r, ho, hrv, hkl, freeOf_mono hfree hi1,
-          has_run_capOp hpp hri (hmv r ho)⟩)
+          has_run_capOp hpp hri (hmv r ho), hur⟩)
     obtain ⟨h2, hf2, hc2, hj2, hi2, hk2, ho2⟩ :=
       inv_capFold L _ _ h1 hlt1 hpre' hnd'.2.1
     have hrun : i.run ((p :: L).flatMap (fun p => p.2.initOps)) =
@@ -927,7 +930,7 @@ def fnRvOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) : Rvalue → Bool
     px.isEmpty && fnOf tys bd l && fnOf tys bd x && i.has x &&
       (srcsOf tys bd x).all (fun y => (srcsOf tys bd l).contains y) &&
       ((targets tys bd).getD x []).all (fun y => ((targets tys bd).getD l []).contains y) &&
-      freeOf (targets tys bd) i x
+      freeOf (targets tys bd) i x && !upvarL bd x
   | _ => false
 
 theorem fnRvOk_fn {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {rv : Rvalue}
@@ -1050,7 +1053,7 @@ function value of the sources of the local and a state with the invariant; the s
 keeps the invariant, and the footprint is the frame. -/
 theorem assign_fn_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i1 : Cells)
     (l : LocalId) (rv : Rvalue) (hcl : c.has l = true)
-    (hfn : fnOf tys bd l = true) (hsz : l < i1.size)
+    (hfn : fnOf tys bd l = true) (hsz : l < i1.size) (hu : upvarL bd l = false)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
       FnVal (srcsOf tys bd l) v ∧ KeptOk tys bd f i1 (CapOk tys bd s' f i1 l) v ∧
         FrameInv tys bd s' f c i1 ∧ Foot f O s s' ∧
@@ -1156,11 +1159,12 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     | Move p =>
       obtain ⟨x, px⟩ := p
       simp only [fnRvOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h
-      obtain ⟨⟨⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩, htg⟩, hfree⟩ := h
+      obtain ⟨⟨⟨⟨⟨⟨⟨hp, -⟩, hfx⟩, hi⟩, hsub⟩, htg⟩, hfree⟩, hux⟩ := h
       have hp' : px = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns x hi hfx
-      obtain ⟨hinv', hfoot⟩ := kill_inv (O := O) hinv x hi a ha hfree (.inl (notFits_of_fn hfx))
+      obtain ⟨hinv', hfoot⟩ :=
+        kill_inv (O := O) hinv x hi a ha hfree (.inl (notFits_of_fn hfx)) (by simpa using hux)
       unfold Safe
       have e : evalRvalue env (.Use (.Move ⟨x, #[]⟩)) = readOperand (.Move ⟨x, #[]⟩) := rfl
       rw [e, run_readOperand_move s f x a v hinv.top (plain_of_inv hinv ha) hv]
@@ -1225,25 +1229,25 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         have h2 := hL2 j hj
         have hmj' := hmj j hj
         rcases hmode _ hp with ⟨hk, x, hx⟩ | ⟨hk, r, hr⟩ | ⟨hk, r, hr⟩
-        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, hi, hc, hfit, -⟩ | ⟨r', e, he, -⟩ |
+        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, hi, hc, hux, hfit, -⟩ | ⟨r', e, he, -⟩ |
             ⟨r', e, he, -⟩
           · rw [hx, he] at h2; cases h2
             obtain ⟨a, ha⟩ := hcellOf x e hi hfit
-            exact .inl ⟨hk, x, a, hx, ha, keptL_of_capL hc⟩
+            exact .inl ⟨hk, x, a, hx, ha, keptL_of_capL hc, hux⟩
           · rw [hx, he] at h2; cases h2
           · rw [hx, he] at h2; cases h2
-        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, hi, hkl, hfr, -, hre, -⟩ |
-            ⟨r', e, he, -, -, -, hfe, -⟩
+        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ |
+            ⟨r', e, he, hi, hkl, hur, hfr, -, hre, -⟩ | ⟨r', e, he, -, -, -, -, hfe, -⟩
           · rw [hr, he] at h2; cases h2
           · rw [hr, he] at h2; cases h2
-            exact .inr (.inl ⟨hk, r, hr, by simp [hre], hkl, hfr, hi⟩)
+            exact .inr (.inl ⟨hk, r, hr, by simp [hre], hkl, hfr, hi, hur⟩)
           · have := hmj'.mpr ⟨e, hfe⟩; rw [hk] at this; cases this
-        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, hfe, -, -⟩ |
-            ⟨r', e, he, hi, hkl, hfr, -, hve⟩
+        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, -, hfe, -, -⟩ |
+            ⟨r', e, he, hi, hkl, hur, hfr, -, hve⟩
           · rw [hr, he] at h2; cases h2
           · obtain ⟨e', he'⟩ := hmj'.mp hk; rw [hfe] at he'; cases he'
           · rw [hr, he] at h2; cases h2
-            exact .inr (.inr ⟨hk, r, hr, by simp [hve], hkl, hfr, hi⟩)
+            exact .inr (.inr ⟨hk, r, hr, by simp [hve], hkl, hfr, hi, hur⟩)
       have hnd : ((d.captures.toList.zip ops.toList).flatMap (fun p => p.2.moved)).Nodup := by
         have := cloOpsOk_nodup hops
         rw [← hsnd, List.flatMap_map] at this
@@ -1258,8 +1262,8 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           ((p.1.mode = .ByRef ∨ p.1.mode = .ByMove) ∧ ∃ r a, p.2 = .Move ⟨r, #[]⟩ ∧
             PlainLocal f r a ∧ ∃ v, s.heap[a]? = some (some v)) := by
         intro p hp
-        rcases hpre p hp with ⟨hk, x, a, hx, ha, -⟩ | ⟨hk, r, hr, hrv, -, -, hri⟩ |
-          ⟨hk, r, hr, hrv, -, -, hri⟩
+        rcases hpre p hp with ⟨hk, x, a, hx, ha, -⟩ | ⟨hk, r, hr, hrv, -, -, hri, -⟩ |
+          ⟨hk, r, hr, hrv, -, -, hri, -⟩
         · exact .inl ⟨hk, x, a, hx, plain_of_inv hinv ha⟩
         · obtain ⟨ar, v, har, hv, -⟩ := hinv.vrefs r hri hrv
           exact .inr ⟨.inl hk, r, ar, hr, plain_of_inv hinv har, v, hv⟩
@@ -1291,7 +1295,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         have h2 := hL2 j hjL
         have hmj' := hmj j hjL
         rcases hcells j hjL hj with ⟨-, x, hx, hxa⟩ | ⟨hk, r, v, hr, hcp, hv, hra⟩ | ⟨hk, r, hr⟩
-        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, hi, hc, hfit, hf⟩ | ⟨r', e, he, -⟩ |
+        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, hi, hc, -, hfit, hf⟩ | ⟨r', e, he, -⟩ |
             ⟨r', e, he, -⟩
           · rw [hx, he] at h2; cases h2
             refine .inl ⟨x, e, hc, hxa, ?_, hfit, hf⟩
@@ -1302,8 +1306,8 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
               rw [hmvk y hy] at this; cases this) hi
           · rw [hx, he] at h2; cases h2
           · rw [hx, he] at h2; cases h2
-        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, hf, hre, hsub⟩ |
-            ⟨r', e, he, -, -, -, hfe, -⟩
+        · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, -, hf, hre, hsub⟩ |
+            ⟨r', e, he, -, -, -, -, hfe, -⟩
           · rw [hr, he] at h2; cases h2
           · rw [hr, he] at h2; cases h2
             exact .inr (.inr (.inl ⟨hcp, e, r, v, hf, hre, hsub, hv, hra⟩))
@@ -1326,8 +1330,8 @@ frame. -/
 theorem fn_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (hlt : ∀ a, IsCell s a → a < s.heap.size)
     (l : LocalId) (rv : Rvalue)
-    (hcl : c.has l = true) (hsz : l < i.size) (h : fnRvOk tys bd i l rv = true)
-    (hclo : CloOk env tys rv) :
+    (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
+    (h : fnRvOk tys bd i l rv = true) (hclo : CloOk env tys rv) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
@@ -1336,7 +1340,7 @@ theorem fn_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
   have hrun : i.run (rv.initOps ++ setOps l) = (i.run rv.initOps).run (setOps l) := by
     simp only [Cells.run, List.foldl_append]
   rw [hops, hrun]
-  exact assign_fn_gen env tys bd s f c _ l rv hcl (fnRvOk_fn h) (by rw [size_run]; exact hsz)
+  exact assign_fn_gen env tys bd s f c _ l rv hcl (fnRvOk_fn h) (by rw [size_run]; exact hsz) hu
     (fn_rv_step env hinv hlt l rv h hclo)
 
 end Weft.Safety
