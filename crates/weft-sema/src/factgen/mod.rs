@@ -3215,6 +3215,7 @@ fn merge_handlers(
     into.maybe_runs.append(&mut from.maybe_runs);
     into.repeat_runs.append(&mut from.repeat_runs);
     into.certain_runs.append(&mut from.certain_runs);
+    into.early_aborts.append(&mut from.early_aborts);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);
@@ -5097,6 +5098,11 @@ fn emit_handle(
             .then(|| frames.rerun_spares(p, h))
             .flatten();
         handlers::handle_post(em, exit, &[post], (h, spares));
+        // The handled body can return with no run of a clause: `Post` has a
+        // path that runs no code of a clause (`project`).
+        if frames.post_maybe(h) {
+            em.hx.maybe_runs.insert((post, h));
+        }
         // A clause that resumes gives the value of the `handle` after its
         // code after `resume` ran (issue #198, `docs/ir.md` 6.4): the value
         // binds again after `Post`, so a change at `Post` does not reach it.

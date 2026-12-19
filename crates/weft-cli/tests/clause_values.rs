@@ -14,7 +14,10 @@
 //! (it consumes the value, it leaves it, or it reads a reference that it
 //! took before the `handle` and then consumes the value). It checks each
 //! program and runs `main` with `--unchecked --oracle` for each value of
-//! the branch conditions. Each program where the oracle finds a fault must
+//! the branch conditions. For some callees the clause changes the value
+//! after its `resume` too. A callee that fails past the function also runs
+//! with a value of a type with no `on abort` (`Raw`): the abort cannot
+//! finish it. Each program where the oracle finds a fault must
 //! have a checker error (soundness). The test prints the count of programs
 //! that the checker rejects and that the oracle runs with no fault (false
 //! positives): that count need not be 0.
@@ -64,6 +67,10 @@ fn in_block(c: bool) / One { if c { { solo() } } else { { let k = 1; solo() } } 
 fn in_both_handle() / Ops { handle Nop { fn nop() { resume(()) } } in { one(); nop(); two() } }
 fn do_two() / Ops { two() }
 fn run_two(f: fn()) / Ops { one(); f() }
+linear struct Raw { id: u64 }
+fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+fn raw(n: u64) -> Raw { Raw { id: n } }
+fn peek_raw(o: &Option<Raw>) -> bool { match o { Some(x) => true, None => false } }
 ";
 
 /// The value of `t` before the `handle`.
@@ -72,6 +79,16 @@ const INITS: [(&str, &str); 3] = [
     ("none", "let t: Option<Tx> = None"),
     ("moved", "let t = Some(begin(1))\n    eat(t)"),
 ];
+
+/// Gives the code of a case the type `Raw` in place of `Tx`: a linear type
+/// with no `on abort`. An abort past the function cannot finish such a
+/// value (W0602).
+fn raw_text(code: &str) -> String {
+    code.replace("eat(", "eat_raw(")
+        .replace("begin(", "raw(")
+        .replace("peek(", "peek_raw(")
+        .replace("Option<Tx>", "Option<Raw>")
+}
 
 /// The body of a clause, before its `resume`.
 const BODIES: [(&str, &str); 7] = [
@@ -93,7 +110,7 @@ const BODIES: [(&str, &str); 7] = [
 /// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it, a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 26] = [
+const CALLEES: [(&str, usize, &str, Wrap); 27] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -120,6 +137,13 @@ const CALLEES: [(&str, usize, &str, Wrap); 26] = [
     ("inblock", 1, "in_block(c)", Wrap::Plain),
     ("seqinhandle", 2, "in_both_handle()", Wrap::Plain),
     ("seqparam", 2, "run_two(do_two)", Wrap::Plain),
+    ("direct", 1, "if c { solo() }", Wrap::Plain),
+];
+
+/// The callees of the cases whose clause changes `t` after its `resume`
+/// (at `Post` of the `handle`): zero times, one time or two times.
+const POST_CALLEES: [&str; 7] = [
+    "", "maybe", "twice", "loop", "inhandle", "inblock", "direct",
 ];
 
 /// The frame of the `handle` of a case.
@@ -139,7 +163,7 @@ enum Wrap {
 
 /// The callees that read `c`.
 fn reads_c(run: &str) -> bool {
-    run.contains("(c)")
+    run.contains("(c)") || run.contains("if c")
 }
 
 /// What the site does after the `handle`: the code before and after it.
@@ -157,9 +181,16 @@ struct Case {
     runs: Vec<(bool, bool)>,
 }
 
-fn case(init: &str, bodies: &[&str], (run, wrap): (&str, Wrap), after: (&str, &str)) -> String {
+fn case(
+    init: &str,
+    bodies: &[&str],
+    (run, wrap): (&str, Wrap),
+    after: (&str, &str),
+    (raw, post): (bool, bool),
+) -> String {
     let mut s = String::from(HEAD);
     let clauses = match bodies {
+        [one] if post => format!("        fn solo() {{ resume(()); {one} }}\n"),
         [one] => format!("        fn solo() {{ {one}; resume(()) }}\n"),
         [one, two] => format!(
             "        fn one() {{ {one}; resume(()) }}\n        fn two() {{ {two}; resume(()) }}\n"
@@ -181,11 +212,11 @@ fn case(init: &str, bodies: &[&str], (run, wrap): (&str, Wrap), after: (&str, &s
         ),
         Wrap::Async => (" / async", inner),
     };
-    let _ = write!(
-        s,
+    let code = format!(
         "fn case(c: bool, d: bool){row} {{\n    {init}\n    {}{handled}\n    {}\n}}\n",
         after.0, after.1
     );
+    let _ = write!(s, "{}", if raw { raw_text(&code) } else { code });
     s
 }
 
@@ -222,12 +253,34 @@ fn cases() -> Vec<Case> {
                 } else {
                     format!("{cname}_")
                 };
-                out.push(Case {
-                    name: format!("{iname}_{callee}{}_{aname}", names.join("_")),
-                    src: case(init, &bodies, (run, wrap), (pre, post)),
-                    wrap,
-                    runs,
-                });
+                // A value with no `on abort` matters only where an abort
+                // leaves the function.
+                let raws: &[bool] = if wrap == Wrap::FailOut {
+                    &[false, true]
+                } else {
+                    &[false]
+                };
+                // The clause can change `t` after its `resume` too.
+                let posts: &[bool] = if POST_CALLEES.contains(&cname) && bodies.len() == 1 {
+                    &[false, true]
+                } else {
+                    &[false]
+                };
+                for &raw in raws {
+                    for &after_resume in posts {
+                        let kind = match (raw, after_resume) {
+                            (true, _) => "raw",
+                            (false, true) => "post",
+                            (false, false) => "",
+                        };
+                        out.push(Case {
+                            name: format!("{kind}{iname}_{callee}{}_{aname}", names.join("_")),
+                            src: case(init, &bodies, (run, wrap), (pre, post), (raw, after_resume)),
+                            wrap,
+                            runs: runs.clone(),
+                        });
+                    }
+                }
             }
         }
     }

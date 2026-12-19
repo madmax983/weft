@@ -149,8 +149,9 @@ use weft_sema::Options;
 /// callee runs zero times or more than once brought in 24 more. Its cases
 /// of a callee that performs in a handled body brought in 8 more. Its cases
 /// of the order of the operations at a call and of callees that do not
-/// return brought in 28 more.
-const BORROWING_BODIES: usize = 5144;
+/// return brought in 28 more. Its cases of new values at a run node and of
+/// code of a clause after its `resume` brought in 20 more.
+const BORROWING_BODIES: usize = 5164;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -190,8 +191,10 @@ const BORROWING_BODIES: usize = 5144;
 /// bodies of program 273, and its cases of clauses that a callee runs zero
 /// times or more than once 20 more, and its cases of a callee that
 /// performs in a handled body 7 more, and its cases of the order of the
-/// operations at a call and of callees that do not return 23 more.
-const EFFECTS_BODIES: usize = 5342;
+/// operations at a call and of callees that do not return 23 more, and its
+/// cases of new values at a run node and of code of a clause after its
+/// `resume` 18 more.
+const EFFECTS_BODIES: usize = 5360;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -287,8 +290,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// with its cases of clauses that a callee runs zero times or more than once,
 /// and 7 more with its cases of a callee that performs in a handled body,
 /// and 23 more with its cases of the order of the operations at a call and
-/// of callees that do not return.
-const PROVED_BODIES: usize = 4863;
+/// of callees that do not return, and 18 more with its cases of new values
+/// at a run node and of code of a clause after its `resume`.
+const PROVED_BODIES: usize = 4881;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -344,8 +348,9 @@ const PROVED_BODIES: usize = 4863;
 /// a callee runs zero times or more than once, and three more of its cases
 /// of a callee that performs in a handled body, and ten more of its cases
 /// of the order of the operations at a call and of callees that do not
-/// return).
-const PROVED_FUNCTIONS: usize = 2411;
+/// return, and four more of its cases of new values at a run node and of
+/// code of a clause after its `resume`).
+const PROVED_FUNCTIONS: usize = 2415;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

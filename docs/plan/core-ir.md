@@ -17064,6 +17064,181 @@ soundness gap 0; the effects model rejects 215 bodies. Only program 273
 brings in bodies (28 to borrowing, 23 to effects and both, 10 functions).
 0 disagreements.
 
+### New values of a value of the site at a run node (track P)
+
+The differential test `crates/weft-cli/tests/clause_values.rs` found 618
+false positives on main 543f2909, and 0 holes. 480 of them are not by
+design (see the table below). This change removes 361 of these 480, and
+closes two holes of main that new shapes of the test find.
+
+A hole of main. A callee that can fail past the function before it
+performs (`fail_first`) runs the clause at `Main` on the normal path. On
+the abort the clause did not run. A clause that moves a value with no
+`on abort` (`drop_raw(r)`) gave a move of all of the value at `Main`, so
+the checker found no W0602: the abort cannot finish `r`. The new shapes
+of the test give the value the type `Raw` (no `on abort`) for each callee
+that fails past the function (630 programs). On main, the test found the
+hole `rawlive_failfirstout_move_leave`. Now `call_clauses` records each
+(node, handler) where the callee can abort before it performs the effect
+(`Handlers::early_aborts`: the call can abort and the count is not sure
+and early). There, a move of a linear value with no `on abort` is a move
+in part (`rest_linear`). If the value is live before the node, the abort
+is W0602. If not, the move in part changes nothing. Program 273 has the
+case `call_fails_first_raw` (W0602; its W0601 is a false positive).
+
+A second hole of main: the code of a clause after its `resume`. That code
+runs at `Post` of the `handle`, one time for each run of the clause. Main
+gave `Post` a cycle (a `Copy` node) only if two nodes of the handled body
+run the clause, or one node in a loop (`Frames::twice_of`), and it gave
+`Post` one sure run. So a clause `resume(()); rollback(t)` with a callee
+that performs two times (`twice()`) lost W0302, and a handled body that can
+return with no perform (`if c { solo() }`, `maybe(c)`) lost W0601. Now
+`Frames::call_counts` (`factgen/frames.rs`) reads the summaries of the
+callees: a call whose callee can perform the effect more than once (not in
+`perform_once`), or a node of another kind than a `perform` of the handler
+only, makes the handler run two times (the `Copy` cycle). A handled body
+with a path to its `Return` through no block that runs a clause each time
+(a `perform` of the handler only, or a call whose callee is in
+`perform_sure`) gets a run at `Post` that runs no code of a clause
+(`Frames::post_maybe`, `maybe_runs`). Such a block can also be the
+`handle` of a handled body that runs a clause each time (its clauses each
+resume), or a node that runs each time a clause of another handler whose
+clauses each run a clause on each path to their end (`sure_runs`). With no
+such lift, the probe `f15/twice/d03_post_moves_nested_inner_twice_c.wf`
+(a clause of `Ask` that performs `tick`) got a false W0601. The test has the new shapes `post`
+(the clause changes `t` after its `resume`; 441 programs for the callees
+`work1()`, `maybe(c)`, `twice()`, `looped()`, `in_handle()`, `in_block(c)`
+and `if c { solo() }`) and `direct` (`if c { solo() }`, 63 programs).
+Program 273 has the cases `post_moves` (clean), `post_maybe_moves` (W0601)
+and `post_twice_moves` (W0302).
+
+The new values at a run node. Before, `copy_part` gave a new value of a
+variable of the site in a clause (`rebound_at`) as an overwrite at the run
+node (`overwrites`, a new value on some paths), and an empty value
+(`t = None`) as a new value with a linear part (`clause_rows` did not copy
+`empty_at`). Now `clause_rows` copies `empty_at`, and the walk of
+`kept_on_a_path` keeps one of four values of the variable on each path
+(`Held`): the old value, moved, a new value, or an empty value. At each
+stop it records the value (`PathEnds::states`), and if a path gives a new
+value while the variable holds the old value (`over_old`) or a new value
+(`leak`).
+
+For each pair (variable, run node), `project` counts the runs at the node
+of three kinds: each path stops with an empty value after a move, each
+path stops with a new value after a move, and each path stops with a new
+value and the run does not move it. A run that moves the variable must
+use it at the node, so a use after a move before the node stays W0302.
+A pair is out if the site gives a fact of the variable at the node, or if
+a run of another kind moves it or gives it a value. Then `Settle`
+(`factgen/handlers.rs`) gives the pair more precise facts:
+
+- `unwinds`: each run at the node gives an empty value. The old value
+  ends at the node with no move (`unwound_at`, with its `frees_at`), so a
+  use of the empty value after the node is no use after a move. If the
+  variable holds no linear value before the node on any path
+  (`may_live_before`, a may analysis of the rules of `live_linear`), the
+  node gives it the empty value (`rebound_at` and `empty_at`) in place of
+  that.
+- `binds`: each run gives a new value and no run moves the variable. The
+  new value is sure (`rebound_at` in place of `overwrites`). An overwrite
+  of a live value stays W0601, and a use after the node is no use after a
+  move.
+- `quiet`: the other pairs. If the variable holds no linear value before
+  the node on any path, the move at the node ends nothing: it goes. The
+  overwrite stays only if a path can give a new value with a linear part
+  and a path can keep the old value or give an empty value. If each path
+  gives one kind of new value, the node gives it (`rebound_at`).
+
+A path keeps the old value at the node if the node has a run that does
+not touch the variable (a run of another clause, a run of `maybe_runs`),
+or if the callee can abort before the runs (`early_aborts`). But if all the
+runs that touch the variable are the runs of a certain handler
+(`Handlers::certain_runs`), they come before each other run and each abort.
+
+`renew` checks the pairs of `quiet` in its loop, with the facts after
+all the changes: a pair whose variable can be live before the node goes
+back to the facts of `copy_part`. An empty value is not a live value for
+`split_moves` (`PathEnds::held`): a run whose paths stop with the value
+moved or empty moves all of it. A run that gives only empty values, each
+after a move, and no new value with a linear part, has no overwrite at the
+run node.
+
+The bodies with `unwound_at` at a node of the normal path go out of the
+effects model (`eff_embed`: "an abort path that ends a linear value").
+
+The order of the operations of a body in a handled body (`seqinhandle`).
+`can_be_first` (`analysis/summarize.rs`) looked only at the body of the
+function: two sites in one handled body were both at the block of the
+`handle`, so each could be first. Now it follows the chain of the site:
+in each body of the chain, a path from the entry of that body to the block
+of the site (or of the `handle` or `scope` below) goes through no block of
+that body that performs the effect each time (`sure_blocks` now gives these
+blocks for each body). `twice_blocks` gives a handled body or a scope body
+that performs the effect two times on each path that returns to the block
+of its `handle` or `scope` (part `perform_twice`), as `sure_blocks` does for
+one time.
+
+No rule of `spec/weft.dl` changes. No new theorem.
+
+False positives of the test, per callee shape (main 543f2909, then this
+change). The column "by design" counts the programs that the checker
+rejects for a reason that it gives to the same code with no handler: a
+reference into the old value after a new value (W0301), or a reference to
+a moved value (W0302); the oracle does not see these faults. The column
+`Raw` counts the new programs with a value with no `on abort`.
+
+| shape | before | after | after, by design | after, `Raw` | after, other |
+|---|---|---|---|---|---|
+| `seqparam` | 92 | 82 | 22 | 0 | 60 |
+| `seqfail` | 87 | 70 | 28 | 0 | 42 |
+| `seqinhandle` | 87 | 35 | 35 | 0 | 0 |
+| `seq` | 73 | 35 | 35 | 0 | 0 |
+| `work(c)` | 56 | 29 | 29 | 0 | 0 |
+| `seqfailout` | 54 | 57 | 8 | 49 | 0 |
+| `inclause` | 14 | 12 | 4 | 0 | 8 |
+| the other 19 shapes | 155 | 100 | 76 | 15 | 9 |
+| all | 618 | 420 | 237 | 64 | 119 |
+
+Of the 618 false positives of main, 480 were not by design; 119 stay. The
+table counts only the programs of main and the `Raw` programs. The `post`
+and `direct` programs (504) have 38 false positives: 33 by design, 5 other
+(a count that is not sure: `twice()`, `looped()` with a value that was
+`None`). The test has 5040 programs, 458 false positives, 0 holes. What
+stays:
+
+- `seqparam`: the callee runs a function value that performs `two`. The
+  summary does not know where the run comes in the order, so each clause
+  runs at `Main` and at `Ret`.
+- `seqfail`: an abort to a local handler makes each clause run at `Main`;
+  it needs an abort edge from `Ret` or a run on the abort path.
+- `seqfailout` with `Raw`: a clause of `follow` runs at `Main` for the
+  abort, so the abort sees the state after only the first run (W0602).
+- `inclause`: a site in a clause of another handler has no count.
+- `Raw` with an empty value (`oncefailout`, `twicefailout`): `unwound_at`
+  ends the value with no move, so `abort_unhandled` at the run node still
+  sees the old value (W0602).
+- `loop`, `inscope`, `inscope2`, `failfirstout`: a count that is not sure.
+
+Program 273 has new cases: `moved_or_empty` and `call_nested_seq`
+(clean), `over_moved_leak` and `empty_maybe_left` (W0601), and
+`call_fails_first_raw` (W0602 and W0601). The clean programs with one
+clause that gives `t` an empty value, a new value of a value that was
+`None`, or a new value of a moved value are clean now too, but their
+bodies are out of the effects model (a linear value of a handled body and
+its site, or `unwound_at` at a node of the normal path), so they would be
+in the soundness gap. They are not in the corpus; the differential test
+has them.
+
+The test `crates/weft-check/tests/ir_stores.rs` now takes a binding at a
+node that runs a clause of a local of the site that a clause gives a new
+value (an upvar of a clause body) as a binding by other code, as for a
+`Kept` capture.
+
+Coverage: borrowing 5164, effects 5360, both 4881, functions 2415, the
+soundness gap 0; the effects model rejects 215 bodies. Only program 273
+brings in bodies (20 to borrowing, 18 to effects and both, 4 functions).
+0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

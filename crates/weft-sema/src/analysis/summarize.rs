@@ -982,15 +982,18 @@ pub fn perform_counts(
         {
             out.late.insert(e.clone());
         }
-        // The blocks of `entry` with a site that performs the effect two
+        // The blocks of each body with a site that performs the effect two
         // times each time.
-        let twice_at: std::collections::BTreeSet<weft_ir::BlockId> = sites
-            .iter()
-            .zip(&counts)
-            .filter(|((b, _), c)| *b == entry && c.sure && c.twice)
-            .map(|((_, blk), _)| *blk)
-            .collect();
-        let sure = sure_blocks(ir, entry, sure);
+        let mut twice: BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>> =
+            BTreeMap::new();
+        for ((b, blk), c) in sites.iter().zip(&counts) {
+            if c.sure && c.twice {
+                twice.entry(*b).or_default().insert(*blk);
+            }
+        }
+        let lifted = sure_blocks(ir, entry, sure);
+        let twice_at = twice_blocks(ir, entry, &lifted, twice);
+        let sure = lifted.get(&entry).cloned().unwrap_or_default();
         if !known || ir.body(entry).is_none_or(|b| returns_without(b, &sure)) {
             out.skips.insert(e.clone());
         }
@@ -1023,7 +1026,7 @@ pub fn perform_counts(
                     .iter()
                     .enumerate()
                     .any(|(j, &y)| j != i && x.is_none_or(|x| before(ir, y, x)));
-            let first = x.is_none_or(|x| can_be_first(ir, entry, &sure, x));
+            let first = x.is_none_or(|x| can_be_first(ir, entry, &lifted, x));
             let op = |op: u32| (e.clone(), op);
             if first {
                 out.firsts.extend(o.first.iter().map(|&k| op(k)));
@@ -1086,24 +1089,38 @@ pub fn body_returns(ir: &weft_ir::Program, tys: &TyTable, sums: &Summaries, entr
 }
 
 /// True if site `x` (a body and a block) can run before each block of
-/// `sure` of body `entry` on a path: a path from the entry of `entry` to the
-/// block of `x` (or of the `handle` or `scope` that runs it) goes through
-/// no other block of `sure`. A site whose place the function does not find,
-/// or in no body that `entry` runs, can be first.
+/// `sure` (the blocks of each body that perform the effect each time) on a
+/// path: in each body of the chain of `x` up to `entry`, a path from the
+/// entry of that body to the block of `x` (or of the `handle` or `scope`
+/// that runs the body below) goes through no other block of `sure` of that
+/// body. A site whose place the function does not find, or in no body that
+/// `entry` runs, can be first.
 fn can_be_first(
     ir: &weft_ir::Program,
     entry: BodyId,
-    sure: &std::collections::BTreeSet<weft_ir::BlockId>,
+    sure: &BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>>,
     x: (weft_ir::BodyId, weft_ir::BlockId),
 ) -> bool {
-    let Some(at) =
-        site_chain(ir, x).and_then(|c| c.iter().find(|(b, _)| *b == entry).map(|&(_, blk)| blk))
-    else {
+    let Some(chain) = site_chain(ir, x) else {
         return true;
     };
-    let Some(b) = ir.body(entry) else {
+    let Some(top) = chain.iter().position(|(b, _)| *b == entry) else {
         return true;
     };
+    let none = std::collections::BTreeSet::new();
+    chain.iter().take(top.saturating_add(1)).all(|&(body, at)| {
+        ir.body(body)
+            .is_none_or(|b| reaches_without(b, at, sure.get(&body).unwrap_or(&none)))
+    })
+}
+
+/// True if a normal path of body `b` from its entry reaches block `at`
+/// through no block of `sure` before it.
+fn reaches_without(
+    b: &weft_ir::Body,
+    at: weft_ir::BlockId,
+    sure: &std::collections::BTreeSet<weft_ir::BlockId>,
+) -> bool {
     let mut seen = std::collections::BTreeSet::new();
     let mut work = vec![b.entry];
     while let Some(id) = work.pop() {
@@ -1200,8 +1217,9 @@ fn before(
     x == y || reaches(ir, body, x, y)
 }
 
-/// The blocks of body `entry` that perform an effect on each path that
-/// returns, from the sure sites `sure` (a body and its blocks).
+/// The blocks of each body that perform an effect on each path that
+/// returns, from the sure sites `sure` (a body and its blocks): the blocks
+/// of `sure`, and the blocks that each body gets from the bodies in it.
 ///
 /// A site in a scope body or in a handled body counts in the body around
 /// it, at the block of its `scope` or `handle` (review of #335), if each
@@ -1214,7 +1232,7 @@ fn sure_blocks(
     ir: &weft_ir::Program,
     entry: BodyId,
     mut sure: BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>>,
-) -> std::collections::BTreeSet<weft_ir::BlockId> {
+) -> BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>> {
     for _ in 0..=ir.bodies.len() {
         let mut changed = false;
         let inner: Vec<BodyId> = sure.keys().copied().filter(|b| *b != entry).collect();
@@ -1226,18 +1244,7 @@ fn sure_blocks(
             if returns_without(body, &blocks) {
                 continue;
             }
-            let whole = match body.kind {
-                weft_ir::BodyKind::Handled(h) => ir
-                    .handlers
-                    .get(h.index())
-                    .is_some_and(|d| d.clauses.iter().all(|&(_, c)| resumes_each_time(ir, c))),
-                weft_ir::BodyKind::Scope(_) => true,
-                _ => false,
-            };
-            let (true, Some(up)) = (whole, body.parent) else {
-                continue;
-            };
-            let Some(at) = nest_block(ir, up, body.kind) else {
+            let Some((up, at)) = runs_whole(ir, body) else {
                 continue;
             };
             changed |= sure.entry(up).or_default().insert(at);
@@ -1246,7 +1253,58 @@ fn sure_blocks(
             break;
         }
     }
-    sure.remove(&entry).unwrap_or_default()
+    sure
+}
+
+/// The body around `body` and the block of its `handle` or `scope`, if
+/// `body` is a scope body, or a handled body whose clauses each resume on
+/// each path ([`resumes_each_time`]): the body runs to its end each time
+/// that the block runs it.
+fn runs_whole(ir: &weft_ir::Program, body: &weft_ir::Body) -> Option<(BodyId, weft_ir::BlockId)> {
+    let whole = match body.kind {
+        weft_ir::BodyKind::Handled(h) => ir
+            .handlers
+            .get(h.index())
+            .is_some_and(|d| d.clauses.iter().all(|&(_, c)| resumes_each_time(ir, c))),
+        weft_ir::BodyKind::Scope(_) => true,
+        _ => false,
+    };
+    let up = body.parent.filter(|_| whole)?;
+    Some((up, nest_block(ir, up, body.kind)?))
+}
+
+/// The blocks of body `entry` that perform an effect two times each time,
+/// from the blocks `twice` of each body with a site that does, and the
+/// blocks `sure` of each body that perform it each time ([`sure_blocks`]).
+/// A scope body or a handled body that performs it two times on each path
+/// that returns ([`twice_each`]) counts at the block of its `scope` or
+/// `handle` in the body around it, as in [`sure_blocks`].
+fn twice_blocks(
+    ir: &weft_ir::Program,
+    entry: BodyId,
+    sure: &BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>>,
+    mut twice: BTreeMap<BodyId, std::collections::BTreeSet<weft_ir::BlockId>>,
+) -> std::collections::BTreeSet<weft_ir::BlockId> {
+    let none = std::collections::BTreeSet::new();
+    for _ in 0..=ir.bodies.len() {
+        let mut changed = false;
+        for (&b, blocks) in sure.iter().filter(|(b, _)| **b != entry) {
+            let Some(body) = ir.body(b) else {
+                continue;
+            };
+            if !twice_each(body, blocks, twice.get(&b).unwrap_or(&none)) {
+                continue;
+            }
+            let Some((up, at)) = runs_whole(ir, body) else {
+                continue;
+            };
+            changed |= twice.entry(up).or_default().insert(at);
+        }
+        if !changed {
+            break;
+        }
+    }
+    twice.remove(&entry).unwrap_or_default()
 }
 
 /// True if clause body `cb` resumes on each normal path to its `Return`.

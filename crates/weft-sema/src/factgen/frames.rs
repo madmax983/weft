@@ -3753,6 +3753,9 @@ pub struct Frames {
     /// The handlers whose clauses can run more than once in one run of the
     /// handled body ([`Frames::runs_twice`]).
     twice: std::collections::BTreeSet<HandlerId>,
+    /// The handlers whose handled body can return with no run of a clause
+    /// ([`Frames::post_maybe`]).
+    post_maybe: std::collections::BTreeSet<HandlerId>,
     /// The nodes of the handled body of each `multi` handler that run a
     /// clause that can resume more than once ([`Frames::reentries`]).
     reentry: BTreeMap<HandlerId, Vec<(BodyId, BlockId)>>,
@@ -3935,6 +3938,9 @@ impl Frames {
         f.add_tasks(p, tys, sums, &order);
         f.clause_aborts(p, &order);
         f.twice = f.twice_of(p);
+        let (again, maybe) = f.call_counts(p, tys, sums);
+        f.twice.extend(again);
+        f.post_maybe = maybe;
         for (&(body, block), hs) in &f.runs {
             for &h in hs {
                 let hb = p.handlers.get(h.index()).map(|d| d.handled);
@@ -3979,6 +3985,89 @@ impl Frames {
     /// and F16).
     pub fn runs_twice(&self, h: HandlerId) -> bool {
         self.twice.contains(&h)
+    }
+
+    /// True if the handled body of handler `h` can return with no run of a
+    /// clause of `h`: then `Post` runs no code of a clause on that path.
+    pub fn post_maybe(&self, h: HandlerId) -> bool {
+        self.post_maybe.contains(&h)
+    }
+
+    /// The counts of the runs of the clauses that the summaries of the
+    /// callees give (track P).
+    ///
+    /// The first set has each handler whose clause a node can run more than
+    /// once: a call of a function whose summary can perform the effect more
+    /// than once (not in `perform_once`), or a node of another kind than a
+    /// `perform` of the handler only. [`Self::twice_of`] counts each node one
+    /// time.
+    ///
+    /// The second set has each handler whose handled body can return with no
+    /// run of a clause: a path of the handled body from its entry to a
+    /// `Return` goes through no block of that body that runs a clause each
+    /// time (a `perform` of the handler only, or a call of a function whose
+    /// summary performs the effect on each path, `perform_sure`).
+    fn call_counts(
+        &self,
+        p: &Program,
+        tys: &TyTable,
+        sums: &Summaries,
+    ) -> (
+        std::collections::BTreeSet<HandlerId>,
+        std::collections::BTreeSet<HandlerId>,
+    ) {
+        let mut again = std::collections::BTreeSet::new();
+        // The handlers whose clause each node runs each time it runs.
+        let mut each_at: BTreeMap<(BodyId, BlockId), Vec<HandlerId>> = BTreeMap::new();
+        for (&(body, block), hs) in &self.runs {
+            let Some(t) = p
+                .bodies
+                .get(body.index())
+                .and_then(|b| b.blocks.get(block.index()))
+                .map(|b| &b.term.kind)
+            else {
+                continue;
+            };
+            for &h in hs {
+                let effect = p
+                    .handlers
+                    .get(h.index())
+                    .and_then(|d| tys.effects().get(d.effect.index()))
+                    .map(|e| e.identity.as_str());
+                let (once, each) = match t {
+                    TermKind::Perform { .. } if hs.len() == 1 => (true, true),
+                    TermKind::Call {
+                        callee: weft_ir::Callee::Fn(g, _),
+                        ..
+                    } => sums.get(*g).map_or((false, false), |s| {
+                        let has = |set: &std::collections::BTreeSet<String>| {
+                            effect.is_some_and(|e| set.contains(e))
+                        };
+                        (has(&s.perform_once), has(&s.perform_sure))
+                    }),
+                    _ => (false, false),
+                };
+                if !once {
+                    again.insert(h);
+                }
+                if each {
+                    each_at.entry((body, block)).or_default().push(h);
+                }
+            }
+        }
+        let maybe = p
+            .handlers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let h = HandlerId(u32::try_from(i).ok()?);
+                let b = p.bodies.get(d.handled.index())?;
+                let sure = sure_runs(p, &each_at, h);
+                let none = std::collections::BTreeSet::new();
+                returns_without_blocks(b, sure.get(&d.handled).unwrap_or(&none), false).then_some(h)
+            })
+            .collect();
+        (again, maybe)
     }
 
     /// The handlers whose clauses can run more than once in one run of the
@@ -4405,6 +4494,116 @@ fn call_never_returns(sums: &Summaries, t: &TermKind) -> bool {
         } => sums.get(*g).is_ok_and(|s| s.no_return),
         _ => false,
     }
+}
+
+/// True if a normal path of body `b` from its entry reaches a `Return` (or,
+/// with `resume`, a `resume`) through no block of `blocks`.
+fn returns_without_blocks(
+    b: &weft_ir::Body,
+    blocks: &std::collections::BTreeSet<BlockId>,
+    resume: bool,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![b.entry];
+    while let Some(id) = work.pop() {
+        if !seen.insert(id) || blocks.contains(&id) {
+            continue;
+        }
+        let Some(blk) = b.blocks.get(id.index()) else {
+            continue;
+        };
+        if blk.cleanup {
+            continue;
+        }
+        let end = match blk.term.kind {
+            TermKind::Return => true,
+            TermKind::Resume { .. } => resume,
+            _ => false,
+        };
+        if end {
+            return true;
+        }
+        work.extend(blk.term.kind.normal_successors());
+    }
+    false
+}
+
+/// The blocks of each body that run a clause of handler `h` each time they
+/// run (track P, [`Frames::post_maybe`]):
+///
+/// - a node of `each_at` that runs a clause of `h` each time;
+/// - a node of `each_at` that runs a clause of another handler each time,
+///   if each clause of that handler runs a clause of `h` on each path to
+///   its end (a `Return` or a `resume`);
+/// - the `handle` of a handled body that runs a clause of `h` on each path
+///   to its `Return`, if each clause of its handler resumes on each path
+///   (`clause::lands`): else a clause can stop the handled body early.
+fn sure_runs(
+    p: &Program,
+    each_at: &BTreeMap<(BodyId, BlockId), Vec<HandlerId>>,
+    h: HandlerId,
+) -> BTreeMap<BodyId, std::collections::BTreeSet<BlockId>> {
+    let mut sure: BTreeMap<BodyId, std::collections::BTreeSet<BlockId>> = BTreeMap::new();
+    for (&(body, block), hs) in each_at {
+        if hs.contains(&h) {
+            sure.entry(body).or_default().insert(block);
+        }
+    }
+    let none = std::collections::BTreeSet::new();
+    let clauses_run = |sure: &BTreeMap<BodyId, std::collections::BTreeSet<BlockId>>,
+                       h2: HandlerId| {
+        p.handlers.get(h2.index()).is_some_and(|d| {
+            !d.clauses.is_empty()
+                && d.clauses.iter().all(|&(_, c)| {
+                    p.bodies.get(c.index()).is_some_and(|cb| {
+                        !returns_without_blocks(cb, sure.get(&c).unwrap_or(&none), true)
+                    })
+                })
+        })
+    };
+    for _ in 0..=p.bodies.len() {
+        let mut changed = false;
+        for (bi, b) in p.bodies.iter().enumerate() {
+            let Ok(bi) = u32::try_from(bi) else {
+                continue;
+            };
+            let body = BodyId(bi);
+            for (i, blk) in b.blocks.iter().enumerate() {
+                let Ok(i) = u32::try_from(i) else {
+                    continue;
+                };
+                let block = BlockId(i);
+                if blk.cleanup || sure.get(&body).is_some_and(|s| s.contains(&block)) {
+                    continue;
+                }
+                let ok = match &blk.term.kind {
+                    TermKind::Handle { handler, .. } => {
+                        p.handlers.get(handler.index()).is_some_and(|d| {
+                            d.clauses.iter().all(|&(_, c)| !clause::lands(p, c))
+                                && p.bodies.get(d.handled.index()).is_some_and(|hb| {
+                                    !returns_without_blocks(
+                                        hb,
+                                        sure.get(&d.handled).unwrap_or(&none),
+                                        false,
+                                    )
+                                })
+                        })
+                    }
+                    TermKind::Perform { .. } | TermKind::Call { .. } => each_at
+                        .get(&(body, block))
+                        .is_some_and(|hs| hs.iter().any(|&h2| h2 != h && clauses_run(&sure, h2))),
+                    _ => false,
+                };
+                if ok {
+                    changed |= sure.entry(body).or_default().insert(block);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    sure
 }
 
 #[cfg(test)]

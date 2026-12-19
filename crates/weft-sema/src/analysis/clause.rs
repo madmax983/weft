@@ -281,6 +281,11 @@ pub struct Handlers {
     /// handler at the node comes after it, not in place of it
     /// (`split_moves`).
     pub certain_runs: BTreeSet<(weft_facts::NodeId, HandlerId)>,
+    /// The `Main` nodes of calls where the callee can abort before it
+    /// performs the effect of a handler (no `SiteCount::early`). On that
+    /// abort no clause of the handler ran: a value of the site that a
+    /// clause moves is still live there (`project`).
+    pub early_aborts: BTreeSet<(weft_facts::NodeId, HandlerId)>,
     /// The nodes of [`Self::cap_performs`] whose capture is a capture of a
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].
