@@ -988,14 +988,19 @@ pub fn perform_counts(
             out.late.insert(e.clone());
         }
         // The blocks of `entry` with a site that performs the effect each
-        // time before it can abort, and how many times (one, or two for a
-        // site that performs it two times before it can abort).
-        let mut early_n: BTreeMap<weft_ir::BlockId, u8> = BTreeMap::new();
+        // time before it can abort, and how many times: before the site
+        // itself can abort, and on each path that it returns on. A site
+        // can perform the effect two times before each of its aborts
+        // (`twice_early`) but only one time before it returns (no
+        // `twice`): a later abort of the body then comes after one
+        // perform.
+        let mut early_n: BTreeMap<weft_ir::BlockId, (u8, u8)> = BTreeMap::new();
         for ((b, blk), c) in sites.iter().zip(&counts) {
             if *b == entry && c.sure && c.early {
-                let k = if c.twice_early { 2 } else { 1 };
+                let at_abort = if c.twice_early { 2 } else { 1 };
+                let at_return = if c.twice_early && c.twice { 2 } else { 1 };
                 let x = early_n.entry(*blk).or_default();
-                *x = (*x).max(k);
+                *x = (x.0.max(at_abort), x.1.max(at_return));
             }
         }
         if !known
@@ -1203,14 +1208,16 @@ fn aborts_or_returns_without(
 /// True if a normal path of body `b` from its entry reaches a terminator
 /// that can abort before it performs an effect two times. `blocks` gives
 /// the blocks that perform it before their terminator can abort, and how
-/// many times (one or two). A call of a function whose summary in `sums`
-/// has no abort cannot abort. A `perform` of the effect itself (a block of
-/// `blocks`) aborts only if a clause of the handler does not resume: a user
-/// of the part must know that each clause resumes.
+/// many times (one or two): before the terminator itself can abort, and
+/// on each path that the terminator returns on. A call of a function whose
+/// summary in `sums` has no abort cannot abort. A `perform` of the effect
+/// itself (a block of `blocks`) aborts only if a clause of the handler
+/// does not resume: a user of the part must know that each clause
+/// resumes.
 fn aborts_before_two(
     b: &weft_ir::Body,
     sums: &Summaries,
-    blocks: &BTreeMap<weft_ir::BlockId, u8>,
+    blocks: &BTreeMap<weft_ir::BlockId, (u8, u8)>,
 ) -> bool {
     let mut seen = std::collections::BTreeSet::new();
     let mut work = vec![(b.entry, 0u8)];
@@ -1224,13 +1231,16 @@ fn aborts_before_two(
         if blk.cleanup {
             continue;
         }
-        let k = k
-            .saturating_add(blocks.get(&id).copied().unwrap_or(0))
-            .min(2);
-        if k >= 2 {
+        let (at_abort, at_return) = blocks.get(&id).copied().unwrap_or((0, 0));
+        let t = &blk.term.kind;
+        // The count on the paths that the terminator returns on.
+        let next = k.saturating_add(at_return).min(2);
+        if k.saturating_add(at_abort) >= 2 {
+            if next < 2 {
+                work.extend(t.normal_successors().into_iter().map(|s| (s, next)));
+            }
             continue;
         }
-        let t = &blk.term.kind;
         let aborts = match t {
             TermKind::Call {
                 callee: Callee::Fn(g, _),
@@ -1242,7 +1252,7 @@ fn aborts_before_two(
         if aborts {
             return true;
         }
-        work.extend(t.normal_successors().into_iter().map(|s| (s, k)));
+        work.extend(t.normal_successors().into_iter().map(|s| (s, next)));
     }
     false
 }

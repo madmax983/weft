@@ -8,7 +8,8 @@
 //! callee runs the clauses (one clause once, zero times or once, two times
 //! in a row, in a loop; two clauses on two branches, or one after the
 //! other; a callee that performs and then fails or stops, or that fails
-//! between two performs; a callee that
+//! between two performs, also where a call of one or two levels makes the
+//! first perform; a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -64,6 +65,11 @@ fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
 fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
 fn mid_fail(c: bool) / Ops, fail { one(); if c { fail(\"x\") }; two() }
 fn seq2_fail() / Ops, fail { one(); two(); two(); fail(\"x\") }
+fn first_op() / Ops { one() }
+fn first_op2() / Ops { first_op() }
+fn call_mid(c: bool) / Ops, fail { first_op(); if c { fail(\"x\") }; two() }
+fn call_mid2(c: bool) / Ops, fail { first_op2(); if c { fail(\"x\") }; two() }
+fn both_call_fail() / Ops, fail { both(); fail(\"x\") }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -126,7 +132,7 @@ const BODIES: [(&str, &str); 7] = [
 /// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 32] = [
+const CALLEES: [(&str, usize, &str, Wrap); 38] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -145,6 +151,12 @@ const CALLEES: [(&str, usize, &str, Wrap); 32] = [
     ("midfailout", 2, "mid_fail(c)", Wrap::FailOut),
     ("seq2fail", 2, "seq2_fail()", Wrap::FailIn),
     ("seq2failout", 2, "seq2_fail()", Wrap::FailOut),
+    ("callmid", 2, "call_mid(c)", Wrap::FailIn),
+    ("callmidout", 2, "call_mid(c)", Wrap::FailOut),
+    ("callmid2", 2, "call_mid2(c)", Wrap::FailIn),
+    ("callmid2out", 2, "call_mid2(c)", Wrap::FailOut),
+    ("seqcallfail", 2, "both_call_fail()", Wrap::FailIn),
+    ("seqcallfailout", 2, "both_call_fail()", Wrap::FailOut),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),

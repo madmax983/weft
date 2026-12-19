@@ -17,117 +17,122 @@ fn f15 fail_note(bool) -> () / Fail, main.Note: b19
 fn f16 swap_finish_fail() -> () / Fail, main.Ops: b20
 fn f17 swap_then_run(fn() -> ()) -> () / main.Ops: b21
 fn f18 do_finish() -> () / main.Ops: b22
-fn f19 swap_tick_finish() -> () / main.Ops: b23
-fn f20 drop_raw(Option<Raw>) -> (): b26
-fn f21 rebind() -> (): b27
-fn f22 rebind_twice() -> (): b30
-fn f23 rebind_no_resume() -> (): b33
-fn f24 over() -> (): b36
-fn f25 half(bool) -> (): b39
-fn f26 leak() -> (): b42
-fn f27 branch_over(bool) -> (): b45
-fn f28 empty_over() -> (): b48
-fn f29 empty_after_move() -> (): b51
-fn f30 stale_ref() -> (): b54
-fn f31 leak_from_none() -> (): b57
-fn f32 mixed(bool) -> (): b60
-fn f33 both_swap(bool) -> (): b64
-fn f34 half_from_none(bool) -> (): b68
-fn f35 one_moves(bool) -> (): b71
-fn f36 call_twice_moves() -> (): b75
-fn f37 call_twice_renews() -> (): b78
-fn f38 call_maybe_moves(bool) -> (): b81
-fn f39 call_seq_reads() -> (): b84
-fn f40 call_seq_moves() -> (): b88
-fn f41 call_seq_twice_moves() -> (): b92
-fn f42 call_param_moves() -> (): b96
-fn f43 call_fails_out() -> () / Fail: b100
-fn f44 call_fails_in() -> (): b103
-fn f45 call_fails_first(bool) -> (): b108
-fn f46 call_seq_fails_raw() -> () / Fail: b113
-fn f47 call_seq_fails_raw_moves() -> () / Fail: b117
-fn f48 call_seq_fails_in_moves() -> (): b121
-fn f49 call_seq_fails_in_reads() -> (): b127
-fn f50 once_renewed() -> (): b133
-fn f51 moved_renewed() -> (): b138
-fn f52 once_after_resume() -> (): b141
-fn f53 call_nested_moves() -> (): b146
-fn f54 call_nested_stops() -> (): b149
-fn f55 over_moved_leak() -> (): b152
-fn f56 empty_maybe_left(bool) -> (): b155
-fn f57 moved_or_empty(bool) -> (): b158
-fn f58 call_nested_seq() -> (): b162
-fn f59 call_fails_first_raw(bool) -> () / Fail: b166
-fn f60 post_moves() -> (): b169
-fn f61 post_maybe_moves(bool) -> (): b172
-fn f62 post_twice_moves() -> (): b175
-fn f63 empty_left() -> (): b178
-fn f64 renew_from_none() -> (): b181
-fn f65 empty_from_none() -> (): b184
-fn f66 over_moved() -> (): b187
-fn f67 main() -> (): b190
-fn f68 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
-fn f69 Vec.new<T0>() -> Vec<T0> / (): extern
-fn f70 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
-closure c0: body b134, maker b133, cap_env e0, captures [ByMove _1], once
-closure c1: body b137, maker b136, cap_env e0, captures [ByMove _5], once
-closure c2: body b142, maker b141, cap_env e0, captures [ByMove _1], once
-closure c3: body b145, maker b144, cap_env e0, captures [ByMove _6], once
+fn f19 do_swap() -> () / main.Ops: b23
+fn f20 swap_call_fail(bool) -> () / Fail, main.Ops: b24
+fn f21 swap_tick_finish() -> () / main.Ops: b25
+fn f22 drop_raw(Option<Raw>) -> (): b28
+fn f23 rebind() -> (): b29
+fn f24 rebind_twice() -> (): b32
+fn f25 rebind_no_resume() -> (): b35
+fn f26 over() -> (): b38
+fn f27 half(bool) -> (): b41
+fn f28 leak() -> (): b44
+fn f29 branch_over(bool) -> (): b47
+fn f30 empty_over() -> (): b50
+fn f31 empty_after_move() -> (): b53
+fn f32 stale_ref() -> (): b56
+fn f33 leak_from_none() -> (): b59
+fn f34 mixed(bool) -> (): b62
+fn f35 both_swap(bool) -> (): b66
+fn f36 half_from_none(bool) -> (): b70
+fn f37 one_moves(bool) -> (): b73
+fn f38 call_twice_moves() -> (): b77
+fn f39 call_twice_renews() -> (): b80
+fn f40 call_maybe_moves(bool) -> (): b83
+fn f41 call_seq_reads() -> (): b86
+fn f42 call_seq_moves() -> (): b90
+fn f43 call_seq_twice_moves() -> (): b94
+fn f44 call_param_moves() -> (): b98
+fn f45 call_fails_out() -> () / Fail: b102
+fn f46 call_fails_in() -> (): b105
+fn f47 call_fails_first(bool) -> (): b110
+fn f48 call_seq_fails_raw() -> () / Fail: b115
+fn f49 call_seq_fails_raw_moves() -> () / Fail: b119
+fn f50 call_seq_fails_in_moves() -> (): b123
+fn f51 call_seq_fails_in_reads() -> (): b129
+fn f52 call_first_fails_leaves(bool) -> (): b135
+fn f53 once_renewed() -> (): b141
+fn f54 moved_renewed() -> (): b146
+fn f55 once_after_resume() -> (): b149
+fn f56 call_nested_moves() -> (): b154
+fn f57 call_nested_stops() -> (): b157
+fn f58 over_moved_leak() -> (): b160
+fn f59 empty_maybe_left(bool) -> (): b163
+fn f60 moved_or_empty(bool) -> (): b166
+fn f61 call_nested_seq() -> (): b170
+fn f62 call_fails_first_raw(bool) -> () / Fail: b174
+fn f63 post_moves() -> (): b177
+fn f64 post_maybe_moves(bool) -> (): b180
+fn f65 post_twice_moves() -> (): b183
+fn f66 empty_left() -> (): b186
+fn f67 renew_from_none() -> (): b189
+fn f68 empty_from_none() -> (): b192
+fn f69 over_moved() -> (): b195
+fn f70 main() -> (): b198
+fn f71 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
+fn f72 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f73 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+closure c0: body b142, maker b141, cap_env e0, captures [ByMove _1], once
+closure c1: body b145, maker b144, cap_env e0, captures [ByMove _5], once
+closure c2: body b150, maker b149, cap_env e0, captures [ByMove _1], once
+closure c3: body b153, maker b152, cap_env e0, captures [ByMove _6], once
 handler h0 main.Tick: handled b12, site b11, clauses [tick: b13]
 handler h1 main.Tick: handled b15, site b14, clauses [tick: b16]
-handler h2 main.Tick: handled b24, site b23, clauses [tick: b25]
-handler h3 main.Note: handled b28, site b27, clauses [note: b29]
-handler h4 main.Note: handled b31, site b30, clauses [note: b32]
-handler h5 main.Note: handled b34, site b33, clauses [note: b35]
-handler h6 main.Note: handled b37, site b36, clauses [note: b38]
-handler h7 main.Note: handled b40, site b39, clauses [note: b41]
-handler h8 main.Note: handled b43, site b42, clauses [note: b44]
-handler h9 main.Note: handled b46, site b45, clauses [note: b47]
-handler h10 main.Note: handled b49, site b48, clauses [note: b50]
-handler h11 main.Note: handled b52, site b51, clauses [note: b53]
-handler h12 main.Note: handled b55, site b54, clauses [note: b56]
-handler h13 main.Note: handled b58, site b57, clauses [note: b59]
-handler h14 main.Ops: handled b61, site b60, clauses [swap: b62, finish: b63]
-handler h15 main.Ops: handled b65, site b64, clauses [swap: b66, finish: b67]
-handler h16 main.Note: handled b69, site b68, clauses [note: b70]
-handler h17 main.Ops: handled b72, site b71, clauses [swap: b73, finish: b74]
-handler h18 main.Note: handled b76, site b75, clauses [note: b77]
-handler h19 main.Note: handled b79, site b78, clauses [note: b80]
-handler h20 main.Note: handled b82, site b81, clauses [note: b83]
-handler h21 main.Ops: handled b85, site b84, clauses [swap: b86, finish: b87]
-handler h22 main.Ops: handled b89, site b88, clauses [swap: b90, finish: b91]
-handler h23 main.Ops: handled b93, site b92, clauses [swap: b94, finish: b95]
-handler h24 main.Ops: handled b97, site b96, clauses [swap: b98, finish: b99]
-handler h25 main.Note: handled b101, site b100, clauses [note: b102]
-handler h26 Fail: handled b104, site b103, clauses [fail: b105]
-handler h27 main.Note: handled b106, site b104, clauses [note: b107]
-handler h28 Fail: handled b109, site b108, clauses [fail: b110]
-handler h29 main.Note: handled b111, site b109, clauses [note: b112]
-handler h30 main.Ops: handled b114, site b113, clauses [swap: b115, finish: b116]
-handler h31 main.Ops: handled b118, site b117, clauses [swap: b119, finish: b120]
-handler h32 Fail: handled b122, site b121, clauses [fail: b123]
-handler h33 main.Ops: handled b124, site b122, clauses [swap: b125, finish: b126]
-handler h34 Fail: handled b128, site b127, clauses [fail: b129]
-handler h35 main.Ops: handled b130, site b128, clauses [swap: b131, finish: b132]
-handler h36 main.Note: handled b135, site b133, clauses [note: b136]
-handler h37 main.Note: handled b139, site b138, clauses [note: b140]
+handler h2 main.Tick: handled b26, site b25, clauses [tick: b27]
+handler h3 main.Note: handled b30, site b29, clauses [note: b31]
+handler h4 main.Note: handled b33, site b32, clauses [note: b34]
+handler h5 main.Note: handled b36, site b35, clauses [note: b37]
+handler h6 main.Note: handled b39, site b38, clauses [note: b40]
+handler h7 main.Note: handled b42, site b41, clauses [note: b43]
+handler h8 main.Note: handled b45, site b44, clauses [note: b46]
+handler h9 main.Note: handled b48, site b47, clauses [note: b49]
+handler h10 main.Note: handled b51, site b50, clauses [note: b52]
+handler h11 main.Note: handled b54, site b53, clauses [note: b55]
+handler h12 main.Note: handled b57, site b56, clauses [note: b58]
+handler h13 main.Note: handled b60, site b59, clauses [note: b61]
+handler h14 main.Ops: handled b63, site b62, clauses [swap: b64, finish: b65]
+handler h15 main.Ops: handled b67, site b66, clauses [swap: b68, finish: b69]
+handler h16 main.Note: handled b71, site b70, clauses [note: b72]
+handler h17 main.Ops: handled b74, site b73, clauses [swap: b75, finish: b76]
+handler h18 main.Note: handled b78, site b77, clauses [note: b79]
+handler h19 main.Note: handled b81, site b80, clauses [note: b82]
+handler h20 main.Note: handled b84, site b83, clauses [note: b85]
+handler h21 main.Ops: handled b87, site b86, clauses [swap: b88, finish: b89]
+handler h22 main.Ops: handled b91, site b90, clauses [swap: b92, finish: b93]
+handler h23 main.Ops: handled b95, site b94, clauses [swap: b96, finish: b97]
+handler h24 main.Ops: handled b99, site b98, clauses [swap: b100, finish: b101]
+handler h25 main.Note: handled b103, site b102, clauses [note: b104]
+handler h26 Fail: handled b106, site b105, clauses [fail: b107]
+handler h27 main.Note: handled b108, site b106, clauses [note: b109]
+handler h28 Fail: handled b111, site b110, clauses [fail: b112]
+handler h29 main.Note: handled b113, site b111, clauses [note: b114]
+handler h30 main.Ops: handled b116, site b115, clauses [swap: b117, finish: b118]
+handler h31 main.Ops: handled b120, site b119, clauses [swap: b121, finish: b122]
+handler h32 Fail: handled b124, site b123, clauses [fail: b125]
+handler h33 main.Ops: handled b126, site b124, clauses [swap: b127, finish: b128]
+handler h34 Fail: handled b130, site b129, clauses [fail: b131]
+handler h35 main.Ops: handled b132, site b130, clauses [swap: b133, finish: b134]
+handler h36 Fail: handled b136, site b135, clauses [fail: b137]
+handler h37 main.Ops: handled b138, site b136, clauses [swap: b139, finish: b140]
 handler h38 main.Note: handled b143, site b141, clauses [note: b144]
 handler h39 main.Note: handled b147, site b146, clauses [note: b148]
-handler h40 main.Note: handled b150, site b149, clauses [note: b151]
-handler h41 main.Note: handled b153, site b152, clauses [note: b154]
-handler h42 main.Note: handled b156, site b155, clauses [note: b157]
-handler h43 main.Ops: handled b159, site b158, clauses [swap: b160, finish: b161]
-handler h44 main.Ops: handled b163, site b162, clauses [swap: b164, finish: b165]
-handler h45 main.Note: handled b167, site b166, clauses [note: b168]
-handler h46 main.Note: handled b170, site b169, clauses [note: b171]
-handler h47 main.Note: handled b173, site b172, clauses [note: b174]
-handler h48 main.Note: handled b176, site b175, clauses [note: b177]
-handler h49 main.Note: handled b179, site b178, clauses [note: b180]
-handler h50 main.Note: handled b182, site b181, clauses [note: b183]
-handler h51 main.Note: handled b185, site b184, clauses [note: b186]
-handler h52 main.Note: handled b188, site b187, clauses [note: b189]
-handler h53 Fail: handled b191, site b190, clauses [fail: b192]
-handler h54 Fail: handled b193, site b190, clauses [fail: b194]
+handler h40 main.Note: handled b151, site b149, clauses [note: b152]
+handler h41 main.Note: handled b155, site b154, clauses [note: b156]
+handler h42 main.Note: handled b158, site b157, clauses [note: b159]
+handler h43 main.Note: handled b161, site b160, clauses [note: b162]
+handler h44 main.Note: handled b164, site b163, clauses [note: b165]
+handler h45 main.Ops: handled b167, site b166, clauses [swap: b168, finish: b169]
+handler h46 main.Ops: handled b171, site b170, clauses [swap: b172, finish: b173]
+handler h47 main.Note: handled b175, site b174, clauses [note: b176]
+handler h48 main.Note: handled b178, site b177, clauses [note: b179]
+handler h49 main.Note: handled b181, site b180, clauses [note: b182]
+handler h50 main.Note: handled b184, site b183, clauses [note: b185]
+handler h51 main.Note: handled b187, site b186, clauses [note: b188]
+handler h52 main.Note: handled b190, site b189, clauses [note: b191]
+handler h53 main.Note: handled b193, site b192, clauses [note: b194]
+handler h54 main.Note: handled b196, site b195, clauses [note: b197]
+handler h55 Fail: handled b199, site b198, clauses [fail: b200]
+handler h56 Fail: handled b201, site b198, clauses [fail: b202]
 cap_env e0
 cap_env e1: parent e0, main.Tick _1
 cap_env e2: parent e0, main.Tick _1
@@ -165,25 +170,27 @@ cap_env e33: parent e0, Fail _1
 cap_env e34: parent e33, main.Ops _1
 cap_env e35: parent e0, Fail _1
 cap_env e36: parent e35, main.Ops _1
-cap_env e37: parent e0, main.Note _1
-cap_env e38: parent e0, main.Note _1
+cap_env e37: parent e0, Fail _1
+cap_env e38: parent e37, main.Ops _1
 cap_env e39: parent e0, main.Note _1
 cap_env e40: parent e0, main.Note _1
 cap_env e41: parent e0, main.Note _1
 cap_env e42: parent e0, main.Note _1
 cap_env e43: parent e0, main.Note _1
-cap_env e44: parent e0, main.Ops _1
-cap_env e45: parent e0, main.Ops _1
-cap_env e46: parent e0, main.Note _1
-cap_env e47: parent e0, main.Note _1
+cap_env e44: parent e0, main.Note _1
+cap_env e45: parent e0, main.Note _1
+cap_env e46: parent e0, main.Ops _1
+cap_env e47: parent e0, main.Ops _1
 cap_env e48: parent e0, main.Note _1
 cap_env e49: parent e0, main.Note _1
 cap_env e50: parent e0, main.Note _1
 cap_env e51: parent e0, main.Note _1
 cap_env e52: parent e0, main.Note _1
 cap_env e53: parent e0, main.Note _1
-cap_env e54: parent e0, Fail _1
-cap_env e55: parent e0, Fail _1
+cap_env e54: parent e0, main.Note _1
+cap_env e55: parent e0, main.Note _1
+cap_env e56: parent e0, Fail _1
+cap_env e57: parent e0, Fail _1
 
 body b0: fn rollback; cap_env e0; unwind_exit bb1
   _0: () (Return)
@@ -715,7 +722,64 @@ body b22: fn do_finish; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b23: fn swap_tick_finish; cap_env e0; unwind_exit bb3
+body b23: fn do_swap; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = perform Row(main.Ops).swap() -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b24: fn swap_call_fail; cap_env e0; unwind_exit bb11
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call do_swap() / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    switch copy _1 -> [1: bb2, otherwise: bb6]
+  bb2:
+    Live(_4)
+    _4 = perform Row(Fail).fail(const "x") -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_4)
+    _3 = const ()
+    Goto(bb7)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb10)
+  bb6:
+    _3 = const ()
+    Goto(bb7)
+  bb7:
+    Dead(_3)
+    _0 = perform Row(main.Ops).finish() -> [bb8, unwind: bb10]
+  bb8:
+    Dead(_1)
+    Return
+  bb9 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b25: fn swap_tick_finish; cap_env e0; unwind_exit bb3
   _0: () (Return)
   bb0:
     _0 = handle h2 -> [bb1, unwind: bb2]
@@ -727,7 +791,7 @@ body b23: fn swap_tick_finish; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b24: handled h2; parent b23; cap_env e3; unwind_exit bb7
+body b26: handled h2; parent b25; cap_env e3; unwind_exit bb7
   _0: () (Return)
   _1: Cap<main.Tick> (Cap(main.Tick) `Tick`)
   _2: () (Temp(Discarded))
@@ -758,7 +822,7 @@ body b24: handled h2; parent b23; cap_env e3; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b25: clause h2 tick; parent b23; cap_env e0; unwind_exit bb4
+body b27: clause h2 tick; parent b25; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   bb0:
@@ -776,7 +840,7 @@ body b25: clause h2 tick; parent b23; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b26: fn drop_raw; cap_env e0; unwind_exit bb8
+body b28: fn drop_raw; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Option<Raw> (Param(0) `o`)
   _2: usize (Temp(Scrutinee))
@@ -821,7 +885,7 @@ body b26: fn drop_raw; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b27: fn rebind; cap_env e0; unwind_exit bb7
+body b29: fn rebind; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Tx (User `t`)
   _2: () (Temp(Discarded))
@@ -850,7 +914,7 @@ body b27: fn rebind; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b28: handled h3; parent b27; cap_env e4; unwind_exit bb3
+body b30: handled h3; parent b29; cap_env e4; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -865,7 +929,7 @@ body b28: handled h3; parent b27; cap_env e4; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b29: clause h3 note; parent b27; cap_env e0; unwind_exit bb10
+body b31: clause h3 note; parent b29; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -913,7 +977,7 @@ body b29: clause h3 note; parent b27; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b30: fn rebind_twice; cap_env e0; unwind_exit bb7
+body b32: fn rebind_twice; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Tx (User `t`)
   _2: () (Temp(Discarded))
@@ -942,7 +1006,7 @@ body b30: fn rebind_twice; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b31: handled h4; parent b30; cap_env e5; unwind_exit bb5
+body b33: handled h4; parent b32; cap_env e5; unwind_exit bb5
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: () (Temp(Discarded))
@@ -965,7 +1029,7 @@ body b31: handled h4; parent b30; cap_env e5; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b32: clause h4 note; parent b30; cap_env e0; unwind_exit bb10
+body b34: clause h4 note; parent b32; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1013,7 +1077,7 @@ body b32: clause h4 note; parent b30; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b33: fn rebind_no_resume; cap_env e0; unwind_exit bb7
+body b35: fn rebind_no_resume; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Tx (User `t`)
   _2: () (Temp(Discarded))
@@ -1042,7 +1106,7 @@ body b33: fn rebind_no_resume; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b34: handled h5; parent b33; cap_env e6; unwind_exit bb3
+body b36: handled h5; parent b35; cap_env e6; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1057,7 +1121,7 @@ body b34: handled h5; parent b33; cap_env e6; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b35: clause h5 note; parent b33; cap_env e0; unwind_exit bb8
+body b37: clause h5 note; parent b35; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1100,7 +1164,7 @@ body b35: clause h5 note; parent b33; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b36: fn over; cap_env e0; unwind_exit bb7
+body b38: fn over; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Tx (User `t`)
   _2: () (Temp(Discarded))
@@ -1129,7 +1193,7 @@ body b36: fn over; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b37: handled h6; parent b36; cap_env e7; unwind_exit bb3
+body b39: handled h6; parent b38; cap_env e7; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1144,7 +1208,7 @@ body b37: handled h6; parent b36; cap_env e7; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b38: clause h6 note; parent b36; cap_env e0; unwind_exit bb7
+body b40: clause h6 note; parent b38; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1180,7 +1244,7 @@ body b38: clause h6 note; parent b36; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b39: fn half; cap_env e0; unwind_exit bb7
+body b41: fn half; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -1212,7 +1276,7 @@ body b39: fn half; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b40: handled h7; parent b39; cap_env e8; unwind_exit bb3
+body b42: handled h7; parent b41; cap_env e8; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1227,7 +1291,7 @@ body b40: handled h7; parent b39; cap_env e8; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b41: clause h7 note; parent b39; cap_env e0; unwind_exit bb14
+body b43: clause h7 note; parent b41; cap_env e0; unwind_exit bb14
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1290,7 +1354,7 @@ body b41: clause h7 note; parent b39; cap_env e0; unwind_exit bb14
   bb14 (cleanup):
     UnwindExit
 
-body b42: fn leak; cap_env e0; unwind_exit bb5
+body b44: fn leak; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
@@ -1311,7 +1375,7 @@ body b42: fn leak; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b43: handled h8; parent b42; cap_env e9; unwind_exit bb3
+body b45: handled h8; parent b44; cap_env e9; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1326,7 +1390,7 @@ body b43: handled h8; parent b42; cap_env e9; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b44: clause h8 note; parent b42; cap_env e0; unwind_exit bb10
+body b46: clause h8 note; parent b44; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1374,7 +1438,7 @@ body b44: clause h8 note; parent b42; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b45: fn branch_over; cap_env e0; unwind_exit bb7
+body b47: fn branch_over; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -1406,7 +1470,7 @@ body b45: fn branch_over; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b46: handled h9; parent b45; cap_env e10; unwind_exit bb3
+body b48: handled h9; parent b47; cap_env e10; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1421,7 +1485,7 @@ body b46: handled h9; parent b45; cap_env e10; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b47: clause h9 note; parent b45; cap_env e0; unwind_exit bb14
+body b49: clause h9 note; parent b47; cap_env e0; unwind_exit bb14
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1484,7 +1548,7 @@ body b47: clause h9 note; parent b45; cap_env e0; unwind_exit bb14
   bb14 (cleanup):
     UnwindExit
 
-body b48: fn empty_over; cap_env e0; unwind_exit bb16
+body b50: fn empty_over; cap_env e0; unwind_exit bb16
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -1555,7 +1619,7 @@ body b48: fn empty_over; cap_env e0; unwind_exit bb16
   bb16 (cleanup):
     UnwindExit
 
-body b49: handled h10; parent b48; cap_env e11; unwind_exit bb3
+body b51: handled h10; parent b50; cap_env e11; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1570,7 +1634,7 @@ body b49: handled h10; parent b48; cap_env e11; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b50: clause h10 note; parent b48; cap_env e0; unwind_exit bb4
+body b52: clause h10 note; parent b50; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1597,7 +1661,7 @@ body b50: clause h10 note; parent b48; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b51: fn empty_after_move; cap_env e0; unwind_exit bb16
+body b53: fn empty_after_move; cap_env e0; unwind_exit bb16
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -1668,7 +1732,7 @@ body b51: fn empty_after_move; cap_env e0; unwind_exit bb16
   bb16 (cleanup):
     UnwindExit
 
-body b52: handled h11; parent b51; cap_env e12; unwind_exit bb3
+body b54: handled h11; parent b53; cap_env e12; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1683,7 +1747,7 @@ body b52: handled h11; parent b51; cap_env e12; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b53: clause h11 note; parent b51; cap_env e0; unwind_exit bb13
+body b55: clause h11 note; parent b53; cap_env e0; unwind_exit bb13
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1756,7 +1820,7 @@ body b53: clause h11 note; parent b51; cap_env e0; unwind_exit bb13
   bb15:
     Unreachable
 
-body b54: fn stale_ref; cap_env e0; unwind_exit bb8
+body b56: fn stale_ref; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Bag (User `b`)
   _2: &Vec<u64> (User `r`)
@@ -1802,7 +1866,7 @@ body b54: fn stale_ref; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b55: handled h12; parent b54; cap_env e13; unwind_exit bb3
+body b57: handled h12; parent b56; cap_env e13; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1817,7 +1881,7 @@ body b55: handled h12; parent b54; cap_env e13; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b56: clause h12 note; parent b54; cap_env e0; unwind_exit bb10
+body b58: clause h12 note; parent b56; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1865,7 +1929,7 @@ body b56: clause h12 note; parent b54; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b57: fn leak_from_none; cap_env e0; unwind_exit bb4
+body b59: fn leak_from_none; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   bb0:
@@ -1885,7 +1949,7 @@ body b57: fn leak_from_none; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b58: handled h13; parent b57; cap_env e14; unwind_exit bb3
+body b60: handled h13; parent b59; cap_env e14; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -1900,7 +1964,7 @@ body b58: handled h13; parent b57; cap_env e14; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b59: clause h13 note; parent b57; cap_env e0; unwind_exit bb11
+body b61: clause h13 note; parent b59; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -1956,7 +2020,7 @@ body b59: clause h13 note; parent b57; cap_env e0; unwind_exit bb11
   bb11 (cleanup):
     UnwindExit
 
-body b60: fn mixed; cap_env e0; unwind_exit bb7
+body b62: fn mixed; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -1988,7 +2052,7 @@ body b60: fn mixed; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b61: handled h14; parent b60; cap_env e15; unwind_exit bb3
+body b63: handled h14; parent b62; cap_env e15; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   _2: bool (Upvar(_1) `c`)
@@ -2004,7 +2068,7 @@ body b61: handled h14; parent b60; cap_env e15; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b62: clause h14 swap; parent b60; cap_env e0; unwind_exit bb10
+body b64: clause h14 swap; parent b62; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2049,7 +2113,7 @@ body b62: clause h14 swap; parent b60; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b63: clause h14 finish; parent b60; cap_env e0; unwind_exit bb7
+body b65: clause h14 finish; parent b62; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2080,7 +2144,7 @@ body b63: clause h14 finish; parent b60; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b64: fn both_swap; cap_env e0; unwind_exit bb7
+body b66: fn both_swap; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -2112,7 +2176,7 @@ body b64: fn both_swap; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b65: handled h15; parent b64; cap_env e16; unwind_exit bb3
+body b67: handled h15; parent b66; cap_env e16; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   _2: bool (Upvar(_1) `c`)
@@ -2128,7 +2192,7 @@ body b65: handled h15; parent b64; cap_env e16; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b66: clause h15 swap; parent b64; cap_env e0; unwind_exit bb10
+body b68: clause h15 swap; parent b66; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2173,7 +2237,7 @@ body b66: clause h15 swap; parent b64; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b67: clause h15 finish; parent b64; cap_env e0; unwind_exit bb10
+body b69: clause h15 finish; parent b66; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2218,7 +2282,7 @@ body b67: clause h15 finish; parent b64; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b68: fn half_from_none; cap_env e0; unwind_exit bb4
+body b70: fn half_from_none; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Option<Tx> (User `t`)
@@ -2241,7 +2305,7 @@ body b68: fn half_from_none; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b69: handled h16; parent b68; cap_env e17; unwind_exit bb3
+body b71: handled h16; parent b70; cap_env e17; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -2256,7 +2320,7 @@ body b69: handled h16; parent b68; cap_env e17; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b70: clause h16 note; parent b68; cap_env e0; unwind_exit bb15
+body b72: clause h16 note; parent b70; cap_env e0; unwind_exit bb15
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -2327,7 +2391,7 @@ body b70: clause h16 note; parent b68; cap_env e0; unwind_exit bb15
   bb15 (cleanup):
     UnwindExit
 
-body b71: fn one_moves; cap_env e0; unwind_exit bb5
+body b73: fn one_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -2351,7 +2415,7 @@ body b71: fn one_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b72: handled h17; parent b71; cap_env e18; unwind_exit bb3
+body b74: handled h17; parent b73; cap_env e18; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   _2: bool (Upvar(_1) `c`)
@@ -2367,7 +2431,7 @@ body b72: handled h17; parent b71; cap_env e18; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b73: clause h17 swap; parent b71; cap_env e0; unwind_exit bb4
+body b75: clause h17 swap; parent b73; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   bb0:
@@ -2385,7 +2449,7 @@ body b73: clause h17 swap; parent b71; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b74: clause h17 finish; parent b71; cap_env e0; unwind_exit bb7
+body b76: clause h17 finish; parent b73; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2416,7 +2480,7 @@ body b74: clause h17 finish; parent b71; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b75: fn call_twice_moves; cap_env e0; unwind_exit bb5
+body b77: fn call_twice_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
@@ -2437,7 +2501,7 @@ body b75: fn call_twice_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b76: handled h18; parent b75; cap_env e19; unwind_exit bb3
+body b78: handled h18; parent b77; cap_env e19; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -2452,7 +2516,7 @@ body b76: handled h18; parent b75; cap_env e19; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b77: clause h18 note; parent b75; cap_env e0; unwind_exit bb7
+body b79: clause h18 note; parent b77; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -2486,7 +2550,7 @@ body b77: clause h18 note; parent b75; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b78: fn call_twice_renews; cap_env e0; unwind_exit bb7
+body b80: fn call_twice_renews; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Tx (User `t`)
   _2: () (Temp(Discarded))
@@ -2515,7 +2579,7 @@ body b78: fn call_twice_renews; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b79: handled h19; parent b78; cap_env e20; unwind_exit bb3
+body b81: handled h19; parent b80; cap_env e20; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -2530,7 +2594,7 @@ body b79: handled h19; parent b78; cap_env e20; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b80: clause h19 note; parent b78; cap_env e0; unwind_exit bb10
+body b82: clause h19 note; parent b80; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -2578,7 +2642,7 @@ body b80: clause h19 note; parent b78; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b81: fn call_maybe_moves; cap_env e0; unwind_exit bb5
+body b83: fn call_maybe_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -2602,7 +2666,7 @@ body b81: fn call_maybe_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b82: handled h20; parent b81; cap_env e21; unwind_exit bb3
+body b84: handled h20; parent b83; cap_env e21; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: bool (Upvar(_1) `c`)
@@ -2618,7 +2682,7 @@ body b82: handled h20; parent b81; cap_env e21; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b83: clause h20 note; parent b81; cap_env e0; unwind_exit bb7
+body b85: clause h20 note; parent b83; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -2652,7 +2716,7 @@ body b83: clause h20 note; parent b81; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b84: fn call_seq_reads; cap_env e0; unwind_exit bb6
+body b86: fn call_seq_reads; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -2681,7 +2745,7 @@ body b84: fn call_seq_reads; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b85: handled h21; parent b84; cap_env e22; unwind_exit bb3
+body b87: handled h21; parent b86; cap_env e22; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -2696,7 +2760,7 @@ body b85: handled h21; parent b84; cap_env e22; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b86: clause h21 swap; parent b84; cap_env e0; unwind_exit bb7
+body b88: clause h21 swap; parent b86; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2727,7 +2791,7 @@ body b86: clause h21 swap; parent b84; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b87: clause h21 finish; parent b84; cap_env e0; unwind_exit bb9
+body b89: clause h21 finish; parent b86; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2773,7 +2837,7 @@ body b87: clause h21 finish; parent b84; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b88: fn call_seq_moves; cap_env e0; unwind_exit bb6
+body b90: fn call_seq_moves; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -2802,7 +2866,7 @@ body b88: fn call_seq_moves; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b89: handled h22; parent b88; cap_env e23; unwind_exit bb3
+body b91: handled h22; parent b90; cap_env e23; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -2817,7 +2881,7 @@ body b89: handled h22; parent b88; cap_env e23; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b90: clause h22 swap; parent b88; cap_env e0; unwind_exit bb7
+body b92: clause h22 swap; parent b90; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2848,7 +2912,7 @@ body b90: clause h22 swap; parent b88; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b91: clause h22 finish; parent b88; cap_env e0; unwind_exit bb4
+body b93: clause h22 finish; parent b90; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2871,7 +2935,7 @@ body b91: clause h22 finish; parent b88; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b92: fn call_seq_twice_moves; cap_env e0; unwind_exit bb6
+body b94: fn call_seq_twice_moves; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -2900,7 +2964,7 @@ body b92: fn call_seq_twice_moves; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b93: handled h23; parent b92; cap_env e24; unwind_exit bb3
+body b95: handled h23; parent b94; cap_env e24; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -2915,7 +2979,7 @@ body b93: handled h23; parent b92; cap_env e24; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b94: clause h23 swap; parent b92; cap_env e0; unwind_exit bb7
+body b96: clause h23 swap; parent b94; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2946,7 +3010,7 @@ body b94: clause h23 swap; parent b92; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b95: clause h23 finish; parent b92; cap_env e0; unwind_exit bb4
+body b97: clause h23 finish; parent b94; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -2969,7 +3033,7 @@ body b95: clause h23 finish; parent b92; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b96: fn call_param_moves; cap_env e0; unwind_exit bb6
+body b98: fn call_param_moves; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -2998,7 +3062,7 @@ body b96: fn call_param_moves; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b97: handled h24; parent b96; cap_env e25; unwind_exit bb4
+body b99: handled h24; parent b98; cap_env e25; unwind_exit bb4
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   _2: fn() -> () / main.Ops (Temp(Operand))
@@ -3020,7 +3084,7 @@ body b97: handled h24; parent b96; cap_env e25; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b98: clause h24 swap; parent b96; cap_env e0; unwind_exit bb7
+body b100: clause h24 swap; parent b98; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3051,7 +3115,7 @@ body b98: clause h24 swap; parent b96; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b99: clause h24 finish; parent b96; cap_env e0; unwind_exit bb7
+body b101: clause h24 finish; parent b98; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3082,7 +3146,7 @@ body b99: clause h24 finish; parent b96; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b100: fn call_fails_out; cap_env e0; unwind_exit bb7
+body b102: fn call_fails_out; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Tx (User `t`)
   _2: () (Temp(Discarded))
@@ -3111,7 +3175,7 @@ body b100: fn call_fails_out; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b101: handled h25; parent b100; cap_env e26; unwind_exit bb3
+body b103: handled h25; parent b102; cap_env e26; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -3126,7 +3190,7 @@ body b101: handled h25; parent b100; cap_env e26; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b102: clause h25 note; parent b100; cap_env e0; unwind_exit bb4
+body b104: clause h25 note; parent b102; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3152,7 +3216,7 @@ body b102: clause h25 note; parent b100; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b103: fn call_fails_in; cap_env e0; unwind_exit bb5
+body b105: fn call_fails_in; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
@@ -3173,7 +3237,7 @@ body b103: fn call_fails_in; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b104: handled h26; parent b103; cap_env e27; unwind_exit bb3
+body b106: handled h26; parent b105; cap_env e27; unwind_exit bb3
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
   _2: Tx (Upvar(_1) `t`)
@@ -3189,7 +3253,7 @@ body b104: handled h26; parent b103; cap_env e27; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b105: clause h26 fail; parent b103; cap_env e0; unwind_exit bb1
+body b107: clause h26 fail; parent b105; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: String (Param(0) `m`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3202,7 +3266,7 @@ body b105: clause h26 fail; parent b103; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b106: handled h27; parent b104; cap_env e28; unwind_exit bb3
+body b108: handled h27; parent b106; cap_env e28; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -3217,7 +3281,7 @@ body b106: handled h27; parent b104; cap_env e28; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b107: clause h27 note; parent b104; cap_env e27; unwind_exit bb7
+body b109: clause h27 note; parent b106; cap_env e27; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3251,7 +3315,7 @@ body b107: clause h27 note; parent b104; cap_env e27; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b108: fn call_fails_first; cap_env e0; unwind_exit bb5
+body b110: fn call_fails_first; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -3275,7 +3339,7 @@ body b108: fn call_fails_first; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b109: handled h28; parent b108; cap_env e29; unwind_exit bb3
+body b111: handled h28; parent b110; cap_env e29; unwind_exit bb3
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
   _2: Tx (Upvar(_2) `t`)
@@ -3292,7 +3356,7 @@ body b109: handled h28; parent b108; cap_env e29; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b110: clause h28 fail; parent b108; cap_env e0; unwind_exit bb1
+body b112: clause h28 fail; parent b110; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: String (Param(0) `m`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3305,7 +3369,7 @@ body b110: clause h28 fail; parent b108; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b111: handled h29; parent b109; cap_env e30; unwind_exit bb3
+body b113: handled h29; parent b111; cap_env e30; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: bool (Upvar(_3) `c`)
@@ -3321,7 +3385,7 @@ body b111: handled h29; parent b109; cap_env e30; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b112: clause h29 note; parent b109; cap_env e29; unwind_exit bb7
+body b114: clause h29 note; parent b111; cap_env e29; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3355,7 +3419,7 @@ body b112: clause h29 note; parent b109; cap_env e29; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b113: fn call_seq_fails_raw; cap_env e0; unwind_exit bb8
+body b115: fn call_seq_fails_raw; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Option<Raw> (User `r`)
   _2: Raw (Temp(Operand))
@@ -3395,7 +3459,7 @@ body b113: fn call_seq_fails_raw; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b114: handled h30; parent b113; cap_env e31; unwind_exit bb3
+body b116: handled h30; parent b115; cap_env e31; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -3410,7 +3474,7 @@ body b114: handled h30; parent b113; cap_env e31; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b115: clause h30 swap; parent b113; cap_env e0; unwind_exit bb4
+body b117: clause h30 swap; parent b115; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3433,7 +3497,7 @@ body b115: clause h30 swap; parent b113; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b116: clause h30 finish; parent b113; cap_env e0; unwind_exit bb4
+body b118: clause h30 finish; parent b115; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: Option<Raw> (Temp(Operand))
@@ -3461,7 +3525,7 @@ body b116: clause h30 finish; parent b113; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b117: fn call_seq_fails_raw_moves; cap_env e0; unwind_exit bb4
+body b119: fn call_seq_fails_raw_moves; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Option<Raw> (User `r`)
   _2: Raw (Temp(Operand))
@@ -3485,7 +3549,7 @@ body b117: fn call_seq_fails_raw_moves; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b118: handled h31; parent b117; cap_env e32; unwind_exit bb3
+body b120: handled h31; parent b119; cap_env e32; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -3500,7 +3564,7 @@ body b118: handled h31; parent b117; cap_env e32; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b119: clause h31 swap; parent b117; cap_env e0; unwind_exit bb4
+body b121: clause h31 swap; parent b119; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3523,7 +3587,7 @@ body b119: clause h31 swap; parent b117; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b120: clause h31 finish; parent b117; cap_env e0; unwind_exit bb7
+body b122: clause h31 finish; parent b119; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3554,7 +3618,7 @@ body b120: clause h31 finish; parent b117; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b121: fn call_seq_fails_in_moves; cap_env e0; unwind_exit bb6
+body b123: fn call_seq_fails_in_moves; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -3583,7 +3647,7 @@ body b121: fn call_seq_fails_in_moves; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b122: handled h32; parent b121; cap_env e33; unwind_exit bb3
+body b124: handled h32; parent b123; cap_env e33; unwind_exit bb3
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
   _2: Option<Tx> (Upvar(_1) `t`)
@@ -3599,7 +3663,7 @@ body b122: handled h32; parent b121; cap_env e33; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b123: clause h32 fail; parent b121; cap_env e0; unwind_exit bb1
+body b125: clause h32 fail; parent b123; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: String (Param(0) `m`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3612,7 +3676,7 @@ body b123: clause h32 fail; parent b121; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b124: handled h33; parent b122; cap_env e34; unwind_exit bb3
+body b126: handled h33; parent b124; cap_env e34; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -3627,7 +3691,7 @@ body b124: handled h33; parent b122; cap_env e34; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b125: clause h33 swap; parent b122; cap_env e33; unwind_exit bb7
+body b127: clause h33 swap; parent b124; cap_env e33; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3658,7 +3722,7 @@ body b125: clause h33 swap; parent b122; cap_env e33; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b126: clause h33 finish; parent b122; cap_env e33; unwind_exit bb4
+body b128: clause h33 finish; parent b124; cap_env e33; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3681,7 +3745,7 @@ body b126: clause h33 finish; parent b122; cap_env e33; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b127: fn call_seq_fails_in_reads; cap_env e0; unwind_exit bb4
+body b129: fn call_seq_fails_in_reads; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   bb0:
@@ -3701,7 +3765,7 @@ body b127: fn call_seq_fails_in_reads; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b128: handled h34; parent b127; cap_env e35; unwind_exit bb3
+body b130: handled h34; parent b129; cap_env e35; unwind_exit bb3
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
   _2: Option<Tx> (Upvar(_1) `t`)
@@ -3717,7 +3781,7 @@ body b128: handled h34; parent b127; cap_env e35; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b129: clause h34 fail; parent b127; cap_env e0; unwind_exit bb6
+body b131: clause h34 fail; parent b129; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: String (Param(0) `m`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3754,7 +3818,7 @@ body b129: clause h34 fail; parent b127; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b130: handled h35; parent b128; cap_env e36; unwind_exit bb3
+body b132: handled h35; parent b130; cap_env e36; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
@@ -3769,7 +3833,7 @@ body b130: handled h35; parent b128; cap_env e36; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b131: clause h35 swap; parent b128; cap_env e35; unwind_exit bb7
+body b133: clause h35 swap; parent b130; cap_env e35; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3800,7 +3864,7 @@ body b131: clause h35 swap; parent b128; cap_env e35; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b132: clause h35 finish; parent b128; cap_env e35; unwind_exit bb4
+body b134: clause h35 finish; parent b130; cap_env e35; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -3823,7 +3887,165 @@ body b132: clause h35 finish; parent b128; cap_env e35; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b133: fn once_renewed; cap_env e0; unwind_exit bb8
+body b135: fn call_first_fails_leaves; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  bb0:
+    Live(_2)
+    _2 = Option<Tx>::None()
+    _0 = handle h36 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b136: handled h36; parent b135; cap_env e37; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h37 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b137: clause h36 fail; parent b135; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b138: handled h37; parent b136; cap_env e38; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call swap_call_fail(copy _2) / e38 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b139: clause h37 swap; parent b136; cap_env e37; unwind_exit bb11
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  _5: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call consume_option(move _3) / e37 -> [bb1, unwind: bb8]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    Live(_5)
+    _5 = call begin(const 2u64) / e37 -> [bb2, unwind: bb5]
+  bb2:
+    _4 = Option<Tx>::Some(move _5)
+    _3 = move _4
+    Dead(_5)
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb10)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_5, OnAbort(rollback))
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue((_4 as #0).0, OnAbort(rollback))
+    Dead(_4)
+    Goto(bb10)
+  bb8 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b140: clause h37 finish; parent b136; cap_env e37; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call consume_option(move _3) / e37 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b141: fn once_renewed; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Vec<u64> (User `a`)
   _2: fn() -> () (User `k`)
@@ -3835,7 +4057,7 @@ body b133: fn once_renewed; cap_env e0; unwind_exit bb8
     Live(_2)
     _2 = closure c0(move _1)
     Live(_3)
-    _3 = handle h36 -> [bb2, unwind: bb4]
+    _3 = handle h38 -> [bb2, unwind: bb4]
   bb2:
     Dead(_3)
     _0 = call (move _2)() / e0 -> [bb3, unwind: bb5]
@@ -3860,7 +4082,7 @@ body b133: fn once_renewed; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b134: closure c0; parent b133; cap_env e0; unwind_exit bb3
+body b142: closure c0; parent b141; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -3873,7 +4095,7 @@ body b134: closure c0; parent b133; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b135: handled h36; parent b133; cap_env e37; unwind_exit bb3
+body b143: handled h38; parent b141; cap_env e39; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -3888,7 +4110,7 @@ body b135: handled h36; parent b133; cap_env e37; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b136: clause h36 note; parent b133; cap_env e0; unwind_exit bb9
+body b144: clause h38 note; parent b141; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -3936,7 +4158,7 @@ body b136: clause h36 note; parent b133; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b137: closure c1; parent b136; cap_env e0; unwind_exit bb3
+body b145: closure c1; parent b144; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -3949,7 +4171,7 @@ body b137: closure c1; parent b136; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b138: fn moved_renewed; cap_env e0; unwind_exit bb7
+body b146: fn moved_renewed; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: Vec<u64> (User `a`)
   _2: () (Temp(Discarded))
@@ -3958,7 +4180,7 @@ body b138: fn moved_renewed; cap_env e0; unwind_exit bb7
     _1 = call Vec.new<u64>() / e0 -> [bb1]
   bb1:
     Live(_2)
-    _2 = handle h37 -> [bb2, unwind: bb4]
+    _2 = handle h39 -> [bb2, unwind: bb4]
   bb2:
     Dead(_2)
     _0 = call count(move _1) / e0 -> [bb3, unwind: bb5]
@@ -3978,7 +4200,7 @@ body b138: fn moved_renewed; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b139: handled h37; parent b138; cap_env e38; unwind_exit bb3
+body b147: handled h39; parent b146; cap_env e40; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -3993,7 +4215,7 @@ body b139: handled h37; parent b138; cap_env e38; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b140: clause h37 note; parent b138; cap_env e0; unwind_exit bb8
+body b148: clause h39 note; parent b146; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4033,7 +4255,7 @@ body b140: clause h37 note; parent b138; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b141: fn once_after_resume; cap_env e0; unwind_exit bb6
+body b149: fn once_after_resume; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Vec<u64> (User `a`)
   _2: fn() -> () (User `k`)
@@ -4043,7 +4265,7 @@ body b141: fn once_after_resume; cap_env e0; unwind_exit bb6
   bb1:
     Live(_2)
     _2 = closure c2(move _1)
-    _0 = handle h38 -> [bb2, unwind: bb3]
+    _0 = handle h40 -> [bb2, unwind: bb3]
   bb2:
     Dead(_2)
     Dead(_1)
@@ -4062,7 +4284,7 @@ body b141: fn once_after_resume; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b142: closure c2; parent b141; cap_env e0; unwind_exit bb3
+body b150: closure c2; parent b149; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -4075,7 +4297,7 @@ body b142: closure c2; parent b141; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b143: handled h38; parent b141; cap_env e39; unwind_exit bb5
+body b151: handled h40; parent b149; cap_env e41; unwind_exit bb5
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: () (Temp(Discarded))
@@ -4085,7 +4307,7 @@ body b143: handled h38; parent b141; cap_env e39; unwind_exit bb5
     _2 = perform Local(_1).note(const 1u64) -> [bb1, unwind: bb3]
   bb1:
     Dead(_2)
-    _0 = call (move _3)() / e39 -> [bb2, unwind: bb4]
+    _0 = call (move _3)() / e41 -> [bb2, unwind: bb4]
   bb2:
     Dead(_1)
     Return
@@ -4099,7 +4321,7 @@ body b143: handled h38; parent b141; cap_env e39; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b144: clause h38 note; parent b141; cap_env e0; unwind_exit bb9
+body b152: clause h40 note; parent b149; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4150,7 +4372,7 @@ body b144: clause h38 note; parent b141; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b145: closure c3; parent b144; cap_env e0; unwind_exit bb3
+body b153: closure c3; parent b152; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -4163,14 +4385,14 @@ body b145: closure c3; parent b144; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b146: fn call_nested_moves; cap_env e0; unwind_exit bb5
+body b154: fn call_nested_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
     Live(_1)
     _1 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
   bb1:
-    _0 = handle h39 -> [bb2, unwind: bb3]
+    _0 = handle h41 -> [bb2, unwind: bb3]
   bb2:
     Dead(_1)
     Return
@@ -4184,11 +4406,11 @@ body b146: fn call_nested_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b147: handled h39; parent b146; cap_env e40; unwind_exit bb3
+body b155: handled h41; parent b154; cap_env e42; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
-    _0 = call note_nested() / e40 -> [bb1, unwind: bb2]
+    _0 = call note_nested() / e42 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4199,7 +4421,7 @@ body b147: handled h39; parent b146; cap_env e40; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b148: clause h39 note; parent b146; cap_env e0; unwind_exit bb7
+body b156: clause h41 note; parent b154; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4233,14 +4455,14 @@ body b148: clause h39 note; parent b146; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b149: fn call_nested_stops; cap_env e0; unwind_exit bb5
+body b157: fn call_nested_stops; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
     Live(_1)
     _1 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
   bb1:
-    _0 = handle h40 -> [bb2, unwind: bb3]
+    _0 = handle h42 -> [bb2, unwind: bb3]
   bb2:
     Dead(_1)
     Return
@@ -4254,11 +4476,11 @@ body b149: fn call_nested_stops; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b150: handled h40; parent b149; cap_env e41; unwind_exit bb3
+body b158: handled h42; parent b157; cap_env e43; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
-    _0 = call note_or_tick() / e41 -> [bb1, unwind: bb2]
+    _0 = call note_or_tick() / e43 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4269,7 +4491,7 @@ body b150: handled h40; parent b149; cap_env e41; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b151: clause h40 note; parent b149; cap_env e0; unwind_exit bb7
+body b159: clause h42 note; parent b157; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4303,7 +4525,7 @@ body b151: clause h40 note; parent b149; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b152: fn over_moved_leak; cap_env e0; unwind_exit bb8
+body b160: fn over_moved_leak; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -4319,7 +4541,7 @@ body b152: fn over_moved_leak; cap_env e0; unwind_exit bb8
     _3 = call consume_option(move _1) / e0 -> [bb2, unwind: bb4]
   bb2:
     Dead(_3)
-    _0 = handle h41 -> [bb3, unwind: bb6]
+    _0 = handle h43 -> [bb3, unwind: bb6]
   bb3:
     Dead(_1)
     Return
@@ -4340,7 +4562,7 @@ body b152: fn over_moved_leak; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b153: handled h41; parent b152; cap_env e42; unwind_exit bb3
+body b161: handled h43; parent b160; cap_env e44; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -4355,7 +4577,7 @@ body b153: handled h41; parent b152; cap_env e42; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b154: clause h41 note; parent b152; cap_env e0; unwind_exit bb8
+body b162: clause h43 note; parent b160; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4399,7 +4621,7 @@ body b154: clause h41 note; parent b152; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b155: fn empty_maybe_left; cap_env e0; unwind_exit bb6
+body b163: fn empty_maybe_left; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Option<Tx> (User `t`)
@@ -4411,7 +4633,7 @@ body b155: fn empty_maybe_left; cap_env e0; unwind_exit bb6
   bb1:
     _2 = Option<Tx>::Some(move _3)
     Dead(_3)
-    _0 = handle h42 -> [bb2, unwind: bb4]
+    _0 = handle h44 -> [bb2, unwind: bb4]
   bb2:
     Dead(_2)
     Dead(_1)
@@ -4431,12 +4653,12 @@ body b155: fn empty_maybe_left; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b156: handled h42; parent b155; cap_env e43; unwind_exit bb3
+body b164: handled h44; parent b163; cap_env e45; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: bool (Upvar(_1) `c`)
   bb0:
-    _0 = call note_maybe(copy _2) / e43 -> [bb1, unwind: bb2]
+    _0 = call note_maybe(copy _2) / e45 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4447,7 +4669,7 @@ body b156: handled h42; parent b155; cap_env e43; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b157: clause h42 note; parent b155; cap_env e0; unwind_exit bb7
+body b165: clause h44 note; parent b163; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4486,7 +4708,7 @@ body b157: clause h42 note; parent b155; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b158: fn moved_or_empty; cap_env e0; unwind_exit bb6
+body b166: fn moved_or_empty; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Option<Tx> (User `t`)
@@ -4498,7 +4720,7 @@ body b158: fn moved_or_empty; cap_env e0; unwind_exit bb6
   bb1:
     _2 = Option<Tx>::Some(move _3)
     Dead(_3)
-    _0 = handle h43 -> [bb2, unwind: bb4]
+    _0 = handle h45 -> [bb2, unwind: bb4]
   bb2:
     Dead(_2)
     Dead(_1)
@@ -4518,12 +4740,12 @@ body b158: fn moved_or_empty; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b159: handled h43; parent b158; cap_env e44; unwind_exit bb3
+body b167: handled h45; parent b166; cap_env e46; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   _2: bool (Upvar(_1) `c`)
   bb0:
-    _0 = call work(copy _2) / e44 -> [bb1, unwind: bb2]
+    _0 = call work(copy _2) / e46 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4534,7 +4756,7 @@ body b159: handled h43; parent b158; cap_env e44; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b160: clause h43 swap; parent b158; cap_env e0; unwind_exit bb7
+body b168: clause h45 swap; parent b166; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -4565,7 +4787,7 @@ body b160: clause h43 swap; parent b158; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b161: clause h43 finish; parent b158; cap_env e0; unwind_exit bb7
+body b169: clause h45 finish; parent b166; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -4601,7 +4823,7 @@ body b161: clause h43 finish; parent b158; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b162: fn call_nested_seq; cap_env e0; unwind_exit bb6
+body b170: fn call_nested_seq; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -4612,7 +4834,7 @@ body b162: fn call_nested_seq; cap_env e0; unwind_exit bb6
   bb1:
     _1 = Option<Tx>::Some(move _2)
     Dead(_2)
-    _0 = handle h44 -> [bb2, unwind: bb4]
+    _0 = handle h46 -> [bb2, unwind: bb4]
   bb2:
     Dead(_1)
     Return
@@ -4630,11 +4852,11 @@ body b162: fn call_nested_seq; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b163: handled h44; parent b162; cap_env e45; unwind_exit bb3
+body b171: handled h46; parent b170; cap_env e47; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Ops> (Cap(main.Ops) `Ops`)
   bb0:
-    _0 = call swap_tick_finish() / e45 -> [bb1, unwind: bb2]
+    _0 = call swap_tick_finish() / e47 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4645,7 +4867,7 @@ body b163: handled h44; parent b162; cap_env e45; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b164: clause h44 swap; parent b162; cap_env e0; unwind_exit bb7
+body b172: clause h46 swap; parent b170; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -4676,7 +4898,7 @@ body b164: clause h44 swap; parent b162; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b165: clause h44 finish; parent b162; cap_env e0; unwind_exit bb4
+body b173: clause h46 finish; parent b170; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
@@ -4699,7 +4921,7 @@ body b165: clause h44 finish; parent b162; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b166: fn call_fails_first_raw; cap_env e0; unwind_exit bb4
+body b174: fn call_fails_first_raw; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Option<Raw> (User `r`)
@@ -4710,7 +4932,7 @@ body b166: fn call_fails_first_raw; cap_env e0; unwind_exit bb4
     _3 = Raw { const 1u64 }
     _2 = Option<Raw>::Some(move _3)
     Dead(_3)
-    _0 = handle h45 -> [bb1, unwind: bb2]
+    _0 = handle h47 -> [bb1, unwind: bb2]
   bb1:
     Dead(_2)
     Dead(_1)
@@ -4726,12 +4948,12 @@ body b166: fn call_fails_first_raw; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b167: handled h45; parent b166; cap_env e46; unwind_exit bb3
+body b175: handled h47; parent b174; cap_env e48; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: bool (Upvar(_1) `c`)
   bb0:
-    _0 = call fail_note(copy _2) / e46 -> [bb1, unwind: bb2]
+    _0 = call fail_note(copy _2) / e48 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4742,7 +4964,7 @@ body b167: handled h45; parent b166; cap_env e46; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b168: clause h45 note; parent b166; cap_env e0; unwind_exit bb7
+body b176: clause h47 note; parent b174; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4776,14 +4998,14 @@ body b168: clause h45 note; parent b166; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b169: fn post_moves; cap_env e0; unwind_exit bb5
+body b177: fn post_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
     Live(_1)
     _1 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
   bb1:
-    _0 = handle h46 -> [bb2, unwind: bb3]
+    _0 = handle h48 -> [bb2, unwind: bb3]
   bb2:
     Dead(_1)
     Return
@@ -4797,7 +5019,7 @@ body b169: fn post_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b170: handled h46; parent b169; cap_env e47; unwind_exit bb3
+body b178: handled h48; parent b177; cap_env e49; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -4812,7 +5034,7 @@ body b170: handled h46; parent b169; cap_env e47; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b171: clause h46 note; parent b169; cap_env e0; unwind_exit bb7
+body b179: clause h48 note; parent b177; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4846,7 +5068,7 @@ body b171: clause h46 note; parent b169; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b172: fn post_maybe_moves; cap_env e0; unwind_exit bb5
+body b180: fn post_maybe_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: bool (Param(0) `c`)
   _2: Tx (User `t`)
@@ -4854,7 +5076,7 @@ body b172: fn post_maybe_moves; cap_env e0; unwind_exit bb5
     Live(_2)
     _2 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
   bb1:
-    _0 = handle h47 -> [bb2, unwind: bb3]
+    _0 = handle h49 -> [bb2, unwind: bb3]
   bb2:
     Dead(_2)
     Dead(_1)
@@ -4870,12 +5092,12 @@ body b172: fn post_maybe_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b173: handled h47; parent b172; cap_env e48; unwind_exit bb3
+body b181: handled h49; parent b180; cap_env e50; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   _2: bool (Upvar(_1) `c`)
   bb0:
-    _0 = call note_maybe(copy _2) / e48 -> [bb1, unwind: bb2]
+    _0 = call note_maybe(copy _2) / e50 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4886,7 +5108,7 @@ body b173: handled h47; parent b172; cap_env e48; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b174: clause h47 note; parent b172; cap_env e0; unwind_exit bb7
+body b182: clause h49 note; parent b180; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4920,14 +5142,14 @@ body b174: clause h47 note; parent b172; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b175: fn post_twice_moves; cap_env e0; unwind_exit bb5
+body b183: fn post_twice_moves; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Tx (User `t`)
   bb0:
     Live(_1)
     _1 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
   bb1:
-    _0 = handle h48 -> [bb2, unwind: bb3]
+    _0 = handle h50 -> [bb2, unwind: bb3]
   bb2:
     Dead(_1)
     Return
@@ -4941,11 +5163,11 @@ body b175: fn post_twice_moves; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b176: handled h48; parent b175; cap_env e49; unwind_exit bb3
+body b184: handled h50; parent b183; cap_env e51; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
-    _0 = call note_twice() / e49 -> [bb1, unwind: bb2]
+    _0 = call note_twice() / e51 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -4956,7 +5178,7 @@ body b176: handled h48; parent b175; cap_env e49; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b177: clause h48 note; parent b175; cap_env e0; unwind_exit bb7
+body b185: clause h50 note; parent b183; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -4990,7 +5212,7 @@ body b177: clause h48 note; parent b175; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b178: fn empty_left; cap_env e0; unwind_exit bb6
+body b186: fn empty_left; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -5001,7 +5223,7 @@ body b178: fn empty_left; cap_env e0; unwind_exit bb6
   bb1:
     _1 = Option<Tx>::Some(move _2)
     Dead(_2)
-    _0 = handle h49 -> [bb2, unwind: bb4]
+    _0 = handle h51 -> [bb2, unwind: bb4]
   bb2:
     Dead(_1)
     Return
@@ -5019,7 +5241,7 @@ body b178: fn empty_left; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b179: handled h49; parent b178; cap_env e50; unwind_exit bb3
+body b187: handled h51; parent b186; cap_env e52; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -5034,7 +5256,7 @@ body b179: handled h49; parent b178; cap_env e50; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b180: clause h49 note; parent b178; cap_env e0; unwind_exit bb7
+body b188: clause h51 note; parent b186; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -5073,7 +5295,7 @@ body b180: clause h49 note; parent b178; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b181: fn renew_from_none; cap_env e0; unwind_exit bb6
+body b189: fn renew_from_none; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: () (Temp(Discarded))
@@ -5081,7 +5303,7 @@ body b181: fn renew_from_none; cap_env e0; unwind_exit bb6
     Live(_1)
     _1 = Option<Tx>::None()
     Live(_2)
-    _2 = handle h50 -> [bb1, unwind: bb3]
+    _2 = handle h52 -> [bb1, unwind: bb3]
   bb1:
     Dead(_2)
     _0 = call consume_option(move _1) / e0 -> [bb2, unwind: bb4]
@@ -5101,7 +5323,7 @@ body b181: fn renew_from_none; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b182: handled h50; parent b181; cap_env e51; unwind_exit bb3
+body b190: handled h52; parent b189; cap_env e53; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -5116,7 +5338,7 @@ body b182: handled h50; parent b181; cap_env e51; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b183: clause h50 note; parent b181; cap_env e0; unwind_exit bb11
+body b191: clause h52 note; parent b189; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -5172,13 +5394,13 @@ body b183: clause h50 note; parent b181; cap_env e0; unwind_exit bb11
   bb11 (cleanup):
     UnwindExit
 
-body b184: fn empty_from_none; cap_env e0; unwind_exit bb4
+body b192: fn empty_from_none; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   bb0:
     Live(_1)
     _1 = Option<Tx>::None()
-    _0 = handle h51 -> [bb1, unwind: bb2]
+    _0 = handle h53 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -5192,7 +5414,7 @@ body b184: fn empty_from_none; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b185: handled h51; parent b184; cap_env e52; unwind_exit bb3
+body b193: handled h53; parent b192; cap_env e54; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -5207,7 +5429,7 @@ body b185: handled h51; parent b184; cap_env e52; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b186: clause h51 note; parent b184; cap_env e0; unwind_exit bb7
+body b194: clause h53 note; parent b192; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -5246,7 +5468,7 @@ body b186: clause h51 note; parent b184; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b187: fn over_moved; cap_env e0; unwind_exit bb10
+body b195: fn over_moved; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: Option<Tx> (User `t`)
   _2: Tx (Temp(Operand))
@@ -5264,7 +5486,7 @@ body b187: fn over_moved; cap_env e0; unwind_exit bb10
   bb2:
     Dead(_3)
     Live(_4)
-    _4 = handle h52 -> [bb3, unwind: bb5]
+    _4 = handle h54 -> [bb3, unwind: bb5]
   bb3:
     Dead(_4)
     _0 = call consume_option(move _1) / e0 -> [bb4, unwind: bb8]
@@ -5291,7 +5513,7 @@ body b187: fn over_moved; cap_env e0; unwind_exit bb10
   bb10 (cleanup):
     UnwindExit
 
-body b188: handled h52; parent b187; cap_env e53; unwind_exit bb3
+body b196: handled h54; parent b195; cap_env e55; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Note> (Cap(main.Note) `Note`)
   bb0:
@@ -5306,7 +5528,7 @@ body b188: handled h52; parent b187; cap_env e53; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b189: clause h52 note; parent b187; cap_env e0; unwind_exit bb8
+body b197: clause h54 note; parent b195; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: u64 (Param(0) `x`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -5350,7 +5572,7 @@ body b189: clause h52 note; parent b187; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b190: fn main; cap_env e0; unwind_exit bb47
+body b198: fn main; cap_env e0; unwind_exit bb47
   _0: () (Return)
   _1: () (Temp(Discarded))
   _2: () (Temp(Discarded))
@@ -5392,11 +5614,11 @@ body b190: fn main; cap_env e0; unwind_exit bb47
   bb4:
     Dead(_4)
     Live(_5)
-    _5 = handle h53 -> [bb5, unwind: bb41]
+    _5 = handle h55 -> [bb5, unwind: bb41]
   bb5:
     Dead(_5)
     Live(_6)
-    _6 = handle h54 -> [bb6, unwind: bb40]
+    _6 = handle h56 -> [bb6, unwind: bb40]
   bb6:
     Dead(_6)
     Live(_7)
@@ -5538,11 +5760,11 @@ body b190: fn main; cap_env e0; unwind_exit bb47
   bb47 (cleanup):
     UnwindExit
 
-body b191: handled h53; parent b190; cap_env e54; unwind_exit bb3
+body b199: handled h55; parent b198; cap_env e56; unwind_exit bb3
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
   bb0:
-    _0 = call call_seq_fails_raw_moves() / e54 -> [bb1, unwind: bb2]
+    _0 = call call_seq_fails_raw_moves() / e56 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -5553,7 +5775,7 @@ body b191: handled h53; parent b190; cap_env e54; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b192: clause h53 fail; parent b190; cap_env e0; unwind_exit bb1
+body b200: clause h55 fail; parent b198; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: String (Param(0) `m`)
   _2: resume(()) -> () (Kont(once) `resume`)
@@ -5566,11 +5788,11 @@ body b192: clause h53 fail; parent b190; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b193: handled h54; parent b190; cap_env e55; unwind_exit bb3
+body b201: handled h56; parent b198; cap_env e57; unwind_exit bb3
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
   bb0:
-    _0 = call call_fails_out() / e55 -> [bb1, unwind: bb2]
+    _0 = call call_fails_out() / e57 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -5581,7 +5803,7 @@ body b193: handled h54; parent b190; cap_env e55; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b194: clause h54 fail; parent b190; cap_env e0; unwind_exit bb1
+body b202: clause h56 fail; parent b198; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: String (Param(0) `m`)
   _2: resume(()) -> () (Kont(once) `resume`)

@@ -154,8 +154,8 @@ use weft_sema::Options;
 /// clause that gives `t` an empty value or a new value of a value that was
 /// `None` or moved brought in 8 more. The abort from `Ret` of a call whose
 /// callee fails after the runs, and its cases of program 273, brought in
-/// 12 more.
-const BORROWING_BODIES: usize = 5184;
+/// 12 more, and the callees of its case of a perform in a call 6 more.
+const BORROWING_BODIES: usize = 5190;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -204,8 +204,9 @@ const BORROWING_BODIES: usize = 5184;
 /// the cases of program 273 of a clause that gives `t` an empty value or a
 /// new value of a value that was `None` or moved 8 more. The abort from
 /// `Ret` of a call whose callee fails after the runs, and its cases of
-/// program 273, brought in 9 more.
-const EFFECTS_BODIES: usize = 5381;
+/// program 273, brought in 9 more, and the callees of its case of a
+/// perform in a call 5 more.
+const EFFECTS_BODIES: usize = 5386;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -308,8 +309,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// program 273 of a clause that gives `t` an empty value or a new value of
 /// a value that was `None` or moved 8 more (as for `EFFECTS_BODIES`). The
 /// abort from `Ret` of a call whose callee fails after the runs, and its
-/// cases of program 273, brought in 9 more.
-const PROVED_BODIES: usize = 4902;
+/// cases of program 273, brought in 9 more, and the callees of its case of
+/// a perform in a call 5 more.
+const PROVED_BODIES: usize = 4907;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -369,8 +371,9 @@ const PROVED_BODIES: usize = 4902;
 /// code of a clause after its `resume`, and four more of its cases of a
 /// clause that gives `t` an empty value or a new value of a value that was
 /// `None` or moved), and two more of the clean cases of program 273 of an
-/// abort from `Ret` of a call whose callee fails after the runs.
-const PROVED_FUNCTIONS: usize = 2421;
+/// abort from `Ret` of a call whose callee fails after the runs, and the
+/// two callees of its case of a perform in a call.
+const PROVED_FUNCTIONS: usize = 2423;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

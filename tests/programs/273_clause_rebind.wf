@@ -30,6 +30,8 @@ fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
 fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
 fn swap_then_run(f: fn()) / Ops { swap(); f() }
 fn do_finish() / Ops { finish() }
+fn do_swap() / Ops { swap() }
+fn swap_call_fail(c: bool) / Ops, fail { do_swap(); if c { fail("x") }; finish() }
 fn swap_tick_finish() / Ops { handle Tick { fn tick() { resume(()) } } in { swap(); tick(); finish() } }
 linear struct Raw { id: u64 }
 fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
@@ -289,6 +291,20 @@ fn call_seq_fails_in_reads() {
         } in { swap_finish_fail() }   //~ W0302
     }
 }
+
+// The callee performs `swap` in a call (`do_swap`), and can fail before
+// `finish`. `do_swap` performs `swap` only one time before it returns, so
+// the failure can come after one run: `swap` gives `t` a new value, and
+// only `finish` consumes it. The site does not consume `t`.
+fn call_first_fails_leaves(c: bool) {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Ops {
+            fn swap() { consume_option(t); t = Some(begin(2)); resume(()) }
+            fn finish() { consume_option(t); t = None; resume(()) }
+        } in { swap_call_fail(c) }
+    }
+}   //~ W0601
 
 // Clean: the clause calls the `once` closure `k`, and then binds a new
 // `once` closure to it. The site calls the new closure.

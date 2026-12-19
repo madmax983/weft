@@ -17480,6 +17480,21 @@ a run at `Main` does not make `Main` a node that can abort
 (`Handlers::ret_aborts`, `project`). This holds only if no other handler
 at the call runs at `Ret`.
 
+A call in the body is a site with two counts: how many times it performs
+the effect before the call itself can abort (two if the callee has
+`perform_twice_early`), and how many times on each path that the call
+returns on (two only if the callee also has `perform_twice`). A callee
+that performs one time and returns (`fn first() / Ops { one() }`) has
+`perform_twice_early` (it does not abort), but a later abort of the
+caller comes after one perform only. With one count for both,
+`first(); if c { fail("x") }; two()` had `perform_twice_early`, and the
+abort edge went to `Ret`: the value that the run of `one` makes live and
+the run of `two` ends was not seen on the path that fails before `two`
+(a hole that a review found; the shapes `callmid` and `callmid2` of the
+test, with one and two call levels, had 30 holes). `aborts_before_two`
+now adds the count at the abort before the terminator can abort, and the
+count at the return on the paths after it.
+
 The effects mirror (`eff_embed`) has a limit here: a value of the site
 that the handled body changes at `Main` and binds at `Ret`, where a clause
 of a local handler stops the abort from `Ret` (a value of the site that a
@@ -17506,7 +17521,12 @@ handler of `Fail` whose clause reads `t`), `midfail` and `midfailout`
 (`one(); if c { fail("x") }; two()`), and `seq2fail` and `seq2failout`
 (`one(); two(); two(); fail("x")`). The test has 8230 programs. Before the
 change: 1 hole (above), 746 false positives. After: 0 holes, 691 false
-positives, and 0 bodies in the proof gap.
+positives, and 0 bodies in the proof gap. The shapes `callmid`,
+`callmid2` (a call of one or two levels performs `one`, then the callee
+can fail before `two`) and `seqcallfail` (a call performs `one` and `two`,
+then the callee fails) and their `out` forms bring the test to 12199
+programs: 0 holes, 1022 false positives (`callmid` and `callmid2` as
+`midfail`, `seqcallfail` as `seqfail`), and 0 bodies in the proof gap.
 
 | shape | before | after |
 |---|---|---|
@@ -17542,7 +17562,8 @@ What stays:
 
 Program 273 has new cases: `call_seq_fails_raw_moves` and
 `call_seq_fails_in_moves` (clean), and `call_seq_fails_in_reads` (W0302,
-the hole above). `call_seq_fails_raw` loses its false W0601.
+the hole above), and `call_first_fails_leaves` (W0601, the hole of a
+perform in a call). `call_seq_fails_raw` loses its false W0601.
 
 The losses of the validation (`LOSSES` in `eff_embed.rs`) ask that
 `eff_refines` finds each lost fact. With the edge from `Ret`, a value of
