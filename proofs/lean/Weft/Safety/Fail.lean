@@ -267,11 +267,29 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       OthersStep s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) := by
   have hnc := hnf.frames
   have hcm1 : Calm s s1 := hft.2.2.2.1
+  -- The timeout marks: the frames of the unwinding are the frames before the abort.
+  have hmf : MarkFrom s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) := by
+    have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
+    refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl ?_)
+    · have e : contFrames (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) = [] := hc1
+      change w ∈ flatU ([SFrame.unwind (.code { f with pending := p } :: ws) [] (.finish r) false []] ++
+        contFrames (abortedState { s1 with frames := .code { f with pending := p } :: ws } r)) at hw
+      rw [e, List.append_nil] at hw
+      rcases mem_flatU.mp hw with hw | ⟨fs, ds, a, p', xs, hu, hm⟩
+      · rw [List.mem_singleton.mp hw]; exact .inr (.inl rfl)
+      · simp only [List.mem_singleton, SFrame.unwind.injEq] at hu
+        rw [hu.1] at hm
+        rcases List.mem_cons.mp hm with rfl | hm
+        · exact .inl rfl
+        · exact .inr (.inr (mem_flatU.mpr (.inl (List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hm)))))
+    · have e : s1.expired = s.expired := hcm1.expired
+      show x ∈ s1.expired
+      rw [e]; exact hx
   refine ⟨⟨⟨r, ⟨_, .inl ⟨false, rfl, ?_⟩⟩, hinv1.ksz⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
     othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     fun w hw y a hy => ?_,
     (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) =>
-      let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p : BgKeep s s1)⟩
+      let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p : BgKeep s s1), hmf⟩
   rotate_left
   · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
     rcases List.mem_append.mp hw with hw | hw

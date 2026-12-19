@@ -331,7 +331,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
       (by rw [hTl, hlS]), ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
         Nat.le_trans hcm1.nextId (by rw [hTn]; exact Nat.le_succ _), fun _ h => h.keep hcT,
-        hcs.scopesLe.trans hTsc⟩⟩
+        hcs.scopesLe.trans hTsc⟩,
+      markFrom_mark hfr hTfr hcm1.nextId (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩
     intro w hw l' a ha
     rw [hTfr, hcT.frames] at hw
     rcases List.mem_append.mp hw with hw | hw

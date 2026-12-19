@@ -2579,6 +2579,17 @@ unwinding on top). `stack_resume` gives the state before `lateTimeout` and the f
 has a fourth case `UnwT`. Mutation `muh` (`UnwTS` without `TmOk`). The scheduler still
 keeps `expired = []` in `SchedN` and `RunBase` until U5b.2c.
 
+**As built (U5b.2b part 1, 2026-12-19).** `MarkFrom s s'` (`Stack.lean`) is the fourth
+part of `OthersStep`: for each id `x < s.nextId`, a timeout mark `x` in
+`flatU (s'.frames ++ contFrames s')` was a mark in the same list of `s`, and `x` leaves
+`expired` only if it is a mark of `s`. So a step makes marks only with new ids and
+takes out of `expired` only its own ids. Each stack step shows it with `markFrom_top`,
+`markFrom_push`, `markFrom_push3`, `markFrom_mark` (the `with_timeout` call),
+`markFrom_pop` (a step of an unwinding), `markFrom_sub`, `markFrom_flat` and
+`markFrom_late` (a fire). `MarkFrom.trans` joins two steps. Mutation `mui` (a new mark
+with an old id). Part 2 (next): the scheduler invariant that the marks of the stacks
+that do not run have ids less than `nextId` and not in the running stack.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

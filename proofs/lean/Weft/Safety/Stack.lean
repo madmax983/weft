@@ -1514,8 +1514,189 @@ def BgKeep (s s' : State) : Prop :=
   s.conts.size ≤ s'.conts.size ∧ s.nextId ≤ s'.nextId ∧
   (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s'
 
+/-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
+def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs
+
+/-- The timeout marks after a step (U5b.2b): a mark with an old id was a mark of the stack
+or of a continuation before the step, and an id that goes from `expired` is the id of
+such a mark. So the step does not touch the timeout marks of the other tasks. -/
+def MarkFrom (s s' : State) : Prop :=
+  ∀ x, x < s.nextId → (TmIn x (s'.frames ++ contFrames s') → TmIn x (s.frames ++ contFrames s)) ∧
+    (x ∈ s.expired → x ∉ s'.expired → TmIn x (s.frames ++ contFrames s))
+
 /-- What a step of the current task gives to the other tasks. -/
-def OthersStep (s s' : State) : Prop := OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s'
+def OthersStep (s s' : State) : Prop :=
+  OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s' ∧ MarkFrom s s'
+
+theorem MarkFrom.refl (s : State) : MarkFrom s s := fun _ _ => ⟨id, fun h h' => absurd h h'⟩
+
+theorem MarkFrom.trans {s1 s2 s3 : State} (h1 : MarkFrom s1 s2) (h2 : MarkFrom s2 s3)
+    (hn : s1.nextId ≤ s2.nextId) : MarkFrom s1 s3 := by
+  intro x hx
+  have hx2 : x < s2.nextId := Nat.lt_of_lt_of_le hx hn
+  refine ⟨fun h => (h1 x hx).1 ((h2 x hx2).1 h), fun he hn3 => ?_⟩
+  by_cases he2 : x ∈ s2.expired
+  · exact (h1 x hx).1 ((h2 x hx2).2 he2 hn3)
+  · exact (h1 x hx).2 he he2
+
+theorem CalmP.expired {s s' : State} (h : CalmP s s') : s'.expired = s.expired :=
+  congrArg (fun v => v.2.2.2.2.2.2.2.2) h.1
+
+theorem Calm.expired {s s' : State} (h : Calm s s') : s'.expired = s.expired :=
+  congrArg (fun v => v.2.2.2.2.2.2.2.2) h.1
+
+/-- A step whose new timeout marks have new ids, and that removes ids from `expired` only
+for its own marks. -/
+theorem markFrom_of {s s' : State}
+    (hm : ∀ x th, SFrame.timeout x th ∈ flatU (s'.frames ++ contFrames s') →
+      SFrame.timeout x th ∈ flatU (s.frames ++ contFrames s) ∨ s.nextId ≤ x)
+    (he : ∀ x ∈ s.expired, x ∈ s'.expired ∨ TmIn x (s.frames ++ contFrames s)) : MarkFrom s s' := by
+  intro x hx
+  refine ⟨fun ⟨th, h⟩ => ?_, fun h1 h2 => (he x h1).resolve_left h2⟩
+  rcases hm x th h with h | h
+  · exact ⟨th, h⟩
+  · exact absurd hx (Nat.not_lt.mpr h)
+
+/-- A frame that is no timeout mark and no unwinding. -/
+def noTm : SFrame → Bool
+  | .timeout .. => false
+  | .unwind .. => false
+  | _ => true
+
+/-- New frames with no timeout mark and no unwinding on top of the frames below the old
+top code frame keep the timeout marks. -/
+theorem markFrom_codes {s s' : State} {f : Frame} {ws pre : List SFrame}
+    (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = pre ++ ws)
+    (hpre : ∀ w ∈ pre, noTm w = true)
+    (hc : contFrames s' = contFrames s) (he : s'.expired = s.expired) : MarkFrom s s' := by
+  have hin : ∀ w, w ∈ ws ++ contFrames s → w ∈ s.frames ++ contFrames s := fun w hw => by
+    rw [hfr]; exact List.mem_cons_of_mem _ hw
+  refine markFrom_of (fun x th h => .inl ?_) (fun x hx => .inl (he ▸ hx))
+  rw [hfr', hc, List.append_assoc] at h
+  rcases mem_flatU.mp h with h | ⟨fs, ds, a, p, xs, hu, hm⟩
+  · refine mem_flatU.mpr (.inl (hin _ ?_))
+    rcases List.mem_append.mp h with h | h
+    · have := hpre _ h; simp [noTm] at this
+    · exact h
+  · refine mem_flatU.mpr (.inr ⟨fs, ds, a, p, xs, hin _ ?_, hm⟩)
+    rcases List.mem_append.mp hu with h | h
+    · have := hpre _ h; simp [noTm] at this
+    · exact h
+
+/-- The frames after the step that can be timeout marks or unwindings were frames before
+it. -/
+theorem markFrom_sub {s s' : State}
+    (hsub : ∀ w ∈ s'.frames ++ contFrames s', noTm w = true ∨ w ∈ s.frames ++ contFrames s)
+    (he : ∀ x ∈ s.expired, x ∈ s'.expired ∨ TmIn x (s.frames ++ contFrames s)) :
+    MarkFrom s s' := by
+  refine markFrom_of (fun x th h => .inl ?_) he
+  rcases mem_flatU.mp h with h | ⟨fs, ds, a, p, xs, hu, hm⟩
+  · rcases hsub _ h with h | h
+    · simp [noTm] at h
+    · exact mem_flatU.mpr (.inl h)
+  · rcases hsub _ hu with h | h
+    · simp [noTm] at h
+    · exact mem_flatU.mpr (.inr ⟨fs, ds, a, p, xs, h, hm⟩)
+
+/-- The frames after the step, with the frames of their unwindings, that can be timeout
+marks were such frames before it. -/
+theorem markFrom_flat {s s' : State}
+    (hsub : ∀ w ∈ flatU (s'.frames ++ contFrames s'),
+      noTm w = true ∨ isUnwind w = true ∨ w ∈ flatU (s.frames ++ contFrames s))
+    (he : ∀ x ∈ s.expired, x ∈ s'.expired ∨ TmIn x (s.frames ++ contFrames s)) :
+    MarkFrom s s' := by
+  refine markFrom_of (fun x th h => .inl ?_) he
+  rcases hsub _ h with h | h | h
+  · simp [noTm] at h
+  · simp [isUnwind] at h
+  · exact h
+
+/-- A step of an unwinding that takes its first frame: the timeout marks after it were
+frames of the unwinding or below it. -/
+theorem markFrom_pop {s s' : State} {w : SFrame} {more rest pre : List SFrame} {ds ds' : List Val}
+    {a a' : After} {p p' : Bool} {xs xs' : List Nat}
+    (hfr : s.frames = .unwind (w :: more) ds a p xs :: rest)
+    (hfr' : s'.frames = pre ++ .unwind more ds' a' p' xs' :: rest)
+    (hpre : ∀ v ∈ pre, noTm v = true) (hc : contFrames s' = contFrames s)
+    (he : ∀ x ∈ s.expired, x ∈ s'.expired ∨ TmIn x (s.frames ++ contFrames s)) :
+    MarkFrom s s' := by
+  have hrest : ∀ v ∈ rest ++ contFrames s, v ∈ s.frames ++ contFrames s := fun v hv => by
+    rw [hfr]; exact List.mem_cons_of_mem _ hv
+  refine markFrom_flat (fun v hv => ?_) he
+  rw [hfr', hc, List.append_assoc] at hv
+  rcases mem_flatU.mp hv with hv | ⟨fs1, ds1, a1, p1, xs1, hu, hm⟩
+  · rcases List.mem_append.mp hv with hv | hv
+    · exact .inl (hpre v hv)
+    · rcases List.mem_cons.mp hv with rfl | hv
+      · exact .inr (.inl rfl)
+      · exact .inr (.inr (mem_flatU.mpr (.inl (hrest v hv))))
+  · rcases List.mem_append.mp hu with hu | hu
+    · have := hpre _ hu; simp [noTm] at this
+    · rcases List.mem_cons.mp hu with hu | hu
+      · simp only [SFrame.unwind.injEq] at hu
+        rw [hu.1] at hm
+        exact .inr (.inr (mem_flatU.mpr (.inr ⟨w :: more, ds, a, p, xs,
+          List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_self ..), List.mem_cons_of_mem _ hm⟩)))
+      · exact .inr (.inr (mem_flatU.mpr (.inr ⟨fs1, ds1, a1, p1, xs1, hrest _ hu, hm⟩)))
+
+/-- An id that `tmDelM` takes from `expired` is the id of its timeout mark. -/
+theorem tmDelM_exp (ms : List SFrame) (s : State) (x : Nat) (h1 : x ∈ s.expired)
+    (h2 : x ∉ (tmDelM ms s).expired) : ∃ th, SFrame.timeout x th ∈ ms := by
+  unfold tmDelM at h2
+  split at h2
+  · rename_i id th
+    simp only [tmDel, List.mem_filter, bne_iff_ne, ne_eq, not_and, Decidable.not_not] at h2
+    exact ⟨th, by rw [h2 h1]; exact List.mem_singleton_self _⟩
+  · exact absurd h1 h2
+
+/-- A change of the top code frame keeps the timeout marks. -/
+theorem markFrom_top {s s' : State} {f g : Frame} {ws : List SFrame}
+    (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = .code g :: ws)
+    (hc : contFrames s' = contFrames s) (he : s'.expired = s.expired) : MarkFrom s s' :=
+  markFrom_codes (pre := [.code g]) hfr hfr' (by simp [noTm]) hc he
+
+/-- Three new frames with no timeout mark (a handler or a scope) keep the timeout marks. -/
+theorem markFrom_push3 {s s' : State} {f : Frame} {x1 x2 x3 : SFrame} {ws : List SFrame}
+    (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = x1 :: x2 :: x3 :: ws)
+    (hn : noTm x1 = true ∧ noTm x2 = true ∧ noTm x3 = true)
+    (hc : contFrames s' = contFrames s) (he : s'.expired = s.expired) : MarkFrom s s' :=
+  markFrom_codes (pre := [x1, x2, x3]) hfr hfr' (by
+    intro w hw
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+    rcases hw with rfl | rfl | rfl
+    · exact hn.1
+    · exact hn.2.1
+    · exact hn.2.2) hc he
+
+/-- A new code frame on top of the changed top frame (a call) keeps the timeout marks. -/
+theorem markFrom_push {s s' : State} {f g G : Frame} {ws : List SFrame}
+    (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = .code G :: .code g :: ws)
+    (hc : contFrames s' = contFrames s) (he : s'.expired = s.expired) : MarkFrom s s' :=
+  markFrom_codes (pre := [.code G, .code g]) hfr hfr' (by simp [noTm]) hc he
+
+/-- A call that puts a new timeout mark with a new id (`with_timeout`, U5a) between the old
+top code frame and a new code frame keeps the old timeout marks. -/
+theorem markFrom_mark {s s' : State} {f g G : Frame} {ws : List SFrame} {id : Nat} {h : HEnv}
+    (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = .code G :: .timeout id h :: .code g :: ws)
+    (hid : s.nextId ≤ id)
+    (hc : contFrames s' = contFrames s) (he : s'.expired = s.expired) : MarkFrom s s' := by
+  have hin : ∀ w, w ∈ ws ++ contFrames s → w ∈ s.frames ++ contFrames s := fun w hw => by
+    rw [hfr]; exact List.mem_cons_of_mem _ hw
+  refine markFrom_of (fun x th hm => ?_) (fun x hx => .inl (he ▸ hx))
+  rw [hfr', hc] at hm
+  rcases mem_flatU.mp hm with hm | ⟨fs, ds, a, p, xs, hu, hm⟩
+  · simp only [List.cons_append, List.mem_cons] at hm
+    rcases hm with hm | hm | hm | hm
+    · cases hm
+    · cases hm; exact .inr hid
+    · cases hm
+    · exact .inl (mem_flatU.mpr (.inl (hin _ hm)))
+  · simp only [List.cons_append, List.mem_cons] at hu
+    rcases hu with hu | hu | hu | hu
+    · cases hu
+    · cases hu
+    · cases hu
+    · exact .inl (mem_flatU.mpr (.inr ⟨fs, ds, a, p, xs, hin _ hu, hm⟩))
 
 theorem othersKept_of_eq {s s' : State} (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (hl : s'.lins = s.lins) : OthersKept s s' :=
@@ -1783,7 +1964,7 @@ theorem stack_framePost (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun _ _ _ => ⟨rfl, rfl⟩) rfl, cellsFrom_top hfr (by rw [hxs0, htl0]) hnew _hcm.conts.frames,
       bgKeep_of_footP hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own hfr
         (fun b ⟨a, ha, hm⟩ => hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own.capB a b ha hm)
-        hft⟩
+        hft, markFrom_top hfr (by rw [hxs0, htl0]) _hcm.conts.frames _hcm.expired⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
   rw [hxs, hfr] at htl
@@ -2034,7 +2215,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s s' :=
     ⟨othersKept_of_foot hfr hO hnotO hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
       cellsFrom_top hfr hxs hnew hcfe, bgKeep_of_footP hinv.own hfr
-        (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft.p⟩
+        (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft.p, markFrom_top hfr hxs hcfe _hcm.expired⟩
   suffices h0 : FreshInv env tys B ann s' from ⟨⟨h0, _hcm⟩, hOS⟩
   -- A cell of a frame below or of a parked frame keeps its value or its shape.
   have hbelow : ∀ w ∈ xs ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
@@ -2347,7 +2528,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hGb : G.body = cb_id := by rw [← hGdef]; rfl
   have hOS : OthersStep s s' := by
     refine ⟨othersKept_of_foot hfr hO hO1 hft (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩)
-      (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _), ?_, bgKeep_of_calm hcapk _hcm⟩
+      (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _), ?_, bgKeep_of_calm hcapk _hcm,
+      markFrom_push hfr hfr' _hcm.conts.frames _hcm.expired⟩
     intro w hw l' a ha
     rw [hfr', _hcm.conts.frames] at hw
     rcases List.mem_append.mp hw with hw | hw
@@ -2521,7 +2703,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hGb : G.body = cb_id := by rw [← hGdef]; rfl
   have hOS : OthersStep s s' := by
     refine ⟨othersKept_of_foot hfr hO (fun _ _ h => h) hft (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩)
-      (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _), ?_, bgKeep_of_calm hcapk _hcm⟩
+      (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _), ?_, bgKeep_of_calm hcapk _hcm,
+      markFrom_push hfr hfr' _hcm.conts.frames _hcm.expired⟩
     intro w hw l' a ha
     rw [hfr', _hcm.conts.frames] at hw
     rcases List.mem_append.mp hw with hw | hw
@@ -3312,8 +3495,25 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         obtain ⟨j, hj⟩ := mem_ownList hy; exact isCell_top ⟨_, hfr⟩ hj
       have h0 := hinv.own.capB y x hyc hm
       rw [hx] at h0; cases h0
+  have hmf : MarkFrom s s' := by
+    refine markFrom_sub (fun w hw => ?_) (fun x hx => ?_)
+    · rw [hxs, hcmC.frames] at hw
+      rcases List.mem_append.mp hw with hw | hw
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl rfl
+        · refine .inr (List.mem_append_left _ ?_)
+          rw [hfr]
+          exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hw))
+      · exact .inr (List.mem_append_right _ hw)
+    · by_cases hx' : x ∈ s'.expired
+      · exact .inl hx'
+      · refine .inr ?_
+        obtain ⟨th, hth⟩ := tmDelM_exp ms s x hx (by rw [← hcm.expired]; exact hx')
+        refine ⟨th, mem_flatU.mpr (.inl (List.mem_append_left _ ?_))⟩
+        rw [hfr]
+        exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS⟩⟩
+    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -3438,7 +3638,8 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_, bgKeep_of_calm (fun a hca => by
       obtain ⟨e1, -, e3⟩ := h4 a (lt_of_capture hinv.own hca)
-      exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩) hcalm⟩
+      exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩) hcalm,
+      markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcalm.conts.frames hcalm.expired⟩
     · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
       exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
     · rw [h2, hcalm.conts.frames] at hw
@@ -3629,7 +3830,8 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
-        fun _ h => h.keep hcs, hsco⟩⟩
+        fun _ h => h.keep hcs, hsco⟩,
+      markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcs.frames (congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv)⟩
     · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
       exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
     · rw [h2, hcs.frames] at hw
@@ -3865,6 +4067,40 @@ def LateFire (s s' : State) : Prop :=
     (∀ x ∈ pre, isUnwind x = false) ∧ id ∈ s.expired ∧
     s' = { s with expired := s.expired.filter (· != id),
                   frames := .unwind (pre ++ [.timeout id h]) [] (.fail "timeout" h) false [] :: rest }
+
+/-- A fire of a timeout keeps the timeout marks: the mark and the frames above it go into
+the new unwinding, and the id that goes from `expired` is the id of the mark (U5b.2b). -/
+theorem markFrom_late {s s' : State} (h : LateFire s s') : MarkFrom s s' := by
+  obtain ⟨id, th, pre, rest, hfr, -, -, rfl⟩ := h
+  have hin : ∀ w, w ∈ pre ++ [SFrame.timeout id th] → w ∈ flatU (s.frames ++ contFrames s) := by
+    intro w hw
+    refine mem_flatU.mpr (.inl (List.mem_append_left _ ?_))
+    rw [hfr]
+    rcases List.mem_append.mp hw with hw | hw
+    · exact List.mem_append_left _ hw
+    · rw [List.mem_singleton.mp hw]; exact List.mem_append_right _ (List.mem_cons_self ..)
+  have hrest : ∀ w, w ∈ rest → w ∈ s.frames ++ contFrames s := fun w hw =>
+    List.mem_append_left _ (by rw [hfr]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hw))
+  refine markFrom_flat (fun w hw => ?_) (fun x hx => ?_)
+  · change w ∈ flatU ((SFrame.unwind (pre ++ [.timeout id th]) [] (.fail "timeout" th) false [] :: rest) ++
+      contFrames s) at hw
+    rcases mem_flatU.mp hw with hw | ⟨fs1, ds, a1, p1, xs1, hu, hm⟩
+    · rcases List.mem_append.mp hw with hw | hw
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inr (.inl rfl)
+        · exact .inr (.inr (mem_flatU.mpr (.inl (hrest w hw))))
+      · exact .inr (.inr (mem_flatU.mpr (.inl (List.mem_append_right _ hw))))
+    · rcases List.mem_append.mp hu with hu | hu
+      · rcases List.mem_cons.mp hu with hu | hu
+        · simp only [SFrame.unwind.injEq] at hu
+          rw [hu.1] at hm
+          exact .inr (.inr (hin w hm))
+        · exact .inr (.inr (mem_flatU.mpr (.inr ⟨fs1, ds, a1, p1, xs1, hrest _ hu, hm⟩)))
+      · exact .inr (.inr (mem_flatU.mpr (.inr ⟨fs1, ds, a1, p1, xs1, List.mem_append_right _ hu, hm⟩)))
+  · by_cases e : x = id
+    · subst e
+      exact .inr ⟨th, hin _ (List.mem_append_right _ (List.mem_singleton_self _))⟩
+    · exact .inl (List.mem_filter.mpr ⟨hx, by simp [e]⟩)
 
 /-- `lateTimeout` has no UB: it changes nothing, or it fires (U5b). -/
 theorem safe_lateTimeoutF (s : State) :
@@ -4552,11 +4788,28 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨keeps_of_eq ?_, by rw [hcapt]; exact ha⟩
     rw [hheap, storeCell_heap]
     simp [hxb]
+  have hmf : MarkFrom s s4 := by
+    have hIn : ∀ w ∈ ws ++ contFrames s, w ∈ s.frames ++ contFrames s := fun w hw => by
+      rw [hfr]
+      rcases List.mem_append.mp hw with hw | hw
+      · exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+      · exact List.mem_append_right _ hw
+    refine markFrom_sub (fun w hw => ?_) (fun x hx => .inl ?_)
+    · have hc4 : contFrames s4 = [] := by rw [hcm.conts.frames]; exact h3cf
+      rw [hxs, hc4, List.append_nil] at hw
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact .inl rfl
+      simp only [List.mem_append, List.mem_cons] at hw
+      rcases hw with h | rfl | rfl | rfl | rfl | h
+      · exact .inr (hIn _ (hLW _ (List.mem_cons_of_mem _ (List.mem_append_left _ h))))
+      all_goals first | exact .inl rfl | exact .inr (hIn _ (hLW _ (by simp [h])))
+    · have e : s4.expired = s.expired := congrArg (fun v => v.2.2.2.2.2.2.2.2) (hcm.1.trans (h3sv.trans _hcm1.1))
+      rw [e]; exact hx
   have hOS : OthersStep s s4 := by
     refine ⟨othersKept_of_foot hfr hO hnotO hft (fun a _ ⟨w, hw, y, hy⟩ => ?_) (by rw [hli, h3lins]),
-      fun w hw y a hy => ?_, fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
+      fun w hw y a hy => ?_, ⟨fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
       Nat.le_trans hnid3 hcm.nextId, fun j hj => (hcd3 j hj).keep hcm.conts,
-      hsc3.trans hcm.scopesLe⟩
+      hsc3.trans hcm.scopesLe⟩, hmf⟩
 
     · have hba : b ≠ a := fun e => (hO w hw y a hy).2 (.code f0)
         (List.mem_append_right _ (by rw [hcf, hrf]; exact List.mem_cons_self ..)) l0

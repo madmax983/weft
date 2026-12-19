@@ -1456,7 +1456,7 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact .inr (.inr (.inl ⟨rfl, rfl, rfl, hwk, sleepInv0_seq hW e⟩))
     · have hj' : j < W.tasks.size := by rw [← e.size]; exact hj
       have hW' := taskInv_step (h.task j (htk ▸ hj') (hcur ▸ Ne.symm ej)) (hcur ▸ Ne.symm ej)
-        hcur hcW (by rw [htk]) hOS.1 hOS.2.2 (OwnInvF.of_own hown.1 hnuW) hown.2
+        hcur hcW (by rw [htk]) hOS.1 hOS.2.2.1 (OwnInvF.of_own hown.1 hnuW) hown.2
       refine taskInv_rec hW' (e.view hcW j) fun t1 h1 => ⟨t1, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         rfl, rfl, rfl⟩⟩
       rw [hT]; simp only [ej, ↓reduceIte]; rw [htk] at h1; exact h1
@@ -1975,7 +1975,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hownv := stackInv_own (.inl ⟨h0P, hnfP⟩)
       have hOP := Others.step' hR1.oth hOS.1 hOS.2.1 hcm.conts.2.2
       have hnuP := allCode_noU (stackInv0_code h0P)
-      have hRP := runBase_after_step hR1.toRunBase hcm.steady hOS.1 hOP (hOP.toF hnuP) hOS.2.2
+      have hRP := runBase_after_step hR1.toRunBase hcm.steady hOS.1 hOP (hOP.toF hnuP) hOS.2.2.1
         (OwnInvF.of_own (own_eq hownv.1 rfl rfl rfl rfl (Nat.le_refl _)
           (contsSame_of_eq rfl (taskFrames_pushT P _ rfl).symm)) hnuP) hownv.2
       have hv := hcm.steady.view
@@ -2004,20 +2004,20 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hsd := hab.1.2.steady
         have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inr (.inr hab.1.1)))) hsd
           (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
-          (others_ok hR1.oth hab.2 hsd).2.2 (.inl hab.1.2.flow)
+          (others_ok hR1.oth hab.2 hsd).2.2.1 (.inl hab.1.2.flow)
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
       rotate_right
       · -- A cancelled task aborts (U4a).
         have hsd := hab.1.2.steady
         have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inl hab.1.1))) hsd
           (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
-          (others_ok hR1.oth hab.2 hsd).2.2 (.inl hab.1.2.2)
+          (others_ok hR1.oth hab.2 hsd).2.2.1 (.inl hab.1.2.2)
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
       · have hnfQ := hjn.1.2.keep hcm.conts
         have hownv := stackInv_own (.inl ⟨h0Q, hnfQ⟩)
         have hOQ := Others.step' hR1.oth hOS.1 hOS.2.1 hcm.conts.2.2
         have hnuQ := allCode_noU (stackInv0_code h0Q)
-        have hRQ := runBase_after_step hR1.toRunBase hcm.steady hOS.1 hOQ (hOQ.toF hnuQ) hOS.2.2
+        have hRQ := runBase_after_step hR1.toRunBase hcm.steady hOS.1 hOQ (hOQ.toF hnuQ) hOS.2.2.1
           (OwnInvF.of_own hownv.1 hnuQ) hownv.2
         have hv := hcm.steady.view
         have hflQ : Q.flow = .cont ∨ Q.flow = .preempt := by
@@ -2034,7 +2034,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       (linSt_bne hok.1) hok.2.2.2.1 (fun h => by rw [hok.2.1] at h; cases h) hR1.scopes
       hR1.noBlocked hR1.oth
       (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩))) ?_
-    rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
+    rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg, -⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
     · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg
         (by
           rcases hpf with e | h | h | h
@@ -2365,7 +2365,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       hB.oth) ?_
     rintro _ s' ⟨⟨⟨⟨h0, hnf'⟩, hc⟩, hOS⟩, hpm⟩
     have hR := run_after_step hB rfl (.inl ⟨h0, hnf'⟩) hc.steady hOS.1
-      (others_ok hB.oth hOS hc.steady).2.1 hOS.2.2 (.inr (.inl ⟨h0, hnf', hpm⟩))
+      (others_ok hB.oth hOS hc.steady).2.1 hOS.2.2.1 (.inr (.inl ⟨h0, hnf', hpm⟩))
     have hv := hc.1
     simp only [schedView, Prod.mk.injEq] at hv
     exact .inl ⟨hR, hv.2.1.trans (tv_cur P c)⟩

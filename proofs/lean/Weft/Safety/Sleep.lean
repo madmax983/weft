@@ -402,7 +402,8 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h,
       fun h => by rw [← hg1]; exact h⟩)
       hcmW.conts.frames,
-    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW.p⟩
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW.p,
+    markFrom_top hfr hWf hcmW.conts.frames hcmW.expired⟩
   subst hg1
   have hinvW : FrameInv tys bd W { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ }
       (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -447,7 +448,8 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨⟨⟨?_, hnf.keep _hcm.conts⟩, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) _hcm.conts.frames,
-    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft⟩,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft,
+    markFrom_top hfr hxs _hcm.conts.frames _hcm.expired⟩,
     preMoveS_top hxs (hgb ▸ hb) hpmS⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own

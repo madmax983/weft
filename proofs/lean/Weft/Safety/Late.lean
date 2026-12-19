@@ -171,6 +171,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     (p : Option Ret) {S' : State}
     (hL : LateFire { s1 with frames := .code { f with pending := p } :: ws } S') :
     (UnwT env tys B S' ∧ StillD s S') ∧ OthersStep s S' := by
+  have hmL := markFrom_late hL
   obtain ⟨id, h, pre, rest, hSf, -, -, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
   · simp at hSf
@@ -213,7 +214,8 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     · have hw' : w ∈ contFrames s1 := hw
       rw [hcm1.conts.frames, hnf.frames] at hw'
       cases hw'
-  · exact hos.2.2
+  · refine ⟨hos.2.2.1, MarkFrom.trans (s2 := { s1 with frames := .code { f with pending := p } :: ws })
+      (markFrom_top hfr rfl hcm1.conts.frames hcm1.expired) hmL hcm1.2.2.2⟩
 
 /-- A timeout that fires before a step of the top frame changes the state (U5b). -/
 theorem late_here {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -249,13 +251,14 @@ holds after it (U5b). -/
 theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (h : UnwT env tys B s) (he : ¬ UnwTEnd s) :
     Safe (step env) s fun _ s' =>
-      (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' := by
+      (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨hh, rest, hU, hks, htm, hfh, hne⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" hh) rest s hU
     fun pre e => he ⟨hh, rest, pre, e⟩) ?_
-  rintro _ s' ⟨hU', hS, hRK⟩
+  rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨-, -, hkept, -, -, -, -, hsz, -⟩ := id hRK
-  exact ⟨⟨⟨hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS⟩
+  exact ⟨⟨⟨hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS,
+    hMF⟩
 
 /-- `checkInterrupt` with an unwinding on top does nothing: the unwinding defers the
 interrupts, and no frame is live. -/
@@ -300,13 +303,26 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     intro msg
     refine ⟨⟨⟨⟨.failed msg, ⟨rest, .inl ⟨false, rfl, ?_⟩⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _⟩⟩
+        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _⟩, ?_⟩
     · rw [List.append_nil]
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha
       rcases List.mem_append.mp hw with hw | hw
       · simp only [A, List.mem_singleton] at hw; subst hw; cases ha
       · exact .inl ⟨w, List.mem_append_right _ hw, l, ha⟩
+    · -- The frames of the new unwinding are the frames below the old one.
+      refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl hx)
+      change w ∈ flatU ([SFrame.unwind rest [] (.finish (.failed msg)) false []] ++ contFrames s) at hw
+      rcases mem_flatU.mp hw with hw | ⟨fs1, ds, a1, p1, xs1, hu, hm⟩
+      · rcases List.mem_append.mp hw with hw | hw
+        · rw [List.mem_singleton.mp hw]; exact .inr (.inl rfl)
+        · exact .inr (.inr (mem_flatU.mpr (.inl (List.mem_append_right _ hw))))
+      · rcases List.mem_append.mp hu with hu | hu
+        · simp only [List.mem_singleton, SFrame.unwind.injEq] at hu
+          rw [hu.1] at hm
+          exact .inr (.inr (mem_flatU.mpr (.inl (List.mem_append_left _
+            (by rw [hfr]; exact List.mem_cons_of_mem _ hm)))))
+        · exact .inr (.inr (mem_flatU.mpr (.inr ⟨fs1, ds, a1, p1, xs1, List.mem_append_right _ hu, hm⟩)))
   have hck : ∀ msg, Safe (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure () :
       M Unit) (A msg) fun _ s' => ((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧
@@ -386,11 +402,11 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk s) :
     Safe (step env) s fun _ s' =>
       (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
-        BgKeep s s' ∧ PreMoveS env tys s') ∨
+        BgKeep s s' ∧ MarkFrom s s' ∧ PreMoveS env tys s') ∨
       (t.cancel = true ∧ ((UnwF env s' ∧ AllAbort env tys B) ∧ Steady s s') ∧ OthersKept s s' ∧
-        Others s' ∧ BgKeep s s') ∨
-      (((UnwT env tys B s' ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
-        s.expired ≠ []) := by
+        Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∨
+      (((UnwT env tys B s' ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧
+        MarkFrom s s') ∧ s.expired ≠ []) := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   obtain ⟨v', g', fs', pre, hfr⟩ := he
   obtain ⟨W, ⟨pre', hfr', hFU⟩ | ⟨g2, hfr', -⟩⟩ := hU
@@ -404,11 +420,11 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :
       M Unit) { s with frames := .code g :: fs' }
       (fun _ s' => (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
-        OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ PreMoveS env tys s') ∨
+        OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' ∧ PreMoveS env tys s') ∨
       (t.cancel = true ∧ ((UnwF env s' ∧ AllAbort env tys B) ∧ Steady s s') ∧ OthersKept s s' ∧
-        Others s' ∧ BgKeep s s') ∨
-      (((UnwT env tys B s' ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
-        s.expired ≠ [])) := by
+        Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∨
+      (((UnwT env tys B s' ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧
+        MarkFrom s s') ∧ s.expired ≠ [])) := by
     have hsub : ∀ w ∈ (SFrame.code g :: fs'), w ∈ ({ s with frames := .code g :: fs' } : State).frames ∨
         w ∈ contFrames ({ s with frames := .code g :: fs' } : State) := fun w hw => .inl hw
     have hW1 : Waits env tys B ann { s with frames := .code g :: fs' } g fs' b :=
@@ -424,7 +440,13 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
     rintro _ s2 ⟨⟨⟨h0, hcm⟩, hOS⟩, hpm2⟩
     have hOK : OthersKept s s2 := hOS.1
-    have hBG : BgKeep s s2 := hOS.2.2
+    have hBG : BgKeep s s2 := hOS.2.2.1
+    have hMF : MarkFrom s s2 := by
+      refine MarkFrom.trans (s2 := { s with frames := .code g :: fs' }) ?_ hOS.2.2.2 (Nat.le_refl _)
+      refine markFrom_sub (fun w hw => .inr ?_) (fun x hx => .inl hx)
+      rcases List.mem_append.mp hw with hw | hw
+      · exact List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
+      · exact List.mem_append_right _ hw
     have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 (taskFrames_of_view hcm.1)
     have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
     have hS : Steady s s2 := hcm.steady
@@ -446,21 +468,23 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       · refine safe_bind _ _ s3 _ _ (safe_checkInterruptF s3 t ht2 hcn hc2
           (hso.of_view hcm.1)) ?_
         rintro _ s4 (⟨-, rfl⟩ | ⟨-, hL⟩)
-        · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
+        · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩
         · -- An expired timeout fires (U5b).
+          have hML := hMF.trans (markFrom_late hL) hBG.2.2.1
           obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h0 hnf2 hO2 hL
           have hne : s.expired ≠ [] := by
             obtain ⟨_, _, _, _, -, -, hid, -⟩ := hL
             intro e; rw [hv2.2.2.2.2.2.2.2.2, e] at hid; cases hid
           obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
           have hO4 := hO2.step' hOS'.1 hOS'.2.1 rfl
-          exact .inr (.inr ⟨⟨⟨hT, hS.trans hst.steady⟩, hOK, hO4, hBG⟩, hne⟩)
+          exact .inr (.inr ⟨⟨⟨hT, hS.trans hst.steady⟩, hOK, hO4, hBG, hML⟩, hne⟩)
       · -- A cancelled task aborts (U4a).
         refine safe_bind _ _ s3 _ _ (safe_checkInterrupt_cancel s3 t ht2 hcn hc2) ?_
         rintro _ _ rfl
         obtain ⟨⟨hU, hst⟩, hOS'⟩ := abort_inv0 hP (hca hcn) h0 hnf2 hO2 .cancelled
-        exact .inr (.inl ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG⟩)
-    · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
+        exact .inr (.inl ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG,
+          hMF.trans hOS'.2.2.2 hBG.2.2.1⟩)
+    · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
       pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl

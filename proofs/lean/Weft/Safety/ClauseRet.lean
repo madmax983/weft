@@ -384,9 +384,30 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hs'c, dropConts_get]
     simp only [hjk, false_and, ↓reduceIte]
     exact hr'
+  -- The timeout marks: the frames of the unwinding are frames of the continuation.
+  have hmf : MarkFrom s s' := by
+    have hc' : contFrames s' = [] := by unfold contFrames; rw [hs'c]; exact hnf1.frames
+    have hin : ∀ w ∈ W, w ∈ flatU (s.frames ++ contFrames s) :=
+      fun w hw => mem_flatU.mpr (.inl (hWs w (List.mem_cons_of_mem _ hw)))
+    refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl ?_)
+    · rw [hc', List.append_nil, hs'f] at hw
+      rcases mem_flatU.mp hw with hw | ⟨fs1, ds, a1, p1, xs1, hu, hm⟩
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inr (.inl rfl)
+        · exact .inr (.inr (hin w (List.mem_append_right _ hw)))
+      · rcases List.mem_cons.mp hu with hu | hu
+        · simp only [SFrame.unwind.injEq] at hu
+          rw [hu.1] at hm
+          exact .inr (.inr (hin w (List.mem_append_left _ hm)))
+        · exact .inr (.inr (mem_flatU.mpr (.inr ⟨fs1, ds, a1, p1, xs1,
+            hWs _ (List.mem_cons_of_mem _ (List.mem_append_right _ hu)), hm⟩)))
+    · have e : s'.expired = s.expired := by
+        rw [← hs']; show (endState _ _).expired = _; rw [endState_eq]; rfl
+      rw [e]; exact hx
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_, hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc⟩
+      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc⟩,
+      hmf⟩
     rotate_right
     · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
       unfold ClauseDone
@@ -490,7 +511,8 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact ⟨keeps_of_eq (hsh x hxb), by rw [hcapt]; exact hx⟩
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
-      linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_, bgKeep_of_calmP hkc hcm⟩
+      linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_, bgKeep_of_calmP hkc hcm,
+      markFrom_top hfr hxs hcm.conts.frames hcm.expired⟩
     · exact (hO w hw y x hy).2 (.code g) hgs l ((cellOf_code g l x).mpr (e ▸ hbc))
     · rw [hxs, hcm.conts.frames] at hw
       rcases List.mem_append.mp hw with hw | hw
@@ -580,11 +602,11 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
     (he : ¬ UnwDEnd s) :
     Safe (step env) s fun _ s' =>
-      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' := by
+      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
     fun pre e => he ⟨v, g, fs, pre, e⟩) ?_
-  rintro _ s' ⟨hU', hS, hRK⟩
+  rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
@@ -599,7 +621,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   refine ⟨⟨⟨v, g, fs, b, bd, l, n, k, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct hS.scopesLe, ?_, fun p hp => by rw [hnid]; exact hid p hp,
-    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others, hRK.bg hS⟩
+    hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)

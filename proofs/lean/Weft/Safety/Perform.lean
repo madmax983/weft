@@ -535,13 +535,29 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         cases cap <;> simp only [TermKind.initOps, capOps, operandsInit, run_append, List.nil_append] <;> rfl
       rw [hkd, hio]
       exact inv_move h1 ⟨_, rfl⟩ hf1c hf1e hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl) hf1h
+    have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
+        w ∈ s.frames ++ contFrames s := fun w hw => by
+      rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+    -- The timeout marks: the frames of the new continuation were frames of the stack.
+    have hmf : MarkFrom s R := by
+      have hRx : R.expired = s.expired :=
+        congrArg (fun v => v.2.2.2.2.2.2.2.2) (hRS.2.2.1.trans (hSn.2.1.trans _hcm1.1))
+      refine markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))
+      rw [hRf, hcfR] at hw
+      simp only [List.cons_append, List.mem_cons, List.mem_append,
+        List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl | rfl | hw | rfl | hw | rfl
+      · exact .inl rfl
+      · exact .inl rfl
+      · exact .inl rfl
+      · exact .inr (hIn _ (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))
+      · exact .inl rfl
+      · exact .inr (hIn _ (List.mem_append_left _ hw))
+      · exact .inl rfl
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
-        (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, hcapk, hctR, hRn,
-        hcdR, hscR⟩
-      have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
-          w ∈ s.frames ++ contFrames s := fun w hw => by
-        rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+        (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
+        hcdR, hscR⟩, hmf⟩
       rw [hRf, hcfR] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -656,8 +672,8 @@ def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
 values, `Others` holds after the step, and the background facts of their stacks
 keep (`BgKeep`). -/
 theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
-    OthersKept s s' ∧ Others s' ∧ BgKeep s s' :=
-  ⟨h.1, hO.step' h.1 h.2.1 hs.taskFrames, h.2.2⟩
+    OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
+  ⟨h.1, hO.step' h.1 h.2.1 hs.taskFrames, h.2.2.1, h.2.2.2⟩
 
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
@@ -672,7 +688,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s) :
     Safe (step env) s fun _ s' =>
-      (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
+      (StackInv env tys B ann s' ∧ Steady s s') ∧
+        (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s') := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT
@@ -714,16 +731,17 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
       · -- An expired timeout fires after the resume (U5b.2a).
         have hO4 := others_ok hO h.1.2 h.1.1.2
+        have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
         obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
         obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
         exact ⟨⟨.inr (.inr (.inr (.inr hT))), h.1.1.2.trans hst.steady⟩,
-          ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2⟩, .inr (.inr (.inr hT))⟩
+          ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
-      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩, haa⟩)),
-        h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg h.2.1⟩,
+      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1]; exact hks⟩,
+        haa⟩)), h.2.1.steady⟩, ⟨h.2.2.2.others, unwInvR_others h.1, h.2.2.2.bg h.2.1, h.2.2.1⟩,
         .inl h.2.1.flow⟩
   · by_cases hE : UnwDEnd s
     · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hso) ?_
@@ -731,21 +749,21 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       rotate_right
       · -- An expired timeout fires after the end of the unwinding (U5b.2a).
         exact ⟨⟨.inr (.inr (.inr (.inr h.1.1.1))), h.1.1.2⟩, h.1.2, .inr (.inr (.inr h.1.1.1))⟩
-      · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
-          .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩)⟩
+      · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩,
+          .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).
         exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr (.inl ⟨h.1, h.2.1.1⟩))⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩,
-        .inl h.1.2.flow⟩
+      exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩,
+        ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout (U5b, U5c).
     by_cases hE : UnwTEnd s
     · exact safe_mono _ s _ _ (unwT_end env tys B s hT hE t ht) fun _ _ h =>
         ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE) fun _ _ h => ?_
       obtain ⟨_, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩,
-        .inl h.1.2.flow⟩
+      exact ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩,
+        ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
 
 end Weft.Safety
