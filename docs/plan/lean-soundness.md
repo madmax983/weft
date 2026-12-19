@@ -2614,6 +2614,8 @@ a sleep and then the deadline; after the timeout, `c.join()` got the unit, and t
 run stopped with "this value has no method `join`". The fix (both machines): the start
 of a quantum takes the wake value before `checkInterrupt`. `diff-run` cannot run the
 program (the Lean machine has no `sim.clock.advance`); the interpreter test runs it.
+The case is a named test block of the file (not `main`, which the corpus tests do not
+run when a file has tests), so the test fails if the old wake handling comes back.
 
 **As built (U5b.2c part 2, 2026-12-19).** `SchedEq` has the field `expired`. The second
 case of `TaskSt` (a ready sleeper) holds `WokeVal S t.wake` (`Sched.lean`): the unit of

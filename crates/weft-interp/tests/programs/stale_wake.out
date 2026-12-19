@@ -1,3 +1,6 @@
 b caught: timeout
 b joined: 42
+test a stale wake value does not go to a later join: ok
+b caught: timeout
+b joined: 42
 test control: the deadline wakes the task, no wake value: ok

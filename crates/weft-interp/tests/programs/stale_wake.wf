@@ -2,7 +2,7 @@
 // sleep and then the deadline. The task starts with a wake value and a passed
 // deadline: the deadline wins. Then the task joins a child. The old wake value
 // must not go to the join.
-fn main() / io {
+test "a stale wake value does not go to a later join" {
     sim.run(seed: 1) {
         scope { s =>
             let b = s.spawn(|| {
