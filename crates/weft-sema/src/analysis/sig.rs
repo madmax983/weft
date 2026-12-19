@@ -547,27 +547,30 @@ pub fn count_parts(s: &mut Summary, inf: &Inferred) {
         .filter(|e| !inf.under_two.contains(*e))
         .cloned()
         .collect();
-    s.perform_order = inf
+    // Group the operations by effect in one pass over each set: a filter
+    // of each set for each effect is quadratic in the number of effects.
+    let mut orders: BTreeMap<&String, super::summary::OpOrder> = inf
         .named
         .iter()
         .filter(|e| !inf.unordered.contains(*e))
-        .map(|e| {
-            let ops = |set: &BTreeSet<(String, u32)>| {
-                set.iter()
-                    .filter(|(f, _)| f == e)
-                    .map(|&(_, op)| op)
-                    .collect()
-            };
-            (
-                e.clone(),
-                super::summary::OpOrder {
-                    first: ops(&inf.firsts),
-                    lead: ops(&inf.leads),
-                    follow: ops(&inf.follows),
-                },
-            )
-        })
+        .map(|e| (e, super::summary::OpOrder::default()))
         .collect();
+    for (f, op) in &inf.firsts {
+        if let Some(o) = orders.get_mut(f) {
+            o.first.insert(*op);
+        }
+    }
+    for (f, op) in &inf.leads {
+        if let Some(o) = orders.get_mut(f) {
+            o.lead.insert(*op);
+        }
+    }
+    for (f, op) in &inf.follows {
+        if let Some(o) = orders.get_mut(f) {
+            o.follow.insert(*op);
+        }
+    }
+    s.perform_order = orders.into_iter().map(|(e, o)| (e.clone(), o)).collect();
     s.perform_once = inf
         .named
         .iter()

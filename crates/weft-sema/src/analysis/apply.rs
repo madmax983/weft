@@ -1857,6 +1857,18 @@ pub fn main(
         // no effect leaves the code that aborts, and no clause resumes it.
         return Ok(changed);
     }
+    // The effects whose performs are the only aborts of the callee. `None`:
+    // the callee can abort in other ways too. Find them one time for the
+    // call, not one time for each effect (a ring of n functions has n
+    // effects and n aborts in each summary).
+    let abort_by: Option<BTreeSet<&String>> = sum
+        .aborts
+        .iter()
+        .map(|a| match a {
+            super::summary::Abort::Perform(q) if q.cap == CapIface::Row => Some(&q.effect),
+            _ => None,
+        })
+        .collect();
     for pf in &sum.performs {
         match pf.cap {
             CapIface::Row => {
@@ -1870,16 +1882,7 @@ pub fn main(
                     twice: sum.perform_twice.contains(&pf.effect),
                     early: sum.perform_early.contains(&pf.effect),
                     order: sum.perform_order.get(&pf.effect).cloned(),
-                    abort_by: sum
-                        .aborts
-                        .iter()
-                        .map(|a| match a {
-                            super::summary::Abort::Perform(q) if q.cap == CapIface::Row => {
-                                Some(q.effect.clone())
-                            }
-                            _ => None,
-                        })
-                        .collect(),
+                    abort_by: abort_by.as_ref().map(|by| keep_abort_by(by, &pf.effect)),
                 };
                 cx.hx
                     .perform_counts
@@ -2004,11 +2007,48 @@ pub(crate) fn check_args(
 /// The result of a check.
 type R = Result<(), AlphaError>;
 
+/// The part of `by` (the effects whose performs are the only aborts of a
+/// callee) that `SiteCount::abort_by` keeps for the count of `effect`: the
+/// effect if `by` has it, and one other effect of `by` if there is one.
+///
+/// The checker uses only two things of the set: it has an effect, and it
+/// has an effect other than the effect of the count
+/// (`factgen::handlers::aborts_after_run`). This part keeps both, also
+/// after `SiteCount::add`. A full copy for each effect of a callee is a
+/// time and a size that is quadratic in the number of effects.
+fn keep_abort_by(by: &BTreeSet<&String>, effect: &String) -> BTreeSet<String> {
+    let own = by.get(effect).map(|&e| e.clone());
+    let other = by.iter().find(|&&e| e != effect).map(|&e| e.clone());
+    own.into_iter().chain(other).collect()
+}
+
 #[cfg(test)]
 mod kept_tests {
     #![allow(clippy::unwrap_used)]
-    use super::may_invalidate;
+    use super::{keep_abort_by, may_invalidate};
+    use std::collections::BTreeSet;
     use weft_facts::{FnFacts, RootKind, Step, StepKind};
+
+    /// The part of the aborts of a callee for the count of an effect keeps
+    /// the effect and one other effect: the two facts that
+    /// `aborts_after_run` uses.
+    #[test]
+    fn the_abort_part_keeps_the_effect_and_one_other() {
+        let names: Vec<String> = ["A", "B", "C"].iter().map(|x| (*x).to_owned()).collect();
+        let all: BTreeSet<&String> = names.iter().collect();
+        let a = "A".to_owned();
+        let d = "D".to_owned();
+        let got = keep_abort_by(&all, &a);
+        assert_eq!(got.len(), 2);
+        assert!(got.contains("A"));
+        assert!(got.iter().any(|f| f != "A"));
+        let got = keep_abort_by(&all, &d);
+        assert_eq!(got.len(), 1);
+        assert!(!got.contains("D"));
+        let only = BTreeSet::from([&a]);
+        assert_eq!(keep_abort_by(&only, &a), BTreeSet::from(["A".to_owned()]));
+        assert!(keep_abort_by(&BTreeSet::new(), &a).is_empty());
+    }
 
     const ELEM: Step = Step {
         kind: StepKind::Elem,

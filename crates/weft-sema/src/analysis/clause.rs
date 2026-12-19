@@ -82,7 +82,9 @@ pub struct SiteCount {
     /// follow.
     pub order: Option<super::summary::OpOrder>,
     /// The effects whose performs are the only aborts of the node. `None`:
-    /// the node can abort in other ways too.
+    /// the node can abort in other ways too. For a callee, the set keeps
+    /// only the effect of the count and one other effect
+    /// (`apply::keep_abort_by`).
     pub abort_by: Option<BTreeSet<String>>,
 }
 
