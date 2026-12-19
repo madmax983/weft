@@ -17244,6 +17244,61 @@ soundness gap 0; the effects model rejects 215 bodies. Only program 273
 brings in bodies (20 to borrowing, 18 to effects and both, 4 functions).
 0 disagreements.
 
+### The proof gap of the clause values (as built)
+
+The differential test `crates/weft-cli/tests/clause_values.rs` makes 5103
+programs. A second test there runs the proof certificates on each of them
+(`weft_check::proof::coverage`) and counts the bodies with no proof whose
+function the checker accepts (`GapClass`). The count must not grow
+(`GAP_BODIES`). The first count was 265 bodies, each in `case` of a clean
+program:
+
+| reason | bodies |
+|---|---|
+| an abort path that ends a linear value | 111 |
+| a linear value that another body shares | 105 |
+| a linear value of a handled body and its site | 48 |
+| a value that a local handler spares | 1 |
+
+The changes of the effects glue (`factgen::eff_embed`), each behind the
+guard of the check on the mirror (if the check fails, the body is out with
+the reason of before):
+
+- `unwound_at` at a node of the normal path (a clause that moves the value
+  and gives the variable an empty value, `Settle::unwinds`): the chain
+  consumes the value after the abort point of the node. A handled body
+  with such a node takes the value (a parameter of its frame); if the body
+  is then out, the glue tries again with no such parameter. The check of
+  the values that a stopped abort keeps takes the value as ended there.
+- An overwrite of a value at a node of another body (a clause that a
+  callee can run zero times or once binds the value of the site) is a
+  fact of that body, as a binding there is.
+- An edge from a path where a linear value is not live (the variable
+  holds `None`) into a join where it can be live acquires the value
+  (`live_linear` is a may analysis). Before, a plain function such as
+  `let t: Option<Tx> = None; if c { t = Some(begin(2)) }; eat(t)` was a
+  disagreement: the checker accepts it, the mirror failed. A `handle` that
+  moves such a value into its handled body acquires it first.
+- A value of a frame around that a node of a handled body only binds (no
+  move, no end in the handled body) is acquired by the frame around after
+  the call of the handled body (`Frame::lifts`). A binding of an empty value
+  there needs no slot.
+- Last, a value that a local handler spares at a node of its own frame:
+  the mirror with no frames for the handlers counts it at the suspension.
+
+The glue makes only mirrors; the verified checks (`eff_check`,
+`eff_refines`, `eff_moves_rest`) decide. So no Verus change and no
+mutation. The gap of the clause values is now 2: two `seqfail` cases
+where the clause of `one` gives `t` a new value and the clause of `two`
+gives it an empty value, in a handled body that a clause of `Fail` stops.
+The value is live and ends in the handled body, and the abort to the
+`Fail` clause can keep it live after the `handle`.
+
+Program 273 has the four clean cases `empty_left`, `renew_from_none`,
+`empty_from_none` and `over_moved`; their 8 bodies are proved. Coverage:
+borrowing 5172, effects 5372, both 4893, functions 2419, the soundness gap
+0; the effects model rejects 215 bodies. 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

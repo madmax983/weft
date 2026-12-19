@@ -1458,15 +1458,39 @@ fn run() {
 ";
 
 /// The clause of `fail` consumes a linear value of the handle site. A
-/// local handler spares the value at the `fail`: the body is out of the
-/// effects fragment. (A clause of an operation that resumes and moves the
-/// value is in.)
-const SHARE: &str = "linear struct Tx { id: u64 }
+/// local handler spares the value at the `fail`. The mirror with no frames
+/// for the local handlers counts it at the suspension, and the effects
+/// proof holds.
+const SPARE: &str = "linear struct Tx { id: u64 }
 fn rollback(tx: Tx) { let Tx(i) = tx }
 fn begin() -> Tx { Tx { id: 1 } }
 fn run() {
     let tx = begin()
     handle Fail { fn fail(m) { rollback(tx) } } in { fail(\"x\") }
+}
+";
+
+/// The clause of `one` gives `t` a new value, and the clause of `two`
+/// gives it an empty value, in a handled body that a clause of `Fail`
+/// stops. The value is live and ends in the handled body, and the abort to
+/// the clause of `Fail` can keep it live after the `handle`: the body is
+/// out of the effects fragment.
+const SHARE: &str = "linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin() -> Tx { Tx { id: 1 } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+effect Ops { fn one(), fn two() }
+fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
+fn run() {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Ops {
+            fn one() { eat(t); t = Some(begin()); resume(()) }
+            fn two() { eat(t); t = None; resume(()) }
+        } in { both_fail() }
+    }
+    eat(t)
 }
 ";
 
@@ -1642,13 +1666,22 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
         "{}",
         out.text
     );
+    let dir = scratch("proof_spare", &[("spare.wf", SPARE)]);
+    let path = format!("{dir}/spare.wf");
+    let out = cmd(&["check", "--proof-coverage", &path]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains("proof: `run`: proved: 2 of 2 bodies"),
+        "{}",
+        out.text
+    );
     let dir = scratch("proof_share", &[("share.wf", SHARE)]);
     let path = format!("{dir}/share.wf");
     let out = cmd(&["check", "--proof-coverage", &path]);
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `run`: unproved: 1 of 2 bodies (borrowing 2, effects 1); body 0: effects: a value that a local handler spares"
+            "proof: `run`: unproved: 3 of 4 bodies (borrowing 4, effects 3); body 0: effects: a linear value of a handled body and its site"
         ),
         "{}",
         out.text
@@ -1656,7 +1689,7 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
     let out = cmd(&["check", "--json", "--proof-coverage", &path]);
     assert!(
         out.text.contains(
-            "\"unproved\":{\"body\":0,\"certificate\":\"effects\",\"kind\":\"outside\",\"reason\":\"a value that a local handler spares\"}"
+            "\"unproved\":{\"body\":0,\"certificate\":\"effects\",\"kind\":\"outside\",\"reason\":\"a linear value of a handled body and its site\"}"
         ),
         "{}",
         out.text
@@ -1671,7 +1704,7 @@ fn require_proof_refuses_a_body_with_no_effects_proof_with_w0709() {
     assert_eq!(out.code, 1, "{}", out.text);
     assert!(
         out.text.starts_with(
-            "error[W0709]: `run` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (a value that a local handler spares)"
+            "error[W0709]: `run` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (a linear value of a handled body and its site)"
         ),
         "{}",
         out.text
