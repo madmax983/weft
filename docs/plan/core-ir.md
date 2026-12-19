@@ -17373,6 +17373,72 @@ the stop. A design of the model change for it:
   the return of the body and at the new unwinder step, and `progress` for
   that step.
 
+### A value of the site that the handled body moves across a stop (as built)
+
+This closes the limit above. The handled body itself gives a value of the
+site a new value and moves it, with an abort point between them that a
+clause stops. For example: `t = Some(begin()); maybe(c); eat(t); t = None`
+in the handled body, and `eat(t)` after the `handle`.
+
+The design above changes the model: a kept value goes back to the site at
+the stop. The measurement shows that this change is not necessary. At
+such a stop the checker needs `on abort` for the value, as for a value
+that the abort ends (W0602: `keptraw_live_in_consume`, `keptraw_renew_in_consume` and
+`keptraw_pre_in_consume` of `crates/weft-cli/tests/clause_values.rs` are
+false positives of the checker, with no fault of the oracle). So the
+model can unwind the value at the stop, as it does now: the mirror needs
+`on abort` at the same nodes as the checker. The site then acquires the
+value after the call of the handled body (`Frame::lifts`), as it does for
+a value that a clause binds. The glue makes only mirrors; the verified
+check (`eff_check`) and the validation (`eff_refines`) decide. So no Verus
+change and no new mutation: the counts of `proofs/link`, `proofs/effects`
+and `weft-verified` do not change.
+
+The glue changes (`crates/weft-sema/src/factgen/eff_embed.rs`):
+
+- `kept_by_stop` gives the values that a stop keeps, not an error: the
+  frame with the value as a parameter, the handled body of the site of
+  the stop, and the value. The frame around that handled body acquires the
+  value after its call (`Frame::lifts`, `lift_at`): the frame of the value,
+  or a handled body between them that has the value as a parameter (a
+  stop to a nested `handle`). If no such frame has a slot for the value,
+  the body is out ("a value of the site that a stopped abort keeps"). If
+  the check of the mirror fails, the body is out with that reason.
+- `prune_lifts`: a value that the `handle` moves into the handled body
+  stays in `Frame::lifts` only if the site gets it back: a stop keeps it,
+  or it is live at the end of the handled body. Else the site does not
+  acquire it (for example, the handled body moves it before the stop and
+  gives it `None` at the end).
+- The liveness of the frame of the site (`frame_flow`): a lifted value is
+  live after the node of the `handle`, also when the `handle` moves it.
+- At the end of the handled body, the chain consumes each live value that
+  the site gets back.
+- A new value of a parameter of a handled body first consumes the value
+  that the site acquired for an empty variable (`None` before the
+  `handle`).
+
+The cases (`kept_cases` of `clause_values.rs`, 40 programs): the value is
+live at the stop (`live`), empty again before the stop (`gone`), moved
+before the stop (`moved`), live before the `handle` and at the end
+(`renew`), or live before the `handle` and moved after the stop (`pre`); a
+handler of `Fail` stops the abort (`in`), or a handler of
+`Stop` stops it and an abort of `fail` leaves the function (`past`); the
+site consumes the value or leaves it; with `Tx` and with `Raw`. Before the
+change: 0 holes, and 18 bodies in the gap (`live`, `renew` and `pre` with
+"a value of the site that a stopped abort keeps", `gone` and `moved` with
+"a linear value of a handled body and its site"). After the change: 0
+holes and 0 bodies in the gap. The regression test is
+`a_value_that_a_handled_body_makes_live_and_moves_across_a_stop_is_in_the_fragment`
+(`crates/weft-check/tests/eff_embed.rs`), with a stop to a nested
+`handle` (`nested`).
+
+No program of the corpus has this shape. The corpus counts do not change:
+borrowing 5172, effects 5372, both 4893, functions 2419, the soundness gap
+0; the effects model rejects 215 bodies. 0 disagreements. The floors of
+`crates/weft-check/tests/proof_coverage.rs` are these exact counts. The
+full set of the clause values (5143 programs) has 0 holes and 0 bodies in
+the gap.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

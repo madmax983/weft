@@ -22,6 +22,10 @@
 //! that the checker rejects and that the oracle runs with no fault (false
 //! positives): that count need not be 0.
 //!
+//! The test also makes the cases of `KEPT_BODIES`: the handled body itself
+//! gives `t` a new value and moves it, with an abort point that a clause
+//! stops (`kept_cases`).
+//!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
 //! A body with no proof whose function the checker accepts is in the
@@ -77,6 +81,8 @@ linear struct Raw { id: u64 }
 fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
 fn raw(n: u64) -> Raw { Raw { id: n } }
 fn peek_raw(o: &Option<Raw>) -> bool { match o { Some(x) => true, None => false } }
+fn fail_if(c: bool) / fail { if c { fail(\"x\") } }
+fn stop_if(c: bool) / Stop { if c { stop() } }
 ";
 
 /// The value of `t` before the `handle`.
@@ -286,6 +292,99 @@ fn cases() -> Vec<Case> {
                             runs: runs.clone(),
                         });
                     }
+                }
+            }
+        }
+    }
+    out.extend(kept_cases());
+    out
+}
+
+/// The cases where the handled body itself (not a clause) gives `t` a new
+/// value and moves it, with an abort point that a clause can stop: the
+/// name, the value of `t` before the `handle` and the code of the handled
+/// body. `STOP` is the abort point that a clause stops, and `PAST` an abort
+/// point that leaves the function (only in the cases with a `Stop` handler).
+const KEPT_BODIES: [(&str, &str, &str); 5] = [
+    // `t` is live at the stop.
+    (
+        "live",
+        "none",
+        "t = Some(begin(2)); STOP; PAST; eat(t); t = None",
+    ),
+    // `t` is empty again before the stop.
+    (
+        "gone",
+        "none",
+        "t = Some(begin(2)); eat(t); t = None; STOP; PAST",
+    ),
+    // `t` is moved before the stop.
+    (
+        "moved",
+        "none",
+        "t = Some(begin(2)); eat(t); STOP; PAST; t = None",
+    ),
+    // `t` is live before the `handle`, and live at the stop and at the end.
+    ("renew", "live", "eat(t); t = Some(begin(2)); STOP; PAST"),
+    // `t` is live before the `handle` and at the stop, and the handled body
+    // moves it after the stop.
+    ("pre", "live", "STOP; PAST; eat(t); t = None"),
+];
+
+/// The cases of [`KEPT_BODIES`]: a handler of `Fail` that stops the abort
+/// of `fail_if(c)` (`in`), or a handler of `Stop` that stops the abort of
+/// `stop_if(c)`, with an abort of `fail_if(d)` past the function (`past`:
+/// `main` handles it). The site consumes `t` after the `handle`, or leaves
+/// it. Each case also runs with `Raw`, a type with no `on abort`.
+fn kept_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (bname, init, body) in KEPT_BODIES {
+        for past in [false, true] {
+            for (aname, after) in [("consume", "eat(t)"), ("leave", "")] {
+                for raw in [false, true] {
+                    let (wrap, row, handled) = if past {
+                        let b = body
+                            .replace("STOP", "stop_if(c)")
+                            .replace("PAST", "fail_if(d)");
+                        (
+                            Wrap::FailOut,
+                            " / fail",
+                            format!("handle Stop {{ fn stop() {{ print(1) }} }} in {{ {b} }}"),
+                        )
+                    } else {
+                        let b = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
+                        (
+                            Wrap::Plain,
+                            "",
+                            format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ {b} }}"),
+                        )
+                    };
+                    let init = if init == "live" {
+                        "let t = Some(begin(1))"
+                    } else {
+                        "let t: Option<Tx> = None"
+                    };
+                    let code = format!(
+                        "fn case(c: bool, d: bool){row} {{\n    {init}\n    {handled}\n    {after}\n}}\n"
+                    );
+                    let mut runs = Vec::new();
+                    for c in [true, false] {
+                        for d in [true, false] {
+                            if past || d {
+                                runs.push((c, d));
+                            }
+                        }
+                    }
+                    out.push(Case {
+                        name: format!(
+                            "kept{}_{bname}_{}_{aname}",
+                            if raw { "raw" } else { "" },
+                            if past { "past" } else { "in" }
+                        ),
+                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        wrap,
+                        runs,
+                    });
                 }
             }
         }

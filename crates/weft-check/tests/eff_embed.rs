@@ -1425,6 +1425,168 @@ fn main() {
     );
 }
 
+/// A linear value of the site that the handled body itself gives a new
+/// value and moves, with an abort point between them that a clause stops
+/// (`kept_by_stop` of the glue). The `handle` moves the value into the
+/// handled body, so the mirror unwinds it at the stop: the checker also
+/// needs `on abort` for it there (W0602). The site acquires the value
+/// after the call of the handled body (`Frame::lifts`), and the handled
+/// body gives a live value back at its end. A new value in the handled
+/// body first ends the value that the site acquires for an empty variable.
+///
+/// - `live`: `t` is live at the stop, and the handled body consumes it
+///   after the stop. The site consumes `t` after the `handle`: the body is
+///   in.
+/// - `renew`: `t` is live before the `handle`, and the handled body gives
+///   it a new value before the stop and keeps it to its end: the body is
+///   in.
+/// - `gone`: the handled body consumes `t` before the stop, and the site
+///   leaves it: the body is in.
+/// - `past`: as `live`, with a handler of `Stop` that stops the abort, and
+///   an abort past the function while `t` is live: the body is in.
+/// - `pre`: `t` is live before the `handle` and at the stop, and the
+///   handled body moves it after the stop: the body is in.
+/// - `nested`: the stop is to a site inside the handled body that gives
+///   `t` its value. That handled body gets `t` back after the inner
+///   `handle`, and gives it back to the site at its end: the body is in.
+/// - The guards: in `raw_live` the value has no `on abort` (W0602, a false
+///   positive of the checker: the stop does not end the value); in `left`
+///   the site does not consume `t` after the `handle` (W0601). The checker
+///   and the check reject both.
+#[test]
+fn a_value_that_a_handled_body_makes_live_and_moves_across_a_stop_is_in_the_fragment() {
+    let src = "linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+linear struct Raw { id: u64 }
+fn raw(n: u64) -> Raw { Raw { id: n } }
+fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+effect Stop { fn stop() }
+fn fail_if(c: bool) / fail { if c { fail(\"x\") } }
+fn stop_if(c: bool) / Stop { if c { stop() } }
+fn live(c: bool) {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(begin(2))
+        fail_if(c)
+        eat(t)
+        t = None
+    }
+    eat(t)
+}
+fn renew(c: bool) {
+    let t = Some(begin(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        eat(t)
+        t = Some(begin(2))
+        fail_if(c)
+    }
+    eat(t)
+}
+fn gone(c: bool) {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(begin(2))
+        eat(t)
+        t = None
+        fail_if(c)
+    }
+}
+fn past(c: bool, d: bool) / fail {
+    let t: Option<Tx> = None
+    handle Stop { fn stop() { print(1) } } in {
+        t = Some(begin(2))
+        stop_if(c)
+        fail_if(d)
+        eat(t)
+        t = None
+    }
+    eat(t)
+}
+fn pre(c: bool) {
+    let t = Some(begin(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        fail_if(c)
+        eat(t)
+        t = None
+    }
+    eat(t)
+}
+fn nested(c: bool) {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(begin(2))
+        handle Stop { fn stop() { print(1) } } in {
+            stop_if(c)
+            eat(t)
+            t = None
+        }
+    }
+    eat(t)
+}
+fn raw_live(c: bool) {
+    let t: Option<Raw> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(raw(2))
+        fail_if(c)
+        eat_raw(t)
+        t = None
+    }
+    eat_raw(t)
+}
+fn left(c: bool) {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(begin(2))
+        fail_if(c)
+        eat(t)
+        t = None
+    }
+}
+fn main() {
+    live(true)
+    renew(true)
+    gone(true)
+    handle Fail { fn fail(m) { print(m) } } in { past(true, false) }
+}
+";
+    // The mutations run on each body but `gone`: in `gone` the value is
+    // never live in the frame of the site (the site acquires it for the
+    // `handle` only), so a loss of its slot there loses no fact.
+    let mut mu = [(0, 0); 15];
+    let (a, b) = (
+        src.find("fn gone(").expect("`gone` is in the source"),
+        src.find("fn past(").expect("`past` is in the source"),
+    );
+    let no_gone = format!("{}{}", &src[..a], &src[b..]).replace("    gone(true)\n", "");
+    let vs = verdicts("t.wf", &no_gone, Some(&mut mu));
+    let all = verdicts("t.wf", src, None);
+    let entry = |f: &str| {
+        all.iter()
+            .find(|(n, _)| n == f)
+            .map(|(_, v)| v)
+            .expect("the function has a body")
+    };
+    for f in ["live", "renew", "gone", "past", "pre", "nested"] {
+        assert_eq!(entry(f), &Verdict::Accepted, "`{f}`");
+    }
+    assert!(vs.iter().all(|(n, _)| n != "gone"));
+    for f in ["raw_live", "left"] {
+        assert!(
+            matches!(entry(f), Verdict::Rejected | Verdict::Out(_)),
+            "`{f}`: {:?}",
+            entry(f)
+        );
+    }
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
+
 /// The handlers whose clauses only resume, on the effects mirror. A local
 /// handler spares the values outside its handled body (`spared_at`). When
 /// the mirror of a body fails for that reason, the handled body of each such
