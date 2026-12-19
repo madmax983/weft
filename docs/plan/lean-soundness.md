@@ -2741,6 +2741,36 @@ handler of the program passes `tmClauseB` (`ClauseOk`, one text parameter,
 corpus, 13 have a body that can not abort (10 of them for linear locals: they need
 `on abort`, U5f) and 9 a closure body out of the fragment.
 
+**Design of U5f (2026-12-19).** `on abort` in an unwinding. The machine facts are in
+the design notes for the rest of stage U above. Steps:
+
+- U5f.1 (done). The argument of an `on abort` function is `.strct a fs none`: a value of
+  the linear shape with no id. `ValOk (.lin a ks)` does not ask for an id. Only two
+  lemmas read the id: the kind uniqueness (`valOk_uniq_unique` now takes both shapes
+  unique; `valOk_uniq_to` moves a value of a unique shape to the other shape) and
+  `consume_step` (a `Consume` of a struct with no id does nothing).
+- U5f.2. A `Chain` base for an unwinding: `.unwind fs ab after pre kids :: rest` under
+  code frames is the base of the code stack of an `on abort` function. The base holds
+  the invariant of the unwinding in the state with only its frames (as `atG` of
+  `UnwTHS`), and the body of the bottom frame is the `on abort` body (its result is the
+  unit, which `deliver` drops at the unwinding). `chain_keep` and the frame rules must
+  keep the cells of the frames inside the unwinding: their keep hypotheses go over
+  `flatU` of the frames (the same list for code frames).
+- U5f.3. The `Return` of the bottom frame of that stack: `deliver` drops the unit at the
+  unwinding, and the state has `UnwInvR` again (a new outcome of `stack_return` and
+  `stack_last`). Interrupts do not fire on that stack (`defers`), so `sleep` and the
+  other fire sites have no fire outcome there.
+- U5f.4. The producer. `FramesU.each` allows a cell with a live linear struct with
+  data fields whose type has an `on abort` function of the fragment (`OnAbOk`).
+  `unwindFrame` takes it out (`extractLinear`), marks it aborted (`abortFound`) and adds
+  it to the list `ab` of the unwinding; `AbOk` is the invariant of that list (aborted
+  id, `OnAbOk`, data fields). `unwindStep` with `ab = v :: more` runs `runOnAbort`: a
+  new code frame of the `on abort` body with the argument with no id, on the base of
+  U5f.2.
+- U5f.5. Checks: `onAbB` (the `on abort` body is in `bs`, one parameter of the linear
+  shape, the result is the unit), `unwL` allows a linear local whose type passes it.
+  Mutations for each check.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
