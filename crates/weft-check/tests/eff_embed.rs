@@ -1345,6 +1345,10 @@ fn stopped_aborts_are_in_the_fragment() {
 /// - The guards: in `raw` the value has no `on abort`, so an abort past the
 ///   function cannot finish it (W0602); in `left` the site does not consume
 ///   `t` after the `handle` (W0601). The checker and the check reject both.
+///
+/// The callee can fail between `one` and `two`, so the abort is at `Main`
+/// of the call while `t` is live. (For a callee that fails only after both
+/// runs, see `a_value_that_the_runs_end_before_a_stop_is_in_the_fragment`.)
 #[test]
 fn a_value_that_a_stopped_handled_body_makes_live_and_ends_is_in_the_fragment() {
     let src = "linear struct Tx { id: u64 }
@@ -1356,7 +1360,8 @@ linear struct Raw { id: u64 }
 fn raw(n: u64) -> Raw { Raw { id: n } }
 fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
 effect Ops { fn one(), fn two() }
-fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
+fn fail_if(c: bool) / fail { if c { fail(\"x\") } }
+fn both_fail() / Ops, fail { one(); fail_if(true); two(); fail(\"x\") }
 fn renew() {
     let t: Option<Tx> = None
     handle Fail { fn fail(m) { print(m) } } in {
@@ -2126,4 +2131,45 @@ fn main() {}
         mu.iter().all(|m| m.0 == m.1),
         "a mutation that the check does not see: {mu:?}"
     );
+}
+
+/// A value of the site that the clause of `one` makes live and the clause of
+/// `two` ends, in a handled body that a clause of `Fail` stops, and the
+/// site does not consume it after the `handle`. The callee fails only after
+/// both runs (an abort edge from `Ret`, `Summary::perform_twice_early`), so
+/// `t` is `None` at the stop: the checker accepts the body, and it has a
+/// proof.
+///
+/// The test does not count the mutations. The facts keep `t` live at no
+/// node of the frame of the site. Thus a loss of `t` in that frame (an
+/// erased value, a wrong `on abort`) changes no fact that `eff_refines`
+/// reads, and the validation cannot find it. The mirror stays a proof of
+/// the facts.
+#[test]
+fn a_value_that_the_runs_end_before_a_stop_is_in_the_fragment() {
+    let src = "linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+effect Ops { fn one(), fn two() }
+fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
+fn left_empty() {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+    handle Ops {
+        fn one() { eat(t); t = Some(begin(2)); resume(()) }
+        fn two() { eat(t); t = None; resume(()) }
+    } in { both_fail() }
+    }
+}
+fn main() { left_empty() }
+";
+    let vs = verdicts("t.wf", src, None);
+    let v = vs
+        .iter()
+        .find(|(n, _)| n == "left_empty")
+        .map(|(_, v)| v)
+        .expect("the function has a body");
+    assert_eq!(v, &Verdict::Accepted);
 }

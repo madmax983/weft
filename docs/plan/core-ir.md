@@ -17439,6 +17439,124 @@ borrowing 5172, effects 5372, both 4893, functions 2419, the soundness gap
 full set of the clause values (5143 programs) has 0 holes and 0 bodies in
 the gap.
 
+### An abort from `Ret` of a call whose callee fails after the runs (track P)
+
+The differential test `crates/weft-cli/tests/clause_values.rs` found false
+positives where a callee performs the operations of a local handler and
+then fails (`seqfail`, `seqfailout`). The abort of such a call went only
+from `Main`. So each clause of an operation that only follows (it runs at
+`Ret` on the normal path) ran at `Main` too, for the abort
+(`for_abort`). Then `Main` had the change of the first clause and the
+change of the later clause in one node, in no order: for example a move
+of `t` by `one` and a new value by `two` was an overwrite of a live value
+(W0601) and a use after a move (W0302).
+
+The facts now give such a call an abort edge from `Ret`
+(`factgen::handlers::ret_aborts`, `abort_edges_from_ret`): from `Ret` to
+the first node of each abort path of `Main` (its `AbortValue` or
+`FrameEnd` node). A clause of an operation that only follows then does not
+run at `Main` for the abort. The abort sees the state after the first run
+(from `Main`) and the state after the later runs (from `Ret`). The
+conditions:
+
+- each clause of the handler resumes on each path and cannot abort (the
+  callee aborts, not a clause);
+- `Main` goes to `Ret` with no task node between them;
+- the result of the call is a plain value (its binding at `Ret` changes
+  nothing that a rule of an abort reads);
+- each clause of each other handler that runs at the call touches no
+  value of the site (no upvar, no closure environment, no nested body):
+  such a run is at `Main`, but it comes after the runs at `Ret` (the
+  clause of a local `Fail` handler).
+
+A new part of the summary, `Summary::perform_twice_early` (from
+`Inferred::late_two`, `analysis::summarize::aborts_before_two`): the body
+performs the effect two times on each path before it can abort. A
+`perform` of the effect itself does not count as an abort there: the
+user of the part must know that each clause resumes. For such a callee,
+each abort comes after a run at `Main` and a run at `Ret`. Then the abort
+edges from `Main` go, `Ret` is the node that can abort (`may_abort`), and
+a run at `Main` does not make `Main` a node that can abort
+(`Handlers::ret_aborts`, `project`). This holds only if no other handler
+at the call runs at `Ret`.
+
+The effects mirror (`eff_embed`) has a limit here: a value of the site
+that the handled body changes at `Main` and binds at `Ret`, where a clause
+of a local handler stops the abort from `Ret` (a value of the site that a
+stopped abort keeps; for example `one` moves `t` and `two` gives it a new
+value). With the abort edge from `Ret` the checker accepts these bodies,
+but they have no proof. So for an abort to a local handler the edge needs
+`perform_twice_early`, and no clause of an operation that follows assigns
+a value that moves in to an upvar that a clause at `Main` has
+(`follow_binds`, `moves_in`). An abort past the function has no such
+limit.
+
+A hole of main that the new shapes found. The clause of a local `Fail`
+handler that the abort of a call runs is a run at `Main`, as each other
+run there, and the facts give no order to the runs of one node. A use of
+`t` by that clause after a move of `t` by `one` was not a use after a
+move: `none_seqfailpeek_move_none_leave` (the clause of `Fail` reads `t`)
+was clean for the checker and a fault for the oracle. Now each use of a
+value of the site by a clause that can end with no resume is also a use at
+the `AbortValue` node of the abort to its handler (`Handlers::land_uses`).
+This only adds facts.
+
+New shapes of the test (2960 programs): `seqfailpeek` (`both_fail()` in a
+handler of `Fail` whose clause reads `t`), `midfail` and `midfailout`
+(`one(); if c { fail("x") }; two()`), and `seq2fail` and `seq2failout`
+(`one(); two(); two(); fail("x")`). The test has 8230 programs. Before the
+change: 1 hole (above), 746 false positives. After: 0 holes, 691 false
+positives, and 0 bodies in the proof gap.
+
+| shape | before | after |
+|---|---|---|
+| `seqfail` | 70 | 44 |
+| `seqfailout` with `Raw` | 49 | 31 |
+| `twicefailout` with `Raw` | 4 | 1 |
+| `seq2fail` (new) | 46 | 41 |
+| `seq2failout` with `Raw` (new) | 31 | 28 |
+| the shapes of before | 466 | 419 |
+| all | 746 | 691 |
+
+What stays:
+
+- `seqfail`: 35 of the 44 take a reference before the `handle` and read it
+  after (W0301 or W0302 by design, as with no handler). In the other 9,
+  `two` gives `t` a new value that moves in, and `one` has `t`
+  (`follow_binds`). With the edge from `Ret`, 4 of them had no proof (the
+  limit of the mirror above: `move_over` and `empty_over` of a live value,
+  `move_over` of `None`, `empty_renew`). `follow_binds` is syntactic, so it
+  keeps the other 5 out too.
+- `seqfailout` with `Raw`: a clause that gives `t` a new value and then
+  resumes holds a value with no `on abort` across the `resume`, and a
+  `resume` can abort (ADR 0005, by design). A run that moves `t` and gives
+  it `None` ends it with no move (`unwound_at`), and `abort_unhandled` does
+  not read `unwound_at`: a change of the rule.
+- `keptraw_live_in_consume`, `keptraw_renew_in_consume`,
+  `keptraw_pre_in_consume`: a call whose aborts each go to a local handler
+  gives no `spared_at` (only a `perform` does). With `spared_at` at such a
+  call (as for a `perform`, ADR 0005) the checker accepts them, but the
+  mirror needs `on abort` at the stop (the model unwinds the value there),
+  so the 3 bodies have no proof. They need the change of the model of
+  "A value of the site that a stopped handled body ends" (kept slots).
+
+Program 273 has new cases: `call_seq_fails_raw_moves` and
+`call_seq_fails_in_moves` (clean), and `call_seq_fails_in_reads` (W0302,
+the hole above). `call_seq_fails_raw` loses its false W0601.
+
+The losses of the validation (`LOSSES` in `eff_embed.rs`) ask that
+`eff_refines` finds each lost fact. With the edge from `Ret`, a value of
+the site that the runs end before the abort is live at no node of the frame
+of the site. The mirror acquires it there only to move it into the handled
+body. So a loss of it in that frame (an erased value, a wrong `on abort`)
+changes no fact that the validation reads, and the validation cannot find
+it; the mirror stays a proof of the facts. The test of `renew` and `over`
+thus uses a callee that can also fail between `one` and `two` (the abort
+at `Main`, as before). A separate test checks that `left_empty` (the old
+`left`, with `both_fail`) is accepted, with no count of the mutations.
+
+No rule of `spec/weft.dl` changes. No new theorem. No Verus change.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

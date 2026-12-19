@@ -649,6 +649,13 @@ pub struct Summary {
     /// before each abort of the callee.
     pub perform_early: BTreeSet<String>,
     /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body performs two times or more on each path before it can
+    /// abort. A `perform` of the effect itself does not count as an abort
+    /// here. So if each clause of a handler of such an effect at a call
+    /// resumes and cannot abort, the clauses run two times before each
+    /// abort of the callee.
+    pub perform_twice_early: BTreeSet<String>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
     /// are only in the row (issue #187): a closure that the body gives back
     /// or stores performs them when it runs, and the body does not. A call
     /// of the function gives them to the row of the caller, but runs no

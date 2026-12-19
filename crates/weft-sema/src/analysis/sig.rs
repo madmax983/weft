@@ -386,6 +386,7 @@ fn body_worst_case(
         inf.under_two.clone_from(&inf.named);
         inf.unordered.clone_from(&inf.named);
         inf.late.clone_from(&inf.named);
+        inf.late_two.clone_from(&inf.named);
         inf.all_performed = true;
     }
     inf.raises = true;
@@ -530,8 +531,9 @@ fn effect_multi(prog: &crate::Program, e: &str) -> bool {
 /// The counts of the performs of summary `s`, and `no_return`.
 ///
 /// The parts `perform_once`, `perform_sure`, `perform_twice`,
-/// `perform_order` and `perform_early` come from the effects of the row of
-/// `inf` and its parts `again`, `skips`, `under_two`, `unordered`, `late`,
+/// `perform_order`, `perform_early` and `perform_twice_early` come from the
+/// effects of the row of `inf` and its parts `again`, `skips`, `under_two`,
+/// `unordered`, `late`, `late_two`,
 /// `firsts`, `leads` and `follows`. `no_return` comes from `returns`.
 pub fn count_parts(s: &mut Summary, inf: &Inferred) {
     s.no_return = !inf.returns;
@@ -539,6 +541,12 @@ pub fn count_parts(s: &mut Summary, inf: &Inferred) {
         .named
         .iter()
         .filter(|e| !inf.late.contains(*e))
+        .cloned()
+        .collect();
+    s.perform_twice_early = inf
+        .named
+        .iter()
+        .filter(|e| !inf.late_two.contains(*e))
         .cloned()
         .collect();
     s.perform_twice = inf
@@ -626,6 +634,10 @@ pub struct Inferred {
     /// The effects that a path of the body can perform after an abort
     /// point, or not at all (`Summary::perform_early` has the others).
     pub late: BTreeSet<String>,
+    /// The effects that a path of the body can perform fewer than two times
+    /// before an abort point (`Summary::perform_twice_early` has the
+    /// others).
+    pub late_two: BTreeSet<String>,
     /// The operations (an effect and an `OpIdx`) of `OpOrder::first`.
     pub firsts: BTreeSet<(String, u32)>,
     /// The operations (an effect and an `OpIdx`) of `OpOrder::lead`.
@@ -875,6 +887,9 @@ impl Inferred {
         for n in &o.late {
             grew |= self.late.insert(n.clone());
         }
+        for n in &o.late_two {
+            grew |= self.late_two.insert(n.clone());
+        }
         for n in &o.firsts {
             grew |= self.firsts.insert(n.clone());
         }
@@ -1031,6 +1046,7 @@ impl Inferred {
         out.under_two.clone_from(&e.named);
         out.unordered.clone_from(&e.named);
         out.late.clone_from(&e.named);
+        out.late_two.clone_from(&e.named);
         // A row says nothing of the paths: the function can return.
         out.returns = true;
         out.all_performed = sig.declared;

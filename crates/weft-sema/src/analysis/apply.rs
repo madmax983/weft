@@ -1881,6 +1881,7 @@ pub fn main(
                     sure: sum.perform_sure.contains(&pf.effect),
                     twice: sum.perform_twice.contains(&pf.effect),
                     early: sum.perform_early.contains(&pf.effect),
+                    twice_early: sum.perform_twice_early.contains(&pf.effect),
                     order: sum.perform_order.get(&pf.effect).cloned(),
                     abort_by: abort_by.as_ref().map(|by| keep_abort_by(by, &pf.effect)),
                 };

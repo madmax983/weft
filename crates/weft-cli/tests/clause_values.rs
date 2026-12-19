@@ -7,7 +7,8 @@
 //! one branch, a new value with no move, no change, a read), how the
 //! callee runs the clauses (one clause once, zero times or once, two times
 //! in a row, in a loop; two clauses on two branches, or one after the
-//! other; a callee that performs and then fails or stops; a callee that
+//! other; a callee that performs and then fails or stops, or that fails
+//! between two performs; a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -61,6 +62,8 @@ fn twice_fail() / One, fail { solo(); solo(); fail(\"x\") }
 fn maybe_fail(c: bool) / One, fail { solo(); if c { fail(\"x\") } }
 fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
 fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
+fn mid_fail(c: bool) / Ops, fail { one(); if c { fail(\"x\") }; two() }
+fn seq2_fail() / Ops, fail { one(); two(); two(); fail(\"x\") }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -119,10 +122,11 @@ const BODIES: [(&str, &str); 7] = [
 /// fails, or an outer clause does not resume), or perform in a body in its
 /// body (a handled body, a clause, a scope), or perform one operation and
 /// run a function value that performs the other. The last field is the frame of
-/// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it, a
+/// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it (its
+/// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 27] = [
+const CALLEES: [(&str, usize, &str, Wrap); 32] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -136,6 +140,11 @@ const CALLEES: [(&str, usize, &str, Wrap); 27] = [
     ("oncefailout", 1, "once_fail()", Wrap::FailOut),
     ("twicefailout", 1, "twice_fail()", Wrap::FailOut),
     ("seqfailout", 2, "both_fail()", Wrap::FailOut),
+    ("seqfailpeek", 2, "both_fail()", Wrap::FailPeek),
+    ("midfail", 2, "mid_fail(c)", Wrap::FailIn),
+    ("midfailout", 2, "mid_fail(c)", Wrap::FailOut),
+    ("seq2fail", 2, "seq2_fail()", Wrap::FailIn),
+    ("seq2failout", 2, "seq2_fail()", Wrap::FailOut),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),
@@ -165,6 +174,9 @@ enum Wrap {
     Plain,
     /// A handler of `Fail` in `case`, around the `handle`.
     FailIn,
+    /// A handler of `Fail` in `case`, around the `handle`, whose clause
+    /// reads `t`.
+    FailPeek,
     /// `case` can fail: `main` handles `Fail`.
     FailOut,
     /// A handler of `Stop` with no resume, around the `handle`.
@@ -216,6 +228,12 @@ fn case(
         Wrap::FailIn => (
             "",
             format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{\n    {inner}\n    }}"),
+        ),
+        Wrap::FailPeek => (
+            "",
+            format!(
+                "handle Fail {{ fn fail(m) {{ print(peek(&t)) }} }} in {{\n    {inner}\n    }}"
+            ),
         ),
         Wrap::FailOut => (" / fail", inner),
         Wrap::Stop => (
