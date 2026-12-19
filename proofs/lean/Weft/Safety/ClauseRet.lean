@@ -624,14 +624,24 @@ theorem safe_checkInterrupt (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]
     · rfl
     · simp [(hso sid sc e).1]
 
+/-- `checkInterrupt` of a cancelled task with no unwinding: no UB, and the task aborts
+(U4a). -/
+theorem safe_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
+    (hcn : t.cancel = true) (hc : AllCode s.frames) :
+    Safe checkInterrupt s fun _ s' => s' = abortedState s .cancelled := by
+  have e := run_checkInterrupt_cancel s t ht hcn hc
+  unfold Safe; rw [e]
+
 theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : UnwD env tys B ann s) (he : UnwDEnd s) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = [])
-    (hso : ScopesOk s) :
+    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
+    (hex : s.expired = []) (hso : ScopesOk s) :
     Safe (step env) s fun _ s' =>
-      ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
-        BgKeep s s' ∧ PreMoveS env tys s' := by
+      (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
+        BgKeep s s' ∧ PreMoveS env tys s') ∨
+      (t.cancel = true ∧ ((UnwF env s' ∧ AllAbort env tys B) ∧ Steady s s') ∧ OthersKept s s' ∧
+        Others s' ∧ BgKeep s s') := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   obtain ⟨v', g', fs', pre, hfr⟩ := he
   obtain ⟨W, ⟨pre', hfr', hFU⟩ | ⟨g2, hfr', -⟩⟩ := hU
@@ -644,8 +654,10 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hmain : Safe (deliver env v >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :
       M Unit) { s with frames := .code g :: fs' }
-      (fun _ s' => ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
-        OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ PreMoveS env tys s') := by
+      (fun _ s' => (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
+        OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ PreMoveS env tys s') ∨
+      (t.cancel = true ∧ ((UnwF env s' ∧ AllAbort env tys B) ∧ Steady s s') ∧ OthersKept s s' ∧
+        Others s' ∧ BgKeep s s')) := by
     have hsub : ∀ w ∈ (SFrame.code g :: fs'), w ∈ ({ s with frames := .code g :: fs' } : State).frames ∨
         w ∈ contFrames ({ s with frames := .code g :: fs' } : State) := fun w hw => .inl hw
     have hW1 : Waits env tys B ann { s with frames := .code g :: fs' } g fs' b :=
@@ -680,11 +692,17 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_cons.mp hw with rfl | hw
         · exact .inl ⟨f2, rfl⟩
         · exact chain_code ws3 _ _ hc2 w hw
-      refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2
-        (hso.of_view hcm.1)) ?_
-      rintro _ _ rfl
-      exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
-    · exact ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
+      cases hcn : t.cancel
+      · refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2
+          (hso.of_view hcm.1)) ?_
+        rintro _ _ rfl
+        exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
+      · -- A cancelled task aborts (U4a).
+        refine safe_bind _ _ s3 _ _ (safe_checkInterrupt_cancel s3 t ht2 hcn hc2) ?_
+        rintro _ _ rfl
+        obtain ⟨⟨hU, hst⟩, hOS'⟩ := abort_inv0 hP (hca hcn) h0 hnf2 hO2 .cancelled
+        exact .inr ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG⟩
+    · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
       pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl

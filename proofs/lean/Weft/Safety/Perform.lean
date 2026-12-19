@@ -400,30 +400,13 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hcm1 : Calm s s1 := hft.2.2.2.1
     have hsv := hcm1.1
     simp only [schedView, Prod.mk.injEq] at hsv
-    subst hs2
+    subst hs2 hf1
     refine safe_rootOp_fail env e op vs ks _ d t hdE hstd hn
       (by show s1.tasks[s1.cur]? = some t; rw [hsv.1, hsv.2.1]; exact ht) hvs
-      (by rw [htys]; exact hadt) _ fun msg => ⟨⟨.inr ⟨⟨.failed msg, ⟨_, .inl ⟨false, rfl, ?_⟩⟩,
-          hinv1.ksz⟩, hab⟩,
-        hcm1.still.trans ⟨rfl, rfl⟩⟩, othersKept_of_foot hfr hO
-          (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl, fun w hw y a hy => ?_,
-        (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) => let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p :
-          BgKeep s s1)⟩
-    rotate_left
-    · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
-      rcases List.mem_append.mp hw with hw | hw
-      · simp only [List.mem_singleton] at hw; subst hw; simp [SFrame.cellOf] at hy
-      · have hw' : w ∈ contFrames s1 := hw
-        rw [hc1] at hw'; cases hw'
-    have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hat.noRegion hfo
-    have hgU : FrameU env s1 f1 := by
-      rw [← hf1]; exact ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent⟩
-    rw [List.append_nil]
-    refine framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft
-      (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
-        (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
-      (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) (by rw [← hf1]) hgU (by rw [← hf1]))
-      rfl rfl rfl rfl rfl
+      (by rw [htys]; exact hadt) _ fun msg => ?_
+    obtain ⟨⟨hU, hst⟩, hos⟩ := abort_ok hP hab hfr hs1f hB hb hat.noRegion hfo hc hd hnf hO hinv
+      hinv1 hft (some ⟨dest, some n⟩) (.failed msg)
+    exact ⟨⟨.inr ⟨hU, hab⟩, hst⟩, hos⟩
   | some t =>
     refine safe_mono _ _ (fun _ s' => (FreshInv env tys B ann s' ∧ Still s s') ∧ OthersStep s s')
       _ ?_ fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, h.2⟩
@@ -766,21 +749,22 @@ tasks (M10 part 2). -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
     (hex : s.expired = []) (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
-        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) := by
+        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
+          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B)) := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD
   · by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
       rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
       have hnf' := hnf.keep hcm.conts
       exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
-        hpf.imp id fun h => ⟨h0', hnf', h⟩⟩
+        hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
     by_cases hap : AtPerform env s
     · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht hO)
         fun _ _ h => ⟨⟨.inr (h.1.1.imp id .inl), h.1.2.steady⟩,
@@ -798,7 +782,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
-      hpf.imp id fun h => ⟨h0', hnf', h⟩⟩
+      hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
   · by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
     · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hO hk0)
@@ -809,7 +793,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
     · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
-          .inr ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩⟩
+          .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
@@ -818,9 +802,12 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg h.2.1⟩,
         .inl h.2.1.2⟩
   · by_cases hE : UnwDEnd s
-    · exact safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hcn hex hso)
-        fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
-          .inr ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩⟩
+    · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hex hso) ?_
+      rintro _ _ (h | h)
+      · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
+          .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩)⟩
+      · -- A cancelled task aborts at the end of the unwinding (U4a).
+        exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr ⟨h.1, h.2.1.1⟩)⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩, .inl h.1.2.2⟩

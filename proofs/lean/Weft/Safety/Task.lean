@@ -726,24 +726,30 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
-    (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hcn : t.cancel = false) (hex : s.expired = [])
-    (hso : ScopesOk s)
+    (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hca : t.cancel = true → AllAbort env tys B)
+    (hex : s.expired = []) (hso : ScopesOk s)
     (hnb : NoBlocked s) (hO : Others s)
     (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s)) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
-        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s'))) ∨
+        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
+          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B))) ∨
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
         Slept env tys B ann s s' ∨ Waited env tys B ann s s' := by
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
-    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hcn hex hso hO) ?_
-    rintro _ s' ⟨W, ms, hW, rfl, hv⟩
-    exact .inr (.inr (.inl ⟨W, ms, t, hW, ht, rfl, hv⟩))
+    refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hex hso hO) ?_
+    rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
+    · exact .inr (.inr (.inl ⟨W, ms, t, hW, ht, rfl, hv⟩))
+    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+        .inl h.1.2.2⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
-    exact safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hcn hex hso)
-      fun _ _ h => .inr (.inr (.inr h))
+    refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hex hso hO) ?_
+    rintro _ s' (h | h)
+    · exact .inr (.inr (.inr h))
+    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+        .inl h.1.2.2⟩
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)
@@ -770,7 +776,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa)
       hnb (stackInv_own hs).1
       (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
-  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hcn hex hso
+  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hca hex hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩))
     fun _ _ h => Or.inl h

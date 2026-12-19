@@ -2431,6 +2431,27 @@ marks in an unwinding (`MarkU`), the first step of an unwinding (`childrenIn`, `
 handle locals in an unwinding (`unwindLin` of a handle, `runOnAbort` cancels the task);
 U4e `UnwindKont` and `ScopeWait` in cleanup blocks (U2).
 
+**As built (U4a).** `Fail.lean`: `abortedState s r` is the state after `abortTask r`;
+`abort_ok` gives `UnwF`, `Still` and `OthersStep` for an abort after a part of a step of
+the top frame (the old proof of the root `Fail` in `stack_perform` now uses it);
+`abort_here` and `abort_inv0` for an abort with no step before it;
+`run_checkInterrupt_cancel` (a cancelled task with no unwinding on its stack aborts with
+`.cancelled`). The steps at a `checkInterrupt` take `t.cancel = true → AllAbort` in place
+of `t.cancel = false` and have one more outcome, the abort (`UnwF ∧ AllAbort`):
+`sleep_step` (`run_sleepFor_cancel`), `wait_step` (`run_scopeWait_cancel`), `join_step`
+(`run_join_cancel`) and `unwD_end` (`safe_checkInterrupt_cancel`). `stack_step` and
+`task_step` take the new hypothesis. The flow part of `stack_step` and `task_step` has a
+third case, `t.cancel = true ∧ UnwF ∧ AllAbort`: after the end of the unwinding of a
+dropped continuation the flow can be `.preempt` (a back edge of `goto`), and then the
+stack is an unwinding. Mutations m9z (changed), m10ca, m10cb, m10cc. 439 theorems.
+
+Not in U4a: `TaskOkN` still has `t.cancel = false`, and the start of a quantum of a
+suspended task still uses `run_checkInterrupt_false`. The change of `TaskOkN` needs the
+scheduler to keep a task whose stack is an unwinding while it does not run (a preempt
+after the case above, and in U4c the wait of an unwinding for the children of its
+scopes): a `TaskSt` case for an unwinding and a frame rule for `FramesU` (as
+`stackInv0_sw`). These go into U4c. Yield +0 (no task is cancelled before U4c).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -278,6 +278,9 @@ Weft.Safety.fail_framesU
 Weft.Safety.safe_rootOp_fail
 Weft.Safety.framesU_keepC
 Weft.Safety.unwF_congr
+Weft.Safety.abort_ok
+Weft.Safety.abort_inv0
+Weft.Safety.run_checkInterrupt_cancel
 Weft.Safety.unwEnd_safe
 Weft.Safety.stack_sim
 Weft.Safety.stack_live
@@ -295,6 +298,10 @@ Weft.Safety.unwInvR_own
 Weft.Safety.unwInvR_rest
 Weft.Safety.unwD_step
 Weft.Safety.safe_checkInterrupt
+Weft.Safety.safe_checkInterrupt_cancel
+Weft.Safety.run_sleepFor_cancel
+Weft.Safety.run_scopeWait_cancel
+Weft.Safety.run_join_cancel
 Weft.Safety.unwD_end
 Weft.Safety.unwD_congr
 Weft.Safety.perform_tail

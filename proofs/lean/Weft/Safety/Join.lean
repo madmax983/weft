@@ -202,6 +202,26 @@ theorem run_join_block (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Lis
   simp only [run_bind, run_get, run_modify]
   rfl
 
+/-- A `join` of a task that is not done, in a cancelled task, aborts the task (U4a). -/
+theorem run_join_cancel (env : Env) (bd : Body) (s : State) (f : Frame) (fs : List SFrame)
+    (x d : LocalId) (n : BlockId) (u : Option BlockId) (a : Addr) (t : Nat) (xr : Weft.Sem.Task)
+    (hfr : s.frames = .code f :: fs) (hpl : PlainLocal f x a)
+    (hv : s.heap[a]? = some (some (.task t))) (hxr : s.tasks[t]? = some xr) (hdn : xr.st ≠ .done)
+    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt) (hcn : pt.cancel = true)
+    (hc : AllCode s.frames) :
+    StateT.run (ExceptT.run (execTerm env bd (.Join (.Move ⟨x, #[]⟩) ⟨d, #[]⟩ n u))) s =
+      (.ok (), abortedState s .cancelled) := by
+  have hd : StateT.run (ExceptT.run (derefVal (.task t))) s = (.ok (.task t), s) := rfl
+  have hi : StateT.run (ExceptT.run (isDone t)) s =
+      (.ok (((s.tasks[t]?).map (·.st == .done)).getD true), s) := rfl
+  have hb : ((s.tasks[t]?).map (·.st == .done)).getD true = false := by
+    rw [hxr]; simp only [Option.map_some, Option.getD_some]
+    cases e : xr.st <;> first | rfl | exact absurd e hdn
+  unfold execTerm
+  simp only [run_bind, run_pure, evalPlace, deepFuel_succ,
+    run_evalPlace_local s f x a 99999 ⟨fs, hfr⟩ hpl, run_load s a _ hv, hd, hi, hb,
+    Bool.false_eq_true, ↓reduceIte, run_checkInterrupt_cancel s pt hpt hcn hc]
+
 /-- The task records keep their frames and their scopes. -/
 structure Retask (X : State) (T : Array Weft.Sem.Task) : Prop where
   size : T.size = X.tasks.size
@@ -262,10 +282,12 @@ The result of a child task fits each task handle shape (`ResFits`). -/
 theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hj : AtJoin env s)
-    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt) (hcn : pt.cancel = false)
+    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt)
+    (hca : pt.cancel = true → AllAbort env tys B)
     (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s)
     (hrf : ∀ (t : Nat) (x : Weft.Sem.Task), s.cur < t → s.tasks[t]? = some x → ResFits env tys B x) :
-    Safe (step env) s fun _ s' => Joined env tys B ann s s' ∨ JWaited env tys B ann s s' := by
+    Safe (step env) s fun _ s' => Joined env tys B ann s s' ∨ JWaited env tys B ann s s' ∨
+      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') := by
   have h0' := h0
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, task, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hj
@@ -304,8 +326,11 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inl ⟨f, rfl⟩
       · exact chain_code ws f.body f.henv hc w hw
     unfold Safe
-    rw [run_join_block env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hex hac hso]
-    exact .inr ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct⟩
+    cases hcn : pt.cancel
+    · rw [run_join_block env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hex hac hso]
+      exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct⟩)
+    · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
+      exact .inr (.inr (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled))
   -- The task is done: the run up to `joinDone`.
   have hdn' : ((s.tasks[t]?).map (·.st == .done)).getD true = true := by
     rw [hxr]; simp only [Option.map_some, Option.getD_some, hdn]; rfl

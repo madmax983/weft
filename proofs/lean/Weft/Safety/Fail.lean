@@ -227,4 +227,93 @@ theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env 
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
 
+/-- The state after `abortTask r`: one unwinding of all the frames, that ends the task
+with `r`. -/
+def abortedState (s : State) (r : TaskRes) : State :=
+  { s with frames := [.unwind s.frames [] (.finish r) false []] }
+
+/-- An abort of the task (`abortTask`) after a part of a step of the top frame `f` (state
+`s1`, the top frame `f` with a new `pending`): when each body of the fragment is
+`Abortable`, the frames are an unwinding to the end of the task (`UnwF`), and the step
+keeps the view of the scheduler and the cells of the other tasks (U4a). -/
+theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd)
+    {s s1 : State} {f : Frame} {ws : List SFrame} {bd : Body} {c i c1 i1 : Cells}
+    (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
+    (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
+    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
+    (hinv1 : FrameInv tys bd s1 f c1 i1)
+    (hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s1)
+    (p : Option Ret) (r : TaskRes) :
+    (UnwF env (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) ∧
+      Still s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r)) ∧
+      OthersStep s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) := by
+  have hnc := hnf.frames
+  have hcm1 : Calm s s1 := hft.2.2.2.1
+  refine ⟨⟨⟨r, ⟨_, .inl ⟨false, rfl, ?_⟩⟩, hinv1.ksz⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
+    othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    fun w hw y a hy => ?_,
+    (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) =>
+      let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p : BgKeep s s1)⟩
+  rotate_left
+  · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
+    rcases List.mem_append.mp hw with hw | hw
+    · simp only [abortedState, List.mem_singleton] at hw; subst hw; simp [SFrame.cellOf] at hy
+    · have hw' : w ∈ contFrames s1 := hw
+      rw [hc1] at hw'; cases hw'
+  have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hr hfo
+  have hgU : FrameU env s1 { f with pending := p } :=
+    ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent⟩
+  rw [List.append_nil]
+  unfold abortedState
+  exact framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft
+    (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
+      (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
+    (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) rfl hgU rfl)
+    rfl rfl rfl rfl rfl
+
+/-- The abort of a task at a step that keeps the state up to the abort: the top frame
+`f` and the frames below it are those of `StackInv0`. -/
+theorem abort_here {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (haa : AllAbort env tys B)
+    {s : State} {f : Frame} {ws : List SFrame} {bd : Body} {c i : Cells}
+    (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
+    (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
+    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i) (r : TaskRes) :
+    ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
+      OthersStep s (abortedState s r) := by
+  have hse : ({ s with frames := .code { f with pending := f.pending } :: ws } : State) = s := by
+    rw [show (SFrame.code { f with pending := f.pending } :: ws) = s.frames from hfr.symm]
+  have h := abort_ok hP haa hfr hfr hB hb hr hfo hc hd hnf hO hinv hinv (foot_refl f s) f.pending r
+  rw [hse] at h
+  exact ⟨⟨⟨h.1.1, haa⟩, h.1.2⟩, h.2⟩
+
+/-- The abort of a task whose stack is `StackInv0` with no fresh continuation (U4a). -/
+theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (haa : AllAbort env tys B)
+    {s : State} (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) (r : TaskRes) :
+    ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
+      OthersStep s (abortedState s r) := by
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨-, hnr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := hat
+  exact abort_here hP haa hfr hB hb hnr hfo hc hd hnf hO hinv r
+
+/-- Frames of code and marks have no unwinding. -/
+theorem allCode_noUnwind {fs : List SFrame} (hc : AllCode fs) : fs.any isUnwind = false := by
+  rw [List.any_eq_false]
+  intro x hx
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> simp [isUnwind]
+
+/-- `checkInterrupt` in a cancelled task with no unwinding aborts the task (U4a). -/
+theorem run_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
+    (hcn : t.cancel = true) (hc : AllCode s.frames) :
+    StateT.run (ExceptT.run checkInterrupt) s = (.ok true, abortedState s .cancelled) := by
+  unfold checkInterrupt defers framesOf taskOf abortTask
+  simp only [run_bind, run_get, ht, run_pure, hcn, beq_self_eq_true, ↓reduceIte,
+    allCode_noUnwind hc, Bool.not_false, Bool.and_self, run_modify]
+  rfl
+
 end Weft.Safety

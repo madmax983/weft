@@ -372,7 +372,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s1 rfl
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
-        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) (.inl hO.ok.2.2.2.2) hO.ok.2.1
+        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) (.inl hO.ok.2.2.2.2)
+        (fun h => by rw [hO.ok.2.1] at h; cases h)
         (by simp [tick, hO.expired]) (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
         (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha)) ?_

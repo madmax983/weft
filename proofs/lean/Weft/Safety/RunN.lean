@@ -1910,8 +1910,15 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         obtain ⟨x0, hx0, hok0, -⟩ := hR1.task j (lt_of_getElem? hx) (Nat.ne_of_gt hj)
         rw [hx] at hx0; cases hx0; exact hok0.2.2.2.2
       refine safe_bind _ _ _ _ _ (join_step env tys B ann hP (tick s) hjn.1.1 hjn.1.2 hjn.2 t ht
-        hok.2.1 hR1.expired hR1.scopes hR1.oth hrf) ?_
-      rintro _ s' (⟨Q, tj, x, rfl, ⟨⟨h0Q, hcm⟩, hOS⟩, hpmQ, hx, hxd, hxs, hlt⟩ | hjw)
+        (fun h => by rw [hok.2.1] at h; cases h) hR1.expired hR1.scopes hR1.oth hrf) ?_
+      rintro _ s' (⟨Q, tj, x, rfl, ⟨⟨h0Q, hcm⟩, hOS⟩, hpmQ, hx, hxd, hxs, hlt⟩ | hjw | hab)
+      rotate_right
+      · -- A cancelled task aborts (U4a).
+        have hsd := hab.1.2.steady
+        have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inl hab.1.1))) hsd
+          (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
+          (others_ok hR1.oth hab.2 hsd).2.2 (.inl hab.1.2.2)
+        exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
       · have hnfQ := hjn.1.2.keep hcm.conts
         have hownv := stackInv_own (.inl ⟨h0Q, hnfQ⟩)
         have hRQ := runBase_after_step hR1.toRunBase hcm.steady hOS.1
@@ -1927,11 +1934,13 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
           show Q.cur = s.cur; rw [hv.2.1]; rfl⟩⟩
       · obtain ⟨hS2, hfl2⟩ := sched_after_jwait hR1 hjw
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
-    refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ (stackInv_congr hS rfl rfl rfl rfl) t ht
-      (linSt_bne hok.1) hok.2.2.2.1 hok.2.1 hR.expired hR1.scopes hR1.noBlocked hR1.oth
+    refine safe_bind _ _ _ _ _ (task_step env tys B ann hP (tick s) (stackInv_congr hS rfl rfl rfl rfl) t ht
+      (linSt_bne hok.1) hok.2.2.2.1 (fun h => by rw [hok.2.1] at h; cases h) hR.expired hR1.scopes
+      hR1.noBlocked hR1.oth
       (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩))) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
-    · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg hpf
+    · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg
+        (hpf.imp_right fun h => h.resolve_right fun h' => by rw [hok.2.1] at h'; cases h'.1)
       have hcur : s'.cur = s.cur := by
         exact hsd.view.2.1
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hcur⟩⟩
