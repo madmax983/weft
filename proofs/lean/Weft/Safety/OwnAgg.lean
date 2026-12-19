@@ -241,7 +241,7 @@ theorem ownD_of_valOk : ∀ (k : VTy) (v : Val), k.ownOk = true → ValOk k v �
   | .lin a ks, v, hn, h => by
     cases v <;> try exact h.elim
     rename_i a' vs l
-    obtain ⟨-, -, h⟩ := h
+    obtain ⟨-, h⟩ := h
     exact fun x hx => ownD_of_valOks ks vs hn h x hx
   | .enm a kss, v, hn, h => ownD_of_data _ _ (data_of_valOk (.enm a kss) v hn h)
   | .vec _, v, _, h => by

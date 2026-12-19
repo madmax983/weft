@@ -176,7 +176,7 @@ theorem path_loop (F : Proj → Ptr → M (ForInStep Ptr)) (s : State) (a : Addr
           | _ => exact hpk.elim
         | lin a0 ks =>
           cases w with
-          | strct a' ws l => exact hfield ks ws j hpk.2.2 rfl hk
+          | strct a' ws l => exact hfield ks ws j hpk.2 rfl hk
           | _ => exact hpk.elim
         | _ => simp [projKind] at hk
       | var ks =>

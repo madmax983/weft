@@ -865,63 +865,130 @@ theorem vecEnv_of_field {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
   vecEnv_of h (envField_vec_lt h)
 
 mutual
-theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w →
-    ValOk k' w → k' = k
-  | .int, k', w, _, h, h' => by
+theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → k'.uniq = true →
+    ValOk k w → ValOk k' w → k' = k
+  | .int, k', w, _, _, h, h' => by
     obtain ⟨_, rfl⟩ := valOk_int.mp h; cases k' <;> first | rfl | exact h'.elim
-  | .bool, k', w, _, h, h' => by
+  | .bool, k', w, _, _, h, h' => by
     obtain ⟨_, rfl⟩ := valOk_bool.mp h; cases k' <;> first | rfl | exact h'.elim
-  | .unit, k', w, _, h, h' => by
+  | .unit, k', w, _, _, h, h' => by
     rw [valOk_unit.mp h] at h'; cases k' <;> first | rfl | exact h'.elim
-  | .str, k', w, _, h, h' => by
+  | .str, k', w, _, _, h, h' => by
     obtain ⟨_, rfl⟩ := valOk_str.mp h; cases k' <;> first | rfl | exact h'.elim
-  | .dur, k', w, _, h, h' => by
+  | .dur, k', w, _, _, h, h' => by
     obtain ⟨_, rfl⟩ := valOk_dur.mp h; cases k' <;> first | rfl | exact h'.elim
-  | .tuple ks, k', w, hu, h, h' => by
+  | .tuple ks, k', w, hu, hu', h, h' => by
     cases w with
     | tuple vs =>
       cases k' with
       | tuple ks' =>
-        have := valOks_uniq_unique ks ks' vs hu h h'
+        have := valOks_uniq_unique ks ks' vs hu hu' h h'
         rw [this]
       | _ => exact h'.elim
     | _ => exact h.elim
-  | .strct a ks, k', w, hu, h, h' => by
+  | .strct a ks, k', w, hu, hu', h, h' => by
     cases w with
     | strct a' vs l =>
       cases k' with
       | strct b ks' =>
         obtain ⟨_, ha, hv⟩ := h
         obtain ⟨_, hb, hv'⟩ := h'
-        have := valOks_uniq_unique ks ks' vs hu hv hv'
+        have := valOks_uniq_unique ks ks' vs hu hu' hv hv'
         rw [this, ← hb, ha]
-      | lin b ks' =>
-        obtain ⟨hl, -⟩ := h
-        obtain ⟨hl', -⟩ := h'
-        subst hl; simp at hl'
+      | lin b ks' => simp [VTy.uniq] at hu'
       | _ => exact h'.elim
     | _ => exact h.elim
-  | .enm _ _, _, _, hu, _, _ | .vec _, _, _, hu, _, _ | .lin _ _, _, _, hu, _, _
-  | .cap _, _, _, hu, _, _ | .kont, _, _, hu, _, _ | .scp, _, _, hu, _, _
-  | .tsk _, _, _, hu, _, _ => by
+  | .enm _ _, _, _, hu, _, _, _ | .vec _, _, _, hu, _, _, _ | .lin _ _, _, _, hu, _, _, _
+  | .cap _, _, _, hu, _, _, _ | .kont, _, _, hu, _, _, _ | .scp, _, _, hu, _, _, _
+  | .tsk _, _, _, hu, _, _, _ => by
     simp [VTy.uniq] at hu
 theorem valOks_uniq_unique : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
-    ValOks ks vs → ValOks ks' vs → ks' = ks
-  | [], ks', vs, _, h, h' => by
+    uniqs ks' = true → ValOks ks vs → ValOks ks' vs → ks' = ks
+  | [], ks', vs, _, _, h, h' => by
     cases vs with
     | nil => cases ks' with
       | nil => rfl
       | cons => exact h'.elim
     | cons => exact h.elim
-  | k :: ks, ks', vs, hu, h, h' => by
+  | k :: ks, ks', vs, hu, hu', h, h' => by
     cases vs with
     | nil => exact h.elim
     | cons v vs =>
       cases ks' with
       | nil => exact h'.elim
       | cons k' ks' =>
-        simp only [uniqs, Bool.and_eq_true] at hu
-        rw [valOk_uniq_unique k k' v hu.1 h.1 h'.1, valOks_uniq_unique ks ks' vs hu.2 h.2 h'.2]
+        simp only [uniqs, Bool.and_eq_true] at hu hu'
+        rw [valOk_uniq_unique k k' v hu.1 hu'.1 h.1 h'.1,
+          valOks_uniq_unique ks ks' vs hu.2 hu'.2 h.2 h'.2]
+end
+
+mutual
+/-- A value of a unique shape `k` that also has shape `k'`: each value of shape `k` has
+shape `k'` (U5f). `k'` can be a linear struct shape where `k` is a struct shape. -/
+theorem valOk_uniq_to : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w → ValOk k' w →
+    ∀ w', ValOk k w' → ValOk k' w'
+  | .int, k', w, _, h, h', w', h1 => by
+    obtain ⟨_, rfl⟩ := valOk_int.mp h; cases k' <;> first | exact h1 | exact h'.elim
+  | .bool, k', w, _, h, h', w', h1 => by
+    obtain ⟨_, rfl⟩ := valOk_bool.mp h; cases k' <;> first | exact h1 | exact h'.elim
+  | .unit, k', w, _, h, h', w', h1 => by
+    rw [valOk_unit.mp h] at h'; cases k' <;> first | exact h1 | exact h'.elim
+  | .str, k', w, _, h, h', w', h1 => by
+    obtain ⟨_, rfl⟩ := valOk_str.mp h; cases k' <;> first | exact h1 | exact h'.elim
+  | .dur, k', w, _, h, h', w', h1 => by
+    obtain ⟨_, rfl⟩ := valOk_dur.mp h; cases k' <;> first | exact h1 | exact h'.elim
+  | .tuple ks, k', w, hu, h, h', w', h1 => by
+    cases w with
+    | tuple vs =>
+      cases k' with
+      | tuple ks' =>
+        cases w' with
+        | tuple vs' => exact valOks_uniq_to ks ks' vs hu h h' vs' h1
+        | _ => exact h1.elim
+      | _ => exact h'.elim
+    | _ => exact h.elim
+  | .strct a ks, k', w, hu, h, h', w', h1 => by
+    cases w with
+    | strct a' vs l =>
+      cases w' with
+      | strct a2 vs2 l2 =>
+        obtain ⟨hl2, ha2, hv2⟩ := h1
+        obtain ⟨-, ha, hv⟩ := h
+        cases k' with
+        | strct b ks' =>
+          obtain ⟨-, hb, hv'⟩ := h'
+          exact ⟨hl2, by rw [ha2, ← ha, hb], valOks_uniq_to ks ks' vs hu hv hv' vs2 hv2⟩
+        | lin b ks' =>
+          obtain ⟨hb, hv'⟩ := h'
+          exact ⟨by rw [ha2, ← ha, hb], valOks_uniq_to ks ks' vs hu hv hv' vs2 hv2⟩
+        | _ => exact h'.elim
+      | _ => exact h1.elim
+    | _ => exact h.elim
+  | .enm _ _, _, _, hu, _, _, _, _ | .vec _, _, _, hu, _, _, _, _ | .lin _ _, _, _, hu, _, _, _, _
+  | .cap _, _, _, hu, _, _, _, _ | .kont, _, _, hu, _, _, _, _ | .scp, _, _, hu, _, _, _, _
+  | .tsk _, _, _, hu, _, _, _, _ => by
+    simp [VTy.uniq] at hu
+theorem valOks_uniq_to : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
+    ValOks ks vs → ValOks ks' vs → ∀ vs', ValOks ks vs' → ValOks ks' vs'
+  | [], ks', vs, _, h, h', vs', h1 => by
+    cases vs with
+    | nil => cases ks' with
+      | nil => exact h1
+      | cons => exact h'.elim
+    | cons => exact h.elim
+  | k :: ks, ks', vs, hu, h, h', vs', h1 => by
+    cases vs with
+    | nil => exact h.elim
+    | cons v vs =>
+      cases ks' with
+      | nil => exact h'.elim
+      | cons k' ks' =>
+        cases vs' with
+        | nil => exact h1.elim
+        | cons v' vs' =>
+          simp only [uniqs, Bool.and_eq_true] at hu
+          exact ⟨valOk_uniq_to k k' v hu.1 h.1 h'.1 v' h1.1,
+            valOks_uniq_to ks ks' vs hu.2 h.2 h'.2 vs' h1.2⟩
 end
 
 theorem uniqs_get : ∀ (ks : List VTy) (j : Nat) (k : VTy), uniqs ks = true → ks[j]? = some k →
@@ -970,15 +1037,15 @@ theorem valOks_length : ∀ (ks : List VTy) (vs : List Val), ValOks ks vs → ks
 /-- A write at a path of a value of a unique shape `k0`, of a value of the shape of
 the old part, keeps the shape `k0`. -/
 theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.uniq = true →
-    ValOk k0 w → w.get? p = some x → ValOk kf x → ValOk kf v →
+    kf.uniq = true → ValOk k0 w → w.get? p = some x → ValOk kf x → ValOk kf v →
     ∃ w', w.set? p v = some w' ∧ ValOk k0 w'
-  | [], k0, w, x, v, kf, hu, hw, hx, hxk, hv => by
+  | [], k0, w, x, v, kf, hu, huf, hw, hx, hxk, hv => by
     simp only [Val.get?, Option.some.injEq] at hx
     subst hx
-    have e := valOk_uniq_unique k0 kf w hu hw hxk
+    have e := valOk_uniq_unique k0 kf w hu huf hw hxk
     subst e
     exact ⟨v, rfl, hv⟩
-  | j :: p, k0, w, x, v, kf, hu, hw, hx, hxk, hv => by
+  | j :: p, k0, w, x, v, kf, hu, huf, hw, hx, hxk, hv => by
     cases k0 with
     | tuple ks =>
       cases w with
@@ -986,7 +1053,7 @@ theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.u
         simp only [Val.get?, Val.part?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
         obtain ⟨y, hy, hyx⟩ := hx
         obtain ⟨ky, hky, hyk⟩ := valOks_getv ks vs j y hw hy
-        obtain ⟨y', hy', hyk'⟩ := valOk_set p ky y x v kf (uniqs_get ks j ky hu hky) hyk hyx hxk hv
+        obtain ⟨y', hy', hyk'⟩ := valOk_set p ky y x v kf (uniqs_get ks j ky hu hky) huf hyk hyx hxk hv
         obtain ⟨hj, hyj⟩ := List.getElem?_eq_some_iff.mp hy
         refine ⟨.tuple (vs.set j y'), ?_, valOks_set ks vs j ky y' hw hky hyk'⟩
         simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
@@ -998,7 +1065,7 @@ theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.u
         simp only [Val.get?, Val.part?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
         obtain ⟨y, hy, hyx⟩ := hx
         obtain ⟨ky, hky, hyk⟩ := valOks_getv ks vs j y hvs hy
-        obtain ⟨y', hy', hyk'⟩ := valOk_set p ky y x v kf (uniqs_get ks j ky hu hky) hyk hyx hxk hv
+        obtain ⟨y', hy', hyk'⟩ := valOk_set p ky y x v kf (uniqs_get ks j ky hu hky) huf hyk hyx hxk hv
         obtain ⟨hj, hyj⟩ := List.getElem?_eq_some_iff.mp hy
         refine ⟨.strct a' (vs.set j y') l, ?_, hl, ha, valOks_set ks vs j ky y' hvs hky hyk'⟩
         simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
@@ -1049,9 +1116,7 @@ theorem keeps_valOk {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s s
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · exact ⟨w, by rw [h]; exact hw, hk⟩
   · rw [hw] at h0; cases h0
-    have e := valOk_uniq_unique k0 k w hs.1 hk0 hk
-    subst e
-    exact ⟨w1, h1, hk1⟩
+    exact ⟨w1, h1, valOk_uniq_to k0 k w hs.1 hk0 hk w1 hk1⟩
 
 /-- A cell that keeps its value or its shape, and its live linear id, keeps a value of
 the shape with a live linear id. -/
@@ -1061,9 +1126,7 @@ theorem keeps_valLive {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · exact ⟨w, by rw [h]; exact hw, hk, hl w hw hlw⟩
   · rw [hw] at h0; cases h0
-    have e := valOk_uniq_unique k0 k w hs.1 hk0 hk
-    subst e
-    exact ⟨w1, h1, hk1, linLive_none (linIdOf_flat hs.2 hk1)⟩
+    exact ⟨w1, h1, valOk_uniq_to k0 k w hs.1 hk0 hk w1 hk1, linLive_none (linIdOf_flat hs.2 hk1)⟩
 
 /-- A cell that keeps its value or its shape keeps a flat value. -/
 theorem keeps_flat {s s' : State} {b : Addr} {w : Val} (h : Keeps s s' b)
@@ -1410,7 +1473,7 @@ theorem keeps_trans {s s1 s2 : State} {b : Addr} (h1 : Keeps s s1 b) (h2 : Keeps
   · rcases h2 with h2 | ⟨k', w', w2, hs', h0', hw2, hk', hk2⟩
     · exact Or.inr ⟨k, w, w1, hs, h0, by rw [h2]; exact hw1, hk, hk1⟩
     · rw [hw1] at h0'; cases h0'
-      have e := valOk_uniq_unique k k' w1 hs.1 hk1 hk'
+      have e := valOk_uniq_unique k k' w1 hs.1 hs'.1 hk1 hk'
       subst e
       exact Or.inr ⟨k', w, w2, hs, h0, hw2, hk, hk2⟩
 

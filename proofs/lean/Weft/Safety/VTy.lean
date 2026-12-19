@@ -30,7 +30,8 @@ inductive VTy where
   heap buffer; `ValOk` does not read the heap (see `bufs`). -/
   | vec (k : VTy)
   /-- A struct of a linear type with fields of shapes `ks` (M8). The value has a linear
-  id. A copy of it is not in the fragment (the shape is not flat). -/
+  id, or no id: the argument of an `on abort` function is the struct with no id (U5f).
+  A copy of it is not in the fragment (the shape is not flat). -/
   | lin (a : AdtId) (ks : List VTy)
   /-- A capability of effect `e` (M9): the value `.cap e id` names a handler instance.
   It is data. -/
@@ -64,7 +65,7 @@ def ValOk : VTy → Val → Prop
   | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
   | .vec _, .vec _ => True
-  | .lin a ks, .strct a' vs l => l.isSome ∧ a' = a ∧ ValOks ks vs
+  | .lin a ks, .strct a' vs _ => a' = a ∧ ValOks ks vs
   | .cap e, .cap e' _ => e' = e
   | .kont, .kont _ => True
   | .scp, .scope _ => True

@@ -106,7 +106,7 @@ theorem linRv_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       subst hs1
       unfold Safe
       simp only [run_bind, adtOf, ht, hd, hl, ↓reduceIte, run_get, run_modify, run_pure]
-      exact ⟨⟨_, rfl⟩, ⟨rfl, rfl, hvs⟩, rfl⟩
+      exact ⟨⟨_, rfl⟩, ⟨rfl, hvs⟩, rfl⟩
     · cases h
   · cases h
 
@@ -378,8 +378,15 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
   obtain ⟨a0, ks, rfl, -⟩ := (linOf_own hk).2
   cases v with
   | strct a' vs id =>
-    obtain ⟨hid, -, -⟩ := hvk
-    obtain ⟨n, rfl⟩ := Option.isSome_iff_exists.mp hid
+    cases id with
+    | none =>
+      -- The argument of an `on abort` function has no id (U5f): `Consume` does nothing.
+      unfold Safe
+      simp only [execStmt, run_bind, evalPlace, deepFuel_succ,
+        run_evalPlace_local s f l a 99999 hinv.top (plain_of_inv hinv ha), run_load s a _ hv,
+        run_pure]
+      exact ⟨kill_lin_inv hinv l hk hisz, foot_refl f s⟩
+    | some n =>
     obtain ⟨oa, hn⟩ := hlv n rfl
     have hca : IsCell s a := isCell_top hinv.top ha
     have hcan : cellId s.heap a = some n := by rw [cellId_some hv]; rfl
