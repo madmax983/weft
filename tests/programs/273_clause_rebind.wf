@@ -30,6 +30,7 @@ fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
 fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
 fn swap_then_run(f: fn()) / Ops { swap(); f() }
 fn do_finish() / Ops { finish() }
+fn swap_tick_finish() / Ops { handle Tick { fn tick() { resume(()) } } in { swap(); tick(); finish() } }
 linear struct Raw { id: u64 }
 fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
 
@@ -293,6 +294,74 @@ fn call_nested_stops() {
     handle Note { fn note(x) { rollback(t); resume(()) } } in { note_or_tick() }
 }   //~ W0601
 
+
+
+
+
+// The site moved `t`. The clause gives it a new value, and the site does
+// not consume it.
+fn over_moved_leak() {
+    let t = Some(begin(1))
+    consume_option(t)
+    handle Note { fn note(x) { t = Some(begin(3)); resume(()) } } in { note(1) }
+}   //~ W0601
+
+// The callee can perform `note` zero times: then `t` keeps its value.
+fn empty_maybe_left(c: bool) {
+    let t = Some(begin(1))
+    handle Note { fn note(x) { consume_option(t); t = None; resume(()) } } in { note_maybe(c) }
+}   //~ W0601
+
+// Clean: one clause consumes `t`, the other consumes it and gives it an
+// empty value. On each path `t` holds no linear value after the call.
+fn moved_or_empty(c: bool) {
+    let t = Some(begin(1))
+    handle Ops {
+        fn swap() { consume_option(t); resume(()) }
+        fn finish() { consume_option(t); t = None; resume(()) }
+    } in { work(c) }
+}
+
+// Clean: the callee performs `swap` and then `finish` in a handled body.
+// The clause of `swap` runs first, at the call; the clause of `finish`
+// runs after it.
+fn call_nested_seq() {
+    let t = Some(begin(1))
+    handle Ops {
+        fn swap() { consume_option(t); resume(()) }
+        fn finish() { print(0); resume(()) }
+    } in { swap_tick_finish() }
+}
+
+// The callee can fail past the function before it performs `note`. Then
+// `r` is live, and the failure cannot finish it (W0602). The W0601 is a
+// false positive: on the normal path the clause consumes `r`.
+fn call_fails_first_raw(c: bool) / fail {
+    let r = Some(Raw { id: 1 })
+    handle Note { fn note(x) { drop_raw(r); resume(()) } } in { fail_note(c) }   //~ W0602
+}   //~ W0601
+
+// Clean: the clause consumes `t` after its `resume`, at the end of the
+// handled body. The handled body performs `note` one time.
+fn post_moves() {
+    let t = begin(1)
+    handle Note { fn note(x) { resume(()); rollback(t) } } in { note(1) }
+}
+
+// The handled body can return with no `note`: then the code of the clause
+// after its `resume` does not run, and `t` is still live.
+fn post_maybe_moves(c: bool) {
+    let t = begin(1)
+    handle Note { fn note(x) { resume(()); rollback(t) } } in { note_maybe(c) }
+}   //~ W0601
+
+// The callee performs `note` two times: the code of the clause after its
+// `resume` runs two times, and the second run uses `t` after the move.
+fn post_twice_moves() {
+    let t = begin(1)
+    handle Note { fn note(x) { resume(()); rollback(t) } } in { note_twice() }   //~ W0302
+}
+
 fn main() {
     call_nested_moves()
     call_seq_moves()
@@ -307,4 +376,8 @@ fn main() {
     empty_after_move()
     both_swap(true)
     both_swap(false)
+    moved_or_empty(true)
+    moved_or_empty(false)
+    call_nested_seq()
+    post_moves()
 }

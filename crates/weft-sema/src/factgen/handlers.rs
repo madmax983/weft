@@ -958,6 +958,11 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         {
             em.hx.certain_runs.insert((n, h));
         }
+        // The callee can abort before it performs the effect: on that
+        // abort no clause of the handler ran.
+        if (nodes.may_abort || !nodes.aborts.is_empty()) && !(count.sure && count.early) {
+            em.hx.early_aborts.insert((n, h));
+        }
         let runs_at = |(op, c): (weft_ir::OpIdx, BodyId), at: NodeId| {
             order.is_none_or(|o| {
                 if at == n {
@@ -3700,6 +3705,17 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .chain(&facts.rebound_at)
         .copied()
         .collect();
+    // The pairs of `kept` that the site itself gives, before the runs.
+    let site_kept = kept.clone();
+    // For each variable and run node: the runs there whose paths each stop
+    // with an empty value of the variable after a move (`Held::Empty`), the
+    // runs whose paths each stop with a new value after a move, and the
+    // runs whose paths each stop with a new value and that do not move it
+    // (`Held::New`). The pairs that another run moves or gives a value in
+    // another way ([`Settle`]).
+    let mut kinds: BTreeMap<VarAt, [usize; 3]> = BTreeMap::new();
+    let mut kind_handlers: BTreeMap<VarAt, BTreeSet<HandlerId>> = BTreeMap::new();
+    let mut mixed: HashSet<VarAt> = HashSet::new();
     // The overwrites at a run node that a clause gives only after a move of
     // the value on each path (`quiet`), and the overwrites that stay (of the
     // site itself, or of a run that is not quiet). The renew step drops an
@@ -3827,12 +3843,59 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         let mut mine: Vec<VarId> = Vec::new();
         // The variables whose overwrite this run can drop.
         let mut quiet_mine: Vec<VarId> = Vec::new();
+        // The variables that this run gives one kind of new value.
+        let mut classed: Vec<VarId> = Vec::new();
         for (v, e) in ends {
             let moves = new.moved_at.iter().any(|&(w, _)| w == v);
+            // A run that gives the variable only empty values, each after a
+            // move, overwrites no live value, and the variable holds no new
+            // linear value after it: the overwrite at the run node goes.
+            if renewed.contains(&v)
+                && !e.over_old
+                && !e.leak
+                && !e.states.contains(&Held::New)
+                && !in_part(&part.overwrites, v)
+            {
+                new.overwrites.retain(|&(w, x)| w != v || x != r.node);
+            }
+            // The callee can abort before the run: a value with no
+            // `on abort` that the part moves is still live on that abort.
+            // The move is a move in part (`rest_linear`): if the value is
+            // live before the node, the abort is an error there (W0602).
+            // If not, the move in part changes nothing.
+            let raw = facts.var(v).linear && !facts.var(v).has_on_abort;
+            if moves && raw && hx.early_aborts.contains(&(r.node, r.handler)) {
+                new.rest_linear.push((v, r.node));
+            }
+            // A run whose paths each stop with the same kind of new value
+            // ([`Settle`]). A move needs a use at the run node: the use
+            // after a move before the node stays an error (W0302).
+            let used = new.uses.iter().any(|&(w, _)| w == v);
+            if facts.var(v).linear && renewed.contains(&v) {
+                let kind = if moves && used && !e.over_old && e.only(Held::Empty) {
+                    Some(0)
+                } else if moves && used && e.only(Held::New) {
+                    Some(1)
+                } else if !moves && e.only(Held::New) {
+                    Some(2)
+                } else {
+                    None
+                };
+                if let Some(i) = kind {
+                    if let Some(c) = kinds.entry((v, r.node)).or_default().get_mut(i) {
+                        *c += 1;
+                    }
+                    kind_handlers
+                        .entry((v, r.node))
+                        .or_default()
+                        .insert(r.handler);
+                    classed.push(v);
+                }
+            }
             let tv = touched.entry((v, r.node)).or_default();
             tv.0 += 1;
-            tv.1 |= e.live;
-            if moves && !e.live && hx.certain_runs.contains(&(r.node, r.handler)) {
+            tv.1 |= e.held;
+            if moves && !e.held && hx.certain_runs.contains(&(r.node, r.handler)) {
                 *certain_moves.entry((v, r.node, r.handler)).or_default() += 1;
             }
             if renewed.contains(&v) {
@@ -3854,10 +3917,18 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                     continue;
                 }
             }
-            if moves && e.live {
+            if moves && e.held {
                 new.rest_linear.push((v, r.node));
             }
         }
+        mixed.extend(
+            new.moved_at
+                .iter()
+                .chain(&new.overwrites)
+                .chain(&new.rebound_at)
+                .filter(|(w, _)| !classed.contains(w))
+                .copied(),
+        );
         // The slot filter (plan stage R0z Z3b): a use of a local of another
         // region of the same slot is no use at this node.
         if !r.post && !new.uses.is_empty() {
@@ -3973,7 +4044,44 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             }
         }
     }
-    renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept));
+    // A pair goes to [`Settle`] only if the site gives no fact of the
+    // variable at the node, and no run there moves it or gives it a value
+    // in another way. A run of another clause there, a run that does not
+    // run a clause (`maybe_runs`), or an abort of the callee before the
+    // runs (`early_aborts`) leaves the old value. But if the runs are each
+    // run of a certain handler at the node (`Handlers::certain_runs`), they
+    // come before each other run there and before each abort.
+    let early: HashSet<NodeId> = hx.early_aborts.iter().map(|&(n, _)| n).collect();
+    let mut settle = Settle::default();
+    for (&(v, n), &[empty, renewed, bound]) in &kinds {
+        if mixed.contains(&(v, n)) || site_kept.contains(&(v, n)) {
+            continue;
+        }
+        let all = runs_at.get(&n).copied().unwrap_or(0);
+        let k = empty + renewed + bound;
+        let certain = kind_handlers.get(&(v, n)).is_some_and(|hs| {
+            hs.len() == 1
+                && hs.iter().all(|&h| {
+                    hx.certain_runs.contains(&(n, h)) && certain_at.get(&(n, h)) == Some(&k)
+                })
+        });
+        let old = !certain && (early.contains(&n) || k < all);
+        let all = if certain { k } else { all };
+        if !old && empty == all {
+            settle.unwinds.insert((v, n));
+        } else if !old && bound == all {
+            settle.binds.insert((v, n));
+        } else {
+            let q = Quiet {
+                old,
+                empty: empty > 0,
+                new: renewed + bound > 0,
+                moves: empty + renewed > 0,
+            };
+            settle.quiet.insert((v, n), q);
+        }
+    }
+    renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept), settle);
     // A variable that each run of a certain handler at a node moves on each
     // path, and that no other run there touches, is moved in full.
     let full: BTreeSet<(VarId, NodeId)> = certain_moves
@@ -4397,6 +4505,7 @@ fn clause_rows(facts: &FnFacts, clause_of: &HashMap<NodeId, BodyId>) -> HashMap<
     rows!(rest_linear, |r: &(VarId, NodeId)| r.1);
     rows!(overwrites, |r: &(VarId, NodeId)| r.1);
     rows!(rebound_at, |r: &(VarId, NodeId)| r.1);
+    rows!(empty_at, |r: &(VarId, NodeId)| r.1);
     rows!(unset_at, |r: &(VarId, NodeId)| r.1);
     rows!(mutates_at, |r: &(NodeId, PlaceId)| r.0);
     rows!(lends_mut, |r: &(NodeId, PlaceId)| r.0);
@@ -4579,33 +4688,59 @@ fn kept_on_a_path(
         // `None`) of a live variable is an overwrite too, but it does not
         // make a moved variable live again.
         let binds = |x: &NodeId| part.rebound_at.contains(&(v, *x));
-        // A new value with a linear part (`rebound_at` with no `empty_at`).
-        // A value that is not linear (a `once` closure) has a value again
-        // after each new value.
-        let renews = |x: &NodeId| binds(x) && (!linear || !part.empty_at.contains(&(v, *x)));
+        // A new value with no linear part (`empty_at`) of a linear
+        // variable. A value that is not linear (a `once` closure) has a
+        // value again after each new value.
+        let empty = |x: &NodeId| linear && part.empty_at.contains(&(v, *x));
         // The walk goes on after a move: the variable is moved on the path
         // until a new value.
-        let mut work: Vec<(NodeId, bool)> = starts.iter().map(|&x| (x, false)).collect();
-        let mut seen: HashSet<(NodeId, bool)> = HashSet::new();
+        let mut work: Vec<(NodeId, Held)> = starts.iter().map(|&x| (x, Held::Old)).collect();
+        let mut seen: HashSet<(NodeId, Held)> = HashSet::new();
         let mut e = PathEnds::default();
-        while let Some((x, moved_before)) = work.pop() {
-            if !seen.insert((x, moved_before)) {
+        while let Some((x, before)) = work.pop() {
+            if !seen.insert((x, before)) {
                 continue;
             }
+            let moved_before = before == Held::Moved;
             if !moved_before && binds(&x) && !ends(&x) {
                 e.overwrite = true;
             }
-            let moved = (moved_before || ends(&x)) && !renews(&x);
+            let after = if binds(&x) {
+                if !ends(&x) {
+                    match before {
+                        Held::Old => e.over_old = true,
+                        Held::New => e.leak = true,
+                        Held::Moved | Held::Empty => {}
+                    }
+                }
+                if empty(&x) {
+                    Held::Empty
+                } else {
+                    Held::New
+                }
+            } else if ends(&x) {
+                Held::Moved
+            } else {
+                before
+            };
+            let moved = after == Held::Moved;
+            let held = matches!(after, Held::Old | Held::New);
             if stops.contains(&x) {
                 if moved {
                     e.moved = true;
                 } else {
                     e.live = true;
                 }
-            } else if !on_abort && !moved && abort_stops.contains(&x) {
-                e.live = true;
+                e.held |= held;
+                e.states.insert(after);
+            } else if abort_stops.contains(&x) {
+                if !on_abort && !moved {
+                    e.live = true;
+                }
+                e.held |= !on_abort && held;
+                e.states.insert(after);
             }
-            work.extend(succ.get(&x).into_iter().flatten().map(|&y| (y, moved)));
+            work.extend(succ.get(&x).into_iter().flatten().map(|&y| (y, after)));
         }
         out.push((v, e));
     }
@@ -4632,36 +4767,43 @@ type VarAt = (VarId, NodeId);
 /// (`ow_drop`, also when some paths end with the value moved) goes by the
 /// same rule: only if the value is live before the node on each path, and
 /// no other fact gives the overwrite there (`ow_kept`).
+///
+/// The pairs of `settle` get their facts here too ([`Settle`]).
 fn renew(
     t: &Tables<'_>,
     facts: &mut FnFacts,
     renews: &[(VarId, NodeId, bool)],
     kept: &HashSet<(VarId, NodeId)>,
     (ow_drop, ow_kept): (&BTreeSet<VarAt>, &HashSet<VarAt>),
+    mut settle: Settle,
 ) {
     // The moves to drop: one entry for each (variable, node) where each run
     // renews the variable. The overwrites to drop: each run there is quiet.
+    // A pair of `settle.unwinds` or `settle.binds` gets its own facts.
     let mut moves: BTreeSet<(VarId, NodeId)> = renews
         .iter()
         .map(|&(v, n, _)| (v, n))
-        .filter(|vn| !kept.contains(vn))
+        .filter(|vn| !kept.contains(vn) && !settle.sure(*vn))
         .collect();
     let mut ows: BTreeSet<(VarId, NodeId)> = ow_drop
         .iter()
-        .filter(|vn| !ow_kept.contains(vn))
+        .filter(|vn| !ow_kept.contains(vn) && !settle.sure(**vn))
         .copied()
         .collect();
-    if moves.is_empty() && ows.is_empty() {
+    if moves.is_empty() && ows.is_empty() && settle.is_empty() {
         return;
     }
-    // Each drop needs the value live before its node on each path, on the
-    // facts with all the drops. A drop that fails comes back, and the check
-    // runs again (a move that comes back can end a value before another
-    // node). The sets only get smaller, so the loop ends.
+    // Each drop needs the value live before its node on each path, and each
+    // pair of `settle.quiet` needs the value not live before its node on
+    // any path, on the facts with all the changes. A change that fails
+    // comes back, and the check runs again (a move that comes back can end
+    // a value before another node). The sets only get smaller, so the loop
+    // ends.
     loop {
         let mut trial = facts.clone();
         trial.moved_at.retain(|vn| !moves.contains(vn));
         trial.overwrites.retain(|vn| !ows.contains(vn));
+        settle.apply(&mut trial, &BTreeSet::new());
         let mut vs: Vec<VarId> = moves.iter().chain(&ows).map(|&(v, _)| v).collect();
         vs.sort();
         vs.dedup();
@@ -4674,10 +4816,24 @@ fn renew(
                 .and_then(|l| l.get(n.index()).copied())
                 .unwrap_or(false)
         };
-        let (m0, o0) = (moves.len(), ows.len());
+        let mut ws: Vec<VarId> = settle.quiet.keys().map(|&(v, _)| v).collect();
+        ws.dedup();
+        let may: HashMap<VarId, Vec<bool>> = ws
+            .into_iter()
+            .map(|v| (v, may_live_before(&trial, v)))
+            .collect();
+        let none = |&(v, n): &(VarId, NodeId)| {
+            !may.get(&v)
+                .and_then(|l| l.get(n.index()).copied())
+                .unwrap_or(true)
+        };
+        let (m0, o0, r0) = (moves.len(), ows.len(), settle.quiet.len());
         moves.retain(ok);
         ows.retain(ok);
-        if moves.len() == m0 && ows.len() == o0 {
+        settle
+            .quiet
+            .retain(|vn, _| none(vn) && !moves.contains(vn) && !ows.contains(vn));
+        if moves.len() == m0 && ows.len() == o0 && settle.quiet.len() == r0 {
             break;
         }
     }
@@ -4693,13 +4849,207 @@ fn renew(
         .collect();
     facts.moved_at.retain(|vn| !moves.contains(vn));
     facts.overwrites.retain(|vn| !ows.contains(vn));
-    for &(v, n) in &moves {
+    // An empty value at a node where the variable holds no linear value
+    // before ([`may_live_before`]) is a new value there: the use after a
+    // move before the node stays an error, and a use after the node is not.
+    let mut quiet: BTreeSet<VarAt> = BTreeSet::new();
+    let mut ws: Vec<VarId> = settle.unwinds.iter().map(|&(v, _)| v).collect();
+    ws.dedup();
+    let mut trial = facts.clone();
+    settle.apply(&mut trial, &BTreeSet::new());
+    for v in ws {
+        let may = may_live_before(&trial, v);
+        quiet.extend(
+            settle
+                .unwinds
+                .iter()
+                .filter(|&&(w, n)| w == v && !may.get(n.index()).copied().unwrap_or(true)),
+        );
+    }
+    settle.apply(facts, &quiet);
+    // The memory of an old value that a run moves is free after the node.
+    let freed = moves
+        .iter()
+        .chain(&settle.unwinds)
+        .chain(
+            settle
+                .quiet
+                .iter()
+                .filter(|(_, q)| q.moves)
+                .map(|(vn, _)| vn),
+        )
+        .copied()
+        .collect::<Vec<_>>();
+    for (v, n) in freed {
         for &(rt, o) in &owners {
             if o == v && !facts.releases_at.contains(&(n, rt)) {
                 facts.releases_at.push((n, rt));
             }
         }
     }
+}
+
+/// The pairs (variable, run node) where the runs of the clauses at the node
+/// give a linear variable of the site a new value of one kind on each path,
+/// and no other fact at the node moves it or gives it a value.
+/// `copy_part` gives each such pair a move and an overwrite (or only an
+/// overwrite) at the node: a new value on some paths. These facts are more
+/// precise:
+///
+/// - `unwinds`: each run moves the value and then gives the variable an
+///   empty value (`t = None`) on each path. The old value ends at the node
+///   with no move (`unwound_at`), so a use after the node is no use after a
+///   move. If the variable holds no linear value before the node, the node
+///   gives it the empty value (`rebound_at` and `empty_at`) in place of
+///   that.
+/// - `binds`: each run gives a new value on each path and does not move
+///   it. The new value is sure (`rebound_at` in place of `overwrites`): an
+///   overwrite of a live value stays an error (W0601), and a use after the
+///   node is no use after a move.
+/// - `quiet`: each run that touches the variable gives it an empty value
+///   (after a move) or a new value on each path ([`Quiet`]). If the
+///   variable holds no linear value before the node on any path
+///   ([`may_live_before`]), the move ends nothing: it goes. A use after a
+///   move before the node stays an error (W0302), because each such run
+///   uses the variable at the node. [`renew`] treats the case where the
+///   value is live on each path.
+#[derive(Default)]
+struct Settle {
+    unwinds: BTreeSet<VarAt>,
+    binds: BTreeSet<VarAt>,
+    quiet: BTreeMap<VarAt, Quiet>,
+}
+
+/// The runs at a node of a pair of [`Settle::quiet`].
+#[derive(Clone, Copy)]
+struct Quiet {
+    /// A path through the node keeps the old value: a run that does not
+    /// touch the variable, or an abort before the runs.
+    old: bool,
+    /// A run gives an empty value.
+    empty: bool,
+    /// A run gives a new value with a linear part.
+    new: bool,
+    /// A run moves the old value.
+    moves: bool,
+}
+
+impl Settle {
+    fn is_empty(&self) -> bool {
+        self.unwinds.is_empty() && self.binds.is_empty() && self.quiet.is_empty()
+    }
+
+    /// True if the pair gets its facts here on each path: the pairs of
+    /// `quiet` need a check first.
+    fn sure(&self, vn: VarAt) -> bool {
+        self.unwinds.contains(&vn) || self.binds.contains(&vn)
+    }
+
+    /// Changes the facts of each pair. The pairs of `unwinds` in `none`
+    /// (the variable holds no linear value before the node) get the empty
+    /// value in place of the end of the old value.
+    fn apply(&self, facts: &mut FnFacts, none: &BTreeSet<VarAt>) {
+        let moved = |vn: &VarAt| self.unwinds.contains(vn) || self.quiet.contains_key(vn);
+        // The overwrite stays only if a path can give a new value with a
+        // linear part, and not on each path.
+        let ow = |vn: &VarAt| {
+            self.unwinds.contains(vn)
+                || self.binds.contains(vn)
+                || self
+                    .quiet
+                    .get(vn)
+                    .is_some_and(|q| !q.new || (!q.old && !q.empty))
+        };
+        facts.moved_at.retain(|vn| !moved(vn));
+        facts.rest_linear.retain(|vn| !moved(vn));
+        facts.overwrites.retain(|vn| !ow(vn));
+        let add = |rows: &mut Vec<VarAt>, vn: VarAt| {
+            if !rows.contains(&vn) {
+                rows.push(vn);
+            }
+        };
+        for &vn in &self.unwinds {
+            if none.contains(&vn) {
+                add(&mut facts.rebound_at, vn);
+                add(&mut facts.empty_at, vn);
+            } else {
+                add(&mut facts.unwound_at, vn);
+            }
+        }
+        for &vn in &self.binds {
+            add(&mut facts.rebound_at, vn);
+        }
+        // Each path gives one kind of new value: the variable is sure to
+        // hold it after the node.
+        for (&vn, q) in &self.quiet {
+            if q.old || q.empty == q.new {
+                continue;
+            }
+            add(&mut facts.rebound_at, vn);
+            if q.empty {
+                add(&mut facts.empty_at, vn);
+            }
+        }
+    }
+}
+
+/// For each node, if the linear variable `v` can hold a live value before
+/// the node on some path from the entry: the rules of `live_linear` of the
+/// spec, as a may analysis. A new value with a linear part (`rebound_at`
+/// with no `empty_at`) or an overwrite makes it live. A move of all of it
+/// (no `rest_linear`) or an unwind ends it.
+fn may_live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
+    let n = facts.nodes.len();
+    let at = |rows: &[(VarId, NodeId)]| -> Vec<bool> {
+        let mut out = vec![false; n];
+        for &(w, x) in rows {
+            if w == v {
+                if let Some(b) = out.get_mut(x.index()) {
+                    *b = true;
+                }
+            }
+        }
+        out
+    };
+    let (rb, empty, ow) = (
+        at(&facts.rebound_at),
+        at(&facts.empty_at),
+        at(&facts.overwrites),
+    );
+    let (mv, rest, unw) = (
+        at(&facts.moved_at),
+        at(&facts.rest_linear),
+        at(&facts.unwound_at),
+    );
+    let flag = |f: &[bool], i: usize| f.get(i).copied().unwrap_or(false);
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for &(a, b) in &facts.cfg_edge {
+        if let Some(s) = succs.get_mut(a.index()) {
+            s.push(b.index());
+        }
+    }
+    let out_of = |i: usize, inp: bool| {
+        let gen = (flag(&rb, i) && !flag(&empty, i)) || flag(&ow, i);
+        let kill = (flag(&mv, i) && !flag(&rest, i)) || flag(&unw, i);
+        gen || (inp && !kill)
+    };
+    // The least solution: start with no node live, and add.
+    let mut inp = vec![false; n];
+    let mut work: Vec<usize> = (0..n).collect();
+    while let Some(i) = work.pop() {
+        if !out_of(i, inp.get(i).copied().unwrap_or(false)) {
+            continue;
+        }
+        for &j in succs.get(i).map_or(&[][..], Vec::as_slice) {
+            if let Some(b) = inp.get_mut(j) {
+                if !*b {
+                    *b = true;
+                    work.push(j);
+                }
+            }
+        }
+    }
+    inp
 }
 
 /// A run node with more than one run of a clause: each run is a path
@@ -4797,18 +5147,52 @@ fn live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
     }
 }
 
+/// The value of a variable of the site on a path through the part of a
+/// clause ([`kept_on_a_path`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Held {
+    /// The value before the run node: the part did not move it or bind it.
+    Old,
+    /// The part moved the value, and gave it no new value after.
+    Moved,
+    /// The part gave the variable a new value with a linear part.
+    New,
+    /// The part gave the variable a new value with no linear part
+    /// (`empty_at`, such as `None`).
+    Empty,
+}
+
 /// The ends of the paths through the part of a clause for one variable
 /// ([`kept_on_a_path`]).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct PathEnds {
     /// A path stops with the variable live: no move, or a new value after
     /// the last move.
     live: bool,
     /// A path stops on the normal path with the variable moved.
     moved: bool,
+    /// As `live`, but only for a value with a linear part: an empty value
+    /// (`Held::Empty`) is not live.
+    held: bool,
     /// A path gives the variable a new value while it holds a value: an
     /// overwrite.
     overwrite: bool,
+    /// A path gives the variable a new value while it holds the old value.
+    over_old: bool,
+    /// A path gives the variable a new value while it holds a new value of
+    /// the part with a linear part.
+    leak: bool,
+    /// The values of the variable where the paths stop, on the normal path
+    /// and on an abort path.
+    states: BTreeSet<Held>,
+}
+
+impl PathEnds {
+    /// Each path stops with the value `h`, and no path gives the variable a
+    /// new value while it holds a new value of the part.
+    fn only(&self, h: Held) -> bool {
+        !self.leak && self.states.len() == 1 && self.states.contains(&h)
+    }
 }
 
 /// Copies the facts of the nodes `nodes` of a clause to the node `n` that
