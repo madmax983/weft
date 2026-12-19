@@ -3,15 +3,27 @@
 import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
-    ("Weft/Safety/Block.lean",
-     "    py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty && fnOf tys bd x && i.has x &&\n",
-     "    py.isEmpty && i.has y && px.isEmpty && fnOf tys bd x && i.has x &&\n"),
-    ("Weft/Safety/Spawn.lean",
-     "      scpOf tys bd y = true ∧ fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ y := by\n",
-     "      True ∧ fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ y := by\n"),
-    ("Weft/Safety/Spawn.lean",
-     "  obtain ⟨⟨⟨⟨⟨⟨hpy, hy⟩, hsy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩ := h\n  subst hpy; subst hpx\n  exact ⟨y, x, rfl, rfl, rfl, hy, hsy, hfx, hx, hne⟩\n",
-     "  obtain ⟨⟨⟨⟨⟨hpy, hy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩ := h\n  subst hpy; subst hpx\n  exact ⟨y, x, rfl, rfl, rfl, hy, trivial, hfx, hx, hne⟩\n"),
+    ('Weft/Safety/Block.lean',
+     'none _ =>\n    py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty',
+     'none _ =>\n    py.isEmpty && i.has y && px.isEmpty'),
+    ('Weft/Safety/Block.lean',
+     '(some ⟨l, pl⟩) _ =>\n    py.isEmpty && i.has y && scpOf tys bd y && px.isEmpty',
+     '(some ⟨l, pl⟩) _ =>\n    py.isEmpty && i.has y && px.isEmpty'),
+    ('Weft/Safety/Spawn.lean',
+     '      scpOf tys bd y = true ∧ fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ y ∧\n',
+     '      True ∧ fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ y ∧\n'),
+    ('Weft/Safety/Spawn.lean',
+     '  · obtain ⟨⟨⟨⟨⟨⟨hpy, hy⟩, hsy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩ := h\n',
+     '  · obtain ⟨⟨⟨⟨⟨hpy, hy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩ := h\n'),
+    ('Weft/Safety/Spawn.lean',
+     'hy, hsy, hfx, hx, hne, .inl rfl⟩',
+     'hy, trivial, hfx, hx, hne, .inl rfl⟩'),
+    ('Weft/Safety/Spawn.lean',
+     '  · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpy, hy⟩, hsy⟩, hpx⟩,',
+     '  · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpy, hy⟩, hpx⟩,'),
+    ('Weft/Safety/Spawn.lean',
+     'hy, hsy, hfx, hx, hne, .inr',
+     'hy, trivial, hfx, hx, hne, .inr'),
 ]:
     p = root / rel
     s = p.read_text()

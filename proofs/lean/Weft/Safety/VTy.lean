@@ -301,16 +301,18 @@ def vtyOf : Nat → STy → Option VTy
           (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
             (.enm a)
         | .Extern .. =>
-          if d.linear then none else
+          -- A task handle is linear (it must be joined or detached), but its shape is
+          -- `tsk` (M10 part 3, step 3d.4).
+          if d.lang == some .Task then
+            match argEnv with
+            | [e] => (vtyOf n e).map .tsk
+            | _ => none
+          else if d.linear then none else
           if d.lang == some .String then some .str
           else if d.lang == some .Duration then some .dur
           else if d.lang == some .Vec then
             match argEnv with
             | [e] => (vtyOf n e).map .vec
-            | _ => none
-          else if d.lang == some .Task then
-            match argEnv with
-            | [e] => (vtyOf n e).map .tsk
             | _ => none
           else none
       | none => none
@@ -488,6 +490,77 @@ theorem scpOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   simp only [hv] at h
   cases h
 
+/-- Local `l` holds a task handle (M10 part 3): its type is `Task<T>`. -/
+def tskOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some (.tsk _) => true
+    | _ => false
+  | none => false
+
+/-- The shape `k` of a task handle local `l` (type `tsk k`), M10 part 3, step 3f. -/
+def tskShape (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some (.tsk k) => some k
+    | _ => none
+  | none => none
+
+/-- The shape of a task handle local is `tsk k`. -/
+theorem tskOf_eq {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l = true) :
+    ∃ d k, bd.locals[l]? = some d ∧ vtyOf tys 16 (.mk d.ty []) = some (.tsk k) := by
+  unfold tskOf at h
+  cases hd : bd.locals[l]? with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    simp only [hd] at h
+    cases hv : vtyOf tys 16 (.mk d.ty []) with
+    | none => rw [hv] at h; cases h
+    | some k =>
+      rw [hv] at h
+      cases k <;> first | exact ⟨d, _, rfl, hv⟩ | cases h
+
+/-- A local whose type has a shape other than `tsk` (or no shape) is not a task
+handle local. -/
+theorem tskOf_false {tys : Tys} {bd : Body} {l : LocalId}
+    (h : ∀ d k, bd.locals[l]? = some d → vtyOf tys 16 (.mk d.ty []) ≠ some (.tsk k)) :
+    tskOf tys bd l = false := by
+  cases hk : tskOf tys bd l with
+  | false => rfl
+  | true =>
+    obtain ⟨d, k, hd, hv⟩ := tskOf_eq hk
+    exact absurd hv (h d k hd)
+
+theorem tskOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d k' hd hv => ?_
+  unfold kindOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  split at h
+  · rename_i hf; simp [VTy.flat, VTy.noVec] at hf
+  · cases h
+
+theorem tskOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : tskOf tys bd l = false := by
+  refine tskOf_false fun d k' hd hv => ?_
+  unfold vecOf at h
+  rw [hd] at h
+  simp only [hv] at h
+  cases h
+
+theorem tskOf_of_scp {tys : Tys} {bd : Body} {l : LocalId} (h : scpOf tys bd l = true) :
+    tskOf tys bd l = false := by
+  obtain ⟨d, hd, hv⟩ := scpOf_eq h
+  exact tskOf_false fun d' k hd' hv' => by rw [hd] at hd'; cases hd'; rw [hv] at hv'; cases hv'
+
+theorem tskOf_of_kont {tys : Tys} {bd : Body} {l : LocalId} (h : kontOf tys bd l = true) :
+    tskOf tys bd l = false := by
+  obtain ⟨d, hd, hv⟩ := kontOf_eq h
+  exact tskOf_false fun d' k hd' hv' => by rw [hd] at hd'; cases hd'; rw [hv] at hv'; cases hv'
+
 /-- Data to depth `flatDepth` (or no value): `dropVal` frees nothing. -/
 def Flat (v : Val) : Prop := Data flatDepth v
 
@@ -625,6 +698,14 @@ theorem run_extractLinear_flat {k : VTy} {v : Val} (s : State) (hk : k.flat) (hv
 /-- No linear id in the value, to depth `flatDepth` (M9 step D): the value of a cell of a
 local that does not own a linear value (`CellVal`). -/
 def NoLin (v : Val) : Prop := NoLinD flatDepth v
+
+/-- A flat value is not a task handle. -/
+theorem Flat.notTask {v : Val} (h : Flat v) : ∀ t, v ≠ .task t := by
+  intro t e; subst e; simp [Flat, Data] at h
+
+/-- A value with no linear part is not a task handle. -/
+theorem NoLin.notTask {v : Val} (h : NoLin v) : ∀ t, v ≠ .task t := by
+  intro t e; subst e; simp [NoLin, NoLinD] at h
 
 theorem noLinD_data : ∀ (n : Nat) (v : Val), NoLinD n v → Data n v := by
   intro n

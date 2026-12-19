@@ -18,7 +18,8 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : FreshInv env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
-    (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') :
+    (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := h
@@ -34,7 +35,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => (List.mem_append.mp (hLW w hw)).elim
         (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
         (fun h => .inr (by rw [hcfe]; exact h)))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc hrt
   refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
@@ -51,7 +52,8 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le)
-    (hsc : ScopesKeep s s' := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le)
+    (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames := by exact .inl (by root_eq)) :
     StackInv0 env tys B ann s' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
@@ -65,7 +67,7 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
-    (hsco := hsc)
+    (hsco := hsc) (hrf := rootFits_re hc (hfr ▸ hro))
 
 /-- The stack invariant does not depend on the parts of the state that the scheduler
 changes. -/
@@ -74,13 +76,13 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le)
-    (hsc : ScopesKeep s s' := by scopes_le) :
+    (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq) :
     StackInv env tys B ann s' := by
   rcases h with ⟨h0, hnc⟩ | h | h | h
-  · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc, hnc.keep hct⟩
-  · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc))
+  · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt), hnc.keep hct⟩
+  · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct, h.2⟩))
-  · exact .inr (.inr (.inr (unwD_congr h hh hk hcp hf hli hct hn hsc)))
+  · exact .inr (.inr (.inr (unwD_congr h hh hk hcp hf hli hct hn hsc hrt)))
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
 state of `I`, a round that stops gives a state of `Q`. -/
@@ -428,7 +430,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun _ => Or.inl ⟨⟨{ t with st := .ready, worker := t.worker % max s.queues.size 1 },
       ⟨by rw [modify_one, modify_one], ?_, hO.cur, hO.sims, hO.expired,
       hq, by simpa using hO.qsize, hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩, rfl,
-      stackInv_congr hS rfl rfl rfl rfl⟩, hq1⟩,
+      stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl rfl (.of_scopes (by simp [hO.tasks, Array.modify, Array.modifyM])))
+        (hrt := by simp [RootOf, hO.tasks, hO.cur])⟩, hq1⟩,
       fun e => by cases e⟩
     obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
     exact ⟨h1, h2, h3, h4, h5⟩
@@ -471,7 +474,8 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       run_modify, hO.tasks, modify_one, get0_one, hsus, Bool.false_eq_true]
     exact ⟨hqe, _, ⟨rfl, ⟨h1, h2, h3, h4, h5⟩, rfl, hO.sims, hO.expired, hO.queues, hO.qsize,
       hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
-      Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl hO.cur.symm), Or.inl rfl⟩⟩
+      Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl hO.cur.symm (.of_scopes (by simp [hO.tasks])))
+        (hrt := by simp [RootOf, hO.tasks, hO.cur]), Or.inl rfl⟩⟩
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, h2, Bool.false_and, hO.expired,
       List.isEmpty_nil, Bool.false_eq_true]
@@ -480,7 +484,8 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
       exact ⟨hqe, _, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize,
         hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
-        Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl hO.cur.symm), Or.inl rfl⟩⟩
+        Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl hO.cur.symm (.of_scopes (by simp [hO.tasks])))
+        (hrt := by simp [RootOf, hO.tasks, hO.cur]), Or.inl rfl⟩⟩
     · intro x hx
       rcases hcode x (List.mem_reverse.mp hx) with
         ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
@@ -541,7 +546,9 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hW2 : SleepInv env tys B ann S2 := sleepInv_congr hW rfl rfl rfl rfl rfl
     ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (s := S2) rfl hcur, taskFrames_size_one (by simp [ht]) hcur]⟩
-    (Nat.le_refl _) (ScopesKeep.of_eq (by first | rfl | simp [S2]) (by first | rfl | simp [S2]))
+    (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [S2]) (by first | rfl | simp [S2])
+      (.of_scopes (by simp [S2, t2, ht])))
+    (.inl (by simp [RootOf, S2, t2, ht, hcur]))
   refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2
     (others_nil (taskFrames_size_one (s := S2) rfl hcur))) ?_
   rintro _ s' ⟨⟨⟨⟨h0, hnf⟩, hc⟩, -⟩, -⟩
@@ -739,8 +746,10 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
     sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (by simp [wokeState, sleptState, hO.tasks])
         (by simp [wokeState, sleptState, hO.cur]), taskFrames_size_one (by simp [hO.tasks]) hO.cur]⟩
-      (Nat.le_refl _) (ScopesKeep.of_eq (by first | rfl | simp [wokeState, sleptState])
-        (by first | rfl | simp [wokeState, sleptState]))⟩, hq1⟩
+      (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [wokeState, sleptState])
+        (by first | rfl | simp [wokeState, sleptState])
+        (.of_scopes (by simp [wokeState, sleptState, hO.tasks])))
+      (.inl (by simp [RootOf, wokeState, sleptState, hO.tasks, hO.cur]))⟩, hq1⟩
 
 /-- A round of the scheduler while the task sleeps: no task is in a run queue, so the
 scheduler moves the clock to the timer, and the timer wakes the task. -/
@@ -853,7 +862,7 @@ def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=
 caller). -/
 theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv) (s : State)
     (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = 0)
-    (hown : OwnInv s) :
+    (hown : OwnInv s) (htr : tskOf tys cb cb.ret = false) :
     FrameInv tys cb (mainState b cb henv s) (entryFrame b cb henv (argCells cb [] s))
       (entryC cb) (entryI cb) := by
   let G := entryFrame b cb henv (argCells cb [] s)
@@ -880,14 +889,14 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · have h0 : parsOf cb = [] := List.length_eq_zero_iff.mp hlen
         simp [h0] at hp
       · exact absurd hp.symm e
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, .inl hf⟩
     rw [hSk]
     exact hP2.newk a hge
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl _ _ _ _ _ _ _
+  · intro l hl _ _ _ _ _ _ _ _
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
@@ -976,6 +985,26 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     rcases hq with hq | ⟨k', hk, -⟩
     · exact absurd hq hne
     · rw [scpOf_of_kind hk] at hv0; cases hv0
+  · refine ⟨fun l hl hv0 => ?_, fun l a t hv0 ha hat => ?_, fun l a t hv0 ha hat => ?_,
+      fun l a t hv0 ha hat => ?_⟩
+    · obtain ⟨hne, hc⟩ := entryI_has cb l hl
+      obtain ⟨a, ha⟩ := hhas l hc
+      obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · exact absurd hq hne
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
+    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · rw [hq, htr] at hv0; cases hv0
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
+    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · rw [hq, htr] at hv0; cases hv0
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
+    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+      rcases hq with hq | ⟨k', hk, -⟩
+      · rw [hq, htr] at hv0; cases hv0
+      · rw [tskOf_of_kind hk] at hv0; cases hv0
 
 /-- `enqueue 0` with one task in no simulation puts task 0 in a run queue. -/
 theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -995,6 +1024,7 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨{ t with worker := t.worker % max s.queues.size 1 }, ⟨by rw [modify_one], ⟨h1, h2, h3,
     hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm, hso.congr rfl (by simp [ht])⟩, hst,
     stackInv_congr hS rfl rfl rfl rfl
+    (hsc := ScopesKeep.of_eqT rfl rfl (.of_scopes (by simp [ht])))
     (hct := contsSame_of_eq rfl
       (by rw [taskFrames_size_one (by simp) (by simp [hc]), taskFrames_size_one (by simp [ht]) hc]))⟩,
     hq1⟩

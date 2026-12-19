@@ -107,7 +107,7 @@ def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
 /-- Local `l` of body `bd` is not a `Vec`, has no owning shape and is not a function
 local: the value of its cell has no linear id (M9 step D). -/
 def plainL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
-  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l
+  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l && !tskOf tys bd l
 
 /-- No block of body `bd` ends with a `Scope` terminator (M10 part 2). -/
 def NoScopeTerm (bd : Body) : Prop :=
@@ -160,6 +160,17 @@ def RootOk (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (
   isStd env e = true ∧
     (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
     ∃ l k, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some k ∧ RootKind d op k
+
+/-- `k` is the shape of the result of a task handle local of a body of `B`. -/
+def HShape (env : Env) (tys : Tys) (B : BodyId → Prop) (k : VTy) : Prop :=
+  ∃ (b : BodyId) (bd : Body) (l : LocalId), B b ∧ env.prog.bodies[b]? = some bd ∧
+    tskShape tys bd l = some k
+
+/-- The result local of body `cb` has each shape of a task handle of `B` (step 3f, first
+cut: all task handles of the program have one shape). A task of body `cb` gives a result
+that each task handle can take. -/
+def RetAll (env : Env) (tys : Tys) (B : BodyId → Prop) (cb : Body) : Prop :=
+  ∀ k, HShape env tys B k → kindOf tys cb cb.ret = some k
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
@@ -265,10 +276,10 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   spawn : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
-    ∀ site y x n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) none n →
+    ∀ site y x dest n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n →
     (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
       EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
-      vecEnv tys c = false) ∧
+      vecEnv tys c = false ∧ RetAll env tys B cb) ∧
     freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
@@ -439,13 +450,65 @@ def MarkOk (env : Env) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAn
     i < s.nextId ∧ (∀ p ∈ o, p.2 < i) ∧ hd.handled = b ∧
     ∀ b', (b' = b ∨ ClauseOf hd b') → W b'
 
+/-- The body of the bottom frame of a list of frames, if it is a code frame. -/
+def lastBody (fs : List SFrame) : Option BodyId :=
+  match fs.getLast? with
+  | some (.code g) => some g.body
+  | _ => none
+
+/-- The body of the bottom frame of the record of the running task (M10 part 3, step 3f).
+The record keeps the frames of the last switch from the task (or of its spawn), and the
+bottom frame of a stack does not change while the task runs. -/
+def RootOf (s : State) : Option BodyId :=
+  ((s.tasks[s.cur]?).map fun t => t.frames).bind lastBody
+
+/-- The bottom frame of the stack is of body `b`: if the record of the running task ends
+with a code frame, that frame is of body `b` (M10 part 3, step 3f). -/
+def RootFits (s : State) (b : BodyId) : Prop :=
+  ∀ x : BodyId, RootOf s = some x → x = b
+
+theorem RootFits.of_eq {s s' : State} {b : BodyId} (h : RootFits s b)
+    (e : RootOf s' = RootOf s) : RootFits s' b :=
+  fun x hx => h x (e ▸ hx)
+
+theorem rootOf_of_view {s s' : State} (h : schedView s' = schedView s) : RootOf s' = RootOf s := by
+  simp only [schedView, Prod.mk.injEq] at h
+  unfold RootOf; rw [h.1, h.2.1]
+
+theorem Calm.rootOf {s s' : State} (h : Calm s s') : RootOf s' = RootOf s := rootOf_of_view h.1
+theorem CalmP.rootOf {s s' : State} (h : CalmP s s') : RootOf s' = RootOf s := rootOf_of_view h.1
+theorem Still.rootOf {s s' : State} (h : Still s s') : RootOf s' = RootOf s := rootOf_of_view h.1
+
+/-- The bottom frame of the stack of the running task is of a body `b` whose result fits
+each task handle, or the task is not a child (it is in no scope). Step 3f. -/
+def ChildRet (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (b : BodyId) : Prop :=
+  (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
+    ∃ cb, env.prog.bodies[b]? = some cb ∧ RetAll env tys B cb
+
+theorem ChildRet.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {b : BodyId}
+    (h : ChildRet env tys B s b) (hk : ScopesKeep s s') : ChildRet env tys B s' b := by
+  rcases h with ⟨x, hx, hs⟩ | h
+  · obtain ⟨x', hx', hs'⟩ := hk.2.2.2 s.cur x hx
+    exact .inl ⟨x', by rw [hk.2.1]; exact hx', hs'.trans hs⟩
+  · exact .inr h
+
+/-- The body of the bottom frame of a chain below a frame of body `b`. -/
+def botBody : BodyId → List SFrame → BodyId
+  | b, [] => b
+  | _, .code g :: fs => botBody g.body fs
+  | _, .handle _ _ _ :: .code g :: fs => botBody g.body fs
+  | _, .clause _ :: .code g :: fs => botBody g.body fs
+  | _, .scope _ :: .code g :: fs => botBody g.body fs
+  | b, _ => b
+
 /-- Each frame of `ws` waits for the result of the frame above it; the top one waits
-for body `b` and has the handlers `h`. A `handle` mark is on a frame that waits (M9). A
+for body `b` and has the handlers `h`. The base of the chain is the bottom frame of the
+stack (`RootFits`, M10 part 3). A `handle` mark is on a frame that waits (M9). A
 code frame has the handlers of the frame above it, and a mark adds one handler
 (`MarkOk`). -/
 def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : BodyId → HEnv → List SFrame → Prop
-  | _, _, [] => True
+  | b, _, [] => RootFits s b ∧ ChildRet env tys B s b
   | b, h, .code g :: fs =>
     Waits env tys B ann s g fs b ∧ h = g.henv ∧ Chain env tys B ann s g.body g.henv fs
   | b, h, .handle i c o :: .code g :: fs =>
@@ -679,6 +742,29 @@ theorem MarkOk.waits {env : Env} {B : BodyId → Prop} {ann : BodyId → CellAnn
   obtain ⟨_, _, _, _, _, _, _, _, _, _, h9⟩ := hm
   exact h9 b (.inl rfl)
 
+/-- The default proof that the record of the running task has the same bottom frame. -/
+syntax "root_eq" : tactic
+macro_rules
+  | `(tactic| root_eq) => `(tactic| first
+    | rfl
+    | (simp [RootOf]; done)
+    | (simp_all [RootOf]; done))
+
+/-- The default proof that a step keeps the bottom frame of the record of the running
+task (`RootFits`, M10 part 3). -/
+syntax "root_keep" : tactic
+macro_rules
+  | `(tactic| root_keep) => `(tactic| first
+    | exact fun h => h
+    | exact fun h => RootFits.of_eq h (by simp [RootOf]; done)
+    | exact fun h => RootFits.of_eq h (by simp_all [RootOf]; done))
+macro_rules
+  | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (Calm.rootOf ‹_›))
+macro_rules
+  | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (CalmP.rootOf ‹_›))
+macro_rules
+  | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (Still.rootOf ‹_›))
+
 /-- The frames of a chain keep their invariants in a new state where their cells
 have the same contents. -/
 theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
@@ -696,67 +782,166 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hnid : s.nextId ≤ s'.nextId := by nid_le) →
     (hcs : ∀ j, ClauseDone s j → ClauseDone s' j := by exact fun _ h => h.keep (by conts_same)) →
     (hsco : ScopesKeep s s' := by scopes_le) →
+    (hrf : RootFits s (botBody b ws) → RootFits s' (botBody b ws) := by root_keep) →
     Chain env tys B ann s' b he ws
-  | [], _, _, _, _, _, _, _, _, _, _, _, _, _ => trivial
-  | .code g :: ws, _, _, ⟨hw, he, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco =>
+  | [], _, _, h, _, _, _, _, _, _, _, _, _, hsco, hrf => ⟨hrf h.1, h.2.keep hsco⟩
+  | .code g :: ws, _, _, ⟨hw, he, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco, hrf =>
     ⟨waits_keep g ws _ hw hh hkc hks hown hsub hlk hct hsco, he,
       chain_keep ws g.body g.henv hc (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hnid hcs hsco⟩
-  | .handle i c o :: .code g :: ws, _, _, ⟨hm, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco =>
+        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hnid hcs hsco hrf⟩
+  | .handle i c o :: .code g :: ws, _, _, ⟨hm, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco,
+      hrf =>
     ⟨hm.keep hnid fun _ hw => waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco,
       chain_keep ws g.body g.henv hc
         (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco⟩
+        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco hrf⟩
   | .clause k :: .code g :: ws, _, _, ⟨hw, hcd, he, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid,
-      hcs, hsco =>
+      hcs, hsco, hrf =>
     ⟨waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco, hcs k hcd, he,
       chain_keep ws g.body g.henv hc
         (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco⟩
+        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco hrf⟩
   | .scope _ :: .code g :: ws, _, _, ⟨hw, hsc, he, hc⟩, hh, hkc, hks, hown, hsub, hlk, hct, hnid,
-      hcs, hsco =>
+      hcs, hsco, hrf =>
     ⟨waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco, hsc, he,
       chain_keep ws g.body g.henv hc
         (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco⟩
-  | .handle _ _ _ :: [], _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .scope _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: [], _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .handle _ _ _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .clause _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .scope _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: [], _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .clause _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .scope _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
-  | .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+        (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco hrf⟩
+  | .handle _ _ _ :: [], _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: [], _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .handle _ _ _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .clause _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .scope _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: [], _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .timeout .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .sim .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+  | .fork .. :: _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => absurd h (by simp [Chain])
+
+/-- The bottom frame of a stack whose frames below the top are a chain is a code frame of
+the body at the base of the chain (M10 part 3, step 3f). -/
+theorem chain_lastBody {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} : (ws : List SFrame) → (b : BodyId) →
+    (he : HEnv) → (g : Frame) → g.body = b → Chain env tys B ann s b he ws →
+    lastBody (.code g :: ws) = some (botBody b ws)
+  | [], _, _, _, hg, _ => by simp [lastBody, botBody, hg]
+  | .code g' :: ws, _, _, _, _, ⟨_, _, hc⟩ => by
+    have := chain_lastBody ws g'.body g'.henv g' rfl hc
+    simpa [lastBody, List.getLast?_cons_cons, botBody] using this
+  | .handle _ _ _ :: .code g' :: ws, _, _, _, _, ⟨_, hc⟩ => by
+    have := chain_lastBody ws g'.body g'.henv g' rfl hc
+    simpa [lastBody, List.getLast?_cons_cons, botBody] using this
+  | .clause _ :: .code g' :: ws, _, _, _, _, ⟨_, _, _, hc⟩ => by
+    have := chain_lastBody ws g'.body g'.henv g' rfl hc
+    simpa [lastBody, List.getLast?_cons_cons, botBody] using this
+  | .scope _ :: .code g' :: ws, _, _, _, _, ⟨_, _, _, hc⟩ => by
+    have := chain_lastBody ws g'.body g'.henv g' rfl hc
+    simpa [lastBody, List.getLast?_cons_cons, botBody] using this
+  | .handle _ _ _ :: [], _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: [], _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .handle _ _ _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .clause _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .unwind .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .scope _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .timeout .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .sim .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .fork .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: [], _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .timeout .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .sim .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+  | .fork .. :: _, _, _, _, _, h => absurd h (by simp [Chain])
+
+/-- `RootFits` at the base of a chain after a change of the record of the running task:
+the record is as before, or it ends with the bottom frame of the stack. -/
+theorem rootFits_re {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {g : Frame} {ws : List SFrame}
+    {he : HEnv} (hc : Chain env tys B ann s g.body he ws)
+    (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: ws))
+    (h : RootFits s (botBody g.body ws)) : RootFits s' (botBody g.body ws) := by
+  rcases hro with e | e
+  · exact h.of_eq e
+  · intro x hx; rw [e, chain_lastBody ws g.body he g rfl hc] at hx; cases hx; rfl
+
+/-- The base of a chain has `RootFits`. -/
+theorem chain_root {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} : (ws : List SFrame) → (b : BodyId) →
+    (he : HEnv) → Chain env tys B ann s b he ws → RootFits s (botBody b ws)
+  | [], _, _, h => h.1
+  | .code g' :: ws, _, _, ⟨_, _, hc⟩ => chain_root ws g'.body g'.henv hc
+  | .handle _ _ _ :: .code g' :: ws, _, _, ⟨_, hc⟩ => chain_root ws g'.body g'.henv hc
+  | .clause _ :: .code g' :: ws, _, _, ⟨_, _, _, hc⟩ => chain_root ws g'.body g'.henv hc
+  | .scope _ :: .code g' :: ws, _, _, ⟨_, _, _, hc⟩ => chain_root ws g'.body g'.henv hc
+  | .handle _ _ _ :: [], _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: [], _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .handle _ _ _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .clause _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .unwind .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .scope _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .timeout .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .sim .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .clause _ :: .fork .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: [], _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .timeout .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .sim .. :: _, _, _, h => absurd h (by simp [Chain])
+  | .fork .. :: _, _, _, h => absurd h (by simp [Chain])
 
 theorem readsOk_append (u : Cells) (xs ys : List CellOp) :
     readsOk u (xs ++ ys) = (readsOk u xs && readsOk (u.run xs) ys) := by
@@ -1421,7 +1606,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       w ∈ s'.frames ∨ w ∈ contFrames s')
     (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
-    (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s') :
+    (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s) :
     Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
     (∃ r', s'.conts[k]? = some r' ∧ r'.st = .fresh ∧ r'.multi = r.multi ∧
       r'.frames = r.frames) ∧
@@ -1443,12 +1629,12 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hgL w hw)) (fun w hw => hlk w (hgL w hw)) hct hsco,
     chain_keep fs g.body g.henv hcg (fun w hw => hh w (hfL w hw)) hkc hks hown
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco,
+      (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
     parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
     chain_keep _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco⟩
+      (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt)⟩
   · rcases hr3 with e | ⟨hne, -⟩
     · rw [e, hrst]
     · exact absurd hrst hne
@@ -1572,6 +1758,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
     fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe
+      _hcm.rootOf
   refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, hxs, hws, hgb ▸ hB, hgb ▸ hb,
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
@@ -1590,6 +1777,60 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hnew l₁ a ((cellOf_code g' l₁ a).mp h₁) with ⟨l', hl'⟩ | hge
     · exact hdis w hw l' l₂ a ((cellOf_code f l' a).mpr hl') h₂
     · exact absurd (hWlt w hw l₂ a h₂) (Nat.not_lt.mpr hge)
+
+/-- A task handle local has no cell in `entryC X` when the entry locals of `X` are entry
+locals of `cb` and no entry local of `cb` is a task handle local (M10 part 3). -/
+theorem entryC_noTsk {tys : Tys} {cb X : Body}
+    (hsub : ∀ l ∈ X.entryLocals, l ∈ cb.entryLocals)
+    (hte : ∀ l ∈ cb.entryLocals, tskOf tys cb l = false) (l : LocalId)
+    (hl : tskOf tys cb l = true) : (entryC X).has l = false := by
+  cases h : (entryC X).has l
+  · rfl
+  · rw [entryC, envClear_has, Bool.and_eq_true] at h
+    have h1 := h.1
+    unfold Body.entryCells at h1
+    rcases has_foldl_set _ _ _ h1 with hm | hm
+    · rw [hte l (hsub l hm)] at hl; cases hl
+    · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at hm
+      split at hm <;> simp at hm
+
+/-- `entryC_noTsk` after a `live` of a local that is not a task handle local. -/
+theorem entryCRun_noTsk {tys : Tys} {cb X : Body} {L : LocalId}
+    (hsub : ∀ l ∈ X.entryLocals, l ∈ cb.entryLocals)
+    (hte : ∀ l ∈ cb.entryLocals, tskOf tys cb l = false) (hL : tskOf tys cb L = false)
+    (l : LocalId) (hl : tskOf tys cb l = true) : ((entryC X).run [.live L]).has l = false := by
+  simp only [Cells.run, List.foldl, Cells.has_step]
+  by_cases h : L = l ∧ l < (entryC X).size
+  · rw [← h.1, hL] at hl; cases hl
+  · simp only [h, ite_false]
+    exact entryC_noTsk hsub hte l hl
+
+theorem entryLocals_noCaps (cb : Body) : ∀ l ∈ (noCaps cb).entryLocals, l ∈ cb.entryLocals := by
+  intro l hl
+  simp [Body.entryLocals, noCaps] at hl ⊢
+  rcases hl with h | h | h | h
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .inr (.inr (.inr (.inr h)))
+
+theorem entryLocals_noPars (cb : Body) : ∀ l ∈ (noPars cb).entryLocals, l ∈ cb.entryLocals := by
+  intro l hl
+  simp [Body.entryLocals, noPars] at hl ⊢
+  rcases hl with h | h | h | h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .inr (.inr (.inr (.inr h)))
+
+theorem entryLocals_noKont (cb : Body) : ∀ l ∈ (noKont cb).entryLocals, l ∈ cb.entryLocals := by
+  intro l hl
+  simp [Body.entryLocals, noKont] at hl ⊢
+  rcases hl with h | h | h | h
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inr h)))
 
 /-- The state of a frame of the fragment at the entry of its body. -/
 theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : State)
@@ -1612,7 +1853,8 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
   · rw [hst]
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact inv_sub hinv (sub_envClear hsub (hce t ht)) (sub_envClear hsub' (hie t' ht'))
-      (hfrag.closed cb.entry t' ht')
+      (hfrag.closed cb.entry t' ht') (fun l hk hc => by
+        rw [entryC_noTsk (fun _ h => h) hfrag.tentry l hk] at hc; cases hc)
 
 /-- The frame of a call at the entry of body `cb` has good views when the capture
 cells `caps` hold values of the kinds of the environment fields of `cb`, and they are
@@ -2112,7 +2354,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       | val k =>
         have hyk : kindOf tys bd y = some k := hyf
         obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv1.init y hyi1 (refKindOf_of_kind hyk)
-          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk)
+          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk)
         rw [hya] at ha'; cases ha'
         rw [hyk] at hk'; cases hk'
         exact ⟨hal, .val k, hef, ⟨v', by rw [(hold _ hal).1]; exact hv', hvk⟩,
@@ -2294,13 +2536,18 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
       exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
     · obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns _ k hret (linOf_own hkcb).1
       exact ⟨a, v, ha, hv, Or.inr (Or.inr ⟨k, hkl, hvk, hlv⟩)⟩
+  have htl : tskOf tys bdg l = false := by
+    rcases hro with ⟨k, -, hkl⟩ | ⟨e, -, hel⟩ | ⟨k, -, hkl⟩
+    · exact tskOf_of_kind hkl
+    · exact tskOf_of_vec hel
+    · exact tskOf_of_own (linOf_own hkl).1
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
   have hrg := (frag_unique hP g.body bdg hBg hbg).2
   have hltg : g.block < bdg.blocks.size := lt_of_getElem? hblkg
@@ -2320,7 +2567,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hfragg.rdests _ _ hblkg _ _ _ _ _ hkg
     · exact hfragg.sdests _ _ hblkg _ _ _ _ hkg
   obtain ⟨b, hbc⟩ := hinvg.cell l hcl
-  obtain ⟨-, old, ho, -⟩ := hinvg.live l b hbc
+  obtain ⟨-, old, ho, hcvo⟩ := hinvg.live l b hbc
   -- No cell of the callee is a cell of the caller or of a frame below it.
   have hsubm : ∀ w ∈ (SFrame.code g :: rest), w ∈ s.frames := fun w hw => by
     rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_right ms hw)
@@ -2436,6 +2683,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPcur : P.cur = s.cur := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
     rw [endState_eq]; rfl
+  have hPtk : P.tasks = s.tasks := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).tasks = _
+    rw [endState_eq]; rfl
   have hbP : b < P.heap.size := hPs ▸ addr_lt hinvg hbc
   -- The pop frees only cells of the callee: the buffers of the other cells stay.
   have hownP : OwnInv P := by
@@ -2462,7 +2712,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine (safe_congr _ _ s _ (run_step_code env s f _ bd blk hfr he hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n ms hms hfr he ha hv hown1 hcl1
-    hnd1 hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
+    hnd1 (ownList_noTask hinv a hax (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg (hcvo.notTask htl)) ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
@@ -2494,7 +2744,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hedge] at hsub'
   have h1 : FrameInv tys bdg P g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
-    refine inv_keep (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur) hinvg ⟨xs, rfl⟩ ?_
+    refine inv_keep (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur (.of_eq hPtk)) hinvg ⟨xs, rfl⟩ ?_
       (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP ?_
     rotate_left 2
     · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
@@ -2529,7 +2779,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [ho2] at ho'; cases ho'
       have hown := (linOf_own hkl).1
       have hB : bufsAt P.heap b = [] :=
-        bufsAt_some ho2 (flat_tree _ (hcv.flat' (vecOf_of_own hown) (fnOf_of_own hown)))
+        bufsAt_some ho2 (flat_tree _ (hcv.flat' (vecOf_of_own hown) (fnOf_of_own hown) (tskOf_of_own hown)))
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       -- The id of the result was in the result cell `a` only, which the pop ended.
@@ -2546,13 +2796,15 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
       have hB : bufsAt P.heap b = [] :=
-        bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl)))
+        bufsAt_some ho2 (flat_tree _ (hcv.flat (vecOf_of_kind hkl) (ownOf_of_kind hkl) (fnOf_of_kind hkl) (tskOf_of_kind hkl)))
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       exact store_inv h1 l b hbc k hkl v hvk hlsz
     · -- A `Vec`: its buffers were the buffers of the result cell `a`.
       have hown0 := hinv.own
-      obtain ⟨bx, hbx⟩ := Option.isSome_iff_exists.mp (hown0.tree a hca _ hv)
+      rcases hown0.treeC a hca _ hv with ⟨bx, hbx⟩ | ⟨tk, htk⟩
+      rotate_left
+      · cases htk
       have hbA : bufsAt s.heap a = bx := bufsAt_some hv hbx
       have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
         fun y hy => hown0.out a y hca (hbA ▸ hy)
@@ -2585,7 +2837,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [hzP]
           split
           · rename_i u hu
-            obtain ⟨cs, hcs'⟩ := Option.isSome_iff_exists.mp (hown0.tree z hzc u hu)
+            rcases hown0.treeC z hzc u hu with ⟨cs, hcs'⟩ | ⟨tk, htk⟩
+            rotate_left
+            · subst htk; simp [treeBufs, treeDepth]
             rw [hcs', treeBufs_congr _ _ _ _ _ hcs' fun x hx => hkeep x
               (hown0.out z x hzc (bufsAt_some hu hcs' ▸ hx)).1
               (Or.inr ⟨w, hw, l', z, hl', bufsAt_some hu hcs' ▸ hx⟩)]
@@ -2609,8 +2863,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       show s.conts = (endState (storeCell s a .moved) _).conts
       rw [endState_eq]; rfl)
     (hsc := ScopesKeep.trans (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs, hPsc])
-      (by simp [storeCell, cur_dropBufs, hPcur])) hcm.scopesLe)
-  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht')
+      (by simp [storeCell, cur_dropBufs, hPcur]) (.of_eq (by simp [storeCell, tasks_dropBufs, hPtk])))
+      hcm.scopesLe)
+  have htc := hfragg.tedges g.block blkg c0g hblkg hc0g n hn1 t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht') htc
   -- A cell of a frame below the caller keeps its value.
   have hkx : ∀ w ∈ xs, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       Keeps s s' x ∧ s'.kept.getD x false = s.kept.getD x false := by
@@ -2687,6 +2944,7 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
     (hcl : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false)
     (hC : ∀ t, Cells.Sub t cb.entryCells → Cells.Sub t C)
     (hI : ∀ t, Cells.Sub t cb.entryInit → Cells.Sub t I)
+    (hCt : ∀ l, tskOf tys cb l = true → C.has l = false)
     (hinv : FrameInv tys cb s g C I) :
     At env tys cb ca ia s g := by
   obtain ⟨t, ht, hsub⟩ := hfrag.cells.2.1
@@ -2701,6 +2959,7 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
   · rw [hst]
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact inv_sub hinv (hC t hsub) (hI t' hsub') (hfrag.closed cb.entry t' ht')
+      (fun l hk hc => by rw [hCt l hk] at hc; cases hc)
 
 /-- A frame with no view and a body with no environment local has good views. -/
 theorem viewsOk_nil {tys : Tys} {bd : Body} {s : State} {f : Frame} {fs : List SFrame}
@@ -2851,7 +3110,9 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hfc := (frag_unique hP hd'.handled cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
       (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_hEntryC hok ht)
-      (fun t ht => sub_hEntryI hok ht) h1
+      (fun t ht => sub_hEntryI hok ht) (fun l hk => by
+        rw [hEntryC]; exact entryCRun_noTsk (entryLocals_noCaps cb) hfc.tentry
+          (tskOf_of_kind hok.kind) l hk) h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6)
   · -- No two frames have a cell in common.
@@ -2935,7 +3196,8 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   generalize hG : sFrame sd.body cb f.henv scL s.heap.size = G at h1 h2 h5
   have hGb : G.body = sd.body := by rw [← hG]; rfl
   have hGh : G.henv = f.henv := by rw [← hG]; rfl
-  have hsco : ScopesKeep s R := ScopesKeep.push hRsc hRcur
+  have hsco : ScopesKeep s R := ScopesKeep.push hRsc hRcur (by
+    have e := hRv; simp only [schedView, Prod.mk.injEq] at e; exact e.1)
   have hcapk : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s R a ∧ R.capture.getD a false = true := by
     intro a hca
@@ -3018,10 +3280,13 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hfc := (frag_unique hP sd.body cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
       (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_sEntryC hok ht)
-      (fun t ht => sub_sEntryI hok ht) h1
+      (fun t ht => sub_sEntryI hok ht) (fun l hk => by
+        rw [sEntryC]; exact entryCRun_noTsk (entryLocals_noPars cb) hfc.tentry
+          (tskOf_of_scp hok.kind) l hk) h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by rw [hRc]; exact Nat.le_refl _)
       (by rw [hRn]; exact Nat.le_refl _) (fun _ h => h.keep hcs) hsco
+      (fun h => h.of_eq (by have e := rootOf_of_view hRv; exact e))
   · -- No two frames have a cell in common.
     rw [h2]
     have hG5 : ∀ (l' : LocalId) (a : Addr), (SFrame.code G).cellOf l' = some a → s.heap.size ≤ a :=
@@ -3507,6 +3772,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       | exact ScopesKeep.of_eq e.2.2.2.2.2.1 e.2.1
       | exact ScopesKeep.of_eq e.2.2.2.2.2.1.symm e.2.1.symm
   have hsc3 : ScopesKeep s s3 := _hcm1.scopesLe.trans hsc31
+  have hrt3 : RootOf s3 = RootOf s := by
+    rw [← _hcm1.rootOf]
+    first | exact rootOf_of_view h3sv | exact (rootOf_of_view h3sv).symm
   have hnid3 : s.nextId ≤ s3.nextId := by rw [h3nid]; exact _hcm1.nextId
   have hcd3 : ∀ j, ClauseDone s j → ClauseDone s3 j := by
     intro j hj
@@ -3550,10 +3818,12 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun w hw => .inl (hL3 w (hgL w hw))) (fun w hw => hlk3 w (hgL w hw)) hct3 hsc3
   have hcg3 := chain_keep fs g.body g.henv hcg (fun w hw => hbelow w (hfL w hw)) hcap3 hks3 hown3
     (fun w hw => .inl (hL3 w (hfL w hw))) (fun w hw => hlk3 w (hfL w hw)) hct3 hnid3 hcd3 hsc3
+    (fun h => h.of_eq hrt3)
   have hpk3 := parked_keep f0 _ vk hpk hbelow hcap3 hks3 hown3 (fun w hw => .inl (hL3 w hw))
     hlk3 hct3 hsc3
   have hcq3 := chain_keep _ f0.body f0.henv hcq (fun w hw => hbelow w (hQL w hw)) hcap3 hks3
     hown3 (fun w hw => .inl (hL3 w (hQL w hw))) (fun w hw => hlk3 w (hQL w hw)) hct3 hnid3 hcd3 hsc3
+    (fun h => h.of_eq hrt3)
   -- The clause frame waits at the `resume` for the handled body.
   have hcdk : ClauseDone s3 k' := by
     refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp, rfl,
@@ -3656,7 +3926,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨-, old, ho, hcv⟩ := h1.live l0 b hbc
   have hB : bufsAt s3.heap b = [] :=
     bufsAt_some ho (flat_tree _ (hcv.flat (vecOf_of_kind hkl0) (ownOf_of_kind hkl0)
-      (fnOf_of_kind hkl0)))
+      (fnOf_of_kind hkl0) (tskOf_of_kind hkl0)))
   have hdrop : dropBufs s3.heap s3 b = s3 := by simp [dropBufs, dropAt_nil hB]
   -- No two frames of `s3` have a cell in common.
   have hd3 : List.Pairwise Disj s3.frames := by
@@ -3691,7 +3961,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbs : b < s3.heap.size := addr_lt h1 hbc
   -- The value goes to the parked frame.
   refine safe_bind _ _ s3 _ _ (deliver_drop env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
-    (plain_of_inv h1 hbc) ho hown3 hrg) ?_
+    (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
   rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop
@@ -3709,7 +3979,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)
     hli hcm.conts rfl
-  have h4 := inv_sub h3 hsub hsub' (hfrag0.closed n0 t' ht')
+  have htc := hfrag0.tedges f0.block blk0 c00 hblk0 hc00 n0 hn1 t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfrag0.closed n0 t' ht') htc
   -- A cell of a frame below the parked frame keeps its value.
   have hkx : ∀ w ∈ Q ++ .handle i c o :: .code f1 :: .clause k' :: .code g :: fs, ∀ (y : LocalId)
       (x : Addr), w.cellOf y = some x →
@@ -3819,18 +4091,34 @@ def AtSpawn (env : Env) (s : State) : Prop :=
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Spawn site sc task dest n
 
-/-- No body of `B` has a `spawn` (the scheduler with one task, `Run.lean`). -/
+/-- The top frame is at the end of a block whose terminator is a `join` (M10 part 3, step
+3f). -/
+def AtJoin (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk task dest n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Join task dest n u
+
+/-- The top frame is at a terminator that changes the task records: a `spawn` or a
+`join`. The scheduler runs these steps (`RunN.lean`), not `stack_step`. -/
+def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s
+
+/-- No body of `B` has a `spawn` or a `join` (the scheduler with one task, `Run.lean`). -/
 def NoSpawn (env : Env) (B : BodyId → Prop) : Prop :=
   ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
-    bd.blocks[k]? = some blk → ∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n
+    bd.blocks[k]? = some blk → (∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n) ∧
+      ∀ task dest n u, blk.term.kind ≠ .Join task dest n u
 
 theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
-    (h0 : StackInv0 env tys B ann s) : ¬ AtSpawn env s := by
-  rintro ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, -, hk⟩
-  obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
-  rw [hfr] at hfr'; cases hfr'
-  exact h f.body bd hB hb f.block blk hblk site sc task dest n hk
+    (h0 : StackInv0 env tys B ann s) : ¬ AtTask env s := by
+  rintro (⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, -, hk⟩ |
+    ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, -, hk⟩)
+  · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+    rw [hfr] at hfr'; cases hfr'
+    exact (h f.body bd hB hb f.block blk hblk).1 site sc task dest n hk
+  · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+    rw [hfr] at hfr'; cases hfr'
+    exact (h f.body bd hB hb f.block blk hblk).2 task dest n u hk
 
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
 a `perform` not at a `Scope` and not at a `spawn`. -/
@@ -3838,7 +4126,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtSpawn env s) :
+    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -3903,7 +4191,9 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | Scope sc dest n u =>
       exact absurd ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnsc
     | Spawn site sc task dest n =>
-      exact absurd ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩ hnsp
+      exact absurd (.inl ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩) hnsp
+    | Join task dest n u =>
+      exact absurd (.inr ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, hst, hkd⟩) hnsp
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by

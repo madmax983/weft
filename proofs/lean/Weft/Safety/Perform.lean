@@ -269,7 +269,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
     obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -348,7 +348,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
     obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -523,9 +523,10 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
     have hscR1 : ScopesKeep s1 R :=
-      ScopesKeep.of_eq (by rw [scopes_of_view hRS.2.2.1, scopes_of_view hSn.2.1])
-        (by rw [cur_of_view hRS.2.2.1, cur_of_view hSn.2.1])
+      (ScopesKeep.of_view hSn.2.1).trans (ScopesKeep.of_view hRS.2.2.1)
     have hscR : ScopesKeep s R := _hcm1.scopesLe.trans hscR1
+    have hrtR : RootOf R = RootOf s := by
+      rw [rootOf_of_view hRS.2.2.1, rootOf_of_view hSn.2.1, _hcm1.rootOf]
     have hold : ∀ a, a < s1.heap.size → R.heap[a]? = s1.heap[a]? ∧
         R.kept.getD a false = s1.kept.getD a false ∧
         R.capture.getD a false = s1.capture.getD a false := by
@@ -666,7 +667,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
         (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_cEntryC hok ht)
-        (fun t ht => sub_cEntryI hok ht) E1
+        (fun t ht => sub_cEntryI hok ht) (fun l hk => by
+          rw [cEntryC]; exact entryCRun_noTsk (entryLocals_noKont cbb) hfc.tentry
+            (tskOf_of_kont hok.kind) l hk) E1
     · -- No two frames have a cell in common.
       rw [hRf, hcfR]
       have hdA : List.Pairwise Disj (.code f1 ::
@@ -715,7 +718,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
-        hctR hRn hcdR hscR
+        hctR hRn hcdR hscR (fun h => h.of_eq hrtR)
     · rw [hRc, Array.getElem?_push, hk1]; simp
     · intro j r' hj hr'
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
@@ -736,6 +739,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw y a hy => (hbelow w hw y a hy).1) hcapk
     · rw [hf1b, hf1h]
       exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
+        (fun h => h.of_eq hrtR)
     · refine _hcm1.still.trans ⟨?_, ?_⟩
       · rw [hRS.2.2.1, hSn.2.1]
       · rw [hRS.2.2.2, hSn.2.2]
@@ -767,7 +771,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hex : s.expired = []) (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
-    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtSpawn env s) :
+    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s')) := by

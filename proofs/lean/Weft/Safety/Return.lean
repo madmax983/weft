@@ -91,21 +91,23 @@ theorem run_forIn_unit {α} (xs : List α) (F : α → PUnit → M (ForInStep PU
 theorem run_endFrame (env : Env) (s : State) (f : Frame) (bd : Body)
     (hb : env.prog.bodies[f.body]? = some bd) (hown : OwnInv s)
     (hc : ∀ a ∈ (List.range f.cells.size).reverse.filterMap (ownPred s bd f), IsCell s a)
-    (hnd : ((List.range f.cells.size).reverse.filterMap (ownPred s bd f)).Nodup) :
+    (hnd : ((List.range f.cells.size).reverse.filterMap (ownPred s bd f)).Nodup)
+    (hnt : NoTaskIn s ((List.range f.cells.size).reverse.filterMap (ownPred s bd f))) :
     StateT.run (ExceptT.run (endFrame env f)) s =
       (.ok (), endState s ((List.range f.cells.size).reverse.filterMap (ownPred s bd f))) := by
   unfold endFrame
   simp only [run_bind, run_ownCells env s f bd hb]
   rw [run_forIn_rest _ _ (fun a t => dropState s.heap t a)
-    (fun ys t => (∀ a ∈ ys, IsCell s a) ∧ ys.Nodup ∧ DropRest s t ys) ?_ ?_ s
-    ⟨hc, hnd, fun a _ => ⟨rfl, fun _ _ => rfl⟩⟩]
+    (fun ys t => (∀ a ∈ ys, IsCell s a) ∧ ys.Nodup ∧ DropRest s t ys ∧ NoTaskIn s ys) ?_ ?_ s
+    ⟨hc, hnd, fun a _ => ⟨rfl, fun _ _ => rfl⟩, hnt⟩]
   · rfl
-  · intro a ys t ⟨hsub, _, hr⟩
+  · intro a ys t ⟨hsub, _, hr, hnt'⟩
     obtain ⟨ht, hsame⟩ := hr a (List.mem_cons_self ..)
     simp only [run_bind, run_get]
     split
     · rename_i v hv
       obtain ⟨hbt, hnd'⟩ := dropCell_free s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
+        (hnt' a (List.mem_cons_self ..) v (ht ▸ hv))
       simp only [run_bind, run_dropVal_free v t _ hbt hnd', run_free]
       rfl
     · rename_i hv
@@ -114,9 +116,9 @@ theorem run_endFrame (env : Env) (s : State) (f : Frame) (bd : Body)
       have hd0 : dropAt s.heap a = [] := dropAt_nil hb0
       simp only [dropState, hd0, List.foldl_nil]
       rfl
-  · intro a ys t ⟨hsub, hn, hr⟩
+  · intro a ys t ⟨hsub, hn, hr, hnt'⟩
     exact ⟨fun b hb => hsub b (List.mem_cons_of_mem _ hb), (List.nodup_cons.mp hn).2,
-      dropRest_step s t a ys hown hsub hn hr⟩
+      dropRest_step s t a ys hown hsub hn hr, fun b hb => hnt' b (List.mem_cons_of_mem _ hb)⟩
 
 /-- A value comes back to a caller frame that waits for it in a whole plain local
 with a flat value: the value goes to the cell, and the frame goes on at the next
@@ -178,6 +180,33 @@ theorem ownPred_cell {s : State} {bd : Body} {f : Frame} {l : LocalId} {x : Addr
         revert h
         cases (s.heap[a']? matches some (some _)) && !(s.kept.getD a' false) <;> simp
       subst this; rfl
+
+/-- After the move of the result out of cell `a`, the own cells of a frame of
+`FrameInv` hold no task handle, if no task handle local that is not foreign has a cell
+in the cell state (M10 part 3: a cell of a task handle local that holds a handle is in
+the cell state, `TsksAt`). -/
+theorem ownList_noTask {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (a : Addr) (ha : a < s.heap.size)
+    (hnc : ∀ l, tskOf tys bd l = true → bd.foreign l = false → c.has l = false) :
+    NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) bd f) := by
+  intro x hx v hv t
+  obtain ⟨l, -, hl⟩ := List.mem_filterMap.mp hx
+  have hc := ownPred_cell hl
+  have hfo : bd.foreign l = false := by
+    cases e : bd.foreign l with
+    | false => rfl
+    | true => simp [ownPred, e] at hl
+  rw [heap_storeCell s a x _ ha] at hv
+  split at hv
+  · cases hv; intro e; cases e
+  · obtain ⟨-, w, hw, hcv⟩ := hinv.live l x hc
+    rw [hw] at hv; cases hv
+    cases htk : tskOf tys bd l with
+    | false => exact hcv.notTask htk t
+    | true =>
+      intro e; subst e
+      have := hinv.tsks.2 l x t htk hc hw
+      rw [hnc l htk hfo] at this; cases this
 
 theorem nodup_filterMap {α β} (p : α → Option β)
     (hinj : ∀ a a' b, p a = some b → p a' = some b → a = a') :
@@ -251,6 +280,7 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
     (hown : OwnInv (storeCell s a .moved))
     (hcl : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x)
     (hnd : (ownList (storeCell s a .moved) bd f).Nodup)
+    (hnt : NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) bd f))
     (hch : g.chain = false) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
     (hl : PlainLocal g l b) (hab : a ≠ b) (hbo : b ∉ ownList (storeCell s a .moved) bd f)
     (hbb : ∀ x ∈ ownList (storeCell s a .moved) bd f, b ∉ bufsAt (storeCell s a .moved).heap x)
@@ -274,7 +304,7 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f bd hb hown hcl hnd]
+      run_endFrame env _ f bd hb hown hcl hnd hnt]
     rw [run_pop _ (.code f) (.code g :: rest) (by rw [frames_endState]; exact hfr)]
     rfl
   have h := deliver_code env s2 g rest v l b old n rfl hch hp hl ho2 hfl hr

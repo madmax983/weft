@@ -125,10 +125,13 @@ def DropRest (s t : State) (ys : List Addr) : Prop :=
 /-- The buffers of a cell of `OwnInv`, if its value is that of `s`. -/
 theorem dropCell_bufs (s t : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc : IsCell s a)
     (hv : t.heap[a]? = some (some v)) (ht : t.heap[a]? = s.heap[a]?)
-    (hsame : SameAt s.heap t.heap (bufsAt s.heap a)) :
+    (hsame : SameAt s.heap t.heap (bufsAt s.heap a))
+    (hnt : ∀ t, v ≠ .task t) :
     treeBufs t.heap treeDepth v = some (bufsAt s.heap a) ∧ (bufsAt s.heap a).Nodup := by
   rw [ht] at hv
-  obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (hown.tree a hc v hv)
+  rcases hown.treeC a hc v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+  rotate_left
+  · exact absurd htk (hnt tk)
   have hb0 := bufsAt_some hv hbs
   rw [hb0]
   exact ⟨treeBufs_congr _ _ _ _ _ hbs (hb0 ▸ hsame), hb0 ▸ hown.nodup a hc⟩
@@ -137,11 +140,14 @@ theorem dropCell_bufs (s t : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc :
 `s`. -/
 theorem dropCell_free (s t : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc : IsCell s a)
     (hv : t.heap[a]? = some (some v)) (ht : t.heap[a]? = s.heap[a]?)
-    (hsame : SameAt s.heap t.heap (bufsAt s.heap a)) :
+    (hsame : SameAt s.heap t.heap (bufsAt s.heap a))
+    (hnt : ∀ t, v ≠ .task t) :
     freeBufs t.heap treeDepth v = some (dropAt s.heap a) ∧ (dropAt s.heap a).Nodup := by
   have hv0 := hv
   rw [ht] at hv0
-  obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (hown.tree a hc v hv0)
+  rcases hown.treeC a hc v hv0 with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+  rotate_left
+  · exact absurd htk (hnt tk)
   have hf := dropAt_some hv0 hbs
   refine ⟨freeBufs_congr _ _ _ _ _ hf fun x hx => hsame x ((dropAt_sublist _ a).subset hx),
     dropAt_nodup (hown.nodup a hc)⟩
@@ -278,7 +284,9 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
       cases o with
       | none => simp only [bufsAt, same c hc' hne, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree c hc' w hv')
+        rcases h.treeC c hc' w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, same c hc' hne, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [same c hc' hne]; exact hv') ?_
@@ -305,10 +313,12 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
   · have hc1 := (hc c).mp hc'
     have hne : c ≠ a := fun e => by subst e; exact hnone v hv
     rw [same c hc1 hne] at hv
-    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree c hc1 v hv)
+    rcases h.treeC c hc1 v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rotate_left
+    · exact .inr ⟨tk, htk⟩
     have hb0 := bufsAt_some hv hbs
     rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt c hc1 hne b (hb0 ▸ hb)]
-    rfl
+    exact .inl rfl
   · by_cases e : c = a
     · subst e; rw [hba]; exact List.nodup_nil
     · rw [keepB c ((hc c).mp hc') e]; exact h.nodup c ((hc c).mp hc')
@@ -335,7 +345,8 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
 the cell are freed, and the local has no cell after it. -/
 theorem run_dead_drop (env : Env) (bd : Body) (s : State) (f : Frame) (l : LocalId) (a : Addr)
     (v : Val) (ht : TopIs s f) (hl : PlainLocal f l a) (hfor : bd.foreign l = false)
-    (hk : s.kept.getD a false = false) (hv : s.heap[a]? = some (some v)) (hown : OwnInv s) :
+    (hk : s.kept.getD a false = false) (hv : s.heap[a]? = some (some v)) (hown : OwnInv s)
+    (hnt : ∀ t, v ≠ .task t) :
     StateT.run (ExceptT.run (execStmt env bd (.Dead l))) s =
       (.ok (), withTop (dropState s.heap s a) { f with cells := f.cells.set! l none }) := by
   have hsz : l < f.cells.size := by
@@ -344,7 +355,7 @@ theorem run_dead_drop (env : Env) (bd : Body) (s : State) (f : Frame) (l : Local
     · exact h
     · rw [Array.getElem?_eq_none h] at this; cases this
   have hca : IsCell s a := isCell_top ht hl.cell
-  obtain ⟨hbt, hnd⟩ := dropCell_free s s a v hown hca hv rfl (fun _ _ => rfl)
+  obtain ⟨hbt, hnd⟩ := dropCell_free s s a v hown hca hv rfl (fun _ _ => rfl) hnt
   show StateT.run (ExceptT.run (if bd.foreign l then pure () else endCell l)) s = _
   rw [hfor]
   simp only [Bool.false_eq_true, ↓reduceIte]
@@ -352,6 +363,44 @@ theorem run_dead_drop (env : Env) (bd : Body) (s : State) (f : Frame) (l : Local
   simp only [run_bind, run_top s f ht, hl.cell, run_get, run_pure, hk, Bool.false_eq_true,
     ↓reduceIte, hv, run_dropVal_free v s _ hbt hnd, run_free]
   exact run_setCell _ f l none (topIs_dropState _ s f a ht) hsz
+
+/-- The drop of a task handle puts the task on the list of dropped handles (M10 part 3). -/
+theorem run_dropVal_task (s : State) (t : Nat) :
+    StateT.run (ExceptT.run (dropVal (.task t))) s =
+      (.ok (), { s with droppedTasks := t :: s.droppedTasks }) := by
+  simp only [dropVal, deepFuel_succ, dropVal.go]
+  rfl
+
+/-- The state after `Dead l` of a cell that holds the task handle `t` (M10 part 3):
+the cell is freed (a handle has no buffers), and `t` is on the list of dropped
+handles. -/
+def taskDropState (s : State) (a : Addr) (t : Nat) : State :=
+  { dropState s.heap s a with droppedTasks := t :: s.droppedTasks }
+
+/-- `Dead l` of a plain local whose cell holds a task handle (M10 part 3): the handle is
+dropped, the cell is freed, and the local has no cell after it. -/
+theorem run_dead_task (env : Env) (bd : Body) (s : State) (f : Frame) (l : LocalId) (a : Addr)
+    (t : Nat) (ht : TopIs s f) (hl : PlainLocal f l a) (hfor : bd.foreign l = false)
+    (hk : s.kept.getD a false = false) (hv : s.heap[a]? = some (some (.task t))) :
+    StateT.run (ExceptT.run (execStmt env bd (.Dead l))) s =
+      (.ok (), withTop (taskDropState s a t) { f with cells := f.cells.set! l none }) := by
+  have hsz : l < f.cells.size := by
+    have := hl.cell
+    rcases Nat.lt_or_ge l f.cells.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at this; cases this
+  have hd : dropAt s.heap a = [] := by
+    simp [dropAt, hv, treeDepth, treeBufs]
+  have e : taskDropState s a t = freeState { s with droppedTasks := t :: s.droppedTasks } a := by
+    simp only [taskDropState, dropState, hd, List.foldl_nil, freeState]
+  show StateT.run (ExceptT.run (if bd.foreign l then pure () else endCell l)) s = _
+  rw [hfor]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  unfold endCell isKept
+  simp only [run_bind, run_top s f ht, hl.cell, run_get, run_pure, hk, Bool.false_eq_true,
+    ↓reduceIte, hv, run_dropVal_task, run_free]
+  rw [e]
+  exact run_setCell _ f l none ht hsz
 
 /-- `Dead l` of a kept cell (a kept capture, M7 part 2): the frame drops the cell, and
 the cell keeps its value. -/
@@ -434,6 +483,10 @@ theorem cur_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     (dropBufs h t a).cur = t.cur := by
   rw [(freed_dropBufs h t a).1]
 
+theorem tasks_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    (dropBufs h t a).tasks = t.tasks := by
+  rw [(freed_dropBufs h t a).1]
+
 theorem taskFrames_endState (s : State) (xs : List Addr) :
     taskFrames (endState s xs) = taskFrames s := by
   rw [endState_eq]; rfl
@@ -478,9 +531,9 @@ theorem lins_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
 
 /-- `dropVal` of the value of a cell frees the buffers of the cell. -/
 theorem run_dropVal_cell (s : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc : IsCell s a)
-    (hv : s.heap[a]? = some (some v)) :
+    (hv : s.heap[a]? = some (some v)) (hnt : ∀ t, v ≠ .task t) :
     StateT.run (ExceptT.run (dropVal v)) s = (.ok (), dropBufs s.heap s a) := by
-  obtain ⟨hbt, hnd⟩ := dropCell_free s s a v hown hc hv rfl (fun _ _ => rfl)
+  obtain ⟨hbt, hnd⟩ := dropCell_free s s a v hown hc hv rfl (fun _ _ => rfl) hnt
   exact run_dropVal_free v s _ hbt hnd
 
 /-- A heap that changes only at addresses that are not cells and that no cell owns
@@ -509,7 +562,9 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
       cases o with
       | none => simp only [bufsAt, same a ha, hv']
       | some w =>
-        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' w hv')
+        rcases h.treeC a ha' w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+        rotate_left
+        · subst htk; simp [bufsAt, same a ha, hv', treeDepth, treeBufs]
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [same a ha]; exact hv') ?_
@@ -526,10 +581,12 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
     exact h.luniq a b n (hc a ha) (hc b hb) hna hnb
   · have ha' := hc a ha
     rw [same a ha] at hv
-    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
+    rcases h.treeC a ha' v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rotate_left
+    · exact .inr ⟨tk, htk⟩
     have hb0 := bufsAt_some hv hbs
     rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)]
-    rfl
+    exact .inl rfl
   · rw [keepB a ha]; exact h.nodup a (hc a ha)
   · rw [keepB a ha] at hb; rw [keepB a' ha'] at hb'
     exact h.disj a a' (hc a ha) (hc a' ha') ne b hb hb'
@@ -548,7 +605,9 @@ theorem bufsAt_store_other {s : State} {a b : Addr} {x : Val} (h : OwnInv s) (ha
     cases o with
     | none => simp only [bufsAt, e1, hv]
     | some v =>
-      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha v hv)
+      rcases h.treeC a ha v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · subst htk; simp [bufsAt, e1, hv, treeDepth, treeBufs]
       have hb0 : bufsAt s.heap a = bs := bufsAt_some hv hbs
       rw [hb0]
       refine bufsAt_some (by rw [e1]; exact hv) (treeBufs_congr _ _ _ _ _ hbs fun y hy => ?_)
@@ -575,7 +634,7 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
     (hcp : ∀ y ∈ bx, s.capture.getD y false = false) (hl : LinOk s b x) :
     OwnInv (storeCell (dropBufs s.heap s b) b x) := by
-  have hT := own_store h hb hsz hx hn (fun a' ha' _ => hd a' ha') ho hcp hl
+  have hT := own_store h hb hsz (.inl hx) hn (fun a' ha' _ => hd a' ha') ho hcp hl
   have hfr := freed_dropBufs s.heap s b
   have hcS : ∀ y, IsCell (storeCell (dropBufs s.heap s b) b x) y ↔ IsCell s y := by
     intro y

@@ -50,7 +50,8 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     (l : LocalId) (b : Addr) (old : Val) (n : BlockId)
     (hfr : s.frames = .code g :: rest) (hch : g.chain = false)
     (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩) (hl : PlainLocal g l b)
-    (ho : s.heap[b]? = some (some old)) (hown : OwnInv s) (hr : NoRegion env g.body) :
+    (ho : s.heap[b]? = some (some old)) (hown : OwnInv s) (hr : NoRegion env g.body)
+    (hnt : ∀ t, old ≠ .task t) :
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
@@ -77,7 +78,7 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     simp only [run_bind, run_get, hfr, hch, hp, Bool.false_eq_true, ↓reduceIte]
     rw [run_setTop s g g1 ⟨rest, hfr⟩]
     simp only [evalPlace, deepFuel_succ, run_evalPlace_local _ g1 l b 99999 hs1 hl1,
-      run_load _ b old ho1, run_dropVal_cell _ b old hown1 hcb1 ho1, run_store_cell _ b old v ho2]
+      run_load _ b old ho1, run_dropVal_cell _ b old hown1 hcb1 ho1 hnt, run_store_cell _ b old v ho2]
   have hs2 : TopIs (storeCell (dropBufs (withTop s g1).heap (withTop s g1) b) b v) g1 := by
     obtain ⟨fs, hfs⟩ := hs1
     exact ⟨fs, by show (dropBufs _ _ b).frames = _; rw [hfr1.1]; exact hfs⟩
@@ -241,11 +242,12 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
     (hown : OwnInv (storeCell s a .moved))
     (hcl : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x)
     (hnd : (ownList (storeCell s a .moved) bd f).Nodup)
+    (hnt : NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) bd f))
     (hch : g.chain = false) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
     (hl : PlainLocal g l b)
     (ho2 : (popState (storeCell s a .moved) bd f (.code g :: rest)).heap[b]? = some (some old))
     (hownP : OwnInv (popState (storeCell s a .moved) bd f (.code g :: rest)))
-    (hr : NoRegion env g.body) :
+    (hr : NoRegion env g.body) (hnto : ∀ t, old ≠ .task t) :
     Safe (execTerm env bd .Return) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
@@ -261,7 +263,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f bd hb hown hcl hnd]
+      run_endFrame env _ f bd hb hown hcl hnd hnt]
     rw [run_pop _ (.code f) (ms ++ .code g :: rest) (by rw [frames_endState]; exact hfr)]
     rfl
   -- The marks go: the state `S` at the frame that waits.
@@ -282,7 +284,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
   have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by rw [hSl]; exact Nat.le_refl _)
     hSc.conts
   have h := deliver_drop env S g rest v l b old n hSf hch hp hl (by rw [hSh]; exact ho2) hownS
-    hr
+    hr hnto
   unfold Safe at h ⊢
   rw [e0, eS]
   split at h
@@ -416,7 +418,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   show Safe ((#[] : Array Operand).toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some n)) s _
   have hd2 := deliver_drop env W g1 fs (.vec s.heap.size) l b old n hfrW hch rfl
-    (plain_of_inv hinvW hbc) ho hinvW.own hr
+    (plain_of_inv hinvW hbc) ho hinvW.own hr (hinvW.notTask hbc ho (tskOf_of_vec he))
   unfold Safe
   simp only [List.mapM_nil, run_bind, run_pure]
   rw [run_callFn_new env fn d _ _ s f ⟨fs, hfr⟩ hd hdb hi hx hn]
@@ -451,7 +453,10 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hk] at hsub'
   simp only [TermKind.initOps, List.nil_append, operandsInit, TermKind.edgeOps, ↓reduceIte,
     Place.writeOps, Array.isEmpty_empty, List.flatMap_nil] at hsub'
-  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht')
+  have htc := hfrag.tedges f.block blk c0 hblk hc0 n
+    (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,

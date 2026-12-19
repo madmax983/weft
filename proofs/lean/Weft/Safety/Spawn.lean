@@ -24,11 +24,12 @@ def spawnRec (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) : Weft.Sem.Task :=
 def addChild (t : Nat) (sc : ScopeRec) : ScopeRec := { sc with children := sc.children ++ [t] }
 
 /-- The state after a `spawn`: the new task (number `P.tasks.size`) is in a run queue, it
-is a child of the scope `sid`, and its handle is dropped. -/
-def spawnState (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) : State :=
+is a child of the scope `sid`, and the task handles `ds` are dropped: `[P.tasks.size]` for a
+`spawn` with no handle local, `[]` for a `spawn` that stores the handle in a local. -/
+def spawnState (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) : State :=
   let E := enqState { P with tasks := P.tasks.push (spawnRec fr sid pt) } P.tasks.size
     (spawnRec fr sid pt)
-  { E with scopes := E.scopes.modify sid (addChild P.tasks.size), droppedTasks := P.tasks.size :: E.droppedTasks }
+  { E with scopes := E.scopes.modify sid (addChild P.tasks.size), droppedTasks := ds ++ E.droppedTasks }
 
 /-- The state after a `goto` of the top frame `f` to block `b` (`goto_post`). -/
 def gotoSt (env : Env) (s : State) (f : Frame) (b : BlockId) : State :=
@@ -51,15 +52,136 @@ theorem run_goto (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs s
 /-- `goto` commutes with the changes of a `spawn`: they do not read or write the frames
 or the flow. -/
 theorem gotoSt_spawn (env : Env) (Q : State) (f : Frame) (b : BlockId) (G : Frame) (sid : Nat)
-    (pt : Weft.Sem.Task) :
-    gotoSt env (spawnState Q G sid pt) f b = spawnState (gotoSt env Q f b) G sid pt := by
+    (pt : Weft.Sem.Task) (ds : List Nat) :
+    gotoSt env (spawnState Q G sid pt ds) f b = spawnState (gotoSt env Q f b) G sid pt ds := by
   unfold gotoSt spawnState enqState withTop
   split <;> split <;> simp_all
+
+
+/-! ## A virtual record of the new task (step 3f)
+
+A task handle names the record of a child task (`ResT`). The proof of a `spawn` stores
+the handle before the push of the record (`spawn_dest_comm`), so it reads the frame of
+the parent in a virtual state with a record at the index of the new task (`pushT`): a
+record with no frame, a child of the scope of the `spawn` (`vRec`). The facts that a
+step of the parent gives to the scheduler (`CalmP`, `OthersStep`) do not read that
+record (`calmP_of_pushT`, `othersStep_of_pushT`). -/
+
+/-- The state `X` with one more task record `r` at the end. -/
+def pushT (X : State) (r : Weft.Sem.Task) : State := { X with tasks := X.tasks.push r }
+
+/-- The virtual record of the new task of a `spawn` from scope `sid`: no frame. -/
+def vRec (sid : Nat) : Weft.Sem.Task := { frames := [], scope := some sid }
+
+theorem taskFrames_pushT (X : State) (r : Weft.Sem.Task) (hr : r.frames = []) :
+    taskFrames (pushT X r) = taskFrames X := by
+  unfold taskFrames pushT
+  simp only [Array.size_push, List.range_succ, List.flatMap_append]
+  have e : ((List.range X.tasks.size).flatMap fun i =>
+      if i = X.cur then [] else (((X.tasks.push r)[i]?).map (·.frames)).getD []) =
+      (List.range X.tasks.size).flatMap fun i =>
+        if i = X.cur then [] else ((X.tasks[i]?).map (·.frames)).getD [] := by
+    simp only [List.flatMap_def]
+    congr 1
+    refine List.map_congr_left fun i hi => ?_
+    rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (List.mem_range.mp hi))]
+  rw [e]
+  simp [hr]
+
+theorem isCell_pushT {X : State} {r : Weft.Sem.Task} (hr : r.frames = []) (a : Addr) :
+    IsCell (pushT X r) a ↔ IsCell X a := by
+  unfold IsCell parkFrames
+  rw [taskFrames_pushT X r hr]; rfl
+
+theorem others_pushT {X : State} {r : Weft.Sem.Task} (hr : r.frames = []) :
+    Others (pushT X r) ↔ Others X := by
+  unfold Others; rw [taskFrames_pushT X r hr]; rfl
+
+theorem contsSame_pushT (X : State) {r : Weft.Sem.Task} (hr : r.frames = []) :
+    ContsSame X (pushT X r) :=
+  contsSame_of_eq rfl (taskFrames_pushT X r hr)
+
+theorem tasksKeep_pushT (X : State) (r : Weft.Sem.Task) : TasksOld X (pushT X r) :=
+  fun t x h => ⟨x, by simp only [pushT]; rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (lt_of_getElem? h))]; exact h, rfl⟩
+
+theorem scopesKeep_pushT (X : State) (r : Weft.Sem.Task) : ScopesKeep X (pushT X r) :=
+  ⟨Nat.le_refl _, rfl, fun _ sc h => ⟨sc, h, rfl⟩, tasksKeep_pushT X r⟩
+
+theorem rootOf_pushT {X : State} (r : Weft.Sem.Task) (hc : X.cur < X.tasks.size) :
+    RootOf (pushT X r) = RootOf X := by
+  unfold RootOf pushT; simp only; rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt hc)]
+
+theorem FrameInv.pushT {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd X f c i) {r : Weft.Sem.Task} (hr : r.frames = []) :
+    FrameInv tys bd (pushT X r) f c i :=
+  inv_keep h h.top (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) h.ksz rfl (fun _ _ _ _ _ => keeps_of_eq rfl)
+    (own_eq h.own rfl rfl rfl rfl (Nat.le_refl _) (contsSame_pushT X hr))
+    (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
+    (Nat.le_refl _) (scopesKeep_pushT X r)
+
+theorem StackInv0.pushT {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {X : State} (h : StackInv0 env tys B ann X)
+    {r : Weft.Sem.Task} (hr : r.frames = []) (hc : X.cur < X.tasks.size) :
+    StackInv0 env tys B ann (pushT X r) :=
+  stackInv0_congr h rfl rfl rfl rfl rfl (contsSame_pushT X hr) (Nat.le_refl _)
+    (scopesKeep_pushT X r) (.inl (rootOf_pushT r hc))
+
+
+theorem parkFrames_pushT (X : State) {r : Weft.Sem.Task} (hr : r.frames = []) :
+    parkFrames (pushT X r) = parkFrames X := by
+  unfold parkFrames; rw [taskFrames_pushT X r hr]; rfl
+
+theorem schedView_pushT {s s' : State} (h : schedView s' = schedView s) (r : Weft.Sem.Task) :
+    schedView (pushT s' r) = schedView (pushT s r) := by
+  simp only [schedView, Prod.mk.injEq] at h ⊢
+  obtain ⟨h1, h2⟩ := h
+  exact ⟨by simp only [pushT, h1], h2⟩
+
+theorem contsSame_pushT2 {s s' : State} (h : ContsSame s s') {r : Weft.Sem.Task}
+    (hr : r.frames = []) : ContsSame (pushT s r) (pushT s' r) :=
+  ⟨h.1, h.2.1, by rw [taskFrames_pushT _ _ hr, taskFrames_pushT _ _ hr]; exact h.2.2⟩
+
+theorem foot_pushT {f : Frame} {O : Addr → Prop} {s s' : State} (h : Foot f O s s')
+    {r : Weft.Sem.Task} (hr : r.frames = []) : Foot f O (pushT s r) (pushT s' r) := by
+  obtain ⟨h1, h2, h3, ⟨c1, c2, c3, c4⟩, h5⟩ := h
+  refine ⟨h1, h2, h3, ⟨schedView_pushT c1 r, c2, contsSame_pushT2 c3 hr, c4⟩, ?_⟩
+  intro n oa hn
+  rcases h5 n oa hn with e | e
+  · exact .inl e
+  · refine .inr fun w hw => e w ?_
+    have : (pushT s r).frames.tail ++ parkFrames (pushT s r) = s.frames.tail ++ parkFrames s := by
+      rw [parkFrames_pushT s hr]; rfl
+    rw [this] at hw; exact hw
+
+theorem gotoSt_pushT (env : Env) (Q : State) (f : Frame) (b : BlockId) (r : Weft.Sem.Task) :
+    gotoSt env (pushT Q r) f b = pushT (gotoSt env Q f b) r := by
+  unfold gotoSt pushT withTop
+  split <;> split <;> simp_all
+
+theorem calmP_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = [])
+    (h : CalmP (pushT s r) (pushT s' r)) (ht : s'.tasks = s.tasks) : CalmP s s' := by
+  obtain ⟨c1, c2, c3, c4⟩ := h
+  refine ⟨?_, c2, ⟨c3.1, c3.2.1, ?_⟩, c4⟩
+  · simp only [schedView, pushT, Prod.mk.injEq] at c1 ⊢
+    exact ⟨ht, c1.2⟩
+  · have := c3.2.2
+    rw [taskFrames_pushT _ _ hr, taskFrames_pushT _ _ hr] at this; exact this
+
+theorem othersStep_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = [])
+    (h : OthersStep (pushT s r) (pushT s' r)) (ht : s'.tasks = s.tasks) : OthersStep s s' := by
+  obtain ⟨h1, h2, ⟨b1, b2, b3, b4, b5⟩⟩ := h
+  refine ⟨fun w hw => h1 w (by rw [taskFrames_pushT _ _ hr]; exact hw), h2,
+    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩⟩⟩
 
 /-- The first frame of the body of a closure with no capture, from state `s` (as
 `mainState`: no argument, one new cell for the result). -/
 def spawnFrame (b : BodyId) (cb : Body) (h : HEnv) (s : State) : Frame :=
   entryFrame b cb h (argCells cb [] s)
+
+/-- The first frame of a new task depends only on the size of the heap. -/
+theorem spawnFrame_size (b : BodyId) (cb : Body) (h : HEnv) {s s' : State}
+    (e : s.heap.size = s'.heap.size) : spawnFrame b cb h s = spawnFrame b cb h s' := by
+  simp [spawnFrame, entryFrame, argCells, e]
 
 /-- The run of `valueFrame` for a closure with no capture: the first frame of its body,
 and the cell of the result. -/
@@ -100,7 +222,8 @@ theorem run_spawn (env : Env) (bd : Body) (s : State) (f : Frame) (site : SpawnI
       (.Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) none n))) s =
     StateT.run (ExceptT.run (goto env n))
       (spawnState (allocState (storeCell s ax .moved) .moved)
-        (spawnFrame d.body cb h (storeCell s ax .moved)) sid pt) := by
+        (spawnFrame d.body cb h (storeCell s ax .moved)) sid pt
+        [(allocState (storeCell s ax .moved) .moved).tasks.size]) := by
   unfold execTerm
   simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f y ay 99999 ht hpy,
     run_load s ay _ hy, run_derefVal_scope]
@@ -136,6 +259,268 @@ theorem run_spawn (env : Env) (bd : Body) (s : State) (f : Frame) (site : SpawnI
   simp only [run_modify]
   rfl
 
+/-- The state after `dropVal v` of a flat value or a task handle `v` (M10 part 3). -/
+def dropTask (s : State) (v : Val) : State :=
+  match v with
+  | .task t => { s with droppedTasks := t :: s.droppedTasks }
+  | _ => s
+
+theorem storeCell_alloc (X : State) (a : Addr) (x v : Val) (ha : a < X.heap.size) :
+    storeCell (allocState X v) a x = allocState (storeCell X a x) v := by
+  simp only [storeCell, allocState, Array.set!_eq_setIfInBounds]
+  congr 1
+  apply Array.ext_getElem?
+  intro j
+  simp only [Array.getElem?_setIfInBounds, Array.getElem?_push, Array.size_push]
+  by_cases hj : j = X.heap.size
+  · subst hj
+    have hne : a ≠ X.heap.size := Nat.ne_of_lt ha
+    simp [hne]
+  · simp only [hj, ↓reduceIte]
+    by_cases e : a = j
+    · subst e; simp [ha, Nat.lt_succ_of_lt ha]; exact fun h => absurd h hj
+    · simp [e]; exact fun h => absurd h hj
+
+/-- The drop of the old value and the store of the handle commute with the changes of a
+`spawn`: they write only the heap at an old address and the dropped handles. -/
+theorem spawn_dest_comm (Q0 : State) (G : Frame) (sid : Nat) (pt : Weft.Sem.Task) (a : Addr)
+    (old x : Val) (ha : a < Q0.heap.size) :
+    storeCell (dropTask (spawnState (allocState Q0 .moved) G sid pt []) old) a x =
+      spawnState (allocState (storeCell (dropTask Q0 old) a x) .moved) G sid pt [] := by
+  have hd : (dropTask Q0 old).heap.size = Q0.heap.size := by unfold dropTask; split <;> rfl
+  rw [← storeCell_alloc _ _ _ _ (by rw [hd]; exact ha)]
+  unfold dropTask
+  split <;> simp [spawnState, enqState, storeCell, allocState]
+/-- The run of `spawnTask` for a closure with no capture: the new task is number
+`Q0.tasks.size`. -/
+theorem run_spawnTask (env : Env) (Q0 : State) (sid : Nat) (c : ClosureId) (h : HEnv)
+    (d : ClosureDecl) (cb : Body) (pt : Weft.Sem.Task)
+    (hd : env.prog.closures[c]? = some d) (he : EntryOk env d.body cb)
+    (hlen : (parsOf cb).length = 0) (hpt : Q0.tasks[Q0.cur]? = some pt) (hsim : pt.sim = none)
+    (hcode : AllCode Q0.frames) :
+    StateT.run (ExceptT.run (spawnTask env sid (.closure c [] [] h))) Q0 =
+      (.ok Q0.tasks.size, spawnState (allocState Q0 .moved) (spawnFrame d.body cb h Q0) sid pt []) := by
+  unfold spawnTask
+  simp only [run_bind]
+  rw [run_valueFrame_clo env c d h cb _ hd he hlen]
+  simp only [argCells_nil]
+  have hsc : simIn (StackOf (allocState Q0 .moved) (allocState Q0 .moved).cur) = none := by
+    rw [stackOf_cur]; exact simIn_code deepFuel _ hcode
+  have hpt' : (allocState Q0 .moved).tasks[(allocState Q0 .moved).cur]? = some pt := hpt
+  unfold simOf taskOf
+  simp only [run_get, run_bind, run_framesOf, hsc, hpt', run_pure, Option.bind_some, hsim, run_modify]
+  have hcq := lt_of_getElem? hpt'
+  have hts : Q0.tasks.size = (allocState Q0 .moved).tasks.size := rfl
+  rw [hts]
+  generalize allocState Q0 .moved = Q at hcq
+  generalize spawnFrame d.body cb h Q0 = G
+  have hR : ({ Q with tasks := Q.tasks.push (spawnRec G sid pt) } : State).tasks[Q.tasks.size]? =
+      some (spawnRec G sid pt) := by simp
+  have hRs : simIn (StackOf { Q with tasks := Q.tasks.push (spawnRec G sid pt) } Q.tasks.size) = none := by
+    unfold StackOf
+    simp only [show Q.tasks.size ≠ Q.cur from Nat.ne_of_gt hcq, ↓reduceIte, Array.getElem?_push_size,
+      Option.map_some, Option.getD_some, spawnRec]
+    exact simIn_code deepFuel _ fun w hw => by
+      rw [List.mem_singleton.mp hw]; exact .inl ⟨G, rfl⟩
+  have e := run_enqueue { Q with tasks := Q.tasks.push (spawnRec G sid pt) } Q.tasks.size
+    (spawnRec G sid pt) hR rfl hRs
+  unfold spawnRec at e
+  rw [e]
+  rfl
+
+theorem dropTask_heap (s : State) (v : Val) : (dropTask s v).heap = s.heap := by
+  unfold dropTask; split <;> rfl
+
+theorem dropTask_tasks (s : State) (v : Val) : (dropTask s v).tasks = s.tasks := by
+  unfold dropTask; split <;> rfl
+
+theorem run_dropVal_ft (v : Val) (s : State) (h : Flat v ∨ ∃ t, v = .task t) :
+    StateT.run (ExceptT.run (dropVal v)) s = (.ok (), dropTask s v) := by
+  rcases h with h | ⟨t, rfl⟩
+  · rw [run_dropVal_flat v s h]
+    unfold dropTask
+    split
+    · simp [Flat, Data] at h
+    · rfl
+  · rw [run_dropVal_task]; rfl
+
+/-- The run of a `spawn` terminator that stores the task handle in the whole local `l`, up
+to the `goto`: as `run_spawn`, with the drop of the old value of `l` and the store of
+the handle before the allocation (`spawn_dest_comm`). -/
+theorem run_spawn_dest (env : Env) (bd : Body) (s : State) (f : Frame) (site : SpawnId)
+    (y x l : LocalId) (n : BlockId) (ay ax al : Addr) (sid : Nat) (c : ClosureId) (h : HEnv)
+    (d : ClosureDecl) (cb : Body) (pt : Weft.Sem.Task) (old : Val)
+    (ht : TopIs s f) (hpy : PlainLocal f y ay) (hpx : PlainLocal f x ax) (hpl : PlainLocal f l al)
+    (hy : s.heap[ay]? = some (some (.scope sid)))
+    (hx : s.heap[ax]? = some (some (.closure c [] [] h)))
+    (hold : s.heap[al]? = some (some old)) (hne : al ≠ ax)
+    (hof : Flat old ∨ ∃ t, old = .task t)
+    (hd : env.prog.closures[c]? = some d) (he : EntryOk env d.body cb)
+    (hlen : (parsOf cb).length = 0) (hpt : s.tasks[s.cur]? = some pt) (hsim : pt.sim = none)
+    (hcode : AllCode s.frames) :
+    StateT.run (ExceptT.run (execTerm env bd
+      (.Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) (some ⟨l, #[]⟩) n))) s =
+    StateT.run (ExceptT.run (goto env n))
+      (spawnState (allocState (storeCell (dropTask (storeCell s ax .moved) old) al
+        (.task s.tasks.size)) .moved) (spawnFrame d.body cb h (storeCell s ax .moved)) sid pt []) := by
+  have hal : al < s.heap.size := lt_of_getElem? hold
+  unfold execTerm
+  simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f y ay 99999 ht hpy,
+    run_load s ay _ hy, run_derefVal_scope]
+  rw [run_readOperand_move s f x ax _ ht hpx hx]
+  dsimp only
+  rw [run_spawnTask env (storeCell s ax .moved) sid c h d cb pt hd he hlen hpt hsim hcode]
+  dsimp only
+  generalize hS1e : spawnState (allocState (storeCell s ax .moved) .moved)
+    (spawnFrame d.body cb h (storeCell s ax .moved)) sid pt [] = S1
+  have htS : TopIs S1 f := by
+    obtain ⟨fs, hfs⟩ := ht
+    exact ⟨fs, by rw [← hS1e]; simp [spawnState, enqState, allocState, storeCell, hfs]⟩
+  have hS : S1.heap[al]? = some (some old) := by
+    rw [← hS1e]
+    simp only [spawnState, enqState, allocState, storeCell, Array.set!_eq_setIfInBounds]
+    rw [Array.getElem?_push]
+    simp [Nat.ne_of_lt (by simpa using hal), Ne.symm hne, hold]
+  have hS' : (dropTask S1 old).heap[al]? = some (some old) := by rw [dropTask_heap]; exact hS
+  simp only [run_evalPlace_local S1 f l al 99999 htS hpl, run_load S1 al old hS,
+    run_dropVal_ft old S1 hof, run_store_cell _ al old _ hS']
+  subst hS1e
+  rw [spawn_dest_comm _ _ _ _ _ _ _ (by simpa [storeCell] using hal)]
+  rfl
+
+/-! ## The store of the handle -/
+
+section OfTsk
+variable {tys : Tys} {bd : Body} {l : LocalId}
+
+theorem kindOf_of_tsk (h : tskOf tys bd l = true) : kindOf tys bd l = none := by
+  cases e : kindOf tys bd l with
+  | none => rfl
+  | some k => rw [tskOf_of_kind e] at h; cases h
+
+theorem vecOf_of_tsk (h : tskOf tys bd l = true) : vecOf tys bd l = none := by
+  cases e : vecOf tys bd l with
+  | none => rfl
+  | some k => rw [tskOf_of_vec e] at h; cases h
+
+theorem ownOf_of_tsk (h : tskOf tys bd l = true) : ownOf tys bd l = none := by
+  cases e : ownOf tys bd l with
+  | none => rfl
+  | some k => rw [tskOf_of_own e] at h; cases h
+
+theorem refKindOf_of_tsk (h : tskOf tys bd l = true) : refKindOf tys bd l = none := by
+  cases e : refKindOf tys bd l with
+  | none => rfl
+  | some k => rw [tskOf_of_ref e] at h; cases h
+
+theorem vrefOf_of_tsk (h : tskOf tys bd l = true) : vrefOf tys bd l = none := by
+  cases e : vrefOf tys bd l with
+  | none => rfl
+  | some k => rw [tskOf_of_vref e] at h; cases h
+
+theorem fnOf_of_tsk (h : tskOf tys bd l = true) : fnOf tys bd l = false := by
+  cases e : fnOf tys bd l with
+  | false => rfl
+  | true => rw [tskOf_of_fn e] at h; cases h
+
+theorem kontOf_of_tsk (h : tskOf tys bd l = true) : kontOf tys bd l = false := by
+  cases e : kontOf tys bd l with
+  | false => rfl
+  | true => rw [tskOf_of_kont e] at h; cases h
+
+theorem scpOf_of_tsk (h : tskOf tys bd l = true) : scpOf tys bd l = false := by
+  cases e : scpOf tys bd l with
+  | false => rfl
+  | true => rw [tskOf_of_scp e] at h; cases h
+
+end OfTsk
+
+/-- A store of task handle `t` to the cell of a task handle local `l` with a cell in the
+cell state keeps the frame invariant, and the local has a value after it. -/
+theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
+    (hk : tskOf tys bd l = true) (hcl : c.has l = true) (t : Nat) (hsz : l < i.size)
+    (hto : ResT s t) :
+    FrameInv tys bd (storeCell s a (.task t)) f c (i.run (setOps l)) := by
+  have hasz : a < s.heap.size := addr_lt h ha
+  have hi : ∀ l' : LocalId, (i.run (setOps l)).has l' = true → l' ≠ l → i.has l' = true :=
+    fun l' hl' hne => by rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'
+  refine ⟨topIs_storeCell s f a _ h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
+    by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
+    own_store_task t h.own (isCell_top h.top ha) hasz,
+    vecs_storeCell h ha hasz (.inl (vecOf_of_tsk hk)) hi,
+    vrefs_storeCell h ha hasz (.inl (vrefOf_of_tsk hk)) hi
+      (fun _ _ _ _ hv => by rw [vecOf_of_tsk hk] at hv; cases hv),
+    owns_storeCell h ha hasz (.inl (ownOf_of_tsk hk)) hi,
+    fns_storeCell h ha hasz (.inl (fnOf_of_tsk hk)) hi (fun _ hx => has_setOps_mono hsz hx)
+      (fun hv => by rw [vecOf_of_tsk hk] at hv; cases hv),
+    kontsAt_storeCell h ha hasz (.inl (kontOf_of_tsk hk)) hi,
+    scpsAt_storeCell h ha hasz (.inl (scpOf_of_tsk hk)) hi, ?_⟩
+  · intro l' a' ha'
+    obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
+    refine ⟨hk', ?_⟩
+    rw [heap_storeCell s a a' _ hasz]
+    by_cases he : a = a'
+    · subst he
+      have : l' = l := h.distinct l' l a ha' ha
+      subst this
+      exact ⟨_, by simp, .inr (.inr (.inr (.inr ⟨hk, t, rfl⟩)))⟩
+    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
+    by_cases he : l' = l
+    · subst he; rw [hk] at htkt; cases htkt
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ :=
+      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt
+    refine ⟨a', v', k', ha', ?_, hk', hvk⟩
+    rw [heap_storeCell s a a' _ hasz]
+    have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
+    simp only [this, ↓reduceIte]; exact hv'
+  · intro r hr hrk
+    have hne : r ≠ l := fun e => by subst e; rw [refKindOf_of_tsk hk] at hrk; cases hrk
+    obtain ⟨b, v, hb, hv, hra⟩ := h.refs r (hi r hr hne) hrk
+    have hab : a ≠ b := fun hh => hne (h.distinct r l a (hh ▸ hb) ha)
+    refine ⟨b, v, hb, by rw [heap_storeCell s a b _ hasz]; simp [hab, hv],
+      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+    · intro b' _ _ hb' _
+      have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
+      refine keeps_of_eq ?_; rw [heap_storeCell s a b' _ hasz]; simp [this]
+    · intro x _ a' k' w hxa hxk hw hwk
+      rw [heap_storeCell s a a' _ hasz]
+      by_cases he : a = a'
+      · subst he
+        have : x = l := h.distinct x l a hxa ha
+        subst this
+        rw [kindOf_of_tsk hk] at hxk; cases hxk
+      · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+  · refine ⟨fun l' hl' hkl => ?_, fun l' a' t' hkl ha' hb => ?_, fun l' a' w hkl ha' hb => ?_,
+      fun l' a' t' hkl ha' hb => ?_⟩
+    · by_cases he : l' = l
+      · subst he
+        exact ⟨a, t, ha, by rw [heap_storeCell s a a _ hasz]; simp⟩
+      obtain ⟨a', t', ha', hb⟩ := h.tsks.1 l' (hi l' hl' he) hkl
+      refine ⟨a', t', ha', ?_⟩
+      rw [heap_storeCell s a a' _ hasz]
+      have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
+      simp only [this, ↓reduceIte]; exact hb
+    · by_cases he : l' = l
+      · subst he; exact hcl
+      rw [heap_storeCell s a a' _ hasz] at hb
+      have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
+      simp only [this, ↓reduceIte] at hb
+      exact h.tsks.2 l' a' t' hkl ha' hb
+    · rw [heap_storeCell s a a' _ hasz] at hb
+      by_cases he : a = a'
+      · simp only [he, ↓reduceIte, Option.some.injEq] at hb
+        subst hb; exact .inr ⟨t, rfl⟩
+      · simp only [he, ↓reduceIte] at hb
+        exact h.tsks.3 l' a' w hkl ha' hb
+    · rw [heap_storeCell s a a' _ hasz] at hb
+      by_cases he : a = a'
+      · simp only [he, ↓reduceIte, Option.some.injEq, Val.task.injEq] at hb
+        subst hb; exact hto.keep (ScopesKeep.of_eq rfl rfl)
+      · simp only [he, ↓reduceIte] at hb
+        exact h.tsks.res l' a' t' hkl ha' hb
+
 /-! ## The new task -/
 
 /-- The record of the new task in the state after the `spawn`: on the worker of
@@ -143,8 +528,8 @@ theorem run_spawn (env : Env) (bd : Body) (s : State) (f : Frame) (site : SpawnI
 def spawnRecW (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) : Weft.Sem.Task :=
   { spawnRec fr sid pt with worker := (spawnRec fr sid pt).worker % max P.queues.size 1 }
 
-theorem spawnState_tasks (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (j : Nat) :
-    (spawnState P fr sid pt).tasks[j]? =
+theorem spawnState_tasks (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) (j : Nat) :
+    (spawnState P fr sid pt ds).tasks[j]? =
       if j = P.tasks.size then some (spawnRecW P fr sid pt) else P.tasks[j]? := by
   show ((P.tasks.push (spawnRec fr sid pt)).modify P.tasks.size _)[j]? = _
   rw [Array.getElem?_modify]
@@ -154,13 +539,13 @@ theorem spawnState_tasks (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Tas
     rw [Array.getElem?_push]
     simp [e]
 
-theorem spawnState_size (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) :
-    (spawnState P fr sid pt).tasks.size = P.tasks.size + 1 := by
+theorem spawnState_size (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) :
+    (spawnState P fr sid pt ds).tasks.size = P.tasks.size + 1 := by
   simp [spawnState, enqState]
 
 /-- The parts of the state that a `spawn` does not change, and its scopes. -/
-theorem spawnState_eqs (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) :
-    let S := spawnState P fr sid pt
+theorem spawnState_eqs (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) :
+    let S := spawnState P fr sid pt ds
     S.heap = P.heap ∧ S.kept = P.kept ∧ S.capture = P.capture ∧ S.frames = P.frames ∧
       S.conts = P.conts ∧ S.lins = P.lins ∧ S.nextId = P.nextId ∧ S.cur = P.cur ∧
       S.timers = P.timers ∧ S.sims = P.sims ∧ S.expired = P.expired ∧ S.flow = P.flow ∧
@@ -169,12 +554,12 @@ theorem spawnState_eqs (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task)
 
 /-- The stacks after a `spawn`: the new task has its first frame, and each other task
 has its stack. -/
-theorem stackOf_spawn (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task)
+theorem stackOf_spawn (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat)
     (hc : P.cur < P.tasks.size) (j : Nat) :
-    StackOf (spawnState P fr sid pt) j =
+    StackOf (spawnState P fr sid pt ds) j =
       if j = P.tasks.size then [.code fr] else StackOf P j := by
-  have hcur : (spawnState P fr sid pt).cur = P.cur := (spawnState_eqs P fr sid pt).2.2.2.2.2.2.2.1
-  have hfr : (spawnState P fr sid pt).frames = P.frames := (spawnState_eqs P fr sid pt).2.2.2.1
+  have hcur : (spawnState P fr sid pt ds).cur = P.cur := (spawnState_eqs P fr sid pt ds).2.2.2.2.2.2.2.1
+  have hfr : (spawnState P fr sid pt ds).frames = P.frames := (spawnState_eqs P fr sid pt ds).2.2.2.1
   unfold StackOf
   rw [hcur, hfr, spawnState_tasks]
   by_cases e : j = P.tasks.size
@@ -182,10 +567,10 @@ theorem stackOf_spawn (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task)
   · simp [e]
 
 /-- The stack of the new task in its view is its first frame. -/
-theorem spawn_view_frames (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task)
+theorem spawn_view_frames (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat)
     (hc : P.cur < P.tasks.size) :
-    (swState (spawnState P fr sid pt) P.tasks.size).frames = [.code fr] := by
-  rw [swState_frames _ (show P.tasks.size ≠ (spawnState P fr sid pt).cur from Nat.ne_of_gt hc),
+    (swState (spawnState P fr sid pt ds) P.tasks.size).frames = [.code fr] := by
+  rw [swState_frames _ (show P.tasks.size ≠ (spawnState P fr sid pt ds).cur from Nat.ne_of_gt hc),
     spawnState_tasks]
   simp [spawnRecW, spawnRec]
 
@@ -202,7 +587,7 @@ frame and the heap of `Q0` (`start_inv`). -/
 theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (Q0 P : State)
     (f f2 : Frame) (fs : List SFrame) (cb_id : BodyId) (cb : Body) (h : HEnv) (sid : Nat)
-    (pt : Weft.Sem.Task)
+    (pt : Weft.Sem.Task) (ds : List Nat)
     (hQ0 : Q0.frames = .code f :: fs) (hP0 : P.frames = .code f2 :: fs)
     (hcells : f2.cells = f.cells) (hown : OwnInv Q0) (hks : Q0.kept.size ≤ Q0.heap.size)
     (hPh : P.heap = Q0.heap.push (some .moved))
@@ -210,17 +595,18 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hPt : P.tasks = Q0.tasks) (hPcur : P.cur = Q0.cur) (hPconts : P.conts = Q0.conts)
     (hPl : P.lins = Q0.lins) (hcur : Q0.cur < Q0.tasks.size)
     (hB : B cb_id) (he : EntryOk env cb_id cb) (hlen : parsOf cb = [])
-    (hz : envSizeB tys cb = 0) (htys : env.tys = tys) (hid : ∀ p ∈ h, p.2 < P.nextId) :
-    StackInv0 env tys B ann (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt) P.tasks.size) ∧
-    PreMoveS env tys (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt) P.tasks.size) ∧
-    OwnInv (spawnState P (spawnFrame cb_id cb h Q0) sid pt) := by
+    (hz : envSizeB tys cb = 0) (htys : env.tys = tys) (hid : ∀ p ∈ h, p.2 < P.nextId)
+    (hra : RetAll env tys B cb) :
+    StackInv0 env tys B ann (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt ds) P.tasks.size) ∧
+    PreMoveS env tys (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt ds) P.tasks.size) ∧
+    OwnInv (spawnState P (spawnFrame cb_id cb h Q0) sid pt ds) := by
   let G := spawnFrame cb_id cb h Q0
-  let S' := spawnState P G sid pt
+  let S' := spawnState P G sid pt ds
   let t := P.tasks.size
   let V := swState S' t
   have hPc' : P.cur < P.tasks.size := by rw [hPt, hPcur]; exact hcur
   have htc : t ≠ S'.cur := Nat.ne_of_gt hPc'
-  have hVfr : V.frames = [.code G] := spawn_view_frames P G sid pt hPc'
+  have hVfr : V.frames = [.code G] := spawn_view_frames P G sid pt ds hPc'
   let S0 : State := heapOf V Q0
   let M := mainState cb_id cb h S0
   -- The tasks of the view.
@@ -256,6 +642,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by show Q0.lins.size ≤ P.lins.size; rw [hPl]; exact Nat.le_refl _)
   have hlen0 : (parsOf cb).length = 0 := by rw [hlen]; rfl
   have hM := start_inv env tys cb_id cb h S0 he hks hlen0 hown0
+    (frag_unique hP cb_id cb hB he.body).1.tret
   have hGe : entryFrame cb_id cb h (argCells cb [] S0) = G := by
     show _ = spawnFrame cb_id cb h Q0
     simp only [spawnFrame, argCells_nil]
@@ -280,13 +667,18 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [argCells_nil]; rfl
       · show taskFrames V = taskFrames (allocState (argCells cb [] S0).2 .moved)
         rw [argCells_nil]; rfl
-    · refine ScopesKeep.of_eq ?_ ?_
+    · refine ScopesKeep.of_eqT ?_ ?_ (.of_eq ?_)
       · show V.scopes = (allocState (argCells cb [] S0).2 .moved).scopes
         rw [argCells_nil]; rfl
       · show V.cur = (allocState (argCells cb [] S0).2 .moved).cur
         rw [argCells_nil]; rfl
+      · show V.tasks = (allocState (argCells cb [] S0).2 .moved).tasks
+        rw [argCells_nil]; rfl
   have hSc : S'.cur < S'.tasks.size := by rw [spawnState_size]; exact Nat.lt_succ_of_lt hPc'
-  refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl, trivial, by rw [hVfr]; exact List.pairwise_singleton _ _,
+  refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl,
+    ⟨(fun x hx => by rw [rootOf_sw, hVfr] at hx; simp [lastBody] at hx; exact hx.symm),
+      .inr ⟨cb, he.body, hra⟩⟩,
+    by rw [hVfr]; exact List.pairwise_singleton _ _,
     views_entry (by simp [hz]) (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
@@ -301,17 +693,23 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
 /-! ## The step of the parent -/
 
 /-- A `spawn` of the fragment (`callFrag`): a copy of a whole scope capability local with a
-value, a move of a whole function local with a value, and no handle local. -/
+value, a move of a whole function local with a value, and no handle local or a whole task
+handle local that is not one of them and not an environment local. -/
 theorem callFrag_spawn {tys : Tys} {bd : Body} {i : Cells} {site : SpawnId} {sc task : Operand}
     {dest : Option Place} {n : BlockId}
     (h : callFrag tys bd i (.Spawn site sc task dest n) = true) :
-    ∃ y x, sc = .Copy ⟨y, #[]⟩ ∧ task = .Move ⟨x, #[]⟩ ∧ dest = none ∧ i.has y = true ∧
-      scpOf tys bd y = true ∧ fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ y := by
+    ∃ y x, sc = .Copy ⟨y, #[]⟩ ∧ task = .Move ⟨x, #[]⟩ ∧ i.has y = true ∧
+      scpOf tys bd y = true ∧ fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ y ∧
+      (dest = none ∨ ∃ l, dest = some ⟨l, #[]⟩ ∧ tskOf tys bd l = true ∧ l ≠ x ∧ l ≠ y ∧
+        isEnvL bd l = false) := by
   rcases sc with ⟨⟨y, py⟩⟩ | ⟨⟨y, py⟩⟩ | _ <;> rcases task with ⟨⟨x, px⟩⟩ | ⟨⟨x, px⟩⟩ | _ <;>
-    rcases dest with _ | _ <;> simp [callFrag] at h
-  obtain ⟨⟨⟨⟨⟨⟨hpy, hy⟩, hsy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩ := h
-  subst hpy; subst hpx
-  exact ⟨y, x, rfl, rfl, rfl, hy, hsy, hfx, hx, hne⟩
+    rcases dest with _ | ⟨l, pl⟩ <;> simp [callFrag] at h
+  · obtain ⟨⟨⟨⟨⟨⟨hpy, hy⟩, hsy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩ := h
+    subst hpy; subst hpx
+    exact ⟨y, x, rfl, rfl, hy, hsy, hfx, hx, hne, .inl rfl⟩
+  · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpy, hy⟩, hsy⟩, hpx⟩, hfx⟩, hx⟩, hne⟩, hpl⟩, htl⟩, hlx⟩, hly⟩, hel⟩ := h
+    subst hpy; subst hpx; subst hpl
+    exact ⟨y, x, rfl, rfl, hy, hsy, hfx, hx, hne, .inr ⟨l, rfl, htl, hlx, hly, hel⟩⟩
 
 /-- The facts of a `spawn` step from `s` to `s'` (M10 part 3): the state `P` of the parent
 after its step, with the stack invariant and the facts of a step of the running task; the
@@ -320,9 +718,11 @@ are new; the stack invariant of the new task in its view; and the ownership inva
 `s'`. -/
 def Spawned (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
-  ∃ (P : State) (G : Frame) (sid : Nat) (pt : Weft.Sem.Task), s' = spawnState P G sid pt ∧
+  ∃ (P : State) (G : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat),
+    s' = spawnState P G sid pt ds ∧
     s.tasks[s.cur]? = some pt ∧
-    ((StackInv0 env tys B ann P ∧ CalmP s P) ∧ OthersStep s P) ∧ PreMoveS env tys P ∧
+    ((StackInv0 env tys B ann (pushT P (vRec sid)) ∧ CalmP s P) ∧ OthersStep s P) ∧
+    PreMoveS env tys P ∧
     (∃ sc : ScopeRec, s.scopes[sid]? = some sc ∧ sc.owner = s.cur) ∧
     StackInv0 env tys B ann (swState s' P.tasks.size) ∧
     PreMoveS env tys (swState s' P.tasks.size) ∧ OwnInv s' ∧
@@ -337,6 +737,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hO : Others s) :
     Safe (step env) s fun _ s' => Spawned env tys B ann s s' := by
   have h0' := h0
+  have hcs : s.cur < s.tasks.size := lt_of_getElem? hpt
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, site, sco, task, dest, n, hfr', hb', hblk, hst, hkd⟩ := hsp
   rw [hfr] at hfr'
@@ -356,25 +757,25 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact h
     · rw [hkd] at h; simp [termFrag] at h
   rw [hkd] at hcf
-  obtain ⟨y, x, rfl, rfl, rfl, hhy, hsy, hfx, hhx, hxy⟩ := callFrag_spawn hcf
-  obtain ⟨hsrc, hfree⟩ := hP.spawn f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 site y x n hkd
+  obtain ⟨y, x, rfl, rfl, hhy, hsy, hfx, hhx, hxy, hdest⟩ := callFrag_spawn hcf
+  obtain ⟨hsrc, hfree⟩ := hP.spawn f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 site y x dest n hkd
   obtain ⟨ay, sid, hay, hvy, sc, hsc, how⟩ := hinv.scps y hhy hsy
   obtain ⟨ax, v, hax, hvx, hfv, hko⟩ := hinv.fns x hhx hfx
   -- The value of the function local is a closure with no capture.
-  obtain ⟨c, cb_id, cb, d, hdc, hdb, hBc, he, hlen, hck, hz, hvz, rfl⟩ :
+  obtain ⟨c, cb_id, cb, d, hdc, hdb, hBc, he, hlen, hck, hz, hvz, hra, rfl⟩ :
       ∃ c cb_id cb d, env.prog.closures[c]? = some d ∧ d.body = cb_id ∧ B cb_id ∧
         EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
-        vecEnv tys c = false ∧ v = .closure c [] [] f.henv := by
+        vecEnv tys c = false ∧ RetAll env tys B cb ∧ v = .closure c [] [] f.henv := by
     rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, os, h', rfl, hm⟩
     · obtain ⟨c, _, _, e, -⟩ := hsrc _ hm
       cases e
-    · obtain ⟨c', cb_id, cb, e, ⟨d, hd, hdb⟩, hBc, he, hlen, hck, hz, hvz⟩ := hsrc _ hm
+    · obtain ⟨c', cb_id, cb, e, ⟨d, hd, hdb⟩, hBc, he, hlen, hck, hz, hvz, hra⟩ := hsrc _ hm
       cases e
       obtain ⟨hl, -, hos, hhe⟩ := hko
       have hcs : cs = [] := List.length_eq_zero_iff.mp (by rw [hl, hz])
       subst hcs; subst hhe
       rw [hos hvz]
-      exact ⟨c, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, rfl⟩
+      exact ⟨c, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, hra, rfl⟩
   subst hdb
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
   have hpx := plain_of_inv hinv hax
@@ -388,67 +789,165 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact addr_lt hinv ((cellOf_code f l a).mp hl)
       · exact chain_lt _ f.body hc w hw' l a hl
     · exact lt_park hnc hO hw hl
-  -- The move of the function local, then the cell of the result of the new frame.
+  -- The move of the function local.
   obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx ax hax hfree (.inl (notFits_of_fn hfx))
   let Q0 := storeCell s ax .moved
-  let Q := allocState Q0 .moved
-  have hcellQ0 : ∀ a, IsCell Q0 a ↔ IsCell s a := fun _ => Iff.rfl
-  have hinvQ := inv_alloc .moved hinvK fun a ha => by
-    show a < (s.heap.set! ax (some .moved)).size
-    simp only [Array.size_setIfInBounds, Array.set!_eq_setIfInBounds]; exact hlt0 a ha
-  have hftQ : Foot f O s Q := foot_trans hftK (foot_alloc f Q0 .moved)
   have hcode : AllCode s.frames := stackInv0_code h0'
+  have hsn : n ∈ blk.term.kind.normalSuccs := by rw [hkd]; simp [TermKind.normalSuccs]
+  -- The state `Q1` before the allocation of the result cell of the new frame: the state
+  -- after the move, and, for a handle local, after the drop of its old value and the
+  -- store of the handle (`run_spawn_dest`).
+  obtain ⟨Q1, ds, hinvK1, hftK1, hQ1h, hQ1fr, hQ1k, hQ1c, hQ1t, hQ1cur, hQ1co, hQ1l, hQ1n,
+      hQ1s, hrun⟩ : ∃ (Q1 : State) (ds : List Nat),
+      FrameInv tys bd (pushT Q1 (vRec sid)) f (c0.run (bd.blockOps blk))
+        ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps n)) ∧
+      Foot f O s Q1 ∧ Q1.heap.size = s.heap.size ∧ Q1.frames = s.frames ∧ Q1.kept = s.kept ∧
+      Q1.capture = s.capture ∧ Q1.tasks = s.tasks ∧ Q1.cur = s.cur ∧ Q1.conts = s.conts ∧
+      Q1.lins = s.lins ∧ Q1.nextId = s.nextId ∧ Q1.scopes = s.scopes ∧
+      StateT.run (ExceptT.run (execTerm env bd blk.term.kind)) s =
+        StateT.run (ExceptT.run (goto env n))
+          (spawnState (allocState Q1 .moved) (spawnFrame d.body cb f.henv Q1) sid pt ds) := by
+    rcases hdest with rfl | ⟨l, rfl, htl, hlx, hly, hel⟩
+    · refine ⟨Q0, [s.tasks.size], ?_, hftK, by simp [Q0, storeCell], rfl, rfl, rfl, rfl, rfl,
+        rfl, rfl, rfl, rfl, ?_⟩
+      · rw [Body.blockOps, Body.initBlockOps, run_append, run_append, ← stmtsOps_all,
+          ← stmtsInit_all, hkd]
+        simpa [TermKind.useOps, TermKind.initOps, TermKind.edgeOps, Operand.initOps, Cells.run,
+          Operand.useOps, Place.useOps, Place.readOps, Cells.step] using hinvK.pushT (r := vRec sid) rfl
+      · rw [hkd, run_spawn env bd s f site y x n ay ax sid c f.henv d cb pt ⟨ws, hfr⟩ hpy hpx hvy hvx
+          hdc he (by rw [hlen]; rfl) hpt hsim hcode]
+        rfl
+    · -- The cell of the handle local: a cell of the cell state at the terminator.
+      have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
+      have hbe : bd.blocks[f.block] = blk := by
+        have h' := hblk
+        rw [Array.getElem?_eq_getElem hlt] at h'; exact Option.some.inj h'
+      obtain ⟨-, hops, -, -⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt) c0 hc0
+      rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
+      have hug : UsesOnly blk.term.kind.useOps := by
+        intro op ho
+        rw [hkd] at ho
+        simp [TermKind.useOps, Operand.useOps, Place.useOps] at ho
+        rcases ho with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
+      have hcl : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
+        simp only [Bool.and_eq_true] at hops
+        refine opsOk_uses bd _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l
+          (mem_envOps ?_ hel)
+        rw [hkd]; simp [TermKind.useOps, Operand.useOps, Place.useOps]
+      obtain ⟨al, hal⟩ := hinvK.cell l hcl
+      obtain ⟨-, old, hold, -⟩ := hinvK.live l al hal
+      have hof := hinvK.tsks.3 l al old htl hal hold
+      have hne : al ≠ ax := fun e => hlx (hinv.distinct l x al hal (e ▸ hax))
+      have hold0 : s.heap[al]? = some (some old) := by
+        have := hold; simp only [storeCell, Array.set!_eq_setIfInBounds,
+          Array.getElem?_setIfInBounds, Ne.symm hne, ↓reduceIte] at this
+        exact this
+      have hpl := plain_of_inv hinv hal
+      obtain ⟨xd, hxd⟩ : ∃ xd, dropTask Q0 old = { Q0 with droppedTasks := xd } := by
+        unfold dropTask; split
+        · exact ⟨_, rfl⟩
+        · exact ⟨Q0.droppedTasks, rfl⟩
+      have hinvD := hinvK.dropped xd
+      rw [← hxd] at hinvD
+      have hisz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill x]).size := by
+        rw [← hinvD.fsz]; exact lt_of_getElem? hal
+      have hres : ResT (pushT (dropTask Q0 old) (vRec sid)) s.tasks.size := by
+        refine ⟨by unfold dropTask; split <;> exact hcs, vRec sid, ?_, by simp [vRec]⟩
+        simp only [pushT, dropTask_tasks]; exact Array.getElem?_push_size
+      have hinvS := store_tsk_inv (hinvD.pushT (r := vRec sid) rfl) l al hal htl hcl s.tasks.size hisz
+        hres
+      rw [show storeCell (pushT (dropTask Q0 old) (vRec sid)) al (.task s.tasks.size) =
+        pushT (storeCell (dropTask Q0 old) al (.task s.tasks.size)) (vRec sid) from rfl] at hinvS
+      have hdh : (dropTask Q0 old).heap = Q0.heap := dropTask_heap _ _
+      refine ⟨storeCell (dropTask Q0 old) al (.task s.tasks.size), [], ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+        ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [Body.blockOps, Body.initBlockOps, run_append, run_append, ← stmtsOps_all,
+          ← stmtsInit_all, hkd]
+        simpa [TermKind.useOps, TermKind.initOps, TermKind.edgeOps, Operand.initOps, Cells.run,
+          Operand.useOps, Place.useOps, Place.readOps, Place.writeOps, Cells.step] using hinvS
+      · rw [hxd]
+        exact foot_trans (foot_trans hftK ((foot_refl f Q0).dropped xd)) (foot_storeCell f _ l al _ hal)
+      · rw [hxd]; simp [storeCell, Q0]
+      all_goals try (rw [hxd]; rfl)
+      rw [hkd, run_spawn_dest env bd s f site y x l n ay ax al sid c f.henv d cb pt old ⟨ws, hfr⟩ hpy
+        hpx hpl hvy hvx hold0 hne hof hdc he (by rw [hlen]; rfl) hpt hsim hcode,
+        spawnFrame_size d.body cb f.henv (s := storeCell s ax .moved)
+          (s' := storeCell (dropTask Q0 old) al (.task s.tasks.size))
+          (by rw [storeCell_size, storeCell_size, hdh]; exact (storeCell_size s ax .moved).symm)]
+  -- The allocation of the result cell of the new frame.
+  have hcell1 : ∀ a, IsCell Q1 a → IsCell s a := by
+    intro a ha
+    unfold IsCell parkFrames contFrames taskFrames at *
+    rw [hQ1fr, hQ1co, hQ1t, hQ1cur] at ha; exact ha
+  let Q := allocState Q1 .moved
+  have hinvQ := inv_alloc .moved hinvK1 fun a ha => by
+    show a < Q1.heap.size
+    rw [hQ1h]; exact hlt0 a (hcell1 a ((isCell_pushT rfl a).mp ha))
+  have hftQ : Foot f O s Q := foot_trans hftK1 (foot_alloc f Q1 .moved)
   -- The run of the terminator.
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
-  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
+  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte]
   unfold Safe
-  rw [run_spawn env bd s f site y x n ay ax sid c f.henv d cb pt ⟨ws, hfr⟩ hpy hpx hvy hvx hdc he
-    (by rw [hlen]; rfl) hpt hsim hcode]
+  rw [hrun]
   have htopQ : TopIs Q f := hinvQ.top
-  have htopS : TopIs (spawnState Q (spawnFrame d.body cb f.henv Q0) sid pt) f := by
+  have htopS : TopIs (spawnState Q (spawnFrame d.body cb f.henv Q1) sid pt ds) f := by
     obtain ⟨fs, hfs⟩ := htopQ; exact ⟨fs, by simp [spawnState, enqState, hfs]⟩
   rw [run_goto env _ f n htopS hnr, gotoSt_spawn]
   -- The goto of the parent.
-  have hsn : n ∈ blk.term.kind.normalSuccs := by rw [hkd]; simp [TermKind.normalSuccs]
-  have hinvG : FrameInv tys bd Q f (c0.run (bd.blockOps blk))
-      ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps n)) := by
-    rw [Body.blockOps, Body.initBlockOps, run_append, run_append, ← stmtsOps_all, ← stmtsInit_all, hkd]
-    simpa [TermKind.useOps, TermKind.initOps, TermKind.edgeOps, Operand.initOps, Cells.run,
-      Operand.useOps, Place.useOps, Place.readOps, Cells.step] using hinvQ
-  have hga := goto_at (O := O) env tys bd (ann f.body).1 (ann f.body).2 Q f hfrag hb hnr htys blk c0 i0
+  have hinvG := hinvQ
+  have hga := goto_at (O := O) env tys bd (ann f.body).1 (ann f.body).2 (pushT Q (vRec sid)) f hfrag
+    hb hnr htys blk c0 i0
     hblk hc0 hi0 n (List.mem_append_left _ hsn) (fun blk' h' => by
       obtain ⟨b', hb', hc'⟩ := hbf.2.2 n hsn
       rw [h'] at hb'; cases hb'; exact hc') hinvG
   unfold Safe at hga
-  rw [run_goto env Q f n htopQ hnr] at hga
+  rw [run_goto env (pushT Q (vRec sid)) f n htopQ hnr, gotoSt_pushT] at hga
   simp only at hga ⊢
   obtain ⟨⟨g, hg, hn, hgb, hgc, hgm⟩, hfg⟩ := hga
-  have hftP : FootP f O s (gotoSt env Q f n) := footP_trans hftQ hfg
-  have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw
-    (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by rw [hkd] at hk'; cases hk')
-    hid hfo hO hfrag.entry (gotoSt env Q f n)
+  -- The parent in the virtual state with the record of the new task.
+  have h0v := h0'.pushT (r := vRec sid) rfl hcs
+  obtain ⟨fv, wsv, bdv, hfrv, -, hbv, hatv, hchv, hcv, hdv, hvwv, -, hidv, hfov⟩ := id h0v
+  change s.frames = _ at hfrv
+  rw [hfr] at hfrv
+  have e1v := List.cons.inj hfrv
+  injection e1v.1 with e3v
+  subst e3v; have e2v := e1v.2; subst e2v
+  rw [hb] at hbv; cases hbv
+  have hOe : (fun b => ∃ a : Addr, IsCell (pushT s (vRec sid)) a ∧
+      b ∈ bufsAt (pushT s (vRec sid)).heap a) = O :=
+    funext fun b => propext (by simp only [isCell_pushT (r := vRec sid) rfl]; rfl)
+  have hftP : FootP f O (pushT s (vRec sid)) (pushT (gotoSt env Q f n) (vRec sid)) :=
+    footP_trans (foot_pushT hftQ rfl) hfg
+  rw [← hOe] at hftP
+  have hpar := stack_framePost env tys B ann (pushT s (vRec sid)) f ws bd hfr hB hb hatv hchv hcv hdv
+    hvwv (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by rw [hkd] at hk'; cases hk')
+    hidv hfov ((others_pushT rfl).mpr hO) hfrag.entry (pushT (gotoSt env Q f n) (vRec sid))
     ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hftQ.1), hgb, hgc, hgm⟩, hftP⟩
   have hPf : (gotoSt env Q f n).frames = .code { f with block := n, stmt := 0 } :: ws := by
-    unfold gotoSt; split <;> simp [withTop, Q, Q0, allocState, storeCell, hfr]
+    unfold gotoSt; split <;> simp [withTop, Q, allocState, hQ1fr, hfr]
   have hPQ : (gotoSt env Q f n).heap = Q.heap ∧ (gotoSt env Q f n).kept = Q.kept ∧
       (gotoSt env Q f n).capture = Q.capture ∧ (gotoSt env Q f n).tasks = Q.tasks ∧
       (gotoSt env Q f n).cur = Q.cur ∧ (gotoSt env Q f n).conts = Q.conts ∧
       (gotoSt env Q f n).lins = Q.lins ∧ (gotoSt env Q f n).nextId = Q.nextId ∧
       (gotoSt env Q f n).scopes = Q.scopes := by
-    unfold gotoSt; split <;> simp [withTop, Q, Q0, allocState, storeCell, hfr]
+    unfold gotoSt; split <;> simp [withTop, Q, allocState, hQ1fr, hfr]
   obtain ⟨ePh, ePk, ePc, ePt, ePcur, ePconts, ePl, ePn, ePs⟩ := hPQ
-  have hcur : Q0.cur < Q0.tasks.size := lt_of_getElem? hpt
+  have hcur : Q1.cur < Q1.tasks.size := by rw [hQ1cur, hQ1t]; exact lt_of_getElem? hpt
   have hzB : envSizeB tys cb = 0 := by simp [envSizeB, hck, hz]
-  have hch' := spawn_child env tys B ann hP Q0 (gotoSt env Q f n) f { f with block := n, stmt := 0 } ws
-    d.body cb f.henv sid pt hfr hPf rfl hinvK.own hinvK.ksz ePh ePk ePc ePt ePcur ePconts ePl hcur
-    hBc he hlen hzB htys (fun p hp => by rw [ePn]; exact hid p hp)
+  have hch' := spawn_child env tys B ann hP Q1 (gotoSt env Q f n) f { f with block := n, stmt := 0 } ws
+    d.body cb f.henv sid pt ds (by rw [hQ1fr]; exact hfr) hPf rfl (own_eq hinvK1.own rfl rfl rfl rfl (Nat.le_refl _)
+      (contsSame_of_eq rfl (taskFrames_pushT Q1 _ rfl).symm)) hinvK1.ksz ePh ePk ePc ePt ePcur ePconts ePl hcur
+    hBc he hlen hzB htys (fun p hp => by
+      rw [ePn, show Q.nextId = s.nextId from hQ1n]; exact hid p hp) hra
   have hn0 : n ≠ bd.entry := fun e => hfrag.entry f.block blk hblk (by
     rw [← e]; exact List.mem_append_left _ hsn)
-  refine ⟨gotoSt env Q f n, spawnFrame d.body cb f.henv Q0, sid, pt, rfl, hpt, hpar.1,
+  have htP : (gotoSt env Q f n).tasks = s.tasks := ePt.trans hQ1t
+  refine ⟨gotoSt env Q f n, spawnFrame d.body cb f.henv Q1, sid, pt, ds, rfl, hpt,
+    ⟨⟨hpar.1.1.1, calmP_of_pushT rfl hpar.1.1.2 htP⟩, othersStep_of_pushT rfl hpar.1.2 htP⟩,
     preMoveS_top hPf hb (.inl hn0), ⟨sc, hsc, how⟩, hch'.1, hch'.2.1, hch'.2.2, ?_, ?_, ?_⟩
   · intro l a ha
-    have hQs : Q0.heap.size = s.heap.size := by simp [Q0, storeCell]
-    have e : a = Q0.heap.size := by
+    have hQs : Q1.heap.size = s.heap.size := hQ1h
+    have e : a = Q1.heap.size := by
       simp [spawnFrame, entryFrame, argCells_nil, Array.getElem?_setIfInBounds,
         Array.getElem?_replicate] at ha
       split at ha
@@ -457,7 +956,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         · cases ha
       · split at ha <;> cases ha
     rw [e, ePh, hQs]
-    exact ⟨Nat.le_refl _, by simp [Q, allocState, Q0, storeCell]⟩
+    exact ⟨Nat.le_refl _, by rw [← hQ1h]; simp [Q, allocState]⟩
   · rintro a (⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩)
     · rw [hPf] at hw
       rcases List.mem_cons.mp hw with rfl | hw'
@@ -466,10 +965,12 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact hlt0 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw', l, hl⟩)
     · exact hlt0 a (.inr ⟨w, by
         rcases List.mem_append.mp hw with hw | hw
-        · exact List.mem_append_left _ (by unfold contFrames at hw ⊢; rw [ePconts] at hw; exact hw)
+        · exact List.mem_append_left _ (by
+            unfold contFrames at hw ⊢; rw [ePconts, show Q.conts = s.conts from hQ1co] at hw; exact hw)
         · exact List.mem_append_right _ (by
             obtain ⟨j, hj, x, hx, hwx⟩ := mem_taskFrames.mp hw
-            rw [ePt] at hx; rw [ePcur] at hj
+            rw [ePt, show Q.tasks = s.tasks from hQ1t] at hx
+            rw [ePcur, show Q.cur = s.cur from hQ1cur] at hj
             exact mem_taskFrames.mpr ⟨j, hj, x, hx, hwx⟩), l, hl⟩)
   · intro haa
     have := (haa f.body bd hB hb).2.1 x
