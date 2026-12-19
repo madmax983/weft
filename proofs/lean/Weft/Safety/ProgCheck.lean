@@ -473,12 +473,13 @@ def retB (tys : Tys) (cb bd : Body) (l : LocalId) : Bool :=
     | none => false) ||
   (match linOf tys cb cb.ret with
     | some k => linOf tys bd l == some k
-    | none => false)
+    | none => false) ||
+  (tskOf tys cb cb.ret && tskOf tys bd l)
 
 theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd l = true) :
     RetOk tys cb bd l := by
   simp only [retB, Bool.or_eq_true] at h
-  rcases h with (h | h) | h
+  rcases h with ((h | h) | h) | h
   · split at h
     · rename_i k hk; exact Or.inl ⟨k, hk, by simpa using h⟩
     · cases h
@@ -486,8 +487,10 @@ theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd 
     · rename_i e he; exact Or.inr (Or.inl ⟨e, he, by simpa using h⟩)
     · cases h
   · split at h
-    · rename_i k hk; exact Or.inr (Or.inr ⟨k, hk, by simpa using h⟩)
+    · rename_i k hk; exact Or.inr (Or.inr (Or.inl ⟨k, hk, by simpa using h⟩))
     · cases h
+  · simp only [Bool.and_eq_true] at h
+    exact Or.inr (Or.inr (Or.inr h))
 
 /-- The body that a source of function values calls (`SrcBody`). -/
 def srcBodyB (env : Env) : FnSrc → Option BodyId

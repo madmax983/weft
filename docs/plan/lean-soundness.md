@@ -2176,6 +2176,28 @@ needs a handler of another task (not in the first cut).
   (`concat_step`, `safe_forIn_list`). Mutation m5ca. Yield: 752 scalar / 501 program
   (164 with a call).
 
+#### As built (step T: task handle results, 2026-12-19)
+
+A function or a scope body can return a task handle.
+
+- `Frag` has no `tret` now. `tretE`: when the result local is a task handle local, it
+  has a cell at the entry in the cell annotation (the cell holds `moved` there).
+  `tentry` excepts the result. `Frag.noTskAtRet` excepts the result, and
+  `ownList_noTask` takes the result cell: the `Return` moves the handle out of that
+  cell first, so the end of the frame drops no handle.
+- `RetOk` has a fourth case: the result local and the destination are task handle
+  locals (`retB`). `callFrag` lets the destination of a call of an item or of a `Scope`
+  be a task handle local.
+- `stack_return`: the result is `.task t` with `ResT s t` (from `TsksAt` of the callee),
+  and the store to the destination is `store_tsk_inv` (moved to `Return.lean`).
+  `deliver_drop` now takes any old value: the drop of an old handle puts the task on
+  `droppedTasks`, which no fact reads (`deliver_dropN` is the old form).
+- `start_inv` has no `tret` argument: `ArgQ` says that the result cell holds `moved`.
+  A task whose root body returns a handle is not a problem: `ChildRet` already asks a
+  child task for a result of the shape of the handles.
+- Mutations m10tra, m10trb; m10v updated; m10w removed (`tret` is gone). Yield: 785
+  scalar / 512 program (164 with a call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

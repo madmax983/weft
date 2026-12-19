@@ -87,7 +87,8 @@ both are `Vec`s of one element shape (M6 part 4). -/
 def RetOk (tys : Tys) (cb bd : Body) (l : LocalId) : Prop :=
   (∃ k, kindOf tys cb cb.ret = some k ∧ kindOf tys bd l = some k) ∨
     (∃ e, vecOf tys cb cb.ret = some e ∧ vecOf tys bd l = some e) ∨
-    (∃ k, linOf tys cb cb.ret = some k ∧ linOf tys bd l = some k)
+    (∃ k, linOf tys cb cb.ret = some k ∧ linOf tys bd l = some k) ∨
+    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true)
 
 /-- The body that a source of function values calls: the body of an item, or the body of
 a closure (M7 part 1). -/
@@ -1921,8 +1922,8 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
 locals of `cb` and no entry local of `cb` is a task handle local (M10 part 3). -/
 theorem entryC_noTsk {tys : Tys} {cb X : Body}
     (hsub : ∀ l ∈ X.entryLocals, l ∈ cb.entryLocals)
-    (hte : ∀ l ∈ cb.entryLocals, tskOf tys cb l = false) (l : LocalId)
-    (hl : tskOf tys cb l = true) : (entryC X).has l = false := by
+    (hte : ∀ l ∈ cb.entryLocals, l ≠ cb.ret → tskOf tys cb l = false) (l : LocalId)
+    (hl : tskOf tys cb l = true) (hne : l ≠ cb.ret) : (entryC X).has l = false := by
   cases h : (entryC X).has l
   · rfl
   · rw [entryC, upClear_has, envClear_has] at h
@@ -1930,20 +1931,21 @@ theorem entryC_noTsk {tys : Tys} {cb X : Body}
     have h1 := h.1.1
     unfold Body.entryCells at h1
     rcases has_foldl_set _ _ _ h1 with hm | hm
-    · rw [hte l (hsub l hm)] at hl; cases hl
+    · rw [hte l (hsub l hm) hne] at hl; cases hl
     · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at hm
       split at hm <;> simp at hm
 
 /-- `entryC_noTsk` after a `live` of a local that is not a task handle local. -/
 theorem entryCRun_noTsk {tys : Tys} {cb X : Body} {L : LocalId}
     (hsub : ∀ l ∈ X.entryLocals, l ∈ cb.entryLocals)
-    (hte : ∀ l ∈ cb.entryLocals, tskOf tys cb l = false) (hL : tskOf tys cb L = false)
-    (l : LocalId) (hl : tskOf tys cb l = true) : ((entryC X).run [.live L]).has l = false := by
+    (hte : ∀ l ∈ cb.entryLocals, l ≠ cb.ret → tskOf tys cb l = false) (hL : tskOf tys cb L = false)
+    (l : LocalId) (hl : tskOf tys cb l = true) (hne : l ≠ cb.ret) :
+    ((entryC X).run [.live L]).has l = false := by
   simp only [Cells.run, List.foldl, Cells.has_step]
   by_cases h : L = l ∧ l < (entryC X).size
   · rw [← h.1, hL] at hl; cases hl
   · simp only [h, ite_false]
-    exact entryC_noTsk hsub hte l hl
+    exact entryC_noTsk hsub hte l hl hne
 
 theorem entryLocals_noCaps (cb : Body) : ∀ l ∈ (noCaps cb).entryLocals, l ∈ cb.entryLocals := by
   intro l hl
@@ -1996,7 +1998,9 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
     exact inv_sub hinv (sub_upClear (sub_envClear hsub (hce t ht)) fun l _ => hnu l)
       (sub_upClear (sub_envClear hsub' (hie t' ht')) fun l _ => hnu l)
       (hfrag.closed cb.entry t' ht') (fun l hk hc => by
-        rw [entryC_noTsk (fun _ h => h) hfrag.tentry l hk] at hc; cases hc)
+        by_cases hne : l = cb.ret
+        · subst hne; exact hfrag.tretE hk t ht
+        · rw [entryC_noTsk (fun _ h => h) hfrag.tentry l hk hne] at hc; cases hc)
 
 /-- The frame of a call at the entry of body `cb` has good views when the capture
 cells `caps` hold values of the kinds of the environment fields of `cb`, and they are
@@ -2687,8 +2691,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       s.heap[a]? = some (some v) ∧
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
-        (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v)) := by
-    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩
+        (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
+        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t)) := by
+    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
         (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
@@ -2696,12 +2701,10 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
       exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
     · obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns _ k hret (linOf_own hkcb).1
-      exact ⟨a, v, ha, hv, Or.inr (Or.inr ⟨k, hkl, hvk, hlv⟩)⟩
-  have htl : tskOf tys bdg l = false := by
-    rcases hro with ⟨k, -, hkl⟩ | ⟨e, -, hel⟩ | ⟨k, -, hkl⟩
-    · exact tskOf_of_kind hkl
-    · exact tskOf_of_vec hel
-    · exact tskOf_of_own (linOf_own hkl).1
+      exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
+    · -- A task handle (step T).
+      obtain ⟨a, t, ha, hv⟩ := hinv.tsks.1 _ hret hkcb
+      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr ⟨t, hkl, rfl, hinv.tsks.res _ a t hkcb ha hv⟩))⟩
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
   have hrg := (frag_unique hP g.body bdg hBg hbg).2
   have hltg : g.block < bdg.blocks.size := lt_of_getElem? hblkg
@@ -2870,7 +2873,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine (safe_congr _ _ s _ (run_step_code env s f _ bd blk hfr he hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n ms hms hfr he ha hv hown1 hcl1
-    hnd1 (ownList_noTask hinv a hax (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg (hcvo.notTask htl)) ?_
+    hnd1 (ownList_noTask hinv a hax ha (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
@@ -2930,8 +2933,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       (((i0g.run (stmtsInit blkg blkg.stmts.size)).run
         (args.toList.flatMap Operand.initOps)).run (setOps l)) := by
-    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk, hlv⟩
-    rotate_right
+    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk, hlv⟩ | ⟨t, htk, rfl, hrt⟩
+    rotate_right 2
     · -- A linear struct (M8): the old value of the cell is data, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
@@ -2950,6 +2953,16 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have e : P.heap[c]? = s.heap[c]? := hPh c hn.1 hn.2 (hcb c (hcsR w hw l' c hl'))
       rw [cellId_congr e] at hcm
       exact hn.2 (hinv.own.luniq c a m (hcsR w hw l' c hl') hca hcm hma)
+    · -- A task handle (step T): the old value of the cell is flat or a task handle, so
+      -- nothing is freed.
+      have hB : bufsAt P.heap b = [] := by
+        rcases h1.tsks.3 l b old htk hbc ho2 with hf | ⟨t', rfl⟩
+        · exact bufsAt_some ho2 (flat_tree _ hf)
+        · exact bufsAt_task ho2
+      have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
+      rw [hdrop]
+      exact store_tsk_inv h1 l b hbc htk hcl t hlsz
+        (hrt.keep (ScopesKeep.of_eq hPsc hPcur (.of_eq hPtk)))
     · -- A value of a kind: the old value of the cell is flat, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
@@ -3102,7 +3115,7 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
     (hcl : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false)
     (hC : ∀ t, Cells.Sub t cb.entryCells → Cells.Sub t C)
     (hI : ∀ t, Cells.Sub t cb.entryInit → Cells.Sub t I)
-    (hCt : ∀ l, tskOf tys cb l = true → C.has l = false)
+    (hCt : ∀ l, tskOf tys cb l = true → l ≠ cb.ret → C.has l = false)
     (hinv : FrameInv tys cb s g C I) :
     At env tys cb ca ia s g := by
   obtain ⟨t, ht, hsub⟩ := hfrag.cells.2.1
@@ -3117,7 +3130,10 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
   · rw [hst]
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact inv_sub hinv (hC t hsub) (hI t' hsub') (hfrag.closed cb.entry t' ht')
-      (fun l hk hc => by rw [hCt l hk] at hc; cases hc)
+      (fun l hk hc => by
+        by_cases hne : l = cb.ret
+        · subst hne; exact hfrag.tretE hk t ht
+        · rw [hCt l hk hne] at hc; cases hc)
 
 /-- A frame with no view and a body with no environment local has good views. -/
 theorem viewsOk_nil {tys : Tys} {bd : Body} {s : State} {f : Frame} {fs : List SFrame}
@@ -3268,9 +3284,9 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hfc := (frag_unique hP hd'.handled cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
       (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_hEntryC hok ht)
-      (fun t ht => sub_hEntryI hok ht) (fun l hk => by
+      (fun t ht => sub_hEntryI hok ht) (fun l hk hne => by
         rw [hEntryC]; exact entryCRun_noTsk (entryLocals_noCaps cb) hfc.tentry
-          (tskOf_of_kind hok.kind) l hk) h1
+          (tskOf_of_kind hok.kind) l hk hne) h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6)
   · -- No two frames have a cell in common.
@@ -3442,7 +3458,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hfc := (frag_unique hP sd.body cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
       (by rw [← hG]; simp) (by rw [← hG]; simp) hok.entry (fun t ht => sub_sEntryC hok ht)
-      (fun t ht => sub_sEntryI hok ht) (fun l' hk' => by
+      (fun t ht => sub_sEntryI hok ht) (fun l' hk' hne' => by
         rw [sEntryC, has_upOps cb _ (size_sEntryC0 cb scL)]
         cases hu : upOf cb l' with
         | some x =>
@@ -3451,7 +3467,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
         | none =>
           simp only [Option.isSome_none, Bool.false_or]
           rw [sEntryC0]; exact entryCRun_noTsk (entryLocals_noPars cb) hfc.tentry
-            (tskOf_of_scp hok.kind) l' hk') h1
+            (tskOf_of_scp hok.kind) l' hk' hne') h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by rw [hRc]; exact Nat.le_refl _)
       (by rw [hRn]; exact Nat.le_refl _) (fun _ h => h.keep hcs) hsco
@@ -4139,7 +4155,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h2 := store_inv h1 l0 b hbc vk hkl0 v hvv hlsz
   have hbs : b < s3.heap.size := addr_lt h1 hbc
   -- The value goes to the parked frame.
-  refine safe_bind _ _ s3 _ _ (deliver_drop env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
+  refine safe_bind _ _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
     (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
   rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
   rw [hdrop] at hheap

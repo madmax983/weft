@@ -862,7 +862,7 @@ def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=
 caller). -/
 theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv) (s : State)
     (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = 0)
-    (hown : OwnInv s) (htr : tskOf tys cb cb.ret = false) :
+    (hown : OwnInv s) :
     FrameInv tys cb (mainState b cb henv s) (entryFrame b cb henv (argCells cb [] s))
       (entryC cb) (entryI cb) := by
   let G := entryFrame b cb henv (argCells cb [] s)
@@ -871,7 +871,7 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     ((parsOf cb).zip []) (fun x hx => by simp at hx) _ (slotInv_init NoLin s _ _ hks hown.csz)
   have hsz : (argCells cb [] s).1.size = cb.locals.size := argCells_size cb [] s
   have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
-    noLin_moved (Or.inl rfl)
+    noLin_moved (Or.inl ⟨rfl, rfl⟩)
   have hSh : S.heap = (allocState (argCells cb [] s).2 .moved).heap := rfl
   have hSk : S.kept = (allocState (argCells cb [] s).2 .moved).kept := rfl
   have hGc : G.cells = (argCells cb [] s).1.set! cb.ret (some (argCells cb [] s).2.heap.size) := rfl
@@ -901,14 +901,14 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, hvk⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
   · intro l hl hr
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [refKindOf_of_kind hk] at hr; cases hr
   · rw [hSk, hSh]; exact hP2.ksz
   · show G.cells.size = _
@@ -948,42 +948,42 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [vecOf_of_kind hk] at hv0; cases hv0
   · intro l hl hv0
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [vrefOf_of_kind hk] at hv0; cases hv0
   · intro l k hl hv0
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [ownOf_of_kind hk] at hv0; cases hv0
   · intro l hl hv0
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [fnOf_of_kind hk] at hv0; cases hv0
   · intro l hl hv0
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [kontOf_of_kind hk] at hv0; cases hv0
   · intro l hl hv0
     obtain ⟨hne, hc⟩ := entryI_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq hne
+    · exact absurd hq.1 hne
     · rw [scpOf_of_kind hk] at hv0; cases hv0
   · refine ⟨fun l hl hv0 => ?_, fun l a t hv0 ha hat => ?_, fun l a t hv0 ha hat => ?_,
       fun l a t hv0 ha hat => ?_⟩
@@ -991,19 +991,19 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       obtain ⟨a, ha⟩ := hhas l hc
       obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
       rcases hq with hq | ⟨k', hk, -⟩
-      · exact absurd hq hne
+      · exact absurd hq.1 hne
       · rw [tskOf_of_kind hk] at hv0; cases hv0
-    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-      rcases hq with hq | ⟨k', hk, -⟩
-      · rw [hq, htr] at hv0; cases hv0
+    · obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
+      rcases hq with ⟨-, rfl⟩ | ⟨k', hk, -⟩
+      · rw [hv] at hat; cases hat
       · rw [tskOf_of_kind hk] at hv0; cases hv0
-    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-      rcases hq with hq | ⟨k', hk, -⟩
-      · rw [hq, htr] at hv0; cases hv0
+    · obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
+      rcases hq with ⟨-, rfl⟩ | ⟨k', hk, -⟩
+      · rw [hv] at hat; cases hat; exact .inl flat_moved
       · rw [tskOf_of_kind hk] at hv0; cases hv0
-    · obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-      rcases hq with hq | ⟨k', hk, -⟩
-      · rw [hq, htr] at hv0; cases hv0
+    · obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
+      rcases hq with ⟨-, rfl⟩ | ⟨k', hk, -⟩
+      · rw [hv] at hat; cases hat
       · rw [tskOf_of_kind hk] at hv0; cases hv0
 
 /-- `enqueue 0` with one task in no simulation puts task 0 in a run queue. -/

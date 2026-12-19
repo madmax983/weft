@@ -264,7 +264,7 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
     unfold await
     simp only [run_bind, run_top s f ⟨fs, hfr⟩]
     rw [run_setTop s f g1 ⟨fs, hfr⟩]
-  have hd2 := deliver_drop env W g1 fs v l b old n hfrW hch rfl
+  have hd2 := deliver_dropN env W g1 fs v l b old n hfrW hch rfl
     (plain_of_inv hinvW hbc) ho hinvW.own hr hold.notTask
   rw [hdrop] at hd2
   suffices hW : Safe (deliver env v) W fun _ s' =>

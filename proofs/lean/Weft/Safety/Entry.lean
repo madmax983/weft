@@ -861,7 +861,7 @@ theorem mem_zip_of_mem {α β} (xs : List α) (ys : List β) (h : xs.length = ys
 /-- The value condition of a cell of a new frame: the result, or a local with a
 value of its kind. -/
 def ArgQ (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
-  l = cb.ret ∨ ∃ k, kindOf tys cb l = some k ∧ ValOk k v
+  (l = cb.ret ∧ v = .moved) ∨ ∃ k, kindOf tys cb l = some k ∧ ValOk k v
 
 
 /-- A reference value for a reference parameter `l` of `cb`: it points to a cell `b`

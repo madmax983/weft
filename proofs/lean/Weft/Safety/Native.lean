@@ -46,7 +46,7 @@ theorem heap_foldl_free_congr (xs : List Addr) :
 /-- A value comes back to a frame that waits for it in a whole plain local whose cell
 is a cell of `OwnInv`: the old value of the cell is dropped (its buffers are freed),
 the value goes to the cell, and the frame goes on at the next block. -/
-theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v : Val)
+theorem deliver_dropN (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v : Val)
     (l : LocalId) (b : Addr) (old : Val) (n : BlockId)
     (hfr : s.frames = .code g :: rest) (hch : g.chain = false)
     (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩) (hl : PlainLocal g l b)
@@ -115,6 +115,63 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
       rw [hfr1.1]; exact lins_withTop _ _
     exact ⟨ht, by rw [hh, hheap], by rw [hk, hkept], by rw [hcp, hcap], by rw [htl', htl],
       by rw [hli, hlins], hcm.trans hcalm⟩
+  · rename_i heq; rw [heq]; exact h
+  · rename_i heq; rw [heq]; split <;> simp_all
+
+/-- `deliver_dropN` for any old value: the drop of an old task handle puts the task on
+the list of dropped handles, which no fact here reads (step T3). -/
+theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v : Val)
+    (l : LocalId) (b : Addr) (old : Val) (n : BlockId)
+    (hfr : s.frames = .code g :: rest) (hch : g.chain = false)
+    (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩) (hl : PlainLocal g l b)
+    (ho : s.heap[b]? = some (some old)) (hown : OwnInv s) (hr : NoRegion env g.body) :
+    Safe (deliver env v) s fun _ s' =>
+      TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
+      s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
+      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' := by
+  by_cases hnt : ∀ t, old ≠ .task t
+  · exact deliver_dropN env s g rest v l b old n hfr hch hp hl ho hown hr hnt
+  obtain ⟨t, ht⟩ := Classical.not_forall.mp hnt
+  have ht' : old = .task t := Classical.not_not.mp ht
+  subst ht'
+  let g1 : Frame := { g with pending := none, chain := false }
+  have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
+  have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
+  have ho1 : (withTop s g1).heap[b]? = some (some (.task t)) := by rw [heap_withTop]; exact ho
+  let W : State := { withTop s g1 with droppedTasks := t :: (withTop s g1).droppedTasks }
+  have hsW : TopIs W g1 := hs1
+  have hoW : W.heap[b]? = some (some (.task t)) := ho1
+  have e : StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (goto env n)) (storeCell W b v) := by
+    unfold deliver
+    rw [deepFuel_succ]
+    unfold deliver.go
+    simp only [run_bind, run_get, hfr, hch, hp, Bool.false_eq_true, ↓reduceIte]
+    rw [run_setTop s g g1 ⟨rest, hfr⟩]
+    simp only [evalPlace, deepFuel_succ, run_evalPlace_local _ g1 l b 99999 hs1 hl1,
+      run_load _ b _ ho1, run_dropVal_task]
+    erw [run_store_cell W b _ v hoW]
+  have hs2 : TopIs (storeCell W b v) g1 := hsW
+  have h := goto_post env _ g1 n hs2 hr
+  have hB : bufsAt s.heap b = [] := bufsAt_task ho
+  have hdrop : (dropBufs s.heap s b).heap = s.heap := by simp [dropBufs, dropAt_nil hB]
+  have hcalm : Calm s (storeCell W b v) := by
+    have : Calm (withTop s g1) (storeCell W b v) := calm_same rfl rfl
+    exact this.trans (calm_withTop s g1)
+  unfold Safe at h ⊢
+  rw [e]
+  split at h
+  · rename_i heq
+    rw [heq]
+    obtain ⟨ht, hh, hk, hcp, htl', hli, hcm⟩ := h
+    refine ⟨ht, ?_, ?_, ?_, ?_, ?_, hcm.trans hcalm⟩
+    · rw [hh]; show (withTop s g1).heap.set! b (some v) = (storeCell (dropBufs s.heap s b) b v).heap
+      simp only [storeCell, hdrop, heap_withTop]
+    · rw [hk]; exact kept_withTop _ _
+    · rw [hcp]; exact capture_withTop _ _
+    · rw [htl']; show (withTop s g1).frames.tail = rest
+      rw [tail_withTop', hfr]; rfl
+    · rw [hli]; exact lins_withTop _ _
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 
@@ -247,7 +304,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
     (hl : PlainLocal g l b)
     (ho2 : (popState (storeCell s a .moved) bd f (.code g :: rest)).heap[b]? = some (some old))
     (hownP : OwnInv (popState (storeCell s a .moved) bd f (.code g :: rest)))
-    (hr : NoRegion env g.body) (hnto : ∀ t, old ≠ .task t) :
+    (hr : NoRegion env g.body) :
     Safe (execTerm env bd .Return) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
@@ -284,7 +341,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
   have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by rw [hSl]; exact Nat.le_refl _)
     hSc.conts
   have h := deliver_drop env S g rest v l b old n hSf hch hp hl (by rw [hSh]; exact ho2) hownS
-    hr hnto
+    hr
   unfold Safe at h ⊢
   rw [e0, eS]
   split at h
@@ -418,7 +475,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   show Safe ((#[] : Array Operand).toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some n)) s _
-  have hd2 := deliver_drop env W g1 fs (.vec s.heap.size) l b old n hfrW hch rfl
+  have hd2 := deliver_dropN env W g1 fs (.vec s.heap.size) l b old n hfrW hch rfl
     (plain_of_inv hinvW hbc) ho hinvW.own hr (hinvW.notTask hbc ho (tskOf_of_vec he))
   unfold Safe
   simp only [List.mapM_nil, run_bind, run_pure]

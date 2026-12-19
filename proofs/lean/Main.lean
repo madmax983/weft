@@ -260,6 +260,49 @@ def tyName (tys : Tys) (bd : Body) (l : LocalId) : String :=
       | .Fn _ => "fn" | .Param _ => "param" | .Scope => "scope" | .Cap _ => "cap"
       | .Cont .. => "cont" | .Iter _ => "iter"
 
+/-- The name of a type id. -/
+def tyIdName (tys : Tys) (t : TyId) : String :=
+  match tys.tys[t]? with
+  | none => "?"
+  | some t => match t with
+    | .Unit => "unit" | .Bool => "bool" | .Never => "never" | .Int _ => "int"
+    | .Tuple _ => "tuple" | .Array .. => "array" | .Slice _ => "slice" | .Ref _ => "ref"
+    | .Adt a _ => match tys.adts[a]? with
+      | some ad => match ad.lang with
+        | some lg => s!"{repr lg}"
+        | none => if ad.linear then "linear adt" else "adt"
+      | none => "adt?"
+    | .Fn _ => "fn" | .Param _ => "param" | .Scope => "scope" | .Cap _ => "cap"
+    | .Cont .. => "cont" | .Iter _ => "iter"
+
+/-- Why a local of an ADT type has no shape (`vtyOf`): a place field, a linear enum, or
+the type of the first field with no shape. -/
+def adtWhy (tys : Tys) (bd : Body) (l : LocalId) : String :=
+  match bd.locals[l]? with
+  | none => ""
+  | some d =>
+    match Weft.Safety.vtyOf tys 16 (.mk d.ty []) with
+    | some k => s!" (not flat: {(repr k).pretty}, own {(Weft.Safety.ownOf tys bd l).isSome})"
+    | none =>
+    match tys.tys[d.ty]? with
+    | some (.Adt a args) => match tys.adts[a]? with
+      | some ad => match ad.kind with
+        | .Struct fs =>
+          if fs.any (·.place) then " (place field)" else
+          match fs.toList.find? (fun fd =>
+              (Weft.Safety.vtyOf tys 16 (.mk fd.ty (args.toList.map fun x => .mk x []))).isNone) with
+          | some fd => s!" (struct field {tyIdName tys fd.ty})"
+          | none => if args.isEmpty then " (struct ?)" else " (generic struct)"
+        | .Enum vs =>
+          if ad.linear then " (linear enum)" else
+          match (vs.toList.flatMap fun v => v.fields.toList).find? (fun t =>
+              (Weft.Safety.vtyOf tys 16 (.mk t (args.toList.map fun x => .mk x []))).isNone) with
+          | some t => s!" (enum field {tyIdName tys t})"
+          | none => if args.isEmpty then " (enum ?)" else " (generic enum)"
+        | _ => " (extern)"
+      | none => ""
+    | _ => ""
+
 /-- Why `Weft.Safety.bodyFrag` refuses a body: each statement and terminator that it
 refuses, in order. -/
 def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
@@ -340,7 +383,7 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
             else if (Weft.Safety.kindOf tys bd dest.local).isNone &&
                 (Weft.Safety.vecOf tys bd dest.local).isNone &&
                 (Weft.Safety.linOf tys bd dest.local).isNone then
-              s!"term call fn: dest of type {tyName tys bd dest.local}"
+              s!"term call fn: dest of type {tyName tys bd dest.local}{adtWhy tys bd dest.local}"
             else match args.toList.find? (fun o => (Weft.Safety.opKindM tys bd i1 o).isNone &&
                 !Weft.Safety.refCopyOk tys bd i1 o &&
                 !Weft.Safety.vrefArgOk tys bd o && !Weft.Safety.vecArgOk tys bd o &&
@@ -355,6 +398,31 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                 s!"term call fn: arg {operandName o}{base}"
               | none => "term call fn"
           | .Switch on _ _ => s!"term switch on {operandName on}"
+          | .Call (.Value o) args dest _ n _ =>
+            match o with
+            | .Copy ⟨x, px⟩ =>
+              if n.isNone then "term call value: no return"
+              else if !px.isEmpty then "term call value: callee field"
+              else if !Weft.Safety.fnOf tys bd x then s!"term call value: callee of type {tyName tys bd x}"
+              else if !i1.has x then "term call value: callee with no value"
+              else if !dest.proj.isEmpty then "term call value: dest field"
+              else if (Weft.Safety.kindOf tys bd dest.local).isNone &&
+                  (Weft.Safety.vecOf tys bd dest.local).isNone then
+                s!"term call value: dest of type {tyName tys bd dest.local}{adtWhy tys bd dest.local}"
+              else match args.toList.find? (fun o => (Weft.Safety.opKindM tys bd i1 o).isNone &&
+                  !Weft.Safety.refCopyOk tys bd i1 o && !Weft.Safety.vrefArgOk tys bd o &&
+                  !Weft.Safety.vecArgOk tys bd o && !Weft.Safety.fnArgOk tys bd o &&
+                  !Weft.Safety.linArgOk tys bd o) with
+                | some o =>
+                  let base := match o with
+                    | .Copy p | .Move p => s!" (base of type {tyName tys bd p.local})"
+                    | _ => ""
+                  s!"term call value: arg {operandName o}{base}"
+                | none => "term call value"
+            | _ => s!"term call value: callee {operandName o}"
+          | .Scope _ dest _ _ | .Handle _ dest _ _ =>
+            if !dest.proj.isEmpty then s!"term {termName t}: dest field"
+            else s!"term {termName t}: dest of type {tyName tys bd dest.local}{adtWhy tys bd dest.local}"
           | .Perform cap _ args dest _ _ =>
               if (match cap with | .Local p => !p.proj.isEmpty | .Row _ => false) then
                 "term perform: capability field"

@@ -214,7 +214,7 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     simp only [bufsAt, ho, flat_tree _ hold, Option.getD_some]
   have hdrop : dropBufs W.heap W b = W := by simp [dropBufs, dropAt_nil hBW]
   have hst := store_inv hinv l b hbc k hkl v hv hsz
-  have hd2 := deliver_drop env W g fs v l b old n hfr hch hp
+  have hd2 := deliver_dropN env W g fs v l b old n hfr hch hp
     (plain_of_inv hinv hbc) ho hinv.own hr hold.notTask
   rw [hdrop] at hd2
   refine safe_mono _ _ _ _ hd2 ?_

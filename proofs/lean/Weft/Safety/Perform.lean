@@ -669,9 +669,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
         (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_cEntryC hok ht)
-        (fun t ht => sub_cEntryI hok ht) (fun l hk => by
+        (fun t ht => sub_cEntryI hok ht) (fun l hk hne => by
           rw [cEntryC]; exact entryCRun_noTsk (entryLocals_noKont cbb) hfc.tentry
-            (tskOf_of_kont hok.kind) l hk) E1
+            (tskOf_of_kont hok.kind) l hk hne) E1
     · -- No two frames have a cell in common. The parked frames stay above `g`.
       rw [hcfR]
       have hdA : List.Pairwise Disj (.code f1 ::
