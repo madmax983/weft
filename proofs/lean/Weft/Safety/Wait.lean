@@ -95,7 +95,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨f, rfl⟩
-    · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT])) w hw
+    · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) w hw
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
   unfold Safe
@@ -122,6 +122,6 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · rw [run_scopeWait_cancel env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
       t ht hcn hac]
     exact .inr (.inl (abort_here hP (hca hcn) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv .cancelled
-      (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT]))))
+      (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT]))))
 
 end Weft.Safety

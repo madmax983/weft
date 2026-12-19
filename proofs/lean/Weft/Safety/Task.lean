@@ -496,7 +496,9 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
-    ⟨_, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, ⟨_, hTH⟩, -⟩
+    ⟨_, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, ⟨_, hTH⟩, -⟩ | hTF
+  rotate_right
+  · exact absurd hl (unwTF_not_end hTF).2
   rotate_right
   · -- An unwinding after a timeout is not a code frame alone (U5e).
     exfalso
@@ -784,13 +786,14 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · have hnT : ¬ UnwT env tys B s := fun h => unwT_not_end h he
     replace hs : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
         (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s := by
-      rcases hs with h | h | h | h | h | h
+      rcases hs with h | h | h | h | h | h | h
       · exact .inl h
       · exact .inr (.inl h)
       · exact .inr (.inr (.inl h))
       · exact .inr (.inr (.inr h))
       · exact absurd h hnT
       · exact absurd he (unwTH_not_end h)
+      · exact absurd he (unwTF_not_end h).1
     have hsI : StackInv env tys B ann s := by
       rcases hs with h | h | h | h
       · exact .inl h

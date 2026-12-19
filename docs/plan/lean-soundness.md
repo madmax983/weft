@@ -2997,6 +2997,69 @@ function sleeps). Bool check `onAbTB` (with `rootTB`), mutation muz (`RootT` wit
 name check). Counts: 553 bodies in the program fragment (197 with a call), up from 545; 467
 theorems.
 
+**Design of U5f.6c (2026-12-19): a `sleep` in an `on abort` function.** A `sleep` blocks
+the task while an unwinding is on its stack. Facts:
+
+- `checkInterrupt` defers (`defers`; `outerMark` stops at the first `.unwind` frame), so
+  the start of the next quantum gives the unit to the frame. The stack of a task that
+  sleeps is `AllCode` or `OnAbShape` (`sleepInv0_code`), and the facts of the scheduler
+  read the frames through `flatU` (`sleepInv0_ltF`, `Others.toF'`, `OwnInvF.of_own'`).
+- A timer of a timeout mark below the unwinding can fire while the task sleeps: its id
+  goes to `expired`, and it does not wake the task (`liveFrames`). So the facts on
+  `expired` in `UnwKindH` and `UnwTH` (no expired id is a mark of the live frames) can
+  not hold over a sleep. They go, with the `hexp` arguments of `chain_keep`,
+  `stackInv0_keep` and the other frame rules. `WokeVal` reads the live frames only.
+- Then the `checkInterrupt` after the `fail` at the end of a `UnwTH` unwinding can fire
+  (the test `interrupt_timeout_on_abort.wf`): the frames are the clause frame `f` of the
+  handler of `Fail`, its clause mark `.clause k` (a fresh continuation `k` with the
+  frames from the frame that waits at the inner `with_timeout` to the `handle` mark) and
+  the frames below, with the outer mark. The new unwinding takes the clause frame and
+  the clause mark. Its first step frees the cells of `f` (the clause is at its entry
+  block, which ends with `Return` (`RetAbort`), so no cleanup chain runs). Its second
+  step drops `k`, which is fresh, and adds the frames of `k` to the unwinding
+  (`takeFrames`, `dropNow`, `addToUnwind`). No step between them suspends the task.
+- So the proof has a new case of `StackInv`, `UnwTF`: the stack of the unwinding before
+  one of these two steps, with the full facts of `f` and of the frames of `k` in a
+  virtual state `V` (the state after the drop of `k`). `V` has `UnwT` or `UnwTH`. The
+  second step gives `V`. `late_fresh` builds `UnwTF` from the fire in the state after
+  the `fail` (as `late_ok`, with the frames of `k` in the unwinding). `FramesU` keeps
+  `NoFresh`.
+- The machine is not changed: ADR 0010 says that the task handles a deferred interrupt
+  after it performs the failure of the unwinding.
+
+**As built (U5f.6c, 2026-12-19).** `SleepT` is in `OnAbT`, and `sleepTB` in `onAbTB`.
+`sleepInv0_code` gives `AllCode` or `OnAbShape`. `UnwKindH`, `UnwTH` and `UnwTHS` have
+no fact on `expired`, and the frame rules have no `hexp` argument. `WokeVal` reads the
+live frames (`takeWhile`), and `noLate_live` refutes a fire there. The new file
+`Weft/Safety/LateFresh.lean` has the rest:
+
+- `inlK s k r fr`: the state `s` with the frames `fr` and the record `k` dropped with no
+  frames. `vOf` is the virtual state of `UnwTF`: the frames of `k` in the unwinding in
+  place of `.clause k`. `UnwTF` (the 7th case of `StackInv`): the frames are
+  `.unwind (X ++ .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest`, `k` is fresh,
+  `X` is empty (and `pre` is true) or the clause frame `G` (`DropG`: no pad, no owned
+  closure, its own cells hold values with no linear part), and `vOf` has `UnwT` or
+  `UnwTH`.
+- `late_fresh`: the fire after the `fail` gives `UnwTF` (`unwTH_end` has the third
+  outcome `UnwTF ∧ StillD`). `dropG_clause` gives `DropG` for the clause frame at its
+  entry.
+- `unwTF_stepG`: the step that drops `G` frees its own cells (`abortPop_inlK`); the
+  same step of the virtual state keeps `UnwT` or `UnwTH` (`unwT_step`, `unwTH_step`), so
+  the result is `UnwTF` with `X = []`. `unwTF_stepK`: the step that drops `.clause k`
+  (`run_unwindStep_clauseK`, `run_childrenIn_k`) gives the virtual state, which has
+  `UnwT` or `UnwTH`.
+- The facts of the scheduler come from the virtual state, which has the same cells
+  (`clW_vOf`): `unwTF_own`, `unwTF_others`, `unwTF_congr`, `unwTF_not_end`, and in
+  `Run.lean` `unwTF_ownF`, `unwTF_othersF`, `unwTF_sim`. A step of an unwinding does not
+  preempt, so the scheduler stores no `UnwTF` stack (no new case of `TaskSt`).
+
+Mutation mul is updated (the new `WokeVal`). A mutation that drops the name check of
+`SleepT` is not caught, and that is correct: `ProgFrag` accepts a call of a native
+function with no intrinsic only for `sleep` (`AtSleep`). Counts: 553 bodies in the
+program fragment (197 with a call), unchanged: the 6 bodies of `with_timeout` with a
+`sleep` in an `on abort` function now stop at the next blocker, a cleanup statement
+`UnwindKont` (7 bodies); 473 theorems.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

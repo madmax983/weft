@@ -186,8 +186,7 @@ def UnwTH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     (s : State) : Prop :=
   ∃ (g : Frame) (fs : List SFrame) (b : BodyId),
     UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s ∧ Waits env tys B ann s g fs b ∧
-    AtTimeout env g ∧ Chain env tys B ann s g.body g.henv fs ∧ s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys ∧
-    ∀ z ∈ s.expired, ∀ th, SFrame.timeout z th ∉ (SFrame.code g :: fs).takeWhile (fun w => !isUnwind w)
+    AtTimeout env g ∧ Chain env tys B ann s g.body g.henv fs ∧ s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys
 
 /-- A timeout that fires after a part of a step of the top frame `f` (state `s1`, the top
 frame `f` with a new `pending`): the frames are the unwinding of `UnwT`, and the step
@@ -317,7 +316,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hO1 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ (hwr w hw), l, ha⟩))
   have hct : s.conts.size ≤ s1.conts.size := Nat.le_of_eq hcm1.conts.size.symm
   refine .inr ⟨g, fs, b', hU2, waits_keep g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS, hat,
-    ?_, hks', htm, hty, fun z hz th hm => hnl z (List.mem_filter.mp hz).1 th (hrest ▸ hm)⟩
+    ?_, hks', htm, hty⟩
   exact chain_keep fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ h => h.keep hcm1.conts)
@@ -374,7 +373,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' =>
       (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty, hnl⟩ := h
+  obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" g.henv) (.code g :: fs) s hU
     (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab htk) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
@@ -391,8 +390,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   refine ⟨⟨⟨g, fs, b, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
-    (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, hat, ?_, hks', htm, hty,
-    fun z hz => hnl z (hS.exp z hz)⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
+    (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, hat, ?_, hks', htm, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
@@ -530,10 +528,9 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwTH env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
-    (hx : ∀ z ∈ s'.expired, z ∈ s.expired) :
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s) :
     UnwTH env tys B ann s' := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty, hnl⟩ := h
+  obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   have hU' : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s' := by
     exact unwInvR_keepC hU hh hk hcp hf hl hct
   have hown' := unwInvR_own hU'
@@ -544,8 +541,7 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨g, fs, b, hU', waits_keep g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
-    (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty,
-    fun z hz => hnl z (hx z hz)⟩
+    (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn

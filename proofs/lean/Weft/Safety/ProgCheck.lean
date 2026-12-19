@@ -992,21 +992,23 @@ theorem sleepTB_of {env : Env} {k : TermKind} (h : SleepT env k) : sleepTB env k
 
 /-- The Bool check of `OnAbT` (U5f.6a). -/
 def onAbTB (env : Env) (bd : Body) (k : TermKind) : Bool :=
-  leafTB k || rootTB env bd k
+  leafTB k || rootTB env bd k || sleepTB env k
 
 theorem onAbTB_sound {env : Env} {bd : Body} {k : TermKind} (h : onAbTB env bd k = true) :
     OnAbT env bd k := by
   simp only [onAbTB, Bool.or_eq_true] at h
-  rcases h with h | h
+  rcases h with (h | h) | h
   · exact .inl (leafTB_sound h)
-  · exact .inr (rootTB_sound h)
+  · exact .inr (.inl (rootTB_sound h))
+  · exact .inr (.inr (sleepTB_sound h))
 
 theorem onAbTB_of {env : Env} {bd : Body} {k : TermKind} (h : OnAbT env bd k) :
     onAbTB env bd k = true := by
   simp only [onAbTB, Bool.or_eq_true]
-  rcases h with h | h
-  · exact .inl (leafTB_of h)
-  · exact .inr (rootTB_of h)
+  rcases h with h | h | h
+  · exact .inl (.inl (leafTB_of h))
+  · exact .inl (.inr (rootTB_of h))
+  · exact .inr (sleepTB_of h)
 
 /-- The check of `OnAbGood` (U5f.4d). -/
 def onAbGoodB (env : Env) (a : AdtId) (ks : List VTy) : Bool :=

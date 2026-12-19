@@ -303,7 +303,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨f, rfl⟩
-      · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT])) w hw
+      · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) w hw
     unfold Safe
     cases hcn : pt.cancel
     · have hd' : StateT.run (ExceptT.run (derefVal (.task t))) s = (.ok (.task t), s) := rfl
@@ -331,7 +331,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hL)))
     · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
       exact .inr (.inr (.inl (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled
-        (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT])))))
+        (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])))))
   -- The task is done: the run up to `joinDone`.
   have hdn' : ((s.tasks[t]?).map (·.st == .done)).getD true = true := by
     rw [hxr]; simp only [Option.map_some, Option.getD_some, hdn]; rfl

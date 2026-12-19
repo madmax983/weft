@@ -485,7 +485,16 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
       | some cb =>
         let bad := (List.range cb.locals.size).find? fun l =>
           !(Weft.Safety.unwL tys cb l || Weft.Safety.linAbB env tys cb l)
-        let w := if !Weft.Safety.lightBodyB cb then "light"
+        let w := if !Weft.Safety.lightBodyB cb then
+            (if (List.range cb.locals.size).any (fun l => Weft.Safety.upvarL cb l) then "light: upvar"
+            else match cb.blocks.toList.find? (fun blk => !Weft.Safety.lightBlockB cb blk) with
+              | some blk =>
+                if blk.cleanup then
+                  (if !blk.stmts.all (fun st => Weft.Safety.lightStmt st.kind) then
+                    s!"light: cleanup stmt {(blk.stmts.toList.find? (fun st => !Weft.Safety.lightStmt st.kind)).map (fun st => (repr st.kind).pretty.take 40)}"
+                  else s!"light: cleanup term {(repr blk.term.kind).pretty.take 30}")
+                else "light: pad not cleanup"
+              | none => "light")
           else if let some l := bad then (match Weft.Safety.ownOf tys cb l with
             | some (.lin a ks) =>
               if Weft.Safety.tskOf tys cb l then "unwL: task"

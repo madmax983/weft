@@ -419,8 +419,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
           (List.mem_append_left _ hw) ha (hlt w hw l' a ha)
           (fun j hnj hj => hdf w hw j l' a (ownCell_code hnj hj) ha) (fun h => h))
         (Nat.le_of_eq hcT.1.symm) hnid (fun _ h => h.keep hcT) (hcs.scopesLe.trans hTsc)
-        (fun h => RootFits.of_eq h (by rw [← hT]; exact hcs.rootOf)) fun ⟨w, hw, hu⟩ => by
-          rw [chain_noU_of_term hc hb hblk (by rw [hk]; simp [OnAbT, LeafT, RootT]) w hw] at hu; cases hu
+        (fun h => RootFits.of_eq h (by rw [← hT]; exact hcs.rootOf))
   -- No two frames have a cell in common.
   have hDisj : List.Pairwise Disj T.frames := by
     rw [hTfr]

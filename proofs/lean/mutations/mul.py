@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Sched.lean"
 s = p.read_text()
-old = "  v = some .unit ∨ (v = none ∧ ∃ x ∈ S.expired, TmIn x S.frames)\n"
+old = "    (v = none ∧ ∃ x ∈ S.expired, TmIn x (S.frames.takeWhile (fun w => !isUnwind w)))\n"
 assert s.count(old) == 1
-p.write_text(s.replace(old, "  v = some .unit ∨ (v = none ∧ ∃ x, TmIn x S.frames)\n"))
+p.write_text(s.replace(old, "    (v = none ∧ ∃ x, TmIn x (S.frames.takeWhile (fun w => !isUnwind w)))\n"))

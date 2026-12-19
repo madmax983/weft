@@ -7,7 +7,7 @@ frame of the clause body goes on top of a clause mark (`stack_perform`). The sta
 has the invariant `FreshInv`. `stack_step` is the main theorem of the stack: each step
 keeps `StackInv`.
 -/
-import Weft.Safety.OnAbRet
+import Weft.Safety.LateFresh
 
 namespace Weft.Safety
 
@@ -541,10 +541,6 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
         w ∈ s.frames ++ contFrames s := fun w hw => by
       rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
-    have hRxe : ∀ z ∈ R.expired, z ∈ s.expired := fun z hz => by
-      have hRx : R.expired = s.expired :=
-        congrArg (fun v => v.2.2.2.2.2.2.2.2) (hRS.2.2.1.trans (hSn.2.1.trans _hcm1.1))
-      exact hRx ▸ hz
     -- The timeout marks: the frames of the new continuation were frames of the stack.
     have hmf : MarkFrom s R := by
       have hRx : R.expired = s.expired :=
@@ -639,7 +635,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
-        hctR hRn hcdR hscR (fun h => h.of_eq hrtR) (fun _ => hRxe)
+        hctR hRn hcdR hscR (fun h => h.of_eq hrtR)
     · rw [hRc, Array.getElem?_push, hk1]; simp
     · intro j r' hj hr'
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
@@ -660,7 +656,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw y a hy => (hbelow w hw y a hy).1) hcapk
     · rw [hf1b, hf1h]
       exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
-        (fun h => h.of_eq hrtR) (fun _ => hRxe)
+        (fun h => h.of_eq hrtR)
     · refine _hcm1.still.trans ⟨?_, ?_⟩
       · rw [hRS.2.2.1, hSn.2.1]
       · rw [hRS.2.2.2, hSn.2.2]
@@ -694,12 +690,12 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hso : ScopesOk s) (hO : Others s)
     (hH : TmH env tys B) :
     Safe (step env) s fun _ s' =>
-      ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∧
-        OthersStep s s' := by
-  obtain ⟨gT, fs, bT, hU, hW, hat, hC, hks, htm, hty, hnl⟩ := h
+      ((((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∨
+        (UnwTF env tys B ann s' ∧ StillD s s')) ∧ OthersStep s s') := by
+  obtain ⟨gT, fs, bT, hU, hW, hat, hC, hks, htm, hty⟩ := h
   by_cases hno : ∀ e, failEff env = some e → findH (.code gT :: fs) e (failOp env e) gT.henv = none
   · exact safe_mono _ _ _ _ (unwT_end env tys B s ⟨gT.henv, .code gT :: fs, hU, hks, htm, hno,
-      by simp, botFits_code hC⟩ he t ht) fun _ _ h => ⟨⟨.inr h.1.1, h.1.2⟩, h.2⟩
+      by simp, botFits_code hC⟩ he t ht) fun _ _ h => ⟨.inl ⟨.inr h.1.1, h.1.2⟩, h.2⟩
   obtain ⟨e, hfe, hfh⟩ : ∃ e, failEff env = some e ∧
       findH (.code gT :: fs) e (failOp env e) gT.henv ≠ none :=
     Classical.byContradiction fun hc => hno fun e he =>
@@ -958,20 +954,19 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [schedView, Prod.mk.injEq] at hv
     rw [hv.1, hv.2.1]; exact ht
   have hRso : ScopesOk R := ScopesOk.of_view hRv hso
-  have hRnl : ∀ z ∈ R.expired, ∀ th,
-      SFrame.timeout z th ∉ R.frames.takeWhile (fun w => !isUnwind w) := by
-    intro z hz th hm
-    have hm' := (List.takeWhile_sublist _).subset hm
-    rcases hRW _ (List.mem_append_left _ hm') with h | h | h
-    · cases h
-    · cases h
-    · rw [hRx] at hz
-      exact hnl z hz th (mem_takeWhile_all (fun y hy => by
-        rcases hAC y hy with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl) h)
+  have hF0 : Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs' =
+      (Q ++ [SFrame.handle id' (plainClauses hd') o']) ++ SFrame.code g :: fs' := by simp
+  have hGU : FrameU env R G :=
+    frameInv_U E1 (hGb ▸ hok.body) (hra.2.1 cl.body cbb hBc hok.body)
+      (hP.body _ (hGb ▸ hBc)).choose_spec.2.2 (by rw [← hG]; rfl)
+  have hGd : DropG env R G := by
+    rw [← hR, ← hG]
+    exact dropG_clause env S g fs' cl.body cbb kl o' [.str "timeout"] s.conts.size hok.body hra.1
+      (fun v hv => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; subst hv; simp [NoLinT])
   have hmain : Safe (failWith env "timeout" gT.henv >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure () :
-      M Unit)) S0 fun _ s' => ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧
-        Still s s') ∧ OthersStep s s' := by
+      M Unit)) S0 fun _ s' => ((((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧
+        Still s s') ∨ (UnwTF env tys B ann s' ∧ StillD s s')) ∧ OthersStep s s') := by
     refine safe_bind _ _ S0 _ (fun _ s2 => s2 = R) ?_ ?_
     · unfold failWith
       have hfe' := hfe
@@ -986,10 +981,16 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     split
     · refine safe_bind _ _ _ _ _ (safe_checkInterruptF R t hRt hcn hRc hRso) ?_
       rintro _ s4 (⟨-, hs4, -⟩ | ⟨-, hL⟩)
-      · rw [hs4]; exact hRP
-      · obtain ⟨id, h, pre, rest, hfr', hpre, hidx, -, -⟩ := hL
-        exact absurd (by rw [hfr']; exact takeWhile_mark hpre rfl) (hRnl id hidx h)
-    · exact hRP
+      · rw [hs4]; exact ⟨.inl hRP.1, hRP.2⟩
+      · obtain ⟨h1, h2, h3⟩ := late_fresh (F0 := Q ++ [SFrame.handle id' (plainClauses hd') o'])
+          (hF0 ▸ hFU') (hF0 ▸ hC)
+          (fun w hw => (List.mem_append.mp hw).elim (hQu w) fun h => by
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at h; subst h; rfl)
+          htm hty (hF0 ▸ hlt) hRf hRc' rfl rfl rfl hold (hSh ▸ E2)
+          (fun l a h => hSh ▸ E4 l a h) hRl hRv (hRS.2.2.2.trans hSv.2.1) hRn E1.own E1.ksz
+          hGU hGd hOS hL
+        exact ⟨.inr ⟨h1, h2⟩, h3⟩
+    · exact ⟨.inl hRP.1, hRP.2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
       pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
@@ -1014,12 +1015,17 @@ def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     (s : State) : Prop :=
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
     (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s ∨
-    UnwTH env tys B ann s
+    UnwTH env tys B ann s ∨ UnwTF env tys B ann s
 
 theorem StackInv.ofT {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : UnwT env tys B s ∨ UnwTH env tys B ann s) : StackInv env tys B ann s :=
-  h.elim (fun h => .inr (.inr (.inr (.inr (.inl h))))) fun h => .inr (.inr (.inr (.inr (.inr h))))
+  h.elim (fun h => .inr (.inr (.inr (.inr (.inl h))))) fun h => .inr (.inr (.inr (.inr (.inr (.inl h)))))
+
+theorem StackInv.ofTF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : UnwTF env tys B ann s) : StackInv env tys B ann s :=
+  .inr (.inr (.inr (.inr (.inr (.inr h)))))
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
 values, `Others` holds after the step, and the background facts of their stacks
@@ -1068,7 +1074,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT | hTH
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT | hTH | hTF
   · by_cases htr : AtTimeoutRet env s
     · -- A `Return` through a timeout mark removes its timer (U5d).
       refine safe_mono _ s _ _ (stack_timeout_ret env tys B ann hP s h0 hnf.frames hO htr) ?_
@@ -1177,18 +1183,33 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout whose `fail` a handler takes (U5e).
     by_cases hab : UnwAb s
-    · obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty, hnl⟩ := id hTH
+    · obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := id hTH
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
-        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨rfl, hat, htm, hnl⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
+        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨rfl, hat, htm⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · obtain ⟨-, -, -, -, -, -, -, -, htm, -⟩ := id hTH
-      exact safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht (hcT hTH) hso hO htm.tmH)
-        fun _ _ h => ⟨⟨h.1.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
-          h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+      refine safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht (hcT hTH) hso hO htm.tmH) ?_
+      rintro _ _ ⟨h | h, hOS⟩
+      · exact ⟨⟨h.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
+          h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.2⟩
+      · -- An outer timeout fires at the entry of the clause (U5f.6c).
+        exact ⟨⟨.ofTF h.1, h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.flow⟩
     · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE hab ⟨t, ht⟩) fun _ _ h => ?_
       obtain ⟨_, _, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr (.inr (.inr h.1.1)))), h.1.2.steady⟩,
+      exact ⟨⟨.ofT (.inr h.1.1), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
+  · -- The unwinding after a timeout that fired at the entry of a clause (U5f.6c).
+    obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hk, hst, hnk, hnw, hX, hv⟩ := id hTF
+    rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, hG⟩
+    · refine safe_mono _ s _ _ (unwTF_stepK env tys B ann s W1 rest h0 k r hfr hk hst hv)
+        fun _ _ h => ?_
+      obtain ⟨_, _, hU⟩ := unwTX_inv h.1.1
+      exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
+        .inl h.1.2.flow⟩
+    · refine safe_mono _ s _ _ (unwTF_stepG env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk hnw
+        hG hv ⟨t, ht⟩) fun _ _ h => ?_
+      exact ⟨⟨.ofTF h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwTF_others h.1.1, h.2.2.1, h.2.2.2⟩,
+        .inl h.1.2.flow⟩
 
 end Weft.Safety

@@ -301,13 +301,11 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
-        (fun _ z hz => hPx ▸ hz)
     rcases hdl with ⟨v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
-      ⟨rfl, hatg, htm, hxp⟩
+      ⟨rfl, hatg, htm⟩
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
         fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty⟩)
-    · exact .inr (.inr (.inr ⟨g, fs, b, hU0, hW', hatg, hC', hks, htm, hty,
-        fun z hz => hxp z (hPx ▸ hz)⟩))
+    · exact .inr (.inr (.inr ⟨g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
   rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl, hnu0⟩, hC0⟩
   · rw [unwList_of_noU hnu] at hFU
     exact hfin af rest (unwInvR_one hPf habv (.inl rfl) hFU)
@@ -434,7 +432,6 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun w hw => .inl (by rw [hSf]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hlins) (Nat.le_of_eq hcalm.conts.size.symm) hcalm.nextId
       (fun _ h => h.keep hcalm.conts) hcalm.scopesLe (fun h => h.of_eq (rootOf_of_view hcalm.1))
-      (fun _ z hz => by rw [hcalm.expired] at hz; exact hz)
   have hfc := (frag_unique hP ob cb hB he.body).1
   refine ⟨⟨⟨⟨G, ws, cb, hSf, hB, he.body, ?_, rfl, hC', ?_, ?_,
     .inr (fun l c hl j hj e he' => by

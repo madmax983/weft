@@ -328,11 +328,11 @@ def SleepT (env : Env) (k : TermKind) : Prop :=
   ∃ fn ty args dest caps n u d, k = .Call (.Fn fn ty) args dest caps n u ∧
     env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = none ∧ d.name = "sleep"
 
-/-- A terminator of the body of an `on abort` function (U5f.6a): a leaf terminator or a
-`perform` that the root handler takes. No frame goes above the frame of the function. A
-call of `sleep` (`SleepT`) comes with the scheduler step U5f.6c. -/
+/-- A terminator of the body of an `on abort` function (U5f.6a): a leaf terminator, a
+`perform` that the root handler takes, or a call of `sleep` (`SleepT`, U5f.6c). No frame
+goes above the frame of the function. -/
 def OnAbT (env : Env) (bd : Body) (k : TermKind) : Prop :=
-  LeafT k ∨ RootT env bd k
+  LeafT k ∨ RootT env bd k ∨ SleepT env k
 
 /-- Body `b` of an `on abort` function pushes no frame (U5f.2b, U5f.6a): each terminator is
 of `OnAbT`. So its frame is the only frame above the unwinding, and no interrupt, `fail` or

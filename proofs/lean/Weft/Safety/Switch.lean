@@ -263,9 +263,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
-    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
-    (hexp : (∃ w ∈ S.frames, isUnwind w = true) → ∀ z ∈ S'.expired, z ∈ S.expired :=
-      by exact fun _ => by exp_le) :
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -278,7 +276,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
-      (rootFits_re hC (hfr ▸ hro)) (fun ⟨w, hw, hu⟩ => hexp ⟨w, hws w hw, hu⟩),
+      (rootFits_re hC (hfr ▸ hro)),
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -301,8 +299,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
-    (hks : s'.kept.size ≤ s'.heap.size)
-    (hexp : (∃ w ∈ (swState s i).frames, isUnwind w = true) → ∀ z ∈ s'.expired, z ∈ s.expired) :
+    (hks : s'.kept.size ≤ s'.heap.size) :
     StackInv0 env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
@@ -310,7 +307,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
-    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk])) hexp
+    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
