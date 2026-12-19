@@ -196,6 +196,14 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       rw [kindOf_of_own hk] at hxk; cases hxk
     · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
 
+/-- A value of an owning shape is not a continuation. -/
+theorem kontV_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {s : State} {r : Val}
+    (hk : ownOf tys bd l = some k) (hr : ValOk k r) : KontV s r := by
+  intro n e; subst e
+  have := (ownOf_spec hk).1
+  cases k <;> simp [ValOk] at hr
+  simp [VTy.isAgg] at this
+
 /-- A store of data of the shape of an owning local to its cell keeps the frame
 invariant, and the local has a value after it. -/
 theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -207,7 +215,7 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
     refs_storeOwn h ha hk hasz hsz, by simpa [storeCell] using h.ksz,
     by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
-    own_store_flat h.own (isCell_top h.top ha) hasz hfl hl,
+    own_store_flat h.own (isCell_top h.top ha) hasz hfl hl (kontV_of_own hk hr),
     vecs_storeCell h ha hasz (.inl (vecOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_own hk)) (fun l' hl' hne => by

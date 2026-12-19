@@ -203,6 +203,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hPk]; rfl)
       (by show (endState (storeCell s a .moved) _).capture = _; rw [capture_endState])
       (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by first | (apply linsUp_of_eq; rw [hPl]; done) | (apply linsUp_of_eq; rw [hPl]; rfl) | (rw [hPl]; exact Nat.le_refl _))
+      (Nat.le_of_eq (by rw [hPct]; rfl))
     rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
     · refine ⟨fun hx' => ?_, Or.inl (hcl1 x h)⟩
       obtain ⟨w, hw, l', hl'⟩ := frR _ hx'

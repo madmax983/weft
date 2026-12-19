@@ -297,6 +297,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) rfl
       (Nat.le_of_eq (storeCell_size _ _ _).symm), ?_⟩
     · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (linsUp_of_eq rfl)
+        (Nat.le_of_eq (dropConts_size _ _ _).symm)
       rcases hx with ⟨w, hw, l', hl'⟩ | ⟨w, hw, l', hl'⟩
       · rcases List.mem_cons.mp hw with rfl | hw
         · exact .inl ⟨.code f, by show _ ∈ s.frames; rw [hfr]; exact List.mem_cons_self .., l', hl'⟩

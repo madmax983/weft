@@ -362,6 +362,7 @@ theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OwnInvF s := by
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
   refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
+    (Nat.le_of_eq (by simp [vOf, inlK]))
   rcases isCell_clW.mp ha with hc | hc
   · exact isCell_clW.mpr (.inl (((clW_vOf hfr hk hac hr a).2).mp hc))
   · exact isCell_clW.mpr (.inr hc)

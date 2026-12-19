@@ -513,6 +513,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hown0 : OwnInv S0 :=
     own_cells hown rfl rfl rfl (fun a ha => .inl (hc0 a ha))
       (by show LinsUp Q0 P; apply linsUp_of_eq; rw [hPl])
+      (Nat.le_of_eq (by rw [← hPconts]; rfl))
   have hlen0 : (parsOf cb).length = 0 := by rw [hlen]; rfl
   have hM := start_inv env tys cb_id cb h S0 he hks hlen0 hown0
   have hGe : entryFrame cb_id cb h (argCells cb [] S0) = G := by

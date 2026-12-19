@@ -299,7 +299,12 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
       by_cases hne : c = a
       · subst hne; rw [hba] at hb; cases hb
       · rw [keepB c hc1 hne] at hb; rw [keepAt c hc1 hne b hb] at hxs
-        exact h.nolin c b hc1 hb xs hxs y hy⟩
+        exact h.nolin c b hc1 hb xs hxs y hy, fun c k hc' hv => by
+      have hc1 := (hc c).mp hc'
+      by_cases hne : c = a
+      · subst hne; exact absurd hv (hnone _)
+      · rw [same c hc1 hne] at hv
+        rw [dropState_eq]; exact h.kont c k hc1 hv⟩
   rotate_left 6
   · have hc1 := (hc c).mp hc'
     have hne : c ≠ a := fun e => by
@@ -554,7 +559,8 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
     (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hsz : s'.heap.size = s.heap.size)
     (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧
       ∀ a, IsCell s' a → x ∉ bufsAt s.heap a)
-    (hlz : LinsUp s s' := by lins_le) : OwnInv s' := by
+    (hlz : LinsUp s s' := by lins_le) (hcz : s.conts.size ≤ s'.conts.size := by own_cz) :
+    OwnInv s' := by
   have same : ∀ x : Addr, IsCell s' x → s'.heap[x]? = s.heap[x]? := by
     intro x hx
     by_cases e : s'.heap[x]? = s.heap[x]?
@@ -588,7 +594,9 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
     fun a b n ha hb hna hnb => ?_,
     fun a b ha hb xs hxs y hy => by
       rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
-      exact h.nolin a b (hc a ha) hb xs hxs y hy⟩
+      exact h.nolin a b (hc a ha) hb xs hxs y hy, fun a k ha hv => by
+      rw [same a ha] at hv
+      exact Nat.lt_of_lt_of_le (h.kont a k (hc a ha) hv) hcz⟩
   rotate_left 4
   · rw [cellId_congr (same a ha)] at hn
     exact Nat.lt_of_lt_of_le (h.lid a n (hc a ha) hn) hlz.size
@@ -652,9 +660,9 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
     (hcp : ∀ y ∈ bx, s.capture.getD y false = false) (hl : LinOk s b x)
-    (hfx : BufsFlat s bx) :
+    (hfx : BufsFlat s bx) (hkx : KontV s x := by kont_ok) :
     OwnInv (storeCell (dropBufs s.heap s b) b x) := by
-  have hT := own_store h hb hsz (.inl hx) hn (fun a' ha' _ => hd a' ha') ho hcp hl hfx
+  have hT := own_store h hb hsz (.inl hx) hn (fun a' ha' _ => hd a' ha') ho hcp hl hfx hkx
   have hfr := freed_dropBufs s.heap s b
   have hcS : ∀ y, IsCell (storeCell (dropBufs s.heap s b) b x) y ↔ IsCell s y := by
     intro y

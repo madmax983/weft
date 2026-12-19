@@ -277,7 +277,9 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
     (hlt : ∀ a, IsCell s a → a < s.heap.size)
     (hcO : ∀ a : Addr, a < s.heap.size → S.capture.getD a false = s.capture.getD a false)
     (hcN : ∀ a : Addr, s.heap.size ≤ a → S.capture.getD a false = false)
-    (hcsz : S.capture.size = S.heap.size) (hlz : LinsUp s S) : OwnInv S := by
+    (hcsz : S.capture.size = S.heap.size) (hlz : LinsUp s S)
+    (hkL : ∀ (j : Nat) (hj : j < L.length), KontV S L[j])
+    (hcz : s.conts.size ≤ S.conts.size := by own_cz) : OwnInv S := by
   obtain ⟨bx, hbx, hn, hd, ho, hcp, ⟨hids, hidc⟩, hfl⟩ := hL
   -- The buffers of the loose values are old addresses: they keep their values.
   have hsame : ∀ y ∈ bx, S.heap[y]? = s.heap[y]? := fun y hy => (hold y (ho y hy).2.1).1
@@ -339,7 +341,8 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
       · simp [cellId, Array.getElem?_eq_none h3] at hn
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne y hy hy' => ?_,
     fun a y ha hy => ?_, fun a ha => ?_, fun a y ha hy => ?_, hcsz, fun a n ha hn => ?_,
-    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a y ha hy xs hxs => ?_⟩
+    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a y ha hy xs hxs => ?_,
+    fun a k ha hv => ?_⟩
   rotate_left 6
   · rcases idC a n ha hn with ⟨h1, h2⟩ | ⟨j, hj, -, h2⟩
     · exact Nat.lt_of_lt_of_le (h.lid a n h1 h2) hlz.size
@@ -357,6 +360,14 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
     · rw [(hold y (h.out a y h1 hy1).2.1).1] at hxs; exact h.nolin a y h1 hy1 xs hxs
     · have hyb' := hsub.subset hyb
       rw [hsame y hyb'] at hxs; exact hfl y hyb' xs hxs
+  · rcases hc a ha with h1 | h2
+    · rw [(hold a (hlt a h1)).1] at hv
+      exact Nat.lt_of_lt_of_le (h.kont a k h1 hv) hcz
+    · have h3 : a < S.heap.size := lt_of_getElem? hv
+      obtain ⟨hj, ea⟩ := arith a h2 h3
+      rw [ea, hnew _ hj] at hv
+      simp only [Option.some.injEq] at hv
+      exact hkL _ hj k hv
   · rcases hc a ha with h1 | h2
     · have hla := hlt a h1
       rw [(hold a hla).1] at hv

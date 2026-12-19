@@ -455,6 +455,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hfd]
       rfl
     · refine own_cells hU.own rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
+        (Nat.le_of_eq (by simp [vOf, inlK, s2]))
       rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
       · rw [List.mem_singleton.mp hw] at hl
         exact .inl ⟨.code G, List.mem_cons_self .., l, hl⟩
@@ -623,6 +624,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hFV : FramesU env V0 (.code G :: .code gT :: fsL) := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · refine own_cells hown hSh hSk hScp (fun a ha => .inl ?_) (linsUp_of_eq hSl)
+        (Nat.le_of_eq (by simp [V0, vOf, inlK, hSc]))
       rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
       · rcases List.mem_cons.mp hw with rfl | hw
         · exact .inl ⟨.code G, by rw [hRf]; exact List.mem_cons_self .., l, hl⟩
@@ -1000,7 +1002,8 @@ theorem unwTF_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, ⟨_, _, hU⟩, hks⟩ := unwTF_parts h
-  refine ⟨own_cells (unwInvR_own hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl), hks⟩
+  refine ⟨own_cells (unwInvR_own hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
+    (Nat.le_of_eq (by simp [vOf, inlK])), hks⟩
   rcases isCell_clW.mp ha with hc | hc
   · exact isCell_clW.mpr (.inl (((clW_vOf hfr hk hac hr a).1).mp hc))
   · exact isCell_clW.mpr (.inr hc)

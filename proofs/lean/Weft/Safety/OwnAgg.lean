@@ -564,7 +564,7 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       have nx : x ≠ l := fun e' => by subst e'; rw [ownOf_of_kind hk'] at hk; cases hk
       exact keeps_of_eq (hcell x a hx nx)
   · rw [hSk, hSz]; exact h.ksz
-  · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none hwl) hfx
+  · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none hwl) hfx (kontV_of_own hk hw)
   · intro x hx hvx
     by_cases ex : x = l
     · subst ex; obtain ⟨e', he'⟩ := Option.isSome_iff_exists.mp hvx

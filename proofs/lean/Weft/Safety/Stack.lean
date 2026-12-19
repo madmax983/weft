@@ -3636,6 +3636,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hPk]; rfl)
       (by show (endState (storeCell s a .moved) _).capture = _; rw [capture_endState])
       (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by first | (apply linsUp_of_eq; rw [hPl]; done) | (apply linsUp_of_eq; rw [hPl]; rfl) | (rw [hPl]; exact Nat.le_refl _))
+      (Nat.le_of_eq (by rw [hPct]; rfl))
     rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
     · refine ⟨fun hx' => ?_, Or.inl (hcl1 x h)⟩
       obtain ⟨w, hw, l', hl'⟩ := frR _ hx'
@@ -5186,6 +5187,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inr (.inr (.inr (.inr h)))))
   have hown3 : OwnInv s3 := by
     refine own_cells hinv1.own h3heap h3kept h3cap (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [h3lins]; done) | (apply linsUp_of_eq; rw [h3lins]; rfl) | (rw [h3lins]; exact Nat.le_refl _))
+      (Nat.le_of_eq (by rw [h3csz]; exact _hcm1.conts.1))
     rcases ha with ⟨w, hw, x, hx⟩ | ⟨w, hw, x, hx⟩
     · rw [h3fr] at hw
       simp only [List.mem_cons, List.mem_append] at hw

@@ -333,7 +333,7 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz
-      (by rw [hvb0]; exact flat_ref _) (linOk_none (by rw [hvb0]; rfl)),
+      (by rw [hvb0]; exact flat_ref _) (linOk_none (by rw [hvb0]; rfl)) (by rw [hvb0]; kont_ok),
     vecs_storeCell h ha hasz (.inl (vecOf_of_vref hrv))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_,
     owns_storeCell h ha hasz (.inl (ownOf_of_vref hrv))

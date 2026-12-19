@@ -980,6 +980,9 @@ theorem contsSame_of_eq {s s' : State} (h : s'.conts = s.conts)
 
 theorem contsSame_refl (s : State) : ContsSame s s := contsSame_of_eq rfl
 
+theorem ContsSame.le {s s' : State} (h : ContsSame s s') : s.conts.size ≤ s'.conts.size :=
+  Nat.le_of_eq h.1.symm
+
 theorem ContsSame.trans {s1 s2 s3 : State} (h1 : ContsSame s1 s2) (h2 : ContsSame s2 s3) :
     ContsSame s1 s3 := by
   refine ⟨h2.1.trans h1.1, fun k r hr => ?_, h2.2.2.trans h1.2.2⟩
@@ -1079,6 +1082,38 @@ structure OwnInv (s : State) : Prop where
   which the value is (`tree_shape`), and the unwinder finds no linear value in them. -/
   nolin : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs, s.heap[b]? = some (some (.list xs)) →
     ∀ x ∈ xs, NoLin x
+  /-- A continuation value in a cell names a continuation of the state (U5g): the
+  cleanup statement `UnwindKont` reads the record of the continuation. -/
+  kont : ∀ a k, IsCell s a → s.heap[a]? = some (some (.kont k)) → k < s.conts.size
+
+/-- Value `x` is a continuation value only of a continuation of state `s` (U5g). -/
+def KontV (s : State) (x : Val) : Prop := ∀ k, x = .kont k → k < s.conts.size
+
+/-- A value of a flat shape is not a continuation. -/
+theorem kontV_of_valOk {s : State} {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
+    KontV s v := by
+  intro n e; subst e
+  cases k <;> simp [ValOk] at h
+  simp [VTy.flat, VTy.noVec] at hd
+
+syntax "kont_ok" : tactic
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| (intro _ h; cases h; done))
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| (intro _ h; simp at h; done))
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| assumption)
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| (intro _ h; cases h; assumption))
+macro_rules
+  | `(tactic| kont_ok) => `(tactic|
+      (exact kontV_of_valOk (by assumption) (kindOf_depth (by assumption)); done))
+
+syntax "own_cz" : tactic
+macro_rules
+  | `(tactic| own_cz) => `(tactic| exact Nat.le_refl _)
+macro_rules
+  | `(tactic| own_cz) => `(tactic| (simp; done))
 
 /-- A buffer of a cell that holds a list holds flat elements. -/
 theorem OwnInv.flat {s : State} (h : OwnInv s) : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →

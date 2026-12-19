@@ -609,6 +609,16 @@ theorem noFresh_drop {s : State} {k : Nat} {r : ContRec} (h : NoFresh s)
     · rename_i e _; subst e; exact absurd (lt_of_getElem? hk) ‹_›
   · exact h j r' hj
 
+/-- Each continuation of `s` that stays in `s'` makes the table of `s'` no shorter. -/
+theorem conts_le_of_get {s s' : State}
+    (hc : ∀ (j : Nat) (r : ContRec), s.conts[j]? = some r → ∃ r', s'.conts[j]? = some r') :
+    s.conts.size ≤ s'.conts.size := by
+  by_cases hz : s.conts.size = 0
+  · omega
+  obtain ⟨r', h'⟩ := hc (s.conts.size - 1) _ (Array.getElem?_eq_getElem (by omega))
+  have := lt_of_getElem? h'
+  omega
+
 /-- The frames of an unwinding keep `FramesU` in a state with the same heap, where each
 continuation stays, and no continuation is fresh. -/
 theorem framesU_conts {env : Env} {s s' : State} {W : List SFrame} (h : FramesU env s W)
@@ -616,7 +626,8 @@ theorem framesU_conts {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hl : s'.lins = s.lins) (hnf : NoFresh s')
     (hc : ∀ (j : Nat) (r : ContRec), s.conts[j]? = some r → ∃ r', s'.conts[j]? = some r')
     (ht : taskFrames s' = taskFrames s := by tasks_eq) : FramesU env s' W := by
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf,
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl)
+      (conts_le_of_get hc), h.disj, ?_, hnf,
     h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf.frames, h.nc]) ht
       (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _)),
     h.lentIn⟩

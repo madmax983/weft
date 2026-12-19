@@ -408,7 +408,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs _ _ cl.body cbb kl o' vs
       s2.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
       (by rw [hSk, hSh]; exact hinv1.ksz)
-      (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by apply linsUp_of_eq; rw [hSl]))
+      (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by apply linsUp_of_eq; rw [hSl])
+        (Nat.le_of_lt (by rw [← hSd, ← hs2]; simp [performState])))
       (loose_flat S vs hflat) (fun a h => hSh ▸ hlt1 a (hSS a h)) hkS
     generalize hk : s2.conts.size = k at E1 E2 E3 E4 E5 E6 hkS ⊢
     generalize hR : clauseState S g fs cl.body cbb kl o' vs k = R at E1 E2 E3 E4 E5 E6 ⊢
@@ -783,6 +784,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hSd] at h; exact isCell_performState h
   have hownS : OwnInv S := own_cells hFU'.own (by rw [hSh]) (by rw [hSk]) (by rw [hSc])
     (fun a h => .inl (hSS a h)) (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
+    (Nat.le_of_lt (by rw [hSn]; simp))
   have hkS : s.conts.size < S.conts.size := by rw [hSn]; simp
   obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs' _ _ cl.body cbb kl o'
     [.str "timeout"] s.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))

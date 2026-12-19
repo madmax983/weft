@@ -79,7 +79,8 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
   refine ⟨fun c hc v hv => ?_, fun c hc => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
     fun c b hc hb => ?_, fun c hc => h.capC c hc, fun c b hc hb => ?_, ?_,
     fun c n hc hn => ?_, fun c n hc hn => ?_, fun c c' n hc hc' hn hn' => ?_,
-    fun c b hc hb xs hxs => ?_⟩
+    fun c b hc hb xs hxs => ?_, fun c k hc hv => by
+      rw [(keep c hc).1] at hv; exact h.kont c k hc hv⟩
   rotate_left 6
   · rw [cellId_congr (keep c hc).1] at hn; exact h.lid c n hc hn
   · rw [cellId_congr (keep c hc).1] at hn; exact h.lflag c n hc hn

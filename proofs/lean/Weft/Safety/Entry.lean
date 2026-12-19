@@ -966,6 +966,17 @@ def ArgV (tys : Tys) (cb : Body) (s : State) (H : HEnv) (l : LocalId) (v : Val) 
 def ArgR (tys : Tys) (cb : Body) (s : State) (H : HEnv) (l : LocalId) (v : Val) : Prop :=
   (l = cb.ret ∧ v = .moved) ∨ ArgV tys cb s H l v
 
+/-- An argument value is not a continuation. -/
+theorem ArgV.kontV {tys : Tys} {cb : Body} {s S : State} {H : HEnv} {l : LocalId} {v : Val}
+    (h : ArgV tys cb s H l v) : KontV S v := by
+  rcases h with ⟨k, hk, hv⟩ | ⟨k, b, ps, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hfl, hv, -⟩ |
+      ⟨k, hk, hv, -⟩
+  · exact kontV_of_valOk hv (kindOf_depth hk)
+  · kont_ok
+  · kont_ok
+  · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩ <;> kont_ok
+  · exact kontV_of_own hk hv
+
 /-- The value of a cell of a new frame is a cell value of its local. -/
 theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
     (h : ArgR tys cb s H l v) : CellVal tys cb l v := by
@@ -1179,6 +1190,18 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     refine own_extend_loose hown (vs ++ [.moved]) hL' ?_ (fun a ha => ?_) (fun j hj => ?_)
       (fun a ha => ?_) hlt (fun a ha => ?_) (fun a ha => ?_) hP2.csz
       (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
+      (fun j hj => by
+        simp only [List.length_append, List.length_singleton] at hj
+        rcases Nat.lt_or_ge j vs.length with hjv | hjv
+        · rw [List.getElem_append_left hjv]
+          have hm : ((parsOf cb)[j]'(by rw [hlen]; exact hjv), vs[j]) ∈ (parsOf cb).zip vs := by
+            have := List.getElem_mem (by simp [hlen, hjv] : j < ((parsOf cb).zip vs).length)
+            simpa [List.getElem_zip] using this
+          exact ArgV.kontV (hty _ hm)
+        · have hj' : j = vs.length := by omega
+          subst hj'
+          intro n e; simp at e)
+      (ContsSame.le (calm_callState b cb henv f dest next vs s caps).conts)
     rotate_left 4
     · have := hP2.oldc a (hh1 ▸ ha); rw [hc1] at this; exact this
     · exact hP2.newc a (hh1 ▸ ha)
@@ -1310,6 +1333,16 @@ argument of an `on abort` function). -/
 def ArgK (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
   (∃ k, kindOf tys cb l = some k ∧ ValOk k v) ∨ ∃ k, ownOf tys cb l = some k ∧ ValOk k v
 
+/-- A value of the shape of a parameter is not a continuation. -/
+theorem ArgK.notKont {tys : Tys} {cb : Body} {l : LocalId} {v : Val} (h : ArgK tys cb l v)
+    (n : Nat) : v ≠ .kont n := by
+  intro e
+  rcases h with ⟨k, hk, hv⟩ | ⟨k, hk, hv⟩
+  · have := kindOf_depth hk
+    subst e; cases k <;> simp [ValOk] at hv
+    simp [VTy.flat, VTy.noVec] at this
+  · subst e; have := (ownOf_spec hk).1; cases k <;> simp [ValOk] at hv; simp [VTy.isAgg] at this
+
 /-- The state after the push of a new frame of body `b` with the arguments `vs` on the
 frames of `s`, with no caller frame (the frame of `main`, of a new task, or of an
 `on abort` function). -/
@@ -1343,14 +1376,15 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     (pushState b cb henv vs s).lins = s.lins := by
   let G := entryFrame b cb henv (argCells cb vs s)
   let S := pushState b cb henv vs s
-  let F : Val → Prop := fun v => Flat v ∧ linIdOf v = none
+  let F : Val → Prop := fun v => Flat v ∧ linIdOf v = none ∧ ∀ n, v ≠ .kont n
   let Q : LocalId → Val → Prop := fun l v => (l = cb.ret ∧ v = .moved) ∨ ArgK tys cb l v
   have hP := slotInv_args (F := F) (s0 := s) (n := cb.locals.size) (Q := Q)
-    ((parsOf cb).zip vs) (fun x hx => ⟨⟨(hty x hx).1, (hty x hx).2.1⟩, .inr (hty x hx).2.2⟩) _
+    ((parsOf cb).zip vs) (fun x hx => ⟨⟨(hty x hx).1, (hty x hx).2.1, (hty x hx).2.2.notKont⟩,
+      .inr (hty x hx).2.2⟩) _
     (slotInv_init F s _ _ hks hown.csz)
   have hsz : (argCells cb vs s).1.size = cb.locals.size := argCells_size cb vs s
   have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
-    ⟨flat_moved, rfl⟩ (Or.inl ⟨rfl, rfl⟩)
+    ⟨flat_moved, rfl, fun _ e => by cases e⟩ (Or.inl ⟨rfl, rfl⟩)
   have hSh : S.heap = (allocState (argCells cb vs s).2 .moved).heap := rfl
   have hSk : S.kept = (allocState (argCells cb vs s).2 .moved).kept := rfl
   have hGc : G.cells = (argCells cb vs s).1.set! cb.ret (some (argCells cb vs s).2.heap.size) := rfl
@@ -1429,11 +1463,14 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
           cases o with
           | none => simp [cellId, hv] at hn
           | some v =>
-            rw [cellId_some hv, (hP2.newflat a hge v hv).2] at hn; cases hn)
+            rw [cellId_some hv, (hP2.newflat a hge v hv).2.1] at hn; cases hn)
       (by
         show LinsUp s (allocState (argCells cb vs s).2 .moved)
         apply linsUp_of_eq
         simp only [allocState, argCells, foldl_argStep_lins])
+      (fun a k hge hv => by
+        rw [hSh] at hv; exact absurd rfl ((hP2.newflat a hge _ hv).2.2 k))
+      (ContsSame.le (calm_argCells cb vs s).conts)
     by_cases hlt : a < s.heap.size
     · rcases hcS a ha with hc | hc
       · rw [show S.capture.getD a false = s.capture.getD a false from hP2.oldc a hlt]
@@ -1454,7 +1491,7 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     obtain ⟨a, v, ha, hv, hf, hq⟩ := hpar l hl
     rcases hq with ⟨k', hk, -⟩ | ⟨k', hk, hvk⟩
     · rw [ownOf_of_kind hk] at ho; cases ho
-    · rw [hk] at ho; cases ho; exact ⟨a, v, ha, hv, hvk, linLive_none hf.2⟩
+    · rw [hk] at ho; cases ho; exact ⟨a, v, ha, hv, hvk, linLive_none hf.2.1⟩
   · intro l hl hv0
     obtain ⟨a, v, ha, hv, -, hq⟩ := hpar l hl
     rcases hq with ⟨k, hk, -⟩ | ⟨k, hk, -⟩

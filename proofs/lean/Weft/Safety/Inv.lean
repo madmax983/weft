@@ -2795,6 +2795,10 @@ macro_rules
 macro_rules
   | `(tactic| conts_same) => `(tactic| exact CalmP.conts ‹_›)
 macro_rules
+  | `(tactic| own_cz) => `(tactic| exact ContsSame.le (Calm.conts ‹_›))
+macro_rules
+  | `(tactic| own_cz) => `(tactic| exact ContsSame.le (CalmP.conts ‹_›))
+macro_rules
   | `(tactic| nid_le) => `(tactic| exact CalmP.nextId ‹_›)
 
 theorem Calm.scopesLe {s s' : State} (h : Calm s s') : ScopesKeep s s' := by
