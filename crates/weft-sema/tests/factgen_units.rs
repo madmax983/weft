@@ -1375,6 +1375,10 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 // task in a scope of its maker (plan stage F19).
                 "sim_run_at",
                 "task",
+                // A clause that ends a value of the site and gives it an
+                // empty value (`factgen::handlers::Settle`, track P).
+                "empty_at",
+                "unwound_at",
             ],
             &[],
         ),
@@ -1406,6 +1410,12 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 // An abort to the local handler does not reach the values
                 // outside the handled body (ADR 0005).
                 "spared_at",
+                // A clause that gives a value of the site a new value on
+                // each path, or ends it and gives it an empty value
+                // (`factgen::handlers::Settle`, track P).
+                "rebound_at",
+                "empty_at",
+                "unwound_at",
             ],
             &[],
         ),

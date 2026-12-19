@@ -43,7 +43,7 @@ use std::path::Path;
 
 use weft_check::check_source;
 use weft_facts::VarId;
-use weft_ir::{BodyId, CaptureMode, LocalId, TermKind};
+use weft_ir::{BodyId, BodyKind, CaptureMode, LocalId, LocalKind, TermKind};
 use weft_sema::factgen::alpha::{alpha, owner_local};
 use weft_sema::factgen::nodes::{NodeKey, Phase, TERM};
 use weft_sema::factgen::stores::{fact_keys, ir_stores, node_keys, IrStore, StoreKind, StoreTo};
@@ -294,7 +294,23 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                                     == Some(key)
                         })
                     });
-                    if !found && code && captured {
+                    // A clause of a handler that gives a local of the site a
+                    // new value (an upvar of the clause body) binds it at the
+                    // node that runs the clause.
+                    let by_clause = prog.program.bodies.iter().enumerate().any(|(bi, cb)| {
+                        matches!(cb.kind, BodyKind::Clause(..))
+                            && cb.locals.iter().enumerate().any(|(li, d)| {
+                                matches!(d.kind, LocalKind::Upvar(_))
+                                    && match (u32::try_from(bi), u32::try_from(li)) {
+                                        (Ok(bi), Ok(li)) => {
+                                            owner_local(&prog.program, BodyId(bi), LocalId(li)).ok()
+                                                == Some(key)
+                                        }
+                                        _ => false,
+                                    }
+                            })
+                    });
+                    if !found && code && (captured || by_clause) {
                         by_code += 1;
                         continue;
                     }
