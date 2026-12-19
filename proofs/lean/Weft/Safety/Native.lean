@@ -33,6 +33,7 @@ theorem store_new_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     (fun x hx y hy => by simp at hy; subst hy; exact hnb x hx)
     (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
     (fun y hy => by simp at hy; subst hy; exact hc0)
+    (fun y hy xs hxs z hz => by simp at hy; subst hy; simp [ha0] at hxs; subst hxs; cases hz)
 
 theorem heap_foldl_free_congr (xs : List Addr) :
     ∀ (t t' : State), t.heap = t'.heap → (xs.foldl freeState t).heap = (xs.foldl freeState t').heap := by

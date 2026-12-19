@@ -817,7 +817,7 @@ theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
   | some x => cases x <;> simp
 
 /-- The depth to which the buffers of the value of a cell are counted. -/
-def treeDepth : Nat := flatDepth + 1
+def treeDepth : Nat := 2 * flatDepth + 2
 
 /-- The frames of the continuations of `s` (M9): a fresh continuation holds the frames
 of a performer until a `resume` puts them back on the stack. -/
@@ -951,6 +951,10 @@ theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = 
     cellId h a = linIdOf v := by
   simp [cellId, hv]
 
+/-- Each buffer of `bx` that holds a list holds flat elements (stage O1). -/
+def BufsFlat (s : State) (bx : List Addr) : Prop :=
+  ∀ y ∈ bx, ∀ xs, s.heap[y]? = some (some (.list xs)) → ∀ z ∈ xs, Flat z
+
 /-- The ownership invariant of the buffers. -/
 structure OwnInv (s : State) : Prop where
   /-- The value of each cell is a tree: its buffers are known. Or it is a task handle
@@ -974,6 +978,11 @@ structure OwnInv (s : State) : Prop where
   copied. -/
   luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →
     cellId s.heap b = some n → a = b
+  /-- A buffer of a cell that holds a list holds flat elements (stage O1): the elements
+  of a `Vec` have a flat shape. So the buffers of a value of a shape do not depend on
+  the depth at which the value is (`tree_shape`). -/
+  flat : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs, s.heap[b]? = some (some (.list xs)) →
+    ∀ x ∈ xs, Flat x
 
 /-- No cell of `xs` holds a task handle. -/
 def NoTaskIn (s : State) (xs : List Addr) : Prop :=

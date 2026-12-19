@@ -146,7 +146,7 @@ theorem own_keptSet {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     obtain ⟨h1, h2, h3⟩ := h.out a' b ha' hb
     have hne : b ≠ a := fun e => h1 (e ▸ ha)
     exact ⟨h1, h2, by rw [kept_keptSet s a b hne]; exact h3⟩,
-    h.capC, h.capB, h.csz, h.lid, h.luniq⟩
+    h.capC, h.capB, h.csz, h.lid, h.luniq, h.flat⟩
 
 /-- Setting the `kept` flag of the cell of a local that a closure aggregate of the body
 captures keeps the frame invariant. -/
@@ -453,13 +453,13 @@ theorem treeBufsO_snoc (h : Array (Option Val)) (n : Nat) :
 /-- The cells `os` that a closure that is not in a cell yet owns: their buffers are all
 different and no cell owns them. -/
 def OwnLoose (s : State) (os : List Addr) : Prop :=
-  ∃ bx, treeBufsO s.heap flatDepth os = some bx ∧ bx.Nodup ∧
+  ∃ bx, treeBufsO s.heap (2 * flatDepth + 1) os = some bx ∧ bx.Nodup ∧
     (∀ a, IsCell s a → ∀ y ∈ bx, y ∉ bufsAt s.heap a) ∧
     (∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) ∧
-    ∀ y ∈ bx, s.capture.getD y false = false
+    (∀ y ∈ bx, s.capture.getD y false = false) ∧ BufsFlat s bx
 
 theorem ownLoose_nil (s : State) : OwnLoose s [] :=
-  ⟨[], treeBufsO_nil _ _, List.nodup_nil, by simp, by simp, by simp⟩
+  ⟨[], treeBufsO_nil _ _, List.nodup_nil, by simp, by simp, by simp, by simp [BufsFlat]⟩
 
 /-- `OwnLoose` in a state with the same cells that keeps the heap at the buffers, the
 buffers of the cells (but for buffers that are not buffers of `os`), the `kept` and
@@ -473,9 +473,10 @@ theorem ownLoose_keep {s s' : State} {os : List Addr} (h : OwnLoose s os)
     (hcp : ∀ y, ¬ IsCell s y → y < s.heap.size →
       s'.capture.getD y false = s.capture.getD y false) :
     OwnLoose s' os := by
-  obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := h
+  obtain ⟨bx, hbx, hn, hd, ho, hcf, hfl⟩ := h
   refine ⟨bx, treeBufsO_congr _ _ _ _ _ hbx fun y hy => hh y (ho y hy).1 (ho y hy).2.1, hn,
-    fun a ha y hy hm => hd a (hc a ha) y hy (hb a (hc a ha) y hm), fun y hy => ?_, fun y hy => ?_⟩
+    fun a ha y hy hm => hd a (hc a ha) y hy (hb a (hc a ha) y hm), fun y hy => ?_, fun y hy => ?_,
+    fun y hy xs hxs => hfl y hy xs (by rw [← hh y (ho y hy).1 (ho y hy).2.1]; exact hxs)⟩
   · obtain ⟨h1, h2, h3⟩ := ho y hy
     exact ⟨fun hc' => h1 (hc y hc'), Nat.lt_of_lt_of_le h2 hsz, by rw [hk y h1 h2]; exact h3⟩
   · rw [hcp y (ho y hy).1 (ho y hy).2.1]; exact hcf y hy
@@ -487,7 +488,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
     (hlt : ∀ a, IsCell s a → a < s.heap.size) (hks : s.kept.size ≤ s.heap.size)
     (hv : s.heap[c]? = some (some (.vec u))) :
     OwnLoose (allocState (storeCell s c .moved) (.vec u)) (os ++ [s.heap.size]) := by
-  obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := h
+  obtain ⟨bx, hbx, hn, hd, ho, hcf, hfl⟩ := h
   rcases hown.treeC c hc _ hv with ⟨bc, hbc⟩ | ⟨tk, htk⟩
   rotate_left
   · cases htk
@@ -546,13 +547,22 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
       simp only [Array.getD, ← hown.csz, Nat.lt_irrefl, dite_false]
     have hkN : s.kept.getD s.heap.size false = false := by
       simp only [Array.getD, Nat.not_lt.mpr hks, dite_false]
-    refine ⟨bx ++ (s.heap.size :: u :: cs), ?_, ?_, ?_, ?_, ?_⟩
-    · have hbx' : treeBufsO S.heap flatDepth os = some bx :=
+    refine ⟨bx ++ (s.heap.size :: u :: cs), ?_, ?_, ?_, ?_, ?_, ?_⟩
+    rotate_right
+    · intro y hy xs' hxs z hz
+      rcases List.mem_append.mp hy with hy' | hy'
+      · rw [hSo y (hlo y (List.mem_append_left _ hy')) (hne y (List.mem_append_left _ hy'))] at hxs
+        exact hfl y hy' xs' hxs z hz
+      · rcases List.mem_cons.mp hy' with rfl | hy'
+        · rw [hSn] at hxs; cases hxs
+        · rw [hSo y (hlo y (List.mem_append_right _ hy')) (hne y (List.mem_append_right _ hy'))] at hxs
+          exact hown.flat c y hc (hB ▸ hy') xs' hxs z hz
+    · have hbx' : treeBufsO S.heap (2 * flatDepth + 1) os = some bx :=
         treeBufsO_congr _ _ _ _ _ hbx fun y hy =>
           hSo y (hlo y (List.mem_append_left _ hy)) (hne y (List.mem_append_left _ hy))
       have hu : S.heap[u]? = some (some (.list xs)) := by
         rw [hSo u (hlo u (by simp)) (hne u (by simp))]; exact hx
-      have hcs' : treeBufsL S.heap flatDepth xs = some cs :=
+      have hcs' : treeBufsL S.heap (2 * flatDepth + 1) xs = some cs :=
         treeBufsL_congr _ _ _ _ _ hcs fun y hy =>
           hSo y (hlo y (by simp [hy])) (hne y (by simp [hy]))
       exact treeBufsO_snoc _ _ _ _ _ _ _ _ hbx' hSn hu hcs'
@@ -1111,7 +1121,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     · obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := hol c' cs os e rfl
       exact own_store h.own (isCell_top h.top ha) hasz
         (.inl (by simp only [treeDepth, treeBufs_closure]; exact hbx)) hn
-        (fun a' ha' _ => hd a' ha') ho hcf (linOk_none rfl)
+        (fun a' ha' _ => hd a' ha') ho hcf.1 (linOk_none rfl) hcf.2
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz, hown,
@@ -1223,7 +1233,11 @@ theorem ownLoose_kill {s : State} {a : Addr} {c : ClosureId} {cs os : List Addr}
   have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
     fun y hy => h.out a y ha (hB ▸ hy)
   refine ⟨bx, treeBufsO_congr _ _ _ _ _ hbx fun y hy => ?_, hB ▸ h.nodup a ha,
-    fun a' ha' y hy hm => ?_, fun y hy => ?_, fun y hy => h.capB a y ha (hB ▸ hy)⟩
+    fun a' ha' y hy hm => ?_, fun y hy => ?_, fun y hy => h.capB a y ha (hB ▸ hy),
+    fun y hy xs hxs z hz => by
+      have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
+      rw [storeCell_heap] at hxs; simp [this] at hxs
+      exact h.flat a y ha (hB ▸ hy) xs hxs z hz⟩
   · rw [storeCell_heap]
     have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
     simp [this]

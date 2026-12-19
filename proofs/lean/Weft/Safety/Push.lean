@@ -56,6 +56,8 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
     (hcell : ∀ a, IsCell s a → s'.heap[a]? = s.heap[a]?)
     (htree : ∀ a, IsCell s a → ∀ w, s.heap[a]? = some (some w) →
       treeBufs s'.heap treeDepth w = treeBufs s.heap treeDepth w)
+    (hflat : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs,
+      s'.heap[b]? = some (some (.list xs)) → ∀ x ∈ xs, Flat x)
     (hlz : s.lins.size ≤ s'.lins.size := by lins_le) :
     OwnInv s' ∧ ∀ a, IsCell s a → bufsAt s'.heap a = bufsAt s.heap a := by
   have hB : ∀ a, IsCell s a → bufsAt s'.heap a = bufsAt s.heap a := by
@@ -69,7 +71,8 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
     fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a ((hc a).mp ha),
     fun a b ha hb => by
       rw [hB a ((hc a).mp ha)] at hb; rw [hcp]; exact h.capB a b ((hc a).mp ha) hb,
-    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_⟩, hB⟩
+    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_,
+    fun a b ha hb => hflat a b ((hc a).mp ha) (by rw [hB a ((hc a).mp ha)] at hb; exact hb)⟩, hB⟩
   rotate_left 4
   · rw [cellId_congr (hcell a ((hc a).mp ha))] at hn
     exact Nat.lt_of_lt_of_le (h.lid a n ((hc a).mp ha) hn) hlz
@@ -90,25 +93,36 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
 of the elements. -/
 theorem bufs_vec {s : State} {b a : Addr} {vs : List Val} (h : OwnInv s) (hb : IsCell s b)
     (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
-    ∃ L, treeBufsL s.heap flatDepth vs = some L ∧ bufsAt s.heap b = a :: L := by
+    ∃ L, treeBufsL s.heap (2 * flatDepth + 1) vs = some L ∧ bufsAt s.heap b = a :: L := by
   rcases h.treeC b hb _ hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
   rotate_left
   · cases htk
-  have e : treeBufs s.heap treeDepth (.vec a) = (treeBufsL s.heap flatDepth vs).map (a :: ·) := by
+  have e : treeBufs s.heap treeDepth (.vec a) = (treeBufsL s.heap (2 * flatDepth + 1) vs).map (a :: ·) := by
     simp only [treeDepth, treeBufs, ha]
   rw [e] at hbs
-  cases hL : treeBufsL s.heap flatDepth vs with
+  cases hL : treeBufsL s.heap (2 * flatDepth + 1) vs with
   | none => rw [hL] at hbs; cases hbs
   | some L =>
     rw [hL] at hbs
     simp only [Option.map_some, Option.some.injEq] at hbs
     exact ⟨L, rfl, by rw [bufsAt_some hv (by rw [e, hL]; rfl)]⟩
 
+/-- The `Vec` in cell `b` owns only its buffer `a` (stage O1): its elements are flat. -/
+theorem bufs_vec_flat {s : State} {b a : Addr} {vs : List Val} (h : OwnInv s) (hb : IsCell s b)
+    (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
+    bufsAt s.heap b = [a] := by
+  obtain ⟨L, hL, hB⟩ := bufs_vec h hb hv ha
+  have hab : a ∈ bufsAt s.heap b := by rw [hB]; exact List.mem_cons_self ..
+  rw [flatL_tree s.heap (by omega) vs (h.flat b a hb hab vs ha)] at hL
+  cases hL
+  exact hB
+
 /-- The store of the list `vs ++ [x]` to the buffer `a` of the `Vec` in cell `b`, where
 `x` has no buffers, keeps the invariant and the buffers of each cell. -/
 theorem own_bufStore {s : State} {b a : Addr} {vs : List Val} {x : Val} (h : OwnInv s)
     (hb : IsCell s b) (hv : s.heap[b]? = some (some (.vec a)))
-    (ha : s.heap[a]? = some (some (.list vs))) (hx : treeBufs s.heap flatDepth x = some []) :
+    (ha : s.heap[a]? = some (some (.list vs))) (hx : treeBufs s.heap (2 * flatDepth + 1) x = some [])
+    (hfx : Flat x) :
     OwnInv (storeCell s a (.list (vs ++ [x]))) ∧
       ∀ c, IsCell s c → bufsAt (storeCell s a (.list (vs ++ [x]))).heap c = bufsAt s.heap c := by
   obtain ⟨L, hL, hBb⟩ := bufs_vec h hb hv ha
@@ -119,13 +133,24 @@ theorem own_bufStore {s : State} {b a : Addr} {vs : List Val} {x : Val} (h : Own
   have hS : ∀ y, y ≠ a → (storeCell s a (.list (vs ++ [x]))).heap[y]? = s.heap[y]? := by
     intro y hy; rw [storeCell_heap]; simp [Ne.symm hy]
   refine own_same_trees h (fun _ => Iff.rfl) rfl rfl (by simp [storeCell])
-    (fun c hc => hS c fun e => hna (e ▸ hc)) fun c hc w hw => ?_
+    (fun c hc => hS c fun e => hna (e ▸ hc)) (fun c hc w hw => ?_) ?_
+  rotate_left
+  · intro c y hc hy xs hxs z hz
+    by_cases ey : y = a
+    · subst ey
+      rw [storeCell_heap] at hxs
+      simp only [hasz, and_self, ↓reduceIte, Option.some.injEq, Val.list.injEq] at hxs
+      subst hxs
+      rcases List.mem_append.mp hz with hz | hz
+      · exact h.flat b y hb hab vs ha z hz
+      · simp only [List.mem_singleton] at hz; subst hz; exact hfx
+    · rw [hS y ey] at hxs; exact h.flat c y hc hy xs hxs z hz
   by_cases ec : c = b
   · subst ec
     rw [hv] at hw; cases hw
-    have hL' : treeBufsL (storeCell s a (.list (vs ++ [x]))).heap flatDepth vs = some L :=
+    have hL' : treeBufsL (storeCell s a (.list (vs ++ [x]))).heap (2 * flatDepth + 1) vs = some L :=
       treeBufsL_congr _ _ _ _ _ hL fun y hy => hS y fun e => haL (e ▸ hy)
-    have hx' : treeBufs (storeCell s a (.list (vs ++ [x]))).heap flatDepth x = some [] :=
+    have hx' : treeBufs (storeCell s a (.list (vs ++ [x]))).heap (2 * flatDepth + 1) x = some [] :=
       treeBufs_congr _ _ _ _ _ hx fun _ hy => by cases hy
     have hsa : (storeCell s a (.list (vs ++ [x]))).heap[a]? = some (some (.list (vs ++ [x]))) := by
       rw [storeCell_heap]; simp [hasz]
@@ -144,7 +169,7 @@ invariant. -/
 theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {b a : Addr} {vs : List Val} {x : Val} (h : FrameInv tys bd s f c i) (hb : IsCell s b)
     (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs)))
-    (hx : treeBufs s.heap flatDepth x = some []) :
+    (hx : treeBufs s.heap (2 * flatDepth + 1) x = some []) (hfx : Flat x) :
     FrameInv tys bd (storeCell s a (.list (vs ++ [x]))) f c i := by
   obtain ⟨L, -, hBb⟩ := bufs_vec h.own hb hv ha
   have hab : a ∈ bufsAt s.heap b := by rw [hBb]; exact List.mem_cons_self ..
@@ -157,7 +182,7 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (fun l c' hc' => ⟨keeps_of_eq (hS c' (isCell_top h.top hc')), rfl⟩)
     (by simpa [storeCell] using h.ksz) rfl
     (fun w hw l c' hc' => keeps_of_eq (hS c' (.inl ⟨w, List.mem_of_mem_tail hw, l, hc'⟩)))
-    (own_bufStore h.own hb hv ha hx).1 fun y hy => by
+    (own_bufStore h.own hb hv ha hx hfx).1 fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
       exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
 
@@ -439,7 +464,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
-  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
+  obtain ⟨vs, hav⟩ := vec_list (n := (2 * flatDepth + 1)) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
   have hab : a ∈ bufsAt s.heap b := by
     obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
@@ -478,14 +503,14 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     have : s2.frames.tail = s.frames.tail := by rw [hf2.2.2.1, hf1.2.2.1]
     rw [hfs2] at this ⊢; rw [hfr] at this; simp only [List.tail_cons] at this; rw [this]
   have hdepth := vrefOf_depth hre
-  have hxt' : treeBufs s2.heap flatDepth xv = some [] :=
-    data_tree s2.heap e.depth flatDepth xv (data_of_valOk e xv hdepth.1.2 hxv) hdepth.2
+  have hxt' : treeBufs s2.heap (2 * flatDepth + 1) xv = some [] :=
+    data_tree s2.heap e.depth (2 * flatDepth + 1) xv (data_of_valOk e xv hdepth.1.2 hxv) (by have := hdepth.2; omega)
   have hcb2 : IsCell s2 b := by
     rcases hcb with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
       rw [hfr2]; rw [hfr] at hw; exact hw
     · exact .inr (by rw [(hf1.2.2.2.1.conts.trans hf2.2.2.2.1.conts).park]; exact hk)
-  have hinv3 := inv_bufStore hinv2 hcb2 h2b h2a hxt'
+  have hinv3 := inv_bufStore hinv2 hcb2 h2b h2a hxt' (flat_of_valOk hxv hdepth.1)
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]
   have hi3 : ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill r]).run o.initOps =
@@ -540,7 +565,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
-  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
+  obtain ⟨vs, hav⟩ := vec_list (n := (2 * flatDepth + 1)) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
   have hab : a ∈ bufsAt s.heap b := by
     obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1

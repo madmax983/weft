@@ -474,7 +474,7 @@ theorem loose_flat (s : State) (vs : List Val) (h : ∀ v ∈ vs, Flat v ∧ lin
     unfold linIds
     rw [List.filterMap_eq_nil_iff]
     intro v hv; exact (h v hv).2
-  refine ⟨[], ht vs h, List.nodup_nil, ?_, ?_, ?_, looseIds_nil_ids hl⟩ <;> simp
+  refine ⟨[], ht vs h, List.nodup_nil, ?_, ?_, ?_, looseIds_nil_ids hl, ?_⟩ <;> simp [BufsFlat]
 
 /-- Values of the shapes `ks` are flat and have no linear id when each shape is the
 shape of a local. -/

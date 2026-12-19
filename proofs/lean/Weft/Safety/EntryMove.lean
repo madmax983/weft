@@ -29,11 +29,12 @@ theorem vecLoose_congr {s s' : State} {a : Addr} (h : VecLoose s a) (hh : s'.hea
     (hct : ContsSame s s' := by conts_same) :
     VecLoose s' a := by
   have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, hf, hct.park]
-  obtain ⟨b, hv, hnc, hca, hnb, ⟨bx, hbx, hn, hd, ho, hc2, -⟩, hnx⟩ := h
+  obtain ⟨b, hv, hnc, hca, hnb, ⟨bx, hbx, hn, hd, ho, hc2, -, hfl⟩, hnx⟩ := h
   refine ⟨b, by rw [hh]; exact hv, fun h' => hnc ((hc a).mp h'), by rw [hcp]; exact hca,
     fun c hc' => by rw [hh]; exact hnb c ((hc c).mp hc'),
     ⟨bx, by rw [hh]; exact hbx, hn, fun c hc' y hy => by rw [hh]; exact hd c ((hc c).mp hc') y hy,
-      fun y hy => ?_, fun y hy => by rw [hcp]; exact hc2 y hy, looseIds_vec⟩,
+      fun y hy => ?_, fun y hy => by rw [hcp]; exact hc2 y hy, looseIds_vec,
+      fun y hy xs hxs => hfl y hy xs (by rw [hh] at hxs; exact hxs)⟩,
     fun bx' hbx' => hnx bx' (by rw [hh] at hbx'; exact hbx')⟩
   obtain ⟨h1, h2, h3⟩ := ho y hy
   exact ⟨fun h' => h1 ((hc y).mp h'), by rw [hh]; exact h2, by rw [hk]; exact h3⟩
@@ -77,12 +78,17 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
     fun c hc => bufsAt_storeOut h hc hca (hn c hc)
   refine ⟨fun c hc v hv => ?_, fun c hc => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
     fun c b hc hb => ?_, fun c hc => h.capC c hc, fun c b hc hb => ?_, ?_,
-    fun c n hc hn => ?_, fun c c' n hc hc' hn hn' => ?_⟩
+    fun c n hc hn => ?_, fun c c' n hc hc' hn hn' => ?_, fun c b hc hb xs hxs => ?_⟩
   rotate_left 6
   · rw [cellId_congr (keep c hc).1] at hn; exact h.lid c n hc hn
   · rw [cellId_congr (keep c hc).1] at hn
     rw [cellId_congr (keep c' hc').1] at hn'
     exact h.luniq c c' n hc hc' hn hn'
+  · rw [(keep c hc).2] at hb
+    have ne : a ≠ b := fun e => hn c hc (e ▸ hb)
+    rw [storeCell_heap] at hxs
+    simp only [ne] at hxs
+    exact h.flat c b hc hb xs hxs
   · rw [(keep c hc).1] at hv
     rcases h.treeC c hc v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     rotate_left
@@ -107,7 +113,7 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
 /-- After the move out of a loose `Vec` cell, the `Vec` is loose. -/
 theorem loose_storeOut {s : State} {a b : Addr} (h : OwnInv s) (hL : VecLoose s a)
     (hv : s.heap[a]? = some (some (.vec b))) : Loose (storeCell s a .moved) [.vec b] := by
-  obtain ⟨b', hv', hnc, -, hnb, ⟨bx, hbx, hn, hd, ho, hcp, -⟩, hnx⟩ := hL
+  obtain ⟨b', hv', hnc, -, hnb, ⟨bx, hbx, hn, hd, ho, hcp, -, hfl⟩, hnx⟩ := hL
   rw [hv] at hv'; cases hv'
   have hax := hnx bx hbx
   have same : SameAt s.heap (storeCell s a .moved).heap bx := fun y hy => by
@@ -115,7 +121,8 @@ theorem loose_storeOut {s : State} {a b : Addr} (h : OwnInv s) (hL : VecLoose s 
     have : a ≠ y := fun e => hax (e ▸ hy)
     simp [this]
   refine ⟨bx, treeBufsL_congr _ _ _ _ _ hbx same, hn, fun c hc y hy => ?_,
-    fun y hy => ?_, hcp, looseIds_vec⟩
+    fun y hy => ?_, hcp, looseIds_vec,
+    fun y hy xs hxs => hfl y hy xs (by rw [same y hy] at hxs; exact hxs)⟩
   · rw [(bufsAt_storeOut h hc hnc (hnb c hc)).2]; exact hd c hc y hy
   · obtain ⟨h1, h2, h3⟩ := ho y hy
     exact ⟨h1, by rw [storeCell_size]; exact h2, h3⟩

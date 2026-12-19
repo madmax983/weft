@@ -2198,6 +2198,42 @@ A function or a scope body can return a task handle.
 - Mutations m10tra, m10trb; m10v updated; m10w removed (`tret` is gone). Yield: 785
   scalar / 512 program (164 with a call).
 
+### 4.4q Design: owning values with `Vec` parts (stage O)
+
+Part 6 of M6 (4.4f) made owning shapes, but an owning local can hold only data
+(`CellVal`: `Flat v`), so no statement makes an owning value with a `Vec` part. Step B2
+was blocked by the fuel of `treeBufs`: a moved `Vec` has its buffers at `treeDepth`, but
+in a struct field it must have them at `treeDepth - 1`, and nothing bounds the depth of
+the elements in its buffer.
+
+Trials on the 176 accepted programs (2026-12-19, checks only): literals, moves, call
+arguments and call results of owning shape give +7 scalar / +5 program. Then 39 bodies
+stop at a reference to an owning local and 23 at a reference into a `Vec` field.
+
+- **O1, the fuel.** `OwnInv.flat`: each buffer of a cell that holds a list holds `Flat`
+  elements (a `Vec` has flat elements: `vecOf`, `VTy.ownOk`). `treeDepth :=
+  2 * flatDepth + 2`. Then a value of an owning shape `k` (depth at most `flatDepth`)
+  whose `Vec` parts point to such buffers has its buffers at `treeDepth`, whatever the
+  depth of the place it came from (`tree_of_shape`). No new body.
+- **O2, the values.** The owning case of `CellVal` takes a value of the shape (`ValOk
+  k v`, with `Vec` parts). A store to an owning local drops the old tree
+  (`dropBufs`). A struct or tuple literal into an owning local: each operand is a flat
+  value of the field shape, or a move of a whole `Vec` or owning local of the field
+  shape (`ownAssignOk`); the moved values are loose (`Loose`) and their buffers go to
+  the cell. `l = move x` of whole owning locals.
+- **O3, calls.** `ArgsTyped` and `RetOk` get the owning case, as the `Vec` case.
+- **O4, references to an owning local.** `&x` and reads of flat parts through it.
+- **O5, receivers into a `Vec` part.** `&x.v`, and `Vec.push` and `Vec.len` on it.
+
+**As built (O1).** `OwnInv.flat` (Bufs.lean) and `treeDepth = 2 * flatDepth + 2`. The
+loose values of a call carry the same fact for their buffers (`BufsFlat`, the last
+part of `Loose` and of `OwnLoose`). Each store that writes a list to a buffer shows that
+its elements are flat: the push of `Vec.push` takes `Flat x` (from `vrefOf`), a new
+`Vec` has no elements. `tree_vec_flat` (Own.lean): a `Vec` whose buffer holds flat
+elements has the buffers `[b]` at each depth above `flatDepth + 1`; `bufs_vec_flat`
+(Push.lean): the `Vec` in a cell owns only its buffer. O1 adds no check, so it has no
+mutation. 416 theorems; yield unchanged.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -294,7 +294,12 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
   refine ⟨fun c hc' v hv => ?_, fun c hc' => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
     fun c b hc' hb => ?_, fun c hc' => ?_, fun c b hc' hb => ?_,
     by rw [capture_dropState, size_dropState]; exact h.csz, fun c n hc' hn => ?_,
-    fun c c' n hc1 hc2 hn hn' => ?_⟩
+    fun c c' n hc1 hc2 hn hn' => ?_, fun c b hc' hb xs hxs y hy => by
+      have hc1 := (hc c).mp hc'
+      by_cases hne : c = a
+      · subst hne; rw [hba] at hb; cases hb
+      · rw [keepB c hc1 hne] at hb; rw [keepAt c hc1 hne b hb] at hxs
+        exact h.flat c b hc1 hb xs hxs y hy⟩
   rotate_left 6
   · have hc1 := (hc c).mp hc'
     have hne : c ≠ a := fun e => by
@@ -572,7 +577,10 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a (hc a ha),
     fun a b ha hb => by rw [keepB a ha] at hb; rw [hcp]; exact h.capB a b (hc a ha) hb,
-    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_⟩
+    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_,
+    fun a b ha hb xs hxs y hy => by
+      rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
+      exact h.flat a b (hc a ha) hb xs hxs y hy⟩
   rotate_left 4
   · rw [cellId_congr (same a ha)] at hn
     exact Nat.lt_of_lt_of_le (h.lid a n (hc a ha) hn) hlz
@@ -632,9 +640,10 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     (hb : IsCell s b) (hsz : b < s.heap.size) (hx : treeBufs s.heap treeDepth x = some bx)
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
-    (hcp : ∀ y ∈ bx, s.capture.getD y false = false) (hl : LinOk s b x) :
+    (hcp : ∀ y ∈ bx, s.capture.getD y false = false) (hl : LinOk s b x)
+    (hfx : BufsFlat s bx) :
     OwnInv (storeCell (dropBufs s.heap s b) b x) := by
-  have hT := own_store h hb hsz (.inl hx) hn (fun a' ha' _ => hd a' ha') ho hcp hl
+  have hT := own_store h hb hsz (.inl hx) hn (fun a' ha' _ => hd a' ha') ho hcp hl hfx
   have hfr := freed_dropBufs s.heap s b
   have hcS : ∀ y, IsCell (storeCell (dropBufs s.heap s b) b x) y ↔ IsCell s y := by
     intro y
