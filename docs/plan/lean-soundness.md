@@ -3060,6 +3060,49 @@ program fragment (197 with a call), unchanged: the 6 bodies of `with_timeout` wi
 `sleep` in an `on abort` function now stop at the next blocker, a cleanup statement
 `UnwindKont` (7 bodies); 473 theorems.
 
+**Design of U5g (2026-12-19): clauses that run past their entry while their continuation
+is fresh.** Trials on the 176 accepted programs: `lightStmt` with `UnwindKont` gives 553 to
+554; that and a `RetAbort` with no `Return` at the entry (a clause that does not resume
+runs any code of the fragment) give 570 (204 with a call). The 5 `with_timeout` calls with
+"a Fail clause can not take the timeout" and the bodies "clause entry ends with perform"
+or "call" need it. Facts:
+
+- Now a fresh continuation exists only in `FreshInv`: the clause frame runs its entry
+  block, and the next step resumes or returns. Each other invariant has `NoFresh`, and
+  many lemmas use its corollary `contFrames s = []`.
+- A clause body that sleeps or calls a function holds its fresh continuation `k` across
+  steps, frames of callees and task switches. While it holds `k`, the parked frames of
+  `k` are in `s.conts`, not in a stack.
+- The unwinder meets a held fresh continuation in two ways. The clause frame unwinds with
+  no pad: then the clause mark `.clause k` adds the parked frames to the unwinding (as
+  `UnwTF`). Or its pad runs `UnwindKont` on its kont local: the parked frames unwind in
+  an inner unwinding on the clause frame (`.unwind K [] (.deliver ()) false []`), then the
+  pad goes on. When no continuation is fresh, `UnwindKont` only reads (`dropNow` gives
+  false), but it needs `k < s.conts.size` for each `.kont k` in a cell of an unwinding.
+
+Plan (each step keeps the build green and the yield, the last one adds the bodies):
+
+1. U5g.1, the logical stack: `inl s ws` puts the parked frames of each fresh `.clause k`
+   of `ws` below its mark (the `Disj` order of `FreshInv`). `FreshHeld s` replaces
+   `NoFresh` where a stack is in use: each fresh continuation has frames, `multi =
+   false`, and its mark is in exactly one stack (running or stored). The facts on
+   cells (`Others`, `Sep`, `MarkSep`, `taskFrames`) read logical stacks. With no fresh
+   continuation, `inl s ws = ws`, so the old lemmas stay as special cases.
+2. U5g.2, a fresh clause in a chain: `Chain` gets a case `.clause k :: .code g :: fs`
+   with `k` fresh (the parked part of `FreshInv`: `Parked` or the timeout case, the
+   chain of the parked frames to `g`), and the frame above the mark holds `.kont k` in
+   its kont local (or a moved value). `FreshInv` becomes `StackInv0` with such a chain.
+   The steps of the clause frame are the usual steps; `resume` and the `Return` of the
+   clause frame use the new case.
+3. U5g.3, suspension: a task that sleeps, waits or is preempted holds its fresh
+   continuations; the scheduler facts take logical stacks (`TaskSt`, `Sep`).
+4. U5g.4, unwinding: `FramesU` takes logical frames; a code frame of an unwinding keeps
+   the bound on its `.kont` values; the drop of a clause frame with no pad and of the
+   clause mark (general `UnwTF`), and `UnwindKont` with a fresh continuation (an inner
+   unwinding on a chain frame: the third case of `UnwAt` with frames and `pre = false`).
+5. U5g.5, the checks: `lightStmt` takes `UnwindKont` of a kont local, `retAbortB` without
+   `isRetB`; mutations; yield.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
