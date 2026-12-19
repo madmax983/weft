@@ -175,7 +175,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     (UnwT env tys B S' ∧ StillD s S') ∧ OthersStep s S' := by
   have hmL := markFrom_late hL
   have hLn := hL.nextId
-  obtain ⟨id, h, pre, rest, hSf, -, -, rfl⟩ := hL
+  obtain ⟨id, h, pre, rest, hSf, -, -, -, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
   · simp at hSf
   simp only [List.cons_append, List.cons.injEq] at hSf
@@ -318,7 +318,7 @@ theorem safe_checkInterrupt_unw (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.
   by_cases he : s.expired.isEmpty = true <;>
   · simp only [Safe, run_bind, run_get, ht, run_pure, hdf, Bool.not_true, Bool.and_false,
       Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, hfr, List.takeWhile_cons, isUnwind,
-      Bool.not_true, List.reverse_nil, List.findSome?_nil, he]
+      Bool.not_true, List.reverse_nil, List.findSome?_nil, he, outerMark]
 
 /-- The end of the unwinding after a timeout (U5c): `fail("timeout")` finds no handler,
 so the root handler (or, with no effect `Fail`, `failWith` itself) aborts the task. The
@@ -517,9 +517,9 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           have hML := hMF.trans (markFrom_late hL) hBG.2.2.1 (Nat.le_of_eq hL.nextId.symm)
           obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h0 hnf2 hO2 hL
           have hne : s.expired ≠ [] := by
-            obtain ⟨_, _, _, _, -, -, hid, -⟩ := hL
+            obtain ⟨_, _, _, _, -, -, hid, -, -⟩ := hL
             intro e; rw [hv2.2.2.2.2.2.2.2.2, e] at hid; cases hid
-          obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
+          obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := hL
           have hO4 := hO2.step' hOS'.1 hOS'.2.1 rfl
           exact .inr (.inr ⟨⟨⟨hT, hS.trans hst.steady⟩, hOK, hO4, hBG, hML⟩, hne⟩)
       · -- A cancelled task aborts (U4a).

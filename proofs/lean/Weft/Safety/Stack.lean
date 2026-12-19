@@ -4087,22 +4087,74 @@ theorem splitAt_take (p q : SFrame → Bool) : ∀ (fs : List SFrame) (m : SFram
       simp at hm
 
 
+theorem outerMark_none {p : SFrame → Bool} :
+    ∀ {fs : List SFrame}, outerMark p fs = none → ∀ y ∈ fs.takeWhile (fun w => !isUnwind w), p y = false
+  | [], _ => fun y hy => by simp at hy
+  | x :: xs, h => by
+    intro y hy
+    unfold outerMark at h
+    by_cases hu : isUnwind x = true
+    · simp [hu] at hy
+    simp only [hu, Bool.false_eq_true, ↓reduceIte] at h
+    have hu' : isUnwind x = false := by simpa using hu
+    rw [List.takeWhile_cons_of_pos (by simp [hu'])] at hy
+    cases ho : outerMark p xs with
+    | some t => rw [ho] at h; obtain ⟨_, _, _⟩ := t; cases h
+    | none =>
+      rw [ho] at h
+      rcases List.mem_cons.mp hy with rfl | hy
+      · by_cases hp : p y = true
+        · simp [hp] at h
+        · simpa using hp
+      · exact outerMark_none ho y hy
+
+theorem outerMark_some {p : SFrame → Bool} :
+    ∀ {fs a b : List SFrame} {m : SFrame}, outerMark p fs = some (a, m, b) →
+      fs = a ++ m :: b ∧ (∀ x ∈ a, isUnwind x = false) ∧ p m = true ∧
+      ∀ y ∈ b.takeWhile (fun w => !isUnwind w), p y = false
+  | [], _, _, _, h => by cases h
+  | x :: xs, a, b, m, h => by
+    unfold outerMark at h
+    by_cases hu : isUnwind x = true
+    · simp [hu] at h
+    simp only [hu, Bool.false_eq_true, ↓reduceIte] at h
+    have hu' : isUnwind x = false := by simpa using hu
+    cases ho : outerMark p xs with
+    | some t =>
+      obtain ⟨a', m', b'⟩ := t
+      rw [ho] at h
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      obtain ⟨e, hpre, hpm, hb⟩ := outerMark_some ho
+      refine ⟨by rw [e]; rfl, fun z hz => ?_, hpm, hb⟩
+      rcases List.mem_cons.mp hz with rfl | hz
+      · exact hu'
+      · exact hpre z hz
+    | none =>
+      rw [ho] at h
+      by_cases hp : p x = true
+      · simp only [hp, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        exact ⟨rfl, fun z hz => by simp at hz, hp, outerMark_none ho⟩
+      · simp [hp] at h
+
 /-- `lateTimeout` fires (U5b): the outermost live mark of the running task whose id
 expired starts an unwinding of the frames up to it, then `fail("timeout")` with the
 handlers of the mark. -/
 def LateFire (s s' : State) : Prop :=
   ∃ id h pre rest, s.frames = pre ++ .timeout id h :: rest ∧
     (∀ x ∈ pre, isUnwind x = false) ∧ id ∈ s.expired ∧
+    (∀ z ∈ s.expired, ∀ th, SFrame.timeout z th ∉ rest.takeWhile (fun w => !isUnwind w)) ∧
     s' = { s with expired := s.expired.filter (· != id),
                   frames := .unwind (pre ++ [.timeout id h]) [] (.fail "timeout" h) false [] :: rest }
 
 /-- A fire of a timeout keeps the timeout marks: the mark and the frames above it go into
 the new unwinding, and the id that goes from `expired` is the id of the mark (U5b.2b). -/
 theorem LateFire.nextId {s s' : State} (h : LateFire s s') : s'.nextId = s.nextId := by
-  obtain ⟨_, _, _, _, -, -, -, rfl⟩ := h; rfl
+  obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := h; rfl
 
 theorem markFrom_late {s s' : State} (h : LateFire s s') : MarkFrom s s' := by
-  obtain ⟨id, th, pre, rest, hfr, -, -, rfl⟩ := h
+  obtain ⟨id, th, pre, rest, hfr, -, -, -, rfl⟩ := h
   have hin : ∀ w, w ∈ pre ++ [SFrame.timeout id th] → w ∈ flatU (s.frames ++ contFrames s) := by
     intro w hw
     refine mem_flatU.mpr (.inl (List.mem_append_left _ ?_))
@@ -4158,50 +4210,34 @@ theorem noLate_absurd {s : State} (h : NoLate s) (hu : ∀ w ∈ s.frames, isUnw
 /-- `lateTimeout` has no UB: it changes nothing, or it fires (U5b). -/
 theorem safe_lateTimeoutF (s : State) :
     Safe lateTimeout s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ LateFire s s') := by
-  unfold lateTimeout liveFrames framesOf
+  unfold lateTimeout
   unfold Safe
   by_cases he : s.expired.isEmpty = true
   · simp only [run_bind, run_get, he, ↓reduceIte, run_pure]
     refine .inl ⟨trivial, trivial, fun x hx => ?_⟩
     rw [List.isEmpty_iff.mp he] at hx; cases hx
-  simp only [run_bind, run_get, he, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, run_pure]
-  cases hid : List.findSome? (fun f => match f with
-      | SFrame.timeout x _ => if s.expired.contains x = true then some x else none
-      | _ => none) (List.takeWhile (fun x => !isUnwind x) s.frames).reverse with
+  simp only [run_bind, run_get, he, Bool.false_eq_true, ↓reduceIte]
+  cases ho : outerMark (fun f => match f with
+      | SFrame.timeout x _ => s.expired.contains x
+      | _ => false) s.frames with
   | none =>
     simp only [run_pure]
     refine .inl ⟨trivial, trivial, fun x hx th hm => ?_⟩
-    have := List.findSome?_eq_none_iff.mp hid (.timeout x th) (List.mem_reverse.mpr hm)
-    simp only [List.elem_iff.mpr hx, ↓reduceIte] at this
-    cases this
-  | some id =>
-  obtain ⟨m, hm, hfm⟩ := List.exists_of_findSome?_eq_some hid
-  have hm' := List.mem_reverse.mp hm
-  obtain ⟨x, hx, rfl⟩ : ∃ x hx, m = .timeout x hx := by
-    cases m <;> simp at hfm
-    exact ⟨_, _, rfl⟩
-  have hxe : x = id ∧ s.expired.contains x = true := by
-    simp only at hfm
-    split at hfm
-    · cases hfm; exact ⟨rfl, by assumption⟩
-    · cases hfm
-  obtain ⟨rfl, hcon⟩ := hxe
-  obtain ⟨pre, w, post, hfr, hw, hpre, hs⟩ := splitAt_take
-    (fun f => match f with | .timeout y _ => y == x | _ => false) (fun f => !isUnwind f)
-    s.frames (.timeout x hx) hm' (by simp)
-  obtain ⟨y, hy, rfl⟩ : ∃ y hy, w = .timeout y hy := by
-    cases w <;> simp at hw
-    exact ⟨_, _, rfl⟩
-  have hyx : y = x := by simpa using hw
-  subst hyx
-  unfold timeoutUnwind
-  simp only [run_bind, run_get, run_modify]
-  rw [splitAt_congr (fun f => match f with | .timeout y' _ => y' == y | _ => false)
-    (fun f => by cases f <;> rfl), hs]
-  simp only [run_bind, run_modify, List.getLast?_append, List.getLast?_singleton,
-    Option.some_or, run_pure]
-  exact .inr ⟨trivial, y, hy, pre, post, hfr, fun z hz => by simpa using hpre z hz,
-    List.elem_iff.mp hcon, rfl⟩
+    have := outerMark_none ho _ hm
+    simp at this
+    exact this hx
+  | some t =>
+    obtain ⟨pre, m, rest⟩ := t
+    obtain ⟨hfr, hpre, hpm, hb⟩ := outerMark_some ho
+    cases m with
+    | timeout id h =>
+      simp only [run_bind, run_modify, run_pure]
+      refine .inr ⟨trivial, id, h, pre, rest, hfr, hpre, List.elem_iff.mp hpm,
+        fun z hz th hm => ?_, rfl⟩
+      have := hb _ hm
+      simp at this
+      exact this hz
+    | _ => simp at hpm
 
 /-- `checkInterrupt` of a task that is not cancelled, with no scope frame: no UB; it
 changes nothing, or a timeout fires (U5b). -/

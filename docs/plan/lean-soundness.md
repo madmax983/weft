@@ -2692,6 +2692,19 @@ mark and runs the clause. Parts:
 5. The scheduler: a task preempted in `UnwTH` (as `UnwTS` of U5b.2a): a stored form
    with the frame rule for `Waits` and `Chain` of the frames below the unwinding.
 
+**As built (U5e parts 1 and 2, 2026-12-19).** Part 1: `UnwTH` and `unwTH_step`
+(`Late.lean`); `chain_mark` also gives `Waits` and `AtTimeout`; the parked frame of
+`FreshInv` is `Parked` or a timeout frame (`parkedT_inv`). Part 2: after `failWith` the
+machine runs `checkInterrupt` on the clause frame, and an outer mark with a passed
+deadline would fire there. `lateTimeout` took the outermost live mark with an expired
+id, but then unwound at the topmost mark with that id (`splitAt`): with two marks of one
+id, the frames below the unwinding could hold an expired mark. The ids of the marks are
+distinct in each run, but no invariant says so. Both machines now unwind at the mark
+that the search found (Lean `outerMark`, interpreter `timeout_unwind` takes the index):
+the same runs when the ids are distinct (`diff-run` 164/164). `LateFire` has the new
+fact: no mark of the live frames below the unwinding has an expired id
+(`outerMark_some`, `outerMark_none`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
