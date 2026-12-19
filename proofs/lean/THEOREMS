@@ -251,6 +251,11 @@ Weft.Safety.unwindValue_U
 Weft.Safety.framesU_pop
 Weft.Safety.run_goto_chain
 Weft.Safety.run_unwindFrame_free
+Weft.Safety.run_extractLinear_noLinH
+Weft.Safety.noLinH_of_noLinT
+Weft.Safety.run_extractLinear_cell
+Weft.Safety.noLinT_of_valOk
+Weft.Safety.cellVal_unw
 Weft.Safety.run_unwindFrame_pad
 Weft.Safety.run_childrenIn_nil
 Weft.Safety.run_unwindStep_frame

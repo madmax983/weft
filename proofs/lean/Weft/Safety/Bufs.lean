@@ -951,9 +951,14 @@ theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = 
     cellId h a = linIdOf v := by
   simp [cellId, hv]
 
-/-- Each buffer of `bx` that holds a list holds flat elements (stage O1). -/
+/-- Each buffer of `bx` that holds a list holds elements with no linear id (stage O1,
+stage U1). -/
 def BufsFlat (s : State) (bx : List Addr) : Prop :=
-  ∀ y ∈ bx, ∀ xs, s.heap[y]? = some (some (.list xs)) → ∀ z ∈ xs, Flat z
+  ∀ y ∈ bx, ∀ xs, s.heap[y]? = some (some (.list xs)) → ∀ z ∈ xs, NoLin z
+
+theorem BufsFlat.flat {s : State} {bx : List Addr} (h : BufsFlat s bx) :
+    ∀ y ∈ bx, ∀ xs, s.heap[y]? = some (some (.list xs)) → ∀ z ∈ xs, Flat z :=
+  fun y hy xs hxs z hz => noLinD_data _ _ (h y hy xs hxs z hz)
 
 /-- The ownership invariant of the buffers. -/
 structure OwnInv (s : State) : Prop where
@@ -978,11 +983,17 @@ structure OwnInv (s : State) : Prop where
   copied. -/
   luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →
     cellId s.heap b = some n → a = b
-  /-- A buffer of a cell that holds a list holds flat elements (stage O1): the elements
-  of a `Vec` have a flat shape. So the buffers of a value of a shape do not depend on
-  the depth at which the value is (`tree_shape`). -/
-  flat : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs, s.heap[b]? = some (some (.list xs)) →
-    ∀ x ∈ xs, Flat x
+  /-- A buffer of a cell that holds a list holds flat elements with no linear id (stage
+  O1, stage U1): the elements of a `Vec` have a flat shape, and a flat shape has no
+  linear struct. So the buffers of a value of a shape do not depend on the depth at
+  which the value is (`tree_shape`), and the unwinder finds no linear value in them. -/
+  nolin : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs, s.heap[b]? = some (some (.list xs)) →
+    ∀ x ∈ xs, NoLin x
+
+/-- A buffer of a cell that holds a list holds flat elements. -/
+theorem OwnInv.flat {s : State} (h : OwnInv s) : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
+    ∀ xs, s.heap[b]? = some (some (.list xs)) → ∀ x ∈ xs, Flat x :=
+  fun a b ha hb xs hxs x hx => noLinD_data _ _ (h.nolin a b ha hb xs hxs x hx)
 
 /-- No cell of `xs` holds a task handle. -/
 def NoTaskIn (s : State) (xs : List Addr) : Prop :=

@@ -299,7 +299,7 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
       by_cases hne : c = a
       · subst hne; rw [hba] at hb; cases hb
       · rw [keepB c hc1 hne] at hb; rw [keepAt c hc1 hne b hb] at hxs
-        exact h.flat c b hc1 hb xs hxs y hy⟩
+        exact h.nolin c b hc1 hb xs hxs y hy⟩
   rotate_left 6
   · have hc1 := (hc c).mp hc'
     have hne : c ≠ a := fun e => by
@@ -580,7 +580,7 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
     by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_,
     fun a b ha hb xs hxs y hy => by
       rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
-      exact h.flat a b (hc a ha) hb xs hxs y hy⟩
+      exact h.nolin a b (hc a ha) hb xs hxs y hy⟩
   rotate_left 4
   · rw [cellId_congr (same a ha)] at hn
     exact Nat.lt_of_lt_of_le (h.lid a n (hc a ha) hn) hlz

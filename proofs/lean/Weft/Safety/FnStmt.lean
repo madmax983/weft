@@ -149,7 +149,7 @@ theorem own_keptSet {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     obtain ⟨h1, h2, h3⟩ := h.out a' b ha' hb
     have hne : b ≠ a := fun e => h1 (e ▸ ha)
     exact ⟨h1, h2, by rw [kept_keptSet s a b hne]; exact h3⟩,
-    h.capC, h.capB, h.csz, h.lid, h.luniq, h.flat⟩
+    h.capC, h.capB, h.csz, h.lid, h.luniq, h.nolin⟩
 
 /-- Setting the `kept` flag of the cell of a local that a closure aggregate of the body
 captures keeps the frame invariant. -/
@@ -563,7 +563,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
       · rcases List.mem_cons.mp hy' with rfl | hy'
         · rw [hSn] at hxs; cases hxs
         · rw [hSo y (hlo y (List.mem_append_right _ hy')) (hne y (List.mem_append_right _ hy'))] at hxs
-          exact hown.flat c y hc (hB ▸ hy') xs' hxs z hz
+          exact hown.nolin c y hc (hB ▸ hy') xs' hxs z hz
     · have hbx' : treeBufsO S.heap (2 * flatDepth + 1) os = some bx :=
         treeBufsO_congr _ _ _ _ _ hbx fun y hy =>
           hSo y (hlo y (List.mem_append_left _ hy)) (hne y (List.mem_append_left _ hy))
@@ -1244,7 +1244,7 @@ theorem ownLoose_kill {s : State} {a : Addr} {c : ClosureId} {cs os : List Addr}
     fun y hy xs hxs z hz => by
       have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
       rw [storeCell_heap] at hxs; simp [this] at hxs
-      exact h.flat a y ha (hB ▸ hy) xs hxs z hz⟩
+      exact h.nolin a y ha (hB ▸ hy) xs hxs z hz⟩
   · rw [storeCell_heap]
     have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
     simp [this]

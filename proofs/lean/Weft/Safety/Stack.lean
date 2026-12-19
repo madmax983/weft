@@ -121,11 +121,19 @@ def NoScopeTerm (bd : Body) : Prop :=
   ∀ (b : BlockId) (blk : Block) (sc : ScopeId) (d : Place) (n : BlockId) (u : Option BlockId),
     bd.blocks[b]? = some blk → blk.term.kind ≠ .Scope sc d n u
 
+/-- No block of body `bd` ends with a `Spawn` terminator (stage U1): a task that spawns
+needs a scope, and the unwinder of the first cut does not wait for the children of a
+scope. -/
+def NoSpawnTerm (bd : Body) : Prop :=
+  ∀ (b : BlockId) (blk : Block) (st : SpawnId) (sc t : Operand) (d : Option Place) (n : BlockId),
+    bd.blocks[b]? = some blk → blk.term.kind ≠ .Spawn st sc t d n
+
 /-- A body whose frames an unwinding of the first cut of step D drops (M9 step D part 3):
-its cleanup blocks are light, and each of its locals is plain. It makes no scope (M10
-part 2): the unwinder of the first cut does not wait for the children of a scope. -/
+its cleanup blocks are light, and the cell value of each of its locals has no linear id
+outside its buffers (`unwL`, stage U1). It makes no scope (M10 part 2) and spawns no
+task: the unwinder of the first cut does not wait for the children of a scope. -/
 def Abortable (tys : Tys) (bd : Body) : Prop :=
-  LightBody bd ∧ (∀ l, plainL tys bd l = true) ∧ NoScopeTerm bd
+  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ NoScopeTerm bd ∧ NoSpawnTerm bd
 
 /-- Each body of `B` is `Abortable` (M10 part 3). A `Fail` that no handler takes needs
 it (`FailOk`), and then no body of `B` makes a scope, so no task is a child of a scope. -/
@@ -137,12 +145,13 @@ def AtScope (env : Env) (g : Frame) : Prop :=
   ∃ bd blk sc d n u, env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
     blk.term.kind = .Scope sc d n u
 
-/-- The entry block of body `bd` ends with `Return`, and each body of `B` is `Abortable`
-(M9 step D part 4): a clause body of this form returns while its continuation is fresh,
-so the parked frames of the continuation unwind. -/
+/-- The entry block of body `bd` ends with `Return`, each body of `B` is `Abortable`, and
+the return local of `bd` is plain (M9 step D part 4): a clause body of this form returns
+while its continuation is fresh, so the parked frames of the continuation unwind. -/
 def RetAbort (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) : Prop :=
   (∃ blk, bd.blocks[bd.entry]? = some blk ∧ blk.term.kind = .Return) ∧
-    ∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable tys bd'
+    (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable tys bd') ∧
+    plainL tys bd bd.ret = true
 
 /-- A `perform` of the standard effect `Fail` (M9 step D part 3): no handler of the
 program takes the effect, so the root handler aborts the task. The text of the argument
@@ -3016,7 +3025,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
       refine store_own_inv h1 l b hbc k hkl hlsz v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.flat a y hca (hbA ▸ hy) xs
+        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
@@ -3077,7 +3086,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
       refine store_vec_inv h1 l b hbc e hel hlsz b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.flat a y hca (hbA ▸ hy) xs
+        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm

@@ -2312,6 +2312,31 @@ Steps:
 - U6. Cancel of a task (`abortTask .cancelled`) and the failure of a child of a scope
   (`scopeFailUnwind`).
 
+**As built (U1).** The cells of an unwinding can hold a `Vec`, an owning value with
+`Vec` parts and a closure (`UnwindVal.lean`):
+
+- `OwnInv.nolin` (was `flat`): the buffers of a cell hold elements with no linear id
+  (`NoLin`, which gives `Flat`). Each store into a buffer already had this: an element
+  of a `Vec` has a flat shape, and a flat shape has no `.lin` part.
+- `CellVal`: the case of an owning local is `ValOk k v` only (the `Flat` alternative had
+  one use, `storeOwn_inv`, which has `ValOk`).
+- `NoLinT`: no linear id, a `Vec` and a closure are opaque. `CellsNoLin` of `FrameU`
+  holds `NoLinT flatDepth`. `NoLinH h`: no linear id with the buffers and owned cells of
+  heap `h`. `noLinH_of_noLinT` goes from `NoLinT` and `treeBufs` with `OwnInv.nolin` to
+  `NoLinH`; `run_extractLinear_noLinH`: `extractLinear` stores each buffer and owned
+  cell back and takes nothing out. `run_extractLinear_cell` packs this for a cell of
+  `OwnInv`; `run_unwindFrame_free`, `run_unwindExit` and `unwindValue_U` use it.
+- `Abortable`: each local is `unwL` (not a task handle local, and its owning shape has
+  no linear struct, `VTy.linFree`; `cellVal_unw`), and no block ends with `Spawn`
+  (`NoSpawnTerm`, `noSpawnB`: before U1 a spawned closure local was not plain, and
+  `spawn_step` used that to show `¬ AllAbort`). `RetAbort` asks for a plain return local
+  of the clause body (`ClauseRet.lean` reads its kind).
+- Mutations mua-mue; m9w, m9y and m10i follow the new lines.
+
+Counts: 431 theorems; 816 bodies in the scalar fragment, 545 in the program fragment
+(194 with a call). The rest of the trial bound (548) is locals with a linear struct
+part (part 5 of step D: `on abort`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

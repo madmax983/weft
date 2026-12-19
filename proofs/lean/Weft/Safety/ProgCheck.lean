@@ -907,19 +907,34 @@ theorem noScopeB_sound {bd : Body} (h : noScopeB bd = true) : NoScopeTerm bd := 
   have := (Array.all_eq_true.mp h) b hlt
   rw [e] at this; cases this
 
+def notSpawnB : TermKind → Bool
+  | .Spawn .. => false
+  | _ => true
+
+/-- The check of `NoSpawnTerm`. -/
+def noSpawnB (bd : Body) : Bool := bd.blocks.all fun blk => notSpawnB blk.term.kind
+
+theorem noSpawnB_sound {bd : Body} (h : noSpawnB bd = true) : NoSpawnTerm bd := by
+  intro b blk st sc t d n hblk e
+  have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+  rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+  have := (Array.all_eq_true.mp h) b hlt
+  rw [e] at this; cases this
+
 /-- The check of `Abortable` for body `b`. -/
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
-  | some bd => lightBodyB bd && (List.range bd.locals.size).all (plainL tys bd) && noScopeB bd
+  | some bd => lightBodyB bd && (List.range bd.locals.size).all (unwL tys bd) && noScopeB bd &&
+      noSpawnB bd
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
     (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable tys bd := by
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  refine ⟨lightBodyB_sound h.1.1, fun l => ?_, noScopeB_sound h.2⟩
+  refine ⟨lightBodyB_sound h.1.1.1, fun l => ?_, noScopeB_sound h.1.2, noSpawnB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact h.1.2 l hl
-  · exact plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))
+  · exact h.1.1.2 l hl
+  · exact unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl)))
 
 /-- The entry block of body `cb` ends with `Return`. -/
 def isRetB (cb : Body) : Bool :=
@@ -931,13 +946,13 @@ def isRetB (cb : Body) : Bool :=
 
 /-- The check of `RetAbort` (M9 step D part 4). -/
 def retAbortB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
-  isRetB cb && bs.all (abortB env tys)
+  isRetB cb && bs.all (abortB env tys) && plainL tys cb cb.ret
 
 theorem retAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
     (h : retAbortB env tys bs cb = true) : RetAbort env tys (· ∈ bs) cb := by
   simp only [retAbortB, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨h1, h2⟩ := h
-  refine ⟨?_, fun b bd hB hb => abortB_sound (h2 b hB) hb⟩
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  refine ⟨?_, fun b bd hB hb => abortB_sound (h2 b hB) hb, h3⟩
   unfold isRetB at h1
   split at h1
   · rename_i blk hb

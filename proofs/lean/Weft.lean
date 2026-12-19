@@ -48,6 +48,7 @@ import Weft.Safety.OwnAgg
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return
+import Weft.Safety.UnwindVal
 import Weft.Safety.Unwind
 import Weft.Safety.UnwindInv
 import Weft.Safety.Fail

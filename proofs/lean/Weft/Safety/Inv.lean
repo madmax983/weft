@@ -225,7 +225,7 @@ function value of a function local, or a task
 handle of a task handle local (M10 part 3). -/
 def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
   NoLin v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨
-    (∃ k, ownOf tys bd l = some k ∧ (Flat v ∨ ValOk k v)) ∨
+    (∃ k, ownOf tys bd l = some k ∧ ValOk k v) ∨
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h) ∨
     (tskOf tys bd l = true ∧ ∃ t, v = .task t)
 
@@ -233,6 +233,36 @@ def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
 local: the value of its cell has no linear id (M9 step D). -/
 def plainL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
   (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l && !tskOf tys bd l
+
+mutual
+/-- A shape with no linear struct and no task handle in it (stage U1). A `Vec` part is
+allowed: the elements of a `Vec` have a flat shape, which has no linear struct. -/
+def VTy.linFree : VTy → Bool
+  | .tuple ks | .strct _ ks => linFrees ks
+  | .enm _ kss => linFreess kss
+  | .lin _ _ | .tsk _ => false
+  | _ => true
+def linFrees : List VTy → Bool
+  | [] => true
+  | k :: ks => k.linFree && linFrees ks
+def linFreess : List (List VTy) → Bool
+  | [] => true
+  | ks :: kss => linFrees ks && linFreess kss
+end
+
+/-- The cell value of local `l` of body `bd` has no linear id outside the buffers of its
+`Vec` parts (stage U1): `l` is not a task handle local, and its owning shape has no
+linear struct. The unwinder drops such a cell. -/
+def unwL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  !tskOf tys bd l && (match ownOf tys bd l with
+    | some k => k.linFree
+    | none => true)
+
+/-- A plain local is a local that the unwinder drops. -/
+theorem unwL_of_plainL {tys : Tys} {bd : Body} {l : LocalId} (h : plainL tys bd l = true) :
+    unwL tys bd l = true := by
+  simp only [plainL, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at h
+  simp [unwL, h.1.1.2, h.2]
 
 /-- A local with a scalar kind is plain. -/
 theorem plainL_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
@@ -244,10 +274,9 @@ theorem CellVal.notTask {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (ht : tskOf tys bd l = false) : ∀ t, v ≠ .task t := by
   intro t e
   subst e
-  rcases h with h | ⟨_, b, hb⟩ | ⟨k, hk, h | h⟩ | ⟨_, c, cs, os, e, he⟩ | ⟨h, -⟩
+  rcases h with h | ⟨_, b, hb⟩ | ⟨k, hk, h⟩ | ⟨_, c, cs, os, e, he⟩ | ⟨h, -⟩
   · simp [NoLin, NoLinD] at h
   · cases hb
-  · simp [Flat, Data] at h
   · have := (ownOf_spec hk).1
     cases k <;> simp [ValOk, VTy.isAgg] at h this
   · cases he
@@ -282,10 +311,9 @@ theorem CellVal.noLin {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
 theorem CellVal.flat' {tys : Tys} {bd : Body} {l : LocalId} {v : Val} {k : VTy}
     (h : CellVal tys bd l v) (hl : linOf tys bd l = some k) : Flat v := by
   have ho := (linOf_own hl).1
-  rcases h with h | ⟨h, _⟩ | ⟨k', hk, h | h⟩ | ⟨h, _⟩ | ⟨h, _⟩
+  rcases h with h | ⟨h, _⟩ | ⟨k', hk, h⟩ | ⟨h, _⟩ | ⟨h, _⟩
   · exact h.flat
   · rw [vecOf_of_own ho] at h; cases h
-  · exact h
   · rw [ho] at hk; cases hk; exact flat_of_linOf hl h
   · rw [fnOf_of_own ho] at h; cases h
   · rw [tskOf_of_own ho] at h; cases h

@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '  isRetB cb && bs.all (abortB env tys)\n'
+old = '  isRetB cb && bs.all (abortB env tys) && plainL tys cb cb.ret\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  isRetB cb\n'))
+p.write_text(s.replace(old, '  isRetB cb && plainL tys cb cb.ret\n'))

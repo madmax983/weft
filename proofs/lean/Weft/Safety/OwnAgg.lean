@@ -397,7 +397,7 @@ theorem loose_agg {s : State} {vs : List Val} {W : Val} {d : Nat} (hL : Loose s 
     Loose s [W] := by
   obtain ⟨bx, hbx, hn, hd', ho, hcp, -, hfl⟩ := hL
   have h1 : treeBufsL s.heap (2 * flatDepth + 1) vs = some bx :=
-    ownD_treeL s.heap treeDepth d _ vs bx hd hbx hfl (by omega)
+    ownD_treeL s.heap treeDepth d _ vs bx hd hbx hfl.flat (by omega)
   have h2 : treeBufs s.heap treeDepth W = some bx := by
     rw [show treeDepth = 2 * flatDepth + 1 + 1 by simp [treeDepth], hW]; exact h1
   have h3 : treeBufsL s.heap treeDepth [W] = some bx := by
@@ -539,7 +539,7 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases ex : x = l
     · subst ex
       rw [hb] at hx; cases hx
-      exact ⟨hk', w, hSb, .inr (.inr (.inl ⟨k, hk, .inr hw⟩))⟩
+      exact ⟨hk', w, hSb, .inr (.inr (.inl ⟨k, hk, hw⟩))⟩
     · exact ⟨hk', v, by rw [hcell x a hx ex]; exact hv, hcv⟩
   · intro x hx hn hvn hvr ho hf hkt hsct htkt
     have ne : x ≠ l := fun e' => by subst e'; rw [hk] at ho; cases ho

@@ -26,7 +26,7 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
     fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
-  exact ⟨v, hv, cellVal_plain hcv (hab.2.1 l)⟩
+  exact ⟨v, hv, cellVal_unw hcv (hab.2.1 l)⟩
 
 /-- A frame that waits is a frame of an unwinding. -/
 theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
@@ -63,7 +63,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .scope _ :: .code g :: ws, b, _, ⟨hw0, hsc, _, hc⟩, w, hw => by
     exfalso
     obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
-    exact (hab _ _ hw0.inB hbd).2.2 _ blk sc d n u hblk hk
+    exact (hab _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
   | .handle _ _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
@@ -103,7 +103,7 @@ theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
   obtain ⟨v, hv, hn⟩ := h.cells l a ha
   rcases hk l a ha with e | ⟨k, w, w', ⟨-, hfl⟩, -, hw', -, hok⟩
   · exact ⟨v, by rw [e]; exact hv, hn⟩
-  · exact ⟨w', hw', noLin_of_valOk' hok hfl⟩
+  · exact ⟨w', hw', noLinT_of_noLinD _ _ (noLin_of_valOk' hok hfl)⟩
 
 theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s s') :
     MarkU s' w := by

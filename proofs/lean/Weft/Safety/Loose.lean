@@ -157,7 +157,7 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
       rw [hs1 y fun e => hnc y hy (e ▸ hc)] at hxs
       rcases List.mem_append.mp hy with hy | hy
       · exact hfl y hy xs hxs
-      · exact h.flat c y hc (hB ▸ hy) xs hxs
+      · exact h.nolin c y hc (hB ▸ hy) xs hxs
     refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_⟩, hfl'⟩
     rotate_left 5
     · rw [linIds_snoc]
@@ -350,7 +350,7 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
     · exact absurd h2' ((hidc n (mem_linIds L j hj n h2)).2 b h1')
     · rw [ea, eb, linIds_inj L hids j j' hj hj' n h2 h2']
   · rcases memB a ha y hy with ⟨h1, hy1⟩ | ⟨j, hj, -, bs, -, hyb, hsub⟩
-    · rw [(hold y (h.out a y h1 hy1).2.1).1] at hxs; exact h.flat a y h1 hy1 xs hxs
+    · rw [(hold y (h.out a y h1 hy1).2.1).1] at hxs; exact h.nolin a y h1 hy1 xs hxs
     · have hyb' := hsub.subset hyb
       rw [hsame y hyb'] at hxs; exact hfl y hyb' xs hxs
   · rcases hc a ha with h1 | h2

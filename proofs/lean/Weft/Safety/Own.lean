@@ -146,7 +146,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
         rw [hb0]
         exact bufsAt_some (by rw [e1]; exact hv) hbs'
   have hflat : ∀ a' b, IsCell (storeCell s a x) a' → b ∈ bufsAt (storeCell s a x).heap a' →
-      ∀ xs, (storeCell s a x).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, Flat y := by
+      ∀ xs, (storeCell s a x).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, NoLin y := by
     intro a' b hc' hb xs hxs y hy
     have hc'' := (hc a').mp hc'
     have hbc : ¬ IsCell s b := by
@@ -158,7 +158,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     rw [e2] at hxs
     by_cases e : a' = a
     · subst e; rw [hbA] at hb; exact hfx b hb xs hxs y hy
-    · rw [(keep a' hc'' e).2] at hb; exact h.flat a' b hc'' hb xs hxs y hy
+    · rw [(keep a' hc'' e).2] at hb; exact h.nolin a' b hc'' hb xs hxs y hy
   refine ⟨?_, ?_, ?_, ?_, fun a' hc' => h.capC a' ((hc a').mp hc'), ?_,
     by simp only [storeCell, Array.size_set!]; exact h.csz, ?_, ?_, hflat⟩
   rotate_left 5
@@ -422,7 +422,7 @@ theorem own_cells {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'
     · rw [h0] at hna; cases hna
   · rw [hh] at hxs hb
     rcases hc a ha with ha | ⟨ha0, -, -, -⟩
-    · exact h.flat a b ha hb xs hxs y hy
+    · exact h.nolin a b ha hb xs hxs y hy
     · rw [nb a ha0] at hb; cases hb
   · rw [hh] at hv ⊢
     rcases hc a ha with ha | ⟨h0, -, -⟩
@@ -492,12 +492,12 @@ theorem own_alloc {s : State} {v : Val} (h : OwnInv s) (hv : Flat v)
           show (s.heap.push (some v)).size ≤ a; rw [Array.size_push]; exact hge'
         simp [bufsAt, Array.getElem?_eq_none this]
   have hflat : ∀ a b, IsCell (allocState s v) a → b ∈ bufsAt (allocState s v).heap a →
-      ∀ xs, (allocState s v).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, Flat y := by
+      ∀ xs, (allocState s v).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, NoLin y := by
     intro a b ha hb xs hxs
     have ha' := (hc a).mp ha
     rw [keep a ha'] at hb
     rw [hget b (h.out a b ha' hb).2.1] at hxs
-    exact h.flat a b ha' hb xs hxs
+    exact h.nolin a b ha' hb xs hxs
   refine ⟨fun a ha w hw => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_,
     fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, hflat⟩
@@ -568,12 +568,12 @@ theorem own_alloc_lt {s : State} {v : Val} (h : OwnInv s)
         simp [bufsAt, Array.getElem?_eq_none hge]
       exact absurd (hlt0 a ha) (Nat.not_lt.mpr hge)
   have hflat : ∀ a b, IsCell (allocState s v) a → b ∈ bufsAt (allocState s v).heap a →
-      ∀ xs, (allocState s v).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, Flat y := by
+      ∀ xs, (allocState s v).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, NoLin y := by
     intro a b ha hb xs hxs
     have ha' := (hc a).mp ha
     rw [keep a ha'] at hb
     rw [hget b (h.out a b ha' hb).2.1] at hxs
-    exact h.flat a b ha' hb xs hxs
+    exact h.nolin a b ha' hb xs hxs
   refine ⟨fun a ha w hw => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_,
     fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, hflat⟩
@@ -665,7 +665,7 @@ theorem own_freeCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
   · have hx0 := kb b hb hx
     have hne : x ≠ a := fun e => (h.out b x hb hx0).1 (e ▸ ha)
     rw [hget x hne] at hxs
-    exact h.flat b x hb hx0 xs hxs y hy
+    exact h.nolin b x hb hx0 xs hxs y hy
   · by_cases e : b = a
     · subst e; exact absurd hw (hnone w)
     · rw [hget b e] at hw
@@ -776,7 +776,7 @@ theorem own_capAlloc {s : State} {v : Val} (h : OwnInv s)
       capture := (allocState s v).capture.set! s.heap.size true } := by
   have h' := own_alloc_lt (v := v) h hlt0
   refine ⟨h'.tree, h'.nodup, h'.disj, h'.out, fun a ha => ?_, fun a b ha hb => ?_, ?_,
-    h'.lid, h'.luniq, h'.flat⟩
+    h'.lid, h'.luniq, h'.nolin⟩
   · show ((allocState s v).capture.set! s.heap.size true).getD a false = false
     rw [getD_set_other _ _ _ _ (Nat.ne_of_lt (hlt0 a ha))]; exact h'.capC a ha
   · show ((allocState s v).capture.set! s.heap.size true).getD b false = false
@@ -903,7 +903,7 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
     fun a b n ha hb hna hnb => ?_, fun a b ha hb xs hxs y hy => by
       obtain ⟨h1, hb1⟩ := sub a ha b hb
       rw [(hold b (h.out a b h1 hb1).2.1).1] at hxs
-      exact h.flat a b h1 hb1 xs hxs y hy⟩
+      exact h.nolin a b h1 hb1 xs hxs y hy⟩
   rotate_left 5
   · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
     · obtain ⟨ha', e⟩ := oldI a ha hlt
@@ -1012,7 +1012,7 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_, ?_, ?_,
     fun a b ha hb xs hxs y hy => by
       rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
-      exact h.flat a b (hc a ha) hb xs hxs y hy⟩
+      exact h.nolin a b (hc a ha) hb xs hxs y hy⟩
   · have ha' := hc a ha
     rw [same a ha] at hv
     rcases h.treeC a ha' v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩

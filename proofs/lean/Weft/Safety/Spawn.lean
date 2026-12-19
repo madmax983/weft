@@ -842,7 +842,6 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
             rw [ePcur, show Q.cur = s.cur from hQ1cur] at hj
             exact mem_taskFrames.mpr ⟨j, hj, x, hx, hwx⟩), l, hl⟩)
   · intro haa
-    have := (haa f.body bd hB hb).2.1 x
-    simp [plainL, hfx] at this
+    exact (haa f.body bd hB hb).2.2.2 f.block blk _ _ _ _ _ hblk hkd
 
 end Weft.Safety

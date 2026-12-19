@@ -88,7 +88,7 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
     have ne : a ≠ b := fun e => hn c hc (e ▸ hb)
     rw [storeCell_heap] at hxs
     simp only [ne] at hxs
-    exact h.flat c b hc hb xs hxs
+    exact h.nolin c b hc hb xs hxs
   · rw [(keep c hc).1] at hv
     rcases h.treeC c hc v hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     rotate_left

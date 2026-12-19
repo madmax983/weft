@@ -200,10 +200,12 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hb] at hb'; cases hb'
     rw [hblk] at hblk'; cases hblk'
     exact e
-  have hab : ∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable tys bd' := by
+  have hab : (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable tys bd') ∧
+      plainL tys bd bd.ret = true := by
     rcases hra with ⟨blk2, i02, kl, arg, l, n, u, hblk2, -, hterm, -⟩ | ⟨-, hab⟩
     · rw [← hent, hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
     · exact hab
+  obtain ⟨hab, hpr0⟩ := hab
   have hfrag := (frag_unique hP f.body bd hB hb).1
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
@@ -223,7 +225,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hvg, hBg, hwog, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hwg0
   rw [he] at hb; cases hb
-  have hpr := (hab _ _ hB he).2.1 bd.ret
+  have hpr := hpr0
   simp only [plainL, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at hpr
   obtain ⟨kv, hkcb, hkl⟩ : ∃ kv, kindOf tys bd bd.ret = some kv ∧ kindOf tys bdg l = some kv := by
     rcases hro with h | ⟨e, hecb, -⟩ | ⟨k1, hkcb, -⟩ | ⟨hkcb, -⟩ | ⟨k1, hkcb, -⟩

@@ -8,6 +8,7 @@ frame whose cells hold no linear id and that owns no closure cell ends the frame
 `Return` does (`popState`), and the unwinding below it gets no value.
 -/
 import Weft.Safety.Return
+import Weft.Safety.UnwindVal
 
 namespace Weft.Safety
 
@@ -59,7 +60,7 @@ theorem run_unwindExit (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Lis
     (hfr : s.frames = .code f :: .unwind fs ab after pre kids :: ws)
     (hb : env.prog.bodies[f.body]? = some bd) (hfo : f.owned = []) (hown : OwnInv s)
     (hc : ∀ a ∈ ownList s bd f, IsCell s a) (hnd : (ownList s bd f).Nodup)
-    (hnl : ∀ a ∈ ownList s bd f, ∀ v, s.heap[a]? = some (some v) → NoLin v) :
+    (hnl : ∀ a ∈ ownList s bd f, ∀ v, s.heap[a]? = some (some v) → NoLinT flatDepth v) :
     StateT.run (ExceptT.run (execTerm env bd .UnwindExit)) s =
       (.ok (), popState s bd f (.unwind fs ab after pre kids :: ws)) := by
   have ht : TopIs s f := ⟨_, hfr⟩
@@ -71,7 +72,7 @@ theorem run_unwindExit (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Lis
   simp only [hol, List.append_nil]
   rw [run_forIn_rest_acc _ _ _ (fun a t => dropState s.heap t a)
     (fun ys t => (∀ a ∈ ys, IsCell s a) ∧ ys.Nodup ∧ DropRest s t ys ∧
-      ∀ a ∈ ys, ∀ v, s.heap[a]? = some (some v) → NoLin v) ?_ ?_
+      ∀ a ∈ ys, ∀ v, s.heap[a]? = some (some v) → NoLinT flatDepth v) ?_ ?_
     { s with frames := .unwind fs ab after pre kids :: ws }
     ⟨hc, hnd, fun a _ => ⟨rfl, fun _ _ => rfl⟩, hnl⟩]
   rotate_left
@@ -80,11 +81,11 @@ theorem run_unwindExit (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Lis
     simp only [run_bind, run_get]
     split
     · rename_i v hv
-      have hnv : NoLin v := hnl a (List.mem_cons_self ..) v (ht ▸ hv)
+      have hnv : NoLinT flatDepth v := hnl a (List.mem_cons_self ..) v (ht ▸ hv)
       obtain ⟨hbt, hnd'⟩ := dropCell_free s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
         hnv.notTask
-      simp only [extractLinear, run_bind,
-        run_extractLinear_noLin flatDepth deepFuel v t hnv (by decide),
+      simp only [run_bind,
+        run_extractLinear_cell hown (hsub a (List.mem_cons_self ..)) hv ht hsame hnv,
         run_dropVal_free v t _ hbt hnd', List.contains_nil, Bool.not_false, ↓reduceIte,
         run_free, List.append_nil]
       rfl

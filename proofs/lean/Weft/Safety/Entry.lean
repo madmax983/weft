@@ -978,7 +978,7 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
     · exact .inl (by simp [NoLin, NoLinD])
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
-  · exact .inr (.inr (.inl ⟨k, hk, .inr hv⟩))
+  · exact .inr (.inr (.inl ⟨k, hk, hv⟩))
 
 /-- The value of a cell of a new frame is not a task handle (M10 part 3). -/
 theorem ArgR.notTask {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
