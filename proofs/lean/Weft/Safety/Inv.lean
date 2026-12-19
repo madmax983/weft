@@ -2854,13 +2854,12 @@ theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow 
 theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 :=
   ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩
 
-/-- The linear part of the footprint of frame `f` (M8): each live linear record stays
-live, or no cell of a frame below `f` holds its id (a cell that is not a cell of `f`
-and not in `O`). A `Consume` in `f` ends the record of an id that only a cell of `f`
-holds. -/
+/-- The linear part of the footprint of frame `f` (M8): each linear record stays, or no
+cell of a frame below `f` holds its id (a cell that is not a cell of `f` and not in `O`).
+A `Consume` in `f` ends the record of an id that only a cell of `f` holds. -/
 def LinFoot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
-  ∀ (n : Nat) (oa : Bool), s.lins[n]? = some (LinSt.live, oa) →
-    s'.lins[n]? = some (LinSt.live, oa) ∨
+  ∀ (n : Nat) (e : LinSt × Bool), s.lins[n]? = some e →
+    s'.lins[n]? = some e ∨
     ∀ w ∈ s.frames.tail ++ parkFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
       b < s.heap.size → (∀ l' : LocalId, l' ∉ f.lent → f.cells[l']? ≠ some (some b)) → ¬ O b →
       cellId s.heap b ≠ some n

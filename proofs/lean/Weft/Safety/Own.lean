@@ -71,11 +71,11 @@ theorem linLive_of_eq {s s' : State} {v : Val} (e : s'.lins = s.lins) (h : LinLi
     LinLive s' v := by
   intro n hn; rw [e]; exact h n hn
 
-/-- The value in cell `a` stays live from `s` to `s'` (M8): the live record of its linear
-id stays, with its flag (U5f.4b). -/
+/-- The value in cell `a` keeps its linear record from `s` to `s'` (M8): the record of its
+linear id stays, with its state and its flag (U5f.4b, U5f.4d). -/
 def LinKeepAt (s s' : State) (a : Addr) : Prop :=
-  ∀ v, s.heap[a]? = some (some v) → ∀ n oa, linIdOf v = some n →
-    s.lins[n]? = some (.live, oa) → s'.lins[n]? = some (.live, oa)
+  ∀ v, s.heap[a]? = some (some v) → ∀ n (e : LinSt × Bool), linIdOf v = some n →
+    s.lins[n]? = some e → s'.lins[n]? = some e
 
 theorem linKeepAt_of_eq {s s' : State} {a : Addr} (e : s'.lins = s.lins) : LinKeepAt s s' a :=
   fun _ _ _ _ _ h => by rw [e]; exact h
@@ -83,7 +83,7 @@ theorem linKeepAt_of_eq {s s' : State} {a : Addr} (e : s'.lins = s.lins) : LinKe
 theorem LinKeepAt.live {s s' : State} {a : Addr} {v : Val} (h : LinKeepAt s s' a)
     (hv : s.heap[a]? = some (some v)) (hl : LinLive s v) : LinLive s' v := fun n hn => by
   obtain ⟨oa, e⟩ := hl n hn
-  exact ⟨oa, h v hv n oa hn e⟩
+  exact ⟨oa, h v hv n (.live, oa) hn e⟩
 
 /-- A value of a flat shape has no linear id: a linear struct shape is not flat. -/
 theorem linIdOf_flat {k : VTy} {v : Val} (hk : k.flat) (h : ValOk k v) : linIdOf v = none := by

@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '  | some bd => lightBodyB bd && (List.range bd.locals.size).all (unwL tys bd) && noScopeB bd &&\n      noSpawnB bd\n'
+old = '      noScopeB bd && noSpawnB bd\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  | some bd => lightBodyB bd && (List.range bd.locals.size).all (unwL tys bd) && noScopeB bd &&\n      true\n'))
+p.write_text(s.replace(old, '      noScopeB bd && true\n'))

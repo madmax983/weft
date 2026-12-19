@@ -483,8 +483,26 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
     match bs.find? (fun b => !Weft.Safety.abortB env tys b) with
     | some b => match env.prog.bodies[b]? with
       | some cb =>
+        let bad := (List.range cb.locals.size).find? fun l =>
+          !(Weft.Safety.unwL tys cb l || Weft.Safety.linAbB env tys cb l)
         let w := if !Weft.Safety.lightBodyB cb then "light"
-          else if !(List.range cb.locals.size).all (Weft.Safety.unwL tys cb) then "unwL"
+          else if let some l := bad then (match Weft.Safety.ownOf tys cb l with
+            | some (.lin a ks) =>
+              if Weft.Safety.tskOf tys cb l then "unwL: task"
+              else if !decide (Weft.Safety.VTy.strct a ks).flat then "unwL: linear with fields not flat"
+              else match Weft.Safety.onAbFnOf env a with
+                | none => "unwL: linear with no on abort"
+                | some ob => match env.prog.bodies[ob]? with
+                  | none => "unwL: on abort body"
+                  | some ocb =>
+                    if !Weft.Safety.entryOkB env ob ocb then "unwL: on abort entry"
+                    else if let some blk := ocb.blocks.toList.find?
+                        (fun blk => !Weft.Safety.leafTB blk.term.kind) then
+                      s!"unwL: on abort not leaf (term {termName blk.term.kind})"
+                    else if Weft.Safety.envSizeB env.tys ocb != 0 then "unwL: on abort env"
+                    else "unwL: on abort param or ret"
+            | some _ => "unwL: owning shape"
+            | none => "unwL: task")
           else if !Weft.Safety.noScopeB cb then "scope" else "spawn"
         let fh := if failHandled env then ", Fail has a handler" else ""
         return s!"with_timeout: a body can not abort ({w}){fh}"

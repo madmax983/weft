@@ -336,7 +336,7 @@ def LinV (env : Env) (s : State) (v : Val) : Prop :=
 theorem LinV.keep {env : Env} {s s' : State} {v : Val} {c : Addr} (h : LinV env s v)
     (hl : LinKeepAt s s' c) (hv : s.heap[c]? = some (some v)) : LinV env s' v := by
   obtain ⟨a, fs, n, ks, rfl, hf, hks, hn, hg⟩ := h
-  exact ⟨a, fs, n, ks, rfl, hf, hks, hl _ hv n true rfl hn, hg⟩
+  exact ⟨a, fs, n, ks, rfl, hf, hks, hl _ hv n (.live, true) rfl hn, hg⟩
 
 theorem LinV.of_eq {env : Env} {s s' : State} {v : Val} (h : LinV env s v)
     (e : s'.lins = s.lins) : LinV env s' v := by
@@ -351,8 +351,46 @@ theorem LinV.notTask {env : Env} {s : State} {v : Val} (h : LinV env s v) : ∀ 
   obtain ⟨a, fs, n, ks, rfl, -⟩ := h
   intro t e; cases e
 
-theorem cellU_notTask {env : Env} {s : State} {v : Val} (h : NoLinT flatDepth v ∨ LinV env s v) :
-    ∀ t, v ≠ .task t := h.elim NoLinT.notTask LinV.notTask
+/-- A linear value whose record is not live (U5f.4d): the body consumed it, and the cell
+keeps the struct. Its fields have no linear id, so the unwinder drops it and finds
+nothing. -/
+def DeadV (s : State) (v : Val) : Prop :=
+  ∃ a fs n st, v = .strct a fs (some n) ∧ NoLin (.strct a fs none) ∧
+    s.lins[n]? = some (st, true) ∧ st ≠ .live
+
+theorem DeadV.of_eq {s s' : State} {v : Val} (h : DeadV s v) (e : s'.lins = s.lins) :
+    DeadV s' v := by
+  obtain ⟨a, fs, n, st, rfl, hf, hn, hst⟩ := h
+  exact ⟨a, fs, n, st, rfl, hf, by rw [e]; exact hn, hst⟩
+
+theorem DeadV.keep {s s' : State} {v : Val} {c : Addr} (h : DeadV s v)
+    (hl : LinKeepAt s s' c) (hv : s.heap[c]? = some (some v)) : DeadV s' v := by
+  obtain ⟨a, fs, n, st, rfl, hf, hn, hst⟩ := h
+  exact ⟨a, fs, n, st, rfl, hf, hl _ hv n (st, true) rfl hn, hst⟩
+
+theorem DeadV.flat {s : State} {v : Val} (h : DeadV s v) : Flat v := by
+  obtain ⟨a, fs, n, st, rfl, hf, -⟩ := h
+  exact flat_strct_id hf.flat
+
+theorem DeadV.notTask {s : State} {v : Val} (h : DeadV s v) : ∀ t, v ≠ .task t := by
+  obtain ⟨a, fs, n, st, rfl, -⟩ := h
+  intro t e; cases e
+
+/-- The value of a cell of an unwinding keeps its kind when the linear table stays. -/
+theorem cellU_of_eq {env : Env} {s s' : State} {v : Val}
+    (h : NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) (e : s'.lins = s.lins) :
+    NoLinT flatDepth v ∨ LinV env s' v ∨ DeadV s' v :=
+  h.imp id (Or.imp (LinV.of_eq · e) (DeadV.of_eq · e))
+
+/-- The value of a cell of an unwinding keeps its kind when the cell keeps its linear
+record. -/
+theorem cellU_keep {env : Env} {s s' : State} {v : Val} {c : Addr}
+    (h : NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) (hl : LinKeepAt s s' c)
+    (hv : s.heap[c]? = some (some v)) : NoLinT flatDepth v ∨ LinV env s' v ∨ DeadV s' v :=
+  h.imp id (Or.imp (·.keep hl hv) (·.keep hl hv))
+
+theorem cellU_notTask {env : Env} {s : State} {v : Val} (h : NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) :
+    ∀ t, v ≠ .task t := h.elim NoLinT.notTask (·.elim LinV.notTask DeadV.notTask)
 
 /-- A value on the abort list of an unwinding (U5f.4): a flat struct with a linear id of a
 type whose `on abort` function the unwinder can run. Its record is aborted. -/
@@ -412,10 +450,11 @@ theorem unwList_cons_code (g : Frame) (rest : List SFrame) :
 
 /-- Each cell of frame `f` has a value with no linear id outside its buffers (stage U1:
 a `Vec`, an owning value with `Vec` parts or a closure is allowed), or a linear value of
-`LinV` (U5f.4b); a lent cell holds no linear value. -/
+`LinV` (U5f.4b), or a consumed linear value of `DeadV` (U5f.4d); a lent cell holds no
+linear value. -/
 def CellsU (env : Env) (s : State) (f : Frame) : Prop :=
   ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-    ∃ v, s.heap[a]? = some (some v) ∧ (NoLinT flatDepth v ∨ LinV env s v) ∧
+    ∃ v, s.heap[a]? = some (some v) ∧ (NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) ∧
       (l ∈ f.lent → NoLinT flatDepth v)
 
 /-- A code frame of an unwinding (M9 step D part 2): its body has light cleanup blocks,

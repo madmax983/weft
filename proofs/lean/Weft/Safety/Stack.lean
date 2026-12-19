@@ -137,12 +137,21 @@ def NoSpawnTerm (bd : Body) : Prop :=
   ∀ (b : BlockId) (blk : Block) (st : SpawnId) (sc t : Operand) (d : Option Place) (n : BlockId),
     bd.blocks[b]? = some blk → blk.term.kind ≠ .Spawn st sc t d n
 
-/-- A body whose frames an unwinding of the first cut of step D drops (M9 step D part 3):
-its cleanup blocks are light, and the cell value of each of its locals has no linear id
-outside its buffers (`unwL`, stage U1). It makes no scope (M10 part 2) and spawns no
-task: the unwinder of the first cut does not wait for the children of a scope. -/
-def Abortable (_env : Env) (tys : Tys) (bd : Body) : Prop :=
-  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ NoScopeTerm bd ∧ NoSpawnTerm bd
+/-- Local `l` of body `bd` is linear, of a type with an `on abort` function that the
+unwinder can run, and with flat fields (U5f.4d). Its cell holds a linear value that the
+unwinder aborts (`LinV`), a consumed one that it drops (`DeadV`), or no linear value. -/
+def LinAbL (env : Env) (tys : Tys) (bd : Body) (l : LocalId) : Prop :=
+  ∃ a ks, ownOf tys bd l = some (.lin a ks) ∧ tskOf tys bd l = false ∧ (VTy.strct a ks).flat ∧
+    OnAbGood env a ks
+
+/-- A body whose frames an unwinding drops (M9 step D part 3): its cleanup blocks are
+light, and the cell value of each of its locals has no linear id outside its buffers
+(`unwL`, stage U1), or the local is linear with an `on abort` function (`LinAbL`, U5f.4d).
+It makes no scope (M10 part 2) and spawns no task: the unwinder does not wait for the
+children of a scope. -/
+def Abortable (env : Env) (tys : Tys) (bd : Body) : Prop :=
+  LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l) ∧ NoScopeTerm bd ∧
+    NoSpawnTerm bd
 
 /-- Each body of `B` is `Abortable` (M10 part 3). A `Fail` that no handler takes needs
 it (`FailOk`), and then no body of `B` makes a scope, so no task is a child of a scope. -/
@@ -1127,7 +1136,8 @@ theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
   refine ⟨h.body, h.noRegion, h.owned, fun l a ha => ?_, h.distinct, h.lent⟩
   obtain ⟨v, hv, hn, hln⟩ := h.cells l a ha
   rcases hk l a ha with e | ⟨k, w, w', ⟨-, hfl⟩, -, hw', -, hok⟩
-  · exact ⟨v, by rw [e]; exact hv, hn.imp id (fun h => h.keep (hl l a ha) hv), hln⟩
+  · exact ⟨v, by rw [e]; exact hv, hn.imp id (Or.imp (fun h => h.keep (hl l a ha) hv)
+      (fun h => h.keep (hl l a ha) hv)), hln⟩
   · have hx := noLinT_of_noLinD _ _ (noLin_of_valOk' hok hfl)
     exact ⟨w', hw', .inl hx, fun _ => hx⟩
 

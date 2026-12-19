@@ -26,7 +26,31 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
     fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
-  exact ⟨v, hv, .inl (cellVal_unw hcv (hab.2.1 l)), fun _ => cellVal_unw hcv (hab.2.1 l)⟩
+  have hnl : l ∉ f.lent := fun hl => by
+    have := (hinv.lent l hl).1
+    rw [hab.1.noUp l] at this; cases this
+  refine ⟨v, hv, ?_, fun hl => absurd hl hnl⟩
+  rcases hab.2.1 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩
+  · exact .inl (cellVal_unw hcv hu)
+  rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
+  · exact .inl (noLinT_of_noLinD _ _ h)
+  · exact .inl (by simp [NoLinT])
+  · rw [hk] at hk'; cases hk'
+    cases v with
+    | strct x' fs id =>
+      obtain ⟨rfl, hks⟩ := hv'
+      have hnl0 : NoLin (.strct x' fs none) := noLin_of_valOk' (k := .strct x' ks) ⟨rfl, rfl, hks⟩ hfl
+      cases id with
+      | none => exact .inl (noLinT_of_noLinD _ _ hnl0)
+      | some n =>
+        obtain ⟨st, hst⟩ := hinv.own.lflag a n (isCell_top hinv.top ha) (by rw [cellId_some hv]; rfl)
+        by_cases hl : st = .live
+        · subst hl
+          exact .inr (.inl ⟨x', fs, n, ks, rfl, flat_strct_id hnl0.flat, hks, hst, hg⟩)
+        · exact .inr (.inr ⟨x', fs, n, st, rfl, hnl0, hst, hl⟩)
+    | _ => exact hv'.elim
+  · exact .inl (by simp [NoLinT])
+  · rw [htk] at ht; cases ht
 
 /-- A frame that waits is a frame of an unwinding. -/
 theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
@@ -219,7 +243,7 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
       rw [hh]
       obtain ⟨v, hv, hn, hln⟩ := hf.cells l a ha
-      exact ⟨v, hv, hn.imp id (LinV.of_eq · hl), hln⟩
+      exact ⟨v, hv, cellU_of_eq hn hl, hln⟩
     · exact .inr (hm.keep hct)
 
 /-- `UnwInvR` in a state with the same frames, heap, tables and continuations up to

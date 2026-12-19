@@ -164,8 +164,8 @@ theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent⟩
 
 /-- A push to the linear table keeps each live record. -/
-theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat) (oa : Bool)
-    (h : t[n]? = some (.live, oa)) : (t.push x)[n]? = some (.live, oa) := by
+theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat) (oa : LinSt × Bool)
+    (h : t[n]? = some oa) : (t.push x)[n]? = some oa := by
   rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_getElem? h), h]
 
 /-- A store of data to the cell of an owning local keeps the good references. -/
@@ -290,7 +290,7 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   have hinv1 := inv_lins hinv (s.lins.push (.live, true)) (linsUp_push s _)
     fun _ _ _ _ _ _ _ h n hn => by
       obtain ⟨oa', h'⟩ := h n hn
-      exact ⟨oa', lins_push_keep _ _ n oa' h'⟩
+      exact ⟨oa', lins_push_keep _ _ n _ h'⟩
   obtain ⟨a, ha⟩ := hinv1.cell l hcl
   obtain ⟨-, old, hold, hcv⟩ := hinv1.live l a ha
   have hfo : Flat old := hcv.flat' hk
@@ -404,8 +404,8 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       run_evalPlace_local s f l a 99999 hinv.top (plain_of_inv hinv ha), run_load s a _ hv, run_get,
       hn, run_modify]
     -- A live id other than `n` stays live.
-    have hkeep : ∀ m oa', m ≠ n → s.lins[m]? = some (LinSt.live, oa') →
-        (s.lins.set! n (LinSt.consumed, oa))[m]? = some (LinSt.live, oa') := by
+    have hkeep : ∀ m (e : LinSt × Bool), m ≠ n → s.lins[m]? = some e →
+        (s.lins.set! n (LinSt.consumed, oa))[m]? = some e := by
       intro m oa' hne h
       simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
       simp [Ne.symm hne, h]
@@ -421,7 +421,7 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
           hca (by rw [cellId_some hv']; exact hm) hcan
         subst haa
         exact hl'l (hinv.distinct l' l a' ha' ha)
-      exact ⟨oa', hkeep m oa' hne h⟩
+      exact ⟨oa', hkeep m _ hne h⟩
     · intro m oa' h
       by_cases hne : m = n
       · subst hne

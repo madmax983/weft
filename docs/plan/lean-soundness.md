@@ -2918,6 +2918,32 @@ step changes it after. The steps:
   Mutations `muu` (`lightBodyB` does not check upvar locals) and `muv` (`onAbsB` does not
   need the function in the set).
 
+**As built (U5f.4d, 2026-12-19).** `Abortable` allows a linear local of `LinAbL`: its
+shape is `.lin a ks`, the shape `.strct a ks` is flat, it is not a task handle local, and
+type `a` has an `on abort` function of `OnAbGood`. The check is `linAbB` with `onAbGoodB`
+(`ProgCheck.lean`).
+
+- A consumed linear value stays in its cell: `Consume` marks the record and does not
+  change the cell, and the init state forgets the local, so `FrameInv` says nothing about
+  the record. The unwinder drops such a value (`extractLinear` does not take a struct whose
+  record is not live). So `CellsU` has a third case `DeadV` (a struct with a record that
+  is not live, whose fields have no linear id), and `foundAt` reads the record state
+  (`run_extractLinear_dead`, `cell_extract_drop`, `liveIds_found`).
+- `frameInv_U` splits on the record that `OwnInv.lflag` gives: live gives `LinV`, not live
+  gives `DeadV`; a value with no id gives `NoLinT`.
+- `DeadV` must stay true over the steps of the frames above. So `LinKeepAt` and `LinFoot`
+  now keep each record of a cell (any state, not only live ones). The proofs did not
+  change: a step changes only the record of a value of its own frame (`Consume`, abort)
+  or adds a record.
+- Mutations: `muw` (`linAbB` does not check flat fields), `mux` (`onAbGoodB` does not check
+  a leaf body), `muy` (`foundAt` finds a consumed value).
+- Yield: unchanged (816 / 545). The 9 `with_timeout` calls that stop at a linear local
+  now stop at its `on abort` function: each of them performs (`Clock.now`) and most
+  sleep, so the body is not a leaf (`weftir pwhy`: "on abort not leaf (term perform)").
+  A trial that skips `LeafB` gives 553. These are the programs of the interrupt tests,
+  which test deferral while an `on abort` function waits. Next (U5f.6): an `on abort`
+  frame that is not a leaf, i.e. a frame of `B` that waits on top of an unwinding.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

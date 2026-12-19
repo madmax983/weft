@@ -46,15 +46,51 @@ theorem run_extractLinear_lin {t : State} {a : AdtId} {fs : List Val} {n : Nat} 
     rfl
   exact this 99999
 
-/-- The value that the unwinder finds in the cell at `a` of heap `h`: a struct with a
-linear id, or nothing. -/
-def foundAt (h : Array (Option Val)) (a : Addr) : List Val :=
-  match h[a]? with
-  | some (some (.strct x fs (some n))) => [.strct x fs (some n)]
+/-- The extraction of a linear struct whose record is not live and whose fields have no
+linear id (U5f.4d): nothing is found, and the value stays. -/
+theorem run_extractLinear_dead {t : State} {a : AdtId} {fs : List Val} {n : Nat} {st : LinSt}
+    {fl : Bool} (hl : t.lins[n]? = some (st, fl)) (hst : st ≠ .live)
+    (hf : NoLin (.strct a fs none)) :
+    StateT.run (ExceptT.run (extractLinear (.strct a fs (some n)))) t =
+      (.ok (.strct a fs (some n), []), t) := by
+  have hb : (some st == some LinSt.live) = false := by
+    cases st <;> first | rfl | exact absurd rfl hst
+  have key : ∀ f, flatDepth < f + 1 →
+      StateT.run (ExceptT.run (extractLinear.go (f + 1) (.strct a fs (some n)))) t =
+        (.ok (.strct a fs (some n), []), t) := by
+    intro f hlt
+    have hn := run_extractLinear_noLin flatDepth (f + 1) _ t hf hlt
+    simp only [extractLinear.go] at hn ⊢
+    simp only [run_bind, run_get, hl, Option.map_some, hb, Bool.false_eq_true, ↓reduceIte] at hn ⊢
+    revert hn
+    generalize (ExceptT.run (forIn fs ((#[] : Array Val), ([] : List Val)) fun x __s => do
+      let __x ← extractLinear.go f x
+      pure (ForInStep.yield (__s.fst.push __x.fst, __s.snd ++ __x.snd)))).run t = R
+    rcases R with ⟨_ | p, s'⟩
+    · intro h; cases h
+    · change ((Except.ok (Val.strct a p.1.toList none, p.2), s') : Except _ _ × State) = _ →
+        ((Except.ok (Val.strct a p.1.toList (some n), p.2), s') : Except _ _ × State) = _
+      intro h
+      simp only [Prod.mk.injEq, Except.ok.injEq, Val.strct.injEq, true_and, and_true] at h ⊢
+      exact h
+  exact key (deepFuel - 1) (by decide)
+
+theorem eq_live_of_beq {o : Option LinSt} (h : (o == some LinSt.live) = true) :
+    o = some .live := by
+  rcases o with _ | st
+  · cases h
+  · cases st <;> first | rfl | cases h
+
+/-- The value that the unwinder finds in the cell at `a` of state `S`: a struct with a
+live linear id, or nothing (a struct whose record is not live is dropped, U5f.4d). -/
+def foundAt (S : State) (a : Addr) : List Val :=
+  match S.heap[a]? with
+  | some (some (.strct x fs (some n))) =>
+    if S.lins[n]?.map (·.1) == some LinSt.live then [.strct x fs (some n)] else []
   | _ => []
 
-theorem foundAt_noLin {h : Array (Option Val)} {a : Addr} {v : Val}
-    (hv : h[a]? = some (some v)) (hn : NoLinT flatDepth v) : foundAt h a = [] := by
+theorem foundAt_noLin {S : State} {a : Addr} {v : Val}
+    (hv : S.heap[a]? = some (some v)) (hn : NoLinT flatDepth v) : foundAt S a = [] := by
   unfold foundAt; rw [hv]
   cases v with
   | strct x fs l =>
@@ -62,22 +98,30 @@ theorem foundAt_noLin {h : Array (Option Val)} {a : Addr} {v : Val}
     subst this; rfl
   | _ => rfl
 
-theorem foundAt_lin {env : Env} {s : State} {h : Array (Option Val)} {a : Addr} {v : Val}
-    (hv : h[a]? = some (some v)) (hl : LinV env s v) : foundAt h a = [v] := by
-  obtain ⟨x, fs, n, ks, rfl, -⟩ := hl
-  unfold foundAt; rw [hv]
+theorem foundAt_lin {env : Env} {S : State} {a : Addr} {v : Val}
+    (hv : S.heap[a]? = some (some v)) (hl : LinV env S v) : foundAt S a = [v] := by
+  obtain ⟨x, fs, n, ks, rfl, -, -, hn, -⟩ := hl
+  unfold foundAt; rw [hv]; simp only [hn, Option.map_some]; rfl
 
-theorem foundAt_none {h : Array (Option Val)} {a : Addr} (hv : ∀ v, h[a]? ≠ some (some v)) :
-    foundAt h a = [] := by
+theorem foundAt_dead {S : State} {a : Addr} {v : Val}
+    (hv : S.heap[a]? = some (some v)) (hd : DeadV S v) : foundAt S a = [] := by
+  obtain ⟨x, fs, n, st, rfl, -, hn, hst⟩ := hd
+  unfold foundAt; rw [hv]
+  have : (some st == some LinSt.live) = false := by
+    cases st <;> first | rfl | exact absurd rfl hst
+  simp only [hn, Option.map_some, this]; rfl
+
+theorem foundAt_none {S : State} {a : Addr} (hv : ∀ v, S.heap[a]? ≠ some (some v)) :
+    foundAt S a = [] := by
   unfold foundAt
-  cases e : h[a]? with
+  cases e : S.heap[a]? with
   | none => rfl
   | some o =>
     cases o with
     | none => rfl
     | some v => exact absurd e (hv v)
 
-theorem foldl_append_found (h : Array (Option Val)) (xs : List Addr) (b : List Val) :
+theorem foldl_append_found (h : State) (xs : List Addr) (b : List Val) :
     xs.foldl (fun b a => b ++ foundAt h a) b = b ++ xs.flatMap (foundAt h) := by
   induction xs generalizing b with
   | nil => simp
@@ -218,8 +262,8 @@ which frees nothing. -/
 theorem cell_extract_drop {env : Env} {S t : State} {a : Addr} {v : Val} (hown : OwnInv S)
     (hc : IsCell S a) (hv : t.heap[a]? = some (some v)) (ht : t.heap[a]? = S.heap[a]?)
     (hsame : SameAt S.heap t.heap (bufsAt S.heap a)) (hl : t.lins = S.lins)
-    (hu : NoLinT flatDepth v ∨ LinV env S v) :
-    ∃ r, StateT.run (ExceptT.run (extractLinear v)) t = (.ok (r, foundAt S.heap a), t) ∧
+    (hu : NoLinT flatDepth v ∨ LinV env S v ∨ DeadV S v) :
+    ∃ r, StateT.run (ExceptT.run (extractLinear v)) t = (.ok (r, foundAt S a), t) ∧
       StateT.run (ExceptT.run (dropVal r)) t = (.ok (), (dropAt S.heap a).foldl freeState t) := by
   have hv0 : S.heap[a]? = some (some v) := ht ▸ hv
   rcases hu with hn | hlv
@@ -227,42 +271,57 @@ theorem cell_extract_drop {env : Env} {S t : State} {a : Addr} {v : Val} (hown :
     refine ⟨v, ?_, run_dropVal_free v t _ hbt hnd⟩
     rw [foundAt_noLin hv0 hn]
     exact run_extractLinear_cell hown hc hv ht hsame hn
+  rcases hlv with hlv | hdv
   · have hfl := hlv.flat
     have hf0 := foundAt_lin hv0 hlv
     obtain ⟨x, fs, n, ks, rfl, -, -, hn, -⟩ := hlv
     refine ⟨.moved, ?_, ?_⟩
     · rw [hf0]; exact run_extractLinear_lin (by rw [hl]; exact hn)
     · rw [dropAt_nil (bufsAt_flat hv0 hfl), run_dropVal_flat _ _ flat_moved]; rfl
+  · have hfl := hdv.flat
+    have hf0 := foundAt_dead hv0 hdv
+    obtain ⟨x, fs, n, st, rfl, hnl, hn, hst⟩ := hdv
+    refine ⟨.strct x fs (some n), ?_, ?_⟩
+    · rw [hf0]; exact run_extractLinear_dead (by rw [hl]; exact hn) hst hnl
+    · rw [dropAt_nil (bufsAt_flat hv0 hfl), run_dropVal_flat _ _ hfl]; rfl
 
-theorem mem_foundAt {h : Array (Option Val)} {a : Addr} {x : Val} (hx : x ∈ foundAt h a) :
-    h[a]? = some (some x) ∧ ∃ fs y n, x = .strct y fs (some n) := by
+theorem mem_foundAt {h : State} {a : Addr} {x : Val} (hx : x ∈ foundAt h a) :
+    h.heap[a]? = some (some x) ∧ ∃ fs y n, x = .strct y fs (some n) ∧
+      h.lins[n]?.map (·.1) = some LinSt.live := by
   unfold foundAt at hx
   split at hx
   · rename_i y fs n e
-    rw [List.mem_singleton] at hx; subst hx
-    exact ⟨e, fs, y, n, rfl⟩
+    split at hx
+    · rename_i hl
+      rw [List.mem_singleton] at hx; subst hx
+      exact ⟨e, fs, y, n, rfl, eq_live_of_beq hl⟩
+    · cases hx
   · cases hx
 
 /-- The values that the unwinder finds in distinct cells of `OwnInv` with values of
 `NoLinT` or `LinV` are live, with distinct ids. -/
 theorem liveIds_found {env : Env} {S t : State} {xs : List Addr} (hown : OwnInv S)
     (hc : ∀ a ∈ xs, IsCell S a) (hnd : xs.Nodup) (hl : t.lins = S.lins)
-    (hu : ∀ a ∈ xs, ∀ v, S.heap[a]? = some (some v) → NoLinT flatDepth v ∨ LinV env S v) :
-    LiveIds t (xs.flatMap (foundAt S.heap)) := by
+    (hu : ∀ a ∈ xs, ∀ v, S.heap[a]? = some (some v) → NoLinT flatDepth v ∨ LinV env S v ∨ DeadV S v) :
+    LiveIds t (xs.flatMap (foundAt S)) := by
   refine ⟨fun v hv => ?_, ?_⟩
   · obtain ⟨a, ha, hx⟩ := List.mem_flatMap.mp hv
-    obtain ⟨hva, fs, y, n, rfl⟩ := mem_foundAt hx
-    rcases hu a ha _ hva with hn | ⟨_, _, n', _, e, -, -, hn', -⟩
+    obtain ⟨hva, fs, y, n, rfl, hlv⟩ := mem_foundAt hx
+    rcases hu a ha _ hva with hn | ⟨_, _, n', _, e, -, -, hn', -⟩ | ⟨_, _, n', st, e, -, hn', hst⟩
     · exact absurd hn.1 (by simp)
     · cases e
       exact ⟨y, fs, n, rfl, by rw [hl]; exact hn'⟩
+    · cases e
+      rw [hn'] at hlv; cases hlv; exact absurd rfl hst
   · rw [List.pairwise_flatMap]
     refine ⟨fun a _ => ?_, ?_⟩
-    · unfold foundAt; split <;> simp
+    · unfold foundAt; split
+      · split <;> simp
+      · simp
     · refine List.Pairwise.imp_of_mem (R := fun a b => a ≠ b) ?_ (List.nodup_iff_pairwise_ne.mp hnd)
       intro a b ha hb hab x hx y hy e
-      obtain ⟨hxa, fs, x', n, rfl⟩ := mem_foundAt hx
-      obtain ⟨hyb, gs, y', m, rfl⟩ := mem_foundAt hy
+      obtain ⟨hxa, fs, x', n, rfl, -⟩ := mem_foundAt hx
+      obtain ⟨hyb, gs, y', m, rfl, -⟩ := mem_foundAt hy
       simp only [linIdOf] at e
       cases e
       exact hab (hown.luniq a b n (hc a ha) (hc b hb) (by rw [cellId_some hxa]; rfl)
@@ -272,7 +331,7 @@ theorem liveIds_found {env : Env} {S t : State} {xs : List Addr} (hown : OwnInv 
 cells are dropped (`endState`), the records of the linear values in them are aborted, and
 the frames are `fr`. -/
 def abortPop (s : State) (bd : Body) (f : Frame) (fr : List SFrame) : State :=
-  { s with heap := (endState s (ownList s bd f)).heap, lins := abortLins s.lins ((ownList s bd f).flatMap (foundAt s.heap)), frames := fr }
+  { s with heap := (endState s (ownList s bd f)).heap, lins := abortLins s.lins ((ownList s bd f).flatMap (foundAt s)), frames := fr }
 
 /-- `UnwindExit` of a frame on an unwinding, whose cells have values of `NoLinT` or of
 `LinV` and that owns no closure cell: the frame ends as at a `Return` (`endState`), the
@@ -284,10 +343,10 @@ theorem run_unwindExitL (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Li
     (hb : env.prog.bodies[f.body]? = some bd) (hfo : f.owned = []) (hown : OwnInv s)
     (hc : ∀ a ∈ ownList s bd f, IsCell s a) (hnd : (ownList s bd f).Nodup)
     (hu : ∀ a ∈ ownList s bd f, ∀ v, s.heap[a]? = some (some v) →
-      NoLinT flatDepth v ∨ LinV env s v) :
+      NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) :
     StateT.run (ExceptT.run (execTerm env bd .UnwindExit)) s =
       (.ok (), abortPop s bd f
-        (.unwind fs (ab ++ (ownList s bd f).flatMap (foundAt s.heap)) after pre kids :: ws)) := by
+        (.unwind fs (ab ++ (ownList s bd f).flatMap (foundAt s)) after pre kids :: ws)) := by
   have ht : TopIs s f := ⟨_, hfr⟩
   unfold execTerm
   simp only [run_bind, run_top s f ht, run_pop s _ _ hfr]
@@ -295,9 +354,9 @@ theorem run_unwindExitL (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Li
   have hol : (List.range f.cells.size).reverse.filterMap
       (ownPred { s with frames := .unwind fs ab after pre kids :: ws } bd f) = ownList s bd f := rfl
   simp only [hol, List.append_nil]
-  rw [run_forIn_rest_accG _ _ _ (fun a t => dropState s.heap t a) (fun a b => b ++ foundAt s.heap a)
+  rw [run_forIn_rest_accG _ _ _ (fun a t => dropState s.heap t a) (fun a b => b ++ foundAt s a)
     (fun ys t => (∀ a ∈ ys, IsCell s a) ∧ ys.Nodup ∧ DropRest s t ys ∧ t.lins = s.lins ∧
-      ∀ a ∈ ys, ∀ v, s.heap[a]? = some (some v) → NoLinT flatDepth v ∨ LinV env s v) ?_ ?_
+      ∀ a ∈ ys, ∀ v, s.heap[a]? = some (some v) → NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) ?_ ?_
     { s with frames := .unwind fs ab after pre kids :: ws }
     ⟨hc, hnd, fun a _ => ⟨rfl, fun _ _ => rfl⟩, rfl, hu⟩]
   rotate_left

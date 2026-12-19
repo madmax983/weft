@@ -128,7 +128,7 @@ theorem frameU_moved {env : Env} {s s' : State} {f : Frame} {a : Addr} (h : Fram
   · subst e; exact ⟨_, ha, .inl noLin_moved, fun _ => noLin_moved⟩
   · rw [hh x e]
     obtain ⟨v, hv, hn, hln⟩ := h.cells l x hx
-    exact ⟨v, hv, hn.imp id (LinV.of_eq · hl), hln⟩
+    exact ⟨v, hv, cellU_of_eq hn hl, hln⟩
 
 /-- The continuations after `deliver` to the clause mark of a fresh continuation `k`. -/
 def dropConts (c : Array ContRec) (k : Nat) (r : ContRec) : Array ContRec :=

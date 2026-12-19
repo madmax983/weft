@@ -921,20 +921,87 @@ theorem noSpawnB_sound {bd : Body} (h : noSpawnB bd = true) : NoSpawnTerm bd := 
   have := (Array.all_eq_true.mp h) b hlt
   rw [e] at this; cases this
 
+/-- The Bool check of `LeafT`. -/
+def leafTB : TermKind → Bool
+  | .Return | .UnwindExit | .Unreachable | .Goto _ | .Switch .. => true
+  | _ => false
+
+theorem leafTB_of {k : TermKind} (h : LeafT k) : leafTB k = true := by
+  rcases h with rfl | rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
+
+theorem leafTB_sound {k : TermKind} (h : leafTB k = true) : LeafT k := by
+  unfold LeafT
+  cases k <;> simp only [leafTB, Bool.false_eq_true] at h
+  · exact .inr (.inr (.inr (.inl ⟨_, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))
+  · exact .inl rfl
+  · exact .inr (.inl rfl)
+  · exact .inr (.inr (.inl rfl))
+
+/-- The check of `OnAbGood` (U5f.4d). -/
+def onAbGoodB (env : Env) (a : AdtId) (ks : List VTy) : Bool :=
+  match onAbFnOf env a with
+  | some ob => match env.prog.bodies[ob]? with
+    | some cb => entryOkB env ob cb && (kindOf env.tys cb cb.ret).isSome &&
+        cb.blocks.all (fun blk => leafTB blk.term.kind) &&
+        (match parsOf cb with
+          | [p] => decide (linOf env.tys cb p = some (.lin a ks))
+          | _ => false) && envSizeB env.tys cb == 0
+    | none => false
+  | none => false
+
+theorem onAbGoodB_sound {env : Env} {a : AdtId} {ks : List VTy} (h : onAbGoodB env a ks = true) :
+    OnAbGood env a ks := by
+  unfold onAbGoodB at h
+  split at h
+  · rename_i ob hob
+    split at h
+    · rename_i cb hcb
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨⟨⟨he, hk⟩, hl⟩, hp⟩, hz⟩ := h
+      split at hp
+      · rename_i p hps
+        refine ⟨ob, cb, p, hob, entryOkB_sound env ob cb hcb he, fun bd hbd => ?_, hps,
+          of_decide_eq_true hp, hz⟩
+        rw [hcb] at hbd; cases hbd
+        refine ⟨hk, fun j blk hj => leafTB_sound ?_⟩
+        have hlt : j < cb.blocks.size := lt_of_getElem? hj
+        rw [Array.getElem?_eq_getElem hlt] at hj; cases hj
+        exact Array.all_eq_true.mp hl j hlt
+      · cases hp
+    · cases h
+  · cases h
+
+/-- The check of `LinAbL` (U5f.4d). -/
+def linAbB (env : Env) (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match ownOf tys bd l with
+  | some (.lin a ks) => !tskOf tys bd l && decide (VTy.strct a ks).flat && onAbGoodB env a ks
+  | _ => false
+
+theorem linAbB_sound {env : Env} {tys : Tys} {bd : Body} {l : LocalId}
+    (h : linAbB env tys bd l = true) : LinAbL env tys bd l := by
+  unfold linAbB at h
+  split at h
+  · rename_i a ks hk
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+    exact ⟨a, ks, hk, h.1.1, h.1.2, onAbGoodB_sound h.2⟩
+  · cases h
+
 /-- The check of `Abortable` for body `b`. -/
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
-  | some bd => lightBodyB bd && (List.range bd.locals.size).all (unwL tys bd) && noScopeB bd &&
-      noSpawnB bd
+  | some bd => lightBodyB bd &&
+      (List.range bd.locals.size).all (fun l => unwL tys bd l || linAbB env tys bd l) &&
+      noScopeB bd && noSpawnB bd
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
     (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable env tys bd := by
-  simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.or_eq_true] at h
   refine ⟨lightBodyB_sound h.1.1.1, fun l => ?_, noScopeB_sound h.1.2, noSpawnB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact h.1.1.2 l hl
-  · exact unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl)))
+  · exact (h.1.1.2 l hl).imp id linAbB_sound
+  · exact .inl (unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))))
 
 /-- The entry block of body `cb` ends with `Return`. -/
 def isRetB (cb : Body) : Bool :=
@@ -1561,14 +1628,6 @@ def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
           callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) (k == bd.entry)
             blk.term.kind
         | _, _, _ => true
-
-/-- The Bool check of `LeafT`. -/
-def leafTB : TermKind → Bool
-  | .Return | .UnwindExit | .Unreachable | .Goto _ | .Switch .. => true
-  | _ => false
-
-theorem leafTB_of {k : TermKind} (h : LeafT k) : leafTB k = true := by
-  rcases h with rfl | rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
 
 /-- The body `bd` could be the body of an `on abort` function that the unwinder runs: each
 terminator is a leaf terminator, and it has one linear parameter of flat fields. -/

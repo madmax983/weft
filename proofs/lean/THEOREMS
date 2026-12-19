@@ -460,3 +460,9 @@ Weft.Safety.TimerAdd.vstep
 Weft.Safety.unwTH_step
 Weft.Safety.unwTH_end
 Weft.Safety.run_onab_return
+Weft.Safety.run_extractLinear_dead
+Weft.Safety.cell_extract_drop
+Weft.Safety.liveIds_found
+Weft.Safety.onAbGoodB_sound
+Weft.Safety.linAbB_sound
+Weft.Safety.cellU_keep
