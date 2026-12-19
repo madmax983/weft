@@ -2459,6 +2459,13 @@ scopes): a `TaskSt` case for an unwinding and a frame rule for `FramesU` (as
 above), and a `join` of a cancelled task needs a fact that no live frame holds its
 handle. So U5 (`with_timeout`) is next, before the rest of U4.
 
+Trials with `with_timeout` taken only when each body is `Abortable` (the expiry
+unwinds): 547. Then the parts of `Abortable` that each trial drops: the light cleanup
+blocks 571, and any locals 588, and scopes and spawns 622 (all three). With no
+`with_timeout`, the light cleanup blocks alone give +0. So the order is U5, then U2 (a
+cleanup block with `UnwindKont` and other statements), then part 5 (`on abort`), then
+the rest of U4.
+
 **Plan of U5 (`with_timeout`).** The machine: the call pushes a `.timeout id henv` mark
 and a frame of the block (`valueFrame`), and adds a timer `.timeout cur id`. A result
 of the block that comes to the mark pops it and removes the timer (`deliver.go`). The
