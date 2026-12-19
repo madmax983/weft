@@ -851,7 +851,9 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     r.frames = .code f0 :: (Q ++ [.handle i c o]) ∧ contFrames s = r.frames ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
-    Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+    (Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∨
+      ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
+        AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∀ p ∈ f0.henv, p.2 < s.nextId) ∧ ∃ cl ∈ c, cl.body = f.body
 
@@ -2050,6 +2052,19 @@ theorem ContsSame.back {s s' : State} (hc : ContsSame s s') {j : Nat} {r' : Cont
   rw [h] at hr''; cases hr''
   exact ⟨_, Array.getElem?_eq_getElem hlt, hs⟩
 
+/-- The parked frame of `FreshInv` (a frame at a `perform`, or a frame that waits at the
+call of `with_timeout`, U5e) has a frame invariant and the facts of a frame of `B`. -/
+theorem parkedT_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {f0 : Frame} {fs : List SFrame} {vk : VTy}
+    {X : Prop} (h : Parked env tys B ann s f0 fs vk ∨ ((∃ b0, Waits env tys B ann s f0 fs b0) ∧ X)) :
+    B f0.body ∧ f0.owned = [] ∧ ∃ bd c i, env.prog.bodies[f0.body]? = some bd ∧
+      FrameInv tys bd { s with frames := .code f0 :: fs } f0 c i := by
+  rcases h with h | ⟨⟨b0, h⟩, -⟩
+  · obtain ⟨bd, _, _, _, _, _, _, _, _, _, hb, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
+    exact ⟨h.inB, h.owned, bd, _, _, hb, hinv⟩
+  · obtain ⟨bd, _, _, _, _, _, _, _, hb, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
+    exact ⟨h.inB, h.owned, bd, _, _, hb, hinv⟩
+
 /-- The frames of `FreshInv` in `Disj` order are the frames below the clause frame and
 the parked frames. -/
 theorem fresh_rest_mem {ws fs C : List SFrame} {k : Nat} {g : Frame}
@@ -2079,12 +2094,13 @@ where the cells of these frames keep their values (M9 step B.2). -/
 theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {k : Nat} {r : ContRec} {f0 : Frame}
     {Q : List SFrame} {i : Nat} {c : List Clause} {o : HEnv} {g : Frame} {fs : List SFrame}
-    {vk : VTy} {b : BodyId}
+    {vk : VTy} {b : BodyId} {X : Prop}
     (hwg : Waits env tys B ann s g fs b) (hcg : Chain env tys B ann s g.body g.henv fs)
     (hk : s.conts[k]? = some r) (hrst : r.st = .fresh)
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false)
-    (hpk : Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk)
+    (hpk : Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∨
+      ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧ X))
     (hcq : Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs))
     (hh : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
@@ -2102,7 +2118,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       r'.frames = r.frames) ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s'.conts[j]? = some r' →
       r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
-    Parked env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+    (Parked env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) vk ∨
+      ((∃ b0, Waits env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧ X)) ∧
     Chain env tys B ann s' f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) := by
   have hct : s.conts.size ≤ s'.conts.size := Nat.le_of_eq hcs.size.symm
   have hgL : ∀ w ∈ SFrame.code g :: fs,
@@ -2120,7 +2137,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
       (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
-    parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
+    hpk.imp (fun hpk => parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco)
+      (fun ⟨⟨b0, hw0⟩, hx⟩ => ⟨⟨b0, waits_keep f0 _ b0 hw0 hh hkc hks hown hsub hlk hct hsco⟩, hx⟩),
     chain_keep _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
       (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt)⟩
@@ -2155,7 +2173,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       (a : Addr), w.cellOf l = some a → a < s.heap.size := by
     intro w hw l a ha
     rcases List.mem_cons.mp hw with rfl | hw
-    · obtain ⟨-, -, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, hinv0⟩ := hpk
+    · obtain ⟨-, -, _, _, _, -, hinv0⟩ := parkedT_inv hpk
       exact addr_lt hinv0 ((cellOf_code _ l a).mp ha)
     · exact chain_lt _ f0.body hcq w hw l a ha
   have hWL : ∀ w ∈ ws ++ contFrames s,
@@ -4425,6 +4443,10 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_left
   · rw [← hent, hblk] at hblkR; cases hblkR
     exact absurd hkR (hnr f ws hfr bd blk hb hblk)
+  -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
+  replace hpk := hpk.resolve_right fun ⟨_, _, ⟨blkR, hblkR, hkR⟩, _⟩ => by
+    rw [← hent, hblk] at hblkR; cases hblkR
+    exact hnr f ws hfr bd blk hb hblk hkR
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
   rw [← hent, hblk] at hblk2; cases hblk2
   rw [← hent, hi0] at hi02; cases hi02
@@ -4435,7 +4457,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       (a : Addr), w.cellOf l = some a → a < s.heap.size := by
     intro w hw l a ha
     rcases List.mem_cons.mp hw with rfl | hw
-    · obtain ⟨-, -, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, hinv0⟩ := hpk
+    · obtain ⟨-, -, _, _, _, -, hinv0⟩ := parkedT_inv (X := False) (.inl hpk)
       exact addr_lt hinv0 ((cellOf_code _ l a).mp ha)
     · exact chain_lt _ f0.body hcq w hw l a ha
   have hWL : ∀ w ∈ ws ++ contFrames s,

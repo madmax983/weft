@@ -272,9 +272,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [W, hrf, List.cons_append, List.mem_cons, List.append_assoc,
       List.mem_append] at hw
     rcases hw with rfl | hw
-    · obtain ⟨bd0, _, _, _, _, _, _, _, _, _, hb0, -, -, -, -, -, -, -, -, -, hinv0⟩ := hpk.pos
-      refine .inl ⟨f0, rfl, frameU_keep (frameInv_U hinv0 hb0 (hab _ _ hpk.inB hb0)
-        (hP.body _ hpk.inB).choose_spec.2.2 hpk.owned) fun _ _ _ => keeps_refl _ _⟩
+    · obtain ⟨hB0, hfo0, bd0, _, _, hb0, hinv0⟩ := parkedT_inv hpk
+      refine .inl ⟨f0, rfl, frameU_keep (frameInv_U hinv0 hb0 (hab _ _ hB0 hb0)
+        (hP.body _ hB0).choose_spec.2.2 hfo0) fun _ _ _ => keeps_refl _ _⟩
     · refine chain_U hP hab _ f0.body f0.henv hcq w ?_
       simpa [List.mem_append, List.mem_cons] using hw
   have hWs : ∀ w ∈ (SFrame.code f :: W), w ∈ s.frames ++ contFrames s := by
