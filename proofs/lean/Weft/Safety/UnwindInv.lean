@@ -320,6 +320,33 @@ theorem run_extractLinear_noLin' {v : Val} (s : State) (hv : NoLin v) :
     StateT.run (ExceptT.run (extractLinear v)) s = (.ok (v, []), s) :=
   run_extractLinear_noLin flatDepth deepFuel v s hv (by decide)
 
+/-- `UnwindKont l` changes nothing when no continuation is fresh (U5g): `dropNow` finds
+the record of the continuation in the cell of `l` (`OwnInv.kont`) and gives `false`. -/
+theorem run_unwindKont_nf (env : Env) (bd : Body) (s : State) (g : Frame) (l : LocalId)
+    (ht : TopIs s g) (hown : OwnInv s) (hnf : NoFresh s) :
+    StateT.run (ExceptT.run (execStmt env bd (.UnwindKont l))) s = (.ok (), s) := by
+  cases hcl : g.cells[l]? with
+  | none => simp only [execStmt, run_bind, run_top s g ht, hcl]; rfl
+  | some o =>
+    cases o with
+    | none => simp only [execStmt, run_bind, run_top s g ht, hcl]; rfl
+    | some a =>
+      simp only [execStmt, run_bind, run_top s g ht, hcl, Option.join, Option.bind_some, id_eq,
+        run_get]
+      split
+      · rename_i k hv
+        have hv' : s.heap[a]? = some (some (.kont k)) := by
+          cases e : s.heap[a]? with
+          | none => rw [e] at hv; cases hv
+          | some o => rw [e] at hv; cases o <;> simp_all [Option.bind]
+        have hlt := hown.kont a k (isCell_top ht hcl) hv'
+        have hk : s.conts[k]? = some s.conts[k] := Array.getElem?_eq_getElem hlt
+        have hst := (hnf k _ hk).1
+        have hb : (s.conts[k].st == ContSt.fresh) = false := by
+          revert hst; cases s.conts[k].st <;> intro h <;> first | rfl | exact absurd rfl h
+        simp only [dropNow, run_bind, run_get, hk, hb, Bool.false_eq_true, ↓reduceIte, run_pure]
+      · rfl
+
 /-- `UnwindValue` of a whole local of the top frame of an unwinding: it keeps the state
 when the value has no linear id (M9 step D part 2); a live linear value of `LinV` in an own
 cell is aborted, and an inner unwinding with it goes on top (U5f.4). -/
@@ -1335,6 +1362,12 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs rest : List SFrame) (a
             · cases e
             refine .inr (.inr (mem_flatU.mpr (.inr ⟨fs0, ds, a0, p0, xs, ?_, hm⟩)))
             rw [hfr]; exact List.mem_cons_of_mem _ hu
+    | UnwindKont l =>
+      rw [run_unwindKont_nf env bd _ { g with stmt := g.stmt + 1 } l ⟨_, rfl⟩ (own_real hU2 rfl hr)
+        hU2.nf]
+      exact ⟨unwInvR_two rfl ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩ hU2, ⟨rfl, rfl⟩,
+        markFrom_top hfr rfl rfl rfl, fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl,
+        contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
     | _ => simp [lightStmt] at hls
   · simp only [hk, ↓reduceDIte]
     have hst : g.stmt = blk.stmts.size := by omega

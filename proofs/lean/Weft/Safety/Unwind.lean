@@ -218,11 +218,12 @@ theorem gotoC_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : St
   rw [Body.blockOps, Body.initBlockOps, run_append, run_append, ← stmtsOps_all, ← stmtsInit_all, hg]
   exact hinv
 
-/-- A statement of a cleanup block of the first cut of step D: `Dead`, or `UnwindValue`
-of a whole local. -/
+/-- A statement of a cleanup block of the first cut of step D: `Dead`, `UnwindValue` of a
+whole local, or `UnwindKont` (U5g: with no fresh continuation it changes nothing). -/
 def lightStmt : StmtKind → Bool
   | .Dead _ => true
   | .UnwindValue p _ => p.proj.isEmpty
+  | .UnwindKont _ => true
   | _ => false
 
 /-- The cleanup blocks of body `bd` are of the first cut of step D: their statements are

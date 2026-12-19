@@ -3103,6 +3103,17 @@ Plan (each step keeps the build green and the yield, the last one adds the bodie
 5. U5g.5, the checks: `lightStmt` takes `UnwindKont` of a kont local, `retAbortB` without
    `isRetB`; mutations; yield.
 
+**As built (U5g.1, 2026-12-19).** `OwnInv` gets the field `kont`: a cell that holds
+`.kont k` names a continuation of the state (`k < conts.size`). Each constructor of
+`OwnInv` proves it: a write takes `KontV` of the new value (`own_store`; the tactic
+`kont_ok` proves it for a value that is not a continuation, `kontV_of_valOk`,
+`kontV_of_own`), and the lemmas that change the cells take a table of continuations that
+does not get shorter (`own_cz`). Arguments are not continuations (`ArgV.kontV`,
+`ArgK.notKont`). With no fresh continuation, `UnwindKont` only reads the record and
+changes nothing (`run_unwindKont_nf`), so `lightStmt` takes it (`unw_stepB`). Mutation
+`mva`. Yield: 816 scalar, 554 program (197 with a call). The plan steps above keep their
+names; this step is a part of U5g.4 that the yield needed first.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
