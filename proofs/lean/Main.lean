@@ -462,6 +462,12 @@ def whyOne (path : String) : IO (List (List String)) := do
     return d.program.bodies.toList.filterMap fun bd =>
       if Weft.Safety.bodyFrag tys bd then none else some (whyBody tys bd)
 
+/-- A program handler takes the `Fail` of a timeout. -/
+def failHandled (env : Weft.Sem.Env) : Bool :=
+  match Weft.Safety.failEff env with
+  | some e => env.prog.handlers.toList.any (fun hd => hd.effect == e)
+  | none => false
+
 /-- Why `timeoutB` refuses a call of `with_timeout` (U5d). -/
 def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Weft.IR.Cells)
     (args : Array Operand) (dest : Place) : String := Id.run do
@@ -473,8 +479,17 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
     if (Weft.Safety.fnProt tys bd i' x).contains x || !Weft.Safety.freeOf (Weft.Safety.targets tys bd) i' x ||
         Weft.Safety.upvarL bd x then return "with_timeout: body local protected"
     if !((Weft.Safety.fnSrcs tys bd).getD x []).all (Weft.Safety.tmoSrcB env tys bs bd dest.local) then
-      return "with_timeout: closure body out"
-    if !bs.all (Weft.Safety.abortB env tys) then return "with_timeout: a body can not abort"
+      return s!"with_timeout: closure body out{if failHandled env then ", Fail has a handler" else ""}"
+    match bs.find? (fun b => !Weft.Safety.abortB env tys b) with
+    | some b => match env.prog.bodies[b]? with
+      | some cb =>
+        let w := if !Weft.Safety.lightBodyB cb then "light"
+          else if !(List.range cb.locals.size).all (Weft.Safety.unwL tys cb) then "unwL"
+          else if !Weft.Safety.noScopeB cb then "scope" else "spawn"
+        let fh := if failHandled env then ", Fail has a handler" else ""
+        return s!"with_timeout: a body can not abort ({w}){fh}"
+      | none => return "with_timeout: a body can not abort"
+    | none => pure ()
     if !Weft.Safety.tmOkB env tys bs then return "with_timeout: Fail has a handler"
     return "with_timeout: other"
   | _ => return "with_timeout: shape"

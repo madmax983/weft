@@ -2657,6 +2657,41 @@ can not abort (`TmOk` needs `AllAbort`), 9 have a closure body out of the fragme
 make `TmOk` local (only the bodies that can be on the stack of a task that calls
 `with_timeout` must abort), or a handler of `Fail` that takes the timeout.
 
+**Measure after U5d (2026-12-19).** `weftir pwhy` now gives the first body that can not
+abort and its reason, and says if a handler of the program takes `Fail`. Of the 22
+calls, 19 are in programs with a handler of `Fail` (each test program catches the
+`fail("timeout")`). 10 calls also have a local that the unwinder can not drop (a
+linear struct with `on abort`), 2 have a body that is not light, and 7 have a closure
+body out of the fragment. So the next two parts are needed together for a yield:
+
+- U5e. A handler of `Fail` takes the fail of a timeout.
+- U5f. `on abort` in an unwinding (part 5 of step D, design notes above).
+
+**Design of U5e (2026-12-19).** At the end of the unwinding of a timeout
+(`unwT_end`) the machine runs `failWith "timeout" g.henv` on the frames `.code g :: fs`,
+where `g` waits at the call of `with_timeout` (`AtTimeout`). If the search finds a
+handler, `perform` makes a fresh continuation of the frames from `g` to the `handle`
+mark and runs the clause. Parts:
+
+1. `TmOk` allows handlers of `Fail`: each clause of the `fail` operation of a handler
+   of `Fail` is a body of `B` with `ClauseOk`, one parameter of the kind of a text, and
+   `RetAbort` (its entry block ends with `Return`, so it can not `resume`: the frame
+   `g` waits for the result of the call, not for a value of `fail`).
+2. `UnwTH` (Late.lean): the unwinding of a timeout with the full invariant of the
+   frames below it, as `UnwD`: `Waits` of `g`, `AtTimeout g`, `Chain` of `fs`, ids of
+   `g.henv` less than `nextId`. `late_ok` gives `UnwT` (no handler) or `UnwTH` (a
+   handler), from the `Chain` case of the mark. `unwTH_step` is a copy of `unwD_step`
+   (`waits_keep`, `chain_keep` by `RestKeep`). `StackInv` gets a sixth case.
+3. `FreshInv` with a timeout frame: the conjunct `Parked ... f0 ...` becomes
+   `Parked ... ∨ (∃ b, Waits ... f0 ... b) ∧ AtTimeout env f0 ∧ RetAbort env tys B bd`.
+   `stack_resume` refutes the second case (the clause entry ends with `Return`, not
+   `Resume`); `stack_clause_ret` gets `FrameU` of `f0` from `waits_U`; the keep
+   lemmas use `waits_keep`.
+4. `unwTH_end`: the run of `failWith` with a handler (`findH_some`, `run_perform`), and
+   `FreshInv` of the new state, as the user branch of `stack_perform`.
+5. The scheduler: a task preempted in `UnwTH` (as `UnwTS` of U5b.2a): a stored form
+   with the frame rule for `Waits` and `Chain` of the frames below the unwinding.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
