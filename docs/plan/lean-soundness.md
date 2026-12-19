@@ -2521,6 +2521,43 @@ case of `TaskSt`, and its quantum starts with that unwinding. The order of the w
 - U5d. The call of `with_timeout` in `ProgFrag` (a third case of `call`), the Bool
   check, and the steps of the call and of the return in the scheduler.
 
+**As built (U5b.1, U5b.3, U5c).** `Inv.lean`: `tmDels s ids xs` (a removal of timers and
+expired ids), `TmD` and `StillD` (`Still` up to such a removal); `Steady` allows it. The
+unwinder steps over a mark (`MarkU` third case, `removeTimeout`). `Stack.lean`:
+`LateFire s s'` (the frames up to the outermost live mark with an expired id become an
+unwinding with `after = .fail "timeout" h`), `safe_lateTimeoutF`, `safe_checkInterruptF`
+(no change, or `LateFire`). The `Chain` case of a mark carries `TmOk`: each body can
+abort (`AllAbort`), and the effect `Fail` is the standard one with no handler in the
+program. `Late.lean`: `UnwT` (the fifth case of `StackInv`), `late_ok`, `late_here`,
+`late_inv0` (a fire gives `UnwT` and `StillD`), `unwT_step`, `unwT_end` (`failWith`
+goes to the root handler: the task aborts, `UnwF`). `sleep_step`, `wait_step` and
+`join_step` take no `expired = []`: each has a third outcome, the fire. `unwD_end`
+has the fire too, but with `s.expired ≠ []`; `stack_step` and `stack_resume` still take
+`expired = []` (see U5b.2a).
+
+**Design of U5b.2 (2026-12-19).** The scheduler keeps `expired = []` (`SchedN`,
+`RunBase`, `One`) while `ProgFrag` has no call of `with_timeout`: no timeout timer
+exists (`TmInv.wake`). The scheduler work for U5d:
+
+- U5b.2a. A task preempted in an unwinding. After the end of an unwinding to a frame
+  that waits (`unwD_end`) or a `resume`, the value goes to the frame, which can go on
+  at a back edge and preempt; then `checkInterrupt` runs and a timeout can fire. The
+  task goes to its run queue with an unwinding on top. `TaskSt` gets a case `ready`,
+  not suspended, with a stored form of `UnwT` (`FramesU` without `nf` and `ot`, which
+  `SchedN` gives back from `nf` and `Sep` at the start of the quantum), a frame rule
+  for it (as `stackInv0_sw`), and `sched_preempt` for it. Then `stack_step` drops
+  `expired = []`.
+- U5b.2b. The ids of the marks: the ids of the timeout marks of all stacks are
+  distinct and less than `nextId`, and the timer `.timeout j id` exists only for a mark
+  `id` of task `j` (or for a task that is done). So a step of a task removes only its
+  own ids (`TmD` of other tasks keeps their ids).
+- U5b.2c. `TmInv` with timeout timers, `fireTimers` for them, and a `TaskSt` case for a
+  task that a timeout woke: `ready`, suspended, `wake = none`, its stack as when it
+  blocked (`SleepInv0`, or `StackInv0` at a `ScopeWait` or `join`), with a live mark
+  whose id is in `expired` (kept by U5b.2b). Its quantum starts with the fire
+  (`late_sleep` for `SleepInv0`, `late_inv0` for the others). A wake timer of a sleep
+  that the timeout woke is old (`waitSeq`), as for a scope wait.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
