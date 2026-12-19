@@ -2625,6 +2625,18 @@ start of its quantum. Mutation `mul` (`WokeVal` with no expired id). Next (part 
 timeout timers in `TmInv` and the timeout branch of `fireTimers` (it makes the second
 case for a sleeper, and the first case for a task at a scope wait or a `join`).
 
+**As built (U5b.2c part 3, 2026-12-19).** `TmInv.wake` allows timeout timers.
+`fireTimers_safe` and `advance_safe` take a second step rule `hto` for a timeout timer
+(the task is gone or done; or the id goes into `expired` and the task wakes with no
+value when it is blocked with a live mark of the id; or the id goes into `expired`
+only). `sched_timeout` proves the rule for `SchedN`: `SchedN.dropTimeout` (a timer of a
+sleep is a wake timer, so it stays), `SchedN.exp` (more expired ids keep each
+`TaskSt`: `taskSt_exp`, `taskView_exp`), and `sched_wakeN` (`run_wakeN`; a sleeper
+becomes the second case with `WokeVal` none and the expired id of its live mark, a
+waiter becomes the first case; `wake_sched0` takes `t.wait ≠ some .sleep ∨ WokeVal`).
+`sched_advance` moved after `wakeRun_sched0`. Mutation `mum` (a fired timeout does not
+add its id to `expired`). Next: U5d (with_timeout calls in `ProgFrag`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
