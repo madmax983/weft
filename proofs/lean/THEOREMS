@@ -445,3 +445,6 @@ Weft.Safety.call_step_timeout
 Weft.Safety.stack_timeout
 Weft.Safety.stack_timeout_ret
 Weft.Safety.deliver_timeout
+Weft.Safety.late_ok
+Weft.Safety.unwT_step
+Weft.Safety.unwT_end

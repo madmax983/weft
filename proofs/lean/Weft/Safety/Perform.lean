@@ -13,78 +13,6 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- The first mark with id `id` in a chain whose handlers hold `(e, id)`: it is the mark
-of a handler of effect `e` (`MarkOk`), above a frame `g` that waits for each clause body
-of the handler. -/
-theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (n : Nat) :
-    ∀ (ws : List SFrame), ws.length ≤ n → ∀ (b : BodyId) (H : HEnv),
-      Chain env tys B ann s b H ws → ∀ (e : EffectId) (id j : Nat),
-      (e, id) ∈ H → ws.findIdx? (isMark id) = some j →
-      ∃ Q c o g fs hid hd, ws = Q ++ .handle id c o :: .code g :: fs ∧ Q.length = j ∧
-        env.prog.handlers[hid]? = some hd ∧ HandleSite env B ann hid ∧ c = plainClauses hd ∧
-        hd.effect = e ∧ o = g.henv ∧ id < s.nextId ∧ (∀ p ∈ o, p.2 < id) ∧
-        (∀ b', ClauseOf hd b' → Waits env tys B ann s g fs b') ∧
-        Chain env tys B ann s g.body g.henv fs := by
-  induction n with
-  | zero =>
-    intro ws hl b H _ e id j _ hj
-    rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hl)] at hj; simp at hj
-  | succ n ih =>
-    intro ws hl b H hc e id j hm hj
-    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
-      ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩⟩
-    · simp at hj
-    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
-      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
-        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
-    · obtain ⟨hid, hd, hh, hsite, hcp, hHo, hog, hi, hlt, -, hW⟩ := hmk
-      have hWc : ∀ b', ClauseOf hd b' → Waits env tys B ann s g fs b' := fun b' h => hW b' (.inr h)
-      by_cases hii : i = id
-      · subst hii
-        simp only [List.findIdx?_cons, isMark, beq_self_eq_true, ↓reduceIte,
-          Option.some.injEq] at hj
-        subst hj
-        have he : hd.effect = e := by
-          rw [hHo] at hm
-          rcases List.mem_cons.mp hm with h | h
-          · exact (Prod.mk.inj h).1.symm
-          · exact absurd (hlt _ h) (Nat.lt_irrefl _)
-        exact ⟨[], c, o, g, fs, hid, hd, rfl, rfl, hh, hsite, hcp, he, hog, hi, hlt, hWc, hc'⟩
-      · have hne : (i == id) = false := by simpa using hii
-        simp only [List.findIdx?_cons, isMark, hne, Bool.false_eq_true, ↓reduceIte] at hj
-        obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
-        obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-        have hm' : (e, id) ∈ g.henv := by
-          rw [hHo] at hm
-          rcases List.mem_cons.mp hm with h | h
-          · exact absurd (Prod.mk.inj h).2.symm hii
-          · exact hog ▸ h
-        obtain ⟨Q, c', o', g', fs', hid', hd', e1, e2, rest⟩ :=
-          ih fs (by simp at hl; omega) g.body g.henv hc' e id j' hm' hj'
-        exact ⟨.handle i c o :: .code g :: Q, c', o', g', fs', hid', hd', by rw [e1]; rfl,
-          by simp [e2], rest⟩
-    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
-      obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
-      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
-        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.clause k :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
-    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
-      obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
-      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
-        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.scope sid :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
-    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
-      obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
-      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
-        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.timeout tid th :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
-
 theorem run_derefVal_cap (e : EffectId) (id : Nat) (s : State) :
     StateT.run (ExceptT.run (derefVal (.cap e id))) s = (.ok (.cap e id), s) := rfl
 
@@ -210,24 +138,6 @@ def RootAt (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : St
     (ann f.body).2[f.block]? = some (some i0) ∧
     CapAt tys bd (i0.run (stmtsInit blk blk.stmts.size)) cap e ∧
     env.tys.effects[e]? = some d ∧ RootOk env tys bd e d op dest
-
-/-- No handler of the chain below the top frame takes an effect that no handler of the
-program takes. -/
-theorem findH_noHandler {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} {H : HEnv} {ws : List SFrame}
-    (hc : Chain env tys B ann s b H ws) (e : EffectId) (op : OpIdx) (g : Frame)
-    (hn : ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) :
-    findH (.code g :: ws) e op H = none := by
-  cases hfh : findH (.code g :: ws) e op H with
-  | none => rfl
-  | some t =>
-    obtain ⟨idx, cl, outer⟩ := t
-    obtain ⟨id', c, hmem, hfi, -, -⟩ := findH_some _ e op H idx cl outer hfh
-    simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
-    obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hfi
-    obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, hh, hsite, hcp, heff, -⟩ :=
-      chain_find ws.length ws (Nat.le_refl _) b H hc e id' j hmem hj
-    exact absurd heff (hn hid' hd' hh)
 
 /-- A step of a frame at a `perform` that the root handler takes (M9) has no UB: the
 root handler faults, or it gives back a unit or a `Duration` and the frame goes on at
@@ -735,11 +645,12 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
 /-- The stack invariant (M5 to M9): `StackInv0` with no fresh continuation, a clause
 runs with a fresh continuation (`FreshInv`), the task unwinds to its end (`UnwF`, M9
 step D part 3), or the parked frames of a dropped continuation unwind on the frame that
-waits at the `handle` (`UnwD`, M9 step D part 4). -/
+waits at the `handle` (`UnwD`, M9 step D part 4), or the frames up to a `with_timeout`
+mark unwind after a timeout (`UnwT`, U5b). -/
 def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
-    (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s
+    (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
 values, `Others` holds after the step, and the background facts of their stacks
@@ -764,7 +675,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B)) := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT
   · by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
       rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
@@ -801,7 +712,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         fun _ _ h => ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
-        fun _ _ h => ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+        fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
       fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩, haa⟩)),
@@ -816,6 +727,15 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr ⟨h.1, h.2.1.1⟩)⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩, .inl h.1.2.flow⟩
+      exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩,
+        .inl h.1.2.flow⟩
+  · -- The unwinding after a timeout (U5b, U5c).
+    by_cases hE : UnwTEnd s
+    · exact safe_mono _ s _ _ (unwT_end env tys B s hT hE t ht) fun _ _ h =>
+        ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+    · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE) fun _ _ h => ?_
+      obtain ⟨_, _, hU, -⟩ := h.1.1
+      exact ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩,
+        .inl h.1.2.flow⟩
 
 end Weft.Safety

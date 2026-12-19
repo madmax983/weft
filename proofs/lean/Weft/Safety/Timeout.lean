@@ -232,7 +232,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsrc : ∀ src ∈ (fnSrcs tys bd).getD x [], ∃ c cd cb, src = .clo c ∧
       env.prog.closures[c]? = some cd ∧ B cd.body ∧ EntryOk env cd.body cb ∧ parsOf cb = [] ∧
       RetOk tys cb bd l ∧ cb.kind = .Closure c)
-    (hnc : contFrames s = []) (hO : Others s) :
+    (htmo : TmOk env tys B) (hnc : contFrames s = []) (hO : Others s) :
     Safe (step env) s fun _ s' =>
       (StackInv0 env tys B ann s' ∧ TimerAdd s s') ∧ OthersStep s s' := by
   have htys := hat.tyEq
@@ -405,8 +405,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl⟩⟩, rfl, hch,
       hGb ▸ hen.body, hro, hinvW⟩,
-      ⟨bd, blk, fn, ty, d, #[dv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
-      hGh, rfl, ?_⟩
+      ⟨⟨bd, blk, fn, ty, d, #[dv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
+        htmo⟩, hGh, rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
       exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
         hcapk

@@ -494,7 +494,13 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
-  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD
+  rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
+    ⟨_, _, ⟨_, hT⟩, -⟩
+  rotate_right
+  · -- An unwinding after a timeout is not a code frame alone.
+    exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    rcases hT with ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left; rotate_left; rotate_left
   · -- An unwinding on a frame is not a code frame alone.
     exfalso
@@ -754,7 +760,22 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)
   by_cases he : UnwEnd s
-  · obtain ⟨after, pre, hfr⟩ := he
+  · have hnT : ¬ UnwT env tys B s := fun h => unwT_not_end h he
+    replace hs : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
+        (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s := by
+      rcases hs with h | h | h | h | h
+      · exact .inl h
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr h))
+      · exact absurd h hnT
+    have hsI : StackInv env tys B ann s := by
+      rcases hs with h | h | h | h
+      · exact .inl h
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr (.inl h)))
+    obtain ⟨after, pre, hfr⟩ := he
     obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
         ⟨⟨r, ⟨fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩, -⟩ |
@@ -774,8 +795,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨-, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩
       all_goals first | exact haa | (rw [hfr] at hfr'; simp at hfr')
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa)
-      hnb (stackInv_own hs).1
-      (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
+      hnb (stackInv_own hsI).1
+      (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hca hex hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩))

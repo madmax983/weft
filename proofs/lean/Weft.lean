@@ -53,6 +53,7 @@ import Weft.Safety.Unwind
 import Weft.Safety.UnwindInv
 import Weft.Safety.Fail
 import Weft.Safety.ClauseRet
+import Weft.Safety.Late
 import Weft.Safety.Root
 import Weft.Safety.Foot
 import Weft.Safety.Entry

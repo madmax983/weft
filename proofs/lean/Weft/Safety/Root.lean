@@ -6,7 +6,7 @@ program takes goes to the root handler. The root handler faults when there is no
 time. Else it gives back a unit or a `Duration`, and the frame goes on at its next block
 (`perform_tail`, `safe_rootOp_root`).
 -/
-import Weft.Safety.ClauseRet
+import Weft.Safety.Late
 
 namespace Weft.Safety
 

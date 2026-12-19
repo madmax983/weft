@@ -199,6 +199,18 @@ def FailRoot (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : E
     (ks : List VTy) : Prop :=
   isStd env e = true ∧ d.name = "Fail" ∧ adtsInL tys ks = true ∧ AllAbort env tys B
 
+/-- The effect that `failWith` finds: the first effect whose identity is `Fail`. -/
+def failEff (env : Env) : Option EffectId :=
+  (List.range env.tys.effects.size).find? fun e =>
+    (env.tys.effects[e]?.map (·.identity)) == some "Fail"
+
+/-- A `with_timeout` of the fragment (U5): each body of `B` can abort, and the `fail` of
+`Fail` after a timeout goes to the root handler (no handler of the program takes it). -/
+def TmOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
+  AllAbort env tys B ∧ ∀ e, failEff env = some e → ∃ d, env.tys.effects[e]? = some d ∧
+    isStd env e = true ∧ d.name = "Fail" ∧
+    ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e
+
 /-- The value that a root handler gives back for an operation of `Log` or of `Clock.now`
 (M9): a unit or a `Duration`. -/
 def RootKind (d : EffectDecl) (op : OpIdx) (k : VTy) : Prop :=
@@ -600,8 +612,8 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     Waits env tys B ann s g fs b ∧ AtScope env g ∧ h = g.henv ∧
       Chain env tys B ann s g.body g.henv fs
   | b, h, .timeout _ th :: .code g :: fs =>
-    Waits env tys B ann s g fs b ∧ AtTimeout env g ∧ h = g.henv ∧ th = g.henv ∧
-      Chain env tys B ann s g.body g.henv fs
+    Waits env tys B ann s g fs b ∧ (AtTimeout env g ∧ TmOk env tys B) ∧ h = g.henv ∧
+      th = g.henv ∧ Chain env tys B ann s g.body g.henv fs
   | _, _, _ => False
 
 /-- Each lent local of a code frame of the list holds a cell of a frame below it in the
@@ -1223,8 +1235,8 @@ theorem chain_cases {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
           MarkOk env B ann s he i c o g.henv b (Waits env tys B ann s g fs)) ∨
         (∃ k, ws = .clause k :: .code g :: fs ∧ ClauseDone s k ∧ he = g.henv) ∨
         (∃ sid, ws = .scope sid :: .code g :: fs ∧ AtScope env g ∧ he = g.henv) ∨
-        ∃ id th, ws = .timeout id th :: .code g :: fs ∧ AtTimeout env g ∧ he = g.henv ∧
-          th = g.henv) := by
+        ∃ id th, ws = .timeout id th :: .code g :: fs ∧ (AtTimeout env g ∧ TmOk env tys B) ∧
+          he = g.henv ∧ th = g.henv) := by
   match ws, h with
   | [], _ => exact .inl rfl
   | .code g :: fs, ⟨hw, he, hc⟩ => exact .inr ⟨g, fs, hw, hc, .inl ⟨rfl, he⟩⟩
@@ -4690,7 +4702,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases chain_cases hc with rfl | ⟨g, rest, hw, hc', ⟨rfl, hhe⟩ | ⟨i, c, o, rfl, hm⟩ |
           ⟨k, rfl, hcd, hhe⟩ | ⟨sid, rfl, -, hhe⟩ | ⟨tid, th, rfl, hto, -, -⟩⟩
       rotate_right
-      · exact absurd hto (hw.notTimeout hP)
+      · exact absurd hto.1 (hw.notTimeout hP)
       · exact absurd ⟨f, bd, blk, hfr, hb, hblk, hst, hkd⟩ hl
       · exact (stack_return env tys B ann hP s f g rest bd [] (.inl rfl) hfr hB hb hat
           ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO)

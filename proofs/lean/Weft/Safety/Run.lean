@@ -78,11 +78,12 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le)
     (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨h0, hnc⟩ | h | h | h
+  rcases h with ⟨h0, hnc⟩ | h | h | h | h
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt), hnc.keep hct⟩
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct, h.2⟩))
-  · exact .inr (.inr (.inr (unwD_congr h hh hk hcp hf hli hct hn hsc hrt)))
+  · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt))))
+  · exact .inr (.inr (.inr (.inr (unwT_congr h hh hk hcp hf hli hct))))
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
 state of `I`, a round that stops gives a state of `Q`. -/
@@ -303,7 +304,8 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
   rcases h with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
+      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
+      ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
     (try simp only [List.append_nil] at hU)
   · exact simIn_code _ _ (stack_code (.inl h))
   · exact simIn_code _ _ (stack_code (.inr h))
@@ -323,14 +325,25 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
       Option.orElse]
     exact simIn_code _ _ (fun w hw =>
       hU.code w (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hw))))
+  · rw [hfr, show deepFuel = 99999 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_append_left _ hw)),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw => hU.code w (List.mem_append_right _ hw))
+  · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go,
+      simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw =>
+      hU.code w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
 
 /-- The frames of a stack of the fragment above its unwinding are code frames and marks. -/
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
   rcases h with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
-  rotate_left 4
+      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
+      ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
+  rotate_left 6
   · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
   · rw [hfr]; intro w hw
     simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
@@ -338,6 +351,11 @@ theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     subst hw; exact .inl ⟨g, rfl⟩
   · exact fun w hw => stack_code (.inl h) w ((List.takeWhile_sublist _).subset hw)
   · exact fun w hw => stack_code (.inr h) w ((List.takeWhile_sublist _).subset hw)
+  · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
+  · rw [hfr]; intro w hw
+    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
+      List.not_mem_nil, or_false] at hw
+    subst hw; exact .inl ⟨g, rfl⟩
   · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
   · rw [hfr]; intro w hw
     simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
