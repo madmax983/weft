@@ -1242,21 +1242,23 @@ fn one_body(
             match home.get(&v) {
                 Some(&h) if h != fi && made_here.contains(&v) && fs.inside(fi, h) => {
                     // A value of a frame around that a node of this handled
-                    // body only binds (no move, no end): the frame around
-                    // gets the value at the `handle` of the handled body
-                    // inside it. If the check fails on the mirror, the body
-                    // is out with the reason of before.
+                    // body binds: the frame around gets the value at the
+                    // `handle` of the handled body inside it. The value is
+                    // a variable of the frame around, so an abort that a
+                    // clause stops does not unwind it, and it can be live
+                    // after the `handle`. A node of the handled body can
+                    // also end the value (a clause that the node runs moves
+                    // it, or an abort past the function unwinds it): the
+                    // value has no slot in the handled body, so the
+                    // validation (`eff_refines`) needs that no rule of the
+                    // facts holds for it at that node (`spec_direct`). If
+                    // the check or the validation fails on the mirror, the
+                    // body is out with the reason of before.
                     // Only empty values: the frame around needs no value at
                     // the `handle`.
                     if !live_here.contains(&v) {
                         relaxed.get_or_insert(HANDLED);
                         continue;
-                    }
-                    let ends = f.moved_at.iter().chain(&f.unwound_at).any(|&(x, n)| {
-                        x.index() == v && fs.at(n.index()).is_some_and(|g| fs.inside(g, fi))
-                    });
-                    if ends {
-                        return Err(HANDLED);
                     }
                     let mut g = fi;
                     while let Some(fr) = fs.list.get(g) {
