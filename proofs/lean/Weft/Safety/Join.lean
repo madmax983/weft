@@ -174,9 +174,9 @@ theorem footP_retask {f : Frame} {O : Addr → Prop} {X Y : State} (h : FootP f 
     rcases h5 n oa hn with e | e
     · exact .inl e
     · refine .inr fun w hw => e w ?_
-      have : ({ X with tasks := T } : State).frames.tail ++ parkFrames { X with tasks := T } =
-          X.frames.tail ++ parkFrames X := by
-        unfold parkFrames; rw [hX]; rfl
+      have : ({ X with tasks := T } : State).frames.tail ++ parkT { X with tasks := T } =
+          X.frames.tail ++ parkT X := by
+        unfold parkT; rw [hX]; rfl
       rw [this] at hw; exact hw
 
 /-- A `join` of a task that is not done, in a cancelled task, aborts the task (U4a). -/

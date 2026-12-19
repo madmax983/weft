@@ -214,9 +214,7 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       (by rw [hh]; exact Nat.le_refl _)⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
-    · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
-      rw [hnf'.frames, List.nil_append, hct.2.2] at hw'
-      exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
+    · exact .inr ⟨w, (park_virt_eq (by rw [hnf'.frames, h.nc]) hct.2.2) ▸ hw, l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
     · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩

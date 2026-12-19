@@ -726,6 +726,12 @@ theorem frames_argCells (cb : Body) (args : List Val) (s : State) :
       unfold argStep; split <;> rfl
   exact this _ _
 
+/-- A call keeps the frames below the first unwinding (U5f.2). -/
+theorem belowU_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place)
+    (next : Option BlockId) (vs : List Val) (s : State) (caps : Array Addr) :
+    belowU (callState b cb henv f dest next vs s caps).frames = belowU s.frames := by
+  simp only [callState, allocState, belowU_code, frames_argCells, belowU_withTop]
+
 theorem run_callFn (env : Env) (fn : FnId) (d : FnDecl) (b : BodyId) (cb : Body) (vs : List Val)
     (dest : Place) (next : Option BlockId) (s : State) (f : Frame) (ht : TopIs s f)
     (hd : env.prog.fns[fn]? = some d) (hdb : d.body = some b) (he : EntryOk env b cb)
@@ -1212,7 +1218,8 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
           exact isCell_top ⟨fs, hfs⟩ (l := x) ((cellOf_code _ x a).mp hx)
         · left
           exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, x, hx⟩
-      · exact .inl (isCell_cont (calm_callState b cb henv f dest next vs s caps).conts hk)
+      · exact .inl (isCell_cont (calm_callState b cb henv f dest next vs s caps).conts hk
+          (belowU_callState b cb henv f dest next vs s caps))
   · -- A `Vec` parameter with a value holds a `Vec`.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl

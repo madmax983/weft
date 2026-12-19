@@ -973,7 +973,8 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro a ha
       rcases ha with ⟨w, hw, x, hx⟩ | hk
       rotate_left
-      · exact Or.inl (isCell_cont ((calm_argCells cb [] s).conts.eq_right rfl) hk)
+      · exact Or.inl (isCell_cont ((calm_argCells cb [] s).conts.eq_right rfl) hk
+          (by rw [show (argCells cb [] s).2.frames = s.frames from hP2.frames]))
       rcases List.mem_cons.mp hw with rfl | hw
       · exact Or.inr (hcell x a ((cellOf_code G x a).mp hx)).1
       · refine Or.inl (.inl ⟨w, ?_, x, hx⟩)

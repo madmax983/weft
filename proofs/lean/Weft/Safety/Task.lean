@@ -436,12 +436,8 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by rw [hli]; exact Nat.le_refl _)
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
-    · refine .inr ⟨w, ?_, l, hl⟩
-      have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
-      rw [hT] at hw'
-      unfold contFrames at hw'
-      rw [hct] at hw'
-      exact hw'
+    · exact .inr ⟨w, park_sub (by unfold contFrames; rw [hct])
+        (fun x hx => by rw [hfr] at hx; cases hx) hT hw, l, hl⟩
   · rw [hk, hh]; exact hks
 
 /-- `finishTask` of the running task: no UB, and the wakes of `wakeWaiters` after the
@@ -606,7 +602,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun x hx y hy hm => (hown1.out y x (hcl1 y hy) hm).1 hx
   have hcsR : ∀ w ∈ taskFrames s, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       IsCell (storeCell s a .moved) x :=
-    fun w hw l' x hx => .inr ⟨w, List.mem_append_right _ hw, l', hx⟩
+    fun w hw l' x hx => .inr ⟨w, List.mem_append_right _ (hid_of_task hw), l', hx⟩
   have hPh : ∀ x : Addr, x ∉ ownList (storeCell s a .moved) bd f → x ≠ a →
       (∀ y ∈ ownList (storeCell s a .moved) bd f, x ∉ bufsAt (storeCell s a .moved).heap y) →
       s2.heap[x]? = s.heap[x]? := by
@@ -648,7 +644,9 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have frR : ∀ x, IsCell s2 x → ∃ w ∈ taskFrames s, ∃ l' : LocalId, w.cellOf l' = some x := by
     intro x hx
     have h := hx.frT hncP
-    rwa [show s2.frames = [] from rfl, List.nil_append, htP] at h
+    have e : hidFrames s2 = taskFrames s := by
+      unfold hidFrames; rw [hncP, htP, show s2.frames = [] from rfl]; simp [belowU]
+    rwa [show s2.frames = [] from rfl, List.nil_append, e] at h
   have hownP : OwnInv s2 := by
     refine own_change hown1 (fun x hx' => by
       obtain ⟨w, hw, l', hl'⟩ := frR _ hx'

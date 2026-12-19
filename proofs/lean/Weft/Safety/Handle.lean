@@ -24,7 +24,9 @@ theorem noCells_marks {s : State} {ms : List SFrame} (h : MarkList s ms) : NoCel
 /-- A frame invariant stays when frames with no cell go below the frame. -/
 theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (rest ms : List SFrame) (hfr : s.frames = .code f :: rest)
-    (hms : NoCells ms) :
+    (hms : NoCells ms)
+    (hmu : ∀ w ∈ ms, isUnwind w = false := by
+      intro w hw; simp only [List.mem_singleton] at hw; subst hw; rfl) :
     FrameInv tys bd { s with frames := .code f :: (ms ++ rest) } f c i := by
   refine inv_keepT h ⟨_, rfl⟩ (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) h.ksz ?_
     (fun _ _ _ _ _ => keeps_of_eq rfl) ?_ (fun _ hc => ⟨keeps_of_eq rfl, hc⟩)
@@ -41,7 +43,13 @@ theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       rcases List.mem_append.mp hw with hw | hw
       · rw [hms w hw y] at hy; cases hy
       · exact List.mem_cons_of_mem _ hw
-    · exact .inr hk
+    · refine .inr ?_
+      have e : belowU (SFrame.code f :: (ms ++ rest)) = belowU s.frames := by
+        rw [hfr, belowU_code, belowU_code, belowU_append hmu]
+      obtain ⟨w, hw, y, hy⟩ := hk
+      unfold parkFrames hidFrames at hw ⊢
+      simp only [taskFrames_setFrames, contFrames] at hw ⊢
+      rw [e] at hw; exact ⟨w, hw, y, hy⟩
 
 end Weft.Safety
 

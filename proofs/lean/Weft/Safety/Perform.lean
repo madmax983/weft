@@ -53,7 +53,14 @@ theorem isCell_performState {t : State} {idx : Nat} {a : Addr}
       rcases List.mem_append.mp hw with hw | hw
       · exact .inr ⟨w, park_of_cont hw, l, hl⟩
       · exact .inl ⟨w, List.mem_of_mem_take hw, l, hl⟩
-    · exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
+    · refine .inr ⟨w, park_of_hid (hid_sub (s := performState t idx) (t := t) (fun x hx => ?_) rfl hw), l, hl⟩
+      unfold performState at hx
+      rw [contFrames_push] at hx
+      simp only [List.mem_append] at hx ⊢
+      rcases hx with (hx | hx) | hx
+      · exact .inl (.inl hx)
+      · exact .inl (.inr (List.mem_of_mem_take hx))
+      · exact .inl (.inr (List.mem_of_mem_drop hx))
 
 /-- The rest of a `perform` of the effect `e`, after the arguments `vs`: the check that
 the mark of the capability `viaCap` (if the `perform` goes through a capability) is on the
@@ -279,7 +286,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f y a).mp hy)
       · exact chain_lt _ f.body hc w hw' y a hy
-    · exact lt_park hnc hO hw hy
+    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hy
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
   refine (safe_congr _ _ s _ hrun).mpr ?_
@@ -385,7 +392,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact Nat.lt_of_lt_of_le (hlt w hw' y a hy) hs1
       · rcases List.mem_append.mp hw with hw | hw
         · rw [hnc1] at hw; cases hw
-        · rw [_hcm1.conts.2.2] at hw; exact Nat.lt_of_lt_of_le (hO w hw y a hy).1 hs1
+        · refine Nat.lt_of_lt_of_le (lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w
+            (by rwa [hfr, belowU_code] at hw)) (park_of_hid (hid_sub (fun x hx => by
+              rw [hnc1, hs1f] at hx; rw [hnc, hfr]; exact .inl hx) _hcm1.conts.2.2 hw)) hy) hs1
     have h21 : ∀ a, IsCell s2 a → IsCell s1 a := fun a h =>
       isCell_same_top (s := s1) (s' := s2) (f := f) (g := f1) ⟨_, hs1f⟩ ⟨_, hs2f⟩ hf1c
         (by rw [hs2f, hs1f]; rfl) h (contsSame_of_eq (by rw [← hs2]) (by rw [← hs2]; rfl))
@@ -513,7 +522,18 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           · rcases hsubW w hw with h | h
             · exact .inl ⟨w, h, y, hy⟩
             · exact .inr ⟨w, park_of_cont h, y, hy⟩
-        · exact .inr ⟨w, hw, y, hy⟩
+        · rcases List.mem_append.mp hw with hw | hw
+          · exact .inr ⟨w, List.mem_append_left _ hw, y, hy⟩
+          · refine .inr ⟨w, park_of_hid (hid_sub (s := { R with frames := .code f ::
+              (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs) }) (t := R)
+              (fun x hx => ?_) rfl hw), y, hy⟩
+            rcases List.mem_append.mp hx with hx | hx
+            · exact .inl (List.mem_append_left _ hx)
+            rcases List.mem_cons.mp hx with rfl | hx
+            · exact .inr rfl
+            rcases hsubW x hx with h | h
+            · exact .inl (List.mem_append_right _ h)
+            · exact .inl (List.mem_append_left _ h)
       have h1 := inv_keep (s' := { R with frames := .code f ::
           (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs) }) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfle l' a ha)).1, (hold a (hfle l' a ha)).2.1⟩) hksR
@@ -758,7 +778,13 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hlt0 : ∀ a, IsCell S0 a → a < s.heap.size := by
     rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, y, hy⟩)
     · exact hlt w hw y a hy
-    · exact lt_park hnc hO hw hy
+    · rcases List.mem_append.mp hw with hw | hw
+      · change w ∈ contFrames s at hw; rw [hnc] at hw; cases hw
+      rcases mem_hid.mp hw with hw | hw | hw
+      · change w ∈ belowU (contFrames s) at hw; rw [hnc] at hw; cases hw
+      · exact (hO w hw y a hy).1
+      · change w ∈ belowU (SFrame.code gT :: _) at hw
+        rw [belowU_code, chain_belowU_nil _ _ hC] at hw; cases hw
   have hAC : AllCode (SFrame.code gT :: (Q ++ SFrame.handle id' (plainClauses hd') o' ::
       SFrame.code g :: fs')) := fun w hw =>
     (List.mem_cons.mp hw).elim (fun h => .inl ⟨gT, h⟩) (chain_code _ _ _ hC w)

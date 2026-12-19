@@ -149,8 +149,7 @@ theorem SchedEq.own {s s' : State} (h : SchedEq s s') (ho : OwnInv s) : OwnInv s
   own_eq ho h.heap h.kept h.capture h.frames (Nat.le_of_eq (by rw [h.lins])) h.contsSame
 
 theorem SchedEq.ownF {s s' : State} (h : SchedEq s s') (ho : OwnInvF s) : OwnInvF s' :=
-  own_eq ho h.heap h.kept h.capture (congrArg flatU h.frames) (Nat.le_of_eq (by simp only [h.lins]))
-    h.contsSame
+  h.own ho
 
 theorem SchedEq.sep {s s' : State} (h : SchedEq s s') (hs : Sep s) : Sep s' :=
   ⟨fun j k hjk w hw w' hw' => hs.1 j k hjk w (h.stackOf j ▸ hw) w' (h.stackOf k ▸ hw'),
@@ -2124,7 +2123,8 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
         (stackInv0_code h0)
       rw [stackOf_cur, flatU_of_noUnwind hnuP] at hw
       exact hlt a (.inl ⟨w, hw, l, ha⟩)
-    · exact hlt a (.inr ⟨w, List.mem_append_right _ (mem_taskFrames_stackOf.mpr ⟨k, ek, hw⟩), l, ha⟩)
+    · exact hlt a (.inr ⟨w, List.mem_append_right _ (hid_of_task (mem_taskFrames_stackOf.mpr
+        ⟨k, ek, hw⟩)), l, ha⟩)
   have hcellS : ∀ j, j ≠ t → ∀ w ∈ flatU (StackOf S j), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       a < H := fun j hj w hw l a ha => by
     rw [hstk, ite_eq_right hj] at hw; exact hcellP j w hw l a ha
@@ -3122,12 +3122,12 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr0]
   have hks : (startState env).kept.size ≤ (startState env).heap.size := Nat.le_refl _
   have hinv := start_inv env tys b cb [] (startState env) he hks hlen
-    (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
-      fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
-      fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
-      fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, rfl, fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
-      fun a _ _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
-      fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
+    (own_sub (s := { startState env with frames := [] }) ⟨fun a ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha,
+      fun a ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha, fun a _ ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha, fun a ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha, rfl, fun a _ ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha,
+      fun a _ _ ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, parkFrames, hidFrames, belowU, contFrames, taskFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1
   have hSI : StackInv0 env tys B ann S ∧ NoFresh S := by
     refine ⟨⟨_, [], cb, hSf, hB, he.body, ?_, rfl,

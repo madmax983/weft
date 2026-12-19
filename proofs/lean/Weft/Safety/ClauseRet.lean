@@ -294,9 +294,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_append.mp hw with hw | hw
         · exact .inr ⟨w, park_of_cont (by show w ∈ contFrames s; rw [hcf]; exact hw), l', hl'⟩
         · exact .inl ⟨w, by show _ ∈ s.frames; rw [hfr]; simp_all, l', hl'⟩
-      · have hw' : w ∈ contFrames S1 ++ taskFrames s := hw
-        rw [hnf1.frames, List.nil_append] at hw'
-        exact .inr ⟨w, List.mem_append_right _ hw', l', hl'⟩
+      · exact .inr ⟨w, park_virt_of (s := storeCell s a .moved) (W := .code f :: W) hnf1.frames
+          rfl hWs hw, l', hl'⟩
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨f, rfl, frameU_moved hfU h1h h1a⟩
@@ -362,7 +361,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hs'k, hs'z]; exact hinv.ksz
   have hown' : OwnInv s' := by
     refine own_subC hFU.own rfl rfl rfl (fun x ⟨w, hw, l', hl'⟩ => .inl ⟨w, ?_, l', hl'⟩)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
+      (Nat.le_refl _) (contsSame_of_eq rfl) (hb := fun x ⟨w, hw, l', hl'⟩ => .inl ⟨w, ?_, l', hl'⟩)
+    rotate_left
+    · rw [hs'f, belowU_unwind_cons, belowU_code, chain_belowU_nil _ _ hcg, List.append_nil] at hw
+      exact List.mem_append_left _ hw
     rw [hs'f] at hw
     rcases List.mem_cons.mp hw with rfl | hw
     · cases hl'
@@ -570,14 +572,23 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
 theorem unwInvR_own {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) : OwnInv s := by
   obtain ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ := h
-  · refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
-    rw [hfr] at hw
-    rcases List.mem_cons.mp hw with rfl | hw
-    · cases hl
-    · exact List.mem_append_right _ hw
-  · refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
+  · have hrb : belowU rest = [] := by
+      have e := hU.below; rw [belowU_append_eq] at e; exact (List.append_eq_nil_iff.mp e).2
+    refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
+      (Nat.le_refl _) (contsSame_of_eq rfl) (hb := fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
+    · rw [hfr] at hw
+      rcases List.mem_cons.mp hw with rfl | hw
+      · cases hl
+      · exact List.mem_append_right _ hw
+    · rw [hfr, belowU_unwind_cons, hrb, List.append_nil] at hw
+      exact List.mem_append_left _ hw
+  · have hrb : belowU rest = [] := by
+      have e := hU.below_tl; rw [belowU_append_eq] at e; exact (List.append_eq_nil_iff.mp e).2
+    refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
+      (Nat.le_refl _) (contsSame_of_eq rfl) (hb := fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
+    rotate_left
+    · rw [hfr, belowU_code, belowU_unwind_cons, hrb, List.append_nil] at hw
+      exact List.mem_cons_of_mem _ (List.mem_append_left _ hw)
     rw [hfr] at hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact List.mem_cons_self ..
