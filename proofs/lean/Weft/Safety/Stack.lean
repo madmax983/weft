@@ -277,7 +277,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
     ∀ sc dest n u, blk.term.kind = .Scope sc dest n u →
     ∃ sd cb scL, env.prog.scopes[sc]? = some sd ∧ dest.proj = #[] ∧ B sd.body ∧
-      ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local
+      ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local ∧
+      UpSite tys bd cb (i0.run (stmtsInit blk blk.stmts.size))
   /-- Each `spawn` of a body of `B` (M10 part 3) moves a function local whose sources are
   closures with no capture and no parameter, whose bodies are of `B`. No reference holds
   the function local. -/
@@ -357,7 +358,8 @@ theorem views_keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {fs : Li
     · rw [he] at he'; cases he'; cases hnv
     · exact hk w hw y _ hy
     · exact (hkc _ hc).1
-  refine ⟨⟨fun l hl => hv ▸ h.vals.has l hl, fun l caps hl => ?_⟩, fun l caps hl j hj => ?_,
+  refine ⟨⟨fun l hl => hv ▸ h.vals.has l hl, fun l caps hl => h.vals.keys l caps (hv ▸ hl),
+    fun l caps hl => ?_⟩, fun l caps hl j hj => ?_,
     fun l caps hl j hj k b ps hek hrf hb => ?_⟩
   · rw [hv] at hl
     obtain ⟨hsz, hj⟩ := h.vals.vals l caps hl
@@ -2018,7 +2020,8 @@ theorem views_entry {tys : Tys} {cb : Body} {s : State} {b : BodyId} {h : HEnv}
       (∀ x : LocalId, (entryFrame b cb h P caps).cells[x]? ≠ some (some a)) ∧
         ∃ w ∈ fs, ∃ y : LocalId, w.cellOf y = some a) :
     ViewsOk tys cb s (entryFrame b cb h P caps) fs := by
-  refine ⟨⟨fun l hl => envViews_has cb caps l hl, fun l c hl => ?_⟩, fun l c hl a ha => ?_,
+  refine ⟨⟨fun l hl => envViews_has cb caps l hl, fun l c hl => envViews_keys cb caps l c hl,
+    fun l c hl => ?_⟩, fun l c hl a ha => ?_,
     fun l c hl j hj k a ps hek hrf ha => ?_⟩
   · have e := envViews_caps cb caps l c hl
     subst e
@@ -3124,7 +3127,7 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
 /-- A frame with no view and a body with no environment local has good views. -/
 theorem viewsOk_nil {tys : Tys} {bd : Body} {s : State} {f : Frame} {fs : List SFrame}
     (hv : f.views = []) (he : ∀ l, isEnvL bd l = false) : ViewsOk tys bd s f fs := by
-  refine ⟨⟨fun l hl => ?_, fun l c hl => ?_⟩, fun l c hl => ?_, fun l c hl => ?_⟩
+  refine ⟨⟨fun l hl => ?_, fun l c hl => ?_, fun l c hl => ?_⟩, fun l c hl => ?_, fun l c hl => ?_⟩
   · rw [he l] at hl; cases hl
   all_goals (rw [hv] at hl; cases hl)
 
@@ -3322,18 +3325,19 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
     · exact lt_park hnc hO hw hx
-  obtain ⟨sd, cb, scL, hsd, hproj, hBc, hok, hro⟩ :=
+  obtain ⟨sd, cb, scL, hsd, hproj, hBc, hok, hro, hus⟩ :=
     hP.scope f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 sc dest n u hk
+  have hlend : LendOk tys cb s f := lendOk_of_site hinv hvw.vals hus
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   unfold Safe
-  rw [run_scope (tys := tys) env bd sc ⟨l, #[]⟩ n u s f ws sd cb scL hfr hsd hok]
+  rw [run_scope (tys := tys) env bd sc ⟨l, #[]⟩ n u s f ws sd cb scL hfr hsd hok hlend.site]
   dsimp only
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ :=
-    scope_entry env tys s f ws ⟨l, #[]⟩ n sd cb scL hfr hok hinv.ksz hinv.own hlt0
+    scope_entry env tys s f ws ⟨l, #[]⟩ n sd cb scL hfr hok hinv.ksz hinv.own hlt0 hlend
   have hRv : schedView (scopeState s f ws ⟨l, #[]⟩ n sd cb scL) =
       schedView { s with scopes := s.scopes.push { owner := s.cur, henv := f.henv } } := by
     simp [scopeState, allocState, schedView]
@@ -3353,9 +3357,9 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       have := taskFrames_of_view hRv
       rw [this]; rfl)
   generalize hR : scopeState s f ws ⟨l, #[]⟩ n sd cb scL = R at h1 h2 h3 h4 h6 hRv hRc hRn hRf hRsc hRcur hcs
-  generalize hG : sFrame sd.body cb f.henv scL s.heap.size = G at h1 h2 h5
-  have hGb : G.body = sd.body := by rw [← hG]; rfl
-  have hGh : G.henv = f.henv := by rw [← hG]; rfl
+  generalize hG : sFrame sd.body cb f.henv scL s.heap.size f = G at h1 h2 h5
+  have hGb : G.body = sd.body := by rw [← hG]; simp
+  have hGh : G.henv = f.henv := by rw [← hG]; simp
   have hsco : ScopesKeep s R := ScopesKeep.push hRsc hRcur (by
     have e := hRv; simp only [schedView, Prod.mk.injEq] at e; exact e.1)
   have hcapk : ∀ a : Addr, s.capture.getD a false = true →
@@ -3374,7 +3378,10 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [h2, hcs.frames] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
-        · exact .inr (h5 l' a ((cellOf_code G l' a).mp ha))
+        · rcases h5 l' a ((cellOf_code G l' a).mp ha) with ⟨-, hge⟩ | ⟨-, x, hx⟩
+          · exact .inr hge
+          · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..), x,
+              (cellOf_code f x a).mpr hx⟩
         rcases List.mem_cons.mp hw with rfl | hw
         · simp [SFrame.cellOf] at ha
         rcases List.mem_cons.mp hw with rfl | hw
@@ -3399,7 +3406,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsub : ∀ w ∈ ws, w ∈ R.frames := fun w hw => by
     rw [h2]
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
-  have hGv : G.views = [] := by rw [← hG]; rfl
+  have hGv : G.views = [] := by rw [← hG]; simp
   -- The frame that waits at the `Scope` keeps its invariant.
   have hf1inv : FrameInv tys bd { R with frames := .code f1 :: ws } f1
       (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -3430,31 +3437,42 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
       hcapk
   refine ⟨G, .scope s.scopes.size :: .code f1 :: ws, cb, h2, hGb ▸ hBc,
-    hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
+    hGb ▸ hok.body, ?_, by rw [← hG]; simp,
     ⟨hW, ⟨bd, blk, sc, ⟨l, #[]⟩, n, u, hb, hblk, hk⟩, hGh, ?_⟩, ?_,
     viewsOk_nil hGv hok.isEnv,
     (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
     fun p hp => by rw [hGh] at hp; rw [hRn]; exact hid p hp,
-    by rw [← hG]; rfl⟩
+    by rw [← hG]; simp⟩
   · -- The frame of the scope body at its entry.
     have hfc := (frag_unique hP sd.body cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
-      (by rw [← hG]; rfl) (by rw [← hG]; rfl) hok.entry (fun t ht => sub_sEntryC hok ht)
-      (fun t ht => sub_sEntryI hok ht) (fun l hk => by
-        rw [sEntryC]; exact entryCRun_noTsk (entryLocals_noPars cb) hfc.tentry
-          (tskOf_of_scp hok.kind) l hk) h1
+      (by rw [← hG]; simp) (by rw [← hG]; simp) hok.entry (fun t ht => sub_sEntryC hok ht)
+      (fun t ht => sub_sEntryI hok ht) (fun l' hk' => by
+        rw [sEntryC, has_upOps cb _ (size_sEntryC0 cb scL)]
+        cases hu : upOf cb l' with
+        | some x =>
+          obtain ⟨k, -, hk2⟩ := hus.kind l' x hu
+          rw [tskOf_of_kind hk2] at hk'; cases hk'
+        | none =>
+          simp only [Option.isSome_none, Bool.false_or]
+          rw [sEntryC0]; exact entryCRun_noTsk (entryLocals_noPars cb) hfc.tentry
+            (tskOf_of_scp hok.kind) l' hk') h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by rw [hRc]; exact Nat.le_refl _)
       (by rw [hRn]; exact Nat.le_refl _) (fun _ h => h.keep hcs) hsco
       (fun h => h.of_eq (by have e := rootOf_of_view hRv; exact e))
   · -- No two frames have a cell in common.
     rw [h2]
-    have hG5 : ∀ (l' : LocalId) (a : Addr), (SFrame.code G).cellOf l' = some a → s.heap.size ≤ a :=
-      fun l' a ha => h5 l' a ((cellOf_code G l' a).mp ha)
+    have hG5 : ∀ (l' : LocalId) (a : Addr), (SFrame.code G).ownCell l' = some a → s.heap.size ≤ a := by
+      intro l' a ha
+      obtain ⟨hn, hc⟩ := ownCell_code_inv ha
+      rcases h5 l' a hc with ⟨-, hge⟩ | ⟨hm, -⟩
+      · exact hge
+      · exact absurd hm hn
     refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_,
       List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd0).2⟩⟩⟩
     · intro w hw l₁ l₂ a ha₁ ha₂
-      have hge := hG5 l₁ a (ownCell_cellOf ha₁)
+      have hge := hG5 l₁ a ha₁
       rcases List.mem_cons.mp hw with rfl | hw
       · simp [SFrame.cellOf] at ha₂
       rcases List.mem_cons.mp hw with rfl | hw

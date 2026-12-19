@@ -594,8 +594,10 @@ def scopeBodyB (env : Env) (tys : Tys) (sd : ScopeDecl) (cb : Body) (scL : Local
     | some LocalKind.ScopeCap => true
     | _ => false) &&
   (List.range cb.locals.size).all (fun l =>
-    (l == scL || plainKind (cb.locals[l]?.map (·.kind))) && !cb.foreign l) &&
-  decide (cb.ret < cb.locals.size) && decide (cb.ret ≠ scL) && decide (scL < cb.locals.size) &&
+    (l == scL || plainKind (cb.locals[l]?.map (·.kind)) || upvarL cb l) &&
+      (!cb.foreign l || upvarL cb l)) &&
+  decide (cb.ret < cb.locals.size) && decide (cb.ret ≠ scL) && !upvarL cb cb.ret &&
+  decide (scL < cb.locals.size) &&
   scpOf tys cb scL && noRegionB env sd.body &&
   (match cb.blocks[cb.entry]? with
     | some blk => !blk.cleanup
@@ -607,44 +609,76 @@ theorem scopeBodyB_sound {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {s
     ScopeBodyOk env tys sd cb scL := by
   simp only [scopeBodyB, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq,
     Bool.not_eq_true', beq_iff_eq, Bool.or_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hsk⟩, hl⟩, hr⟩, hrn⟩, hsl⟩, hsc⟩, hreg⟩, hen⟩, hz⟩ := h
-  refine ⟨hb, hp, (by simpa using hc), (by simpa using hk), ?_, (fun l hl' hne => ?_), ?_, hr, hrn, hsl,
-    hsc, noRegionB_sound env _ hreg, ?_, hz⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hsk⟩, hl⟩, hr⟩, hrn⟩, hru⟩, hsl⟩, hsc⟩, hreg⟩, hen⟩, hz⟩ := h
+  refine ⟨hb, hp, (by simpa using hc), (by simpa using hk), ?_, (fun l hl' hne => ?_), ?_, hr, hrn,
+    hru, hsl, hsc, noRegionB_sound env _ hreg, ?_, hz⟩
   · revert hsk
     generalize cb.locals[scL]?.map (·.kind) = ok
     rcases ok with _ | k
     · simp
     · cases k <;> simp
-  · rcases (hl l hl').1 with e | e
+  · rcases (hl l hl').1 with (e | e) | e
     · exact absurd e hne
-    · exact e
-  · intro l
+    · exact .inl e
+    · exact .inr e
+  · intro l hf
     by_cases hlt : l < cb.locals.size
-    · exact (hl l hlt).2
-    · simp only [Body.foreign, Body.localKind?]
-      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
-      rfl
+    · rcases (hl l hlt).2 with e | e
+      · rw [hf] at e; cases e
+      · exact e
+    · simp only [Body.foreign, Body.localKind?] at hf
+      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)] at hf
+      cases hf
   · intro blk hblk
     rw [hblk] at hen
     simpa using hen
 
-/-- The check of a `Scope` terminator of body `bd` (M10 part 3): the scope body is a body
-of `bs` of `ScopeBodyOk`, whose result fits the destination. -/
-def scopeB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (sc : ScopeId)
+/-- The check of `UpSite` (step R2): the upvar locals of the scope body `cb` at a `Scope`
+of body `bd` with the values `i`. -/
+def upSiteB (tys : Tys) (bd cb : Body) (i : Cells) : Bool :=
+  (List.range cb.locals.size).all fun l => match upOf cb l with
+    | some x => i.has x && (kindOf tys bd x).isSome && kindOf tys bd x == kindOf tys cb l &&
+        !keptL bd x && !isEnvL bd x &&
+        (List.range cb.locals.size).all fun l₂ => l₂ == l || upOf cb l₂ != some x
+    | none => true
+
+theorem upSiteB_sound {tys : Tys} {bd cb : Body} {i : Cells} (h : upSiteB tys bd cb i = true) :
+    UpSite tys bd cb i := by
+  have H : ∀ l x, upOf cb l = some x → i.has x = true ∧ (∃ k, kindOf tys bd x = some k ∧
+      kindOf tys cb l = some k) ∧ keptL bd x = false ∧ isEnvL bd x = false ∧
+      ∀ l₂, upOf cb l₂ = some x → l₂ = l := by
+    intro l x hx
+    have := List.all_eq_true.mp h l (List.mem_range.mpr (upOf_lt hx))
+    simp only [hx, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, List.all_eq_true,
+      List.mem_range, Bool.or_eq_true, bne_iff_ne, ne_eq] at this
+    obtain ⟨⟨⟨⟨⟨hi, hs⟩, he⟩, hk⟩, hv⟩, hu⟩ := this
+    refine ⟨hi, ?_, hk, hv, fun l₂ h₂ => ?_⟩
+    · obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp hs
+      exact ⟨k, hk', by rw [← he, hk']⟩
+    · rcases hu l₂ (upOf_lt h₂) with e | e
+      · exact e
+      · exact absurd h₂ e
+  exact ⟨fun l x hx => (H l x hx).1, fun l x hx => (H l x hx).2.1, fun l x hx => (H l x hx).2.2.1,
+    fun l x hx => (H l x hx).2.2.2.1, fun l₁ l₂ x h₁ h₂ => ((H l₁ x h₁).2.2.2.2 l₂ h₂).symm⟩
+
+/-- The check of a `Scope` terminator of body `bd` with the values `i` (M10 part 3): the
+scope body is a body of `bs` of `ScopeBodyOk`, whose result fits the destination, and its
+upvar locals pass `upSiteB`. -/
+def scopeB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (sc : ScopeId)
     (dest : Place) : Bool :=
   match env.prog.scopes[sc]? with
   | some sd => decide (dest.proj = #[]) && bs.contains sd.body &&
     (match env.prog.bodies[sd.body]? with
       | some cb => match cb.params.toList with
-        | [scL] => scopeBodyB env tys sd cb scL && retB tys cb bd dest.local
+        | [scL] => scopeBodyB env tys sd cb scL && retB tys cb bd dest.local && upSiteB tys bd cb i
         | _ => false
       | none => false)
   | none => false
 
-theorem scopeB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {sc : ScopeId}
-    {dest : Place} (h : scopeB env tys bs bd sc dest = true) :
+theorem scopeB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : Cells}
+    {sc : ScopeId} {dest : Place} (h : scopeB env tys bs bd i sc dest = true) :
     ∃ sd cb scL, env.prog.scopes[sc]? = some sd ∧ dest.proj = #[] ∧ sd.body ∈ bs ∧
-      ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local := by
+      ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local ∧ UpSite tys bd cb i := by
   unfold scopeB at h
   split at h
   · rename_i sd hsd
@@ -655,7 +689,8 @@ theorem scopeB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {sc 
       split at hb
       · rename_i scL _
         simp only [Bool.and_eq_true] at hb
-        exact ⟨sd, cb, scL, hsd, hp, hm, scopeBodyB_sound hcb hb.1, retB_sound hb.2⟩
+        exact ⟨sd, cb, scL, hsd, hp, hm, scopeBodyB_sound hcb hb.1.1, retB_sound hb.1.2,
+          upSiteB_sound hb.2⟩
       · cases hb
     · cases hb
   · cases h
@@ -1152,7 +1187,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
         ((targets tys bd).getD y []).all (i.run (args.toList.flatMap Operand.initOps)).has) &&
       ((targets tys bd).getD x []).all (i.run (args.toList.flatMap Operand.initOps)).has
   | .Handle h dest _ _ => handleB env tys bs bd h dest
-  | .Scope sc dest _ _ => scopeB env tys bs bd sc dest
+  | .Scope sc dest _ _ => scopeB env tys bs bd i sc dest
   | .Perform cap op args dest _ _ => performB env tys bs bd i cap op args dest
   | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) _ _ =>
     py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&

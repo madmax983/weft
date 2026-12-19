@@ -179,4 +179,115 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       have hne : l ≠ j := fun e => hnone b (e ▸ hb)
       exact ⟨hu', b, by rw [hC]; simp [hne, hb], by rw [tail_withTop']; exact hw⟩
 
+/-- The frame `f` with the lent cells `ps` (one `lendCell` for each pair, in order). -/
+def lendAll (f : Frame) (ps : List (LocalId × Addr)) : Frame :=
+  ps.foldl (fun g p => lendCell g p.1 p.2) f
+
+/-- The `live` operations of the lent locals `ps`. -/
+def lendOps (ps : List (LocalId × Addr)) : List CellOp := ps.map fun p => .live p.1
+
+theorem withTop_withTop {s : State} {f : Frame} (ht : TopIs s f) (g h : Frame) :
+    withTop (withTop s g) h = withTop s h := by
+  obtain ⟨fs, hfs⟩ := ht
+  simp [withTop, hfs]
+
+theorem lendCell_size (f : Frame) (l : LocalId) (a : Addr) :
+    (lendCell f l a).cells.size = f.cells.size := by
+  simp [lendCell]
+
+theorem lendAll_size (f : Frame) (ps : List (LocalId × Addr)) :
+    (lendAll f ps).cells.size = f.cells.size := by
+  induction ps generalizing f with
+  | nil => rfl
+  | cons p ps ih => simp only [lendAll, List.foldl_cons] at ih ⊢; rw [ih, lendCell_size]
+
+/-- The cells of `lendAll`: a lent local has its lent cell, another local keeps its
+cell. -/
+theorem lendAll_cells (f : Frame) (ps : List (LocalId × Addr))
+    (hlt : ∀ p ∈ ps, p.1 < f.cells.size) (j : LocalId) :
+    (lendAll f ps).cells[j]? =
+      match (ps.reverse.lookup j) with
+      | some a => some (some a)
+      | none => f.cells[j]? := by
+  induction ps generalizing f with
+  | nil => simp [lendAll]
+  | cons p ps ih =>
+    simp only [lendAll, List.foldl_cons] at ih ⊢
+    have hp : p.1 < f.cells.size := hlt p (List.mem_cons_self ..)
+    rw [ih (lendCell f p.1 p.2) (fun q hq => by rw [lendCell_size]; exact hlt q (List.mem_cons_of_mem _ hq))]
+    rw [List.reverse_cons, List.lookup_append]
+    cases ps.reverse.lookup j with
+    | some a => rfl
+    | none =>
+      simp only [Option.none_or]
+      rw [lendCell_cells hp]
+      by_cases e : p.1 = j
+      · simp [List.lookup, e]
+      · have : (j == p.1) = false := by simp [Ne.symm e]
+        simp [List.lookup, this, e]
+
+theorem lendAll_lent (f : Frame) (ps : List (LocalId × Addr)) :
+    (lendAll f ps).lent = (ps.map Prod.fst).reverse ++ f.lent := by
+  induction ps generalizing f with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [lendAll, List.foldl_cons] at ih ⊢
+    rw [ih]; simp [lendCell]
+
+/-- Lent cells for a list of upvar locals keep the frame invariant (`bind_inv` for each
+pair). The locals are distinct, and so are the cells. -/
+theorem bindAll_inv {tys : Tys} {bd : Body} (ps : List (LocalId × Addr)) :
+    ∀ (s : State) (f : Frame) (c i : Cells),
+    FrameInv tys bd s f c i →
+    (ps.map Prod.fst).Nodup → (ps.map Prod.snd).Nodup →
+    (∀ p ∈ ps, p.1 < i.size ∧ (∀ b : Addr, f.cells[p.1]? ≠ some (some b)) ∧
+      upvarL bd p.1 = true ∧ isEnvL bd p.1 = false ∧
+      (∃ k v, kindOf tys bd p.1 = some k ∧ s.heap[p.2]? = some (some v) ∧ ValOk k v) ∧
+      s.kept.getD p.2 false = false ∧ (∀ j : LocalId, f.cells[j]? ≠ some (some p.2)) ∧
+      ∃ w ∈ s.frames.tail, ∃ l' : LocalId, w.cellOf l' = some p.2) →
+    (∀ r : LocalId, i.has r = true → (refKindOf tys bd r).isSome = false ∧
+      (vrefOf tys bd r).isSome = false ∧ fnOf tys bd r = false) →
+    FrameInv tys bd (withTop s (lendAll f ps)) (lendAll f ps)
+      (c.run (lendOps ps)) (i.run (lendOps ps)) := by
+  induction ps with
+  | nil =>
+    intro s f c i hinv _ _ _ _
+    obtain ⟨fs, hfs⟩ := hinv.top
+    have : withTop s f = s := by
+      cases s; simp only [withTop] at hfs ⊢; rw [hfs]
+    simpa [lendAll, lendOps, Cells.run, this] using hinv
+  | cons p ps ih =>
+    intro s f c i hinv hn1 hn2 hps hni
+    obtain ⟨hi, hnone, hu, henv, ⟨k, v, hk, hv, hvk⟩, hka, hnot, hbelow⟩ := hps p (List.mem_cons_self ..)
+    have B := bind_inv hinv hi hnone hu henv hk hv hvk hka hnot hbelow hni
+    have ht := hinv.top
+    have hl : p.1 < f.cells.size := hinv.fsz ▸ hi
+    have hC := lendCell_cells (a := p.2) hl
+    rw [List.map_cons] at hn1 hn2
+    have hn1' := (List.nodup_cons.mp hn1).2
+    have hn2' := (List.nodup_cons.mp hn2).2
+    have hn1h : p.1 ∉ ps.map Prod.fst := (List.nodup_cons.mp hn1).1
+    have hn2h : p.2 ∉ ps.map Prod.snd := (List.nodup_cons.mp hn2).1
+    have R := ih _ _ _ _ B hn1' hn2' (fun q hq => ?_) (fun r hr => ?_)
+    · rw [withTop_withTop ht] at R
+      exact R
+    · obtain ⟨hi', hnone', hu', henv', ⟨k', v', hk', hv', hvk'⟩, hka', hnot', hbelow'⟩ :=
+        hps q (List.mem_cons_of_mem _ hq)
+      have hq1 : p.1 ≠ q.1 := fun e => hn1h (e ▸ List.mem_map_of_mem hq)
+      have hq2 : p.2 ≠ q.2 := fun e => hn2h (e ▸ List.mem_map_of_mem hq)
+      refine ⟨by rw [size_run]; exact hi', fun b => ?_, hu', henv',
+        ⟨k', v', hk', by rw [heap_withTop]; exact hv', hvk'⟩, by rw [kept_withTop]; exact hka',
+        fun j => ?_, by rw [tail_withTop']; exact hbelow'⟩
+      · rw [hC]; simp only [hq1, ↓reduceIte]; exact hnone' b
+      · rw [hC]
+        by_cases e : p.1 = j
+        · simp only [e, ↓reduceIte]; intro h; simp at h; exact hq2 h
+        · simp only [e, ↓reduceIte]; exact hnot' j
+    · rw [has_live i p.1 r hi] at hr
+      by_cases e : p.1 = r
+      · subst e
+        exact ⟨by rw [refKindOf_of_kind hk]; rfl, by rw [vrefOf_of_kind hk]; rfl,
+          fnOf_of_kind hk⟩
+      · simp only [e, ↓reduceIte] at hr; exact hni r hr
+
 end Weft.Safety

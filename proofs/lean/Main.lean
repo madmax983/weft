@@ -283,6 +283,31 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
               let ky := Weft.Safety.opKindM tys bd (i.run x.initOps) y
               s!" {repr op}: {operandName x} {(repr kx).pretty} {operandName y} {(repr ky).pretty} into {tyName tys bd p.local}"
             | .Assign p (.Aggregate (.Struct _) _) => s!" into {tyName tys bd p.local}"
+            | .Assign p (.Aggregate (.Closure c) ops) =>
+              if !Weft.Safety.fnOf tys bd p.local then " (dest not fn)"
+              else if ops.size != Weft.Safety.envSize tys c then " (env size)"
+              else Id.run do
+                for j in List.range ops.size do
+                  match ops[j]? with
+                  | some (.Copy ⟨x, px⟩) =>
+                    if !px.isEmpty then return s!" (copy {j}: field)"
+                    if !i.has x then return s!" (copy {j}: no value)"
+                    if !Weft.Safety.capL bd c x then return s!" (copy {j}: not kept)"
+                    if Weft.Safety.upvarL bd x then return s!" (copy {j}: upvar {(repr (Weft.Safety.envField tys c j)).pretty})"
+                    if !(match Weft.Safety.envField tys c j with
+                      | some (.val k) => Weft.Safety.kindOf tys bd x == some k
+                      | some (.ref k) => Weft.Safety.refKindOf tys bd x == some k
+                      | some (.vref e) => Weft.Safety.vrefOf tys bd x == some e
+                      | _ => false) then
+                      return s!" (copy {j}: kind {(repr (Weft.Safety.envField tys c j)).pretty} of {tyName tys bd x})"
+                  | some (.Move ⟨r, _⟩) =>
+                    if Weft.Safety.upvarL bd r then return s!" (move {j}: upvar)"
+                    if !(match Weft.Safety.envField tys c j with
+                      | some (.vref _) | some (.vec _) => true
+                      | _ => false) then
+                      return s!" (move {j}: kind {(repr (Weft.Safety.envField tys c j)).pretty} of {tyName tys bd r})"
+                  | _ => return s!" (op {j}: const)"
+                return " (other)"
             | .Assign p (.Use o) =>
               s!" {(repr (Weft.Safety.opKindM tys bd i o)).pretty} into {tyName tys bd p.local} {(repr (Weft.Safety.kindOf tys bd p.local)).pretty} cell {c0.run (Weft.Safety.stmtsOps bd blk k) |>.has p.local}"
             | .Print ops => match ops.toList.find? (fun o => !Weft.Safety.showOkV tys bd i o) with
@@ -377,7 +402,10 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
       | .Handle h dest _ _ => match env.prog.handlers[h]? with
         | some hd =>
           if !dest.proj.isEmpty then return "handle: dest field"
-          if !bs.contains hd.handled then return "handle: handled body out"
+          if !bs.contains hd.handled then
+            match env.prog.bodies[hd.handled]? with
+            | some cb => return s!"handle: handled body out ({(whyBody tys cb).headD "in scalar"})"
+            | none => return "handle: handled body out"
           if !Weft.Safety.clausesB env hd then return "handle: clauses"
           match env.prog.bodies[hd.handled]? with
           | some cb => match cb.caps.toList with
@@ -434,7 +462,10 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
       | .Scope sc dest _ _ => match env.prog.scopes[sc]? with
         | some sd =>
           if !dest.proj.isEmpty then return "scope: dest field"
-          if !bs.contains sd.body then return "scope: body out"
+          if !bs.contains sd.body then
+            match env.prog.bodies[sd.body]? with
+            | some cb => return s!"scope: body out ({(whyBody tys cb).headD "in scalar"})"
+            | none => return "scope: body out"
           match env.prog.bodies[sd.body]? with
           | some cb => match cb.params.toList with
             | [scL] =>
@@ -442,12 +473,14 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
                 if !cb.caps.isEmpty then return "scope body: caps"
                 if !cb.kont.isNone then return "scope body: kont"
                 for l in List.range cb.locals.size do
-                  if !(l == scL || Weft.Safety.plainKind (cb.locals[l]?.map (·.kind))) then
+                  if !(l == scL || Weft.Safety.plainKind (cb.locals[l]?.map (·.kind)) ||
+                      Weft.Safety.upvarL cb l) then
                     return s!"scope body: local kind {reprStr (cb.locals[l]?.map (·.kind))}"
-                  if cb.foreign l then return "scope body: foreign local"
+                  if cb.foreign l && !Weft.Safety.upvarL cb l then return "scope body: foreign local"
                 if Weft.Safety.envSizeB tys cb != 0 then return "scope body: env"
                 if !Weft.Safety.noRegionB env sd.body then return "scope body: region"
                 return "scope: body not ScopeBodyOk"
+              if !Weft.Safety.upSiteB tys bd cb i then return "scope: upvar site"
               return "scope: ret"
             | _ => return "scope: params"
           | none => return "scope: no body"
@@ -733,12 +766,19 @@ def main (args : List String) : IO UInt32 := do
       | .error _ => pure ()
       | .ok d =>
         let tys := Weft.Safety.withPars { prog := d.program, tys := d.tys } d.tys
-        for bd in d.program.bodies.toList do
+        let env : Weft.Sem.Env := { prog := d.program, tys := tys }
+        let ps := progSet env
+        for b in List.range d.program.bodies.size do
+          let some bd := d.program.bodies[b]? | continue
           let ups := (List.range bd.locals.size).filter fun l => Weft.Safety.upvarL bd l
           if ups.isEmpty then continue
           let ks := ups.map fun l => (match Weft.Safety.kindOf tys bd l with | some k => reprStr k | none => tyName tys bd l) ++
             (if (Weft.Safety.refKindOf tys bd l).isSome then " ref" else "")
-          let st := if Weft.Safety.bodyFrag tys bd then "scalar"
+          let user := if d.program.scopes.any (·.body == b) then "scope"
+            else if d.program.handlers.any (·.handled == b) then "handled"
+            else "other"
+          let st := if ps.contains b then s!"program {user}"
+            else if Weft.Safety.bodyFrag tys bd then s!"scalar {user}: {pwhyBody env tys ps b}"
             else ((whyBody tys bd).head?.getD "?")
           all := all ++ [s!"{st} | {ks.eraseDups}"]
     IO.println s!"upv: {all.length} bodies with an upvar local"

@@ -2096,6 +2096,31 @@ m10ua, m10ub; 21 older mutation scripts follow the changed lines. Counts: 400 th
 708 bodies in the scalar fragment, 475 in the program fragment (157 with a call).
 `weftir why` names a write of an upvar local.
 
+As built (R2 and R3, 2026-12-19): a scope body can have upvar locals.
+- `entryC` and `entryI` clear the upvar locals (`upClear`): an upvar local gets its cell
+  from the site after `mkFrame`. The scope entry states `sEntryC` and `sEntryI` add a
+  `live` of each upvar local (`upOps`) to `sEntryC0` and `sEntryI0`.
+- `Lent.lean`: `lendCell`, `lendAll` and `bind_inv`, `bindAll_inv` (a lent cell of a
+  frame below, with a value of the kind of the local and no `kept` mark, keeps
+  `FrameInv`).
+- `SiteBinds.lean`: the machine side. With `SiteOk` (each source local has a cell and no
+  view), `bindsFor` gives `siteBinds` (`run_bindsFor`), and the loop of `mkFrame` gives
+  the cells of `lendAll` with `sitePairs` (`cellStep_lendAll`); `lentOf` is the list of
+  the upvar locals.
+- `sFrame` is now `lendAll (sFrame0 ..) (sitePairs cb f)`. `scope_entry` takes
+  `LendOk` (site conditions, distinct sources, values of the kind, no `kept` mark) and
+  gives the cells of the frame as own new cells or lent cells of the site frame.
+- `ViewVals.keys`: only an environment local has a view. `LendOk` comes from the site
+  `FrameInv`, `ViewVals` and the checked `UpSite` (`lendOk_of_site`).
+- Checks: `scopeBodyB` allows upvar locals (also as foreign locals) but not as the result
+  local; `scopeB` takes the values at the terminator and asks `upSiteB`. Mutations
+  m10uc-m10uf.
+- Yield: 708 scalar, 476 program (157 with a call), 412 theorems. Most scope bodies with
+  upvar locals stop at a closure (`s.spawn(|| ..)`, 17 bodies), before the upvar locals.
+- R4 (handled bodies with upvar locals) is not done: `weftir upv` shows that each such
+  handled body stops at another item first (callee out, closure, scope body), so R4
+  gives no body now.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

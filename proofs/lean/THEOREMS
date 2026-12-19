@@ -401,3 +401,15 @@ Weft.Safety.ownedIn_of_lentIn
 Weft.Safety.chain_lentIn
 Weft.Safety.FrameU.notLent
 Weft.Safety.FrameInv.notLent
+Weft.Safety.bind_inv
+Weft.Safety.bindAll_inv
+Weft.Safety.lendAll_cells
+Weft.Safety.run_bindsFor
+Weft.Safety.siteBinds_lookup
+Weft.Safety.cellStep_lendAll
+Weft.Safety.run_mkFrameScope
+Weft.Safety.run_scope
+Weft.Safety.scope_entry
+Weft.Safety.lendOk_of_site
+Weft.Safety.upSiteB_sound
+Weft.Safety.envViews_keys

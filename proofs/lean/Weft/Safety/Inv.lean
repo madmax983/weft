@@ -402,6 +402,8 @@ has a view, with one cell for each field of the environment, and the cell of fie
 holds a value of the shape of the field (`FieldVal`). -/
 structure ViewVals (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop where
   has : ∀ l, isEnvL bd l = true → f.views.lookup l ≠ none
+  /-- Only an environment local has a view (an upvar local of the fragment has a cell). -/
+  keys : ∀ l caps, f.views.lookup l = some caps → isEnvL bd l = true
   vals : ∀ l caps, f.views.lookup l = some caps → caps.size = envSizeB tys bd ∧
     ∀ (j : Nat) (hj : j < caps.size), ∃ e : EnvF, envFieldB tys bd j = some e ∧
       FieldVal s caps[j] e

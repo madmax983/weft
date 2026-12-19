@@ -124,7 +124,7 @@ theorem envFieldB_lt {tys : Tys} {bd : Body} {j : Nat} {e : EnvF}
 theorem viewVals_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame}
     (h : ViewVals tys bd s f) (hv : g.views = f.views) (hh : s'.heap = s.heap) :
     ViewVals tys bd s' g :=
-  ⟨fun l hl => hv ▸ h.has l hl, fun l caps hl => by
+  ⟨fun l hl => hv ▸ h.has l hl, fun l caps hl => h.keys l caps (hv ▸ hl), fun l caps hl => by
     rw [hv] at hl
     obtain ⟨hsz, hj⟩ := h.vals l caps hl
     exact ⟨hsz, fun j hjl => by

@@ -550,6 +550,43 @@ theorem envViews_caps (cb : Body) (caps : Array Addr) (l : LocalId) (c : Array A
         exact List.mem_cons_of_mem _ (ih h)
   exact key _ [] (fun _ h => by cases h) _ (hm _ h)
 
+/-- Only an environment local has a view in `envViews cb caps`. -/
+theorem envViews_keys (cb : Body) (caps : Array Addr) (l : LocalId) (c : Array Addr)
+    (h : (envViews cb caps).lookup l = some c) : isEnvL cb l = true := by
+  have key : ∀ (xs : List LocalId) (v : List (LocalId × Array Addr)),
+      (∀ p ∈ v, isEnvL cb p.1 = true) →
+      ∀ p ∈ xs.foldl (fun vs l => if isEnvL cb l then (l, caps) :: vs else vs) v,
+        isEnvL cb p.1 = true := by
+    intro xs
+    induction xs with
+    | nil => intro v hv; exact hv
+    | cons x xs ih =>
+      intro v hv
+      simp only [List.foldl_cons]
+      apply ih
+      split
+      · rename_i hx
+        intro p hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact hx
+        · exact hv p hp
+      · exact hv
+  have hm : ∀ (xs : List (LocalId × Array Addr)), xs.lookup l = some c → (l, c) ∈ xs := by
+    intro xs
+    induction xs with
+    | nil => intro h; cases h
+    | cons p xs ih =>
+      intro h
+      obtain ⟨k, v⟩ := p
+      by_cases e : l = k
+      · subst e
+        simp only [List.lookup, beq_self_eq_true] at h
+        cases h; exact List.mem_cons_self ..
+      · have hb : (l == k) = false := by simp [e]
+        simp only [List.lookup, hb] at h
+        exact List.mem_cons_of_mem _ (ih h)
+  exact key _ [] (fun _ h => by cases h) _ (hm _ h)
+
 /-- Each environment local has a view in `envViews cb caps`. -/
 theorem envViews_has (cb : Body) (caps : Array Addr) (l : LocalId) (h : isEnvL cb l = true) :
     (envViews cb caps).lookup l ≠ none := by
