@@ -1869,8 +1869,7 @@ fn one_body(
         return Err(SPARED);
     }
     if let Some(why) = relaxed {
-        if let Err(e) = weft_verified::eff_embed::eff_check(&prog) {
-            if std::env::var_os("SF_DBG").is_some() { eprintln!("sfdbg eff_check {why}: {e:?} first={first:?} nodes={nodes:?}\n{prog:#?}"); }
+        if weft_verified::eff_embed::eff_check(&prog).is_err() {
             return Err(why);
         }
     }
@@ -2384,9 +2383,7 @@ fn build_frame(
                 continue;
             }
             chain.push(EffInstr::Consume { slot: s });
-            // A node that also gives the value a new value acquires it
-            // below (`ev.makes`).
-            if let Some(oa) = live.filter(|_| !unwound && !ev.makes.contains(&s)) {
+            if let Some(oa) = live.filter(|_| !unwound) {
                 chain.push(EffInstr::Acquire {
                     slot: s,
                     on_abort: oa,
@@ -2459,21 +2456,6 @@ fn build_frame(
             for v in fr.lifts.get(&n).map_or(&[][..], Vec::as_slice) {
                 let s = fr.slot_of.get(v).copied().ok_or("a slot out of range")?;
                 let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
-                // The handled body can also end the value after it binds
-                // it (a clause that a later node runs moves it): if the
-                // value is live at no successor of the node, the frame
-                // around gets no value.
-                let later = fr.succ.get(i).map_or(&[][..], Vec::as_slice);
-                let live_after = later.is_empty()
-                    || later.iter().any(|&j| {
-                        live.get(j)
-                            .and_then(|row| row.get(s))
-                            .copied()
-                            .unwrap_or(false)
-                    });
-                if !live_after {
-                    continue;
-                }
                 chain.push(EffInstr::Acquire {
                     slot: s,
                     on_abort: oa,

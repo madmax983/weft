@@ -1224,7 +1224,9 @@ fn aborts_before_two(
         if blk.cleanup {
             continue;
         }
-        let k = k.saturating_add(blocks.get(&id).copied().unwrap_or(0)).min(2);
+        let k = k
+            .saturating_add(blocks.get(&id).copied().unwrap_or(0))
+            .min(2);
         if k >= 2 {
             continue;
         }
