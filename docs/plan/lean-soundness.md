@@ -2944,6 +2944,41 @@ type `a` has an `on abort` function of `OnAbGood`. The check is `linAbB` with `o
   which test deferral while an `on abort` function waits. Next (U5f.6): an `on abort`
   frame that is not a leaf, i.e. a frame of `B` that waits on top of an unwinding.
 
+**Design of U5f.6 (2026-12-19): `on abort` functions that perform and sleep.** The
+`on abort` functions of the corpus (the interrupt tests of ADR 0010) read `Clock.now`
+and call `sleep`. They make no call of a function with a body, so the frame of the
+function stays the only frame above the unwinding (`OnAbShape` does not change). Facts
+of the machine:
+
+- The frame of an `on abort` function has no handler (`OnAbBase`: `h = []`), so a
+  `perform` in it goes to the root handler (`findH` gives none).
+- `checkInterrupt` defers while an unwinding is on the stack (`defers`,
+  `run_checkInterrupt_codeU`): the `sleep` blocks the task with one timer, and the start
+  of the quantum after the wake delivers the unit.
+- A fired timeout timer wakes a blocked task only if its mark is in the live frames
+  (`liveFrames`: the frames above the outermost unwinding). The frame of an `on abort`
+  function has no timeout mark, so a timeout does not wake it. The wake value is always
+  the unit of its own timer.
+
+Steps:
+
+- U5f.6a (check): `LeafB` becomes `OnAbB`: each terminator is of `LeafT`, a `perform`
+  that the root handler takes (`RootOk`, as `RootAt`), or a call of the native `sleep`
+  (as `AtSleep`). `Waits.not_leaf` stays true: a frame that waits is at a call of a
+  function with a body, a `handle`, a clause `perform`, a scope or a timeout call.
+- U5f.6b (steps): `root_step` and `sleep_step` accept a top frame on `OnAbShape`. In
+  `sleep_step`, `checkInterrupt` gives `false` with no change (`run_checkInterrupt_codeU`),
+  so the outcome is the slept state.
+- U5f.6c (scheduler): `SleepInv0` already allows the `Chain` base `.unwind`. The woken
+  case of `TaskSt` (`WokeVal`) gets the fact that a stack with an unwinding has the wake
+  value `some unit`: a timeout mark of `expired` is not in the live frames
+  (`MarkSep`, `liveFrames`). `stack_resume` on such a stack: `checkInterrupt` defers, and
+  the unit goes to the frame (`deliver`). The facts on `expired` in `chain_keep` with an
+  unwinding (`hexp`) must hold over the sleep.
+- U5f.6d: Bool check (`onAbB` in `onAbGoodB` and `onAbLikeB`), mutations, yield. The
+  target is the 9 `with_timeout` calls; some of the interrupt tests also need cancel
+  (U4b) or a scope failure (U6).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
