@@ -83,12 +83,15 @@ theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : 
   all_goals exact ⟨d, hd, hb⟩
 
 /-- The result of body `cb` can go to local `l` of body `bd`: both have one kind, or
-both are `Vec`s of one element shape (M6 part 4). -/
+both are `Vec`s of one element shape (M6 part 4), or both have one linear shape (M8),
+or both are task handles (step T), or both have one owning shape that is not linear
+(stage O3). -/
 def RetOk (tys : Tys) (cb bd : Body) (l : LocalId) : Prop :=
   (∃ k, kindOf tys cb cb.ret = some k ∧ kindOf tys bd l = some k) ∨
     (∃ e, vecOf tys cb cb.ret = some e ∧ vecOf tys bd l = some e) ∨
     (∃ k, linOf tys cb cb.ret = some k ∧ linOf tys bd l = some k) ∨
-    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true)
+    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true) ∨
+    (∃ k, ownOf tys cb cb.ret = some k ∧ ownOf tys bd l = some k ∧ k.notLin = true)
 
 /-- The body that a source of function values calls: the body of an item, or the body of
 a closure (M7 part 1). -/
@@ -2692,8 +2695,10 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
-        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t)) := by
-    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩
+        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t) ∨
+        (∃ k, ownOf tys bdg l = some k ∧ ValOk k v ∧ linIdOf v = none)) := by
+    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩ |
+      ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
         (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
@@ -2704,7 +2709,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
     · -- A task handle (step T).
       obtain ⟨a, t, ha, hv⟩ := hinv.tsks.1 _ hret hkcb
-      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr ⟨t, hkl, rfl, hinv.tsks.res _ a t hkcb ha hv⟩))⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr (Or.inl ⟨t, hkl, rfl, hinv.tsks.res _ a t hkcb ha hv⟩)))⟩
+    · -- A value of an owning shape (stage O3).
+      obtain ⟨a, v, ha, hv, hvk, -⟩ := hinv.owns _ k hret hkcb
+      exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inr (Or.inr ⟨k, hkl, hvk,
+        linIdOf_valOk_notLin (ownOf_spec hkcb).1 hnl hvk⟩)))⟩
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
   have hrg := (frag_unique hP g.body bdg hBg hbg).2
   have hltg : g.block < bdg.blocks.size := lt_of_getElem? hblkg
@@ -2933,8 +2942,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       (((i0g.run (stmtsInit blkg blkg.stmts.size)).run
         (args.toList.flatMap Operand.initOps)).run (setOps l)) := by
-    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk, hlv⟩ | ⟨t, htk, rfl, hrt⟩
-    rotate_right 2
+    rcases hV with ⟨k, hkl, hvk⟩ | ⟨e, b0, hel, rfl⟩ | ⟨k, hkl, hvk, hlv⟩ | ⟨t, htk, rfl, hrt⟩ |
+      ⟨k, hkl, hvk, hwl⟩
+    rotate_right 3
     · -- A linear struct (M8): the old value of the cell is data, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'
@@ -2963,6 +2973,60 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hdrop]
       exact store_tsk_inv h1 l b hbc htk hcl t hlsz
         (hrt.keep (ScopesKeep.of_eq hPsc hPcur (.of_eq hPtk)))
+    · -- A value of an owning shape (stage O3): its buffers were the buffers of the
+      -- result cell `a`.
+      have hown0 := hinv.own
+      rcases hown0.treeC a hca _ hv with ⟨bx, hbx⟩ | ⟨tk, htk⟩
+      rotate_left
+      · exact absurd htk (valOk_own_notTask hkl hvk tk)
+      have hbA : bufsAt s.heap a = bx := bufsAt_some hv hbx
+      have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
+        fun y hy => hown0.out a y hca (hbA ▸ hy)
+      -- A buffer of `a` or of a cell of the caller (or below) keeps its value in `P`.
+      have hkeep : ∀ x, ¬ IsCell s x → (x ∈ bx ∨ ∃ w ∈ (SFrame.code g :: xs) ++ taskFrames s, ∃ (l' : LocalId)
+          (z : Addr), w.cellOf l' = some z ∧ x ∈ bufsAt s.heap z) → P.heap[x]? = s.heap[x]? := by
+        intro x hxc hx
+        refine hPh' x (fun hm => hxc ?_) (fun e => hxc (e ▸ hca)) fun y hy hya hm => ?_
+        · obtain ⟨j, hj⟩ := mem_ownList hm; exact isCell_top ⟨_, hfr⟩ hj
+        · have hyc : IsCell s y := by
+            obtain ⟨j, hj⟩ := mem_ownList hy; exact isCell_top ⟨_, hfr⟩ hj
+          rcases hx with hx | ⟨w, hw, l', z, hz, hxz⟩
+          · exact hown0.disj a y hca hyc (Ne.symm hya) x (hbA ▸ hx) hm
+          · have hzc : IsCell s z := (hcsR w hw l' z hz)
+            have hzy : z ≠ y := fun e => (hnfR w hw l' z hz).1 (e ▸ hy)
+            exact hown0.disj z y hzc hyc hzy x hxz hm
+      have hx : treeBufs P.heap treeDepth v = some bx :=
+        treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
+      refine store_own_inv h1 l b hbc k hkl hlsz v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
+        (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
+        (fun y hy xs hxs => hown0.flat a y hca (hbA ▸ hy) xs
+          (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
+      · -- No cell of `P` owns a buffer of `bx`.
+        intro z hz y hy hm
+        obtain ⟨w, hw, l', hl'⟩ := frR _ hz
+        have hzc : IsCell s z := hcsR w hw l' z hl'
+        have hza : z ≠ a := (hnfR w hw l' z hl').2
+        have hzP : P.heap[z]? = s.heap[z]? :=
+          hPh z (hnfR w hw l' z hl').1 hza (hcb z (hcsR w hw l' z hl'))
+        have hBz : bufsAt P.heap z = bufsAt s.heap z := by
+          unfold bufsAt
+          rw [hzP]
+          split
+          · rename_i u hu
+            rcases hown0.treeC z hzc u hu with ⟨cs, hcs'⟩ | ⟨tk, htk⟩
+            rotate_left
+            · subst htk; simp [treeBufs, treeDepth]
+            rw [hcs', treeBufs_congr _ _ _ _ _ hcs' fun x hx => hkeep x
+              (hown0.out z x hzc (bufsAt_some hu hcs' ▸ hx)).1
+              (Or.inr ⟨w, hw, l', z, hl', bufsAt_some hu hcs' ▸ hx⟩)]
+          · rfl
+        rw [hBz] at hm
+        exact hown0.disj a z hca hzc (Ne.symm hza) y (hbA ▸ hy) hm
+      · intro y hy
+        obtain ⟨o1, o2, o3⟩ := hout y hy
+        refine ⟨fun hy' => ?_, hPs ▸ o2, by rw [hPk]; exact o3⟩
+        obtain ⟨w, hw, l', hl'⟩ := frR _ hy'
+        exact o1 (hcsR w hw l' y hl')
     · -- A value of a kind: the old value of the cell is flat, so nothing is freed.
       obtain ⟨-, old', ho', hcv⟩ := h1.live l b hbc
       rw [ho2] at ho'; cases ho'

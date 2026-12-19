@@ -422,3 +422,4 @@ Weft.Safety.store_own_inv
 Weft.Safety.ownRv_step
 Weft.Safety.own_assign_step
 Weft.Safety.ownAssignOk_sound
+Weft.Safety.valOk_own_notTask

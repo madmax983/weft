@@ -2252,6 +2252,14 @@ too):
   Mutations m10oa-m10od. 421 theorems. Yield: 790 scalar / 517 program (169 with a
   call), from 785 / 512.
 
+**As built (O3).** The linear case of `ArgsTyped`, `LinArg` and `argsTypedB` uses
+`ownOf` in place of `linOf`: a move of a whole owning local is an argument for an owning
+parameter of the same shape (`linArg_safe` with `move_own_inv`; the new cells own the
+loose buffers, `own_extend_loose`). `RetOk` has a 5th case: one owning shape that is not
+linear (`retB`); `stack_return` stores the result with `store_own_inv`, as for a `Vec`.
+`callFrag` and `linArgOk` take owning locals. Mutations m10oe, m10of; m8d, m8e, m10tra
+updated. 422 theorems. Yield: 793 scalar / 519 program (171 with a call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -177,9 +177,10 @@ def vecArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Move ⟨x, px⟩ => px.isEmpty && (vecOf tys bd x).isSome
   | _ => false
 
-/-- A move of a whole linear local (a linear argument of a call, M8). -/
+/-- A move of a whole owning local (a linear argument of a call, M8; an owning argument,
+stage O3). -/
 def linArgOk (tys : Tys) (bd : Body) : Operand → Bool
-  | .Move ⟨x, px⟩ => px.isEmpty && (linOf tys bd x).isSome
+  | .Move ⟨x, px⟩ => px.isEmpty && (ownOf tys bd x).isSome
   | _ => false
 
 /-- The move of a `Vec` field out of an environment local (M7 part 5: the entry call of
@@ -246,7 +247,7 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
-        (linOf tys bd dest.local).isSome || tskOf tys bd dest.local) &&
+        (ownOf tys bd dest.local).isSome || tskOf tys bd dest.local) &&
       args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
         vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o || linArgOk tys bd o)
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ (some _) _ =>

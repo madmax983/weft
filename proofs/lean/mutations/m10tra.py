@@ -4,14 +4,14 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
     ('Weft/Safety/ProgCheck.lean',
-     '  (tskOf tys cb cb.ret && tskOf tys bd l)\n',
-     '  (tskOf tys cb cb.ret && true)\n'),
+     '  (tskOf tys cb cb.ret && tskOf tys bd l) ||\n',
+     '  (tskOf tys cb cb.ret && true) ||\n'),
     ('Weft/Safety/Stack.lean',
-     '    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true)\n',
-     '    (tskOf tys cb cb.ret = true ∧ True)\n'),
+     '    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true) ∨\n',
+     '    (tskOf tys cb cb.ret = true ∧ True) ∨\n'),
     ('Weft/Safety/ProgCheck.lean',
-     '    exact Or.inr (Or.inr (Or.inr h))\n',
-     '    exact Or.inr (Or.inr (Or.inr ⟨h.1, trivial⟩))\n'),
+     '    exact Or.inr (Or.inr (Or.inr (Or.inl h)))\n',
+     '    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h.1, trivial⟩)))\n'),
 ]:
     p = root / rel
     s = p.read_text()

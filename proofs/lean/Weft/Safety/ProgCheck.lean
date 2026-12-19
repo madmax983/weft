@@ -233,8 +233,8 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
      | .Move ⟨x, px⟩ =>
        px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
          !upvarL bd x &&
-         (match linOf tys bd x with
-          | some k => linOf tys cb l == some k
+         (match ownOf tys bd x with
+          | some k => ownOf tys cb l == some k
           | none => false) &&
          argsTypedB tys bd cb prot (i.run o.initOps) os ls
      | _ => false)
@@ -474,12 +474,15 @@ def retB (tys : Tys) (cb bd : Body) (l : LocalId) : Bool :=
   (match linOf tys cb cb.ret with
     | some k => linOf tys bd l == some k
     | none => false) ||
-  (tskOf tys cb cb.ret && tskOf tys bd l)
+  (tskOf tys cb cb.ret && tskOf tys bd l) ||
+  (match ownOf tys cb cb.ret with
+    | some k => ownOf tys bd l == some k && k.notLin
+    | none => false)
 
 theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd l = true) :
     RetOk tys cb bd l := by
   simp only [retB, Bool.or_eq_true] at h
-  rcases h with ((h | h) | h) | h
+  rcases h with (((h | h) | h) | h) | h
   · split at h
     · rename_i k hk; exact Or.inl ⟨k, hk, by simpa using h⟩
     · cases h
@@ -490,7 +493,12 @@ theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd 
     · rename_i k hk; exact Or.inr (Or.inr (Or.inl ⟨k, hk, by simpa using h⟩))
     · cases h
   · simp only [Bool.and_eq_true] at h
-    exact Or.inr (Or.inr (Or.inr h))
+    exact Or.inr (Or.inr (Or.inr (Or.inl h)))
+  · split at h
+    · rename_i k hk
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      exact Or.inr (Or.inr (Or.inr (Or.inr ⟨k, hk, h.1, h.2⟩)))
+    · cases h
 
 /-- The body that a source of function values calls (`SrcBody`). -/
 def srcBodyB (env : Env) : FnSrc → Option BodyId

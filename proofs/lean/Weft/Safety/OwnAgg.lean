@@ -222,6 +222,13 @@ theorem run_init_move (i : Cells) (x : LocalId) :
   simp only [Operand.initOps, Cells.run, List.foldl_append]
   exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
 
+/-- A value of an owning shape is not a task handle. -/
+theorem valOk_own_notTask {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {v : Val}
+    (hk : ownOf tys bd l = some k) (hv : ValOk k v) : ∀ t, v ≠ .task t := by
+  intro t e; subst e
+  have := (ownOf_spec hk).1
+  cases k <;> simp [ValOk, VTy.isAgg] at hv this
+
 /-- The cells of `s'` are those of `s`, and the buffers of each cell in `s'` are
 buffers of the cell in `s`. -/
 def BufsSub (s s' : State) : Prop :=

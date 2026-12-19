@@ -226,11 +226,12 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hpr := (hab _ _ hB he).2.1 bd.ret
   simp only [plainL, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true'] at hpr
   obtain ⟨kv, hkcb, hkl⟩ : ∃ kv, kindOf tys bd bd.ret = some kv ∧ kindOf tys bdg l = some kv := by
-    rcases hro with h | ⟨e, hecb, -⟩ | ⟨k1, hkcb, -⟩ | ⟨hkcb, -⟩
+    rcases hro with h | ⟨e, hecb, -⟩ | ⟨k1, hkcb, -⟩ | ⟨hkcb, -⟩ | ⟨k1, hkcb, -⟩
     · exact h
     · rw [hpr.1.1.1] at hecb; cases hecb
     · rw [(linOf_own hkcb).1] at hpr; cases hpr.1.1.2
     · rw [hkcb] at hpr; cases hpr.2
+    · rw [hkcb] at hpr; cases hpr.1.1.2
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
     (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)

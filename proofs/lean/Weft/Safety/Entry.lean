@@ -953,7 +953,7 @@ def FnArg (tys : Tys) (cb : Body) (s : State) (H : HEnv) (l : LocalId) (v : Val)
 
 /-- A linear struct value for a linear parameter `l` of `cb` (M8). -/
 def LinArg (tys : Tys) (cb : Body) (s : State) (l : LocalId) (v : Val) : Prop :=
-  ∃ k, linOf tys cb l = some k ∧ ValOk k v ∧ LinLive s v
+  ∃ k, ownOf tys cb l = some k ∧ ValOk k v ∧ LinLive s v
 
 /-- The value of an argument for parameter `l` of `cb` in state `s`: a value of the
 kind of `l`, a reference to a cell of a frame of `s`, a `Vec`, a function value, or a
@@ -978,7 +978,7 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
     · exact .inl (by simp [NoLin, NoLinD])
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
-  · exact .inr (.inr (.inl ⟨k, (linOf_own hk).1, .inr hv⟩))
+  · exact .inr (.inr (.inl ⟨k, hk, .inr hv⟩))
 
 /-- The value of a cell of a new frame is not a task handle (M10 part 3). -/
 theorem ArgR.notTask {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
@@ -991,7 +991,7 @@ theorem ArgR.notTask {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · cases h
   · cases h
   · rcases hv with ⟨fn, h, -⟩ | ⟨c, cs, os, e, h, -⟩ <;> cases h
-  · exact (flat_of_linOf hk hv).notTask t rfl
+  · exact valOk_own_notTask hk hv t rfl
 
 /-- The value of a cell of a new frame for a task handle local is flat (the result cell,
 which holds `moved`): no parameter is a task handle local. -/
@@ -1004,7 +1004,7 @@ theorem ArgR.tskVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId}
   · rw [tskOf_of_ref hr] at htk; cases htk
   · rw [tskOf_of_vec he] at htk; cases htk
   · rw [tskOf_of_fn hfl] at htk; cases htk
-  · rw [tskOf_of_own (linOf_own hk).1] at htk; cases htk
+  · rw [tskOf_of_own hk] at htk; cases htk
 
 /-- The new frame of a call of a body of the fragment keeps the frame invariant with
 the cells and the values at the entry, and only new cells are its cells. The values of
@@ -1118,7 +1118,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · rw [tskOf_of_ref hk] at htk; cases htk
       · rw [tskOf_of_vec he'] at htk; cases htk
       · rw [tskOf_of_fn hf] at htk; cases htk
-      · rw [tskOf_of_own (linOf_own hk).1] at htk; cases htk), (by
+      · rw [tskOf_of_own hk] at htk; cases htk), (by
       intro l a t htk ha hv
       obtain ⟨-, v, hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
@@ -1144,7 +1144,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [hn] at hk; cases hk
     · rw [hvn] at he'; cases he'
     · rw [hfn] at hf; cases hf
-    · rw [(linOf_own hk).1] at hon; cases hon
+    · rw [hk] at hon; cases hon
   · -- A reference parameter points to a cell of a frame below the new frame.
     intro l hl hr
     obtain ⟨a, v, ha, hva, hq⟩ := hpar l hl
@@ -1168,7 +1168,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hr
       rw [vecOf_of_ref hk] at he'; cases he'
     · rw [refKindOf_of_fn hf] at hr; cases hr
-    · rw [refKindOf_of_own (linOf_own hk).1] at hr; cases hr
+    · rw [refKindOf_of_own hk] at hr; cases hr
   · rw [hSk, hSh]; exact hP2.ksz
   · rw [hGc, size_entryI]; simp [hsz]
   · rw [size_entryC, size_entryI]
@@ -1221,7 +1221,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [vecOf_of_ref hk] at hv0; cases hv0
     · exact ⟨a, b, ha, hv⟩
     · rw [vecOf_of_fn hf] at hv0; cases hv0
-    · rw [vecOf_of_own (linOf_own hk).1] at hv0; cases hv0
+    · rw [vecOf_of_own hk] at hv0; cases hv0
   · -- A local with a value at the entry is a parameter: it is not a receiver.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
@@ -1230,7 +1230,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [vrefOf_of_ref hk] at hv0; cases hv0
     · rw [vrefOf_of_vec he'] at hv0; cases hv0
     · rw [vrefOf_of_fn hf] at hv0; cases hv0
-    · rw [vrefOf_of_own (linOf_own hk).1] at hv0; cases hv0
+    · rw [vrefOf_of_own hk] at hv0; cases hv0
   · -- The owning parameters are linear parameters (M8): they hold a value of their
     -- shape.
     intro l k hl ho
@@ -1240,7 +1240,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [ownOf_of_ref hk] at ho; cases ho
     · rw [ownOf_of_vec he'] at ho; cases ho
     · rw [ownOf_of_fn hf] at ho; cases ho
-    · rw [(linOf_own hk).1] at ho; cases ho; exact ⟨a, v, ha, hv, hvk, linLive_of_eq hSl hlv⟩
+    · rw [hk] at ho; cases ho; exact ⟨a, v, ha, hv, hvk, linLive_of_eq hSl hlv⟩
   · -- A function parameter holds a function value of its sources with no capture
     -- (M7 part 4).
     intro l hl ho
@@ -1251,7 +1251,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [fnOf_of_ref hk] at ho; cases ho
     · rw [fnOf_of_vec he'] at ho; cases ho
     rotate_left
-    · rw [fnOf_of_own (linOf_own hk).1] at ho; cases ho
+    · rw [fnOf_of_own hk] at ho; cases ho
     · refine ⟨a, v, ha, hv, hfv, ?_⟩
       cases v with
       | closure c cs os e =>
@@ -1281,7 +1281,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [kontOf_of_ref hk] at hkt; cases hkt
     · rw [kontOf_of_vec he'] at hkt; cases hkt
     · rw [kontOf_of_fn hf] at hkt; cases hkt
-    · rw [kontOf_of_own (linOf_own hk).1] at hkt; cases hkt
+    · rw [kontOf_of_own hk] at hkt; cases hkt
   · -- A parameter is not a scope capability local (M10 part 3).
     intro l hl hkt
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
@@ -1290,7 +1290,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [scpOf_of_ref hk] at hkt; cases hkt
     · rw [scpOf_of_vec he'] at hkt; cases hkt
     · rw [scpOf_of_fn hf] at hkt; cases hkt
-    · rw [scpOf_of_own (linOf_own hk).1] at hkt; cases hkt
+    · rw [scpOf_of_own hk] at hkt; cases hkt
   · rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this
   · intro a ha
     rw [hSh, hSk]
@@ -1367,7 +1367,7 @@ def ArgsTyped (tys : Tys) (bd cb : Body) :
         noVecSrcs tys ((fnSrcs tys bd).getD x []) = true ∧
         ArgsTyped tys bd cb (prot ++ fnProt tys bd i x) (i.run o.initOps) os ls) ∨
     (∃ (x : LocalId) (k : VTy), o = .Move ⟨x, #[]⟩ ∧ i.has x = true ∧ x ∉ prot ∧
-        linOf tys bd x = some k ∧ linOf tys cb l = some k ∧
+        ownOf tys bd x = some k ∧ ownOf tys cb l = some k ∧
         freeOf (targets tys bd) i x = true ∧ upvarL bd x = false ∧
         ArgsTyped tys bd cb prot (i.run o.initOps) os ls)
   | _, _, _, _ => False
@@ -1498,12 +1498,12 @@ theorem vecArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
 shape of `x`, and the cell of `x` holds `.moved` after it. -/
 theorem linArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (prot : List LocalId) (x : LocalId) (k : VTy)
-    (hx : i.has x = true) (hxp : x ∉ prot) (hk : linOf tys bd x = some k)
+    (hx : i.has x = true) (hxp : x ∉ prot) (hk : ownOf tys bd x = some k)
     (hfree : freeOf (targets tys bd) i x = true) (hu : upvarL bd x = false) :
     Safe (readOperand (.Move ⟨x, #[]⟩)) s fun v s' =>
       (FrameInv tys bd s' f c (i.run (Operand.Move ⟨x, #[]⟩).initOps) ∧ Foot f O s s' ∧
         Pres f prot s s' ∧ MoveOut s v s') ∧ ValOk k v ∧ LinLive s' v := by
-  obtain ⟨a, v, ha, hb, hvk, hlv, hinv', hft⟩ := move_lin_inv (O := O) hinv x hx hk hfree hu
+  obtain ⟨a, v, ha, hb, hvk, hlv, hinv', hft⟩ := move_own_inv (O := O) hinv x hx hk hfree hu
   unfold Safe
   rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hb]
   have hi : i.run (Operand.initOps (.Move ⟨x, #[]⟩)) = i.run [.kill x] := by
@@ -1511,7 +1511,7 @@ theorem linArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
   rw [hi]
   have hasz : a < s.heap.size := lt_of_getElem? hb
-  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb (tskOf_of_own (linOf_own hk).1), rfl⟩⟩,
+  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb (tskOf_of_own hk), rfl⟩⟩,
     hvk, linLive_of_eq rfl hlv⟩
 
 /-- The capture cells of a closure value of a function local `x` with a value pass
