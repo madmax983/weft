@@ -2839,6 +2839,57 @@ frame as a sixth case only through the base: the lemmas that read `AllCode` for
 - Mutations muq (`TaskSt` suspended fact), mur (`LeafT`), mus (flat result). 451
   theorems. No producer yet (U5f.4): no state of the run has an `on abort` frame yet.
 
+**Design of U5f.4 (2026-12-19): the producer of `on abort` frames.** The machine gets a
+live linear value to an `on abort` frame in three ways. All three take the value out of a
+cell of a frame of the unwinding (`extractLinear`), mark its record aborted (`abortFound`,
+`unwindLin`) and put it in an abort list:
+
+1. A cleanup statement `UnwindValue(l)` of a frame `g` in chain mode pushes a new
+   unwinding `.unwind [] [v] (.deliver ()) true []` on `g`. This is the usual path: the IR
+   builder puts `UnwindValue` in the cleanup chain of each linear local.
+2. `UnwindExit` of `g` adds the linear values of the cells of `g` to the abort list of the
+   unwinding below it.
+3. `unwindFrame` of a code frame with no cleanup pad adds the linear values of its cells to
+   the abort list of the unwinding.
+
+Then `unwindStep` with the abort list `v :: more` runs `runOnAbort v`: the frame of the
+`on abort` function (argument `.strct a fs none`) goes on the unwinding with the list
+`more`. When the list is empty, the unwinding goes on as before; the unwinding of path 1
+pops and gives `()` to `g`, which goes on with its cleanup chain.
+
+`unwindLin` is UB (`linFault`) for a live value whose record has the flag "no `on abort`".
+The flag is set when the struct is made (`lins.push (.live, d.on_abort.isSome)`), and no
+step changes it after. The steps:
+
+- **U5f.4a (the flag):** `OwnInv` gets a field `lflag`: the linear id in a cell has a
+  record with the flag `true`. The fragment gets a check: a struct aggregate of a linear
+  type needs an `on abort` function (only 3 of the 176 accepted programs have a linear
+  type with no `on abort`). The lemmas that keep `lid` with `s.lins.size ≤ s'.lins.size`
+  take `LinsUp s s'` (the records keep their flags) in its place.
+- **U5f.4b (linear cells in an unwinding):** `FrameU.cells` allows `OnAbV s v`: a struct
+  `.strct a fs (some n)` with `Flat` fields (no buffers, so the value in an abort list owns
+  no address), a live record with the flag `true`, and an `on abort` function of `a` with a
+  checked body (`B`, `LeafB`, one parameter of shape `.lin a ks`). `UnwInvR` gets abort
+  lists (values `OnAbA`: as `OnAbV`, with an aborted record) in its two cases, and a third
+  case for path 1 (`.unwind [] ab (.deliver ()) true [] :: .code g :: .unwind fs ab' after
+  true [] :: rest`, `ChainAt g`). `dead_U` drops an `OnAbV` value as a value with no id
+  (`dropVal` does not read the id). `unwindValue_U`, `run_unwindExit` and `unw_stepA` give
+  the abort lists. `RestKeep` loses `s'.lins = s.lins`: the step keeps the live records of
+  the frames `rest` and of the other tasks (`LinKeepAt`) and the flags (`LinsUp`); the
+  record that changes is the record of a value of the top frame (`luniq`).
+- **U5f.4c (the `on abort` frame):** `OnAbBase` gets the abort list `more` and the third
+  case of `UnwInvR` as a third kind `UnwKindC` (the frame `g` in chain mode below the
+  unwinding of path 1). The entry lemma `run_onab_entry` (`runOnAbort` finds the function,
+  `mkFrame` with one argument of `ValOk (.lin a ks)` with no id, U5f.1) gives `StackInv0`
+  with the new frame. `stack_onab_ret` goes back to the `UnwInvR` case with the list
+  `more`.
+- **U5f.4d (Abortable):** `unwL` allows a linear local whose type is `.lin a ks` with flat
+  fields and an `on abort` function with a checked body. The lemmas that make `FrameU`
+  from `FrameInv` at the start of an unwinding (`chain_U`, `fail_framesU`, `abort_here`,
+  `late_ok`) give `OnAbV` for such a local: `FrameInv.owns` gives `ValOk` and a live
+  record (`LinLive`), `OwnInv.lflag` gives the flag.
+- **U5f.5:** Bool checks (`onAbB`), mutations, yield, docs.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
