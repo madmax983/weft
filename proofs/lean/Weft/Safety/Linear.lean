@@ -76,7 +76,9 @@ def linRvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
   | .Aggregate (.Struct t) ops =>
     match vtyOf tys 16 (.mk t []) with
     | some (.lin a ks) =>
-      if ops.toList.mapM (opKind tys bd i) = some ks then some (.lin a ks) else none
+      if (tys.adts[a]?.bind (·.on_abort)).isSome then
+        if ops.toList.mapM (opKind tys bd i) = some ks then some (.lin a ks) else none
+      else none
     | _ => none
   | _ => none
 
@@ -86,7 +88,7 @@ theorem linRv_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
     (h : linRvKind tys bd i rv = some k) :
     Safe (evalRvalue env rv) s fun v s' =>
-      (∃ oa, s' = { s with lins := s.lins.push (.live, oa) }) ∧ ValOk k v ∧
+      s' = { s with lins := s.lins.push (.live, true) } ∧ ValOk k v ∧
         linIdOf v = some s.lins.size := by
   cases rv <;> try (simp [linRvKind] at h; done)
   rename_i ak ops
@@ -96,17 +98,22 @@ theorem linRv_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   split at h
   · rename_i a ks heq
     split at h
-    · rename_i hks
-      cases h
-      obtain ⟨args, d, ht, hd, hl⟩ := vtyOf_lin heq
-      subst htys
-      simp only [evalRvalue]
-      refine safe_bind _ _ s _ _ (opKinds_safe hinv _ ks hks) ?_
-      rintro vs s1 ⟨hs1, hvs⟩
-      subst hs1
-      unfold Safe
-      simp only [run_bind, adtOf, ht, hd, hl, ↓reduceIte, run_get, run_modify, run_pure]
-      exact ⟨⟨_, rfl⟩, ⟨rfl, hvs⟩, rfl⟩
+    · rename_i hoa
+      split at h
+      · rename_i hks
+        cases h
+        obtain ⟨args, d, ht, hd, hl⟩ := vtyOf_lin heq
+        rw [hd] at hoa
+        have hoa' : d.on_abort.isSome = true := by simpa using hoa
+        subst htys
+        simp only [evalRvalue]
+        refine safe_bind _ _ s _ _ (opKinds_safe hinv _ ks hks) ?_
+        rintro vs s1 ⟨hs1, hvs⟩
+        subst hs1
+        unfold Safe
+        simp only [run_bind, adtOf, ht, hd, hl, ↓reduceIte, run_get, run_modify, run_pure, hoa']
+        exact ⟨trivial, ⟨rfl, hvs⟩, rfl⟩
+      · cases h
     · cases h
   · cases h
 
@@ -132,18 +139,20 @@ theorem usesOnly_linRv {tys : Tys} {bd : Body} {i : Cells} {rv : Rvalue} {k : VT
   split at h
   · rename_i a ks _
     split at h
-    · rename_i hks
-      show UsesOnly (ops.toList.flatMap Operand.initOps)
-      intro op hop
-      obtain ⟨o, ho, hop⟩ := List.mem_flatMap.mp hop
-      obtain ⟨k', hk'⟩ := mapM_opKind_some _ ks hks o ho
-      exact usesOnly_opInit o k' hk' op hop
+    · split at h
+      · rename_i hks
+        show UsesOnly (ops.toList.flatMap Operand.initOps)
+        intro op hop
+        obtain ⟨o, ho, hop⟩ := List.mem_flatMap.mp hop
+        obtain ⟨k', hk'⟩ := mapM_opKind_some _ ks hks o ho
+        exact usesOnly_opInit o k' hk' op hop
+      · cases h
     · cases h
   · cases h
 
 /-- A change of the linear table keeps the frame invariant. -/
 theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (e : Array (LinSt × Bool)) (hz : s.lins.size ≤ e.size)
+    (hinv : FrameInv tys bd s f c i) (e : Array (LinSt × Bool)) (hz : LinsUp s { s with lins := e })
     (hkeep : ∀ (l : LocalId) (a : Addr) (v : Val), i.has l = true →
       (ownOf tys bd l).isSome = true → f.cells[l]? = some (some a) →
       s.heap[a]? = some (some v) → LinLive s v → LinLive { s with lins := e } v) :
@@ -277,8 +286,8 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
           store p v)) s := rfl
   refine (safe_congr _ _ s _ e).mpr ?_
   refine safe_bind _ _ s _ _ (linRv_safe env htys hinv rv k hrv) ?_
-  rintro v s1 ⟨⟨oa, rfl⟩, hv, hid⟩
-  have hinv1 := inv_lins hinv (s.lins.push (.live, oa)) (by simp)
+  rintro v s1 ⟨rfl, hv, hid⟩
+  have hinv1 := inv_lins hinv (s.lins.push (.live, true)) (linsUp_push s _)
     fun _ _ _ _ _ _ _ h n hn => by
       obtain ⟨oa', h'⟩ := h n hn
       exact ⟨oa', lins_push_keep _ _ n oa' h'⟩
@@ -287,23 +296,23 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   have hfo : Flat old := hcv.flat' hk
   unfold Safe
   simp only [run_bind, evalPlace, deepFuel_succ,
-    run_evalPlace_local { s with lins := s.lins.push (.live, oa) } f l a 99999 hinv1.top
+    run_evalPlace_local { s with lins := s.lins.push (.live, true) } f l a 99999 hinv1.top
       (plain_of_inv hinv1 ha),
-    run_load { s with lins := s.lins.push (.live, oa) } a old hold,
-    run_dropVal_flat old { s with lins := s.lins.push (.live, oa) } hfo,
-    run_store_cell { s with lins := s.lins.push (.live, oa) } a old v hold]
+    run_load { s with lins := s.lins.push (.live, true) } a old hold,
+    run_dropVal_flat old { s with lins := s.lins.push (.live, true) } hfo,
+    run_store_cell { s with lins := s.lins.push (.live, true) } a old v hold]
   -- The id of the literal is new: no cell holds it.
-  have hl : LinOk { s with lins := s.lins.push (.live, oa) } a v := by
+  have hl : LinOk { s with lins := s.lins.push (.live, true) } a v := by
     intro n hn
     rw [hid] at hn; cases hn
-    refine ⟨by simp, fun b hb _ hbn => ?_⟩
+    refine ⟨by simp, fun b hb _ hbn => ?_, ⟨.live, by simp⟩⟩
     exact Nat.lt_irrefl _ (hinv.own.lid b _ hb hbn)
-  have hlr : LinLive { s with lins := s.lins.push (.live, oa) } v := by
+  have hlr : LinLive { s with lins := s.lins.push (.live, true) } v := by
     intro n hn
     rw [hid] at hn; cases hn
-    exact ⟨oa, by simp⟩
+    exact ⟨true, by simp⟩
   refine ⟨storeOwn_inv hinv1 l a ha k ho v hv (flat_of_linOf hk hv) hsz hl hlr, ?_⟩
-  exact foot_trans (s2 := { s with lins := s.lins.push (.live, oa) }) ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_of_eq rfl, rfl, rfl⟩, rfl,
+  exact foot_trans (s2 := { s with lins := s.lins.push (.live, true) }) ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_of_eq rfl, rfl, rfl⟩, rfl,
       calm_same rfl rfl, fun n oa h => .inl (lins_push_keep _ _ n oa h)⟩
     (foot_storeCell f _ l a v ha)
 
@@ -400,7 +409,7 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       intro m oa' hne h
       simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
       simp [Ne.symm hne, h]
-    refine ⟨inv_lins (kill_lin_inv hinv l hk hisz) _ (by simp) ?_,
+    refine ⟨inv_lins (kill_lin_inv hinv l hk hisz) _ (linsUp_set s n _ oa _ hn) ?_,
       ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl, rfl⟩, rfl, calm_same rfl rfl, ?_⟩⟩
     · intro l' a' v' hl' _ ha' hv' hlv' m hm
       obtain ⟨oa', h⟩ := hlv' m hm

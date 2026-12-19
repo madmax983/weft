@@ -393,7 +393,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
         rw [endState_eq]; exact hr
       exact ⟨dropCont s2 k r, deliver_clause env _ k r g rest v rfl hr2 hst hrf,
         calm_dropCont hr2 hst, rfl, rfl, rfl, rfl, rfl⟩
-  have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by rw [hSl]; exact Nat.le_refl _)
+  have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
     ((tmDelM_conts ms _).trans hSc.conts)
   have h := deliver_drop env S g rest v l b old n hSf hch hp hl (by rw [hSh]; exact ho2) hownS
     hr

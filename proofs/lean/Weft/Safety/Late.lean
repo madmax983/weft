@@ -390,7 +390,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun z hz => hnl z (hS.exp z hz)⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-    (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
+    (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
     (fun _ h => h.keep hcs) hS.scopesLe
 
 /-- `checkInterrupt` with an unwinding on top does nothing: the unwinding defers the

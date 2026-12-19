@@ -120,7 +120,7 @@ theorem UnwT.toS {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State} (h : 
 theorem FramesUS.toU {env : Env} {s : State} {W : List SFrame} (h : FramesUS env s W)
     (hsub : ∀ w ∈ W, w ∈ flatU s.frames) (hown : OwnInvF s) (hnf : NoFresh s)
     (hO : OthersF s) : FramesU env s W :=
-  ⟨own_subC hown rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hsub w hw, l, hl⟩) (Nat.le_refl _)
+  ⟨own_subC hown rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hsub w hw, l, hl⟩) (linsUp_of_eq rfl)
       (contsSame_of_eq rfl),
     h.disj, h.each, hnf,
     Others.virt (s := s) (W := flatU s.frames) hO (fun w hw l a ha => ⟨w, hsub w hw, l, ha⟩) rfl rfl
@@ -325,7 +325,7 @@ theorem UnwTH.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hrs := unwInvR_rest hU
   have hown : OwnInv (atG s g fs) :=
     own_subC (unwInvR_own hU) rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hrs w hw, l, hl⟩)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
+      (linsUp_of_eq rfl) (contsSame_of_eq rfl)
   obtain ⟨hW', hC'⟩ := wc_move (S' := atG s g fs) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
     (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
   exact ⟨g, fs, b, hU.toS, hW', hat, hC', htm, hty, hnl⟩
@@ -345,7 +345,7 @@ theorem UnwTHS.toTH {env : Env} {tys : Tys} {B : BodyId → Prop}
 /-- `OwnInvF` gives `OwnInv`: the cells of the frames are cells of the flat frames. -/
 theorem OwnInvF.toOwn {s : State} (h : OwnInvF s) : OwnInv s :=
   own_subC h rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, mem_flatU_self hw, l, hl⟩)
-    (Nat.le_refl _) (contsSame_of_eq rfl)
+    (linsUp_of_eq rfl) (contsSame_of_eq rfl)
 
 /-- The frame rule for the stack of a task preempted in the unwinding of `UnwTH` (as
 `unwTS_sw`). The expired ids after the step were expired before it. -/
@@ -369,7 +369,7 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hrs := hU.rest
   have hown' : OwnInv (atG (swState s' i) g fs) :=
     own_subC (own_sw hi' hc' hown).toOwn rfl rfl rfl
-      (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, by rw [hfr]; exact hrs w hw, l, hl⟩) (Nat.le_refl _)
+      (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, by rw [hfr]; exact hrs w hw, l, hl⟩) (linsUp_of_eq rfl)
       (contsSame_of_eq rfl)
   have hh : ∀ w ∈ SFrame.code g :: fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps (atG (swState s i) g fs) (atG (swState s' i) g fs) a ∧
@@ -514,7 +514,7 @@ theorem unwInvR_ownF {env : Env} {after : After} {rest : List SFrame} {s : State
     (h : UnwInvR env after rest s) : OwnInvF s := by
   obtain ⟨W, hU, hsub⟩ := unwInvR_flat h
   refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ?_)
-    (Nat.le_refl _) (contsSame_of_eq rfl)
+    (linsUp_of_eq rfl) (contsSame_of_eq rfl)
   rcases hsub w hw with hw | hw
   · exact ⟨w, hw, l, hl⟩
   · exact hw l x hl

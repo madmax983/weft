@@ -325,7 +325,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw
       · simp [SFrame.cellOf] at hl
       · exact ⟨w, by rw [hSfr]; exact List.mem_cons_of_mem _ hw, l', hl⟩)
-    (Nat.le_of_eq (by rw [hTl])) hTeq
+    (linsUp_of_eq hTl) hTeq
   have hOS : OthersStep s T := by
     refine ⟨othersKept_of_foot hfr hO (fun _ _ h => h) hft
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
@@ -374,7 +374,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
             by rw [hTfr]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)), l', hl⟩
         · exact ⟨w, by rw [hTfr]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _
-            (List.mem_cons_of_mem _ hw)), l', hl⟩) (Nat.le_refl _) (contsSame_of_eq rfl rfl))
+            (List.mem_cons_of_mem _ hw)), l', hl⟩) (linsUp_of_eq rfl) (contsSame_of_eq rfl rfl))
       (fun a hc => ⟨keeps_of_eq (by
           show T.heap[a]? = _; rw [hTh]; exact (hold a (lt_of_capture hinv1.own hc)).1), by
           show T.capture.getD a false = true

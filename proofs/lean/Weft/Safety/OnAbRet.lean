@@ -201,7 +201,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hcsR w hw l' x hl')
       (by rw [hPk]; rfl)
       (by show (endState (storeCell s a .moved) _).capture = _; rw [capture_endState])
-      (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by rw [hPl]; exact Nat.le_refl _)
+      (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by first | (apply linsUp_of_eq; rw [hPl]; done) | (apply linsUp_of_eq; rw [hPl]; rfl) | (rw [hPl]; exact Nat.le_refl _))
     rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
     · refine ⟨fun hx' => ?_, Or.inl (hcl1 x h)⟩
       obtain ⟨w, hw, l', hl'⟩ := frR _ hx'
@@ -231,13 +231,13 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hFU : FramesU env P (W ++ rest) := by
     refine ⟨own_subC hownP rfl rfl rfl (fun x ⟨w, hw, l', hl'⟩ => by
         obtain ⟨w', hw', l'', hl''⟩ := hcu w hw l' x hl'
-        exact .inl ⟨w', hw', l'', hl''⟩) (Nat.le_refl _) (contsSame_of_eq rfl),
+        exact .inl ⟨w', hw', l'', hl''⟩) (linsUp_of_eq rfl) (contsSame_of_eq rfl),
       hUS.disj, fun w hw => ?_, noFresh_congr hnf hPct, ?_⟩
     · rcases hUS.each w hw with ⟨g', rfl, hU⟩ | hm
       · refine .inl ⟨g', rfl, frameU_keep hU fun l' x hx => keeps_of_eq ?_⟩
         obtain ⟨w', hw', l'', hl''⟩ := hcu _ hw l' x ((cellOf_code g' l' x).mpr hx)
         exact hPw w' (List.mem_append_left _ hw') l'' x hl''
-      · exact .inr (hm.keepSz (by rw [hPct]; exact Nat.le_refl _))
+      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)))
     · have hOP : Others P := by
         refine hO.step (fun w hw l' x hx => .inl ⟨w, ?_, l', hx⟩) htP (Nat.le_of_eq hPs.symm)
         rw [hncP, List.append_nil] at hw
@@ -291,7 +291,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hC' : Chain env tys B ann P g.body g.henv fs :=
     chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
       hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by rw [hPn]; exact Nat.le_refl _)
+      (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
       (fun j hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
       (fun _ z hz => hPx ▸ hz)
   rcases hdl with ⟨v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |

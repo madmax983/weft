@@ -49,9 +49,10 @@ theorem storeCell_heap (s : State) (a b : Addr) (x : Val) :
   · simp [e]
 
 /-- The linear id of `x` (if it has one) has a record and is in no cell other than `a`
-(M8): `x` can go to cell `a`. -/
+(M8): `x` can go to cell `a`. Its record has the flag "has `on abort`" (U5f.4a). -/
 def LinOk (s : State) (a : Addr) (x : Val) : Prop :=
-  ∀ n, linIdOf x = some n → n < s.lins.size ∧ ∀ b, IsCell s b → b ≠ a → cellId s.heap b ≠ some n
+  ∀ n, linIdOf x = some n → n < s.lins.size ∧
+    (∀ b, IsCell s b → b ≠ a → cellId s.heap b ≠ some n) ∧ ∃ st, s.lins[n]? = some (st, true)
 
 theorem linOk_none {s : State} {a : Addr} {x : Val} (h : linIdOf x = none) : LinOk s a x :=
   fun n hn => by rw [h] at hn; cases hn
@@ -160,7 +161,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     · subst e; rw [hbA] at hb; exact hfx b hb xs hxs y hy
     · rw [(keep a' hc'' e).2] at hb; exact h.nolin a' b hc'' hb xs hxs y hy
   refine ⟨?_, ?_, ?_, ?_, fun a' hc' => h.capC a' ((hc a').mp hc'), ?_,
-    by simp only [storeCell, Array.size_set!]; exact h.csz, ?_, ?_, hflat⟩
+    by simp only [storeCell, Array.size_set!]; exact h.csz, ?_, ?_, ?_, hflat⟩
   rotate_left 5
   · intro a' n hc' hn
     rw [cellId_store s a a' x hsz] at hn
@@ -168,13 +169,19 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     by_cases e : a' = a
     · simp only [e, ↓reduceIte] at hn; exact (hl n hn).1
     · simp only [e, ↓reduceIte] at hn; exact h.lid a' n ((hc a').mp hc') hn
+  · intro a' n hc' hn
+    rw [cellId_store s a a' x hsz] at hn
+    show ∃ st, s.lins[n]? = some (st, true)
+    by_cases e : a' = a
+    · simp only [e, ↓reduceIte] at hn; exact (hl n hn).2.2
+    · simp only [e, ↓reduceIte] at hn; exact h.lflag a' n ((hc a').mp hc') hn
   · intro a1 a2 n h1 h2 hn1 hn2
     rw [cellId_store s a a1 x hsz] at hn1
     rw [cellId_store s a a2 x hsz] at hn2
     by_cases e1 : a1 = a <;> by_cases e2 : a2 = a <;> simp only [e1, e2, ↓reduceIte] at hn1 hn2
     · rw [e1, e2]
-    · exact absurd hn2 ((hl n hn1).2 a2 ((hc a2).mp h2) e2)
-    · exact absurd hn1 ((hl n hn2).2 a1 ((hc a1).mp h1) e1)
+    · exact absurd hn2 ((hl n hn1).2.1 a2 ((hc a2).mp h2) e2)
+    · exact absurd hn1 ((hl n hn2).2.1 a1 ((hc a1).mp h1) e1)
     · exact h.luniq a1 a2 n ((hc a1).mp h1) ((hc a2).mp h2) hn1 hn2
   · intro a' hc' v hv
     by_cases e : a' = a
@@ -351,10 +358,61 @@ macro_rules
     | assumption
     | exact contsSame_of_eq (by conts_eq))
 
-/-- The linear table does not get smaller: the default proof for the state changes of
-the ownership lemmas. -/
+/-- Each record of the linear table stays, with its flag "has `on abort`" (U5f.4a). The
+machine never changes the flag of a record: it pushes new records, and it changes only the
+state of a record. -/
+def LinsUp (s s' : State) : Prop :=
+  ∀ (n : Nat) (e : LinSt × Bool), s.lins[n]? = some e → ∃ st, s'.lins[n]? = some (st, e.2)
+
+theorem linsUp_refl (s : State) : LinsUp s s := fun _ e h => ⟨e.1, h⟩
+
+theorem linsUp_of_eq {s s' : State} (e : s'.lins = s.lins) : LinsUp s s' :=
+  fun _ x h => ⟨x.1, by rw [e]; exact h⟩
+
+theorem lt_of_lins? {xs : Array (LinSt × Bool)} {a : Nat} {x : LinSt × Bool} (h : xs[a]? = some x) :
+    a < xs.size := by
+  rcases Nat.lt_or_ge a xs.size with h' | h'
+  · exact h'
+  · rw [Array.getElem?_eq_none h'] at h; cases h
+
+theorem LinsUp.size {s s' : State} (h : LinsUp s s') : s.lins.size ≤ s'.lins.size := by
+  by_cases hz : s.lins.size = 0
+  · omega
+  obtain ⟨st, hs⟩ := h (s.lins.size - 1) _ (Array.getElem?_eq_getElem (by omega))
+  have := lt_of_lins? hs
+  omega
+
+theorem LinsUp.trans {s1 s2 s3 : State} (h1 : LinsUp s1 s2) (h2 : LinsUp s2 s3) :
+    LinsUp s1 s3 := fun n e h => by
+  obtain ⟨st, h'⟩ := h1 n e h
+  exact h2 n (st, e.2) h'
+
+theorem LinsUp.flag {s s' : State} (h : LinsUp s s') {n : Nat} {st : LinSt}
+    (hn : s.lins[n]? = some (st, true)) : ∃ st', s'.lins[n]? = some (st', true) :=
+  h n _ hn
+
+theorem linsUp_push (s : State) (x : LinSt × Bool) :
+    LinsUp s { s with lins := s.lins.push x } := fun n e h => by
+  refine ⟨e.1, ?_⟩
+  show (s.lins.push x)[n]? = _
+  rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_lins? h), h]
+
+theorem linsUp_set (s : State) (m : Nat) (st : LinSt) (oa : Bool) (st0 : LinSt)
+    (hm : s.lins[m]? = some (st0, oa)) : LinsUp s { s with lins := s.lins.set! m (st, oa) } :=
+  fun n e h => by
+    show ∃ st', (s.lins.set! m (st, oa))[n]? = some (st', e.2)
+    by_cases e1 : m = n
+    · subst e1; rw [hm] at h; cases h
+      exact ⟨st, by simp [Array.set!, lt_of_lins? hm]⟩
+    · exact ⟨e.1, by simp [Array.set!, e1, h]⟩
+
+/-- The linear table keeps its records and flags: the default proof for the state changes
+of the ownership lemmas. -/
 macro "lins_le" : tactic =>
-  `(tactic| first | exact Nat.le_refl _ | simp [lins_withTop, allocState, freeState, storeCell])
+  `(tactic| first
+    | exact linsUp_refl _
+    | (apply linsUp_of_eq; simp [lins_withTop, allocState, freeState, storeCell]; done)
+    | (apply linsUp_of_eq; lins_eq))
 
 /-- The cells keep their live linear ids: the default proof when the linear table stays
 the same. -/
@@ -397,7 +455,7 @@ theorem own_cells {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'
       ((∀ v, s.heap[a]? = some (some v) → treeBufs s.heap treeDepth v = some []) ∧
         (∀ a', IsCell s a' → a ∉ bufsAt s.heap a') ∧ s.capture.getD a false = false ∧
         cellId s.heap a = none))
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) :
+    (hlz : LinsUp s s' := by lins_le) :
     OwnInv s' := by
   have nb : ∀ a, (∀ v, s.heap[a]? = some (some v) → treeBufs s.heap treeDepth v = some []) →
       bufsAt s.heap a = [] := by
@@ -408,11 +466,16 @@ theorem own_cells {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'
     · rfl
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, by rw [hcp, hh]; exact h.csz,
-    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a b ha hb xs hxs y hy => ?_⟩
+    fun a n ha hn => ?_, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_,
+    fun a b ha hb xs hxs y hy => ?_⟩
   rotate_left 6
   · rw [hh] at hn
     rcases hc a ha with ha | ⟨-, -, -, h0⟩
-    · exact Nat.lt_of_lt_of_le (h.lid a n ha hn) hlz
+    · exact Nat.lt_of_lt_of_le (h.lid a n ha hn) hlz.size
+    · rw [h0] at hn; cases hn
+  · rw [hh] at hn
+    rcases hc a ha with ha | ⟨-, -, -, h0⟩
+    · obtain ⟨st, e⟩ := h.lflag a n ha hn; exact hlz.flag e
     · rw [h0] at hn; cases hn
   · rw [hh] at hna hnb
     rcases hc a ha with ha | ⟨-, -, -, h0⟩
@@ -500,9 +563,10 @@ theorem own_alloc {s : State} {v : Val} (h : OwnInv s) (hv : Flat v)
     exact h.nolin a b ha' hb xs hxs
   refine ⟨fun a ha w hw => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_,
-    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, hflat⟩
+    fun a n ha hn => ?_, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, hflat⟩
   rotate_left 7
   · rw [cellId_alloc s v hl] at hn; exact h.lid a n ((hc a).mp ha) hn
+  · rw [cellId_alloc s v hl] at hn; exact h.lflag a n ((hc a).mp ha) hn
   · rw [cellId_alloc s v hl] at hna hnb
     exact h.luniq a b n ((hc a).mp ha) ((hc b).mp hb) hna hnb
   · have ha' := (hc a).mp ha
@@ -576,9 +640,10 @@ theorem own_alloc_lt {s : State} {v : Val} (h : OwnInv s)
     exact h.nolin a b ha' hb xs hxs
   refine ⟨fun a ha w hw => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_,
-    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, hflat⟩
+    fun a n ha hn => ?_, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, hflat⟩
   rotate_left 7
   · rw [cellId_congr (hget a (hlt0 a ((hc a).mp ha)))] at hn; exact h.lid a n ((hc a).mp ha) hn
+  · rw [cellId_congr (hget a (hlt0 a ((hc a).mp ha)))] at hn; exact h.lflag a n ((hc a).mp ha) hn
   · rw [cellId_congr (hget a (hlt0 a ((hc a).mp ha)))] at hna
     rw [cellId_congr (hget b (hlt0 b ((hc b).mp hb)))] at hnb
     exact h.luniq a b n ((hc a).mp ha) ((hc b).mp hb) hna hnb
@@ -650,12 +715,16 @@ theorem own_freeCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     fun b x hb hx => ?_, fun b hb => h.capC b ((hc b).mp hb),
     fun b x hb hx => h.capB b x ((hc b).mp hb) (kb b hb hx),
     by simp only [freeState, Array.size_set!]; exact h.csz, fun b n hb hn => ?_,
-    fun b b' n hb hb' hn hn' => ?_, fun b x hb hx xs hxs y hy => ?_⟩
+    fun b n hb hn => ?_, fun b b' n hb hb' hn hn' => ?_, fun b x hb hx xs hxs y hy => ?_⟩
   rotate_left 4
   · rw [cellId_free] at hn
     split at hn
     · cases hn
     · exact h.lid b n hb hn
+  · rw [cellId_free] at hn
+    split at hn
+    · cases hn
+    · exact h.lflag b n hb hn
   · rw [cellId_free] at hn hn'
     split at hn
     · cases hn
@@ -776,7 +845,7 @@ theorem own_capAlloc {s : State} {v : Val} (h : OwnInv s)
       capture := (allocState s v).capture.set! s.heap.size true } := by
   have h' := own_alloc_lt (v := v) h hlt0
   refine ⟨h'.tree, h'.nodup, h'.disj, h'.out, fun a ha => ?_, fun a b ha hb => ?_, ?_,
-    h'.lid, h'.luniq, h'.nolin⟩
+    h'.lid, h'.lflag, h'.luniq, h'.nolin⟩
   · show ((allocState s v).capture.set! s.heap.size true).getD a false = false
     rw [getD_set_other _ _ _ _ (Nat.ne_of_lt (hlt0 a ha))]; exact h'.capC a ha
   · show ((allocState s v).capture.set! s.heap.size true).getD b false = false
@@ -828,7 +897,7 @@ theorem own_dead {s : State} {f : Frame} {l : LocalId} {a : Addr} (h : OwnInv s)
 /-- The invariant reads only the heap, the `kept` table and the frames. -/
 theorem own_eq {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
+    (hlz : LinsUp s s' := by lins_le)
     (hct : ContsSame s s' := by conts_same) : OwnInv s' :=
   own_cells h hh hk hcp (fun _ h => Or.inl (by
     rcases h with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
@@ -863,8 +932,9 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
     (hcpO : ∀ a : Addr, a < s.heap.size → S.capture.getD a false = s.capture.getD a false)
     (hcsz : S.capture.size = S.heap.size)
     (hlid : ∀ a n, IsCell S a → s.heap.size ≤ a → cellId S.heap a = some n →
-      n < S.lins.size ∧ ∀ b, IsCell S b → b ≠ a → cellId S.heap b ≠ some n)
-    (hlz : s.lins.size ≤ S.lins.size) : OwnInv S := by
+      n < S.lins.size ∧ (∀ b, IsCell S b → b ≠ a → cellId S.heap b ≠ some n) ∧
+        ∃ st, S.lins[n]? = some (st, true))
+    (hlz : LinsUp s S) : OwnInv S := by
   have newB : ∀ a : Addr, s.heap.size ≤ a → bufsAt S.heap a = [] := by
     intro a ha
     unfold bufsAt
@@ -900,15 +970,19 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
     fun a ha hlt => ⟨(hc a ha).resolve_right (Nat.not_le.mpr hlt), cellId_congr (hold a hlt).1⟩
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, hcpC, fun a b ha hb => ?_, hcsz, fun a n ha hn => ?_,
-    fun a b n ha hb hna hnb => ?_, fun a b ha hb xs hxs y hy => by
+    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a b ha hb xs hxs y hy => by
       obtain ⟨h1, hb1⟩ := sub a ha b hb
       rw [(hold b (h.out a b h1 hb1).2.1).1] at hxs
       exact h.nolin a b h1 hb1 xs hxs y hy⟩
   rotate_left 5
   · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
     · obtain ⟨ha', e⟩ := oldI a ha hlt
-      rw [e] at hn; exact Nat.lt_of_lt_of_le (h.lid a n ha' hn) hlz
+      rw [e] at hn; exact Nat.lt_of_lt_of_le (h.lid a n ha' hn) hlz.size
     · exact (hlid a n ha hge hn).1
+  · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
+    · obtain ⟨ha', e⟩ := oldI a ha hlt
+      rw [e] at hn; obtain ⟨st, e2⟩ := h.lflag a n ha' hn; exact hlz.flag e2
+    · exact (hlid a n ha hge hn).2.2
   · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
     · rcases Nat.lt_or_ge b s.heap.size with hlt' | hge'
       · obtain ⟨ha', e⟩ := oldI a ha hlt
@@ -917,10 +991,10 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
         exact h.luniq a b n ha' hb' hna hnb
       · by_cases ne : a = b
         · exact ne
-        · exact absurd hna ((hlid b n hb hge' hnb).2 a ha ne)
+        · exact absurd hna ((hlid b n hb hge' hnb).2.1 a ha ne)
     · by_cases ne : a = b
       · exact ne
-      · exact absurd hnb ((hlid a n ha hge hna).2 b hb (Ne.symm ne))
+      · exact absurd hnb ((hlid a n ha hge hna).2.1 b hb (Ne.symm ne))
   · rcases hc a ha with ha' | hge
     · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
       · rw [(hold a hlt).1] at hv
@@ -953,7 +1027,7 @@ theorem own_sub {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.k
     (hcp : s'.capture = s.capture)
     (hc : ∀ a, (∃ w ∈ s'.frames, ∃ l : LocalId, w.cellOf l = some a) →
       ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
+    (hlz : LinsUp s s' := by lins_le)
     (hct : ContsSame s s' := by conts_same) : OwnInv s' :=
   own_cells h hh hk hcp (fun a ha => Or.inl (by
     rcases ha with ha | ha
@@ -965,7 +1039,7 @@ continuation (M9). -/
 theorem own_subC {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (hcp : s'.capture = s.capture)
     (hc : ∀ a, (∃ w ∈ s'.frames, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
+    (hlz : LinsUp s s' := by lins_le)
     (hct : ContsSame s s' := by conts_same) : OwnInv s' :=
   own_cells h hh hk hcp (fun a ha => Or.inl (by
     rcases ha with ha | ha
@@ -978,7 +1052,7 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
     (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hsz : s'.heap.size = s.heap.size)
     (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧
       (IsCell s x ∨ ∃ a, IsCell s a ∧ ¬ IsCell s' a ∧ x ∈ bufsAt s.heap a))
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) : OwnInv s' := by
+    (hlz : LinsUp s s' := by lins_le) : OwnInv s' := by
   have same : ∀ x : Addr, IsCell s' x → s'.heap[x]? = s.heap[x]? := by
     intro x hx
     by_cases e : s'.heap[x]? = s.heap[x]?
@@ -1009,7 +1083,7 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
         refine bufsAt_some (by rw [same a ha]; exact hv') ?_
         exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
-    fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_, ?_, ?_,
+    fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_, ?_, ?_, ?_,
     fun a b ha hb xs hxs y hy => by
       rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
       exact h.nolin a b (hc a ha) hb xs hxs y hy⟩
@@ -1032,7 +1106,11 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
   · rw [hcp, hsz]; exact h.csz
   · intro a n ha hn
     rw [cellId_congr (same a ha)] at hn
-    exact Nat.lt_of_lt_of_le (h.lid a n (hc a ha) hn) hlz
+    exact Nat.lt_of_lt_of_le (h.lid a n (hc a ha) hn) hlz.size
+  · intro a n ha hn
+    rw [cellId_congr (same a ha)] at hn
+    obtain ⟨st, e⟩ := h.lflag a n (hc a ha) hn
+    exact hlz.flag e
   · intro a b n ha hb hna hnb
     rw [cellId_congr (same a ha)] at hna
     rw [cellId_congr (same b hb)] at hnb

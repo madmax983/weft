@@ -3515,7 +3515,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hcsR w hw l' x hl')
       (by rw [hPk]; rfl)
       (by show (endState (storeCell s a .moved) _).capture = _; rw [capture_endState])
-      (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by rw [hPl]; exact Nat.le_refl _)
+      (by rw [hPs, storeCell_size]) (fun x hx => ?_) (by first | (apply linsUp_of_eq; rw [hPl]; done) | (apply linsUp_of_eq; rw [hPl]; rfl) | (rw [hPl]; exact Nat.le_refl _))
     rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
     · refine ⟨fun hx' => ?_, Or.inl (hcl1 x h)⟩
       obtain ⟨w, hw, l', hl'⟩ := frR _ hx'
@@ -3611,7 +3611,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz (fun m hm => ?_)
         (linLive_of_eq hPl hlv)
       have hma : cellId s.heap a = some m := by rw [cellId_some hv]; exact hm
-      refine ⟨by rw [hPl]; exact hinv.own.lid a m hca hma, fun c hc _ hcm => ?_⟩
+      refine ⟨by rw [hPl]; exact hinv.own.lid a m hca hma, fun c hc _ hcm => ?_,
+        (by rw [hPl]; exact hinv.own.lflag a m hca hma)⟩
       obtain ⟨w, hw, l', hl'⟩ := frR _ hc
       have hn := hnfR w hw l' c hl'
       have e : P.heap[c]? = s.heap[c]? := hPh c hn.1 hn.2 (hcb c (hcsR w hw l' c hl'))
@@ -4212,8 +4213,8 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [sEntryC0]; exact entryCRun_noTsk (entryLocals_noPars cb) hfc.tentry
             (tskOf_of_scp hok.kind) l' hk' hne') h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
-      (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by rw [hRc]; exact Nat.le_refl _)
-      (by rw [hRn]; exact Nat.le_refl _) (fun _ h => h.keep hcs) hsco
+      (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by first | (apply linsUp_of_eq; rw [hRc]; done) | (apply linsUp_of_eq; rw [hRc]; rfl) | (rw [hRc]; exact Nat.le_refl _))
+      (by first | (apply linsUp_of_eq; rw [hRn]; done) | (apply linsUp_of_eq; rw [hRn]; rfl) | (rw [hRn]; exact Nat.le_refl _)) (fun _ h => h.keep hcs) hsco
       (fun h => h.of_eq (by have e := rootOf_of_view hRv; exact e)) (fun _ z hz => hRx ▸ hz)
   · -- No two frames have a cell in common.
     rw [h2]
@@ -5028,7 +5029,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
     · exact .inr (.inr (.inr (.inr (.inr (.inr h)))))
   have hown3 : OwnInv s3 := by
-    refine own_cells hinv1.own h3heap h3kept h3cap (fun a ha => .inl ?_) (by rw [h3lins]; exact Nat.le_refl _)
+    refine own_cells hinv1.own h3heap h3kept h3cap (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [h3lins]; done) | (apply linsUp_of_eq; rw [h3lins]; rfl) | (rw [h3lins]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, x, hx⟩ | ⟨w, hw, x, hx⟩
     · rw [h3fr] at hw
       simp only [List.mem_cons, List.mem_append] at hw

@@ -228,7 +228,7 @@ theorem FrameInv.retask {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : C
     (h : FrameInv tys bd X f c i) {T : Array Weft.Sem.Task} (hT : Retask X T) :
     FrameInv tys bd { X with tasks := T } f c i :=
   inv_keep h h.top (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) h.ksz rfl (fun _ _ _ _ _ => keeps_of_eq rfl)
-    (own_eq h.own rfl rfl rfl rfl (Nat.le_refl _) (contsSame_of_eq rfl hT.taskFrames))
+    (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_of_eq rfl hT.taskFrames))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) hT.scopesKeep
 

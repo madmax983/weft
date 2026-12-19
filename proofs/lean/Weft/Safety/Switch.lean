@@ -211,7 +211,7 @@ theorem IsCellF.of_flat {s : State} {a : Addr} (h : IsCellF s a) (hn : UnwFlat s
 /-- `OwnInvF` of `s` gives `OwnInvF` of `swState s i`: the cells are the same. -/
 theorem own_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size)
     (h : OwnInvF s) : OwnInvF (swState s i) :=
-  own_cells h rfl rfl rfl (fun _ ha => .inl ((isCell_sw hi hc).mp ha)) (Nat.le_refl _)
+  own_cells h rfl rfl rfl (fun _ ha => .inl ((isCell_sw hi hc).mp ha)) (linsUp_of_eq rfl)
 
 /-- With no unwinding on the stack, `OwnInvF` is `OwnInv`. -/
 theorem OwnInvF.of_noUnwind {s : State} (h : OwnInvF s) (hn : ∀ w ∈ s.frames, isUnwind w = false) :

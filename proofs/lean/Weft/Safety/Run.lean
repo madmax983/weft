@@ -24,7 +24,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
-  have hown' := own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _)
+  have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
@@ -67,7 +67,7 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo⟩
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
-    (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
+    (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
     (hsco := hsc) (hrf := rootFits_re hc (hfr ▸ hro))
     (hexp := fun ⟨w, hw, hu⟩ => hx ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, hu⟩)
@@ -1000,8 +1000,8 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
         simp [cellId, Array.getElem?_eq_none hge] at hn)
       (by
         have hA : (argCells cb [] s).2 = s := by simp [argCells]
-        show s.lins.size ≤ (allocState (argCells cb [] s).2 .moved).lins.size
-        rw [hA]; exact Nat.le_refl _)
+        show LinsUp s (allocState (argCells cb [] s).2 .moved)
+        rw [hA]; exact linsUp_of_eq rfl)
     by_cases hlt : a < s.heap.size
     · rcases hcS a ha with hc | hc
       · rw [show S.capture.getD a false = s.capture.getD a false from hP2.oldc a hlt]

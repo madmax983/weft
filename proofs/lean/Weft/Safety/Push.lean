@@ -58,7 +58,7 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
       treeBufs s'.heap treeDepth w = treeBufs s.heap treeDepth w)
     (hflat : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs,
       s'.heap[b]? = some (some (.list xs)) → ∀ x ∈ xs, NoLin x)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) :
+    (hlz : LinsUp s s' := by lins_le) :
     OwnInv s' ∧ ∀ a, IsCell s a → bufsAt s'.heap a = bufsAt s.heap a := by
   have hB : ∀ a, IsCell s a → bufsAt s'.heap a = bufsAt s.heap a := by
     intro a ha
@@ -71,11 +71,15 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
     fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a ((hc a).mp ha),
     fun a b ha hb => by
       rw [hB a ((hc a).mp ha)] at hb; rw [hcp]; exact h.capB a b ((hc a).mp ha) hb,
-    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_,
+    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a n ha hn => ?_,
+    fun a b n ha hb hna hnb => ?_,
     fun a b ha hb => hflat a b ((hc a).mp ha) (by rw [hB a ((hc a).mp ha)] at hb; exact hb)⟩, hB⟩
   rotate_left 4
   · rw [cellId_congr (hcell a ((hc a).mp ha))] at hn
-    exact Nat.lt_of_lt_of_le (h.lid a n ((hc a).mp ha) hn) hlz
+    exact Nat.lt_of_lt_of_le (h.lid a n ((hc a).mp ha) hn) hlz.size
+  · rw [cellId_congr (hcell a ((hc a).mp ha))] at hn
+    obtain ⟨st, e⟩ := h.lflag a n ((hc a).mp ha) hn
+    exact hlz.flag e
   · rw [cellId_congr (hcell a ((hc a).mp ha))] at hna
     rw [cellId_congr (hcell b ((hc b).mp hb))] at hnb
     exact h.luniq a b n ((hc a).mp ha) ((hc b).mp hb) hna hnb

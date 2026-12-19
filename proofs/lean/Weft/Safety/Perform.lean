@@ -406,7 +406,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs _ _ cl.body cbb kl o' vs
       s2.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
       (by rw [hSk, hSh]; exact hinv1.ksz)
-      (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by rw [hSl]; exact Nat.le_refl _))
+      (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by apply linsUp_of_eq; rw [hSl]))
       (loose_flat S vs hflat) (fun a h => hSh ▸ hlt1 a (hSS a h)) hkS
     generalize hk : s2.conts.size = k at E1 E2 E3 E4 E5 E6 hkS ⊢
     generalize hR : clauseState S g fs cl.body cbb kl o' vs k = R at E1 E2 E3 E4 E5 E6 ⊢
@@ -506,7 +506,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)) := by
       have hown' : OwnInv { R with frames := .code f ::
           (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs) } := by
-        refine own_cells E1.own rfl rfl rfl (fun a ha => .inl ?_) (Nat.le_refl _)
+        refine own_cells E1.own rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
         rcases ha with ⟨w, hw, y, hy⟩ | ⟨w, hw, y, hy⟩
         · rcases List.mem_cons.mp hw with rfl | hw
           · exact .inr ⟨.code f1, park_of_cont (by rw [hcfR]; exact List.mem_cons_self), y, by
@@ -788,7 +788,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hSS : ∀ a, IsCell S a → IsCell S0 a := fun a h => by
     rw [← hSd] at h; exact isCell_performState h
   have hownS : OwnInv S := own_cells hFU'.own (by rw [hSh]) (by rw [hSk]) (by rw [hSc])
-    (fun a h => .inl (hSS a h)) (by rw [hSl]; exact Nat.le_refl _)
+    (fun a h => .inl (hSS a h)) (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
   have hkS : s.conts.size < S.conts.size := by rw [hSn]; simp
   obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs' _ _ cl.body cbb kl o'
     [.str "timeout"] s.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))

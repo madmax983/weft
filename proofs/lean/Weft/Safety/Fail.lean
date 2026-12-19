@@ -135,7 +135,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr] at hd
   have hdf := (List.pairwise_cons.mp hd).1
   have hcs : ContsSame s s1 := hft.2.2.2.1.conts
-  refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (Nat.le_refl _), ?_, ?_,
+  refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (linsUp_of_eq rfl), ?_, ?_,
     hnf.keep hcs, (show Others (virt s s.frames) from hOt).virt (fun w hw l a ha => ?_)
       hcs.frames hcs.2.2 hft.1⟩
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
@@ -200,9 +200,9 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : ContsSame s s') : FramesU env s' W := by
   have hnf' := h.nf.keep hct
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (by simp [hl]), h.disj, ?_, hnf',
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf',
     h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2
-      (by rw [hh]; exact Nat.le_refl _)⟩
+      (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _))⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
     · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw

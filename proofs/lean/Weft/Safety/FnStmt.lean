@@ -149,7 +149,7 @@ theorem own_keptSet {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     obtain ⟨h1, h2, h3⟩ := h.out a' b ha' hb
     have hne : b ≠ a := fun e => h1 (e ▸ ha)
     exact ⟨h1, h2, by rw [kept_keptSet s a b hne]; exact h3⟩,
-    h.capC, h.capB, h.csz, h.lid, h.luniq, h.nolin⟩
+    h.capC, h.capB, h.csz, h.lid, h.lflag, h.luniq, h.nolin⟩
 
 /-- Setting the `kept` flag of the cell of a local that a closure aggregate of the body
 captures keeps the frame invariant. -/

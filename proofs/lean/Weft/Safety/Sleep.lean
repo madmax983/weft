@@ -488,7 +488,7 @@ theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo⟩, hnf.keep hct⟩
   exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
-    (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
+    (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)) (hsco := hsc)
     (hrf := rootFits_re hc (hfr ▸ hro)) (hexp := fun ⟨w, hw, hu⟩ => by
       rw [chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]) w hw] at hu; cases hu)

@@ -146,10 +146,10 @@ theorem SchedEq.view {s s' : State} (h : SchedEq s s') (hc : s.cur < s.tasks.siz
       rw [hv, hj, stackOf_cur]; exact h.root
 
 theorem SchedEq.own {s s' : State} (h : SchedEq s s') (ho : OwnInv s) : OwnInv s' :=
-  own_eq ho h.heap h.kept h.capture h.frames (Nat.le_of_eq (by rw [h.lins])) h.contsSame
+  own_eq ho h.heap h.kept h.capture h.frames (linsUp_of_eq h.lins) h.contsSame
 
 theorem SchedEq.ownF {s s' : State} (h : SchedEq s s') (ho : OwnInvF s) : OwnInvF s' :=
-  own_eq ho h.heap h.kept h.capture (congrArg flatU h.frames) (Nat.le_of_eq (by simp only [h.lins]))
+  own_eq ho h.heap h.kept h.capture (congrArg flatU h.frames) (linsUp_of_eq h.lins)
     h.contsSame
 
 theorem SchedEq.sep {s s' : State} (h : SchedEq s s') (hs : Sep s) : Sep s' :=
@@ -174,7 +174,7 @@ theorem unwTHS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨g, fs, b, hU, hW, hat, hC, htm, hty, hnl⟩ := h
   obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hW.pos
   have hown : OwnInv (atG S' g fs) :=
-    own_eq hinv.own e.heap e.kept e.capture rfl (by rw [e.lins]; exact Nat.le_refl _) e.contsSame
+    own_eq hinv.own e.heap e.kept e.capture rfl (by apply linsUp_of_eq; rw [e.lins]) e.contsSame
   obtain ⟨hW', hC'⟩ := wc_move (S' := atG S' g fs) hW hC e.heap e.kept e.capture e.lins
     e.contsSame (Nat.le_of_eq e.nextId.symm) (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc))
     (e.root.imp id (fun h => h.trans hU.last)) hown (fun w hw => .inl hw)
@@ -1529,7 +1529,7 @@ theorem taskSt_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       exact sleepInv0_keep h rfl
         (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩)
         (fun _ hc => ⟨keeps_of_eq rfl, hc⟩)
-        (own_eq hinv.own rfl rfl rfl rfl (Nat.le_refl _) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩) hinv.ksz (Nat.le_refl _) (Nat.le_refl _)
+        (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩) hinv.ksz (Nat.le_refl _) (Nat.le_refl _)
         (fun _ hc => hc.keep ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩)
         (ScopesKeep.of_eqT rfl rfl (.of_map fun _ => rfl)) (.inl rfl)
   rcases h with ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
@@ -1552,7 +1552,7 @@ theorem SchedN.exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hsr : SusRd s) :
     SchedN env tys B ann { s with expired := E } := by
   refine ⟨hS.cur, hS.sims, hS.qsize, hS.nf, hS.sep,
-    own_eq hS.own rfl rfl rfl rfl (Nat.le_refl _) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩,
+    own_eq hS.own rfl rfl rfl rfl (linsUp_of_eq rfl) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩,
     hS.ksz, fun k hk => ?_, ⟨fun x hx => hS.q.ready x hx, hS.q.nodup, fun k t hk h => hS.q.cover k t hk h⟩,
     ⟨hS.tm.wake, hS.tm.cover, hS.tm.fresh⟩, fun x sc e => hS.scopes x sc e, WaitHeld.congr hS.held rfl rfl⟩
   obtain ⟨t, ht, hok, hst⟩ := hS.task k hk
@@ -2419,7 +2419,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hOP := Others.step' hR1.oth hOS.1 hOS.2.1 hcm.conts.2.2
       have hnuP := stackInv0_flat h0P
       have hRP := runBase_after_step hR1.toRunBase hcm.steady hOS.1 hOP (hOP.toF' hnuP) hOS.2.2.1 hOS.2.2.2
-        (OwnInvF.of_own' (own_eq hownv.1 rfl rfl rfl rfl (Nat.le_refl _)
+        (OwnInvF.of_own' (own_eq hownv.1 rfl rfl rfl rfl (linsUp_of_eq rfl)
           (contsSame_of_eq rfl (taskFrames_pushT P _ rfl).symm)) hnuP) hownv.2
       have hv := hcm.steady.view
       have hscP : P.scopes = (tick s).scopes := by
@@ -3135,6 +3135,7 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
       fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, fun a ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
       fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha, rfl, fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
+      fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
       fun a _ _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha,
       fun a _ ha => by simp [IsCell, parkFrames, contFrames, taskFrames, startState] at ha⟩ rfl rfl rfl fun a ha => by simp [startState] at ha)
   have hfrag := (frag_unique hP b cb hB he.body).1

@@ -1065,6 +1065,10 @@ structure OwnInv (s : State) : Prop where
   csz : s.capture.size = s.heap.size
   /-- The linear id in a cell has a record in the linear table (M8). -/
   lid : ∀ a n, IsCell s a → cellId s.heap a = some n → n < s.lins.size
+  /-- The record of the linear id in a cell has the flag "has `on abort`" (U5f.4a): the
+  fragment makes no struct of a linear type with no `on abort`. So the unwinder can finish
+  each linear value in a cell. -/
+  lflag : ∀ a n, IsCell s a → cellId s.heap a = some n → ∃ st, s.lins[n]? = some (st, true)
   /-- Two cells do not hold the same linear id (M8): a linear value is moved, never
   copied. -/
   luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →

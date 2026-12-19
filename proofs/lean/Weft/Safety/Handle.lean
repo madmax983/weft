@@ -32,7 +32,7 @@ theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · intro b ⟨w, hw, y, hy⟩
     rw [hfr] at hw
     exact ⟨w, List.mem_append_right ms hw, y, hy⟩
-  · refine own_cells h.own rfl rfl rfl (fun a ha => .inl ?_) (Nat.le_refl _)
+  · refine own_cells h.own rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     rcases ha with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
       rw [hfr]
@@ -308,7 +308,7 @@ theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y 
 theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
     (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
-    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
 /-- The cells at the entry of a handled body: the cells of the analysis with the
 capability local. -/

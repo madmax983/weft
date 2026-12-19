@@ -294,7 +294,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hFU1 : FramesU env S1 (.code f :: W) := by
     refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) rfl
       (Nat.le_of_eq (storeCell_size _ _ _).symm)⟩
-    · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (Nat.le_refl _)
+    · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (linsUp_of_eq rfl)
       rcases hx with ⟨w, hw, l', hl'⟩ | ⟨w, hw, l', hl'⟩
       · rcases List.mem_cons.mp hw with rfl | hw
         · exact .inl ⟨.code f, by show _ ∈ s.frames; rw [hfr]; exact List.mem_cons_self .., l', hl'⟩
@@ -371,7 +371,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hs'k, hs'z]; exact hinv.ksz
   have hown' : OwnInv s' := by
     refine own_subC hFU.own rfl rfl rfl (fun x ⟨w, hw, l', hl'⟩ => .inl ?_)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
+      (linsUp_of_eq rfl) (contsSame_of_eq rfl)
     rw [hs'f] at hw
     rcases List.mem_cons.mp hw with rfl | hw
     · obtain ⟨w', hw', l'', hl''⟩ := cellOf_unwind_mem hl'
@@ -589,14 +589,14 @@ theorem unwInvR_own {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) : OwnInv s := by
   obtain ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ := h
   · refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ?_)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
+      (linsUp_of_eq rfl) (contsSame_of_eq rfl)
     rw [hfr] at hw
     rcases List.mem_cons.mp hw with rfl | hw
     · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem hl
       exact ⟨w', List.mem_append_left _ hw', l', hl'⟩
     · exact ⟨w, List.mem_append_right _ hw, l, hl⟩
   · refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ?_)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
+      (linsUp_of_eq rfl) (contsSame_of_eq rfl)
     rw [hfr] at hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact ⟨_, List.mem_cons_self .., l, hl⟩
@@ -644,7 +644,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     hks', hbd, hp, hkl, hvk, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-    (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
+    (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
     (fun _ h => h.keep hcs) hS.scopesLe
 
 /-- `checkInterrupt` of a cancelled task with no unwinding: no UB, and the task aborts

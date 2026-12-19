@@ -115,7 +115,7 @@ theorem FrameInv.pushT {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : Ce
     (h : FrameInv tys bd X f c i) {r : Weft.Sem.Task} (hr : r.frames = []) :
     FrameInv tys bd (pushT X r) f c i :=
   inv_keep h h.top (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) h.ksz rfl (fun _ _ _ _ _ => keeps_of_eq rfl)
-    (own_eq h.own rfl rfl rfl rfl (Nat.le_refl _) (contsSame_pushT X hr))
+    (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_pushT X hr))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) (scopesKeep_pushT X r)
 
@@ -512,7 +512,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
         x, hx, hwx⟩), l, hl⟩
   have hown0 : OwnInv S0 :=
     own_cells hown rfl rfl rfl (fun a ha => .inl (hc0 a ha))
-      (by show Q0.lins.size ≤ P.lins.size; rw [hPl]; exact Nat.le_refl _)
+      (by show LinsUp Q0 P; apply linsUp_of_eq; rw [hPl])
   have hlen0 : (parsOf cb).length = 0 := by rw [hlen]; rfl
   have hM := start_inv env tys cb_id cb h S0 he hks hlen0 hown0
   have hGe : entryFrame cb_id cb h (argCells cb [] S0) = G := by
@@ -558,7 +558,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact absurd hj (by simp)), hid, rfl⟩,
     preMoveS_top hVfr he.body (.inr fun j e h => by have := envFieldB_lt h; omega),
     own_cells hinv.own rfl rfl rfl (fun a ha => .inl (((isCell_sw htc hSc).mpr ha.toF).of_noUnwind
-      (by rw [hVfr]; intro w hw; simp at hw; subst hw; rfl))) (Nat.le_refl _)⟩
+      (by rw [hVfr]; intro w hw; simp at hw; subst hw; rfl))) (linsUp_of_eq rfl)⟩
   exact at_entry env tys cb _ _ V G he.body he.reg htys (frag_unique hP cb_id cb hB he.body).1 rfl rfl
     he.entry (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inl ht))
     (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inr ht)) he.noUp hinv
@@ -815,7 +815,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hzB : envSizeB tys cb = 0 := by simp [envSizeB, hck, hz]
   have hch' := spawn_child env tys B ann hP Q1 (gotoSt env Q f n) f { f with block := n, stmt := 0 } ws
     d.body cb f.henv sid pt ds (by rw [hQ1fr]; exact hfr) hPf
-    (allCode_noU (chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])))) rfl (own_eq hinvK1.own rfl rfl rfl rfl (Nat.le_refl _)
+    (allCode_noU (chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])))) rfl (own_eq hinvK1.own rfl rfl rfl rfl (linsUp_of_eq rfl)
       (contsSame_of_eq rfl (taskFrames_pushT Q1 _ rfl).symm)) hinvK1.ksz ePh ePk ePc ePt ePcur ePconts ePl hcur
     hBc he hlen hzB htys (fun p hp => by
       rw [ePn, show Q.nextId = s.nextId from hQ1n]; exact hid p hp) hra

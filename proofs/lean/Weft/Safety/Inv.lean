@@ -3403,7 +3403,7 @@ theorem withTop_dropped (s : State) (g : Frame) (x : List Nat) :
 
 theorem own_dropped {s : State} (h : OwnInv s) (x : List Nat) :
     OwnInv { s with droppedTasks := x } :=
-  own_eq h rfl rfl rfl rfl (Nat.le_refl _) (contsSame_of_eq rfl rfl)
+  own_eq h rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_of_eq rfl rfl)
 
 theorem FrameInv.dropped {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (x : List Nat) :

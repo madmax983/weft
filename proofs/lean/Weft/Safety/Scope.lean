@@ -583,7 +583,7 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
   intro R G
   let s1 : State := { s with scopes := s.scopes.push { owner := s.cur, henv := f.henv } }
   have he := scope_entryBase hok
-  have hown1 : OwnInv s1 := own_eq hown rfl rfl rfl rfl (Nat.le_refl _)
+  have hown1 : OwnInv s1 := own_eq hown rfl rfl rfl rfl (linsUp_of_eq rfl)
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv (envWith env sd.body (noPars cb)) tys sd.body
     (noPars cb) f.henv f dest (some next) [] s1 fs hfr he hks
     (by simp [parsOf, noPars]) (fun _ h => by simp at h) hown1 (loose_nil s1) hlt #[]

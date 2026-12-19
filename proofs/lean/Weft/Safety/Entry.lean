@@ -1178,7 +1178,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     have hc1 : s1.capture = s.capture := capture_withTop _ _
     refine own_extend_loose hown (vs ++ [.moved]) hL' ?_ (fun a ha => ?_) (fun j hj => ?_)
       (fun a ha => ?_) hlt (fun a ha => ?_) (fun a ha => ?_) hP2.csz
-      (by rw [hSl]; exact Nat.le_refl _)
+      (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
     rotate_left 4
     · have := hP2.oldc a (hh1 ▸ ha); rw [hc1] at this; exact this
     · exact hP2.newc a (hh1 ▸ ha)

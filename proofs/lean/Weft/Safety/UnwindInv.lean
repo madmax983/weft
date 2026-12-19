@@ -85,7 +85,7 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hc : s'.conts = s.conts)
     (ht : taskFrames s' = taskFrames s := by tasks_eq) : FramesU env s' W := by
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (by simp [hl]), h.disj, ?_, ?_, ?_⟩
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl), h.disj, ?_, ?_, ?_⟩
   · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hw, l, hl⟩
     · refine .inr ⟨w, ?_, l, hl⟩
@@ -100,7 +100,7 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     · exact .inr (hm.congr hc)
   · exact noFresh_congr h.nf hc
   · exact h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by unfold contFrames; rw [hc]) ht
-      (by rw [hh]; exact Nat.le_refl _)
+      (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _))
 
 /-- The real state of an unwinding has the ownership invariant: its cells are cells of
 the frames of the unwinding. -/
@@ -570,9 +570,9 @@ theorem framesU_conts {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hl : s'.lins = s.lins) (hnf : NoFresh s')
     (hc : ∀ (j : Nat) (r : ContRec), s.conts[j]? = some r → ∃ r', s'.conts[j]? = some r')
     (ht : taskFrames s' = taskFrames s := by tasks_eq) : FramesU env s' W := by
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (by simp [hl]), h.disj, ?_, hnf,
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf,
     h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf.frames, h.nc]) ht
-      (by rw [hh]; exact Nat.le_refl _)⟩
+      (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _))⟩
   · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hw, l, hl⟩
     · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
