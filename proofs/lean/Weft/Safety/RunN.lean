@@ -166,7 +166,8 @@ theorem stackInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTS_seq {env : Env} {tys : Tys} {B : BodyId → Prop} {S S' : State}
     (h : UnwTS env tys B S) (e : SchedEq S S') : UnwTS env tys B S' :=
-  h.keep e.frames (fun _ _ _ _ _ => keeps_of_eq (by rw [e.heap])) (Nat.le_of_eq (by rw [e.conts]))
+  h.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]), linKeepAt_of_eq e.lins⟩)
+    (Nat.le_of_eq (by rw [e.conts]))
 
 theorem unwTHS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : UnwTHS env tys B ann S)
@@ -178,7 +179,8 @@ theorem unwTHS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hW', hC'⟩ := wc_move (S' := atG S' g fs) hW hC e.heap e.kept e.capture e.lins
     e.contsSame (Nat.le_of_eq e.nextId.symm) (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc))
     (e.root.imp id (fun h => h.trans hU.last)) hown (fun w hw => .inl hw)
-  exact ⟨g, fs, b, hU.keep e.frames (fun _ _ _ _ _ => keeps_of_eq (by rw [e.heap]))
+  exact ⟨g, fs, b, hU.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]),
+      linKeepAt_of_eq e.lins⟩)
     (Nat.le_of_eq (by rw [e.conts])), hW', hat, hC', htm, hty, fun z hz => hnl z (e.expired ▸ hz)⟩
 
 theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1014,24 +1016,14 @@ structure RunInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId →
 /-- An unwinding has no fresh continuation. -/
 theorem unwInvR_nf {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) : NoFresh s := by
-  obtain ⟨fs, ⟨pre, -, hU⟩ | ⟨g, -, -, hU⟩⟩ := h
-  · exact hU.nf
-  · exact hU.nf
+  obtain ⟨W, -, hU⟩ := h
+  exact hU.nf
 
 /-- No `sim` frame in an unwinding (U5b.2a). -/
 theorem unwInvR_simIn {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) : simIn s.frames = none := by
-  have hu : ∀ (n : Nat) (fs : List SFrame) ab af pre kids, AllCode (fs ++ rest) →
-      simIn.go (n + 1) (.unwind fs ab af pre kids :: rest) = none := by
-    intro n fs ab af pre kids hc
-    simp only [simIn.go, simIn_code n fs (fun w hw => hc w (List.mem_append_left _ hw)),
-      simIn_code n rest (fun w hw => hc w (List.mem_append_right _ hw)), Option.orElse]
-  obtain ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ := h
-  · rw [hfr]; exact hu 99999 fs _ _ _ _ hU.code
-  · rw [hfr]
-    have hc := hU.code
-    show simIn.go 99999 (SFrame.unwind fs [] after true [] :: rest) = none
-    exact hu 99998 fs [] after true [] (fun w hw => hc w (List.mem_cons_of_mem _ hw))
+  obtain ⟨W, hA, hU⟩ := h
+  exact unwAt_sim hA (FramesU.code hU)
 
 /-- The record of the running task after a preempt. -/
 def readyTask (x : Weft.Sem.Task) : Weft.Sem.Task := { x with st := .ready }
@@ -1544,7 +1536,7 @@ theorem taskSt_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
   · exact .inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4, stackInv0_congr h5 rfl rfl rfl rfl rfl hcs
       (hx := fun ⟨w, hw, hu⟩ => by rw [h7 w hw] at hu; cases hu), h6.frames rfl, h7⟩))))
   · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3,
-      h4.keep rfl (fun _ _ _ _ _ => keeps_of_eq rfl) (Nat.le_refl _)⟩)))))
+      h4.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, linKeepAt_of_eq rfl⟩) (Nat.le_refl _)⟩)))))
 
 /-- More expired ids keep the scheduler invariant when each ready task is suspended. -/
 theorem SchedN.exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}

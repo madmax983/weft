@@ -423,7 +423,7 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   refine ⟨fun w hw l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_, ?_⟩, ?_, ?_,
     fun k r h => hnf k r (by rw [← hct]; exact h)⟩
   · obtain ⟨h1, h2, h3⟩ := hOK w hw l a ha
-    refine ⟨?_, by rw [hk]; exact h2, fun v hv hl => linLive_of_eq hli (h3 v hv hl)⟩
+    refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e⟩
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · obtain ⟨h1, h2⟩ := hbg.1 a ha
     refine ⟨?_, by rw [hcp]; exact h2⟩
@@ -501,23 +501,23 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- An unwinding after a timeout is not a code frame alone (U5e).
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
-    rcases hTH with ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hTH with ⟨⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_right
   · -- An unwinding after a timeout is not a code frame alone.
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
-    rcases hT with ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hT with ⟨⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left; rotate_left; rotate_left
   · -- An unwinding on a frame is not a code frame alone.
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
     obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := hD
-    rcases hU with ⟨_, ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hU with ⟨_, ⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left; rotate_left
   · -- An unwinding is not a code frame alone.
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
-    rcases hu with ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hu with ⟨⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left
   · -- A clause with a fresh continuation has frames below it.
     exfalso
@@ -800,22 +800,28 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨after, pre, hfr⟩ := he
     obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨⟨r, ⟨fs, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩ <;> rw [hfr] at hfr' <;>
-        simp at hfr'
-      exact ⟨r, hfr'.2.1⟩
+        ⟨⟨r, ⟨_, hA, -⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
+      · rw [hfr] at hfr'; simp at hfr'
+      · rw [hfr] at hfr'; simp at hfr'
+      · exact ⟨r, (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.2.1⟩
+      · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
     subst hr
     have hnf : NoFresh s := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨⟨r, ⟨fs, ⟨_, -, hU⟩ | ⟨_, hfr', -⟩⟩, -⟩, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩
-      all_goals first | exact hU.nf | (rw [hfr] at hfr'; simp at hfr')
+        ⟨⟨r, ⟨_, -, hU⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
+      · rw [hfr] at hfr'; simp at hfr'
+      · rw [hfr] at hfr'; simp at hfr'
+      · exact hU.nf
+      · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
     -- An unwinding to the end of the task comes from a `Fail` (`AllAbort`): then no
     -- body makes a scope, and the task is not a child of a scope.
     have haa : AllAbort env tys B := by
       rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨-, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩
-      all_goals first | exact haa | (rw [hfr] at hfr'; simp at hfr')
+        ⟨-, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
+      · rw [hfr] at hfr'; simp at hfr'
+      · rw [hfr] at hfr'; simp at hfr'
+      · exact haa
+      · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa)
       hnb (stackInv_own hsI).1
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)

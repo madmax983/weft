@@ -302,8 +302,43 @@ theorem simIn_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape
     simIn.go deepFuel fs = none := by
   rcases h with h | ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩
   · exact simIn_code _ _ h
+  rcases hr with hr | ⟨g, W0, ab0, af0, p0, k0, rest0, rfl, hW0, hr0⟩
   · rw [show deepFuel = 99998 + 1 + 1 from rfl]
     simp only [simIn.go, simIn_code _ _ hW, simIn_code _ _ hr, Option.orElse]
+  · rw [show deepFuel = 99996 + 1 + 1 + 1 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ hW, simIn_code _ _ hW0, simIn_code _ _ hr0, Option.orElse]
+
+/-- The stack of an unwinding of `UnwAt` has no simulation frame. -/
+theorem unwAt_sim {env : Env} {after : After} {rest fr W : List SFrame}
+    (h : UnwAt env after rest fr W) (hac : AllCode W) : simIn.go deepFuel fr = none := by
+  have hnil : AllCode ([] : List SFrame) := fun w hw => absurd hw List.not_mem_nil
+  rcases h with ⟨fs, ab, pre, rfl, -, -, rfl⟩ | ⟨g, fs, rfl, -, rfl⟩ | ⟨g, fs, ab, rfl, -, -, rfl⟩
+  · rw [show deepFuel = 99999 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ (fun w hw => hac w (List.mem_append_left _ hw)),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw => hac w (List.mem_append_right _ hw))
+  · rw [show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go,
+      simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
+  · rw [show deepFuel = 99997 + 1 + 1 + 1 from rfl]
+    simp only [simIn.go,
+      simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
+      Option.orElse]
+    exact simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
+
+/-- The frames of the stack of an unwinding of `UnwAt` above its unwinding are code
+frames. -/
+theorem unwAt_live {env : Env} {after : After} {rest fr W : List SFrame}
+    (h : UnwAt env after rest fr W) : AllCode (fr.takeWhile (fun f => !isUnwind f)) := by
+  rcases h with ⟨fs, ab, pre, rfl, -⟩ | ⟨g, fs, rfl, -⟩ | ⟨g, fs, ab, rfl, -⟩
+  · intro w hw; simp [List.takeWhile, isUnwind] at hw
+  · intro w hw
+    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
+      List.not_mem_nil, or_false] at hw
+    subst hw; exact .inl ⟨g, rfl⟩
+  · intro w hw; simp [List.takeWhile, isUnwind] at hw
 
 
 /-- The cases of `StackInv` with the two unwindings after a timeout in one case: only
@@ -353,64 +388,21 @@ unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  rcases h.u with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
-      ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
-    (try simp only [List.append_nil] at hU)
+  rcases h.u with h | h | ⟨⟨r, ⟨W, hA, hU⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨W, hA, hU⟩, -⟩ |
+      ⟨_, _, ⟨W, hA, hU⟩, -⟩
   · exact simIn_shape (stack_code (.inl h))
   · exact simIn_shape (stack_code (.inr h))
-  · rw [hfr, show deepFuel = 99999 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ hU.code, Option.orElse]
-  · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ hw)),
-      Option.orElse]
-  · rw [hfr, show deepFuel = 99999 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_append_left _ hw)),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw =>
-      hU.code w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)))
-  · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go,
-      simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw =>
-      hU.code w (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hw))))
-  · rw [hfr, show deepFuel = 99999 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ (fun w hw => hU.code w (List.mem_append_left _ hw)),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hU.code w (List.mem_append_right _ hw))
-  · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go,
-      simIn_code _ _ (fun w hw => hU.code w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw =>
-      hU.code w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
+  all_goals exact unwAt_sim hA (FramesU.code hU)
 
 /-- The frames of a stack of the fragment above its unwinding are code frames and marks. -/
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
-  rcases h.u with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
-      ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
-  rotate_left 6
-  · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
-  · rw [hfr]; intro w hw
-    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
-      List.not_mem_nil, or_false] at hw
-    subst hw; exact .inl ⟨g, rfl⟩
+  rcases h.u with h | h | ⟨⟨r, ⟨W, hA, -⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨W, hA, -⟩, -⟩ |
+      ⟨_, _, ⟨W, hA, -⟩, -⟩
   · exact live_shape (stack_code (.inl h))
   · exact live_shape (stack_code (.inr h))
-  · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
-  · rw [hfr]; intro w hw
-    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
-      List.not_mem_nil, or_false] at hw
-    subst hw; exact .inl ⟨g, rfl⟩
-  · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
-  · rw [hfr]; intro w hw
-    simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
-      List.not_mem_nil, or_false] at hw
-    subst hw; exact .inl ⟨g, rfl⟩
+  all_goals exact unwAt_live hA
 
 theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (hNS : NoSpawn env B) (fuel : Nat) (s : State)
@@ -929,147 +921,8 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = 0)
     (hown : OwnInv s) :
     FrameInv tys cb (mainState b cb henv s) (entryFrame b cb henv (argCells cb [] s))
-      (entryC cb) (entryI cb) := by
-  let G := entryFrame b cb henv (argCells cb [] s)
-  let S := mainState b cb henv s
-  have hP := slotInv_args (F := NoLin) (s0 := s) (n := cb.locals.size) (Q := ArgQ tys cb)
-    ((parsOf cb).zip []) (fun x hx => by simp at hx) _ (slotInv_init NoLin s _ _ hks hown.csz)
-  have hsz : (argCells cb [] s).1.size = cb.locals.size := argCells_size cb [] s
-  have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
-    noLin_moved (Or.inl ⟨rfl, rfl⟩)
-  have hSh : S.heap = (allocState (argCells cb [] s).2 .moved).heap := rfl
-  have hSk : S.kept = (allocState (argCells cb [] s).2 .moved).kept := rfl
-  have hGc : G.cells = (argCells cb [] s).1.set! cb.ret (some (argCells cb [] s).2.heap.size) := rfl
-  have hcell : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a ∧
-      ∃ v, S.heap[a]? = some (some v) ∧ NoLin v ∧ ArgQ tys cb l v := by
-    intro l a h; rw [hGc] at h; rw [hSh]; exact hP2.cell l a h
-  have hhas : ∀ l, (entryC cb).has l = true → ∃ a, G.cells[l]? = some (some a) := by
-    intro l hl
-    have hlt : l < cb.locals.size := size_entryC cb ▸ has_lt hl
-    rw [hGc, cells_set _ _ _ _ (by rw [hsz]; exact he.ret)]
-    by_cases e : cb.ret = l
-    · simp [e]
-    · simp only [e, ↓reduceIte]
-      rcases entry_has env b cb he.base l hl with hp | hp
-      · have h0 : parsOf cb = [] := List.length_eq_zero_iff.mp hlen
-        simp [h0] at hp
-      · exact absurd hp.symm e
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb [] s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ h => nomatch h⟩
-  · intro l a h
-    obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
-    refine ⟨.inl ?_, v, hv, .inl hf⟩
-    rw [hSk]
-    exact hP2.newk a hge
-  · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl _ _ _ _ _ _ _ _
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k, hk, hvk⟩
-    · exact absurd hq.1 hne
-    · exact ⟨a, v, k, ha, hv, hk, hvk⟩
-  · intro l hl hr
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k, hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [refKindOf_of_kind hk] at hr; cases hr
-  · rw [hSk, hSh]; exact hP2.ksz
-  · show G.cells.size = _
-    rw [hGc, size_entryI]; simp [hsz]
-  · rw [size_entryC, size_entryI]
-  · have hcS : ∀ a, IsCell S a → IsCell s a ∨ s.heap.size ≤ a := by
-      intro a ha
-      rcases ha with ⟨w, hw, x, hx⟩ | hk
-      rotate_left
-      · exact Or.inl (isCell_cont ((calm_argCells cb [] s).conts.eq_right rfl) hk)
-      rcases List.mem_cons.mp hw with rfl | hw
-      · exact Or.inr (hcell x a ((cellOf_code G x a).mp hx)).1
-      · refine Or.inl (.inl ⟨w, ?_, x, hx⟩)
-        have : (allocState (argCells cb [] s).2 .moved).frames = s.frames := by
-          simp only [allocState]; exact hP2.frames
-        rw [this] at hw; exact hw
-    refine own_extend hown (by rw [hSh]; exact hP2.hsz) (fun a ha => by
-        rw [hSh, hSk]; exact hP2.old a ha)
-      (fun a ha v hv => by rw [hSh] at hv; exact (hP2.newflat a ha v hv).flat) hcS (fun a ha => ?_)
-      (fun a ha => hP2.oldc a ha) hP2.csz
-      (fun a n _ hge hn => by
-        have hA : (argCells cb [] s).2 = s := by simp [argCells]
-        rw [hSh, cellId_alloc _ _ rfl, hA] at hn
-        simp [cellId, Array.getElem?_eq_none hge] at hn)
-      (by
-        have hA : (argCells cb [] s).2 = s := by simp [argCells]
-        show LinsUp s (allocState (argCells cb [] s).2 .moved)
-        rw [hA]; exact linsUp_of_eq rfl)
-    by_cases hlt : a < s.heap.size
-    · rcases hcS a ha with hc | hc
-      · rw [show S.capture.getD a false = s.capture.getD a false from hP2.oldc a hlt]
-        exact hown.capC a hc
-      · exact absurd hc (Nat.not_le_of_lt hlt)
-    · exact hP2.newc a (Nat.le_of_not_lt hlt)
-  · intro l hl hv0
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k, hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [vecOf_of_kind hk] at hv0; cases hv0
-  · intro l hl hv0
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k, hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [vrefOf_of_kind hk] at hv0; cases hv0
-  · intro l k hl hv0
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [ownOf_of_kind hk] at hv0; cases hv0
-  · intro l hl hv0
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [fnOf_of_kind hk] at hv0; cases hv0
-  · intro l hl hv0
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [kontOf_of_kind hk] at hv0; cases hv0
-  · intro l hl hv0
-    obtain ⟨hne, hc⟩ := entryI_has cb l hl
-    obtain ⟨a, ha⟩ := hhas l hc
-    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-    rcases hq with hq | ⟨k', hk, -⟩
-    · exact absurd hq.1 hne
-    · rw [scpOf_of_kind hk] at hv0; cases hv0
-  · refine ⟨fun l hl hv0 => ?_, fun l a t hv0 ha hat => ?_, fun l a t hv0 ha hat => ?_,
-      fun l a t hv0 ha hat => ?_⟩
-    · obtain ⟨hne, hc⟩ := entryI_has cb l hl
-      obtain ⟨a, ha⟩ := hhas l hc
-      obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
-      rcases hq with hq | ⟨k', hk, -⟩
-      · exact absurd hq.1 hne
-      · rw [tskOf_of_kind hk] at hv0; cases hv0
-    · obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
-      rcases hq with ⟨-, rfl⟩ | ⟨k', hk, -⟩
-      · rw [hv] at hat; cases hat
-      · rw [tskOf_of_kind hk] at hv0; cases hv0
-    · obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
-      rcases hq with ⟨-, rfl⟩ | ⟨k', hk, -⟩
-      · rw [hv] at hat; cases hat; exact .inl flat_moved
-      · rw [tskOf_of_kind hk] at hv0; cases hv0
-    · obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
-      rcases hq with ⟨-, rfl⟩ | ⟨k', hk, -⟩
-      · rw [hv] at hat; cases hat
-      · rw [tskOf_of_kind hk] at hv0; cases hv0
+      (entryC cb) (entryI cb) :=
+  (push_inv env tys b cb henv [] s he hks hlen (fun x hx => by simp at hx) hown).1
 
 /-- `enqueue 0` with one task in no simulation puts task 0 in a run queue. -/
 theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)

@@ -9,6 +9,7 @@ frame whose cells hold no linear id and that owns no closure cell ends the frame
 -/
 import Weft.Safety.Return
 import Weft.Safety.UnwindVal
+import Weft.Safety.Entry
 
 namespace Weft.Safety
 
@@ -235,6 +236,9 @@ structure LightBody (bd : Body) : Prop where
       ∃ b' blk', blk.term.kind = .Goto b' ∧ bd.blocks[b']? = some blk' ∧ blk'.cleanup = true
   pads : ∀ (b : BlockId) (blk : Block) (p : BlockId), bd.blocks[b]? = some blk →
     blk.term.kind.unwindSucc = some p → ∃ blk', bd.blocks[p]? = some blk' ∧ blk'.cleanup = true
+  /-- The body has no upvar local (U5f.4c): a frame of an unwinding holds no lent cell, so
+  the unwinding owns each cell of the frames inside it. -/
+  noUp : ∀ l, upvarL bd l = false
 
 /-- Block `b` of body `bd` is a cleanup block. -/
 def isCleanupB (bd : Body) (b : BlockId) : Bool := (bd.blocks[b]?.map (·.cleanup)).getD false
@@ -252,7 +256,8 @@ def lightBlockB (bd : Body) (blk : Block) : Bool :=
 
 /-- The Bool check of `LightBody`: the cleanup blocks of the body are of the first cut of
 step D. -/
-def lightBodyB (bd : Body) : Bool := bd.blocks.all (lightBlockB bd)
+def lightBodyB (bd : Body) : Bool :=
+  bd.blocks.all (lightBlockB bd) && (List.range bd.locals.size).all fun l => !upvarL bd l
 
 theorem isCleanupB_sound {bd : Body} {b : BlockId} (h : isCleanupB bd b = true) :
     ∃ blk, bd.blocks[b]? = some blk ∧ blk.cleanup = true := by
@@ -262,12 +267,21 @@ theorem isCleanupB_sound {bd : Body} {b : BlockId} (h : isCleanupB bd b = true) 
   | some blk => rw [hb] at h; exact ⟨blk, rfl, h⟩
 
 theorem lightBodyB_sound {bd : Body} (h : lightBodyB bd = true) : LightBody bd := by
+  unfold lightBodyB at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨h, hup⟩ := h
   have hb : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → lightBlockB bd blk = true := by
     intro b blk hblk
     have hlt : b < bd.blocks.size := lt_of_getElem? hblk
     rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
     exact (Array.all_eq_true.mp h) b hlt
-  refine ⟨fun b blk hblk hc j hj => ?_, fun b blk hblk hc => ?_, fun b blk p hblk hp => ?_⟩
+  refine ⟨fun b blk hblk hc j hj => ?_, fun b blk hblk hc => ?_, fun b blk p hblk hp => ?_,
+    fun l => ?_⟩
+  rotate_right
+  · by_cases hl : l < bd.locals.size
+    · have := List.all_eq_true.mp hup l (List.mem_range.mpr hl)
+      simpa using this
+    · unfold upvarL; rw [Array.getElem?_eq_none (Nat.le_of_not_lt hl)]; rfl
   · have h1 := hb b blk hblk
     simp only [lightBlockB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h1
     exact (Array.all_eq_true.mp h1.1.1) j hj
@@ -286,11 +300,123 @@ theorem lightBodyB_sound {bd : Body} (h : lightBodyB bd = true) : LightBody bd :
     simp only [lightBlockB, hp, Bool.and_eq_true] at h1
     exact isCleanupB_sound h1.2
 
+/-- A terminator that does not wait, call, perform, fail or block (U5f.2b). -/
+def LeafT (k : TermKind) : Prop :=
+  k = .Return ∨ k = .UnwindExit ∨ k = .Unreachable ∨ (∃ n, k = .Goto n) ∨
+    ∃ on arms o, k = .Switch on arms o
+
+/-- Body `b` of an `on abort` function is a leaf (U5f.2b): each terminator is a `goto`, a
+`switch` or a `return`. So its frame is the only frame above the unwinding, and no
+interrupt, `fail` or suspension can come while it runs. Its result has a flat shape, so the
+unwinding drops it with no change of state (U5f.3). -/
+def LeafB (env : Env) (b : BodyId) : Prop :=
+  ∀ bd, env.prog.bodies[b]? = some bd → (kindOf env.tys bd bd.ret).isSome = true ∧
+    ∀ (j : Nat) (blk : Block), bd.blocks[j]? = some blk → LeafT blk.term.kind
+
+/-- The body of the `on abort` function of type `a`, as `runOnAbort` finds it (U5f.4). -/
+def onAbFnOf (env : Env) (a : AdtId) : Option BodyId :=
+  ((env.tys.adts[a]?.bind (·.on_abort)).bind fun n =>
+    env.prog.fns.toList.find? (fun d => d.name == n && d.body.isSome)).bind (·.body)
+
+/-- Type `a`, with fields of the shapes `ks`, has an `on abort` function that the unwinder
+can run (U5f.4): a leaf body with one parameter, of the shape of the value, and with no
+environment. -/
+def OnAbGood (env : Env) (a : AdtId) (ks : List VTy) : Prop :=
+  ∃ ob cb p, onAbFnOf env a = some ob ∧ EntryOk env ob cb ∧ LeafB env ob ∧ parsOf cb = [p] ∧
+    linOf env.tys cb p = some (.lin a ks) ∧ envSizeB env.tys cb = 0
+
+/-- A linear value in a cell of a frame of an unwinding (U5f.4b): a struct with a linear id
+and flat fields, whose record has the flag "has `on abort`", of a type with an `on abort`
+function that the unwinder can run. -/
+def LinV (env : Env) (s : State) (v : Val) : Prop :=
+  ∃ a fs n ks, v = .strct a fs (some n) ∧ Flat v ∧ ValOks ks fs ∧
+    s.lins[n]? = some (.live, true) ∧ OnAbGood env a ks
+
+/-- A cell that keeps its live linear record keeps a value of `LinV`. -/
+theorem LinV.keep {env : Env} {s s' : State} {v : Val} {c : Addr} (h : LinV env s v)
+    (hl : LinKeepAt s s' c) (hv : s.heap[c]? = some (some v)) : LinV env s' v := by
+  obtain ⟨a, fs, n, ks, rfl, hf, hks, hn, hg⟩ := h
+  exact ⟨a, fs, n, ks, rfl, hf, hks, hl _ hv n true rfl hn, hg⟩
+
+theorem LinV.of_eq {env : Env} {s s' : State} {v : Val} (h : LinV env s v)
+    (e : s'.lins = s.lins) : LinV env s' v := by
+  obtain ⟨a, fs, n, ks, rfl, hf, hks, hn, hg⟩ := h
+  exact ⟨a, fs, n, ks, rfl, hf, hks, by rw [e]; exact hn, hg⟩
+
+theorem LinV.flat {env : Env} {s : State} {v : Val} (h : LinV env s v) : Flat v := by
+  obtain ⟨a, fs, n, ks, rfl, hf, -⟩ := h
+  exact hf
+
+theorem LinV.notTask {env : Env} {s : State} {v : Val} (h : LinV env s v) : ∀ t, v ≠ .task t := by
+  obtain ⟨a, fs, n, ks, rfl, -⟩ := h
+  intro t e; cases e
+
+theorem cellU_notTask {env : Env} {s : State} {v : Val} (h : NoLinT flatDepth v ∨ LinV env s v) :
+    ∀ t, v ≠ .task t := h.elim NoLinT.notTask LinV.notTask
+
+/-- A value on the abort list of an unwinding (U5f.4): a flat struct with a linear id of a
+type whose `on abort` function the unwinder can run. Its record is aborted. -/
+def AbV (env : Env) (v : Val) : Prop :=
+  ∃ a fs n ks, v = .strct a fs (some n) ∧ Flat v ∧ ValOks ks fs ∧ OnAbGood env a ks
+
+/-- Each value of the abort list `ab` is of `AbV`. -/
+def AbVs (env : Env) (ab : List Val) : Prop := ∀ v ∈ ab, AbV env v
+
+theorem LinV.abV {env : Env} {s : State} {v : Val} (h : LinV env s v) : AbV env v := by
+  obtain ⟨a, fs, n, ks, rfl, hf, hks, -, hg⟩ := h
+  exact ⟨a, fs, n, ks, rfl, hf, hks, hg⟩
+
+/-- Frame `g` runs its cleanup chain at a cleanup block of its body. -/
+def ChainAt (env : Env) (g : Frame) : Prop :=
+  g.chain = true ∧ ∃ bd blk, env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
+    blk.cleanup = true ∧ g.stmt ≤ blk.stmts.size
+
+/-- No frame of the list is an unwinding. -/
+def NoU (ws : List SFrame) : Prop := ∀ w ∈ ws, isUnwind w = false
+
+theorem noU_code {g : Frame} {ws : List SFrame} (h : NoU ws) : NoU (.code g :: ws) := by
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · rfl
+  · exact h w hw
+
+theorem NoU.tail {w : SFrame} {ws : List SFrame} (h : NoU (w :: ws)) : NoU ws :=
+  fun x hx => h x (List.mem_cons_of_mem _ hx)
+
+/-- The frames of an unwinding frame in place of it. -/
+def stripW : SFrame → List SFrame
+  | .unwind fs _ _ _ _ => fs
+  | w => [w]
+
+/-- The list of frames with the frames of each unwinding frame in place of it (U5f.4): the
+code frames whose cells the unwinding finishes. -/
+def unwList (ws : List SFrame) : List SFrame := ws.flatMap stripW
+
+theorem unwList_of_noU {ws : List SFrame} (h : NoU ws) : unwList ws = ws := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    have hw := h w (List.mem_cons_self ..)
+    have e : stripW w = [w] := by cases w <;> first | rfl | simp [isUnwind] at hw
+    simp only [unwList, List.flatMap_cons] at ih ⊢
+    rw [e, ih fun x hx => h x (List.mem_cons_of_mem _ hx)]; rfl
+
+theorem unwList_cons_unwind (fs : List SFrame) (ab : List Val) (af : After) (p : Bool)
+    (k : List Nat) (rest : List SFrame) :
+    unwList (.unwind fs ab af p k :: rest) = fs ++ unwList rest := by
+  simp [unwList, stripW]
+
+theorem unwList_cons_code (g : Frame) (rest : List SFrame) :
+    unwList (.code g :: rest) = .code g :: unwList rest := by
+  simp [unwList, stripW]
+
 /-- Each cell of frame `f` has a value with no linear id outside its buffers (stage U1:
-a `Vec`, an owning value with `Vec` parts or a closure is allowed). -/
-def CellsNoLin (s : State) (f : Frame) : Prop :=
+a `Vec`, an owning value with `Vec` parts or a closure is allowed), or a linear value of
+`LinV` (U5f.4b); a lent cell holds no linear value. -/
+def CellsU (env : Env) (s : State) (f : Frame) : Prop :=
   ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-    ∃ v, s.heap[a]? = some (some v) ∧ NoLinT flatDepth v
+    ∃ v, s.heap[a]? = some (some v) ∧ (NoLinT flatDepth v ∨ LinV env s v) ∧
+      (l ∈ f.lent → NoLinT flatDepth v)
 
 /-- A code frame of an unwinding (M9 step D part 2): its body has light cleanup blocks,
 its cells hold values with no linear id, and it owns no closure cell. -/
@@ -298,11 +424,20 @@ structure FrameU (env : Env) (s : State) (f : Frame) : Prop where
   body : ∃ bd, env.prog.bodies[f.body]? = some bd ∧ LightBody bd ∧ EnvOk bd f
   noRegion : NoRegion env f.body
   owned : f.owned = []
-  cells : CellsNoLin s f
+  cells : CellsU env s f
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) →
     f.cells[l₂]? = some (some a) → l₁ = l₂
   /-- Only upvar locals of the body hold lent cells. -/
   lent : ∀ bd, env.prog.bodies[f.body]? = some bd → ∀ l ∈ f.lent, upvarL bd l = true
+
+/-- A frame of an unwinding has no lent local: its body has no upvar local (U5f.4c). -/
+theorem FrameU.lent_nil {env : Env} {s : State} {f : Frame} (h : FrameU env s f) : f.lent = [] := by
+  obtain ⟨bd, hb, hl, -⟩ := h.body
+  cases e : f.lent with
+  | nil => rfl
+  | cons l ls =>
+    have := h.lent bd hb l (by rw [e]; exact List.mem_cons_self ..)
+    rw [hl.noUp l] at this; cases this
 
 /-- A local of the body that is not foreign holds no lent cell in a frame of an
 unwinding. -/

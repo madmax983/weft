@@ -391,6 +391,14 @@ Weft.Safety.run_spawn_dest
 Weft.Safety.store_tsk_inv
 Weft.Safety.chain_lastBody
 Weft.Safety.stack_onab_ret
+Weft.Safety.push_inv
+Weft.Safety.run_onab_push
+Weft.Safety.pairwise_unwind
+Weft.Safety.stack_onab_push
+Weft.Safety.unw_onab
+Weft.Safety.onAbsB_sound
+Weft.Safety.run_unwindExitL
+Weft.Safety.run_unwindValue_lin
 Weft.Safety.rootFits_re
 Weft.Safety.rootOf_sw
 Weft.Safety.rootOf_tasks

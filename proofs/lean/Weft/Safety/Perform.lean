@@ -697,7 +697,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨gT, fs, bT, hU, hW, hat, hC, hks, htm, hty, hnl⟩ := h
   by_cases hno : ∀ e, failEff env = some e → findH (.code gT :: fs) e (failOp env e) gT.henv = none
   · exact safe_mono _ _ _ _ (unwT_end env tys B s ⟨gT.henv, .code gT :: fs, hU, hks, htm, hno,
-      by simp⟩ he t ht) fun _ _ h => ⟨⟨.inr h.1.1, h.1.2⟩, h.2⟩
+      by simp, botFits_code hC⟩ he t ht) fun _ _ h => ⟨⟨.inr h.1.1, h.1.2⟩, h.2⟩
   obtain ⟨e, hfe, hfh⟩ : ∃ e, failEff env = some e ∧
       findH (.code gT :: fs) e (failOp env e) gT.henv ≠ none :=
     Classical.byContradiction fun hc => hno fun e he =>
@@ -705,16 +705,12 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨⟨idx, cl, outer⟩, hfs⟩ := Option.ne_none_iff_exists'.mp hfh
   -- The frames of the end of the unwinding.
   obtain ⟨hh', rest', pre, hfr⟩ := he
-  obtain ⟨W, ⟨pre0, hfr0, hFU⟩ | ⟨g0, hfr0, -⟩⟩ := hU
-  rotate_left
-  · rw [hfr] at hfr0; cases hfr0
-  rw [hfr] at hfr0
-  simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr0
-  obtain ⟨⟨rfl, -, hae, -, -⟩, hrr⟩ := hfr0
+  obtain ⟨W0, hA, hFU⟩ := hU
+  obtain ⟨hW0, hrr, hae, -⟩ := unwAt_end hA hfr (.inl (by simp))
   subst rest'
   have hhe : hh' = gT.henv := by injection hae
   subst hhe
-  have hFU' : FramesU env s (.code gT :: fs) := by simpa using hFU
+  have hFU' : FramesU env s (.code gT :: fs) := hW0 ▸ hFU
   -- The handler that takes the `fail`.
   obtain ⟨id', c, hmem, hfi, hget, hfind⟩ := findH_some _ e (failOp env e) gT.henv idx cl outer hfs
   simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
@@ -1135,11 +1131,22 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
-  · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
+  · by_cases hab : UnwAb s
+    · -- An `on abort` function runs (U5f.4c).
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ [] hu hab hP.tyEq
+        (.inl (.inl ⟨r, rfl, rfl, haa⟩)) (fun _ => .inr (by simp [lastBody])) hks) fun _ _ h =>
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+    exact safe_mono _ s _ _ (unw_step env _ [] s hu (fun pre e => he ⟨_, pre, e⟩) hab ⟨t, ht⟩)
       fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1]; exact hks⟩,
         haa⟩)), h.2.1.steady⟩, ⟨h.2.2.2.others, unwInvR_others h.1, h.2.2.2.bg h.2.1, h.2.2.1⟩,
         .inl h.2.1.flow⟩
-  · by_cases hE : UnwDEnd s
+  · by_cases hab : UnwAb s
+    · obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := id hD
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
+        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inl ⟨v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
+        (botFits_code hC) hks) fun _ _ h =>
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+    by_cases hE : UnwDEnd s
     · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hso) ?_
       rintro _ _ (h | h | h)
       rotate_right
@@ -1149,25 +1156,35 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).
         exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr (.inl ⟨h.1, h.2.1.1⟩))⟩
-    · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
+    · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE hab ⟨t, ht⟩) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout (U5b, U5c).
+    by_cases hab : UnwAb s
+    · obtain ⟨h, rest, hU, hks, htm, hfh, hne, hbf⟩ := id hT
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
+        (.inl (.inr ⟨h, rfl, htm, hfh, hne⟩)) hbf hks) fun _ _ h =>
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · exact safe_mono _ s _ _ (unwT_end env tys B s hT hE t ht) fun _ _ h =>
         ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
-    · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE) fun _ _ h => ?_
+    · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE hab ⟨t, ht⟩) fun _ _ h => ?_
       obtain ⟨_, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout whose `fail` a handler takes (U5e).
+    by_cases hab : UnwAb s
+    · obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty, hnl⟩ := id hTH
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
+        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨rfl, hat, htm, hnl⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · obtain ⟨-, -, -, -, -, -, -, -, htm, -⟩ := id hTH
       exact safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht (hcT hTH) hso hO htm.tmH)
         fun _ _ h => ⟨⟨h.1.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
           h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
-    · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE) fun _ _ h => ?_
+    · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE hab ⟨t, ht⟩) fun _ _ h => ?_
       obtain ⟨_, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inr (.inr h.1.1)))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩

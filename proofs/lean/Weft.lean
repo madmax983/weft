@@ -50,6 +50,7 @@ import Weft.Safety.Block
 import Weft.Safety.Return
 import Weft.Safety.UnwindVal
 import Weft.Safety.Unwind
+import Weft.Safety.UnwindLin
 import Weft.Safety.UnwindInv
 import Weft.Safety.Fail
 import Weft.Safety.ClauseRet

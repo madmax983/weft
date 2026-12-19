@@ -1124,7 +1124,7 @@ theorem keeps_valLive {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s
     (hl : LinKeepAt s s' b) (hw : s.heap[b]? = some (some w)) (hk : ValOk k w)
     (hlw : LinLive s w) : ∃ w', s'.heap[b]? = some (some w') ∧ ValOk k w' ∧ LinLive s' w' := by
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
-  · exact ⟨w, by rw [h]; exact hw, hk, hl w hw hlw⟩
+  · exact ⟨w, by rw [h]; exact hw, hk, hl.live hw hlw⟩
   · rw [hw] at h0; cases h0
     exact ⟨w1, h1, valOk_uniq_to k0 k w hs.1 hk0 hk w1 hk1, linLive_none (linIdOf_flat hs.2 hk1)⟩
 

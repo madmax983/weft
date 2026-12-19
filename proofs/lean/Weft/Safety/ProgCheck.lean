@@ -1562,11 +1562,62 @@ def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
             blk.term.kind
         | _, _, _ => true
 
+/-- The Bool check of `LeafT`. -/
+def leafTB : TermKind → Bool
+  | .Return | .UnwindExit | .Unreachable | .Goto _ | .Switch .. => true
+  | _ => false
+
+theorem leafTB_of {k : TermKind} (h : LeafT k) : leafTB k = true := by
+  rcases h with rfl | rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
+
+/-- The body `bd` could be the body of an `on abort` function that the unwinder runs: each
+terminator is a leaf terminator, and it has one linear parameter of flat fields. -/
+def onAbLikeB (env : Env) (bd : Body) : Bool :=
+  bd.blocks.all (fun blk => leafTB blk.term.kind) &&
+    match parsOf bd with
+    | [p] => (linOf env.tys bd p).isSome
+    | _ => false
+
+/-- The `on abort` function of each type is in `bs`, or its body is not of `onAbLikeB`
+(U5f.4c). -/
+def onAbsB (env : Env) (bs : List BodyId) : Bool :=
+  (List.range env.tys.adts.size).all fun a =>
+    match onAbFnOf env a with
+    | some ob => bs.contains ob || !(match env.prog.bodies[ob]? with
+      | some bd => onAbLikeB env bd
+      | none => false)
+    | none => true
+
+theorem onAbsB_sound {env : Env} {bs : List BodyId} (h : onAbsB env bs = true) (a : AdtId)
+    (ks : List VTy) (ob : BodyId) (hg : OnAbGood env a ks) (hob : onAbFnOf env a = some ob) :
+    ob ∈ bs := by
+  obtain ⟨ob', cb, p, hob', he, hlf, hpar, hlin, -⟩ := hg
+  rw [hob] at hob'; cases hob'
+  have ha : a < env.tys.adts.size := by
+    unfold onAbFnOf at hob
+    cases e : env.tys.adts[a]? with
+    | none => rw [e] at hob; simp at hob
+    | some _ => exact lt_of_getElem? e
+  have := List.all_eq_true.mp h a (List.mem_range.mpr ha)
+  simp only [hob, he.body, Bool.or_eq_true, Bool.not_eq_true'] at this
+  rcases this with h1 | h1
+  · simpa using h1
+  · have hall : onAbLikeB env cb = true := by
+      unfold onAbLikeB
+      rw [hpar]
+      simp only [hlin, Option.isSome_some, Bool.and_true]
+      refine Array.all_eq_true.mpr fun j hj => leafTB_of ((hlf cb he.body).2 j _ ?_)
+      exact Array.getElem?_eq_getElem hj
+    rw [hall] at h1; cases h1
+
 /-- The check of the program fragment for the set of bodies `bs`. -/
-def progFragB (env : Env) (tys : Tys) (bs : List BodyId) : Bool := bs.all (bodyProgB env tys bs)
+def progFragB (env : Env) (tys : Tys) (bs : List BodyId) : Bool :=
+  bs.all (bodyProgB env tys bs) && onAbsB env bs
 
 theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
-    (h : progFragB env tys bs = true) : ProgFrag env tys (· ∈ bs) (anno env) := by
+    (h0 : progFragB env tys bs = true) (htys : env.tys = tys) : ProgFrag env tys (· ∈ bs) (anno env) := by
+  have h : bs.all (bodyProgB env tys bs) = true := (Bool.and_eq_true _ _ ▸ h0).1
+  have hon : onAbsB env bs = true := (Bool.and_eq_true _ _ ▸ h0).2
   have hb : ∀ b ∈ bs, ∃ bd, env.prog.bodies[b]? = some bd ∧
       fragB tys bd (cellA bd) (initA bd) = true ∧ noRegionB env b = true ∧
       cloB env tys bd = true ∧ vecEntryB env tys bd = true ∧
@@ -1586,7 +1637,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1.1, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, htys⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -1664,6 +1715,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     obtain ⟨bd', hbd', -, -, hc, -, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     exact cloB_sound env tys bd hc k blk hblk j hj
+  · exact onAbsB_sound hon
 
 /-! ## The sources of the function parameters (M7 part 4)
 

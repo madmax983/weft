@@ -2890,6 +2890,34 @@ step changes it after. The steps:
   record (`LinLive`), `OwnInv.lflag` gives the flag.
 - **U5f.5:** Bool checks (`onAbB`), mutations, yield, docs.
 
+**As built (U5f.4a to U5f.4c, 2026-12-19).** The unwinder runs `on abort` functions:
+
+- U5f.4a: `OwnInv.lflag` (the linear id in a cell has a record with the flag "has
+  `on abort`"); `LinsUp s s'` (the records keep their flags) replaces the size of `lins` in
+  the `own_*` lemmas.
+- U5f.4b: `FrameU.cells` allows `LinV` (a flat struct with a live linear record of a type
+  of `OnAbGood`); `UnwAt` (three cases: an unwinding with an abort list, a frame `g` in
+  chain mode on an unwinding, and the inner unwinding of `UnwindValue` on `g`) is the shape
+  of `UnwInvR`. `UnwindLin.lean`: `run_unwindExitL` and `run_unwindValue_lin` (the linear
+  values go to an abort list, their records become aborted: `abortPop`, `abortCell`).
+  `RestKeep` keeps the live records of the frames below (`LinKeepAt`) and the flags.
+- U5f.4c: `unw_onab` (`OnAbRet.lean`): a step of an unwinding with the abort list
+  `v :: more` pushes the frame of the `on abort` function of `v` (`run_onab_push`), and the
+  stack has `StackInv0` (`stack_onab_push`). The entry lemma is `push_inv` (`Entry.lean`: a
+  new frame with no caller frame, whose arguments are flat values with no linear id; the
+  frame of `main` is its case with no argument). `chain_of_unwind` makes the chain below
+  the new frame from the kind of the unwinding. Three new facts:
+  - `LightBody.noUp`: a body of an unwinding has no upvar local, so a frame of an unwinding
+    holds no lent cell (`FrameU.lent_nil`), and the unwinding frame owns each cell inside
+    it (`pairwise_unwind`). The yield does not change (545).
+  - `ProgFrag.onAb`: the body of each `on abort` function of `OnAbGood` is a body of `B`.
+    The check is `onAbsB` (the function is in the set, or its body is not a leaf body with
+    one flat linear parameter, `onAbLikeB`).
+  - `ProgFrag.tyEq` (`env.tys = tys`): `UnwF` and `UnwT` do not hold it, and the new frame
+    needs it (`At`). `UnwT` also holds `BotFits rest`.
+  Mutations `muu` (`lightBodyB` does not check upvar locals) and `muv` (`onAbsB` does not
+  need the function in the set).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
