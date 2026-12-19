@@ -2376,6 +2376,41 @@ finds takes the operation as for a user effect (the clause proof does not read
 of `FailOk` in `stack_perform`). `failRootB`; mutation muf; m9h and m9i follow the new
 line. Yield +0 alone (the programs also need U4 and `on abort`).
 
+**Design notes for the rest of stage U (2026-12-19).** Facts of the machine that the
+next parts must take into account:
+
+- `on abort` (part 5 of step D). `unwindFrame` takes the live linear structs out of the
+  cells (`extractLinear`); `abortFound` marks each one `aborted` and keeps it in the
+  list `ab` of the unwinding (a value with no `on abort` is a `linFault`, not UB).
+  `unwindStep` with `ab = v :: more` runs `runOnAbort`: it pushes a frame of the
+  `on abort` function with the argument `.strct a fs none` and no handlers; its result
+  comes to the `.unwind` frame, which drops it. So: (1) `Chain` needs a base case for a
+  `.unwind` frame below code frames (the code stack of an `on abort` function on an
+  unwinding; about 12 chain lemmas in `Stack.lean`), and the `Return` of the last frame
+  of that stack delivers to the unwinding; (2) the parameter of the `on abort` body has
+  a linear type, but its value has no linear id, so `FrameInv.owns` (`ValOk (.lin ..)`,
+  `LinLive`) does not hold for it: the body check must treat that parameter as a plain
+  struct (a parameter that is only destructured, with `Consume` a no-op on a value with
+  no id).
+- Cancel (U4). A `.scope sid` mark is popped when the scope body returns; the children
+  can still run until the `ScopeWait` of the parent. So an unwinding of the parent
+  between the two does not cancel them through `childrenIn`: the task handle locals
+  (`unwindLin` of a live handle: `aborted`, then `runOnAbort` cancels the task) and
+  the `ScopeWait` in a cleanup block (U2) do it. A cancelled task aborts at its next
+  `checkInterrupt` (in `sleepFor`, `yieldNow`, `blockingCall`, `forkStep`, `ScopeWait`,
+  `Join`, `startQuantum` of a suspended task): each of these steps now takes
+  `cancel = false` (15 places) and needs the case `abortTask .cancelled` (as the
+  root abort of `Fail`, with `AllAbort`). A `join` of a cancelled task is a
+  `failWith` (`joinDone`), so a live handle of a cancelled task must not be in a live
+  frame (spawned closures have no captures, so the handles are only in frames of the
+  owner).
+- Scope failure (U6). A child of a scope has no handler marks of its parent on its stack
+  (`findH` reads the frames of the task), so a `Fail` in a child goes to the root
+  handler of the child: the child ends `.failed`, and `childFailed` cancels the siblings
+  and makes the owner unwind (`scopeFailUnwind` in `checkInterrupt`), with
+  `failWith` at the end. A program with handlers of `Fail` around a scope with tasks
+  (the target programs of the trials) needs this, unless the `fail` runs in the owner.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
