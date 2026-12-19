@@ -220,6 +220,7 @@ fn stated(
     out.unordered.clone_from(&body.unordered);
     out.returns = body.returns;
     out.late.clone_from(&body.late);
+    out.late_two.clone_from(&body.late_two);
     out.firsts.clone_from(&body.firsts);
     out.leads.clone_from(&body.leads);
     out.follows.clone_from(&body.follows);

@@ -30,6 +30,8 @@ fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
 fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
 fn swap_then_run(f: fn()) / Ops { swap(); f() }
 fn do_finish() / Ops { finish() }
+fn do_swap() / Ops { swap() }
+fn swap_call_fail(c: bool) / Ops, fail { do_swap(); if c { fail("x") }; finish() }
 fn swap_tick_finish() / Ops { handle Tick { fn tick() { resume(()) } } in { swap(); tick(); finish() } }
 linear struct Raw { id: u64 }
 fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
@@ -242,18 +244,67 @@ fn call_fails_first(c: bool) {
 
 // The callee performs `swap`, then `finish`, and then fails past the
 // function. `finish` gives `r` a value with no `on abort`: the failure
-// cannot finish it (W0602). The new value after the move is an overwrite
-// at the call too (W0601, a false positive of the run of a clause that
-// binds a moved value).
+// cannot finish it (W0602). The abort comes after the run of `finish`
+// (an abort edge from `Ret`), so the new value after the move is no
+// overwrite at the call.
 fn call_seq_fails_raw() / fail {
     let r = Some(Raw { id: 1 })
     drop_raw(r)
     handle Ops {
         fn swap() { print(0); resume(()) }
         fn finish() { r = Some(Raw { id: 2 }); resume(()) }   //~ W0602
-    } in { swap_finish_fail() }   //~ W0601
+    } in { swap_finish_fail() }
     drop_raw(r)
 }
+
+// Clean: the callee performs `swap`, then `finish`, and then fails past
+// the function. `finish` consumes `r` before the failure: no value with
+// no `on abort` is live at the abort.
+fn call_seq_fails_raw_moves() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Ops {
+        fn swap() { print(0); resume(()) }
+        fn finish() { drop_raw(r); resume(()) }
+    } in { swap_finish_fail() }
+}
+
+// Clean: the callee performs `swap`, then `finish`, and then fails to a
+// local handler. `swap` consumes `t`, and `finish` does not touch it.
+fn call_seq_fails_in_moves() {
+    let t = Some(begin(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Ops {
+            fn swap() { consume_option(t); resume(()) }
+            fn finish() { print(0); resume(()) }
+        } in { swap_finish_fail() }
+    }
+}
+
+// The clause of the local `Fail` handler runs after the runs of `swap` and
+// `finish`: it reads `t` after `swap` moved it.
+fn call_seq_fails_in_reads() {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(has(&t)) } } in {
+        handle Ops {
+            fn swap() { consume_option(t); resume(()) }
+            fn finish() { print(0); resume(()) }
+        } in { swap_finish_fail() }   //~ W0302
+    }
+}
+
+// The callee performs `swap` in a call (`do_swap`), and can fail before
+// `finish`. `do_swap` performs `swap` only one time before it returns, so
+// the failure can come after one run: `swap` gives `t` a new value, and
+// only `finish` consumes it. The site does not consume `t`.
+fn call_first_fails_leaves(c: bool) {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Ops {
+            fn swap() { consume_option(t); t = Some(begin(2)); resume(()) }
+            fn finish() { consume_option(t); t = None; resume(()) }
+        } in { swap_call_fail(c) }
+    }
+}   //~ W0601
 
 // Clean: the clause calls the `once` closure `k`, and then binds a new
 // `once` closure to it. The site calls the new closure.
@@ -396,6 +447,8 @@ fn main() {
     call_nested_moves()
     call_seq_moves()
     call_fails_in()
+    call_seq_fails_in_moves()
+    handle Fail { fn fail(m) { print(m) } } in { call_seq_fails_raw_moves() }
     handle Fail { fn fail(m) { print(m) } } in { call_fails_out() }
     call_twice_renews()
     once_renewed()
