@@ -76,14 +76,17 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le)
-    (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq) :
+    (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq)
+    (hx : s'.expired = s.expired := by rfl) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨h0, hnc⟩ | h | h | h | h
+  rcases h with ⟨h0, hnc⟩ | h | h | h | h | h
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt), hnc.keep hct⟩
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct, h.2⟩))
   · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt))))
-  · exact .inr (.inr (.inr (.inr (unwT_congr h hh hk hcp hf hli hct))))
+  · exact .inr (.inr (.inr (.inr (.inl (unwT_congr h hh hk hcp hf hli hct)))))
+  · exact .inr (.inr (.inr (.inr (.inr (unwTH_congr h hh hk hcp hf hli hct hn hsc hrt
+      (fun z hz => hx ▸ hz))))))
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
 state of `I`, a round that stops gives a state of `Q`. -/
@@ -287,11 +290,31 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl ⟨g, rfl⟩
     · exact chain_code fs g.body g.henv hcg w hw
 
+/-- The cases of `StackInv` with the two unwindings after a timeout in one case: only
+the unwinding is used (U5e). -/
+def StackInvU (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
+    (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨
+    ∃ (h : HEnv) (rest : List SFrame), UnwInvR env (.fail "timeout" h) rest s ∧
+      s.kept.size ≤ s.heap.size
+
+theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    StackInvU env tys B ann s := by
+  rcases h with h | h | h | h | ⟨hh, rest, hU, hks, -⟩ | ⟨g, fs, -, hU, -, -, -, -, hks, -⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .inr (.inr (.inr (.inr ⟨hh, rest, hU, hks⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨_, _, hU, hks⟩)))
+
 /-- `OwnInv` of a stack of the fragment, with the frames of its unwinding (U5b.2a). -/
 theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInvF s := by
-  rcases h with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
   · exact OwnInvF.of_own (stackInv_own (.inl h)).1 (allCode_noU (stack_code (.inl h)))
   · exact OwnInvF.of_own (stackInv_own (.inr (.inl h))).1 (allCode_noU (stack_code (.inr h)))
   · exact unwInvR_ownF hu
@@ -302,7 +325,7 @@ theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
     (hO : Others s) : OthersF s := by
-  rcases h with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
   · exact hO.toF (allCode_noU (stack_code (.inl h)))
   · exact hO.toF (allCode_noU (stack_code (.inr h)))
   · exact unwInvR_othersF hu
@@ -314,7 +337,7 @@ unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  rcases h with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
+  rcases h.u with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
       ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
     (try simp only [List.append_nil] at hU)
@@ -351,7 +374,7 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
-  rcases h with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
+  rcases h.u with h | h | ⟨⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩, -⟩ |
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
       ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩
   rotate_left 6
@@ -405,7 +428,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
-        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha)) ?_
+        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -517,7 +540,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨hqe, _, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize,
         hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl hO.cur.symm (.of_scopes (by simp [hO.tasks])))
-        (hrt := by simp [RootOf, hO.tasks, hO.cur]), Or.inl rfl⟩⟩
+        (hrt := by simp [RootOf, hO.tasks, hO.cur]) (hx := by simp [hO.expired]), Or.inl rfl⟩⟩
     · intro x hx
       rcases hcode x (List.mem_reverse.mp hx) with
         ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl

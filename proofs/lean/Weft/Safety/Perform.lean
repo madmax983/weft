@@ -698,7 +698,6 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     Classical.byContradiction fun hc => hno fun e he =>
       Classical.byContradiction fun hn => hc ⟨e, he, hn⟩
   obtain ⟨⟨idx, cl, outer⟩, hfs⟩ := Option.ne_none_iff_exists'.mp hfh
-  obtain ⟨d, od, hdE, hod, hmul, hcls⟩ := hH e hfe
   -- The frames of the end of the unwinding.
   obtain ⟨hh', rest', pre, hfr⟩ := he
   obtain ⟨W, ⟨pre0, hfr0, hFU⟩ | ⟨g0, hfr0, -⟩⟩ := hU
@@ -732,8 +731,8 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [List.nil_append, List.mem_map] at hcm
     obtain ⟨_, _, rfl⟩ := hcm
     rfl
-  obtain ⟨cbb, kl, hBc, hok, hpk, hra⟩ :=
-    hcls hid' hd' hh heff (cl.op, cl.body) (mem_plainClauses hcm) hop
+  obtain ⟨d, od, hdE, hod, hmul, hcls⟩ := hH e hfe hid' hd' hh heff
+  obtain ⟨cbb, kl, hBc, hok, hpk, hra⟩ := hcls (cl.op, cl.body) (mem_plainClauses hcm) hop
   have hvs : ValOks [VTy.str] [Val.str "timeout"] := ⟨trivial, trivial⟩
   obtain ⟨hlen, hflat, hargv⟩ := valOks_flat (parsOf cbb) [VTy.str] [.str "timeout"] hpk hvs
   have hm : ((env.tys.effects[e]?.bind (·.ops[failOp env e]?)).map (·.multi)).getD false = false := by
@@ -1005,11 +1004,13 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
 runs with a fresh continuation (`FreshInv`), the task unwinds to its end (`UnwF`, M9
 step D part 3), or the parked frames of a dropped continuation unwind on the frame that
 waits at the `handle` (`UnwD`, M9 step D part 4), or the frames up to a `with_timeout`
-mark unwind after a timeout (`UnwT`, U5b). -/
+mark unwind after a timeout (`UnwT`, U5b), or the same with a handler of the `fail`
+below them (`UnwTH`, U5e). -/
 def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
-    (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s
+    (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s ∨
+    UnwTH env tys B ann s
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
 values, `Others` holds after the step, and the background facts of their stacks
@@ -1050,13 +1051,14 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
-    (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s) :
+    (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
+    (hcT : UnwTH env tys B ann s → t.cancel = false) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s') := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT | hTH
   · by_cases htr : AtTimeoutRet env s
     · -- A `Return` through a timeout mark removes its timer (U5d).
       refine safe_mono _ s _ _ (stack_timeout_ret env tys B ann hP s h0 hnf.frames hO htr) ?_
@@ -1106,7 +1108,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           (Nat.le_of_eq hL.nextId.symm)
         obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
         obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := hL
-        exact ⟨⟨.inr (.inr (.inr (.inr hT))), h.1.1.2.trans hst.steady⟩,
+        exact ⟨⟨.inr (.inr (.inr (.inr (.inl hT)))), h.1.1.2.trans hst.steady⟩,
           ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
@@ -1120,7 +1122,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ _ (h | h | h)
       rotate_right
       · -- An expired timeout fires after the end of the unwinding (U5b.2a).
-        exact ⟨⟨.inr (.inr (.inr (.inr h.1.1.1))), h.1.1.2⟩, h.1.2, .inr (.inr (.inr h.1.1.1))⟩
+        exact ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1.1)))), h.1.1.2⟩, h.1.2, .inr (.inr (.inr h.1.1.1))⟩
       · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩,
           .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).
@@ -1135,7 +1137,17 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE) fun _ _ h => ?_
       obtain ⟨_, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩,
+      exact ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
+        ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
+  · -- The unwinding after a timeout whose `fail` a handler takes (U5e).
+    by_cases hE : UnwTEnd s
+    · obtain ⟨-, -, -, -, -, -, -, -, -, htm, -⟩ := id hTH
+      exact safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht (hcT hTH) hso hO htm.tmH)
+        fun _ _ h => ⟨⟨h.1.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
+          h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+    · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE) fun _ _ h => ?_
+      obtain ⟨_, _, _, hU, -⟩ := h.1.1
+      exact ⟨⟨.inr (.inr (.inr (.inr (.inr h.1.1)))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
 
 end Weft.Safety

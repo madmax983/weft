@@ -2346,7 +2346,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       rotate_right
       · -- An expired timeout fires (U5b).
         have hsd := hab.1.2.steady
-        have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inr (.inr hab.1.1)))) hsd
+        have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inr (.inr (.inl hab.1.1))))) hsd
           (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
           (others_ok hR1.oth hab.2 hsd).2.2.1 (others_ok hR1.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
@@ -2377,7 +2377,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP (tick s) (stackInv_congr hS rfl rfl rfl rfl) t ht
       (linSt_bne hok.1) hok.2.2.2.1 (fun h => by rw [hok.2.1] at h; cases h) hR1.scopes
       hR1.noBlocked hR1.oth
-      (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩))) ?_
+      (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩)) (fun _ => hok.2.1)) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg, hmf⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
     · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg hmf
         (by
@@ -2634,8 +2634,8 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hown : OwnInvF X2 := eT.ownF (ownF_view hS.own hS.cur c)
     have hks : X2.kept.size ≤ X2.heap.size := by
       rw [eT.kept, eT.heap, tv_kept, tv_heap]; exact hS.ksz
-    exact .inl ⟨⟨hB, .inr (.inr (.inr (.inr ((unwTS_seq h4 eT).toT hown hnf
-      (hB.sep.othersF hnf.frames) hks)))), .inl rfl⟩, tv_cur P c⟩
+    exact .inl ⟨⟨hB, .inr (.inr (.inr (.inr (.inl ((unwTS_seq h4 eT).toT hown hnf
+      (hB.sep.othersF hnf.frames) hks))))), .inl rfl⟩, tv_cur P c⟩
   · -- A ready task.
     have hw' : tv.wake = none := hre.wake.trans h3
     have h4' := stackInv0_seq h4 eSV
@@ -2696,7 +2696,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_pure]
         have hab := late_inv0 hP h03 hnf hB.oth hL
         have hsd := hab.1.2.steady
-        have hR' := run_after_step hB rfl (.inr (.inr (.inr (.inr hab.1.1)))) hsd
+        have hR' := run_after_step hB rfl (.inr (.inr (.inr (.inr (.inl hab.1.1))))) hsd
           (others_ok hB.oth hab.2 hsd).1 (others_ok hB.oth hab.2 hsd).2.1
           (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
         exact .inl ⟨hR', hsd.view.2.1.trans (tv_cur P c)⟩
@@ -2745,7 +2745,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_pure]
       have hab := late_sleep hP hS3 hnf hB.oth hL
       have hsd := hab.1.2.steady
-      have hR' := run_after_step hB rfl (.inr (.inr (.inr (.inr hab.1.1)))) hsd
+      have hR' := run_after_step hB rfl (.inr (.inr (.inr (.inr (.inl hab.1.1))))) hsd
         (others_ok hB.oth hab.2 hsd).1 (others_ok hB.oth hab.2 hsd).2.1
         (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
       exact .inl ⟨hR', hsd.view.2.1.trans (tv_cur P c)⟩

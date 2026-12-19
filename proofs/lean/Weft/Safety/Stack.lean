@@ -203,10 +203,10 @@ def failOp (env : Env) (e : EffectId) : OpIdx :=
 is not `multi`, and each clause of it in a handler of the program is a clause body of `B`
 with one parameter of a text that can not `resume` (`RetAbort`). -/
 def TmH (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
-  ∀ e, failEff env = some e → ∃ d od, env.tys.effects[e]? = some d ∧
+  ∀ e, failEff env = some e → ∀ (hid : HandlerId) (hd : HandlerDecl),
+    env.prog.handlers[hid]? = some hd → hd.effect = e → ∃ d od, env.tys.effects[e]? = some d ∧
     d.ops[failOp env e]? = some od ∧ od.multi = false ∧
-    ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
-      hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = failOp env e →
+    ∀ p ∈ hd.clauses.toList, p.1 = failOp env e →
       ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
         (parsOf cbb).map (kindOf tys cbb) = [some VTy.str] ∧ RetAbort env tys B cbb
 
@@ -216,6 +216,12 @@ def TmOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
   AllAbort env tys B ∧ ∀ e, failEff env = some e → ∃ d, env.tys.effects[e]? = some d ∧
     isStd env e = true ∧ d.name = "Fail" ∧
     ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e
+
+/-- With no handler of `Fail` in the program, `TmH` holds. -/
+theorem TmOk.tmH {env : Env} {tys : Tys} {B : BodyId → Prop} (h : TmOk env tys B) :
+    TmH env tys B := fun e he hid hd hg hde => by
+  obtain ⟨d, -, -, -, hn⟩ := h.2 e he
+  exact absurd hde (hn hid hd hg)
 
 /-- A call of `with_timeout` (U5d) in init state `i`: the deadline is a `Duration` or an
 integer, the body is a closure local with no parameter that it moves, and each closure

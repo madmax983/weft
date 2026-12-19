@@ -427,6 +427,40 @@ theorem unwT_not_end {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State}
   · simp only [List.cons.injEq] at hfr'; exact hne hfr'.2.symm
   · simp at hfr'
 
+/-- The unwinding of `UnwTH` is not the end of the unwinding of the task. -/
+theorem unwTH_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTH env tys B ann s) : ¬ UnwEnd s := by
+  rintro ⟨after, pre, hfr⟩
+  obtain ⟨g, fs, b, ⟨_, ⟨_, hfr', -⟩ | ⟨_, hfr', -⟩⟩, -⟩ := h <;> rw [hfr] at hfr' <;> simp at hfr'
+
+/-- `UnwTH` does not depend on the parts of the state that the scheduler changes. -/
+theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwTH env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
+    (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
+    (hx : ∀ z ∈ s'.expired, z ∈ s.expired) :
+    UnwTH env tys B ann s' := by
+  obtain ⟨g, fs, b, hU, hW, hat, hC, hid, hks, htm, hty, hnl⟩ := h
+  have hU' : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s' := by
+    obtain ⟨W, ⟨pre, hfr, hFU⟩ | ⟨g2, hfr, hCA, hFU⟩⟩ := hU
+    · exact ⟨W, .inl ⟨pre, hf.trans hfr, framesU_keepC hFU hh hk hcp hl hct⟩⟩
+    · exact ⟨W, .inr ⟨g2, hf.trans hfr, hCA, framesU_keepC hFU hh hk hcp hl hct⟩⟩
+  have hown' := unwInvR_own hU'
+  have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
+    fun w hw => .inl (unwInvR_rest hU' w hw)
+  have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
+  have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
+  refine ⟨g, fs, b, hU', waits_keep g fs b hW
+    (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+    (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
+    (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_,
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hks', htm, hty, fun z hz => hnl z (hx z hz)⟩
+  exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+    (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
+    (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
+    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+
 /-- `UnwT` does not depend on the parts of the state that the scheduler changes. -/
 theorem unwT_congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
     (h : UnwT env tys B s)

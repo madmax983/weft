@@ -380,7 +380,10 @@ more entries than the heap. -/
 theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD | ⟨_, _, hU, hks, -⟩
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD | ⟨_, _, hU, hks, -⟩ |
+    ⟨_, _, _, hU, -, -, -, -, hks, -⟩
+  rotate_right
+  · exact ⟨unwInvR_own hU, hks⟩
   rotate_right
   · exact ⟨unwInvR_own hU, hks⟩
   · obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos

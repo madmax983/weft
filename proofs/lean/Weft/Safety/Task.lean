@@ -496,7 +496,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
-    ⟨_, _, ⟨_, hT⟩, -⟩
+    ⟨_, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, ⟨_, hTH⟩, -⟩
+  rotate_right
+  · -- An unwinding after a timeout is not a code frame alone (U5e).
+    exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    rcases hTH with ⟨_, hfr, -⟩ | ⟨_, hfr, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_right
   · -- An unwinding after a timeout is not a code frame alone.
     exfalso
@@ -743,7 +748,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk s)
     (hnb : NoBlocked s) (hO : Others s)
-    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s)) :
+    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s))
+    (hcT : UnwTH env tys B ann s → t.cancel = false) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
@@ -761,8 +767,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inl ⟨W, ms, t, hW, ht, rfl, hv⟩))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
-        .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
+        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
@@ -770,8 +776,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inr (.inl h)))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
-        .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
+        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)
@@ -779,12 +785,13 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · have hnT : ¬ UnwT env tys B s := fun h => unwT_not_end h he
     replace hs : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
         (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s := by
-      rcases hs with h | h | h | h | h
+      rcases hs with h | h | h | h | h | h
       · exact .inl h
       · exact .inr (.inl h)
       · exact .inr (.inr (.inl h))
       · exact .inr (.inr (.inr h))
       · exact absurd h hnT
+      · exact absurd he (unwTH_not_end h)
     have hsI : StackInv env tys B ann s := by
       rcases hs with h | h | h | h
       · exact .inl h
@@ -815,7 +822,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
-    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩))
+    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩) hcT)
     fun _ _ h => Or.inl h
 
 end Weft.Safety
