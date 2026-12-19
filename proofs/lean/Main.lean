@@ -785,6 +785,35 @@ def main (args : List String) : IO UInt32 := do
     for (n, k) in histogram all do
       IO.println s!"  {n}  {k}"
     return 0
+  | "capm" :: files@(_ :: _) =>
+    -- The capture modes of the closure operands that copy an upvar local.
+    let mut all : List String := []
+    for f in files do
+      let text ← IO.FS.readFile f
+      match Json.parseDoc text with
+      | .error _ => pure ()
+      | .ok d =>
+        let tys := Weft.Safety.withPars { prog := d.program, tys := d.tys } d.tys
+        for bd in d.program.bodies.toList do
+          for blk in bd.blocks.toList do
+            for st in blk.stmts.toList do
+              match st.kind with
+              | .Assign _ (.Aggregate (.Closure c) ops) =>
+                let some cd := d.program.closures[c]? | continue
+                for (cap, o) in cd.captures.toList.zip ops.toList do
+                  match o with
+                  | .Copy ⟨x, px⟩ =>
+                    if Weft.Safety.upvarL bd x then
+                      all := all ++ [s!"{reprStr cap.mode} proj {px.size} {tyName tys bd x}"]
+                  | .Move ⟨x, _⟩ =>
+                    if Weft.Safety.upvarL bd x then
+                      all := all ++ [s!"move {reprStr cap.mode} {tyName tys bd x}"]
+                  | _ => pure ()
+              | _ => pure ()
+    IO.println s!"capm: {all.length} closure operands of an upvar local"
+    for (n, k) in histogram all do
+      IO.println s!"  {n}  {k}"
+    return 0
   | "pwhy" :: files@(_ :: _) =>
     let mut all : List String := []
     for f in files do

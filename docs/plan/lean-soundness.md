@@ -2121,6 +2121,35 @@ As built (R2 and R3, 2026-12-19): a scope body can have upvar locals.
   handled body stops at another item first (callee out, closure, scope body), so R4
   gives no body now.
 
+#### Next after R3: spawned closures with captures (plan, 2026-12-19)
+
+`weftir capm` on the 176 accepted programs: the closures of scope bodies capture upvar
+locals as `Kept` (12 of a reference, 7 of data) or as `Cap` (11, a capability). A typical
+body is `scope { s => let u = s.spawn(|| api.user(id)) ... }`: the closure captures `id`
+(an upvar local of the scope body, `Kept`) and the capability of `net` (`Cap`). Today
+the spawn check takes only closures with no capture (step 3d.3), and `CapPre` has no
+`Cap` case. Facts from the machine:
+- `mkClosure` with `Kept` sets the `kept` mark of the cell of the local, and the closure
+  value holds that cell. With `Cap` it copies the value into a new cell with the
+  `capture` mark. Only `Dead` (unbind, no free) and `ownCells` (not at the frame end)
+  read the `kept` mark: a kept cell is left in the heap, which is not UB.
+- A `Kept` capture of an upvar local marks a lent cell: a cell of a frame below, whose
+  `FrameInv.live` says `kept = false ∨ keptL bd x` (`chain_keep` asks the `kept` marks of
+  the frames below not to change).
+
+Steps:
+- K1. `FrameInv.live` allows a `kept` mark on a cell whose value has no linear id (the
+  only effect is that the cell stays in the heap). The keep lemmas of the frames below
+  allow a new `kept` mark on such a cell.
+- K2. `cloOpsOk` takes a `Kept` copy of an upvar local of a flat kind.
+- K3. `Cap` captures in `CapPre`: the closure owns a new cell with the `capture` mark.
+- K4. A spawn of a closure with captures: the frame of the child task has views into
+  lent cells of the parent task and into its own captured cells. No frame writes a lent
+  cell while the scope lives (R1, the site frame waits under the scope), so the reads of
+  the child task are safe. The task invariant gets the view cells of each child task.
+The yield comes only with K4. A perform of the child task through a captured capability
+needs a handler of another task (not in the first cut).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
