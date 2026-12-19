@@ -324,6 +324,7 @@ pub fn summarize(
     out.under_two = counts.under_two;
     out.unordered = counts.unordered;
     out.late = counts.late;
+    out.late_two = counts.late_two;
     out.returns = body_returns(ir, tys, sums, entry);
     out.firsts = counts.firsts;
     out.leads = counts.leads;
@@ -335,6 +336,7 @@ pub fn summarize(
     out.skips.extend(made.iter().cloned());
     out.under_two.extend(made.iter().cloned());
     out.late.extend(made.iter().cloned());
+    out.late_two.extend(made.iter().cloned());
     out.unordered.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
@@ -893,6 +895,9 @@ pub struct Counts {
     /// The effects that a path can perform after an abort point, or not
     /// at all.
     pub late: std::collections::BTreeSet<String>,
+    /// The effects that a path can perform fewer than two times before an
+    /// abort point.
+    pub late_two: std::collections::BTreeSet<String>,
     /// The operations that can be first (`OpOrder::first`).
     pub firsts: std::collections::BTreeSet<(String, u32)>,
     /// The operations that can lead (`OpOrder::lead`).
@@ -981,6 +986,24 @@ pub fn perform_counts(
                 .is_none_or(|b| aborts_or_returns_without(b, sums, &early_at))
         {
             out.late.insert(e.clone());
+        }
+        // The blocks of `entry` with a site that performs the effect each
+        // time before it can abort, and how many times (one, or two for a
+        // site that performs it two times before it can abort).
+        let mut early_n: BTreeMap<weft_ir::BlockId, u8> = BTreeMap::new();
+        for ((b, blk), c) in sites.iter().zip(&counts) {
+            if *b == entry && c.sure && c.early {
+                let k = if c.twice_early { 2 } else { 1 };
+                let x = early_n.entry(*blk).or_default();
+                *x = (*x).max(k);
+            }
+        }
+        if !known
+            || ir
+                .body(entry)
+                .is_none_or(|b| aborts_before_two(b, sums, &early_n))
+        {
+            out.late_two.insert(e.clone());
         }
         // The blocks of each body with a site that performs the effect two
         // times each time.
@@ -1173,6 +1196,51 @@ fn aborts_or_returns_without(
             return true;
         }
         work.extend(t.normal_successors());
+    }
+    false
+}
+
+/// True if a normal path of body `b` from its entry reaches a terminator
+/// that can abort before it performs an effect two times. `blocks` gives
+/// the blocks that perform it before their terminator can abort, and how
+/// many times (one or two). A call of a function whose summary in `sums`
+/// has no abort cannot abort. A `perform` of the effect itself (a block of
+/// `blocks`) aborts only if a clause of the handler does not resume: a user
+/// of the part must know that each clause resumes.
+fn aborts_before_two(
+    b: &weft_ir::Body,
+    sums: &Summaries,
+    blocks: &BTreeMap<weft_ir::BlockId, u8>,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![(b.entry, 0u8)];
+    while let Some((id, k)) = work.pop() {
+        if !seen.insert((id, k)) {
+            continue;
+        }
+        let Some(blk) = b.blocks.get(id.index()) else {
+            continue;
+        };
+        if blk.cleanup {
+            continue;
+        }
+        let k = k.saturating_add(blocks.get(&id).copied().unwrap_or(0)).min(2);
+        if k >= 2 {
+            continue;
+        }
+        let t = &blk.term.kind;
+        let aborts = match t {
+            TermKind::Call {
+                callee: Callee::Fn(g, _),
+                ..
+            } => sums.get(*g).map_or(true, |s| !s.aborts.is_empty()),
+            TermKind::Perform { .. } if blocks.contains_key(&id) => false,
+            _ => t.can_abort(),
+        };
+        if aborts {
+            return true;
+        }
+        work.extend(t.normal_successors().into_iter().map(|s| (s, k)));
     }
     false
 }

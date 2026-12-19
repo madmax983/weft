@@ -838,6 +838,13 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         clause::given(&mut em.cx(), body, block, st, t)?
     };
     let ops = super::frames::call_row_ops(em.p, em.tys, body, t);
+    // The nodes after `Main` on the paths of the aborts of the call: an
+    // abort from `Ret` goes to them too ([`ret_aborts`]).
+    let mut ret_abort = false;
+    // Each abort comes after the runs at `Ret`: the abort edges from `Main`
+    // go.
+    let mut only_ret = false;
+    let all_hs = hs.clone();
     for h in hs {
         let (_, cap) = ids(em, h);
         // The effect of the handler does not leave the function there: the
@@ -898,6 +905,17 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // Only the clauses of the operations that the call can perform to
         // the handler run there (plan stage R0z P-OP).
         let clauses = clause::call_op_clauses(em.p, em.tys, h, ops.as_ref());
+        // A clause that can end with no resume ends the call: the abort to
+        // the handler comes after the other runs at the node.
+        if clauses.iter().any(|&(_, c)| clause::lands(em.p, c)) {
+            if let Some(&(_, av)) = nodes
+                .values
+                .iter()
+                .find(|(d, _)| *d == super::frames::FIRST_HANDLER.saturating_add(h.0))
+            {
+                em.hx.land_uses.insert((n, h), av);
+            }
+        }
         // A callee that can perform the effect more than once runs the
         // clauses again: the clauses also run at `Ret`, after the first
         // run. A callee that can perform it zero times runs no clause on a
@@ -941,8 +959,23 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             && super::frames::destinations(em.p, em.tys, em.sums, body, t)
                 .iter()
                 .all(|d| matches!(d, super::frames::Dest::Past));
+        // An abort after the runs at `Ret` goes from `Ret` too
+        // ([`ret_aborts`]): a clause of an operation that only follows then
+        // need not run at `Main` for the abort.
+        let from_ret = aborts
+            && again.is_some()
+            && order.is_some()
+            && ret_aborts(em, nodes, t, h, &all_hs, &clauses)
+            && (past_only(em, t)
+                || count.twice_early && !order.is_some_and(|o| follow_binds(em.p, o, &clauses)));
+        ret_abort |= from_ret;
+        only_ret |= from_ret && count.twice_early;
+        let follows_only = |op: weft_ir::OpIdx| {
+            order.is_some_and(|o| !o.first.contains(&op.0) && !o.lead.contains(&op.0))
+        };
         let for_abort: BTreeSet<BodyId> = clauses
             .iter()
+            .filter(|&&(op, _)| !(from_ret && follows_only(op)))
             .map(|&(_, c)| c)
             .filter(|&c| aborts && !(past && !writes_site(em.p, c) && !clause_may_abort(em, c)))
             .collect();
@@ -995,9 +1028,246 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             }
         }
     }
+    if ret_abort && abort_edges_from_ret(em, nodes, only_ret) {
+        em.hx.ret_aborts.insert(n);
+    }
     // After the local handlers: an operation that one of them passes on out
     // of the closure is a perform through a capture (stage R0d).
     captured_calls(em, nodes, st, t)
+}
+
+/// True if an abort of the call can go from its `Ret` node, after the runs
+/// of the clauses of handler `h` there (track P).
+///
+/// The runs at `Main` are of an operation that can be first, the runs at
+/// `Ret` are of an operation that follows. The state of an abort after a
+/// run that follows is the state at `Ret`. An edge from `Ret` to the abort
+/// path gives the abort that state. Then the clauses of the operations that
+/// only follow need not run at `Main` for the abort. These conditions make
+/// the edge safe:
+///
+/// - The callee aborts, not a clause: each clause of `h` resumes on each
+///   path and cannot abort.
+/// - The `Main` node goes to `Ret` with no node between them (no task).
+/// - The result of the call is a plain value: its binding at `Ret` on the
+///   abort path changes nothing that a rule of an abort reads.
+/// - Each clause of each other handler `hs` that runs at the node touches no
+///   value of the site. Such a run is at `Main`, but it can come after the
+///   runs at `Ret` (the clause of a local `Fail` handler that the abort
+///   runs).
+fn ret_aborts(
+    em: &Em<'_>,
+    nodes: &CallNodes,
+    t: &TermKind,
+    h: HandlerId,
+    hs: &[HandlerId],
+    clauses: &[(weft_ir::OpIdx, BodyId)],
+) -> bool {
+    let Some(ret) = nodes.ret else {
+        return false;
+    };
+    let resumes = em.p.handlers.get(h.index()).is_some_and(|d| {
+        d.clauses
+            .iter()
+            .all(|&(_, c)| !clause::lands(em.p, c) && !clause_may_abort(em, c))
+    });
+    let next = em.facts.cfg_edge.contains(&(nodes.main, ret));
+    let plain = t.dest().is_some_and(|q| {
+        q.proj.is_empty()
+            && em.p.body(em.body).and_then(|b| b.local(q.local)).is_some_and(|d| {
+                let x = d.props;
+                x.copy && !x.linear && !x.holds_refs && !x.callable && !x.generic
+            })
+    });
+    let others = hs.iter().filter(|&&o| o != h).all(|&o| {
+        em.p.handlers
+            .get(o.index())
+            .is_some_and(|d| d.clauses.iter().all(|&(_, c)| site_free(em.p, c)))
+    });
+    resumes && !clauses.is_empty() && next && plain && others
+}
+
+/// True if each abort of call `t` goes past the function.
+fn past_only(em: &Em<'_>, t: &TermKind) -> bool {
+    super::frames::destinations(em.p, em.tys, em.sums, em.body, t)
+        .iter()
+        .all(|d| matches!(d, super::frames::Dest::Past))
+}
+
+/// True if a clause of an operation that follows (it runs at `Ret`) can
+/// give a value of the site a new value that can have a linear part (an
+/// assignment to an upvar of a value that moves in), and a clause of an
+/// operation that can be first or lead (it runs at `Main`) can touch that
+/// value too (an upvar of the same local).
+///
+/// An abort from `Ret` that a local handler stops ([`ret_aborts`]) then
+/// keeps a value of the site that the handled body changes at `Main` and
+/// binds at `Ret`. The mirror of the effects model (`eff_embed`) has no
+/// slot for such a value (a value of the site that a stopped abort
+/// keeps): the body would have no proof. The checker keeps the less
+/// precise facts there.
+fn follow_binds(
+    p: &Program,
+    o: &crate::analysis::summary::OpOrder,
+    clauses: &[(weft_ir::OpIdx, BodyId)],
+) -> bool {
+    let upvar = |b: &weft_ir::Body, l: weft_ir::LocalId| match b.local(l).map(|d| d.kind) {
+        Some(weft_ir::LocalKind::Upvar(x)) => Some(x),
+        _ => None,
+    };
+    let touched: BTreeSet<weft_ir::LocalId> = clauses
+        .iter()
+        .filter(|&&(op, _)| o.first.contains(&op.0) || o.lead.contains(&op.0))
+        .filter_map(|&(_, c)| p.body(c))
+        .flat_map(|b| {
+            b.locals.iter().filter_map(|d| match d.kind {
+                weft_ir::LocalKind::Upvar(x) => Some(x),
+                _ => None,
+            })
+        })
+        .collect();
+    clauses
+        .iter()
+        .filter(|&&(op, _)| o.follow.contains(&op.0))
+        .any(|&(_, c)| {
+            p.body(c).is_none_or(|b| {
+                b.blocks.iter().filter(|blk| !blk.cleanup).any(|blk| {
+                    blk.stmts.iter().any(|st| match &st.kind {
+                        weft_ir::StmtKind::Assign(q, rv) => {
+                            upvar(b, q.local).is_some_and(|x| touched.contains(&x))
+                                && moves_in(b, rv, 4)
+                        }
+                        _ => false,
+                    })
+                })
+            })
+        })
+}
+
+/// True if right side `rv` of body `b` moves a value in: only such a value
+/// can have a linear part (a copy or a constant has none). A move of a
+/// temporary looks at what the body assigns to it (`depth` steps): a
+/// temporary that only gets values that move nothing in moves nothing in.
+/// A temporary that a terminator binds (the result of a call) can have a
+/// linear part.
+fn moves_in(b: &weft_ir::Body, rv: &weft_ir::Rvalue, depth: u32) -> bool {
+    use weft_ir::{Operand, Rvalue};
+    let mv = |o: &Operand| match o {
+        Operand::Move(q) => {
+            let temp = q.proj.is_empty()
+                && b.local(q.local)
+                    .is_some_and(|d| matches!(d.kind, weft_ir::LocalKind::Temp(_)));
+            if !temp || depth == 0 {
+                return true;
+            }
+            let by_term = b.blocks.iter().any(|blk| {
+                blk.term
+                    .kind
+                    .dest()
+                    .is_some_and(|d| d.local == q.local)
+            });
+            by_term
+                || b.blocks.iter().any(|blk| {
+                    blk.stmts.iter().any(|st| match &st.kind {
+                        weft_ir::StmtKind::Assign(d, r) if d.local == q.local => {
+                            moves_in(b, r, depth - 1)
+                        }
+                        _ => false,
+                    })
+                })
+        }
+        _ => false,
+    };
+    match rv {
+        Rvalue::Use(o) | Rvalue::Unary(_, _, o) => mv(o),
+        Rvalue::Binary(_, _, a, b) => mv(a) || mv(b),
+        Rvalue::Aggregate(_, os) | Rvalue::Concat(os) => os.iter().any(mv),
+        Rvalue::Iter(weft_ir::IterSource::Range(a, b)) => mv(a) || mv(b),
+        Rvalue::Ref(_)
+        | Rvalue::Len(_)
+        | Rvalue::Discriminant(_)
+        | Rvalue::ClosureIs(..)
+        | Rvalue::Iter(weft_ir::IterSource::Elems(_)) => false,
+    }
+}
+
+/// True if clause body `cb` touches no value of the site: it has no upvar
+/// and no closure environment, and no body in it (a `handle`, a `scope`, a
+/// task, a closure).
+fn site_free(p: &Program, cb: BodyId) -> bool {
+    let Some(b) = p.body(cb) else {
+        return false;
+    };
+    let locals = b.locals.iter().all(|d| {
+        !matches!(
+            d.kind,
+            weft_ir::LocalKind::Upvar(_) | weft_ir::LocalKind::Env | weft_ir::LocalKind::CopyEnv(_)
+        )
+    });
+    let terms = b.blocks.iter().filter(|blk| !blk.cleanup).all(|blk| {
+        matches!(
+            blk.term.kind,
+            TermKind::Goto(_)
+                | TermKind::Switch { .. }
+                | TermKind::Return
+                | TermKind::Unreachable
+                | TermKind::Resume { .. }
+                | TermKind::Call {
+                    callee: weft_ir::Callee::Fn(..),
+                    ..
+                }
+        )
+    });
+    let stmts = b.blocks.iter().all(|blk| {
+        blk.stmts.iter().all(|st| {
+            !matches!(
+                st.kind,
+                weft_ir::StmtKind::Assign(_, weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(_), _))
+            )
+        })
+    });
+    locals && terms && stmts
+}
+
+/// Adds an edge from the `Ret` node of a call to each node after `Main` on
+/// the path of an abort ([`ret_aborts`]). With `only` true, the edges from
+/// `Main` to these nodes go: the callee performs the effect of a handler
+/// two times on each path before it can abort
+/// (`Summary::perform_twice_early`), so each abort comes after a run at
+/// `Main` and a run at `Ret`, and `Ret` is the node that can abort. The
+/// result is true if the edges from `Main` went.
+fn abort_edges_from_ret(em: &mut Em<'_>, nodes: &CallNodes, only: bool) -> bool {
+    let Some(ret) = nodes.ret else {
+        return false;
+    };
+    // The first node of the path of each abort: its `AbortValue` node, or
+    // its `FrameEnd` node.
+    let path = |b: NodeId| nodes.aborts.contains(&b) || nodes.values.iter().any(|&(_, v)| v == b);
+    let to: Vec<NodeId> = em
+        .facts
+        .cfg_edge
+        .iter()
+        .filter(|&&(a, b)| a == nodes.main && path(b))
+        .map(|&(_, b)| b)
+        .collect();
+    for &b in &to {
+        if !em.facts.cfg_edge.contains(&(ret, b)) {
+            em.facts.cfg_edge.push((ret, b));
+        }
+    }
+    // The abort comes after the runs at `Ret`: `Ret` is the node that can
+    // abort, not `Main` (`abort_unhandled` reads the state there).
+    if only && !to.is_empty() {
+        em.facts
+            .cfg_edge
+            .retain(|&(a, b)| a != nodes.main || !to.contains(&b));
+        if !em.facts.may_abort.contains(&ret) {
+            em.facts.may_abort.push(ret);
+        }
+        em.facts.may_abort.retain(|&x| x != nodes.main);
+        return true;
+    }
+    false
 }
 
 /// True if a call node with the count `count` of the effect `effect` of
@@ -3800,6 +4070,12 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if hx.repeat_runs.contains(&(r.node, r.handler)) {
             new.call_mut.clear();
         }
+        // Each abort of the call comes after the runs at `Ret`
+        // (`Handlers::ret_aborts`): a run at `Main` does not make `Main` a
+        // node that can abort.
+        if hx.ret_aborts.contains(&r.node) {
+            new.may_abort.retain(|&x| x != r.node);
+        }
         // A value that the part moves only on some paths is still live after
         // the run node on the other paths (W0601, W0602): the run node moves
         // it only in part.
@@ -3934,6 +4210,19 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if !r.post && !new.uses.is_empty() {
             let drops = slot_drops(t, &mut slot_nodes, r);
             new.uses.retain(|(v, _)| !drops.contains(v));
+        }
+        // A clause that ends the call with no resume runs after the other
+        // runs at the node (`Handlers::land_uses`): its uses of the values
+        // of the site are uses on the path of its abort too. So a use of a
+        // value that another run moves is a use after a move (W0302).
+        if let Some(&av) = hx.land_uses.get(&(r.node, r.handler)).filter(|_| !r.post) {
+            let late: Vec<(VarId, NodeId)> = new
+                .uses
+                .iter()
+                .filter(|&&(v, x)| x == r.node && locals.contains(&v) && !own.contains(&v))
+                .map(|&(v, _)| (v, av))
+                .collect();
+            new.uses.extend(late);
         }
         if !hx.copy_groups.is_empty() {
             if r.post {

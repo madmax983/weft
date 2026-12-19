@@ -1831,7 +1831,8 @@ fn one_body(
         return Err(SPARED);
     }
     if let Some(why) = relaxed {
-        if weft_verified::eff_embed::eff_check(&prog).is_err() {
+        if let Err(e) = weft_verified::eff_embed::eff_check(&prog) {
+            if std::env::var_os("SF_DBG").is_some() { eprintln!("sfdbg eff_check {why}: {e:?} first={first:?} nodes={nodes:?}\n{prog:#?}"); }
             return Err(why);
         }
     }
@@ -2256,7 +2257,9 @@ fn build_frame(
                 continue;
             }
             chain.push(EffInstr::Consume { slot: s });
-            if let Some(oa) = live.filter(|_| !unwound) {
+            // A node that also gives the value a new value acquires it
+            // below (`ev.makes`).
+            if let Some(oa) = live.filter(|_| !unwound && !ev.makes.contains(&s)) {
                 chain.push(EffInstr::Acquire {
                     slot: s,
                     on_abort: oa,
@@ -2265,6 +2268,15 @@ fn build_frame(
         }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
+            // A value that the mirror holds here only because the frame
+            // got it live at its entry (a value of the site that a
+            // `handle` moves into its handled body, also where it holds an
+            // empty value): the checker does not see a live value at a
+            // binding with no end (else W0601), so the mirror ends it first.
+            let here = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+            if here.lin.get(s).copied().flatten().is_some() && fr.params.len() > s {
+                chain.push(EffInstr::Consume { slot: s });
+            }
             chain.push(EffInstr::Acquire {
                 slot: s,
                 on_abort: oa,
@@ -2320,6 +2332,21 @@ fn build_frame(
             for v in fr.lifts.get(&n).map_or(&[][..], Vec::as_slice) {
                 let s = fr.slot_of.get(v).copied().ok_or("a slot out of range")?;
                 let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
+                // The handled body can also end the value after it binds
+                // it (a clause that a later node runs moves it): if the
+                // value is live at no successor of the node, the frame
+                // around gets no value.
+                let later = fr.succ.get(i).map_or(&[][..], Vec::as_slice);
+                let live_after = later.is_empty()
+                    || later.iter().any(|&j| {
+                        live.get(j)
+                            .and_then(|row| row.get(s))
+                            .copied()
+                            .unwrap_or(false)
+                    });
+                if !live_after {
+                    continue;
+                }
                 chain.push(EffInstr::Acquire {
                     slot: s,
                     on_abort: oa,
