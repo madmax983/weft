@@ -142,8 +142,8 @@ const CALLEES: [(&str, usize, &str, Wrap); 27] = [
 
 /// The callees of the cases whose clause changes `t` after its `resume`
 /// (at `Post` of the `handle`): zero times, one time or two times.
-const POST_CALLEES: [&str; 7] = [
-    "", "maybe", "twice", "loop", "inhandle", "inblock", "direct",
+const POST_CALLEES: [&str; 8] = [
+    "", "maybe", "twice", "loop", "inhandle", "inblock", "direct", "inscope",
 ];
 
 /// The frame of the `handle` of a case.

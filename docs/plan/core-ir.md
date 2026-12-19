@@ -17103,9 +17103,14 @@ with a path to its `Return` through no block that runs a clause each time
 (`Frames::post_maybe`, `maybe_runs`). Such a block can also be the
 `handle` of a handled body that runs a clause each time (its clauses each
 resume), or a node that runs each time a clause of another handler whose
-clauses each run a clause on each path to their end (`sure_runs`). With no
-such lift, the probe `f15/twice/d03_post_moves_nested_inner_twice_c.wf`
-(a clause of `Ask` that performs `tick`) got a false W0601. The test has the new shapes `post`
+clauses each run a clause on each path to their end, or the `scope` of a
+scope body that runs a clause each time (`sure_runs`). With no such lift,
+the probe `f15/twice/d03_post_moves_nested_inner_twice_c.wf` (a clause of
+`Ask` that performs `tick`) got a false W0601. `sure_runs` reads only the
+handled body and the bodies in it: a first version read each body of the
+program for each handler, and the shape `handlers` of
+`crates/weft-check/tests/scale.rs` (4000 handlers in one function) took
+13 s in a release build (main: 1.4 s; now 1.4 s). The test has the new shapes `post`
 (the clause changes `t` after its `resume`; 441 programs for the callees
 `work1()`, `maybe(c)`, `twice()`, `looped()`, `in_handle()`, `in_block(c)`
 and `if c { solo() }`) and `direct` (`if c { solo() }`, 63 programs).
