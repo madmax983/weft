@@ -823,11 +823,56 @@ def treeDepth : Nat := 2 * flatDepth + 2
 of a performer until a `resume` puts them back on the stack. -/
 def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
 
+/-- A frame, after the frames of an unwinding (U5b.2a). -/
+def flatW : SFrame → List SFrame
+  | .unwind fs ds a p xs => fs ++ [.unwind fs ds a p xs]
+  | w => [w]
+
+/-- The frames of a stack with the frames that each unwinding holds before it (U5b.2a):
+the cells of those frames are cells of the stack. -/
+def flatU (ws : List SFrame) : List SFrame := ws.flatMap flatW
+
+theorem mem_flatU {ws : List SFrame} {w : SFrame} :
+    w ∈ flatU ws ↔ w ∈ ws ∨ ∃ fs ds a p xs, SFrame.unwind fs ds a p xs ∈ ws ∧ w ∈ fs := by
+  unfold flatU
+  rw [List.mem_flatMap]
+  constructor
+  · rintro ⟨x, hx, hw⟩
+    cases x with
+    | unwind fs ds a p xs =>
+      simp only [flatW, List.mem_append, List.mem_singleton] at hw
+      rcases hw with hw | rfl
+      · exact .inr ⟨fs, ds, a, p, xs, hx, hw⟩
+      · exact .inl hx
+    | _ => simp only [flatW, List.mem_singleton] at hw; subst hw; exact .inl hx
+  · rintro (hw | ⟨fs, ds, a, p, xs, hx, hw⟩)
+    · refine ⟨w, hw, ?_⟩
+      cases w <;> simp [flatW]
+    · exact ⟨_, hx, by simp [flatW, hw]⟩
+
+theorem mem_flatU_self {ws : List SFrame} {w : SFrame} (h : w ∈ ws) : w ∈ flatU ws :=
+  mem_flatU.mpr (.inl h)
+
+/-- A stack with no unwinding is its own `flatU`. -/
+theorem flatU_of_noUnwind {ws : List SFrame} (h : ∀ w ∈ ws, isUnwind w = false) :
+    flatU ws = ws := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    have hw := h w (List.mem_cons_self ..)
+    have ht := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    unfold flatU at ht ⊢
+    rw [List.flatMap_cons, ht]
+    cases w <;> first | rfl | simp [isUnwind] at hw
+
+@[simp] theorem flatU_nil : flatU [] = [] := rfl
+
 /-- The frames of the tasks that do not run (M10 part 2). The `frames` field of the
-current task is stale while it runs, so it is not in the list. -/
+current task is stale while it runs, so it is not in the list. The frames that an
+unwinding holds are in the list (`flatU`, U5b.2a). -/
 def taskFrames (s : State) : List SFrame :=
   (List.range s.tasks.size).flatMap fun i =>
-    if i = s.cur then [] else ((s.tasks[i]?).map (·.frames)).getD []
+    if i = s.cur then [] else flatU (((s.tasks[i]?).map (·.frames)).getD [])
 
 @[simp] theorem taskFrames_setFrames (s : State) (w : List SFrame) :
     taskFrames { s with frames := w } = taskFrames s := rfl

@@ -2546,7 +2546,13 @@ exists (`TmInv.wake`). The scheduler work for U5d:
   not suspended, with a stored form of `UnwT` (`FramesU` without `nf` and `ot`, which
   `SchedN` gives back from `nf` and `Sep` at the start of the quantum), a frame rule
   for it (as `stackInv0_sw`), and `sched_preempt` for it. Then `stack_step` drops
-  `expired = []`.
+  `expired = []`. The problem: an `.unwind fs ...` frame has no `cellOf`, so the cells
+  of `fs` are not cells of `taskFrames`, and `Others`, `OthersKept`, `Sep` and `IsCell`
+  do not cover them for a task that does not run. The fix: `flatU` (an unwind frame
+  gives its frames `fs` and then itself) in `taskFrames` and in `Sep` (over
+  `flatU (StackOf s j)`); `stackInv_own` gives `OwnInv` of the state with the frames
+  `flatU s.frames`. For stacks of code frames and marks, `flatU` is the identity. The
+  same change lets a cancelled task (U4c) stop in an unwinding.
 - U5b.2b. The ids of the marks: the ids of the timeout marks of all stacks are
   distinct and less than `nextId`, and the timer `.timeout j id` exists only for a mark
   `id` of task `j` (or for a task that is done). So a step of a task removes only its

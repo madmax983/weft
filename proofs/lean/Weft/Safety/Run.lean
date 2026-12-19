@@ -266,17 +266,6 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
       rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;>
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
-/-- The frames of a stack with `StackInv0` are code frames. -/
-theorem stackInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
-    AllCode s.frames := by
-  obtain ⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩ := h
-  rw [hfr]
-  intro w hw
-  rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inl ⟨f, rfl⟩
-  · exact chain_code ws f.body f.henv hc w hw
-
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s) :
@@ -297,6 +286,28 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inr (.inr (.inl ⟨k, rfl⟩))
     · exact .inl ⟨g, rfl⟩
     · exact chain_code fs g.body g.henv hcg w hw
+
+/-- `OwnInv` of a stack of the fragment, with the frames of its unwinding (U5b.2a). -/
+theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    OwnInvF s := by
+  rcases h with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
+  · exact OwnInvF.of_own (stackInv_own (.inl h)).1 (allCode_noU (stack_code (.inl h)))
+  · exact OwnInvF.of_own (stackInv_own (.inr (.inl h))).1 (allCode_noU (stack_code (.inr h)))
+  · exact unwInvR_ownF hu
+  · exact unwInvR_ownF hU
+  · exact unwInvR_ownF hU
+
+/-- `Others` of a stack of the fragment, with the frames of its unwinding (U5b.2a). -/
+theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
+    (hO : Others s) : OthersF s := by
+  rcases h with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
+  · exact hO.toF (allCode_noU (stack_code (.inl h)))
+  · exact hO.toF (allCode_noU (stack_code (.inr h)))
+  · exact unwInvR_othersF hu
+  · exact unwInvR_othersF hU
+  · exact unwInvR_othersF hU
 
 /-- No frame of a stack of the fragment is a simulation frame (M9 step D part 3: an
 unwinding holds code frames and marks). -/

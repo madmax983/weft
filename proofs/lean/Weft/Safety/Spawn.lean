@@ -78,9 +78,9 @@ theorem taskFrames_pushT (X : State) (r : Weft.Sem.Task) (hr : r.frames = []) :
   unfold taskFrames pushT
   simp only [Array.size_push, List.range_succ, List.flatMap_append]
   have e : ((List.range X.tasks.size).flatMap fun i =>
-      if i = X.cur then [] else (((X.tasks.push r)[i]?).map (·.frames)).getD []) =
+      if i = X.cur then [] else flatU ((((X.tasks.push r)[i]?).map (·.frames)).getD [])) =
       (List.range X.tasks.size).flatMap fun i =>
-        if i = X.cur then [] else ((X.tasks[i]?).map (·.frames)).getD [] := by
+        if i = X.cur then [] else flatU (((X.tasks[i]?).map (·.frames)).getD []) := by
     simp only [List.flatMap_def]
     congr 1
     refine List.map_congr_left fun i hi => ?_
@@ -458,6 +458,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     (f f2 : Frame) (fs : List SFrame) (cb_id : BodyId) (cb : Body) (h : HEnv) (sid : Nat)
     (pt : Weft.Sem.Task) (ds : List Nat)
     (hQ0 : Q0.frames = .code f :: fs) (hP0 : P.frames = .code f2 :: fs)
+    (hfsU : ∀ w ∈ fs, isUnwind w = false)
     (hcells : f2.cells = f.cells) (hown : OwnInv Q0) (hks : Q0.kept.size ≤ Q0.heap.size)
     (hPh : P.heap = Q0.heap.push (some .moved))
     (hPk : P.kept = Q0.kept.push false) (hPc : P.capture = Q0.capture.push false)
@@ -494,7 +495,10 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [spawnState_tasks] at hx
       simp only [Nat.ne_of_lt hPc', ↓reduceIte] at hx
       obtain ⟨x0, -, rfl⟩ := Option.map_eq_some_iff.mp hx
-      rw [hP0] at hwx
+      rw [hP0, flatU_of_noUnwind (fun w hw => by
+        rcases List.mem_cons.mp hw with rfl | hw
+        · rfl
+        · exact hfsU w hw)] at hwx
       rcases List.mem_cons.mp hwx with rfl | hwx
       · refine .inl ⟨.code f, by rw [hQ0]; exact List.mem_cons_self .., l, ?_⟩
         rw [cellOf_code] at hl ⊢; rw [← hcells]; exact hl
@@ -553,7 +557,8 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
         subst this
         exact absurd hj (by simp)), hid, rfl⟩,
     preMoveS_top hVfr he.body (.inr fun j e h => by have := envFieldB_lt h; omega),
-    own_cells hinv.own rfl rfl rfl (fun a ha => .inl ((isCell_sw htc hSc).mpr ha)) (Nat.le_refl _)⟩
+    own_cells hinv.own rfl rfl rfl (fun a ha => .inl (((isCell_sw htc hSc).mpr ha.toF).of_noUnwind
+      (by rw [hVfr]; intro w hw; simp at hw; subst hw; rfl))) (Nat.le_refl _)⟩
   exact at_entry env tys cb _ _ V G he.body he.reg htys (frag_unique hP cb_id cb hB he.body).1 rfl rfl
     he.entry (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inl ht))
     (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inr ht)) he.noUp hinv
@@ -804,7 +809,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hcur : Q1.cur < Q1.tasks.size := by rw [hQ1cur, hQ1t]; exact lt_of_getElem? hpt
   have hzB : envSizeB tys cb = 0 := by simp [envSizeB, hck, hz]
   have hch' := spawn_child env tys B ann hP Q1 (gotoSt env Q f n) f { f with block := n, stmt := 0 } ws
-    d.body cb f.henv sid pt ds (by rw [hQ1fr]; exact hfr) hPf rfl (own_eq hinvK1.own rfl rfl rfl rfl (Nat.le_refl _)
+    d.body cb f.henv sid pt ds (by rw [hQ1fr]; exact hfr) hPf
+    (allCode_noU fun w hw => chain_code ws f.body f.henv hc w hw) rfl (own_eq hinvK1.own rfl rfl rfl rfl (Nat.le_refl _)
       (contsSame_of_eq rfl (taskFrames_pushT Q1 _ rfl).symm)) hinvK1.ksz ePh ePk ePc ePt ePcur ePconts ePl hcur
     hBc he hlen hzB htys (fun p hp => by
       rw [ePn, show Q.nextId = s.nextId from hQ1n]; exact hid p hp) hra
