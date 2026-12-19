@@ -88,7 +88,7 @@ theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     own_store_flat h.own (isCell_top h.top ha) hasz (flat_scope k) (linOk_none rfl),
     vecs_storeCell h ha hasz (.inl (vecOf_of_scp hk)) hi,
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_scp hk)) hi
-      (fun _ _ _ _ hv => by rw [vecOf_of_scp hk] at hv; cases hv),
+      (fun _ _ _ _ _ _ hp => absurd hp (vecPath_none (vecOf_of_scp hk) (ownOf_of_scp hk))),
     owns_storeCell h ha hasz (.inl (ownOf_of_scp hk)) hi,
     fns_storeCell h ha hasz (.inl (fnOf_of_scp hk)) hi (fun _ hx => has_setOps_mono hsz hx)
       (fun hv => by rw [vecOf_of_scp hk] at hv; cases hv),

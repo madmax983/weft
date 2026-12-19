@@ -423,3 +423,7 @@ Weft.Safety.ownRv_step
 Weft.Safety.own_assign_step
 Weft.Safety.ownAssignOk_sound
 Weft.Safety.valOk_own_notTask
+Weft.Safety.ownD_tree_swap
+Weft.Safety.get_vec_tree
+Weft.Safety.valOk_vecPath
+Weft.Safety.keeps_vecIn

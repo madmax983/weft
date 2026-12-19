@@ -1540,7 +1540,7 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hnoh : ∀ b, (∀ y : LocalId, f.cells[y]? ≠ some (some b)) →
       Held f (prot ++ fnProt tys bd i x) b := fun b hnf y hy => absurd hy (hnf y)
   refine ⟨hl, fun j hjl => ?_⟩
-  rcases hj j hjl with ⟨y, ef, hcy, hya, hyi, hyf, hef⟩ | hK | ⟨hcf, k, r, v0, hfk, -, hsub, hv0, hra⟩ |
+  rcases hj j hjl with ⟨y, ef, hcy, hya, hyi, hyf, hef⟩ | hK | ⟨hcf, k, r, v0, hfk, -, hsub, hno, hv0, hra⟩ |
     ⟨ev, hev⟩
   rotate_right
   · rw [vecEnv_of hev (hl ▸ hjl)] at hnvc; cases hnvc
@@ -1574,9 +1574,19 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       have hyk : vrefOf tys bd y = some k := hyf
       obtain ⟨a', v', ha', hv', hra⟩ := hinv.vrefs y hyi (by simp [hyk])
       rw [hya] at ha'; cases ha'
-      rcases hra with ⟨k', x', b, -, hxt, hxe, rfl, hxc⟩ | ⟨k', b, u, -, rfl, hbu, hnf, g, hg, y', hgy⟩
-      · have hxi := hkv y hky (by simp [hyk]) hyl x' hxt
-        obtain ⟨a2, u, hxa, hau⟩ := hinv.vecs x' hxi (by simp [hxe])
+      rcases hra with ⟨k', x', b, ps, -, hxt, hxe, rfl, hpk, hxc⟩ |
+        ⟨k', b, u, -, rfl, hbu, hnf, g, hg, y', hgy⟩
+      · have hps : ps = [] := by
+          rcases hpk with h | h
+          · exact h
+          · rw [hky] at h; cases h
+        subst hps
+        have hxe' : vecOf tys bd x' = some k' := by
+          rcases hxe with ⟨-, h⟩ | ⟨_, _, h, -⟩
+          · exact h
+          · cases h
+        have hxi := hkv y hky (by simp [hyk]) hyl x' hxt
+        obtain ⟨a2, u, hxa, hau⟩ := hinv.vecs x' hxi (by simp [hxe'])
         have hb2 : b = a2 := by
           rcases hxc with hc | ⟨hc, -⟩
           · rw [hxa] at hc; cases hc
@@ -1598,9 +1608,11 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · have hnf : ∀ y : LocalId, f.cells[y]? ≠ some (some cs[j]) := fun y hy => by
       rw [hinv.own.capC _ (isCell_top hinv.top hy)] at hcf; cases hcf
     refine ⟨.inr hcf, hnoh _ hnf, .vref k, hfk, rfl, ?_⟩
-    rcases hra with ⟨k', x', b, -, hxt, hxe, rfl, hxc⟩ | ⟨k', b, u, -, rfl, hbu, hnb, g, hg, y', hgy⟩
-    · have hxt' := hsub x' hxt
-      obtain ⟨a2, u, hxa, hau⟩ := hinv.vecs x' (htx x' hxt') (by simp [hxe])
+    rcases hra with ⟨k', x', b, ps, -, hxt, hxe, rfl, -, hxc⟩ |
+      ⟨k', b, u, -, rfl, hbu, hnb, g, hg, y', hgy⟩
+    · obtain ⟨rfl, hxe'⟩ := hxe.nil (hno x' hxt)
+      have hxt' := hsub x' hxt
+      obtain ⟨a2, u, hxa, hau⟩ := hinv.vecs x' (htx x' hxt') (by simp [hxe'])
       have hb2 : b = a2 := by
         rcases hxc with hc | ⟨hc, -⟩
         · rw [hxa] at hc; cases hc

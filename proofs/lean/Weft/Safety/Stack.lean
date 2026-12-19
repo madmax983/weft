@@ -2467,17 +2467,24 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           obtain ⟨-, w, hw, y, hy⟩ := hrf b ps hr hb0
           exact ⟨Nat.lt_of_lt_of_le (lt_of_getElem? hw') hs1, w, List.mem_cons_of_mem _ hw, y, hy⟩
       · -- A `ByRef` capture cell: a reference to a `Vec` cell of the caller or below.
-        obtain ⟨hcf, k, r, v0, hfk, -, hsub, hv0, hra⟩ := hC
+        obtain ⟨hcf, k, r, v0, hfk, -, hsub, hno, hv0, hra⟩ := hC
         have hef : envFieldB tys cb j = some (.vref k) := by rw [hef]; exact hfk
-        obtain ⟨-, b, -, rfl⟩ := vref_val hra
+        obtain ⟨-, b, ps0, -, rfl⟩ := vref_val hra
+        have hps0 : ps0 = [] := by
+          rcases hra with ⟨k2, x', b', ps, -, hxt, hxe, hvb, -⟩ | ⟨k2, b', u, -, hvb, -⟩
+          · cases hvb; exact (hxe.nil (hno x' hxt)).1
+          · cases hvb; rfl
+        subst hps0
         have hal : vcaps[j] < s1.heap.size :=
           Nat.lt_of_lt_of_le (lt_of_capture hinv.own hcf) hs1
         have hv' : s'.heap[vcaps[j]]? = some (some (.ref ⟨b, []⟩)) := by
           rw [keeps_ref (hcapk _ hcf).1 hv0]; exact hv0
-        rcases hra with ⟨k2, x', b', -, hxt, hxe, hvb, hxc⟩ | ⟨k2, b', u, -, hvb, hbu, -, g, hg, y', hgy⟩
+        rcases hra with ⟨k2, x', b', ps, -, hxt, hxe, hvb, -, hxc⟩ |
+          ⟨k2, b', u, -, hvb, hbu, -, g, hg, y', hgy⟩
         · cases hvb
+          have hxe' := (hxe.nil (hno x' hxt)).2
           have hxi := htx x' (hsub x' hxt)
-          obtain ⟨a2, u, hxa, hau⟩ := hinv1.vecs x' hxi (by simp [hxe])
+          obtain ⟨a2, u, hxa, hau⟩ := hinv1.vecs x' hxi (by simp [hxe'])
           have hb2 : b = a2 := by
             rcases hxc with hc | ⟨hc, -⟩
             · rw [hxa] at hc; cases hc
@@ -2530,7 +2537,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hyk : vrefOf tys bd y = some k := hyf
         obtain ⟨a', v', ha', hv', hra⟩ := hinv1.vrefs y hyi1 (by simp [hyk])
         rw [hya] at ha'; cases ha'
-        rcases hra with ⟨k', x', b, hk', hxt, hxe, rfl, hxc⟩ | ⟨k', b, u, -, rfl, hbu, -, g, hg, x', hgx⟩
+        rcases hra with ⟨k', x', b, ps, hk', hxt, hxe, rfl, hpk, hxc⟩ |
+          ⟨k', b, u, -, rfl, hbu, -, g, hg, x', hgx⟩
         rotate_left
         · have hbl : b < s1.heap.size := lt_of_getElem? hbu
           refine ⟨hal, .vref k, hef, ⟨b, u, by rw [(hold _ hal).1]; exact hv',
@@ -2541,8 +2549,17 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           exact ⟨hbl, g, List.mem_cons_of_mem _ hg, x', hgx⟩
         have hysz : y < (i0.run (stmtsInit blk blk.stmts.size)).size := by
           rw [← hinv2.fsz]; exact lt_of_getElem? hya
+        have hps : ps = [] := by
+          rcases hpk with h | h
+          · exact h
+          · rw [hkept] at h; cases h
+        subst hps
+        have hxe' : vecOf tys bd x' = some k' := by
+          rcases hxe with ⟨-, h⟩ | ⟨_, _, h, -⟩
+          · exact h
+          · cases h
         have hxi := hkv y hkept (by simp [hyk]) hysz x' hxt
-        obtain ⟨a2, u, hxa, hau⟩ := hinv1.vecs x' hxi (by simp [hxe])
+        obtain ⟨a2, u, hxa, hau⟩ := hinv1.vecs x' hxi (by simp [hxe'])
         have hb2 : b = a2 := by
           rcases hxc with hc | ⟨hc, -⟩
           · rw [hxa] at hc; cases hc

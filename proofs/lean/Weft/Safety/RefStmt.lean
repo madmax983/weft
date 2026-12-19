@@ -43,7 +43,8 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (vrefOf_of_ref hk))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (fun _ _ _ _ hx => by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; rw [vecOf_of_ref hk] at hx; cases hx),
+      (fun _ _ _ _ _ _ hx => by
+        obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact absurd hx (vecPath_none (vecOf_of_ref hk) (ownOf_of_ref hk))),
     owns_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (ownOf_of_ref hk))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     fns_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (fnOf_of_ref hk))

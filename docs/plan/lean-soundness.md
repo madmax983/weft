@@ -2260,6 +2260,22 @@ linear (`retB`); `stack_return` stores the result with `store_own_inv`, as for a
 `callFrag` and `linArgOk` take owning locals. Mutations m10oe, m10of; m8d, m8e, m10tra
 updated. 422 theorems. Yield: 793 scalar / 519 program (171 with a call).
 
+**As built (O5).** A receiver can refer to a `Vec` field of an owning local:
+`r = &x.j`, where `x` has a value, `x` is a target of `r`, field `j` of the shape of
+`x` is a `Vec` of the element shape of `r`, and no closure keeps `r` (`vrefRvOk`).
+`VRefAt` now has a path `ps`: `VecPath x ps e` (a `Vec` local with `ps = []`, or an
+owning local with `ps = [j]`) and `VecIn s b ps` (the value of cell `b` has a `Vec` at
+`ps`). A kept receiver has an empty path (`ps = [] ∨ keptL bd r = false`), and a
+`ByRef` capture needs targets with no owning shape (`cloOpsOk`, `CapPre`, `CapCell`,
+`CapOk`): the view of a `vref` field of a closure stays a reference with an empty path.
+`vrefs_storeCell` takes a store that keeps a `Vec` at each `Vec` path of the target
+(`valOk_vecPath`). `vref_target` gives the cell, its value `w` with `OwnD flatDepth w`
+and the `Vec` at the path; `get_vec_tree` finds the buffer of the `Vec` in the buffers
+of the cell. `push` stores a longer list of flat elements in the buffer: the buffers of
+each cell stay the same (`own_bufStore` with `ownD_tree_swap`, `SameOrFlat`).
+Mutations m10og, m10oh, m10oi. 426 theorems. Yield: 816 scalar / 542 program (193
+with a call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

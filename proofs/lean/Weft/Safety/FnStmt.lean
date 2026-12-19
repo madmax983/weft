@@ -66,7 +66,8 @@ def cloOpsOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (c : ClosureId)
     | some (.Move ⟨r, p⟩) =>
       p.isEmpty && i.has r && !keptL bd r && !upvarL bd r && freeOf (targets tys bd) i r &&
         (match envField tys c j with
-         | some (.vref e) => vrefOf tys bd r == some e
+         | some (.vref e) => vrefOf tys bd r == some e &&
+             ((targets tys bd).getD r []).all (fun y => (ownOf tys bd y).isNone)
          | some (.vec e) => vecOf tys bd r == some e
          | _ => false) &&
         ((targets tys bd).getD r []).all (fun y => ((targets tys bd).getD l []).contains y)
@@ -89,7 +90,8 @@ theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {c : Closu
     (∃ (r : LocalId) (e : VTy), ops[j] = .Move ⟨r, #[]⟩ ∧ i.has r = true ∧ keptL bd r = false ∧
       upvarL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ envField tys c j = some (.vref e) ∧
       vrefOf tys bd r = some e ∧
-      ∀ y ∈ (targets tys bd).getD r [], y ∈ (targets tys bd).getD l []) ∨
+      (∀ y ∈ (targets tys bd).getD r [], y ∈ (targets tys bd).getD l []) ∧
+      ∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) ∨
     (∃ (r : LocalId) (e : VTy), ops[j] = .Move ⟨r, #[]⟩ ∧ i.has r = true ∧ keptL bd r = false ∧
       upvarL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ envField tys c j = some (.vec e) ∧
       vecOf tys bd r = some e) := by
@@ -117,7 +119,8 @@ theorem cloOpsOk_at {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {c : Closu
     subst hp
     split at hk
     · rename_i k hf
-      exact .inr (.inl ⟨r, k, Option.some.inj he, hi, hkl, hur, hfr, hf, by simpa using hk, hsub⟩)
+      simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Option.isNone_iff_eq_none] at hk
+      exact .inr (.inl ⟨r, k, Option.some.inj he, hi, hkl, hur, hfr, hf, hk.1, hsub, hk.2⟩)
     · rename_i k hf
       exact .inr (.inr ⟨r, k, Option.some.inj he, hi, hkl, hur, hfr, hf, by simpa using hk⟩)
     · cases hk
@@ -337,7 +340,8 @@ local of a `Cap` capture (step K3). -/
 def CapCell (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) (p : Capture × Operand)
     (a : Addr) : Prop :=
   (p.1.mode = .Kept ∧ ∃ x, p.2 = .Copy ⟨x, #[]⟩ ∧ f.cells[x]? = some (some a)) ∨
-  (p.1.mode = .ByRef ∧ ∃ r v, p.2 = .Move ⟨r, #[]⟩ ∧ s.capture.getD a false = true ∧
+  (p.1.mode = .ByRef ∧ ∃ r v, p.2 = .Move ⟨r, #[]⟩ ∧
+    (∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) ∧ s.capture.getD a false = true ∧
     s.heap[a]? = some (some v) ∧ (VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)) ∨
   (p.1.mode = .ByMove ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩) ∨
   (p.1.mode = .Cap ∧ ∃ x k v, p.2 = .Copy ⟨x, #[]⟩ ∧ kindOf tys bd x = some k ∧
@@ -349,11 +353,14 @@ theorem VRefAt.heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : C
     {r : LocalId} {v : Val} (h : VRefAt tys bd s f i r v)
     (hb : ∀ x b, (vecOf tys bd x).isSome = true → f.cells[x]? = some (some b) →
       i'.has x = true → s'.heap[b]? = s.heap[b]?)
-    (hi : ∀ y, i'.has y = true → i.has y = true) : VRefAt tys bd s' f i' r v := by
-  obtain ⟨e, x, b, hre, hxt, hxe, hv, hc | ⟨hc, hb'⟩⟩ := h
-  · exact ⟨e, x, b, hre, hxt, hxe, hv, .inl hc⟩
-  · exact ⟨e, x, b, hre, hxt, hxe, hv, .inr ⟨hc, fun hx => by
-      rw [hb x b (by simp [hxe]) hc hx]; exact hb' (hi x hx)⟩⟩
+    (hi : ∀ y, i'.has y = true → i.has y = true)
+    (hno : ∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) : VRefAt tys bd s' f i' r v := by
+  obtain ⟨e, x, b, ps, hre, hxt, hxe, hv, hpk, hc | ⟨hc, hb'⟩⟩ := h
+  · exact ⟨e, x, b, ps, hre, hxt, hxe, hv, hpk, .inl hc⟩
+  · obtain ⟨rfl, hxe'⟩ := hxe.nil (hno x hxt)
+    exact ⟨e, x, b, [], hre, hxt, hxe, hv, .inl rfl, .inr ⟨hc, fun hx => by
+      obtain ⟨w, a, hw, hg⟩ := hb' (hi x hx)
+      exact ⟨w, a, by rw [hb x b (by simp [hxe']) hc hx]; exact hw, hg⟩⟩⟩
 
 theorem CapCell.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : Cells}
     {p : Capture × Operand} {a : Addr} (h : CapCell tys bd s f i p a)
@@ -366,12 +373,12 @@ theorem CapCell.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : 
     (hnf : ∀ b u, (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
       s.heap[b]? = some (some (.vec u)) → s'.heap[b]? = s.heap[b]?) :
     CapCell tys bd s' f i' p a := by
-  rcases h with h | ⟨hm, r, v, ho, hc, hv, hra⟩ | h | ⟨hm, x, k, v, ho, hk, hc, hv, hvk⟩
+  rcases h with h | ⟨hm, r, v, ho, hno, hc, hv, hra⟩ | h | ⟨hm, x, k, v, ho, hk, hc, hv, hvk⟩
   · exact .inl h
   · obtain ⟨hh, hc'⟩ := hcap hc
-    refine .inr (.inl ⟨hm, r, v, ho, hc', by rw [hh]; exact hv, ?_⟩)
+    refine .inr (.inl ⟨hm, r, v, ho, hno, hc', by rw [hh]; exact hv, ?_⟩)
     rcases hra with hra | hbl
-    · exact .inl (hra.heap hvec hi)
+    · exact .inl (hra.heap hvec hi hno)
     · exact .inr (hbl.keepAt (.of_eq htl) (fun _ _ hx => .inl hx) fun b u hnfb hbu _ => hnf b u hnfb hbu)
   · exact .inr (.inr (.inl h))
   · obtain ⟨hh, hc'⟩ := hcap hc
@@ -387,7 +394,7 @@ def CapPre (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (p : Capture × Opera
     keptL bd x = true ∧ upvarL bd x = false) ∨
   (p.1.mode = .ByRef ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩ ∧ (vrefOf tys bd r).isSome = true ∧
     keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true ∧
-    upvarL bd r = false) ∨
+    upvarL bd r = false ∧ ∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) ∨
   (p.1.mode = .ByMove ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩ ∧ (vecOf tys bd r).isSome = true ∧
     keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true ∧
     upvarL bd r = false) ∨
@@ -630,7 +637,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         CapCell tys bd (capStep f p s).1 f (i.run p.2.initOps) q a) ∧
       ∀ os, OwnLoose s os → OwnLoose (capStep f p s).1 (os ++ capOwn1 f p s) := by
   obtain ⟨cap, o⟩ := p
-  rcases hp with ⟨hm, x, a, rfl, hxa, hk, hux⟩ | ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur⟩ |
+  rcases hp with ⟨hm, x, a, rfl, hxa, hk, hux⟩ | ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur, hno⟩ |
     ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur⟩ | ⟨hm, x, e, rfl, hk, hxi⟩
   rotate_left 3
   · -- A `Cap` capture: copy the value of `x` to a new capture cell (step K3).
@@ -833,7 +840,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         rw [getD_set_other _ _ _ _ (Nat.ne_of_lt hb), getD_push_false]
       · rw [hS]; rfl
     · rw [hS2]
-      refine .inr (.inl ⟨hm, r, v, rfl, ?_, ?_, ?_⟩)
+      refine .inr (.inl ⟨hm, r, v, rfl, hno, ?_, ?_, ?_⟩)
       · rw [hS]
         show (((storeCell s ar .moved).capture.push false).set!
           (storeCell s ar .moved).heap.size true).getD s.heap.size false = true
@@ -845,7 +852,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         show ((storeCell s ar .moved).heap.push (some v))[s.heap.size]? = _
         rw [hn]; simp
       · rcases hra with hra | hbl
-        · exact .inl (hra.heap (fun x b hx hb _ => hvh x b hx hb) hki)
+        · exact .inl (hra.heap (fun x b hx hb _ => hvh x b hx hb) hki hno)
         · refine .inr (hbl.keepAt ?_ (fun _ _ hx => .inl hx) fun b u hnf hbu _ => hnfh b u hnf hbu)
           exact .of_eq (by rw [hS]; rfl)
     · intro a ha
@@ -1129,7 +1136,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_fn hfn)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (fun _ _ _ _ hv => by rw [vecOf_of_fn hfn] at hv; cases hv),
+      (fun _ _ _ _ _ _ hp => absurd hp (vecPath_none (vecOf_of_fn hfn) (ownOf_of_fn hfn))),
     owns_storeCell h ha hasz (.inl (ownOf_of_fn hfn)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_,
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_fn hfn)) hiS,
@@ -1402,10 +1409,10 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           · rw [hx, he] at h2; cases h2
           · rw [hx, he] at h2; cases h2
         · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ |
-            ⟨r', e, he, hi, hkl, hur, hfr, -, hre, -⟩ | ⟨r', e, he, -, -, -, -, hfe, -⟩
+            ⟨r', e, he, hi, hkl, hur, hfr, -, hre, -, hno⟩ | ⟨r', e, he, -, -, -, -, hfe, -⟩
           · rw [hr, he] at h2; cases h2
           · rw [hr, he] at h2; cases h2
-            exact .inr (.inl ⟨hk, r, hr, by simp [hre], hkl, hfr, hi, hur⟩)
+            exact .inr (.inl ⟨hk, r, hr, by simp [hre], hkl, hfr, hi, hur, hno⟩)
           · have := hmj'.mpr ⟨e, hfe⟩; rw [hk] at this; cases this
         · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, -, hfe, -, -⟩ |
             ⟨r', e, he, hi, hkl, hur, hfr, -, hve⟩
@@ -1466,7 +1473,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         have h2 := hL2 j hjL
         have hmj' := hmj j hjL
         have hcj' := hcj j hjL
-        rcases hcells j hjL hj with ⟨hk, x, hx, hxa⟩ | ⟨hk, r, v, hr, hcp, hv, hra⟩ | ⟨hk, r, hr⟩ |
+        rcases hcells j hjL hj with ⟨hk, x, hx, hxa⟩ | ⟨hk, r, v, hr, hno, hcp, hv, hra⟩ | ⟨hk, r, hr⟩ |
           ⟨hk, x, k, v, hx, hxk, hcp, hv, hvk⟩
         rotate_left 3
         · -- A `Cap` capture cell: a capture cell with a capability (`KeptBelow`).
@@ -1503,7 +1510,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
             ⟨r', e, he, -, -, -, -, hfe, -⟩
           · rw [hr, he] at h2; cases h2
           · rw [hr, he] at h2; cases h2
-            exact .inr (.inr (.inl ⟨hcp, e, r, v, hf, hre, hsub, hv, hra⟩))
+            exact .inr (.inr (.inl ⟨hcp, e, r, v, hf, hre, hsub.1, hno, hv, hra⟩))
           · have := hmj'.mpr ⟨e, hfe⟩; rw [hk] at this; cases this
         · obtain ⟨e, he⟩ := hmj'.mp hk
           exact .inr (.inr (.inr ⟨e, he⟩))

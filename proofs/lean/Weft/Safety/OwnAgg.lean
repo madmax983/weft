@@ -126,6 +126,76 @@ theorem ownD_treeL (h : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val) 
   termination_by n _ _ vs => (n, 0, vs.length + 1)
 end
 
+/-- Heap `h'` keeps the buffers `bs` of heap `h`, or puts a list of flat elements in
+place of a buffer (stage O5: a `push` to a `Vec` part of a cell). -/
+def SameOrFlat (h h' : Array (Option Val)) (bs : List Addr) : Prop :=
+  ∀ y ∈ bs, h'[y]? = h[y]? ∨ ∃ xs, h'[y]? = some (some (.list xs)) ∧ ∀ x ∈ xs, Flat x
+
+theorem sameOrFlat_append {h h' : Array (Option Val)} {a b : List Addr}
+    (hs : SameOrFlat h h' (a ++ b)) : SameOrFlat h h' a ∧ SameOrFlat h h' b :=
+  ⟨fun y hy => hs y (List.mem_append_left _ hy), fun y hy => hs y (List.mem_append_right _ hy)⟩
+
+mutual
+/-- `ownD_tree` in a heap that keeps the buffers of the value, or puts lists of flat
+elements in their place: the value has the same buffers (stage O5). -/
+theorem ownD_tree_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (v : Val) (bs : List Addr),
+    OwnD d v → treeBufs h n v = some bs → FlatH h bs → d + flatDepth + 1 ≤ m →
+    SameOrFlat h h' bs → treeBufs h' m v = some bs
+  | 0, _, _, _, _, _, hb, _, _, _ => by simp [treeBufs] at hb
+  | n + 1, d, m, v, bs, hv, hb, hf, hm, hs => by
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    cases v with
+    | tuple vs =>
+      cases d with
+      | zero => simp [OwnD] at hv
+      | succ d =>
+        simp only [treeBufs] at hb ⊢
+        exact ownD_treeL_swap h h' n d m vs bs hv hb hf (by omega) hs
+    | strct a vs l =>
+      cases d with
+      | zero => simp [OwnD] at hv
+      | succ d =>
+        simp only [treeBufs] at hb ⊢
+        exact ownD_treeL_swap h h' n d m vs bs hv hb hf (by omega) hs
+    | enm a j vs =>
+      cases d with
+      | zero => simp [OwnD] at hv
+      | succ d =>
+        simp only [treeBufs] at hb ⊢
+        exact ownD_treeL_swap h h' n d m vs bs hv hb hf (by omega) hs
+    | vec b =>
+      simp only [treeBufs] at hb
+      split at hb
+      · rename_i xs hx
+        obtain ⟨L, hL, rfl⟩ := Option.map_eq_some_iff.mp hb
+        have hfx := hf b List.mem_cons_self xs hx
+        have e := data_treeL_nil h n flatDepth xs L hfx hL
+        subst e
+        cases d with
+        | zero => simp [OwnD] at hv
+        | succ d =>
+          rcases hs b List.mem_cons_self with he | ⟨ys, hy, hfy⟩
+          · exact tree_vec_flat h' (by rw [he]; exact hx) hfx (by omega)
+          · exact tree_vec_flat h' hy hfy (by omega)
+      · cases hb
+    | closure c cs os e =>
+      simp only [OwnD] at hv; subst hv
+      simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
+    | _ => simp only [treeBufs] at hb ⊢; exact hb
+  termination_by n => (n, 0, 0)
+theorem ownD_treeL_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val)
+    (bs : List Addr), (∀ x ∈ vs, OwnD d x) → treeBufsL h n vs = some bs → FlatH h bs →
+    d + flatDepth + 1 ≤ m → SameOrFlat h h' bs → treeBufsL h' m vs = some bs
+  | _, _, _, [], bs, _, hb, _, _, _ => by simp [treeBufsL] at hb ⊢; exact hb
+  | n, d, m, x :: xs, bs, hv, hb, hf, hm, hs => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n x xs bs hb
+    obtain ⟨hfa, hfb⟩ := flatH_append hf
+    obtain ⟨hsa, hsb⟩ := sameOrFlat_append hs
+    simp only [treeBufsL, ownD_tree_swap h h' n d m x a (hv x List.mem_cons_self) ha hfa hm hsa,
+      ownD_treeL_swap h h' n d m xs b (fun y hy => hv y (List.mem_cons_of_mem _ hy)) hb' hfb hm hsb]
+  termination_by n _ _ vs => (n, 0, vs.length + 1)
+end
+
 theorem ownD_mono : ∀ (n m : Nat) (v : Val), OwnD n v → n ≤ m → OwnD m v := by
   intro n
   induction n with
@@ -508,24 +578,26 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     rw [has_setOps i l r hsz] at hr
     simp only [Ne.symm ne, ↓reduceIte] at hr
     obtain ⟨ar, v, har, hv', hra⟩ := h.vrefs r hr hv
-    rcases hra with ⟨e1, x, b1, hre, hxt, hxe, rfl, hxc⟩ | hbl
+    rcases hra with ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hpk, hxc⟩ | hbl
     rotate_left
     · refine ⟨ar, v, har, by rw [hcell r ar har ne]; exact hv',
         .inr (hbl.keepAt (.of_eq (by rw [hSf])) (fun x b' hx => .inl hx) ?_)⟩
       intro b' u hnf _ ⟨w, hw, y, hy⟩
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
         (hnB b' (.inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩))
-    refine ⟨ar, .ref ⟨b1, []⟩, har, by rw [hcell r ar har ne]; exact hv',
-      .inl ⟨e1, x, b1, hre, hxt, hxe, rfl, ?_⟩⟩
+    refine ⟨ar, .ref ⟨b1, ps⟩, har, by rw [hcell r ar har ne]; exact hv',
+      .inl ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hpk, ?_⟩⟩
     rcases hxc with hc | ⟨hc, hb1⟩
     · exact .inl hc
     · refine .inr ⟨hc, fun hxi => ?_⟩
       by_cases ex : x = l
-      · subst ex; rw [vecOf_of_own hk] at hxe; cases hxe
+      · subst ex; rw [hb] at hc; cases hc
+        obtain ⟨a1, h1⟩ := valOk_vecPath hk hw hxe
+        exact ⟨w, a1, hSb, h1⟩
       · rw [has_setOps i l x hsz] at hxi
         simp only [Ne.symm ex, ↓reduceIte] at hxi
-        obtain ⟨a1, h1⟩ := hb1 hxi
-        exact ⟨a1, by rw [hcell x b1 hc ex]; exact h1⟩
+        obtain ⟨w1, a1, h1, hg1⟩ := hb1 hxi
+        exact ⟨w1, a1, by rw [hcell x b1 hc ex]; exact h1, hg1⟩
   · intro x k' hx ho
     by_cases ne : x = l
     · subst ne; rw [hk] at ho; cases ho
