@@ -214,7 +214,9 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       (by rw [hh]; exact Nat.le_refl _)⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
-    · exact .inr ⟨w, (park_virt_eq (by rw [hnf'.frames, h.nc]) hct.2.2) ▸ hw, l, hl'⟩
+    · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
+      rw [hnf'.frames, List.nil_append, hct.2.2] at hw'
+      exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
     · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
@@ -291,7 +293,11 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   rotate_left
   · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
     rcases List.mem_append.mp hw with hw | hw
-    · simp only [abortedState, List.mem_singleton] at hw; subst hw; simp [SFrame.cellOf] at hy
+    · simp only [abortedState, List.mem_singleton] at hw; subst hw
+      obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem hy
+      rcases List.mem_cons.mp hw' with rfl | hw'
+      · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_cons_self .., l', hl'⟩
+      · exact .inl ⟨w', by rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_left _ hw'), l', hl'⟩
     · have hw' : w ∈ contFrames s1 := hw
       rw [hc1] at hw'; cases hw'
   have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hr hfo

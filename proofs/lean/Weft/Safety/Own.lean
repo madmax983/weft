@@ -282,67 +282,15 @@ theorem isCell_top {s : State} {f : Frame} {l : LocalId} {a : Addr} (ht : TopIs 
 /-- A cell of a frame of a continuation is a cell of a state with the same
 continuations. -/
 theorem isCell_cont {s s' : State} {a : Addr} (hc : ContsSame s s')
-    (h : ∃ w ∈ parkFrames s', ∃ l : LocalId, w.cellOf l = some a)
-    (hb : belowU s'.frames = belowU s.frames := by below_eq) : IsCell s a :=
-  .inr (by rw [hc.park hb] at h; exact h)
-
-/-- A cell of a frame below the first unwinding of a stack with the same frames there. -/
-theorem isCell_below_eq {s s' : State} {a : Addr} (hb : belowU s'.frames = belowU s.frames)
-    (h : ∃ w ∈ belowU s'.frames, ∃ l : LocalId, w.cellOf l = some a) : IsCell s a := by
-  obtain ⟨w, hw, l, hl⟩ := h
-  rw [hb] at hw
-  exact .inr ⟨w, park_of_hid (hid_of_below hw), l, hl⟩
-
-/-- A parked cell of `s'` is a cell of `s`, if the frames below the first unwinding of
-`s'` have cells of `s`. -/
-theorem isCell_park {s s' : State} {a : Addr} (hc : ContsSame s s')
-    (hb : ∀ a, (∃ w ∈ belowU s'.frames, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a)
-    (h : ∃ w ∈ parkFrames s', ∃ l : LocalId, w.cellOf l = some a) : IsCell s a := by
-  obtain ⟨w, hw, l, hl⟩ := h
-  rcases List.mem_append.mp hw with hw | hw
-  · exact .inr ⟨w, park_of_cont (by rw [← hc.frames]; exact hw), l, hl⟩
-  · rcases mem_hid.mp hw with hw | hw | hw
-    · exact .inr ⟨w, park_of_hid (hid_of_contB (by rw [← hc.frames]; exact hw)), l, hl⟩
-    · exact .inr ⟨w, park_of_hid (hid_of_task (by rw [← hc.2.2]; exact hw)), l, hl⟩
-    · exact hb a ⟨w, hw, l, hl⟩
-
-/-- With no frame below an unwinding, the side condition of `own_sub` on such frames holds. -/
-theorem noBelow_cell {t : State} {L : List SFrame} (hL : belowU L = []) {a : Addr}
-    (h : ∃ w ∈ belowU L, ∃ l : LocalId, w.cellOf l = some a) : IsCell t a := by
-  obtain ⟨w, hw, -⟩ := h; rw [hL] at hw; cases hw
-
-/-- The frames below the first unwinding of a list of frames of the stack or of the
-continuations of `s` have cells of `s`. -/
-theorem isCell_below_sub {s : State} {L : List SFrame}
-    (hsub : ∀ w ∈ L, w ∈ s.frames ∨ w ∈ contFrames s) :
-    ∀ a, (∃ w ∈ belowU L, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a := by
-  intro a ⟨w, hw, l, hl⟩
-  obtain ⟨u, hu, hwu⟩ := List.mem_flatMap.mp hw
-  cases u with
-  | unwind fs ds x p xs =>
-    rcases hsub _ hu with h | h
-    · exact .inr ⟨w, park_of_hid (hid_of_below (mem_belowU_of_unwind h hwu)), l, hl⟩
-    · exact .inr ⟨w, park_of_hid (hid_of_contB (mem_belowU_of_unwind h hwu)), l, hl⟩
-  | _ => cases hwu
-
-/-- The default proof that the frames below the first unwinding of a state have cells of
-the old state (U5f.2). -/
-syntax "below_sub" : tactic
-macro_rules
-  | `(tactic| below_sub) => `(tactic| first
-    | exact fun _ h => isCell_below_eq (by below_eq) h
-    | exact fun _ ⟨_, hw, _⟩ => absurd hw (by simp_all [belowU, flatU])
-    | exact isCell_below_sub (by assumption)
-    | (intro _ ⟨_, hw, _, hl⟩
-       simp only [belowU_code] at hw
-       exact isCell_below_sub (fun _ hx => .inl (by simp_all)) _ ⟨_, hw, _, hl⟩))
+    (h : ∃ w ∈ parkFrames s', ∃ l : LocalId, w.cellOf l = some a) : IsCell s a :=
+  .inr (by rw [hc.park] at h; exact h)
 
 /-- The cells of a state with the same frames and continuations. -/
 theorem isCell_frames {s s' : State} {a : Addr} (hf : s'.frames = s.frames)
     (hc : ContsSame s s') (h : IsCell s' a) : IsCell s a := by
   rcases h with ⟨w, hw, l, hl⟩ | h
   · exact .inl ⟨w, hf ▸ hw, l, hl⟩
-  · exact isCell_cont hc h (by rw [hf])
+  · exact isCell_cont hc h
 
 /-- With no frame in a continuation, a cell is a cell of a frame of the stack. -/
 theorem IsCell.fr {s : State} {a : Addr} (h : IsCell s a) (hn : parkFrames s = []) :
@@ -387,11 +335,11 @@ macro_rules
 
 macro_rules
   | `(tactic| tasks_eq) => `(tactic| first
-    | (simp (config := { zetaDelta := true }) only [taskFrames_withTop, hidFrames_withTop] <;> rfl)
-    | (simp [hidFrames, taskFrames_withTop, allocState, freeState, storeCell]; done)
-    | (simp (config := { zetaDelta := true }) [hidFrames_withTop, hidFrames, taskFrames_withTop,
-        allocState, freeState, storeCell]; done)
-    | simp_all [hidFrames_withTop, hidFrames, taskFrames_withTop])
+    | (simp (config := { zetaDelta := true }) only [taskFrames_withTop] <;> rfl)
+    | (simp [taskFrames_withTop, allocState, freeState, storeCell]; done)
+    | (simp (config := { zetaDelta := true }) [taskFrames_withTop, allocState, freeState,
+        storeCell]; done)
+    | simp_all [taskFrames_withTop])
 
 /-- The continuations stay the same up to `ContsSame` (M9): the default proof for the
 state changes of the frame lemmas. `Inv.lean` adds rules that read a `Calm`
@@ -746,7 +694,7 @@ theorem isCell_withTop {s : State} {f g : Frame} {a : Addr} (ht : TopIs s f)
     · exact Or.inl (.inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l, hl⟩)
   · refine Or.inl (.inr ?_)
     have : parkFrames (withTop s g) = parkFrames s := by
-      unfold parkFrames; rw [hidFrames_withTop]; unfold withTop; split <;> rfl
+      unfold withTop; split <;> rfl
     rw [← this]; exact hk
 
 /-- A cell after a change of the top frame to `g`, whose cells are cells of `f`. -/
@@ -1006,13 +954,11 @@ theorem own_sub {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.k
     (hc : ∀ a, (∃ w ∈ s'.frames, ∃ l : LocalId, w.cellOf l = some a) →
       ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a)
     (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
-    (hct : ContsSame s s' := by conts_same)
-    (hb : ∀ a, (∃ w ∈ belowU s'.frames, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a := by
-      below_sub) : OwnInv s' :=
+    (hct : ContsSame s s' := by conts_same) : OwnInv s' :=
   own_cells h hh hk hcp (fun a ha => Or.inl (by
     rcases ha with ha | ha
     · exact .inl (hc a ha)
-    · exact isCell_park hct hb ha)) hlz
+    · exact isCell_cont hct ha)) hlz
 
 /-- `own_sub` where a cell of a frame of `s'` is a cell of `s` in a frame or in a
 continuation (M9). -/
@@ -1020,13 +966,11 @@ theorem own_subC {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.
     (hcp : s'.capture = s.capture)
     (hc : ∀ a, (∃ w ∈ s'.frames, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a)
     (hlz : s.lins.size ≤ s'.lins.size := by lins_le)
-    (hct : ContsSame s s' := by conts_same)
-    (hb : ∀ a, (∃ w ∈ belowU s'.frames, ∃ l : LocalId, w.cellOf l = some a) → IsCell s a := by
-      below_sub) : OwnInv s' :=
+    (hct : ContsSame s s' := by conts_same) : OwnInv s' :=
   own_cells h hh hk hcp (fun a ha => Or.inl (by
     rcases ha with ha | ha
     · exact hc a ha
-    · exact isCell_park hct hb ha)) hlz
+    · exact isCell_cont hct ha)) hlz
 
 /-- Fewer cells, and a heap that changes only at the cells of `s` that are not cells
 of `s'` and at their buffers (the cells of a frame that ends, a `Dead` cell). -/

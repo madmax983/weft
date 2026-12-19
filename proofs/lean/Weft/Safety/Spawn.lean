@@ -88,14 +88,10 @@ theorem taskFrames_pushT (X : State) (r : Weft.Sem.Task) (hr : r.frames = []) :
   rw [e]
   simp [hr]
 
-theorem parkFrames_pushT (X : State) {r : Weft.Sem.Task} (hr : r.frames = []) :
-    parkFrames (pushT X r) = parkFrames X := by
-  unfold parkFrames hidFrames; rw [taskFrames_pushT X r hr]; rfl
-
 theorem isCell_pushT {X : State} {r : Weft.Sem.Task} (hr : r.frames = []) (a : Addr) :
     IsCell (pushT X r) a ↔ IsCell X a := by
-  unfold IsCell
-  rw [parkFrames_pushT X hr]; rfl
+  unfold IsCell parkFrames
+  rw [taskFrames_pushT X r hr]; rfl
 
 theorem others_pushT {X : State} {r : Weft.Sem.Task} (hr : r.frames = []) :
     Others (pushT X r) ↔ Others X := by
@@ -131,6 +127,9 @@ theorem StackInv0.pushT {env : Env} {tys : Tys} {B : BodyId → Prop}
     (scopesKeep_pushT X r) (.inl (rootOf_pushT r hc))
 
 
+theorem parkFrames_pushT (X : State) {r : Weft.Sem.Task} (hr : r.frames = []) :
+    parkFrames (pushT X r) = parkFrames X := by
+  unfold parkFrames; rw [taskFrames_pushT X r hr]; rfl
 
 theorem schedView_pushT {s s' : State} (h : schedView s' = schedView s) (r : Weft.Sem.Task) :
     schedView (pushT s' r) = schedView (pushT s r) := by
@@ -150,8 +149,8 @@ theorem foot_pushT {f : Frame} {O : Addr → Prop} {s s' : State} (h : Foot f O 
   rcases h5 n oa hn with e | e
   · exact .inl e
   · refine .inr fun w hw => e w ?_
-    have : (pushT s r).frames.tail ++ parkT (pushT s r) = s.frames.tail ++ parkT s := by
-      unfold parkT; rw [taskFrames_pushT s r hr]; rfl
+    have : (pushT s r).frames.tail ++ parkFrames (pushT s r) = s.frames.tail ++ parkFrames s := by
+      rw [parkFrames_pushT s hr]; rfl
     rw [this] at hw; exact hw
 
 theorem gotoSt_pushT (env : Env) (Q : State) (f : Frame) (b : BlockId) (r : Weft.Sem.Task) :
@@ -489,11 +488,6 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     · cases hw
     rcases List.mem_append.mp hw with hw | hw
     · exact .inr ⟨w, park_of_cont (by unfold contFrames at hw ⊢; rw [← hPconts]; exact hw), l, hl⟩
-    rcases mem_hid.mp hw with hw | hw | hw
-    · exact .inr ⟨w, park_of_hid (hid_of_contB (by
-        unfold contFrames at hw ⊢; rw [← hPconts]; exact hw)), l, hl⟩
-    rotate_left
-    · change w ∈ belowU ([] : List SFrame) at hw; cases hw
     obtain ⟨j, hj, x, hx, hwx⟩ := mem_taskFrames.mp hw
     rw [show S0.tasks = V.tasks from rfl, hVt] at hx
     by_cases ej : P.cur = j
@@ -514,8 +508,8 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hjt : j ≠ P.tasks.size := hj
       simp only [hjt, ↓reduceIte] at hx
       rw [hPt] at hx
-      exact .inr ⟨w, List.mem_append_right _ (hid_of_task (mem_taskFrames.mpr ⟨j, by
-        rw [← hPcur]; exact Ne.symm ej, x, hx, hwx⟩)), l, hl⟩
+      exact .inr ⟨w, List.mem_append_right _ (mem_taskFrames.mpr ⟨j, by rw [← hPcur]; exact Ne.symm ej,
+        x, hx, hwx⟩), l, hl⟩
   have hown0 : OwnInv S0 :=
     own_cells hown rfl rfl rfl (fun a ha => .inl (hc0 a ha))
       (by show Q0.lins.size ≤ P.lins.size; rw [hPl]; exact Nat.le_refl _)
@@ -667,7 +661,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f l a).mp hl)
       · exact chain_lt _ f.body hc w hw' l a hl
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hl
+    · exact lt_park hnc hO hw hl
   -- The move of the function local.
   obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx ax hax hfree (.inl (notFits_of_fn hfx)) hux
   let Q0 := storeCell s ax .moved
@@ -757,7 +751,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The allocation of the result cell of the new frame.
   have hcell1 : ∀ a, IsCell Q1 a → IsCell s a := by
     intro a ha
-    unfold IsCell parkFrames hidFrames contFrames taskFrames at *
+    unfold IsCell parkFrames contFrames taskFrames at *
     rw [hQ1fr, hQ1co, hQ1t, hQ1cur] at ha; exact ha
   let Q := allocState Q1 .moved
   have hinvQ := inv_alloc .moved hinvK1 fun a ha => by
@@ -848,18 +842,11 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_append.mp hw with hw | hw
         · exact List.mem_append_left _ (by
             unfold contFrames at hw ⊢; rw [ePconts, show Q.conts = s.conts from hQ1co] at hw; exact hw)
-        · exact List.mem_append_right _ (hid_sub (fun x hx => by
-            rcases List.mem_append.mp hx with hx | hx
-            · exact .inl (List.mem_append_left _ (by
-                unfold contFrames at hx ⊢; rw [ePconts, show Q.conts = s.conts from hQ1co] at hx
-                exact hx))
-            · rw [hPf] at hx
-              rcases List.mem_cons.mp hx with rfl | hx'
-              · exact .inr rfl
-              · exact .inl (List.mem_append_right _ (by rw [hfr]; exact List.mem_cons_of_mem _ hx')))
-            (by unfold taskFrames
-                rw [ePt, show Q.tasks = s.tasks from hQ1t, ePcur, show Q.cur = s.cur from hQ1cur])
-            hw), l, hl⟩)
+        · exact List.mem_append_right _ (by
+            obtain ⟨j, hj, x, hx, hwx⟩ := mem_taskFrames.mp hw
+            rw [ePt, show Q.tasks = s.tasks from hQ1t] at hx
+            rw [ePcur, show Q.cur = s.cur from hQ1cur] at hj
+            exact mem_taskFrames.mpr ⟨j, hj, x, hx, hwx⟩), l, hl⟩)
   · intro haa
     exact (haa f.body bd hB hb).2.2.2 f.block blk _ _ _ _ _ hblk hkd
 

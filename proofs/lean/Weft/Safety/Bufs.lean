@@ -760,16 +760,58 @@ end
 
 /-! ## The owned buffers of the cells -/
 
-/-- The cell of local `l` of a stack frame, if it is a code frame. -/
+/-- The cells of a code frame inside an unwinding (U5f.2). A frame of another kind has no
+cells here. -/
+def innerCells : SFrame → List Addr
+  | .code f => (List.range f.cells.size).filterMap fun j => f.cells[j]?.join
+  | _ => []
+
+/-- The cell of local `l` of a stack frame, if it is a code frame. An unwinding has the
+cells of the code frames inside it (U5f.2): local `l` of the unwinding names the `l`-th
+of them. -/
 def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
   | .code f, l => f.cells[l]?.join
+  | .unwind W _ _ _ _, l => (W.flatMap innerCells)[l]?
   | _, _ => none
 
 /-- The cell of local `l` of a stack frame that the frame owns: not a cell of the site
-that an upvar local names (`Frame.lent`). Two frames share only such cells. -/
+that an upvar local names (`Frame.lent`). Two frames share only such cells. An unwinding
+owns each cell of the frames inside it: their lent cells are cells of frames inside it
+too. -/
 def _root_.Weft.Sem.SFrame.ownCell : SFrame → LocalId → Option Addr
   | .code f, l => if l ∈ f.lent then none else f.cells[l]?.join
+  | .unwind W _ _ _ _, l => (W.flatMap innerCells)[l]?
   | _, _ => none
+
+/-- A cell of an unwinding is a cell of a code frame inside it. -/
+theorem cellOf_unwind_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
+    {k : List Nat} {l : LocalId} {a : Addr}
+    (h : (SFrame.unwind W ab af p k).cellOf l = some a) :
+    ∃ w ∈ W, ∃ l' : LocalId, w.cellOf l' = some a := by
+  have hm : a ∈ W.flatMap innerCells := List.mem_of_getElem? h
+  obtain ⟨w, hw, ha⟩ := List.mem_flatMap.mp hm
+  cases w with
+  | code f =>
+    simp only [innerCells, List.mem_filterMap, List.mem_range] at ha
+    obtain ⟨j, -, hj⟩ := ha
+    exact ⟨.code f, hw, j, hj⟩
+  | _ => simp [innerCells] at ha
+
+/-- A cell of a code frame inside an unwinding is a cell of the unwinding. -/
+theorem cellOf_unwind_of_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
+    {k : List Nat} {f : Frame} (hf : SFrame.code f ∈ W) {l : LocalId} {a : Addr}
+    (h : (SFrame.code f).cellOf l = some a) :
+    ∃ l' : LocalId, (SFrame.unwind W ab af p k).cellOf l' = some a := by
+  have hl : l < f.cells.size := by
+    simp only [SFrame.cellOf] at h
+    cases e : f.cells[l]? with
+    | none => rw [e] at h; cases h
+    | some _ => exact (Array.getElem?_eq_some_iff.mp e).1
+  have hm : a ∈ W.flatMap innerCells :=
+    List.mem_flatMap.mpr ⟨_, hf, by
+      simp only [innerCells, List.mem_filterMap, List.mem_range]; exact ⟨l, hl, h⟩⟩
+  obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp hm
+  exact ⟨i, by simp only [SFrame.cellOf]; rw [List.getElem?_eq_getElem hi, e]⟩
 
 theorem ownCell_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.ownCell l = some a) :
     w.cellOf l = some a := by
@@ -779,15 +821,14 @@ theorem ownCell_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.ownCell l = 
     split at h
     · cases h
     · exact h
+  | unwind W ab af p k => exact h
   | _ => cases h
 
 theorem ownCell_of_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.cellOf l = some a)
-    (hl : ∀ f, w = .code f → l ∉ f.lent) : w.ownCell l = some a := by
-  cases w with
-  | code f =>
-    simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
-    simp only [hl f rfl, ↓reduceIte]; exact h
-  | _ => cases h
+    (hl : ∀ f, w = .code f → l ∉ f.lent) (hc : ∃ f, w = .code f) : w.ownCell l = some a := by
+  obtain ⟨f, rfl⟩ := hc
+  simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
+  simp only [hl f rfl, ↓reduceIte]; exact h
 
 theorem ownCell_code {f : Frame} {l : LocalId} {a : Addr} (hn : l ∉ f.lent)
     (h : f.cells[l]? = some (some a)) : (SFrame.code f).ownCell l = some a := by
@@ -880,126 +921,18 @@ def taskFrames (s : State) : List SFrame :=
 theorem taskFrames_withTop (s : State) (f : Frame) : taskFrames (withTop s f) = taskFrames s := by
   unfold withTop; split <;> rfl
 
-/-- The frames that the unwindings of a stack hold (U5f.2). An `on abort` function runs on
-an unwinding: these frames do not run. -/
-def belowU (ws : List SFrame) : List SFrame :=
-  ws.flatMap fun w => match w with
-    | .unwind fs _ _ _ _ => fs
-    | _ => []
-
-/-- The frames that the running stack does not run (U5f.2): the frames that the
-unwindings of the continuations hold, the frames of the other tasks and the frames that
-the unwindings of the stack hold. -/
-def hidFrames (s : State) : List SFrame :=
-  belowU (contFrames s) ++ (taskFrames s ++ belowU s.frames)
-
-@[simp] theorem belowU_nil : belowU [] = [] := rfl
-
-/-- A frame that is not an unwinding is not in the frames below the first unwinding. -/
-@[simp] theorem belowU_cons {w : SFrame} (h : isUnwind w = false) (ws : List SFrame) :
-    belowU (w :: ws) = belowU ws := by
-  cases w <;> simp_all [belowU, isUnwind]
-
-/-- The frames of an unwinding of a stack are hidden frames of the stack. -/
-theorem mem_belowU_of_unwind {ws : List SFrame} {fs : List SFrame} {ds : List Val} {a : After}
-    {p : Bool} {xs : List Nat} (hu : SFrame.unwind fs ds a p xs ∈ ws) {w : SFrame} (hw : w ∈ fs) :
-    w ∈ belowU ws :=
-  List.mem_flatMap.mpr ⟨_, hu, hw⟩
-
-/-- The hidden frames of a stack are frames of the flat stack. -/
-theorem mem_flatU_of_belowU {ws : List SFrame} {w : SFrame} (h : w ∈ belowU ws) : w ∈ flatU ws := by
-  obtain ⟨x, hx, hw⟩ := List.mem_flatMap.mp h
-  cases x with
-  | unwind fs ds a p xs => exact mem_flatU.mpr (.inr ⟨fs, ds, a, p, xs, hx, hw⟩)
-  | _ => cases hw
-
-/-- Frames that are not unwindings on top do not change the frames below. -/
-theorem belowU_append {ms : List SFrame} (h : ∀ w ∈ ms, isUnwind w = false) (ws : List SFrame) :
-    belowU (ms ++ ws) = belowU ws := by
-  induction ms with
-  | nil => rfl
-  | cons w ms ih =>
-    rw [List.cons_append, belowU_cons (h w (List.mem_cons_self ..))]
-    exact ih fun x hx => h x (List.mem_cons_of_mem _ hx)
-
-/-- The frames below unwindings of two stacks put together. -/
-theorem belowU_append_eq (ms ws : List SFrame) : belowU (ms ++ ws) = belowU ms ++ belowU ws := by
-  simp [belowU, List.flatMap_append]
-
-/-- The frames below the unwindings of a list are below the unwindings of a list that has
-each of its unwindings. -/
-theorem belowU_mono {L L' : List SFrame} (h : ∀ w ∈ L, w ∈ L' ∨ isUnwind w = false) {x : SFrame}
-    (hx : x ∈ belowU L) : x ∈ belowU L' := by
-  simp only [belowU, List.mem_flatMap] at hx ⊢
-  obtain ⟨w, hw, hx⟩ := hx
-  rcases h w hw with h | h
-  · exact ⟨w, h, hx⟩
-  · cases w <;> simp_all [isUnwind]
-
-theorem belowU_unwind_cons (fs : List SFrame) (ab : List Val) (after : After) (pre : Bool)
-    (kids : List Nat) (rest : List SFrame) :
-    belowU (.unwind fs ab after pre kids :: rest) = fs ++ belowU rest := by
-  simp [belowU]
-
-@[simp] theorem belowU_code (f : Frame) (ws : List SFrame) : belowU (.code f :: ws) = belowU ws :=
-  belowU_cons rfl ws
-
-/-- A stack with no unwinding has no frame below an unwinding. -/
-theorem belowU_of_noUnwind {ws : List SFrame} (h : ∀ w ∈ ws, isUnwind w = false) :
-    belowU ws = [] := by
-  induction ws with
-  | nil => rfl
-  | cons w ws ih =>
-    rw [belowU_cons (h w (List.mem_cons_self ..))]
-    exact ih fun x hx => h x (List.mem_cons_of_mem _ hx)
-
-@[simp] theorem hidFrames_setFrames (s : State) (w : List SFrame) :
-    hidFrames { s with frames := w } = belowU (contFrames s) ++ (taskFrames s ++ belowU w) := rfl
-
-theorem withTop_frames_tail (s : State) (f : Frame) :
-    (∃ g ws, s.frames = .code g :: ws ∧ (withTop s f).frames = .code f :: ws) ∨
-      (withTop s f).frames = s.frames := by
-  unfold withTop
-  split
-  · next g ws h => exact .inl ⟨g, ws, h, rfl⟩
-  · exact .inr rfl
-
-theorem hidFrames_withTop (s : State) (f : Frame) : hidFrames (withTop s f) = hidFrames s := by
-  unfold hidFrames
-  rw [taskFrames_withTop, show contFrames (withTop s f) = contFrames s by
-    unfold withTop; split <;> rfl]
-  rcases withTop_frames_tail s f with ⟨g, ws, h, h'⟩ | h
-  · rw [h, h', belowU_code, belowU_code]
-  · rw [h]
-
-/-- The frames of the other tasks and below the first unwinding stay the same (M10,
-U5f.2): the default proof for the state changes of the frame lemmas. `Own.lean` adds
-rules. -/
+/-- The frames of the other tasks stay the same (M10): the default proof for the state
+changes of the frame lemmas. `Own.lean` adds rules. -/
 syntax "tasks_eq" : tactic
 macro_rules
   | `(tactic| tasks_eq) => `(tactic| first
     | rfl
-    | (simp only [taskFrames_withTop, hidFrames_withTop]; done)
-    | (simp only [hidFrames, taskFrames_withTop, taskFrames_setFrames, belowU_code]; done)
-    | simp_all [taskFrames_withTop, hidFrames_withTop, hidFrames, belowU_code])
-
-theorem belowU_withTop (s : State) (f : Frame) : belowU (withTop s f).frames = belowU s.frames := by
-  rcases withTop_frames_tail s f with ⟨g, ws, h, h'⟩ | h
-  · rw [h, h', belowU_code, belowU_code]
-  · rw [h]
-
-/-- The frames below the first unwinding stay the same (U5f.2): the default proof. -/
-syntax "below_eq" : tactic
-macro_rules
-  | `(tactic| below_eq) => `(tactic| first
-    | rfl
-    | (simp only [belowU_withTop, belowU_code]; done)
-    | (simp_all [belowU_withTop, belowU_code, belowU_cons, isUnwind]; done)
-    | (simp_all [belowU]; done))
+    | (simp only [taskFrames_withTop]; done)
+    | simp_all [taskFrames_withTop])
 
 /-- The frames that do not run now: the frames of the continuations and of the other
 tasks. -/
-def parkFrames (s : State) : List SFrame := contFrames s ++ hidFrames s
+def parkFrames (s : State) : List SFrame := contFrames s ++ taskFrames s
 
 /-- With one task at index 0, which runs, no other task holds frames. -/
 theorem taskFrames_size_one {s : State} (h : s.tasks.size = 1) (hc : s.cur = 0) :
@@ -1011,73 +944,13 @@ theorem taskFrames_one {s : State} {t : Weft.Sem.Task} (h : s.tasks = #[t]) (hc 
     taskFrames s = [] := by
   unfold taskFrames; rw [h, hc]; rfl
 
-/-- The parked frames, with the frames below the first unwinding of the frames under the
-top frame (U5f.2): the list of `LinFoot`, which a change of the top frame keeps. -/
-def parkT (s : State) : List SFrame :=
-  contFrames s ++ (belowU (contFrames s) ++ (taskFrames s ++ belowU s.frames.tail))
-
-/-- Below a code frame on top, the parked frames are `parkT`. -/
-theorem parkT_eq {s : State} {f : Frame} {ws : List SFrame} (h : s.frames = .code f :: ws) :
-    parkT s = parkFrames s := by
-  unfold parkT parkFrames hidFrames; rw [h]; simp
-
-theorem hid_of_below {s : State} {w : SFrame} (h : w ∈ belowU s.frames) : w ∈ hidFrames s :=
-  List.mem_append_right _ (List.mem_append_right _ h)
-
-theorem hid_of_contB {s : State} {w : SFrame} (h : w ∈ belowU (contFrames s)) : w ∈ hidFrames s :=
-  List.mem_append_left _ h
-
-theorem hid_of_task {s : State} {w : SFrame} (h : w ∈ taskFrames s) : w ∈ hidFrames s :=
-  List.mem_append_right _ (List.mem_append_left _ h)
-
-theorem park_of_hid {s : State} {w : SFrame} (h : w ∈ hidFrames s) : w ∈ parkFrames s :=
-  List.mem_append_right _ h
-
-/-- A hidden frame is held by an unwinding of a continuation, is a frame of another task,
-or is held by an unwinding of the stack. -/
-theorem mem_hid {s : State} {w : SFrame} :
-    w ∈ hidFrames s ↔ w ∈ belowU (contFrames s) ∨ w ∈ taskFrames s ∨ w ∈ belowU s.frames := by
-  simp [hidFrames, List.mem_append]
-
-/-- A hidden frame of a state whose continuation frames and stack are among those of `t`
-(or are no unwinding) and whose other tasks are those of `t` is a hidden frame of `t`. -/
-theorem hid_sub {s t : State}
-    (hc : ∀ w ∈ contFrames s ++ s.frames, w ∈ contFrames t ++ t.frames ∨ isUnwind w = false)
-    (ht : taskFrames s = taskFrames t) {w : SFrame} (hw : w ∈ hidFrames s) : w ∈ hidFrames t := by
-  have hb : ∀ x ∈ belowU (contFrames s ++ s.frames), x ∈ hidFrames t := fun x hx => by
-    have h2 := belowU_mono (L' := contFrames t ++ t.frames) hc hx
-    rw [belowU_append_eq] at h2
-    rcases List.mem_append.mp h2 with h2 | h2
-    · exact hid_of_contB h2
-    · exact hid_of_below h2
-  rcases mem_hid.mp hw with hw | hw | hw
-  · exact hb w (by rw [belowU_append_eq]; exact List.mem_append_left _ hw)
-  · exact hid_of_task (ht ▸ hw)
-  · exact hb w (by rw [belowU_append_eq]; exact List.mem_append_right _ hw)
-
-/-- The same for the parked frames, with the same continuations. -/
-theorem park_sub {s t : State} (hc : contFrames s = contFrames t)
-    (hf : ∀ w ∈ s.frames, w ∈ t.frames ∨ isUnwind w = false)
-    (ht : taskFrames s = taskFrames t) {w : SFrame} (hw : w ∈ parkFrames s) : w ∈ parkFrames t := by
-  rcases List.mem_append.mp hw with hw | hw
-  · exact List.mem_append_left _ (hc ▸ hw)
-  · refine park_of_hid (hid_sub (fun x hx => ?_) ht hw)
-    rcases List.mem_append.mp hx with hx | hx
-    · exact .inl (List.mem_append_left _ (hc ▸ hx))
-    · exact (hf x hx).imp (List.mem_append_right _) id
-
 theorem park_of_cont {s : State} {w : SFrame} (h : w ∈ contFrames s) : w ∈ parkFrames s :=
   List.mem_append_left _ h
 
 /-- With no frames of other tasks, the parked frames are the frames of the
 continuations. -/
-theorem park_eq {s : State} (h : hidFrames s = []) : parkFrames s = contFrames s := by
+theorem park_eq {s : State} (h : taskFrames s = []) : parkFrames s = contFrames s := by
   rw [parkFrames, h, List.append_nil]
-
-/-- With no frames of other tasks and no unwinding on the stack, no frame is hidden. -/
-theorem hid_nil {s : State} (hc : contFrames s = []) (h : taskFrames s = [])
-    (hn : ∀ w ∈ s.frames, isUnwind w = false) : hidFrames s = [] := by
-  rw [hidFrames, hc, h, belowU_of_noUnwind hn]; rfl
 
 /-- A continuation keeps its frames and its kind; its state stays, or a continuation
 that is not fresh is dropped (M9: the end of a clause). -/
@@ -1138,18 +1011,8 @@ theorem ContsSame.frames {s s' : State} (h : ContsSame s s') : contFrames s' = c
 
 /-- States with the same continuations and other tasks up to `ContsSame` have the same
 parked frames. -/
-theorem ContsSame.park {s s' : State} (h : ContsSame s s')
-    (hb : belowU s'.frames = belowU s.frames := by below_eq) : parkFrames s' = parkFrames s := by
-  unfold parkFrames hidFrames; rw [h.frames, h.2.2, hb]
-
-theorem ContsSame.hid {s s' : State} (h : ContsSame s s')
-    (hb : belowU s'.frames = belowU s.frames := by below_eq) : hidFrames s' = hidFrames s := by
-  unfold hidFrames; rw [h.frames, h.2.2, hb]
-
-/-- `parkT` reads the frames under the top frame. -/
-theorem ContsSame.parkT {s s' : State} (h : ContsSame s s') (ht : s'.frames.tail = s.frames.tail) :
-    parkT s' = parkT s := by
-  unfold Weft.Safety.parkT; rw [h.frames, h.2.2, ht]
+theorem ContsSame.park {s s' : State} (h : ContsSame s s') : parkFrames s' = parkFrames s := by
+  unfold parkFrames; rw [h.frames, h.2.2]
 
 /-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
 frame of a continuation (M9). -/

@@ -419,7 +419,7 @@ theorem consume_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         refine .inr fun w hw l' b hb _ hnf _ hbn => ?_
         have hcb : IsCell s b := by
           obtain ⟨fs, hfs⟩ := hinv.top
-          rw [parkT_eq hfs, hfs] at hw
+          rw [hfs] at hw
           rcases List.mem_append.mp hw with hw | hw
           · exact .inl ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, l', hb⟩
           · exact .inr ⟨w, hw, l', hb⟩

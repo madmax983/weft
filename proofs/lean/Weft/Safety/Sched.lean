@@ -138,27 +138,12 @@ theorem FramesUS.lt {env : Env} {s : State} {W : List SFrame} (h : FramesUS env 
     exact lt_of_getElem? hv
   · rcases hm with ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩ <;> cases ha
 
-/-- The frames of `FramesUS` hold no unwinding. -/
-theorem FramesUS.below {env : Env} {s : State} {W : List SFrame} (h : FramesUS env s W) :
-    belowU W = [] := by
-  apply belowU_of_noUnwind
-  intro w hw
-  rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩ <;> rfl
-
-/-- A cell of a frame of the flat stack is a cell of the state. -/
-theorem isCell_of_flatU {s : State} {w : SFrame} (hw : w ∈ flatU s.frames) {l : LocalId}
-    {a : Addr} (ha : w.cellOf l = some a) : IsCell s a := by
-  rcases mem_flatU.mp hw with hw | ⟨fs, ds, x, p, xs, hu, hw⟩
-  · exact .inl ⟨w, hw, l, ha⟩
-  · exact .inr ⟨w, park_of_hid (hid_of_below (mem_belowU_of_unwind hu hw)), l, ha⟩
-
 /-- `FramesUS` and the facts that the scheduler gives back give `FramesU`. -/
 theorem FramesUS.toU {env : Env} {s : State} {W : List SFrame} (h : FramesUS env s W)
     (hsub : ∀ w ∈ W, w ∈ flatU s.frames) (hown : OwnInvF s) (hnf : NoFresh s)
     (hO : OthersF s) : FramesU env s W :=
-  ⟨own_subC hown rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => isCell_of_flatU (hsub w hw) hl)
-      (Nat.le_refl _) (contsSame_of_eq rfl)
-      (hb := fun _ ⟨w, hw, _⟩ => by rw [show belowU W = [] from h.below] at hw; cases hw),
+  ⟨own_subC hown rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hsub w hw, l, hl⟩) (Nat.le_refl _)
+      (contsSame_of_eq rfl),
     h.disj, h.each, hnf,
     Others.virt (s := s) (W := flatU s.frames) hO (fun w hw l a ha => ⟨w, hsub w hw, l, ha⟩) rfl rfl
       (Nat.le_refl _)⟩
@@ -198,7 +183,8 @@ theorem UnwInvRS.lt {env : Env} {after : After} {rest : List SFrame} {s : State}
     simp only [flatW, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hw
     rcases hw with (hw | rfl) | hw
     · exact hU.lt w (List.mem_append_left _ hw) l a ha
-    · cases ha
+    · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+      exact hU.lt w' (List.mem_append_left _ hw') l' a hl'
     · exact hU.lt w (List.mem_append_right _ hw) l a ha
   · have hr : flatU rest = rest := flatU_of_noUnwind (allCode_noU fun w hw =>
       hU.code w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
@@ -209,7 +195,8 @@ theorem UnwInvRS.lt {env : Env} {after : After} {rest : List SFrame} {s : State}
     rcases hw with rfl | (hw | rfl) | hw
     · exact hU.lt _ (List.mem_cons_self ..) l a ha
     · exact hU.lt w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)) l a ha
-    · cases ha
+    · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+      exact hU.lt w' (List.mem_cons_of_mem _ (List.mem_append_left _ hw')) l' a hl'
     · exact hU.lt w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)) l a ha
 
 theorem UnwTS.lt {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State} (h : UnwTS env tys B s) :
@@ -376,8 +363,7 @@ theorem UnwTH.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hrs := unwInvR_rest hU
   have hown : OwnInv (atG s g fs) :=
     own_subC (unwInvR_own hU) rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hrs w hw, l, hl⟩)
-      (Nat.le_refl _) (contsSame_of_eq rfl) (hb := fun _ h => noBelow_cell
-        (L := SFrame.code g :: fs) (by rw [belowU_code]; exact chain_belowU_nil _ _ hC) h)
+      (Nat.le_refl _) (contsSame_of_eq rfl)
   obtain ⟨hW', hC'⟩ := wc_move (S' := atG s g fs) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
     (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
   exact ⟨g, fs, b, hU.toS, hW', hat, hC', htm, hty, hnl⟩
@@ -395,7 +381,9 @@ theorem UnwTHS.toTH {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact ⟨g, fs, b, hU', hW', hat, hC', hks, htm, hty, hnl⟩
 
 /-- `OwnInvF` gives `OwnInv`: the cells of the frames are cells of the flat frames. -/
-theorem OwnInvF.toOwn {s : State} (h : OwnInvF s) : OwnInv s := h
+theorem OwnInvF.toOwn {s : State} (h : OwnInvF s) : OwnInv s :=
+  own_subC h rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, mem_flatU_self hw, l, hl⟩)
+    (Nat.le_refl _) (contsSame_of_eq rfl)
 
 /-- The frame rule for the stack of a task preempted in the unwinding of `UnwTH` (as
 `unwTS_sw`). The expired ids after the step were expired before it. -/
@@ -420,8 +408,7 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hown' : OwnInv (atG (swState s' i) g fs) :=
     own_subC (own_sw hi' hc' hown).toOwn rfl rfl rfl
       (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, by rw [hfr]; exact hrs w hw, l, hl⟩) (Nat.le_refl _)
-      (contsSame_of_eq rfl) (hb := fun _ h => noBelow_cell
-        (L := SFrame.code g :: fs) (by rw [belowU_code]; exact chain_belowU_nil _ _ hC) h)
+      (contsSame_of_eq rfl)
   have hh : ∀ w ∈ SFrame.code g :: fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps (atG (swState s i) g fs) (atG (swState s' i) g fs) a ∧
         (atG (swState s' i) g fs).kept.getD a false = (atG (swState s i) g fs).kept.getD a false ∧
@@ -519,7 +506,8 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
 /-- The frames of a stack in an unwinding, with the frames of the unwinding. -/
 theorem unwInvR_flat {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) :
-    ∃ W, FramesU env s W ∧ ∀ w ∈ flatU s.frames, w ∈ W ∨ isUnwind w = true := by
+    ∃ W, FramesU env s W ∧ ∀ w ∈ flatU s.frames, w ∈ W ∨
+      ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ∃ w' ∈ W, ∃ l' : LocalId, w'.cellOf l' = some a := by
   obtain ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩ := h
   · have hc := hU.code
     have hr : flatU rest = rest :=
@@ -532,7 +520,9 @@ theorem unwInvR_flat {env : Env} {after : After} {rest : List SFrame} {s : State
       or_false] at hw
     rcases hw with (hw | rfl) | hw
     · exact .inl (List.mem_append_left _ hw)
-    · exact .inr rfl
+    · refine .inr fun l a ha => ?_
+      obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+      exact ⟨w', List.mem_append_left _ hw', l', hl'⟩
     · exact .inl (List.mem_append_right _ hw)
   · have hc := hU.code
     have hr : flatU rest = rest :=
@@ -547,24 +537,20 @@ theorem unwInvR_flat {env : Env} {after : After} {rest : List SFrame} {s : State
     rcases hw with rfl | (hw | rfl) | hw
     · exact .inl (List.mem_cons_self ..)
     · exact .inl (List.mem_cons_of_mem _ (List.mem_append_left _ hw))
-    · exact .inr rfl
+    · refine .inr fun l a ha => ?_
+      obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+      exact ⟨w', List.mem_cons_of_mem _ (List.mem_append_left _ hw'), l', hl'⟩
     · exact .inl (List.mem_cons_of_mem _ (List.mem_append_right _ hw))
-
-theorem unwind_cellOf {w : SFrame} (hw : isUnwind w = true) (l : LocalId) : w.cellOf l = none := by
-  cases w <;> first | rfl | simp [isUnwind] at hw
 
 /-- In an unwinding, `OwnInv` holds with the frames of the unwinding. -/
 theorem unwInvR_ownF {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) : OwnInvF s := by
   obtain ⟨W, hU, hsub⟩ := unwInvR_flat h
-  refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
-    (Nat.le_refl _) (contsSame_of_eq rfl) (hb := fun x ⟨w, hw, l, hl⟩ => .inl ⟨w, ?_, l, hl⟩)
-  · rcases hsub w (mem_flatU_self hw) with hw | hw
-    · exact hw
-    · rw [unwind_cellOf hw] at hl; cases hl
-  · rcases hsub w (mem_flatU_of_belowU hw) with hw | hw
-    · exact hw
-    · rw [unwind_cellOf hw] at hl; cases hl
+  refine own_subC hU.own rfl rfl rfl (fun x ⟨w, hw, l, hl⟩ => .inl ?_)
+    (Nat.le_refl _) (contsSame_of_eq rfl)
+  rcases hsub w hw with hw | hw
+  · exact ⟨w, hw, l, hl⟩
+  · exact hw l x hl
 
 /-- In an unwinding, `Others` holds with the frames of the unwinding. -/
 theorem unwInvR_othersF {env : Env} {after : After} {rest : List SFrame} {s : State}
@@ -574,7 +560,7 @@ theorem unwInvR_othersF {env : Env} {after : After} {rest : List SFrame} {s : St
     (Nat.le_refl _)
   rcases hsub w hw with hw | hw
   · exact ⟨w, hw, l, ha⟩
-  · rw [unwind_cellOf hw] at ha; cases ha
+  · exact hw l a ha
 
 /-- A stack with `StackInv` has the ownership invariant, and the `kept` table has no
 more entries than the heap. -/

@@ -2771,19 +2771,23 @@ the design notes for the rest of stage U above. Steps:
   shape, the result is the unit), `unwL` allows a linear local whose type passes it.
   Mutations for each check.
 
-**As built (U5f.2a, hidden frames).** The frames that an unwinding holds are cells of the
-state. `belowU ws` is the list of the frames inside the unwinding frames of `ws`.
-`hidFrames s` is `belowU` of the continuation frames, the frames of the other tasks, and
-`belowU` of the stack. `parkFrames s` is the continuation frames and `hidFrames s`, so
-`IsCell` and `OwnInv` count the cells of the frames inside an unwinding. `LinFoot` reads
-`parkT s` (the same list with `belowU` of the frames below the top), so the keeps of a
-chain step keep these cells. `Others` and `OthersKept` stay on the frames of the other
-tasks: the frames inside an unwinding can share lent cells with the frames below it, so
-they are not disjoint from the stack. `lt_park` takes the size facts of the frames inside
-an unwinding (`chain_below_lt`). `OwnInvF` and `IsCellF` are now `OwnInv` and `IsCell`.
+**As built (U5f.2a, cells of an unwinding).** A first try (commit b82f49ab, reverted)
+added the frames inside unwindings to the parked frames (`hidFrames`). It was not enough:
+`Disj`, `Others` and the keep hypotheses of `chain_keep` read only the frames of the stack,
+so each of them needed the frames inside the unwindings too. The change that went in is
+smaller: an unwinding frame has the cells of the code frames inside it
+(`SFrame.cellOf (.unwind W ..) l` is the `l`-th cell of `W.flatMap innerCells`), and it owns
+each of them (`ownCell` is the same). So `IsCell`, `OwnInv`, `Disj`, `Others`, `Foot` and
+`chain_keep` count these cells with no new hypotheses. `cellOf_unwind_mem` and
+`cellOf_unwind_of_mem` go between a cell of the unwinding and a cell of a frame inside it.
+The lent cells of the frames inside an unwinding are cells of frames inside it too (an
+unwinding starts at a call or a mark, not at a scope body), so the unwinding can own all
+of them.
 
-**Design of U5f.2b (2026-12-19).** `Chain` gets an unwinding base. Its body refers to
-`Chain` again only on a suffix (structural recursion):
+**Design of U5f.2b (2026-12-19, with the cells of an unwinding above).** `Chain` gets an
+unwinding base. Its body refers to
+`Chain` again only on a suffix (structural recursion). The keeps of the frames inside the
+unwinding come from `chain_keep` as for any other frame of the chain:
 
 - `.unwind W [] after true [] :: .code g :: fs`: the base of an `on abort` code stack on
   an unwinding of `UnwD` or `UnwTH` kind. It holds `OnAbBase` (below) and `Waits g fs`,

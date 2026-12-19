@@ -289,12 +289,6 @@ def MarkList (s : State) (ms : List SFrame) : Prop :=
   ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
     (∃ sid, ms = [.scope sid]) ∨ ∃ id h, ms = [.timeout id h]
 
-/-- A mark list has no unwinding (U5f.2). -/
-theorem MarkList.noUnw {s : State} {ms : List SFrame} (h : MarkList s ms) :
-    ∀ w ∈ ms, isUnwind w = false := by
-  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩ <;>
-    simp [isUnwind]
-
 /-- The change of the timers when a value goes through the marks `ms` (U5a). -/
 def tmDelM : List SFrame → State → State
   | [.timeout id _], s => tmDel s id

@@ -226,7 +226,16 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     · intro w hw l a ha
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
-        · cases ha
+        · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+          rcases List.mem_cons.mp hw' with e | hw'
+          · rw [e, ← hx] at hl'
+            exact .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..),
+              l', hl'⟩
+          · rcases List.mem_append.mp hw' with hw' | hw'
+            · refine .inl ⟨w', ?_, l', hl'⟩
+              rw [hfr, hws]
+              exact List.mem_append_left _ (List.mem_cons_of_mem _ (List.mem_append_left _ hw'))
+            · rw [List.mem_singleton.mp hw'] at hl'; cases hl'
         · refine .inl ⟨w, ?_, l, ha⟩
           rw [hfr, hws]
           exact List.mem_append_left _ (List.mem_cons_of_mem _
@@ -399,7 +408,10 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha
       rcases List.mem_append.mp hw with hw | hw
-      · simp only [A, List.mem_singleton] at hw; subst hw; cases ha
+      · simp only [A, List.mem_singleton] at hw; subst hw
+        obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+        exact .inl ⟨w', List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hw'),
+          l', hl'⟩
       · exact .inl ⟨w, List.mem_append_right _ hw, l, ha⟩
     · -- The frames of the new unwinding are the frames below the old one.
       refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl hx)

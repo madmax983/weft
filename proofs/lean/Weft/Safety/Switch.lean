@@ -88,34 +88,15 @@ theorem swState_frames (s : State) {i : Nat} (hi : i ≠ s.cur) :
   rw [swTasks_get]
   simp [Ne.symm hi]
 
-/-- The flat stack and the parked frames: the frames that unwindings of the stack hold are
-frames of the flat stack (U5f.2). -/
-theorem mem_flat_park {s : State} {w : SFrame} :
-    w ∈ flatU s.frames ++ parkFrames s ↔
-      w ∈ flatU s.frames ∨ w ∈ contFrames s ∨ w ∈ belowU (contFrames s) ∨ w ∈ taskFrames s := by
-  unfold parkFrames
-  simp only [List.mem_append, mem_hid]
-  constructor
-  · rintro (h | h | h | h | h)
-    · exact .inl h
-    · exact .inr (.inl h)
-    · exact .inr (.inr (.inl h))
-    · exact .inr (.inr (.inr h))
-    · exact .inl (mem_flatU_of_belowU h)
-  · rintro (h | h | h | h)
-    · exact .inl h
-    · exact .inr (.inl h)
-    · exact .inr (.inr (.inl h))
-    · exact .inr (.inr (.inr (.inl h)))
-
 /-- The frames of `swState s i` and of its parked parts are the frames of `s` and of its
 parked parts. -/
 theorem mem_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size)
     {w : SFrame} : w ∈ flatU (swState s i).frames ++ parkFrames (swState s i) ↔
       w ∈ flatU s.frames ++ parkFrames s := by
   have hcf : contFrames (swState s i) = contFrames s := rfl
-  rw [mem_flat_park, mem_flat_park, hcf, swState_frames s hi]
-  simp only [mem_taskFrames]
+  unfold parkFrames
+  rw [hcf, swState_frames s hi]
+  simp only [List.mem_append, mem_taskFrames]
   have hsw : ∀ j, (swState s i).tasks[j]? =
       if s.cur = j then (s.tasks[j]?).map (fun x => { x with frames := s.frames }) else s.tasks[j]? :=
     swTasks_get s
@@ -123,40 +104,34 @@ theorem mem_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.si
   rw [hcur]
   obtain ⟨tc, htc⟩ : ∃ t, s.tasks[s.cur]? = some t := ⟨_, Array.getElem?_eq_getElem hc⟩
   constructor
-  · rintro (hw | hw | hw | ⟨j, hj, t, ht, hw⟩)
+  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩)
     · cases hti : s.tasks[i]? with
       | none => rw [hti] at hw; cases hw
-      | some t => rw [hti] at hw; exact .inr (.inr (.inr ⟨i, hi, t, hti, hw⟩))
+      | some t => rw [hti] at hw; exact .inr (.inr ⟨i, hi, t, hti, hw⟩)
     · exact .inr (.inl hw)
-    · exact .inr (.inr (.inl hw))
     · rw [hsw j] at ht
       by_cases e : s.cur = j
       · subst e
         simp only [↓reduceIte, htc, Option.map_some, Option.some.injEq] at ht
         subst ht; exact .inl hw
-      · simp only [e, ↓reduceIte] at ht; exact .inr (.inr (.inr ⟨j, Ne.symm e, t, ht, hw⟩))
-  · rintro (hw | hw | hw | ⟨j, hj, t, ht, hw⟩)
-    · refine .inr (.inr (.inr ⟨s.cur, Ne.symm hi, { tc with frames := s.frames }, ?_, hw⟩))
+      · simp only [e, ↓reduceIte] at ht; exact .inr (.inr ⟨j, Ne.symm e, t, ht, hw⟩)
+  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩)
+    · refine .inr (.inr ⟨s.cur, Ne.symm hi, { tc with frames := s.frames }, ?_, hw⟩)
       rw [hsw]; simp only [↓reduceIte, htc, Option.map_some]
     · exact .inr (.inl hw)
-    · exact .inr (.inr (.inl hw))
     · by_cases e : j = i
       · subst e; exact .inl (by rw [ht]; exact hw)
-      · refine .inr (.inr (.inr ⟨j, e, t, ?_, hw⟩))
+      · refine .inr (.inr ⟨j, e, t, ?_, hw⟩)
         rw [hsw]; simp only [Ne.symm hj, ↓reduceIte]; exact ht
 
 /-- The cells of a state with the frames of its unwindings (U5b.2a). -/
-def IsCellF (s : State) (a : Addr) : Prop := IsCell s a
+def IsCellF (s : State) (a : Addr) : Prop := IsCell { s with frames := flatU s.frames } a
 
 /-- `OwnInv` of the state with the frames of its unwindings (U5b.2a). -/
-def OwnInvF (s : State) : Prop := OwnInv s
+def OwnInvF (s : State) : Prop := OwnInv { s with frames := flatU s.frames }
 
-/-- The cells of the other tasks are addresses of the heap and no cells of the flat stack
-or of a continuation (U5b.2a; stated on its own since U5f.2, where `Others` also covers
-the frames that unwindings hold). -/
-def OthersF (s : State) : Prop :=
-  ∀ w ∈ taskFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-    a < s.heap.size ∧ ∀ w' ∈ flatU s.frames ++ contFrames s, ∀ l' : LocalId, w'.cellOf l' ≠ some a
+/-- `Others` of the state with the frames of its unwindings (U5b.2a). -/
+def OthersF (s : State) : Prop := Others { s with frames := flatU s.frames }
 
 /-- The cells of `swState s i` are the cells of `s`, with the frames of the
 unwindings. -/
@@ -168,13 +143,11 @@ theorem isCell_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks
       unfold IsCellF IsCell
       constructor
       · rintro (⟨w, hw, h⟩ | ⟨w, hw, h⟩)
-        · exact ⟨w, List.mem_append_left _ (mem_flatU_self hw), h⟩
+        · exact ⟨w, List.mem_append_left _ hw, h⟩
         · exact ⟨w, List.mem_append_right _ hw, h⟩
       · rintro ⟨w, hw, h⟩
         rcases List.mem_append.mp hw with hw | hw
-        · rcases mem_flatU.mp hw with hw | ⟨fs, ds, x, p, xs, hu, hwf⟩
-          · exact .inl ⟨w, hw, h⟩
-          · exact .inr ⟨w, park_of_hid (hid_of_below (mem_belowU_of_unwind hu hwf)), h⟩
+        · exact .inl ⟨w, hw, h⟩
         · exact .inr ⟨w, hw, h⟩
   rw [h, h]
   constructor
@@ -192,10 +165,14 @@ theorem stackInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inl ⟨f, rfl⟩
   · exact chain_code ws f.body f.henv hc w hw
 
-theorem IsCell.toF {s : State} {a : Addr} (h : IsCell s a) : IsCellF s a := h
+theorem IsCell.toF {s : State} {a : Addr} (h : IsCell s a) : IsCellF s a := by
+  rcases h with ⟨w, hw, h⟩ | h
+  · exact .inl ⟨w, mem_flatU_self hw, h⟩
+  · exact .inr h
 
 theorem IsCellF.of_noUnwind {s : State} {a : Addr} (h : IsCellF s a)
-    (_hn : ∀ w ∈ s.frames, isUnwind w = false) : IsCell s a := h
+    (hn : ∀ w ∈ s.frames, isUnwind w = false) : IsCell s a := by
+  unfold IsCellF at h; rw [flatU_of_noUnwind hn] at h; exact h
 
 /-- `OwnInvF` of `s` gives `OwnInvF` of `swState s i`: the cells are the same. -/
 theorem own_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size)
@@ -203,11 +180,13 @@ theorem own_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.si
   own_cells h rfl rfl rfl (fun _ ha => .inl ((isCell_sw hi hc).mp ha)) (Nat.le_refl _)
 
 /-- With no unwinding on the stack, `OwnInvF` is `OwnInv`. -/
-theorem OwnInvF.of_noUnwind {s : State} (h : OwnInvF s) (_hn : ∀ w ∈ s.frames, isUnwind w = false) :
-    OwnInv s := h
+theorem OwnInvF.of_noUnwind {s : State} (h : OwnInvF s) (hn : ∀ w ∈ s.frames, isUnwind w = false) :
+    OwnInv s := by
+  unfold OwnInvF at h; rw [flatU_of_noUnwind hn] at h; exact h
 
-theorem OwnInvF.of_own {s : State} (h : OwnInv s) (_hn : ∀ w ∈ s.frames, isUnwind w = false) :
-    OwnInvF s := h
+theorem OwnInvF.of_own {s : State} (h : OwnInv s) (hn : ∀ w ∈ s.frames, isUnwind w = false) :
+    OwnInvF s := by
+  unfold OwnInvF; rw [flatU_of_noUnwind hn]; exact h
 
 /-- Code frames and marks have no unwinding. -/
 theorem allCode_noU {fs : List SFrame} (hc : AllCode fs) : ∀ w ∈ fs, isUnwind w = false := by
@@ -469,7 +448,8 @@ theorem Sep.othersF {s : State} (h : Sep s) (hc : contFrames s = []) : OthersF s
   have hw0 : w ∈ taskFrames s := hw
   obtain ⟨j, hj, hwj⟩ := mem_taskFrames_stackOf.mp hw0
   refine ⟨h.2.1 j hj w hwj l a ha, fun w' hw' l' ha' => ?_⟩
-  rw [hc, List.append_nil] at hw'
+  have hc' : contFrames { s with frames := flatU s.frames } = [] := hc
+  rw [hc', List.append_nil] at hw'
   have hw1 : w' ∈ flatU (StackOf s s.cur) := by rw [stackOf_cur]; exact hw'
   exact h.1 j s.cur hj w hwj w' hw1 l l' a ha ha'
 
@@ -485,9 +465,7 @@ theorem OthersF.others {s : State} (h : OthersF s) : Others s := by
 /-- With no unwinding on the stack, `Others` is `OthersF`. -/
 theorem Others.toF {s : State} (h : Others s) (hn : ∀ w ∈ s.frames, isUnwind w = false) :
     OthersF s := by
-  intro w hw l a ha
-  rw [flatU_of_noUnwind hn]
-  exact h w hw l a ha
+  unfold OthersF; rw [flatU_of_noUnwind hn]; exact h
 
 /-- With no frame in a continuation, `Sep` gives `Others`. -/
 theorem Sep.others {s : State} (h : Sep s) (hc : contFrames s = []) : Others s :=

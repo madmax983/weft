@@ -110,7 +110,7 @@ theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s
     · exact .inl e
     · refine .inr fun w hw l b hb hbs hnf hO => ?_
       rw [← hh]
-      exact hno w (by rw [ht, hcs.conts.parkT ht]; exact hw) l b hb (by rw [hh]; exact hbs) (fun l hl => hc ▸ hnf l (hle ▸ hl)) hO
+      exact hno w (by rw [ht, hcs.conts.park]; exact hw) l b hb (by rw [hh]; exact hbs) (fun l hl => hc ▸ hnf l (hle ▸ hl)) hO
 
 /-- A statement of the fragment has the footprint of its frame. -/
 theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)

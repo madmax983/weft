@@ -247,7 +247,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hx
+    · exact lt_park hnc hO hw hx
   refine safe_mono _ s _ _ (call_step_timeout (O := fun _ => False) env tys bd _ _ s f hat0 blk c0 i0
     hblk hc0 hi0 hend fn ty dv x ⟨l, #[]⟩ caps nn u hk d hd' hdb hi k hkd hkk hx hxp hfx hfree hux
     htx hkv hnv (fun src hs => by

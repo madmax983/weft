@@ -658,7 +658,8 @@ theorem ownedIn_of_lentIn : ∀ L : List SFrame, LentIn L → OwnedIn L
           obtain ⟨z, hz, l'', hz'⟩ := ih w hw l' a' hw'
           exact ⟨z, List.mem_cons_of_mem _ hz, l'', hz'⟩
         · exact ⟨.code g, List.mem_cons_self .., l,
-            ownCell_of_cellOf ha (fun f e => by cases e; exact hl)⟩
+            ownCell_of_cellOf ha (fun f e => by cases e; exact hl) ⟨g, rfl⟩⟩
+      | unwind W ab af p k => exact ⟨_, List.mem_cons_self .., l, ha⟩
       | _ => cases ha
     · obtain ⟨z, hz, l', hz'⟩ := ih y hy l a ha
       exact ⟨z, List.mem_cons_of_mem _ hz, l', hz'⟩
@@ -897,9 +898,8 @@ theorem waits_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, ?_⟩
   refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
-    (own_subC hown rfl rfl rfl (fun a ⟨w, hw, l, hl⟩ =>
+    (own_subC hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ =>
       (hsub w hw).elim (fun h => .inl ⟨w, h, l, hl⟩) (fun h => .inr ⟨w, park_of_cont h, l, hl⟩))
-      (hb := fun a h => isCell_below_sub (L := SFrame.code g :: _) hsub a h))
     (fun a hc => hkc a hc)
     (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
   · intro l' a ha
@@ -930,9 +930,8 @@ theorem parked_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, ?_⟩
   refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
-    (own_subC hown rfl rfl rfl (fun a ⟨w, hw, l, hl⟩ =>
+    (own_subC hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ =>
       (hsub w hw).elim (fun h => .inl ⟨w, h, l, hl⟩) (fun h => .inr ⟨w, park_of_cont h, l, hl⟩))
-      (hb := fun a h => isCell_below_sub (L := SFrame.code g :: _) hsub a h))
     (fun a hc => hkc a hc)
     (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
   · intro l' a ha
@@ -965,9 +964,8 @@ theorem waits_mono {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine inv_keepT (s' := { s with frames := .code g :: fs' }) hinv ⟨fs', rfl⟩
     (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) hinv.ksz
     (fun a ⟨w, hw, y, hy⟩ => ⟨w, hm w hw, y, hy⟩) (fun _ _ _ _ _ => keeps_of_eq rfl)
-    (own_subC hown rfl rfl rfl (fun a ⟨w, hw, l, hl⟩ =>
+    (own_subC hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ =>
       (hsub w hw).elim (fun h => .inl ⟨w, h, l, hl⟩) (fun h => .inr ⟨w, park_of_cont h, l, hl⟩))
-      (hb := fun a h => isCell_below_sub (L := SFrame.code g :: _) hsub a h))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _)
 
 /-- A mark keeps `MarkOk` when the next id does not get smaller. -/
@@ -1470,25 +1468,6 @@ theorem chain_lt {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId →
     exact addr_lt hinv ((cellOf_code g l a).mp ha)
   all_goals simp [SFrame.cellOf] at ha
 
-/-- The cells of the frames below an unwinding in a chain are addresses of the heap. -/
-theorem chain_below_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId) {he : HEnv}
-    (h : Chain env tys B ann s b he ws) :
-    ∀ w ∈ belowU ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
-  intro w hw
-  rw [belowU_of_noUnwind fun x hx => by
-    rcases chain_mem ws b he h x hx with ⟨g, fs, b', rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ |
-      ⟨k, rfl⟩ | ⟨k, th, rfl⟩ <;> rfl] at hw
-  cases hw
-
-/-- A chain holds no unwinding. -/
-theorem chain_belowU_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId) {he : HEnv}
-    (h : Chain env tys B ann s b he ws) : belowU ws = [] :=
-  belowU_of_noUnwind fun x hx => by
-    rcases chain_mem ws b he h x hx with ⟨g, fs, b', rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ |
-      ⟨k, rfl⟩ | ⟨k, th, rfl⟩ <;> rfl
-
 theorem frag_unique {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (b : BodyId) (bd : Body)
     (hB : B b) (hb : env.prog.bodies[b]? = some bd) :
@@ -1518,9 +1497,8 @@ theorem linKeep_below {f : Frame} {O : Addr → Prop} {s s1 s' : State} {ws : Li
   · exact ⟨oa, by rw [hl]; exact e⟩
   · exact absurd (by rw [cellId_some hv]; exact hn)
       (hno w (by
-        rw [hfr, parkT, List.tail_cons]
-        exact List.mem_append.mpr ((List.mem_append.mp hw).imp id
-          (fun h => List.mem_append_left _ h))) l b hb hbs hnf hO)
+        rw [hfr]
+        exact List.mem_append.mpr ((List.mem_append.mp hw).imp id park_of_cont)) l b hb hbs hnf hO)
 
 /-! ### The frames of the other tasks (M10 part 2)
 
@@ -1786,11 +1764,11 @@ theorem Others.step' {s s' : State} (h : Others s) (hk : OthersKept s s') (hs : 
 /-- With no frame in a continuation, a cell is a cell of a frame of the stack or of
 another task. -/
 theorem IsCell.frT {s : State} {a : Addr} (h : IsCell s a) (hnc : contFrames s = []) :
-    ∃ w ∈ s.frames ++ hidFrames s, ∃ l : LocalId, w.cellOf l = some a := by
+    ∃ w ∈ s.frames ++ taskFrames s, ∃ l : LocalId, w.cellOf l = some a := by
   rcases h with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
   · exact ⟨w, List.mem_append_left _ hw, l, hl⟩
   · rcases List.mem_append.mp hw with hw | hw
-    · simp [hnc] at hw
+    · rw [hnc] at hw; cases hw
     · exact ⟨w, List.mem_append_right _ hw, l, hl⟩
 
 /-- A cell of another task is no cell of a frame of the stack. -/
@@ -1804,30 +1782,15 @@ theorem others_nil {s : State} (h : taskFrames s = []) : Others s := by
 
 /-- With no frame in a continuation, a parked cell is a cell of another task: an address
 of the heap. -/
-theorem lt_park {s : State} (hnc : contFrames s = []) (hO : Others s)
-    (hbl : ∀ w ∈ belowU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-      a < s.heap.size) {w : SFrame}
+theorem lt_park {s : State} (hnc : contFrames s = []) (hO : Others s) {w : SFrame}
     (hw : w ∈ parkFrames s) {l : LocalId} {a : Addr} (ha : w.cellOf l = some a) :
     a < s.heap.size := by
   rcases List.mem_append.mp hw with hw | hw
-  · simp [hnc] at hw
-  · rcases mem_hid.mp hw with hw | hw | hw
-    · simp [hnc, belowU] at hw
-    · exact (hO w hw l a ha).1
-    · exact hbl w hw l a ha
-
-/-- A cell of a hidden frame is an address of the heap. -/
-theorem hid_lt {s : State} (hO : Others s)
-    (hb : ∀ w ∈ belowU (s.frames ++ contFrames s), ∀ (l : LocalId) (a : Addr),
-      w.cellOf l = some a → a < s.heap.size) {w : SFrame} (hw : w ∈ hidFrames s) {l : LocalId}
-    {a : Addr} (ha : w.cellOf l = some a) : a < s.heap.size := by
-  rcases mem_hid.mp hw with hw | hw | hw
-  · exact hb w (by rw [belowU_append_eq]; exact List.mem_append_right _ hw) l a ha
+  · rw [hnc] at hw; cases hw
   · exact (hO w hw l a ha).1
-  · exact hb w (by rw [belowU_append_eq]; exact List.mem_append_left _ hw) l a ha
 
 /-- A cell of another task is a cell of the state. -/
-theorem isCell_task {s : State} {w : SFrame} (hw : w ∈ hidFrames s)
+theorem isCell_task {s : State} {w : SFrame} (hw : w ∈ taskFrames s)
     {l : LocalId} {a : Addr} (ha : w.cellOf l = some a) : IsCell s a :=
   .inr ⟨w, List.mem_append_right _ hw, l, ha⟩
 
@@ -1860,7 +1823,7 @@ theorem othersKept_of_footP {s s1 s' : State} {f : Frame} {ws : List SFrame} {O 
   have hnf : ∀ l' : LocalId, f.cells[l']? ≠ some (some a) := fun l' hl' =>
     hno (.code f) (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) l'
       ((cellOf_code f l' a).mpr hl')
-  have hnO : ¬ O a := hOO a (isCell_task (hid_of_task hw) ha)
+  have hnO : ¬ O a := hOO a (isCell_task hw ha)
   obtain ⟨k1, k2, -⟩ := hft.2.1 a hlt (fun l _ => hnf l) hnO
   obtain ⟨e1, e2⟩ := hold a (Nat.lt_of_lt_of_le hlt hft.1) ⟨w, hw, l, ha⟩
   refine ⟨keeps_trans k1 (keeps_of_eq e1), e2.trans k2, ?_⟩
@@ -1869,10 +1832,7 @@ theorem othersKept_of_footP {s s1 s' : State} {f : Frame} {ws : List SFrame} {O 
   rcases hft.2.2.2.2 n oa e with e' | hno'
   · exact ⟨oa, by rw [hl]; exact e'⟩
   · exact absurd (by rw [cellId_some hv]; exact hn)
-      (hno' w (by
-        unfold parkT; rw [hfr, List.tail_cons]
-        exact List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ hw))))
-        l a ha hlt (fun l _ => hnf l) hnO)
+      (hno' w (List.mem_append_right _ (List.mem_append_right _ hw)) l a ha hlt (fun l _ => hnf l) hnO)
 
 theorem othersKept_of_foot {s s1 s' : State} {f : Frame} {ws : List SFrame} {O : Addr → Prop}
     (hfr : s.frames = .code f :: ws) (hO : Others s) (hOO : ∀ a, IsCell s a → ¬ O a)
@@ -2093,7 +2053,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hx
+    · exact lt_park hnc hO hw hx
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
   exact stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO
     (frag_unique hP f.body bd hB hb).1.entry
@@ -2274,13 +2234,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact hWlt w (List.mem_append_left _ hw') x a hx
     · rcases List.mem_append.mp hw with hw | hw
       · exact hWlt w (List.mem_append_right _ hw) x a hx
-      · refine hid_lt hO (fun w hw => ?_) hw hx
-        rw [hfr] at hw
-        have hw2 := belowU_mono (L' := SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs))
-          (fun w hw => (hWL w hw).elim (fun h => .inr (by rw [h]; rfl)) .inl)
-          (show w ∈ belowU (ws ++ contFrames s) by simpa using hw)
-        rw [belowU_code] at hw2
-        exact chain_below_lt _ f0.body hcq w hw2
+      · exact (hO w hw x a hx).1
   have hstep := stmt_at (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) env tys bd
     _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals
     (fun l caps hl j hj k b ps hek hrf hb' => by
@@ -2498,7 +2452,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hx
+    · exact lt_park hnc hO hw hx
   have hlite : (∃ d, env.prog.fns[fn]? = some d ∧ d.body = none) →
       f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) :=
     fun ⟨d0, hd0, hb0⟩ => entry_lite hP hB hb hblk (by omega)
@@ -2725,7 +2679,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hx
+    · exact lt_park hnc hO hw hx
   obtain ⟨nn, rfl, hproj, hfx, hix, hmv, hsrc, hkv, htx⟩ :=
     hP.callv f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 x args dest caps n u hk
   have hinv2 := hinv
@@ -3143,10 +3097,6 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The caller.
   obtain ⟨⟨hvg, hBg, hwog, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩, hcr⟩ := hc
-  have hhT : hidFrames s = taskFrames s := by
-    unfold hidFrames
-    rw [hnc, hfr, belowU_code, belowU_append hms.noUnw, belowU_code, chain_belowU_nil _ _ hcr]
-    simp [belowU]
   rw [he] at hb; cases hb
   obtain ⟨hug, hul, hn1, hn2, hedge⟩ := wterm_facts hwt
   -- The result: a value of the kind of the destination, or a `Vec`.
@@ -3215,17 +3165,17 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     · subst he'; exact hdf w hw bd.ret l' x (ownCell_code (hinv.notLent hfrag.uret) ha) hx
   have hgb := hnf (.code g) (List.mem_cons_self ..) l b ((cellOf_code g l b).mpr hbc)
   -- The same for the frames of the other tasks.
-  have hnfR : ∀ (w : SFrame), w ∈ (SFrame.code g :: rest) ++ hidFrames s → ∀ (l' : LocalId)
+  have hnfR : ∀ (w : SFrame), w ∈ (SFrame.code g :: rest) ++ taskFrames s → ∀ (l' : LocalId)
       (x : Addr), w.cellOf l' = some x → x ∉ ownList (storeCell s a .moved) bd f ∧ x ≠ a := by
     intro w hw l' x hx
     rcases List.mem_append.mp hw with hw | hw
     · exact hnf w hw l' x hx
     refine ⟨fun hm => ?_, fun he' => ?_⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
-      exact hO.not_frame (hhT ▸ hw) hx (by rw [hfr]; exact List.mem_cons_self ..) j
+      exact hO.not_frame hw hx (by rw [hfr]; exact List.mem_cons_self ..) j
         ((cellOf_code f j x).mpr hj)
     · subst he'
-      exact hO.not_frame (hhT ▸ hw) hx (by rw [hfr]; exact List.mem_cons_self ..) bd.ret
+      exact hO.not_frame hw hx (by rw [hfr]; exact List.mem_cons_self ..) bd.ret
         ((cellOf_code f _ x).mpr ha)
   -- The end of the callee drops its own cells: no cell of a frame below is one of
   -- them or one of their buffers.
@@ -3243,7 +3193,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hcs : ∀ w ∈ (SFrame.code g :: rest), ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       IsCell (storeCell s a .moved) x :=
     fun w hw l' x hx => .inl ⟨w, hsubm w hw, l', hx⟩
-  have hcsR : ∀ w ∈ (SFrame.code g :: rest) ++ hidFrames s, ∀ (l' : LocalId) (x : Addr),
+  have hcsR : ∀ w ∈ (SFrame.code g :: rest) ++ taskFrames s, ∀ (l' : LocalId) (x : Addr),
       w.cellOf l' = some x → IsCell (storeCell s a .moved) x := by
     intro w hw l' x hx
     rcases List.mem_append.mp hw with hw | hw
@@ -3296,14 +3246,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have htP : taskFrames P = taskFrames s := by
     show taskFrames (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)) = _
     rw [taskFrames_endState, taskFrames_storeCell]
-  have hhP : hidFrames P = hidFrames s := by
-    unfold hidFrames; rw [htP, hPf, hfr, belowU_code, belowU_code, belowU_append hms.noUnw,
-      belowU_code, hncP, hnc]
   have frR : ∀ x, IsCell P x →
-      ∃ w ∈ (SFrame.code g :: rest) ++ hidFrames s, ∃ l' : LocalId, w.cellOf l' = some x := by
+      ∃ w ∈ (SFrame.code g :: rest) ++ taskFrames s, ∃ l' : LocalId, w.cellOf l' = some x := by
     intro x hx
     have h := hx.frT hncP
-    rwa [hPf, hhP] at h
+    rwa [hPf, htP] at h
   have hPl : P.lins = s.lins := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).lins = _
     rw [lins_endState]; rfl
@@ -3449,7 +3396,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
         fun y hy => hown0.out a y hca (hbA ▸ hy)
       -- A buffer of `a` or of a cell of the caller (or below) keeps its value in `P`.
-      have hkeep : ∀ x, ¬ IsCell s x → (x ∈ bx ∨ ∃ w ∈ (SFrame.code g :: xs) ++ hidFrames s, ∃ (l' : LocalId)
+      have hkeep : ∀ x, ¬ IsCell s x → (x ∈ bx ∨ ∃ w ∈ (SFrame.code g :: xs) ++ taskFrames s, ∃ (l' : LocalId)
           (z : Addr), w.cellOf l' = some z ∧ x ∈ bufsAt s.heap z) → P.heap[x]? = s.heap[x]? := by
         intro x hxc hx
         refine hPh' x (fun hm => hxc ?_) (fun e => hxc (e ▸ hca)) fun y hy hya hm => ?_
@@ -3510,7 +3457,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hout : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false :=
         fun y hy => hown0.out a y hca (hbA ▸ hy)
       -- A buffer of `a` or of a cell of the caller (or below) keeps its value in `P`.
-      have hkeep : ∀ x, ¬ IsCell s x → (x ∈ bx ∨ ∃ w ∈ (SFrame.code g :: xs) ++ hidFrames s, ∃ (l' : LocalId)
+      have hkeep : ∀ x, ¬ IsCell s x → (x ∈ bx ∨ ∃ w ∈ (SFrame.code g :: xs) ++ taskFrames s, ∃ (l' : LocalId)
           (z : Addr), w.cellOf l' = some z ∧ x ∈ bufsAt s.heap z) → P.heap[x]? = s.heap[x]? := by
         intro x hxc hx
         refine hPh' x (fun hm => hxc ?_) (fun e => hxc (e ▸ hca)) fun y hy hya hm => ?_
@@ -3618,11 +3565,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS⟩, hmf⟩
-    · have hn := hnfR w (List.mem_append_right _ (hid_of_task hw)) l' x hx
+    · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
-      refine ⟨keeps_of_eq (hsh x hxb (.inr ⟨w, List.mem_append_right _ (hhP ▸ hid_of_task hw), l', hx⟩) hn.1 hn.2
-        (hcb x (hcsR w (List.mem_append_right _ (hid_of_task hw)) l' x hx))), by rw [hkept], ?_⟩
+      refine ⟨keeps_of_eq (hsh x hxb (.inr ⟨w, List.mem_append_right _ (htP ▸ hw), l', hx⟩) hn.1 hn.2
+        (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))), by rw [hkept], ?_⟩
       exact linKeepAt_of_eq (by rw [hli, ← hPl])
     · have hc' : contFrames s' = contFrames s := by rw [hcmC.frames]
       rw [hxs, hc'] at hw
@@ -3717,7 +3664,7 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hx
+    · exact lt_park hnc hO hw hx
   obtain ⟨hd', cb, capL, hh, hproj, hBc, hok, hro, hcls, -, hcret⟩ :=
     hP.handle f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 h dest n u hk
   obtain ⟨l, pj⟩ := dest
@@ -3796,11 +3743,10 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨keeps_of_eq e1, e2⟩) hks
       (by rw [hfr])
       (fun w hw l' b hb => keeps_of_eq (h4 b (hlt w (by rw [hfr] at hw; exact hw) l' b hb)).1)
-      (own_sub h1.own rfl rfl rfl (fun a ⟨w, hw, l', hl⟩ => by
+      (own_sub h1.own rfl rfl rfl fun a ⟨w, hw, l', hl⟩ => by
         rcases List.mem_cons.mp hw with rfl | hw
         · exact ⟨.code f1, hf1mem, l', hl⟩
         · exact ⟨w, hsub w hw, l', hl⟩)
-        (hb := fun a h => isCell_below_eq (by rw [h2]; simp [belowU]) h))
       (fun a hc => hcapk a hc)
       (fun _ _ _ => linKeepAt_of_eq h6)
     have h1'' := inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
@@ -3887,7 +3833,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hw with rfl | hw'
       · exact addr_lt hinv ((cellOf_code f x a).mp hx)
       · exact chain_lt _ f.body hc w hw' x a hx
-    · exact lt_park hnc hO (fun w hw => chain_below_lt _ f.body hc w (by rwa [hfr, belowU_code] at hw)) hw hx
+    · exact lt_park hnc hO hw hx
   obtain ⟨sd, cb, scL, hsd, hproj, hBc, hok, hro, hus⟩ :=
     hP.scope f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 sc dest n u hk
   have hlend : LendOk tys cb s f := lendOk_of_site hinv hvw.vals hus
@@ -3985,11 +3931,10 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨keeps_of_eq e1, e2⟩) hks
       (by rw [hfr])
       (fun w hw l' b hb => keeps_of_eq (h4 b (hlt w (by rw [hfr] at hw; exact hw) l' b hb)).1)
-      (own_sub h1.own rfl rfl rfl (fun a ⟨w, hw, l', hl⟩ => by
+      (own_sub h1.own rfl rfl rfl fun a ⟨w, hw, l', hl⟩ => by
         rcases List.mem_cons.mp hw with rfl | hw
         · exact ⟨.code f1, hf1mem, l', hl⟩
         · exact ⟨w, hsub w hw, l', hl⟩)
-        (hb := fun a h => isCell_below_eq (by rw [h2]; simp [belowU]) h))
       (fun a hc => hcapk a hc)
       (fun _ _ _ => linKeepAt_of_eq h6) (hct := by rw [hRc]; exact Nat.le_refl _) (hsc := hsco)
     exact inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
@@ -4608,13 +4553,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact hWlt w (List.mem_append_left _ hw') x a hx
     · rcases List.mem_append.mp hw with hw | hw
       · exact hWlt w (List.mem_append_right _ hw) x a hx
-      · refine hid_lt hO (fun w hw => ?_) hw hx
-        rw [hfr] at hw
-        have hw2 := belowU_mono (L' := SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs))
-          (fun w hw => (hWL w hw).elim (fun h => .inr (by rw [h]; rfl)) .inl)
-          (show w ∈ belowU (ws ++ contFrames s) by simpa using hw)
-        rw [belowU_code] at hw2
-        exact chain_below_lt _ f0.body hcq w hw2
+      · exact (hO w hw x a hx).1
   have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCell s a' ∧ a ∈ bufsAt s.heap a' := by
     rintro a hca ⟨a', ha', hm⟩
     exact (hinv.own.out a' a ha' hm).1 hca
@@ -4730,15 +4669,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inl ⟨w, by rw [hs1f, hws]; simp [h], x, hx⟩
     · rcases List.mem_append.mp hw with hw | hw
       · rw [h3cf] at hw; cases hw
-      · rcases mem_hid.mp hw with hw | hw | hw
-        · rw [h3cf] at hw; cases hw
-        · exact .inr ⟨w, park_of_hid (hid_of_task (by rw [_hcm1.conts.2.2, ← h3t]; exact hw)), x, hx⟩
-        · have e : belowU s3.frames = belowU (contFrames s1) ++ belowU s1.frames := by
-            rw [h3fr, hcfe1, hcf, hrf, hs1f, hws]; simp [belowU, List.flatMap_append]
-          rw [e] at hw
-          rcases List.mem_append.mp hw with hw | hw
-          · exact .inr ⟨w, park_of_hid (hid_of_contB hw), x, hx⟩
-          · exact .inr ⟨w, park_of_hid (hid_of_below hw), x, hx⟩
+      · exact .inr ⟨w, List.mem_append_right _ (by rw [_hcm1.conts.2.2, ← h3t]; exact hw), x, hx⟩
   have hks3 : s3.kept.size ≤ s3.heap.size := by rw [h3kept, h3heap]; exact hinv1.ksz
   have hct3 : s.conts.size ≤ s3.conts.size := Nat.le_of_eq h3csz.symm
   have hsc31 : ScopesKeep s1 s3 := by
@@ -4816,13 +4747,11 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun _ _ _ => ⟨keeps_of_eq (by show s3.heap[_]? = _; rw [h3heap]),
         by show s3.kept.getD _ _ = _; rw [h3kept]⟩) hks3
       (.of_eq (by rw [hs1f])) (fun _ _ _ _ _ => keeps_of_eq (by show s3.heap[_]? = _; rw [h3heap]))
-      (own_subC hown3 rfl rfl rfl (fun a ⟨w, hw, x, hx⟩ => .inl (by
+      (own_subC hown3 rfl rfl rfl fun a ⟨w, hw, x, hx⟩ => .inl (by
         rcases List.mem_cons.mp hw with rfl | hw
         · refine ⟨.code f1, by rw [h3fr]; simp, x, ?_⟩
           rw [cellOf_code] at hx ⊢; rw [hf1c]; exact hx
         · exact ⟨w, by rw [h3fr, ← hws]; simp [hw], x, hx⟩))
-        (hb := fun a ⟨w, hw, x, hx⟩ => isCell_below_sub (L := ws)
-          (fun w hw => .inl (by rw [h3fr, ← hws]; simp [hw])) a ⟨w, by simpa using hw, x, hx⟩))
       (fun _ hc => ⟨keeps_of_eq (by show s3.heap[_]? = _; rw [h3heap]),
         by show s3.capture.getD _ _ = _; rw [h3cap]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq h3lins) (by rw [h3csz, ← _hcm1.conts.size]; exact Nat.le_refl _)
