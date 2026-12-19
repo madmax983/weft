@@ -2771,6 +2771,36 @@ the design notes for the rest of stage U above. Steps:
   shape, the result is the unit), `unwL` allows a linear local whose type passes it.
   Mutations for each check.
 
+**As built (U5f.2a, hidden frames).** The frames that an unwinding holds are cells of the
+state. `belowU ws` is the list of the frames inside the unwinding frames of `ws`.
+`hidFrames s` is `belowU` of the continuation frames, the frames of the other tasks, and
+`belowU` of the stack. `parkFrames s` is the continuation frames and `hidFrames s`, so
+`IsCell` and `OwnInv` count the cells of the frames inside an unwinding. `LinFoot` reads
+`parkT s` (the same list with `belowU` of the frames below the top), so the keeps of a
+chain step keep these cells. `Others` and `OthersKept` stay on the frames of the other
+tasks: the frames inside an unwinding can share lent cells with the frames below it, so
+they are not disjoint from the stack. `lt_park` takes the size facts of the frames inside
+an unwinding (`chain_below_lt`). `OwnInvF` and `IsCellF` are now `OwnInv` and `IsCell`.
+
+**Design of U5f.2b (2026-12-19).** `Chain` gets an unwinding base. Its body refers to
+`Chain` again only on a suffix (structural recursion):
+
+- `.unwind W [] after true [] :: .code g :: fs`: the base of an `on abort` code stack on
+  an unwinding of `UnwD` or `UnwTH` kind. It holds `OnAbBase` (below) and `Waits g fs`,
+  `Chain g.body g.henv fs` and the facts of the kind (`AtTimeout g` and the rest of
+  `UnwTH`, or the pending result of `UnwD`).
+- `.unwind W [] after true [] :: rest`: the base on an unwinding of `UnwF` or `UnwT` kind
+  (the frames `rest` are light). It holds `OnAbBase` and the facts of the kind.
+
+`OnAbBase` has no `Chain`: the henv is `[]`, the body `b` is an `on abort` body of the
+fragment (one parameter of a linear shape with no id, result unit, no perform of `Fail`),
+and `FramesUS` of the frames `W ++ rest` in the virtual state with the unwinding on top
+(`atU`, as `atG` of `UnwTHS`). The keep of `FramesUS` under the keeps of a step is the
+frame rule of `unwTHS_sw`. The first cut has an empty abort list `[]` on the unwinding
+(one value for each `runOnAbort`); U5f.4 adds the list. `AllCode` gets the unwinding
+frame as a sixth case only through the base: the lemmas that read `AllCode` for
+"no unwinding on the stack" get the stack above the base.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
