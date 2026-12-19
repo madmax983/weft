@@ -1104,17 +1104,21 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // body (`resource_temporary` of program 125, W0503) from "accepted"
         // to "out": its error is at a node in no body. A read of a linear
         // value in another body (a closure body or a clause body) brought
-        // in 4 more.
+        // in 4 more. The floors were stale; the end of a value with no move
+        // at a node of the normal path, an overwrite in another body, a value
+        // of a frame around that a handled body only binds, an edge that
+        // acquires a value that is live at the join on another path, and the
+        // new cases of program 273 bring them to these counts.
         assert!(
-            inside >= 5451,
+            inside >= 5591,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5238,
+            accepted >= 5376,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 213,
+            rejected >= 215,
             "the coverage fell: {rejected} bodies rejected"
         );
         // The tokens (affine values and `once` values) moved 56 of the 61

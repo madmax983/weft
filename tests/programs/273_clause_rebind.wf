@@ -362,6 +362,36 @@ fn post_twice_moves() {
     handle Note { fn note(x) { resume(()); rollback(t) } } in { note_twice() }   //~ W0302
 }
 
+// Clean: the clause consumes `t` and gives it an empty value. The site
+// leaves `t`: it holds no linear value.
+fn empty_left() {
+    let t = Some(begin(1))
+    handle Note { fn note(x) { consume_option(t); t = None; resume(()) } } in { note(1) }
+}
+
+// Clean: `t` was `None`. The clause gives it a new value, and the site
+// consumes it.
+fn renew_from_none() {
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { consume_option(t); t = Some(begin(2)); resume(()) } } in { note(1) }
+    consume_option(t)
+}
+
+// Clean: `t` was `None`. The clause gives it an empty value again.
+fn empty_from_none() {
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { consume_option(t); t = None; resume(()) } } in { note(1) }
+}
+
+// Clean: the site moved `t`. The clause gives it a new value, and the site
+// consumes it.
+fn over_moved() {
+    let t = Some(begin(1))
+    consume_option(t)
+    handle Note { fn note(x) { t = Some(begin(3)); resume(()) } } in { note(1) }
+    consume_option(t)
+}
+
 fn main() {
     call_nested_moves()
     call_seq_moves()
@@ -380,4 +410,8 @@ fn main() {
     moved_or_empty(false)
     call_nested_seq()
     post_moves()
+    empty_left()
+    renew_from_none()
+    empty_from_none()
+    over_moved()
 }

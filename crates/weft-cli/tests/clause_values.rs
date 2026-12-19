@@ -21,6 +21,12 @@
 //! have a checker error (soundness). The test prints the count of programs
 //! that the checker rejects and that the oracle runs with no fault (false
 //! positives): that count need not be 0.
+//!
+//! A second test runs the proof certificates of track P on each case
+//! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
+//! A body with no proof whose function the checker accepts is in the
+//! soundness gap. The count of these bodies must not grow (`GAP_BODIES`).
+//! `CLAUSE_VALUES_GAP=1` prints each body of the gap with its reason.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -395,4 +401,101 @@ fn each_fault_of_a_clause_value_is_an_error() {
         holes.is_empty(),
         "the oracle faults, the checker accepts: {holes:?}"
     );
+}
+
+/// The most bodies of the cases that have no proof while the checker
+/// accepts their function (the soundness gap of track P,
+/// `weft_check::proof::GapClass`), at the last count. When a change closes
+/// a part of the gap, decrease the count.
+///
+/// The first count was 265 (each in `case` of a clean program): 111 with
+/// "an abort path that ends a linear value" (`unwound_at` at a node of the
+/// normal path), 105 with "a linear value that another body shares", 48
+/// with "a linear value of a handled body and its site" and one with "a
+/// value that a local handler spares". The changes of the effects mirror
+/// of `weft_sema::factgen::eff_embed` brought it to 2: two
+/// `seqfail` cases where the clause of `one` gives `t` a new value and the
+/// clause of `two` gives it an empty value, in a handled body that a
+/// clause of `Fail` stops (a linear value of a handled body and its site).
+const GAP_BODIES: usize = 2;
+
+/// The proof coverage of the cases: each body with no proof whose function
+/// the checker accepts is in the gap. The count must not grow.
+#[test]
+fn the_proof_gap_of_the_clause_values_does_not_grow() {
+    use weft_check::proof::coverage;
+    let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
+    let all: Vec<Case> = cases()
+        .into_iter()
+        .filter(|c| c.name.contains(&only))
+        .collect();
+    // For each case: the gap bodies, as (function, body, reason).
+    let results: Vec<(String, Vec<String>)> = std::thread::scope(|s| {
+        let mut hs = Vec::new();
+        for ch in all.chunks(all.len().div_ceil(4)) {
+            hs.push(s.spawn(move || {
+                ch.iter()
+                    .map(|c| {
+                        let src = format!("{}{}", c.src, main_of(c, "case(true, true)"));
+                        let checked = weft_check::check_source(
+                            "case.wf",
+                            &src,
+                            weft_sema::Options::from_markers(&src),
+                        );
+                        let cov = coverage(&checked);
+                        let mut gap = Vec::new();
+                        for (j, k, class) in cov.classes(&checked) {
+                            if !class.is_gap() {
+                                continue;
+                            }
+                            let f = &cov.functions[j];
+                            let why = f.bodies[k]
+                                .unproved()
+                                .map(|(cert, u)| {
+                                    format!("{} {}: {}", cert.name(), u.kind(), u.reason())
+                                })
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            gap.push(format!("{} {k} [{}] {why}", f.name, class_tag(class)));
+                        }
+                        (c.name.clone(), gap)
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    let mut reasons: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut gap = 0;
+    for (name, bodies) in &results {
+        for b in bodies {
+            gap += 1;
+            let why = b.split_once("] ").map_or(b.as_str(), |(_, w)| w);
+            *reasons.entry(why.to_string()).or_default() += 1;
+            if std::env::var_os("CLAUSE_VALUES_GAP").is_some() {
+                eprintln!("gap: {name}: {b}");
+            }
+        }
+    }
+    let mut top: Vec<_> = reasons.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    eprintln!(
+        "clause values: {} programs, soundness gap: {gap} bodies",
+        results.len()
+    );
+    for (r, n) in &top {
+        eprintln!("  {n:5} {r}");
+    }
+    assert!(
+        gap <= GAP_BODIES,
+        "the soundness gap of the clause values grows: {gap}, at most {GAP_BODIES}"
+    );
+}
+
+/// A short name of a gap class.
+const fn class_tag(class: weft_check::proof::GapClass) -> &'static str {
+    match class {
+        weft_check::proof::GapClass::ProgramClean => "clean",
+        _ => "fn clean",
+    }
 }

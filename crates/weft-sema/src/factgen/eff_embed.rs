@@ -272,8 +272,27 @@ pub fn eff_mirrors(
             // the handlers whose clauses only resume get frames of their
             // own, so a suspension to such a handler does not reach the
             // frames outside it.
-            match one_body(p, f, &ix, &body, &nodes, &cfg, false) {
-                Err(SPARED) => one_body(p, f, &ix, &body, &nodes, &cfg, true),
+            // Last, a value of the frame of a node that a local handler
+            // spares there gets no frame of its own: the mirror counts it
+            // at the suspension.
+            let run = |unw: bool, used: &mut bool| {
+                let one = |near: bool, loose: bool, used: &mut bool| {
+                    one_body(p, f, &ix, (&body, &nodes, &cfg), (near, unw, loose), used)
+                };
+                match one(false, false, used) {
+                    Err(SPARED) => match one(true, false, used) {
+                        Err(why) => one(false, true, used).map_err(|_| why),
+                        r => r,
+                    },
+                    r => r,
+                }
+            };
+            // A value that a node of a handled body ends with no move moves
+            // into that body. If the body is then out, the glue tries again
+            // with no such move.
+            let mut used = false;
+            match run(true, &mut used) {
+                Err(_) if used => run(false, &mut used),
                 r => r,
             }
         };
@@ -810,6 +829,11 @@ struct Frame {
     slot_of: BTreeMap<usize, usize>,
     /// The capabilities of the frame.
     env: Vec<Tok>,
+    /// For a node of the frame with a `handle` of a handled body: the
+    /// linear values of the frame that only a node inside the handled body
+    /// binds (a clause that a callee runs there binds a value of the site).
+    /// The chain acquires them after the call of the handled body.
+    lifts: BTreeMap<usize, Vec<usize>>,
 }
 
 impl Frame {
@@ -908,6 +932,7 @@ fn frames(
         params: Vec::new(),
         slot_of: BTreeMap::new(),
         env: Vec::new(),
+        lifts: BTreeMap::new(),
     }];
     for &s in isl {
         let site = cfg.sites.get(s).ok_or("a site out of range")?;
@@ -920,6 +945,7 @@ fn frames(
             params: Vec::new(),
             slot_of: BTreeMap::new(),
             env: Vec::new(),
+            lifts: BTreeMap::new(),
         });
     }
     for &n in nodes {
@@ -1106,10 +1132,9 @@ fn one_body(
     p: &weft_ir::Program,
     f: &FnFacts,
     ix: &Index,
-    body: &Body,
-    nodes: &[usize],
-    cfg: &Cfg,
-    near: bool,
+    (body, nodes, cfg): (&Body, &[usize], &Cfg),
+    (near, unw, loose): (bool, bool, bool),
+    used: &mut bool,
 ) -> Result<EffMirror, Out> {
     let in_body: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     // The sites of the island.
@@ -1173,6 +1198,7 @@ fn one_body(
     // move into it gives the value to the caller or to the `handle`).
     let mut home: BTreeMap<usize, usize> = BTreeMap::new();
     let mut own: Vec<Vec<usize>> = vec![Vec::new(); nf];
+    let mut lifts: Vec<BTreeMap<usize, Vec<usize>>> = vec![BTreeMap::new(); nf];
     for fi in 0..nf {
         let result: &[usize] = match site(fi) {
             Some(s) => &s.result,
@@ -1182,6 +1208,22 @@ fn one_body(
         for &n in fs.list.get(fi).map_or(&[][..], |fr| fr.nodes.as_slice()) {
             vars.extend(at(&ix.rebound, n).iter().chain(at(&ix.overwrites, n)));
         }
+        let made_here: BTreeSet<usize> = vars.iter().copied().collect();
+        // The values that a node of the frame makes live (a binding of an
+        // empty value, such as `None`, does not).
+        let live_here: BTreeSet<usize> = fs
+            .list
+            .get(fi)
+            .map_or(&[][..], |fr| fr.nodes.as_slice())
+            .iter()
+            .flat_map(|&n| {
+                at(&ix.rebound, n)
+                    .iter()
+                    .filter(move |v| !at(&ix.empty, n).contains(v))
+                    .chain(at(&ix.overwrites, n))
+            })
+            .copied()
+            .collect();
         for c in 1..nf {
             if fs.list.get(c).is_some_and(|fr| fr.parent == fi) {
                 vars.extend(site(c).map_or(&[][..], |s| s.abort_makes.as_slice()));
@@ -1198,7 +1240,41 @@ fn one_body(
                 return Err("a linear value whose flags depend on a type parameter");
             }
             match home.get(&v) {
-                Some(&h) if h != fi => return Err("a linear value of a handled body and its site"),
+                Some(&h) if h != fi && made_here.contains(&v) && fs.inside(fi, h) => {
+                    // A value of a frame around that a node of this handled
+                    // body only binds (no move, no end): the frame around
+                    // gets the value at the `handle` of the handled body
+                    // inside it. If the check fails on the mirror, the body
+                    // is out with the reason of before.
+                    // Only empty values: the frame around needs no value at
+                    // the `handle`.
+                    if !live_here.contains(&v) {
+                        relaxed.get_or_insert(HANDLED);
+                        continue;
+                    }
+                    let ends = f.moved_at.iter().chain(&f.unwound_at).any(|&(x, n)| {
+                        x.index() == v && fs.at(n.index()).is_some_and(|g| fs.inside(g, fi))
+                    });
+                    if ends {
+                        return Err(HANDLED);
+                    }
+                    let mut g = fi;
+                    while let Some(fr) = fs.list.get(g) {
+                        if fr.parent == h || g == 0 {
+                            break;
+                        }
+                        g = fr.parent;
+                    }
+                    let main = site(g).ok_or(HANDLED)?.main;
+                    if let Some(l) = lifts.get_mut(h) {
+                        let row: &mut Vec<usize> = l.entry(main).or_default();
+                        if !row.contains(&v) {
+                            row.push(v);
+                        }
+                    }
+                    relaxed.get_or_insert(HANDLED);
+                }
+                Some(&h) if h != fi => return Err(HANDLED),
                 Some(_) => {}
                 None => {
                     home.insert(v, fi);
@@ -1208,6 +1284,9 @@ fn one_body(
                 }
             }
         }
+    }
+    for (fr, l) in fs.list.iter_mut().zip(lifts) {
+        fr.lifts = l;
     }
     // A linear value of a frame is local to it and to the handled bodies
     // inside it: a clause that sets a variable of the body around it (a
@@ -1257,6 +1336,7 @@ fn one_body(
     };
     let mut moved_any = false;
     let mut rebound_any = false;
+    let mut over_any = false;
     let outside = f
         .rebound_at
         .iter()
@@ -1271,7 +1351,14 @@ fn one_body(
             rebound_any |= other;
             !copied && !other
         })
-        .chain(&f.overwrites)
+        // An overwrite in another body (the node that runs a clause that
+        // binds the value again on some paths) is a fact of that body, as
+        // a binding there is.
+        .chain(f.overwrites.iter().filter(|&&(v, n)| {
+            let other = moved_elsewhere(v.index(), n.index());
+            over_any |= other;
+            !other
+        }))
         .chain(f.moved_at.iter().filter(|&&(v, n)| {
             let other = moved_elsewhere(v.index(), n.index());
             moved_any |= other;
@@ -1297,7 +1384,7 @@ fn one_body(
     if outside || used_outside {
         return Err(SHARED);
     }
-    if copied_any || used_elsewhere || moved_any || rebound_any {
+    if copied_any || used_elsewhere || moved_any || rebound_any || over_any {
         relaxed = Some(SHARED);
     }
     // The slots: the values that a `handle` moves into the handled body
@@ -1313,12 +1400,19 @@ fn one_body(
                 .map(|fr| fr.slot_of.keys().copied().collect())
                 .unwrap_or_default();
             for v in up {
+                // With `unw`, a value that a node of the handled body ends
+                // with no move (`unwound_at` on the normal path) moves into
+                // it too.
+                let inside = |n: NodeId| fs.at(n.index()).is_some_and(|g| fs.inside(g, fi));
                 let moved = f.moved_at.iter().any(|&(x, n)| {
-                    x.index() == v
-                        && fs.at(n.index()).is_some_and(|g| fs.inside(g, fi))
-                        && !at(&ix.rest, n.index()).contains(&v)
+                    x.index() == v && inside(n) && !at(&ix.rest, n.index()).contains(&v)
                 });
-                if moved {
+                let unwound = unw
+                    && f.unwound_at
+                        .iter()
+                        .any(|&(x, n)| x.index() == v && inside(n) && !flag(&cfg.abort, n.index()));
+                *used |= unwound && !moved;
+                if moved || unwound {
                     params.push(v);
                 }
             }
@@ -1368,6 +1462,7 @@ fn one_body(
     // fragment.
     let near_of = near_caps(p, f, cfg, &fs);
     let mut ups: BTreeMap<usize, BTreeSet<Tok>> = BTreeMap::new();
+    let mut spared_here = false;
     let mut cancels: BTreeSet<usize> = BTreeSet::new();
     for &n in nodes {
         let fi = fs.at(n).ok_or("a node out of the body")?;
@@ -1400,8 +1495,17 @@ fn one_body(
                 return Err("a resume in a handled body");
             }
         }
+        // A linear value that ends at a node of the body with no move
+        // (`unwound_at`): the runs of the clauses at the node move it and
+        // give the variable an empty value (`factgen::handlers`, `Settle`).
+        // The chain consumes the value after the abort point of the node.
+        // If the check fails on the mirror, the body is out with the reason
+        // of before. On an abort path, the body stays out.
         if at(&ix.unwound, n).iter().any(|v| slot_of.contains_key(v)) {
-            return Err("an abort path that ends a linear value");
+            if flag(&cfg.abort, n) {
+                return Err(UNWOUND);
+            }
+            relaxed.get_or_insert(UNWOUND);
         }
         // The destinations of the aborts at the node (`may_abort`): a
         // local handler of a site around the node, or `A`.
@@ -1477,9 +1581,14 @@ fn one_body(
             // With frames for these handlers, the model checks the values
             // of the frame of the node at a suspension to such a handler.
             let near_only = near && toks.iter().all(|t| matches!(t, Tok::Near(..)));
-            if suspends && here && !near_only || outer && above {
+            let counted = suspends && here && !near_only;
+            if outer && above || counted && !loose {
                 return Err(SPARED);
             }
+            // With `loose`, a value of the frame of the node: the mirror
+            // counts it at the suspension where the checker does not. If the
+            // check fails on the mirror, the body is out with this reason.
+            spared_here |= counted;
         }
         ups.insert(n, toks);
     }
@@ -1716,7 +1825,7 @@ fn one_body(
     // check runs only for such a body.
     // The frames of the handlers whose clauses only resume: if the check
     // fails on the mirror, the body is out with the reason of before.
-    if near && weft_verified::eff_embed::eff_check(&prog).is_err() {
+    if (near || spared_here) && weft_verified::eff_embed::eff_check(&prog).is_err() {
         return Err(SPARED);
     }
     if let Some(why) = relaxed {
@@ -1738,6 +1847,14 @@ fn one_body(
 /// The reason of a body where a linear value of a frame of the body has a
 /// fact in another body.
 const SHARED: Out = "a linear value that another body shares";
+
+/// The reason of a body where a linear value of a handled body is a value
+/// of a frame around it too.
+const HANDLED: Out = "a linear value of a handled body and its site";
+
+/// The reason of a body where a linear value of a frame ends at a node of
+/// the body with no move (`unwound_at`).
+const UNWOUND: Out = "an abort path that ends a linear value";
 
 /// The reason of a body where a linear value with no `on abort` moves into
 /// a block or a closure that starts a task ([`task_moves`]).
@@ -1782,8 +1899,11 @@ fn kept_by_stop(
                     let row = lives.get(y).and_then(|l| l.get(i));
                     for (j, v) in fr.params.iter().enumerate() {
                         let live = row.and_then(|r| r.get(j)).copied().unwrap_or(false);
-                        let ends =
-                            m == n && at(&ix.moved, n).contains(v) && !at(&ix.rest, n).contains(v);
+                        // A value that the node moves, or ends with no move
+                        // (`unwound_at`), is not kept.
+                        let ends = m == n
+                            && (at(&ix.moved, n).contains(v) && !at(&ix.rest, n).contains(v)
+                                || at(&ix.unwound, n).contains(v));
                         if live && !ends && !taken.contains(v) {
                             return Err("a value of the site that a stopped abort keeps");
                         }
@@ -1847,7 +1967,14 @@ fn frame_flow(ix: &Index, fs: &Frames, fi: usize, cfg: &Cfg) -> (FrameLive, Fram
             }
         }
     }
-    (live_frame(ix, fr, fi != 0, &gone, &extra), extra)
+    // The values that the frame gets at the `handle` of a handled body.
+    let mut made = extra.clone();
+    for (i, &n) in fr.nodes.iter().enumerate() {
+        if let (Some(x), Some(l)) = (made.get_mut(i), fr.lifts.get(&n)) {
+            x.extend(l.iter().copied());
+        }
+    }
+    (live_frame(ix, fr, fi != 0, &gone, &made), extra)
 }
 
 /// The mirror nodes of a frame, and the first mirror node of each of its
@@ -2112,17 +2239,22 @@ fn build_frame(
         // consumed and acquired again (a value that is not live: consumed
         // only). The model then needs a live value for the use
         // (`weft_verified::eff_refine::spec_lin_use_ok`).
+        // A live value that the node ends with no move (`unwound_at`) is
+        // consumed after the abort point of the node, and not acquired
+        // again.
         for (&v, &s) in &fr.slot_of {
-            if !at(&ix.uses, n).contains(&v) || pre.contains(&v) || ev.ends.contains(&s) {
+            let unwound = at(&ix.unwound, n).contains(&v);
+            let used = at(&ix.uses, n).contains(&v);
+            if !(used || unwound) || pre.contains(&v) || ev.ends.contains(&s) {
                 continue;
             }
             let live = ann.lin.get(s).copied().flatten();
             let moved = ix.lin_moved.get(&v).is_some_and(|m| flag(m, n));
-            if live.is_none() && !moved {
+            if live.is_none() && (!moved || !used) {
                 continue;
             }
             chain.push(EffInstr::Consume { slot: s });
-            if let Some(oa) = live {
+            if let Some(oa) = live.filter(|_| !unwound) {
                 chain.push(EffInstr::Acquire {
                     slot: s,
                     on_abort: oa,
@@ -2159,6 +2291,20 @@ fn build_frame(
                 .iter()
                 .map(|v| fr.slot_of.get(v).copied().ok_or("a slot out of range"))
                 .collect::<Result<_, _>>()?;
+            // A value that moves into the handled body and that is not live
+            // here (the variable holds an empty value, such as `None`): the
+            // chain acquires it first, so the handled body needs its end, as
+            // the checker does on the paths where it is live.
+            let here = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+            for &m in &moves {
+                if here.lin.get(m).copied().flatten().is_none() {
+                    let oa = on_abort.get(m).copied().ok_or("a slot out of range")?;
+                    chain.push(EffInstr::Acquire {
+                        slot: m,
+                        on_abort: oa,
+                    });
+                }
+            }
             let out = unshared(&tlive, ch.env.contains(&Tok::Multi));
             copy(
                 &mut chain,
@@ -2169,6 +2315,14 @@ fn build_frame(
                 },
                 &out,
             );
+            for v in fr.lifts.get(&n).map_or(&[][..], Vec::as_slice) {
+                let s = fr.slot_of.get(v).copied().ok_or("a slot out of range")?;
+                let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
+                chain.push(EffInstr::Acquire {
+                    slot: s,
+                    on_abort: oa,
+                });
+            }
         }
         let exit = fr.succ.get(i).is_none_or(Vec::is_empty);
         let returns = fr.returns.get(i).copied().unwrap_or(false);
@@ -2236,21 +2390,39 @@ fn build_frame(
                 .map(|m| m.ann.lin.clone())
                 .unwrap_or_default();
             // An edge drops the tokens that the target does not have.
-            let drops: Vec<usize> = (fr.slot_of.len()..nslots)
-                .filter(|&s| {
-                    end.lin.get(s).copied().flatten().is_some()
-                        && want.get(s).copied().flatten().is_none()
-                })
+            let drops = (fr.slot_of.len()..nslots).filter(|&s| {
+                end.lin.get(s).copied().flatten().is_some()
+                    && want.get(s).copied().flatten().is_none()
+            });
+            // An edge from a path where a linear value is not live (the
+            // variable holds an empty value, such as `None`) to a join
+            // where it can be live (`live_linear` is a may analysis): the
+            // edge acquires the value, so the mirror needs its end on each
+            // path from the join, as the checker does.
+            let gets = (0..fr.slot_of.len()).filter_map(|s| {
+                let oa = want.get(s).copied().flatten()?;
+                end.lin
+                    .get(s)
+                    .copied()
+                    .flatten()
+                    .is_none()
+                    .then_some(EffInstr::Acquire {
+                        slot: s,
+                        on_abort: oa,
+                    })
+            });
+            let instrs: Vec<EffInstr> = drops
+                .map(|s| EffInstr::Consume { slot: s })
+                .chain(gets)
                 .collect();
-            if drops.is_empty() {
+            if instrs.is_empty() {
                 succ.push(target);
                 continue;
             }
             succ.push(mnodes.len());
             let mut ann = copy_ann(&end);
-            let k = drops.len();
-            for (d, &s) in drops.iter().enumerate() {
-                let instr = EffInstr::Consume { slot: s };
+            let k = instrs.len();
+            for (d, instr) in instrs.into_iter().enumerate() {
                 let next = post(&ann, &instr, once);
                 let idx = mnodes.len();
                 mnodes.push(EffNode {
