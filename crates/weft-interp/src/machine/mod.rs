@@ -1041,9 +1041,12 @@ impl<'r, 'a> Machine<'r, 'a> {
         let mut flow = Flow::Continue;
         if self.tasks[t].suspended {
             self.tasks[t].suspended = false;
+            // The wake value goes away also when an interrupt starts an unwinding:
+            // a value that stays would go to a later suspension point.
+            let wake = self.tasks[t].wake.take();
             if let Some(f) = self.check_interrupt() {
                 flow = f;
-            } else if let Some(v) = self.tasks[t].wake.take() {
+            } else if let Some(v) = wake {
                 flow = self.deliver(v)?;
             }
         }
@@ -1192,12 +1195,14 @@ impl<'r, 'a> Machine<'r, 'a> {
         }
         let base = self.live_base(self.cur);
         let frames = self.tasks[self.cur].frames.get(base..).unwrap_or_default();
-        let id = frames.iter().find_map(|f| match f {
-            Frame::Timeout { id, .. } if self.expired.contains(id) => Some(*id),
+        // The outermost live mark whose deadline passed: the unwinding starts at this
+        // mark, so no mark below it has a passed deadline.
+        let (pos, id) = frames.iter().enumerate().find_map(|(i, f)| match f {
+            Frame::Timeout { id, .. } if self.expired.contains(id) => Some((i, *id)),
             _ => None,
         })?;
         self.expired.remove(&id);
-        self.timeout_unwind(id)
+        self.timeout_unwind(base + pos)
     }
 
     /// Returns the handlers of the innermost code frame.

@@ -1,8 +1,8 @@
-# DESC: the end of the unwinding of a dropped continuation does not ask that the task is not cancelled (`unwD_end`): `checkInterrupt` may abort the task.
+# DESC: the end of the unwinding of a dropped continuation does not ask that a cancelled task is in a program where each body is `Abortable` (`unwD_end`): `checkInterrupt` aborts a cancelled task, and the frames are an unwinding only when each body is `Abortable` (U4a).
 # EXPECT: error: build failed
 import sys, pathlib
-p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ClauseRet.lean"
+p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Late.lean"
 s = p.read_text()
-old = '    (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hex : s.expired = [])\n    (hso : ScopesOk s) :\n'
+old = '    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)\n    (hso : ScopesOk s) :\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '    (ht : s.tasks[s.cur]? = some t) (hcn : True) (hex : s.expired = [])\n    (hso : ScopesOk s) :\n'))
+p.write_text(s.replace(old, '    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → True)\n    (hso : ScopesOk s) :\n'))

@@ -17,7 +17,7 @@ open Weft.Sem Weft.IR
 def NoCells (ms : List SFrame) : Prop := ∀ w ∈ ms, ∀ l : LocalId, w.cellOf l = none
 
 theorem noCells_marks {s : State} {ms : List SFrame} (h : MarkList s ms) : NoCells ms := by
-  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩ | ⟨k, rfl⟩
+  rcases h with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, -⟩ | ⟨k, rfl⟩ | ⟨k, h, rfl⟩
   · intro w hw; cases hw
   all_goals intro w hw l; rw [List.mem_singleton.mp hw]; rfl
 
@@ -32,7 +32,7 @@ theorem inv_marks {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · intro b ⟨w, hw, y, hy⟩
     rw [hfr] at hw
     exact ⟨w, List.mem_append_right ms hw, y, hy⟩
-  · refine own_cells h.own rfl rfl rfl (fun a ha => .inl ?_) (Nat.le_refl _)
+  · refine own_cells h.own rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     rcases ha with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
       rw [hfr]
@@ -52,7 +52,7 @@ open Weft.Sem Weft.IR
 theorem inv_noCaps {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys { cb with caps := #[] } s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
 /-- `mkFrame` of a body with no parameter and one capability local `capL` (a handled
 body, M9): the result local and the capability local get new cells. -/
@@ -97,7 +97,7 @@ theorem run_mkFrameCap (env : Env) (b : BodyId) (cb : Body) (henv : HEnv) (c : V
       rw [List.filterMap_eq_nil_iff]
       intro r hr
       simp [hreg r hr]
-    simp only [hc]
+    simp only [hc, lentOf_nil]
     have hsz : (allocState s Val.moved).heap.size = s.heap.size + 1 := by simp [allocState]
     rw [hsz]
     rfl
@@ -282,12 +282,12 @@ theorem entryI_noCaps_none {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body
   | true =>
     exfalso
     obtain ⟨hne, hc⟩ := entryInit_has _ l (by
-      have := h; rw [entryI, envClear_has] at this; simp at this; exact this.1)
+      have := h; rw [entryI, upClear_has, envClear_has] at this; simp at this; exact this.1.1)
     have he := handled_entryOk hok
     have hcE : (entryC (noCaps cb)).has l = true := by
-      rw [entryC, envClear_has, hc]
-      simp only [Bool.true_and, Bool.not_eq_true']
-      exact isEnvL_plain (cb := noCaps cb) hok.plain l
+      rw [entryC, upClear_has, envClear_has, hc]
+      simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+      exact ⟨isEnvL_plain (cb := noCaps cb) hok.plain l, upvarL_plain (cb := noCaps cb) hok.plain l⟩
     rcases entry_has _ _ _ he.base l hcE with hp | hp
     · simp [parsOf, noCaps, hok.params] at hp
     · exact hne hp
@@ -308,7 +308,7 @@ theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y 
 theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
     (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
-    own_eq h.own rfl rfl rfl rfl (Nat.le_refl _), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl⟩
+    own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
 /-- The cells at the entry of a handled body: the cells of the analysis with the
 capability local. -/
@@ -348,7 +348,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
   have hI : capL < (entryI (noCaps cb)).size := by rw [size_entryI]; exact hok.capLt
   have L := live_inv_st tys (noCaps cb) S G0 _ _ capL h1 hI
     (by simp [freeOf, entryI_noCaps_none hok]) (isEnvL_plain (cb := noCaps cb) hok.plain capL)
-    (by simp [capFree, entryI_noCaps_none hok])
+    (by simp [capFree, entryI_noCaps_none hok]) (by rw [← hG0]; simp [entryFrame])
   have hcl : capL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! capL (some S.heap.size) } : Frame).cells[capL]? =
       some (some S.heap.size) := by
@@ -458,10 +458,10 @@ theorem sub_hEntryC {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL
   have hsz : (entryC (noCaps cb)).size = cb.locals.size := size_entryC _
   rcases handled_entryCells hok i hc with rfl | rfl
   · have hR : (entryC (noCaps cb)).has cb.ret = true := by
-      rw [entryC, envClear_has]
+      rw [entryC, upClear_has, envClear_has]
       simp only [Bool.and_eq_true, Bool.not_eq_true']
-      exact ⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noCaps]) (by simp [hok.ret, noCaps]),
-        isEnvL_plain (cb := noCaps cb) hok.plain _⟩
+      exact ⟨⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noCaps]) (by simp [hok.ret, noCaps]),
+        isEnvL_plain (cb := noCaps cb) hok.plain _⟩, upvarL_plain (cb := noCaps cb) hok.plain _⟩
     simp only [hEntryC, Cells.run, List.foldl]
     rw [Cells.has_step]
     simp [hR]

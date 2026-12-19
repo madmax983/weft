@@ -74,6 +74,9 @@ structure Frame where
   saved : List HEnv := []
   /-- The frame runs its cleanup chain (unwind mode, `docs/ir.md` 8.2). -/
   chain : Bool := false
+  /-- The upvar locals that have a cell of the site (a ghost field for the proofs: no
+  step reads it). -/
+  lent : List LocalId := []
   deriving Repr, Inhabited
 
 /-- How a handled body or a clause names a local of its site. -/
@@ -1206,6 +1209,12 @@ def dropFrames.go (fuel : Nat) (env : Env) (fs : List SFrame) : M Unit :=
 @[inherit_doc dropFrames.go]
 def dropFrames (env : Env) (fs : List SFrame) : M Unit := dropFrames.go deepFuel env fs
 
+/-- The upvar locals of body `bd` that the binds give a cell of the site. -/
+def lentOf (bd : Body) (binds : List (LocalId × Bind)) : List LocalId :=
+  (List.range bd.locals.size).filter fun l =>
+    (bd.locals[l]?.map (·.kind)) matches some (LocalKind.Upvar _) &&
+      (binds.lookup l) matches some (.cell _)
+
 /-- Makes a frame of body `b` (`code_frame`). The arguments go to the parameters.
 `envCaps` are the capture cells of a closure; `binds` name the cells of the site
 for the upvar locals; `capVal` is the capability of a handled body, and `kontVal`
@@ -1247,7 +1256,8 @@ def mkFrame (env : Env) (b : BodyId) (args : List Val) (henv : HEnv)
     | _ => pure ()
   let copyEnvs := env.prog.regions.toList.filterMap fun r =>
     if r.body == b then r.env_local.map (·, r.value) else none
-  return { body := b, block := bd.entry, stmt := 0, cells, views, copyEnvs, henv, owned }
+  let lent := lentOf bd binds
+  return { body := b, block := bd.entry, stmt := 0, cells, views, copyEnvs, henv, owned, lent }
 
 /-- Pushes a code frame and enters its first block. -/
 def pushCode (env : Env) (f : Frame) : M Unit := do
@@ -1503,30 +1513,35 @@ def splitAt (p : SFrame → Bool) (fs : List SFrame) : Option (List SFrame × Li
   | some i => some (fs.take (i + 1), fs.drop (i + 1))
   | none => none
 
-/-- Aborts the `with_timeout` block of timeout `id` (`timeout_unwind`). -/
-def timeoutUnwind (id : Nat) : M Bool := do
-  let isIt (f : SFrame) : Bool := match f with
-    | .timeout x _ => x == id
-    | _ => false
-  let some (taken, rest) := splitAt isIt (← get).frames | return false
-  let henv := match taken.getLast? with
-    | some (.timeout _ h) => h
-    | _ => []
-  modify fun s => { s with frames := .unwind taken [] (.fail "timeout" henv) false [] :: rest }
-  return true
+/-- The outermost live frame that `p` takes: the frames above it, the frame, and the
+frames below it. A live frame is a frame above each unwinding. -/
+def outerMark (p : SFrame → Bool) : List SFrame → Option (List SFrame × SFrame × List SFrame)
+  | [] => none
+  | x :: xs =>
+    if isUnwind x then none
+    else match outerMark p xs with
+      | some (a, m, b) => some (x :: a, m, b)
+      | none => if p x then some ([], x, xs) else none
+
+/-- The state after the timeout `id` of a mark with the handlers `h`: the frames `pre`
+above the mark and the mark unwind on the frames `rest`. -/
+def lateState (s : State) (pre : List SFrame) (id : Nat) (h : HEnv) (rest : List SFrame) : State :=
+  { s with expired := s.expired.filter (· != id), frames := .unwind (pre ++ [.timeout id h]) [] (.fail "timeout" h) false [] :: rest }
 
 /-- The outermost live `with_timeout` block whose deadline passed times out
-(`late_timeout`). -/
+(`late_timeout`): its frames and the frames above it unwind, then `fail("timeout")`
+runs with the handlers of the block (`timeout_unwind`). -/
 def lateTimeout : M Bool := do
   let st ← get
   if st.expired.isEmpty then return false
-  let live ← liveFrames st.cur
-  let id? := live.reverse.findSome? fun f => match f with
-    | .timeout x _ => if st.expired.contains x then some x else none
-    | _ => none
-  let some id := id? | return false
-  modify fun s => { s with expired := s.expired.filter (· != id) }
-  timeoutUnwind id
+  let isExp (f : SFrame) : Bool := match f with
+    | .timeout x _ => st.expired.contains x
+    | _ => false
+  match outerMark isExp st.frames with
+  | some (pre, .timeout id h, rest) =>
+    modify fun s => lateState s pre id h rest
+    return true
+  | _ => return false
 
 /-- A child of scope `sid` failed: the frames of the scope unwind, then `fail(msg)`
 runs with the handlers of the scope (`scope_fail_unwind`). -/
@@ -2490,10 +2505,10 @@ def startQuantum (env : Env) (t : Nat) : M Unit := do
   setTask t fun x => { x with st := .running }
   let task ← taskOf t
   if task.suspended then
-    setTask t fun x => { x with suspended := false }
+    -- The wake value goes away also when an interrupt starts an unwinding.
+    setTask t fun x => { x with suspended := false, wake := none }
     if !(← checkInterrupt) then
       if let some v := task.wake then
-        setTask t fun x => { x with wake := none }
         deliver env v
 
 /-- One round of a quantum of task `t`: a step, or the end of the quantum (`true`).

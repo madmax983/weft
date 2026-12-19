@@ -22,101 +22,130 @@ theorem cellVal_plain {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (h : CellV
 /-- A frame of an abortable body with a frame invariant is a frame of an unwinding. -/
 theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (hb : env.prog.bodies[f.body]? = some bd)
-    (hab : Abortable tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
-  refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct⟩
+    (hab : Abortable env tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
+  refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
+    fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
-  exact ⟨v, hv, cellVal_plain hcv (hab.2.1 l)⟩
+  have hnl : l ∉ f.lent := fun hl => by
+    have := (hinv.lent l hl).1
+    rw [hab.1.noUp l] at this; cases this
+  refine ⟨v, hv, ?_, fun hl => absurd hl hnl⟩
+  rcases hab.2.1 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩
+  · exact .inl (cellVal_unw hcv hu)
+  rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
+  · exact .inl (noLinT_of_noLinD _ _ h)
+  · exact .inl (by simp [NoLinT])
+  · rw [hk] at hk'; cases hk'
+    cases v with
+    | strct x' fs id =>
+      obtain ⟨rfl, hks⟩ := hv'
+      have hnl0 : NoLin (.strct x' fs none) := noLin_of_valOk' (k := .strct x' ks) ⟨rfl, rfl, hks⟩ hfl
+      cases id with
+      | none => exact .inl (noLinT_of_noLinD _ _ hnl0)
+      | some n =>
+        obtain ⟨st, hst⟩ := hinv.own.lflag a n (isCell_top hinv.top ha) (by rw [cellId_some hv]; rfl)
+        by_cases hl : st = .live
+        · subst hl
+          exact .inr (.inl ⟨x', fs, n, ks, rfl, flat_strct_id hnl0.flat, hks, hst, hg⟩)
+        · exact .inr (.inr ⟨x', fs, n, st, rfl, hnl0, hst, hl⟩)
+    | _ => exact hv'.elim
+  · exact .inl (by simp [NoLinT])
+  · rw [htk] at ht; cases ht
 
 /-- A frame that waits is a frame of an unwinding. -/
 theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} {g : Frame} {fs : List SFrame} {b : BodyId} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
     (h : Waits env tys B ann s g fs b) : FrameU env s g := by
   obtain ⟨bd, _, _, _, _, _, _, _, hbd, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
   have hU := frameInv_U hinv hbd (hab _ _ h.inB hbd) (hP.body _ h.inB).choose_spec.2.2 h.owned
-  exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct⟩
+  exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct, hU.lent⟩
 
 theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd) :
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd) :
     (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
-      Chain env tys B ann s b he ws → ∀ w ∈ ws, (∃ g, w = .code g ∧ FrameU env s g) ∨ MarkU s w
-  | [], _, _, _, _, hw => absurd hw (by simp)
-  | .code g :: ws, b, _, ⟨hw0, _, hc⟩, w, hw => by
+      Chain env tys B ann s b he ws → (∀ w ∈ ws, isUnwind w = false) →
+      ∀ w ∈ ws, (∃ g, w = .code g ∧ FrameU env s g) ∨ MarkU s w
+  | [], _, _, _, _, _, hw => absurd hw (by simp)
+  | .code g :: ws, b, _, ⟨hw0, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
-    · exact chain_U hP hab ws g.body g.henv hc w hw
-  | .handle i c o :: .code g :: ws, b, _, ⟨hm0, hc⟩, w, hw => by
+    · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ hw)) w hw
+  | .handle i c o :: .code g :: ws, b, _, ⟨hm0, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inl ⟨i, c, o, rfl⟩)
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hm0.waits⟩
-    · exact chain_U hP hab ws g.body g.henv hc w hw
-  | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc⟩, w, hw => by
+    · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · obtain ⟨r, hr, -⟩ := hcd
-      exact .inr (.inr ⟨k, r, rfl, hr⟩)
+      exact .inr (.inr (.inl ⟨k, r, rfl, hr⟩))
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
-    · exact chain_U hP hab ws g.body g.henv hc w hw
-  | .scope _ :: .code g :: ws, b, _, ⟨hw0, hsc, _, hc⟩, w, hw => by
+    · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .scope _ :: .code g :: ws, b, _, ⟨hw0, hsc, _, hc⟩, hac, w, hw => by
     exfalso
     obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
-    exact (hab _ _ hw0.inB hbd).2.2 _ blk sc d n u hblk hk
-  | .handle _ _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .scope _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .handle _ _ _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .scope _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .clause _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .scope _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .scope _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+    exact (hab _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
+  | .timeout id th :: .code g :: ws, b, _, ⟨hw0, _, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (.inr (.inr ⟨id, th, rfl⟩))
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
+    · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .handle _ _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, _, _, hac, _, _ => absurd (hac _ (List.mem_cons_self ..)) (by simp [isUnwind])
+  | .scope _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
 
-
-/-- A frame of an unwinding keeps `FrameU` when each of its cells keeps its value or a
-value of a flat shape. -/
-theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
-    (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a) :
-    FrameU env s' g := by
-  refine ⟨h.body, h.noRegion, h.owned, fun l a ha => ?_, h.distinct⟩
-  obtain ⟨v, hv, hn⟩ := h.cells l a ha
-  rcases hk l a ha with e | ⟨k, w, w', ⟨-, hfl⟩, -, hw', -, hok⟩
-  · exact ⟨v, by rw [e]; exact hv, hn⟩
-  · exact ⟨w', hw', noLin_of_valOk' hok hfl⟩
 
 theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s s') :
     MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm
   · exact .inl hm
   · obtain ⟨r', hr', -⟩ := hc.2.1 k r hr
-    exact .inr ⟨k, r', hw, hr'⟩
+    exact .inr (.inl ⟨k, r', hw, hr'⟩)
+  · exact .inr (.inr hm)
 
 /-- The frames of a stack of the fragment whose top frame `f` has read the arguments of a
 `perform` (state `s1`): with the top frame `g` (`f` with a new destination), they are the
 frames of an unwinding when each body of the fragment is `Abortable`. -/
 theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
     {s s1 : State} {f g : Frame} {ws : List SFrame} {bd : Body} {c i : Cells} {O : Addr → Prop}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws)
     (hc : Chain env tys B ann s f.body f.henv ws)
@@ -124,28 +153,32 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hinv1 : FrameInv tys bd s1 f c i) (hft : Foot f O s s1)
     (hO : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ¬ O a)
     (hlt : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size)
-    (hgc : g.cells = f.cells) (hgU : FrameU env s1 g) :
+    (hgc : g.cells = f.cells) (hgU : FrameU env s1 g) (hac : ∀ w ∈ ws, isUnwind w = false)
+    (hgl : g.lent = f.lent := by lent_eq) :
     FramesU env s1 (.code g :: ws) := by
   rw [hfr] at hd
   have hdf := (List.pairwise_cons.mp hd).1
   have hcs : ContsSame s s1 := hft.2.2.2.1.conts
-  refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (Nat.le_refl _), ?_, ?_,
+  refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (linsUp_of_eq rfl), ?_, ?_,
     hnf.keep hcs, (show Others (virt s s.frames) from hOt).virt (fun w hw l a ha => ?_)
-      hcs.frames hcs.2.2 hft.1⟩
+      hcs.frames hcs.2.2 hft.1,
+    lentIn_code (fun l hl => by rw [hgl] at hl; rw [hgc]; exact lentIn_head hinv1 hs1f l hl)
+      (chain_lentIn _ ws _ _ (Nat.le_refl _) hc)⟩
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
       (by rw [hs1f]; rfl) h (contsSame_of_eq rfl)
   · refine List.pairwise_cons.mpr ⟨fun w hw l1 l2 a h1 h2 => ?_, (List.pairwise_cons.mp hd).2⟩
-    have h1' := (cellOf_code g l1 a).mp h1
-    rw [hgc] at h1'
-    exact hdf w hw l1 l2 a ((cellOf_code f l1 a).mpr h1') h2
+    exact hdf w hw l1 l2 a (ownCell_same hgc hgl h1) h2
   · intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, hgU⟩
-    rcases chain_U hP hab ws f.body f.henv hc w hw with ⟨g', rfl, hU⟩ | hm
-    · refine .inl ⟨g', rfl, frameU_keep hU fun l a ha => ?_⟩
-      have ha' := (cellOf_code g' l a).mpr ha
-      exact (hft.2.1 a (hlt _ hw l a ha')
-        (fun j hj => hdf _ hw j l a ((cellOf_code f j a).mpr hj) ha') (hO _ hw l a ha')).1
+    rcases chain_U hP hab ws f.body f.henv hc hac w hw with ⟨g', rfl, hU⟩ | hm
+    · refine .inl ⟨g', rfl, frameU_keep hU (fun l a ha => ?_) fun l a ha => ?_⟩
+      · have ha' := (cellOf_code g' l a).mpr ha
+        exact (hft.2.1 a (hlt _ hw l a ha')
+          (fun j hn hj => hdf _ hw j l a (ownCell_code hn hj) ha') (hO _ hw l a ha')).1
+      · have ha' := (cellOf_code g' l a).mpr ha
+        exact linKeep_below hfr hft.2.2.2.2 rfl (List.mem_append_left _ hw) ha' (hlt _ hw l a ha')
+          (fun j hn hj => hdf _ hw j l a (ownCell_code hn hj) ha') (hO _ hw l a ha')
     · exact .inr (hm.keep hcs)
   · rw [hfr]
     rcases List.mem_cons.mp hw with rfl | hw
@@ -196,9 +229,10 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : ContsSame s s') : FramesU env s' W := by
   have hnf' := h.nf.keep hct
-  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (by simp [hl]), h.disj, ?_, hnf',
+  refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf',
     h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2
-      (by rw [hh]; exact Nat.le_refl _)⟩
+      (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _)),
+    h.lentIn⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
     · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
@@ -206,26 +240,151 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
-    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct⟩
-      rw [hh]; exact hf.cells l a ha
+    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
+      rw [hh]
+      obtain ⟨v, hv, hn, hln⟩ := hf.cells l a ha
+      exact ⟨v, hv, cellU_of_eq hn hl, hln⟩
     · exact .inr (hm.keep hct)
+
+/-- `UnwInvR` in a state with the same frames, heap, tables and continuations up to
+`ContsSame`. -/
+theorem unwInvR_keepC {env : Env} {after : After} {rest : List SFrame} {s s' : State}
+    (h : UnwInvR env after rest s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
+    (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s') :
+    UnwInvR env after rest s' := by
+  obtain ⟨W, hA, hU⟩ := h
+  exact ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct⟩
 
 /-- `UnwF` does not depend on the parts of the state that the scheduler changes. -/
 theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s') : UnwF env s' := by
-  obtain ⟨r, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, hC, hU⟩⟩, hks⟩ := h
-  · exact ⟨r, ⟨fs, .inl ⟨pre, hf.trans hfr, framesU_keepC hU hh hk hcp hl hct⟩⟩,
-      by rw [hk, hh]; exact hks⟩
-  · exact ⟨r, ⟨fs, .inr ⟨g, hf.trans hfr, hC, framesU_keepC hU hh hk hcp hl hct⟩⟩,
-      by rw [hk, hh]; exact hks⟩
+  obtain ⟨r, ⟨W, hA, hU⟩, hks⟩ := h
+  exact ⟨r, ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct⟩, by rw [hk, hh]; exact hks⟩
 
 /-- The frames of an unwinding are code frames and marks. -/
 theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
     AllCode W := fun w hw => by
-  rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩
+  rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
+  · exact .inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))
+
+/-- The state after `abortTask r`: one unwinding of all the frames, that ends the task
+with `r`. -/
+def abortedState (s : State) (r : TaskRes) : State :=
+  { s with frames := [.unwind s.frames [] (.finish r) false []] }
+
+/-- An abort of the task (`abortTask`) after a part of a step of the top frame `f` (state
+`s1`, the top frame `f` with a new `pending`): when each body of the fragment is
+`Abortable`, the frames are an unwinding to the end of the task (`UnwF`), and the step
+keeps the view of the scheduler and the cells of the other tasks (U4a). -/
+theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
+    {s s1 : State} {f : Frame} {ws : List SFrame} {bd : Body} {c i c1 i1 : Cells}
+    (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
+    (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
+    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
+    (hinv1 : FrameInv tys bd s1 f c1 i1)
+    (hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s1)
+    (p : Option Ret) (r : TaskRes) (hac : ∀ w ∈ ws, isUnwind w = false) :
+    (UnwF env (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) ∧
+      Still s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r)) ∧
+      OthersStep s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) := by
+  have hnc := hnf.frames
+  have hcm1 : Calm s s1 := hft.2.2.2.1
+  -- The timeout marks: the frames of the unwinding are the frames before the abort.
+  have hmf : MarkFrom s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) := by
+    have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
+    refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl ?_)
+    · have e : contFrames (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) = [] := hc1
+      change w ∈ flatU ([SFrame.unwind (.code { f with pending := p } :: ws) [] (.finish r) false []] ++
+        contFrames (abortedState { s1 with frames := .code { f with pending := p } :: ws } r)) at hw
+      rw [e, List.append_nil] at hw
+      rcases mem_flatU.mp hw with hw | ⟨fs, ds, a, p', xs, hu, hm⟩
+      · rw [List.mem_singleton.mp hw]; exact .inr (.inl rfl)
+      · simp only [List.mem_singleton, SFrame.unwind.injEq] at hu
+        rw [hu.1] at hm
+        rcases List.mem_cons.mp hm with rfl | hm
+        · exact .inl rfl
+        · exact .inr (.inr (mem_flatU.mpr (.inl (List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hm)))))
+    · have e : s1.expired = s.expired := hcm1.expired
+      show x ∈ s1.expired
+      rw [e]; exact hx
+  refine ⟨⟨⟨r, ⟨_, .inl ⟨_, [], false, rfl, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hinv1.ksz⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
+    othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    fun w hw y a hy => ?_,
+    (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) =>
+      let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p : BgKeep s s1), hmf⟩
+  rotate_left
+  · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
+    rcases List.mem_append.mp hw with hw | hw
+    · simp only [abortedState, List.mem_singleton] at hw; subst hw
+      obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem hy
+      rcases List.mem_cons.mp hw' with rfl | hw'
+      · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_cons_self .., l', hl'⟩
+      · exact .inl ⟨w', by rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_left _ hw'), l', hl'⟩
+    · have hw' : w ∈ contFrames s1 := hw
+      rw [hc1] at hw'; cases hw'
+  have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hr hfo
+  have hgU : FrameU env s1 { f with pending := p } :=
+    ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent⟩
+  rw [List.append_nil]
+  unfold abortedState
+  exact framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft
+    (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
+      (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
+    (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) rfl hgU hac rfl)
+    rfl rfl rfl rfl rfl
+
+/-- The abort of a task at a step that keeps the state up to the abort: the top frame
+`f` and the frames below it are those of `StackInv0`. -/
+theorem abort_here {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (haa : AllAbort env tys B)
+    {s : State} {f : Frame} {ws : List SFrame} {bd : Body} {c i : Cells}
+    (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
+    (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
+    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i) (r : TaskRes)
+    (hac : ∀ w ∈ ws, isUnwind w = false) :
+    ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
+      OthersStep s (abortedState s r) := by
+  have hse : ({ s with frames := .code { f with pending := f.pending } :: ws } : State) = s := by
+    rw [show (SFrame.code { f with pending := f.pending } :: ws) = s.frames from hfr.symm]
+  have h := abort_ok hP haa hfr hfr hB hb hr hfo hc hd hnf hO hinv hinv (foot_refl f s) f.pending r hac
+  rw [hse] at h
+  exact ⟨⟨⟨h.1.1, haa⟩, h.1.2⟩, h.2⟩
+
+/-- The abort of a task whose stack is `StackInv0` with no fresh continuation (U4a). -/
+theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (haa : AllAbort env tys B)
+    {s : State} (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) (r : TaskRes)
+    (hac : ∀ w ∈ s.frames, isUnwind w = false) :
+    ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
+      OthersStep s (abortedState s r) := by
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨-, hnr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := hat
+  exact abort_here hP haa hfr hB hb hnr hfo hc hd hnf hO hinv r
+    (fun w hw => hac w (by rw [hfr]; exact List.mem_cons_of_mem _ hw))
+
+/-- Frames of code and marks have no unwinding. -/
+theorem allCode_noUnwind {fs : List SFrame} (hc : AllCode fs) : fs.any isUnwind = false := by
+  rw [List.any_eq_false]
+  intro x hx
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;>
+    simp [isUnwind]
+
+/-- `checkInterrupt` in a cancelled task with no unwinding aborts the task (U4a). -/
+theorem run_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
+    (hcn : t.cancel = true) (hc : AllCode s.frames) :
+    StateT.run (ExceptT.run checkInterrupt) s = (.ok true, abortedState s .cancelled) := by
+  unfold checkInterrupt defers framesOf taskOf abortTask
+  simp only [run_bind, run_get, ht, run_pure, hcn, beq_self_eq_true, ↓reduceIte,
+    allCode_noUnwind hc, Bool.not_false, Bool.and_self, run_modify]
+  rfl
 
 end Weft.Safety

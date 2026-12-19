@@ -1413,7 +1413,7 @@ below it go on after it. A clause that ends with a fresh continuation, `with_tim
   (`deliver_waits`), and `checkInterrupt` does nothing (`safe_checkInterrupt`: the task
   is not cancelled and no timeout expired); the stack is `StackInv0` again. `stack_step`
   and `task_step` take the task facts `t.cancel = false` and `s.expired = []`.
-- Mutations m9w (`retAbortB` with no `Abortable` check), m9x (`isRetB` takes any
+- Mutations m9w (`retAbortB` with no `Abortable` check), m9x (`isRetB`, now `retTermB`, takes any
   terminator), m9y (`RetAbort` with no `Abortable`), m9z (`unwD_end` with no cancel fact);
   m9k now changes the `resumeAtB || retAbortB` check.
 - Yield: the corpus has one clause that returns before a `resume`
@@ -2050,21 +2050,1084 @@ Counts: 395 theorems, 725 bodies in the scalar fragment, 477 in the program frag
 17 scope bodies stop at an `Upvar` local, and 7 at a scope body that is out for another
 reason. The same block (step C of M9) also keeps many handled bodies out (`handle:
 handled body out`). A body that `Scope` or `Handle` starts gets, for each local of kind
-`Upvar s`, the cell of local `s` of the site frame (`bindsFor`, or a view). So the two
-frames share a cell, and `List.Pairwise Disj s.frames` in `StackInv0` is false. The
-plan (first cut):
-1. *Lent cells.* The site frame waits (`Waits`) while the child runs. Replace the
-   disjointness of the stack by disjointness of a *lent view*: a waiting code frame
-   below a frame of body `b` loses the cells of the locals `s` that `b` names with
-   `Upvar s` (`lentView env`). The site frame invariant reads the same view, so the
-   site does not own a lent cell while it waits.
-2. *Fragment check.* An upvar local has a data kind (`plainKind` of the site local),
-   the same kind in the two bodies, and it is in the init state of the site at the
-   terminator and in the init state of the child at entry and at each `Return` (the
-   child can assign it, but it does not move it).
-3. *Return.* At the `Return` of the child, the lent cells hold values of their kinds
-   (`At` of the child), so the site frame invariant holds again with the full cells.
-4. Views (`.view arr`, M7 part 2) of upvars stay out in the first cut.
+`Upvar s`, the cell of local `s` of the site frame (`bindsFor`). So two frames share a
+cell, and `List.Pairwise Disj s.frames` in `StackInv0` is false. In the corpus most
+upvars are read only: capabilities (`Cap<Fail>`), integers, references.
+
+Design (revised 2026-12-19; read-only lent cells). An earlier revision let the child
+write its lent cells and gave the site an "unlent view" (steps D1-D5). That needs a
+second `FrameInv` of the site, so it was replaced by this design:
+1. *A ghost field on the child.* `Frame.lent : List LocalId` (default `[]`): the upvar
+   locals that got a cell of the site. `mkFrame` sets it (`lentOf`). No step reads it,
+   so the machine does the same steps (diff-run 164/164 same). Done (C1).
+2. *Own cells.* `SFrame.ownCell` is the cell of a local that is not in `lent`.
+   `Disj x y` (frame `x` above frame `y` in the list) reads the own cells of `x` against
+   all cells of `y`: it is not symmetric. A lent cell of a child is a cell of a frame
+   below it (`FrameInv.lent`: `LentOk`). Two frames of other tasks use `DisjR` (all
+   cells against all cells).
+3. *No write of an upvar local.* The checks refuse a write, a `Live`, a `Consume` and
+   a move of a whole upvar local (`!upvarL` in `stmtFrag`, `opKindM`, the argument
+   checks, `Vec.push`/`Vec.len`, `spawn`, `join`) and a destination that is an upvar
+   local (`Frag.udests`, `Frag.uret`). `FrameInv.notLent` turns `upvarL = false` into
+   `l ∉ f.lent`.
+4. *Footprints on own cells.* `Foot`, `FootP` and `LinFoot` keep the cells of the
+   frames below except the own cells of the top frame (`∀ l ∉ f.lent, ...`), so a lent
+   cell keeps its value through each step of the child. `NewCells` keeps the lent part.
+5. *Frame order.* A swap of frames (a `resume`, the return of a clause) uses
+   `pairwise_swap3` with `OwnedIn` (each cell of the moved frames is an own cell of a
+   frame of them or of a frame below both parts; from `LentIn`: `lentIn_head`,
+   `waits_lentIn`, `chain_lentIn`). In `FreshInv` the parked frames are in `Disj` order
+   below the clause frame and above the frame `g` at the `handle`, because a parked frame
+   can have lent cells of `g`. So `perform` and the clause return need no swap.
+6. *Frames of an unwinding.* `FrameU.lent`: only upvar locals hold lent cells;
+   `FrameU.notLent`. `framesU_pop` and `keep_endState` take the body of the frame.
+7. *Entry and return (next).* `Scope` gives the binds; the child `FrameInv` gets the
+   values of the lent cells from the site invariant (`mkFrame` binds, the "all cells
+   new" fact of `stack_scope` keeps only own cells). `endFrame` skips foreign locals, so
+   the lent cells stay with the site.
+Steps: C1 ghost field (done); C2a `FrameInv.lent` (done); R1 own-cell `Disj` and
+footprints, no write of an upvar local (done, see "As built (R1)"); R2 scope entry with
+lent cells; R3 scope bodies with upvars in the fragment; R4 handled bodies.
+
+As built (R1, 2026-12-19): all of items 2-6. The checks of item 3 take 17 bodies out of
+the scalar fragment (bodies that write or move an upvar local, or that capture one in a
+closure: `cloOpsOk` asks `!upvarL` because the capture marks the cell kept). Mutations
+m10ua, m10ub; 21 older mutation scripts follow the changed lines. Counts: 400 theorems,
+708 bodies in the scalar fragment, 475 in the program fragment (157 with a call).
+`weftir why` names a write of an upvar local.
+
+As built (R2 and R3, 2026-12-19): a scope body can have upvar locals.
+- `entryC` and `entryI` clear the upvar locals (`upClear`): an upvar local gets its cell
+  from the site after `mkFrame`. The scope entry states `sEntryC` and `sEntryI` add a
+  `live` of each upvar local (`upOps`) to `sEntryC0` and `sEntryI0`.
+- `Lent.lean`: `lendCell`, `lendAll` and `bind_inv`, `bindAll_inv` (a lent cell of a
+  frame below, with a value of the kind of the local and no `kept` mark, keeps
+  `FrameInv`).
+- `SiteBinds.lean`: the machine side. With `SiteOk` (each source local has a cell and no
+  view), `bindsFor` gives `siteBinds` (`run_bindsFor`), and the loop of `mkFrame` gives
+  the cells of `lendAll` with `sitePairs` (`cellStep_lendAll`); `lentOf` is the list of
+  the upvar locals.
+- `sFrame` is now `lendAll (sFrame0 ..) (sitePairs cb f)`. `scope_entry` takes
+  `LendOk` (site conditions, distinct sources, values of the kind, no `kept` mark) and
+  gives the cells of the frame as own new cells or lent cells of the site frame.
+- `ViewVals.keys`: only an environment local has a view. `LendOk` comes from the site
+  `FrameInv`, `ViewVals` and the checked `UpSite` (`lendOk_of_site`).
+- Checks: `scopeBodyB` allows upvar locals (also as foreign locals) but not as the result
+  local; `scopeB` takes the values at the terminator and asks `upSiteB`. Mutations
+  m10uc-m10uf.
+- Yield: 708 scalar, 476 program (157 with a call), 412 theorems. Most scope bodies with
+  upvar locals stop at a closure (`s.spawn(|| ..)`, 17 bodies), before the upvar locals.
+- R4 (handled bodies with upvar locals) is not done: `weftir upv` shows that each such
+  handled body stops at another item first (callee out, closure, scope body), so R4
+  gives no body now.
+
+#### Next after R3: spawned closures with captures (plan, 2026-12-19)
+
+`weftir capm` on the 176 accepted programs: the closures of scope bodies capture upvar
+locals as `Kept` (12 of a reference, 7 of data) or as `Cap` (11, a capability). A typical
+body is `scope { s => let u = s.spawn(|| api.user(id)) ... }`: the closure captures `id`
+(an upvar local of the scope body, `Kept`) and the capability of `net` (`Cap`). Today
+the spawn check takes only closures with no capture (step 3d.3), and `CapPre` has no
+`Cap` case. Facts from the machine:
+- `mkClosure` with `Kept` sets the `kept` mark of the cell of the local, and the closure
+  value holds that cell. With `Cap` it copies the value into a new cell with the
+  `capture` mark. Only `Dead` (unbind, no free) and `ownCells` (not at the frame end)
+  read the `kept` mark: a kept cell is left in the heap, which is not UB.
+- A `Kept` capture of an upvar local marks a lent cell: a cell of a frame below, whose
+  `FrameInv.live` says `kept = false ∨ keptL bd x` (`chain_keep` asks the `kept` marks of
+  the frames below not to change).
+
+Steps:
+- K1. `FrameInv.live` allows a `kept` mark on a cell whose value has no linear id (the
+  only effect is that the cell stays in the heap). The keep lemmas of the frames below
+  allow a new `kept` mark on such a cell.
+- K2. `cloOpsOk` takes a `Kept` copy of an upvar local of a flat kind.
+- K3. `Cap` captures in `CapPre`: the closure owns a new cell with the `capture` mark.
+- K4. A spawn of a closure with captures: the frame of the child task has views into
+  lent cells of the parent task and into its own captured cells. No frame writes a lent
+  cell while the scope lives (R1, the site frame waits under the scope), so the reads of
+  the child task are safe. The task invariant gets the view cells of each child task.
+The yield comes only with K4. A perform of the child task through a captured capability
+needs a handler of another task (not in the first cut).
+
+#### As built (K1a and K3, 2026-12-19)
+
+- K1a. `FrameInv.live` says `kept = false ∨ keptL bd l ∨ plainL tys bd l` (`plainL` moved
+  to `Inv.lean`): the value of a plain local has no linear id, so a kept cell of a plain
+  local that stays in the heap is not a fault. An upvar local has a scalar kind, so it is
+  plain (`plainL_of_kind`): `bind_inv`, `bindAll_inv` and `LendOk` do not need
+  `kept = false`, and `UpSite`/`upSiteB` drop the `keptL` check of the source local
+  (mutation m10uc removed). The keep lemmas of the frames below (`chain_keep`) still ask
+  for the same `kept` marks: K2 must relax them.
+- K3. `Cap` captures. `CloOk`/`stmtCloB`: a `Cap` capture copies a whole local, and a
+  capture is `Cap` if and only if its field holds a capability (`fieldCap`, `capCap`).
+  `cloOpsOk` takes a copy of a local (also an upvar local) for a capability field.
+  `capStep` has a `Cap` case (a new cell with the copy and the `capture` mark, as the
+  machine), `CapPre` and `CapCell` have a fourth case, `inv_capStep` proves it, and the
+  closure value gets the cell as `KeptBelow` (a capture cell with a `FieldVal`).
+  Mutations m10ka, m10kb. Yield: 716 scalar (+8 scope bodies) / 476 program.
+- `weftir pwhy` gives the reason of a spawn. The next blocker: 7 spawned closure bodies
+  perform through a capability field of the environment (`term perform: capability
+  field`), then K4 (spawn of a closure with captures). These 7 bodies all `fail` through
+  a captured `Fail` capability to a handler of the parent task (a cross-task abort):
+  heavy, so it waits.
+- String interpolation with moves: `rvKindM` takes a `Concat` whose operands are read
+  from left to right with moves (`opsKindM`), each of a shape that `showVal` can show
+  (`concat_step`, `safe_forIn_list`). Mutation m5ca. Yield: 752 scalar / 501 program
+  (164 with a call).
+
+#### As built (step T: task handle results, 2026-12-19)
+
+A function or a scope body can return a task handle.
+
+- `Frag` has no `tret` now. `tretE`: when the result local is a task handle local, it
+  has a cell at the entry in the cell annotation (the cell holds `moved` there).
+  `tentry` excepts the result. `Frag.noTskAtRet` excepts the result, and
+  `ownList_noTask` takes the result cell: the `Return` moves the handle out of that
+  cell first, so the end of the frame drops no handle.
+- `RetOk` has a fourth case: the result local and the destination are task handle
+  locals (`retB`). `callFrag` lets the destination of a call of an item or of a `Scope`
+  be a task handle local.
+- `stack_return`: the result is `.task t` with `ResT s t` (from `TsksAt` of the callee),
+  and the store to the destination is `store_tsk_inv` (moved to `Return.lean`).
+  `deliver_drop` now takes any old value: the drop of an old handle puts the task on
+  `droppedTasks`, which no fact reads (`deliver_dropN` is the old form).
+- `start_inv` has no `tret` argument: `ArgQ` says that the result cell holds `moved`.
+  A task whose root body returns a handle is not a problem: `ChildRet` already asks a
+  child task for a result of the shape of the handles.
+- Mutations m10tra, m10trb; m10v updated; m10w removed (`tret` is gone). Yield: 785
+  scalar / 512 program (164 with a call).
+
+### 4.4q Design: owning values with `Vec` parts (stage O)
+
+Part 6 of M6 (4.4f) made owning shapes, but an owning local can hold only data
+(`CellVal`: `Flat v`), so no statement makes an owning value with a `Vec` part. Step B2
+was blocked by the fuel of `treeBufs`: a moved `Vec` has its buffers at `treeDepth`, but
+in a struct field it must have them at `treeDepth - 1`, and nothing bounds the depth of
+the elements in its buffer.
+
+Trials on the 176 accepted programs (2026-12-19, checks only): literals, moves, call
+arguments and call results of owning shape give +7 scalar / +5 program. Then 39 bodies
+stop at a reference to an owning local and 23 at a reference into a `Vec` field.
+
+- **O1, the fuel.** `OwnInv.flat`: each buffer of a cell that holds a list holds `Flat`
+  elements (a `Vec` has flat elements: `vecOf`, `VTy.ownOk`). `treeDepth :=
+  2 * flatDepth + 2`. Then a value of an owning shape `k` (depth at most `flatDepth`)
+  whose `Vec` parts point to such buffers has its buffers at `treeDepth`, whatever the
+  depth of the place it came from (`tree_of_shape`). No new body.
+- **O2, the values.** The owning case of `CellVal` takes a value of the shape (`ValOk
+  k v`, with `Vec` parts). A store to an owning local drops the old tree
+  (`dropBufs`). A struct or tuple literal into an owning local: each operand is a flat
+  value of the field shape, or a move of a whole `Vec` or owning local of the field
+  shape (`ownAssignOk`); the moved values are loose (`Loose`) and their buffers go to
+  the cell. `l = move x` of whole owning locals.
+- **O3, calls.** `ArgsTyped` and `RetOk` get the owning case, as the `Vec` case.
+- **O4, references to an owning local.** `&x` and reads of flat parts through it.
+- **O5, receivers into a `Vec` part.** `&x.v`, and `Vec.push` and `Vec.len` on it.
+
+**As built (O1).** `OwnInv.flat` (Bufs.lean) and `treeDepth = 2 * flatDepth + 2`. The
+loose values of a call carry the same fact for their buffers (`BufsFlat`, the last
+part of `Loose` and of `OwnLoose`). Each store that writes a list to a buffer shows that
+its elements are flat: the push of `Vec.push` takes `Flat x` (from `vrefOf`), a new
+`Vec` has no elements. `tree_vec_flat` (Own.lean): a `Vec` whose buffer holds flat
+elements has the buffers `[b]` at each depth above `flatDepth + 1`; `bufs_vec_flat`
+(Push.lean): the `Vec` in a cell owns only its buffer. O1 adds no check, so it has no
+mutation. 416 theorems; yield unchanged.
+
+**As built (O2).** `CellVal` (Inv.lean): the owning case is `∃ k, ownOf l = some k ∧
+(Flat v ∨ ValOk k v)`. `CellVal.flat'` takes `linOf l = some k` (a linear shape has no
+`Vec` part). New file `OwnAgg.lean` (between `Linear` and `Stmt`; `Loose` moved there
+too):
+- `OwnD d v`: the parts of `v` to depth `d`, with a `Vec` as a part of depth 1.
+  `ownD_tree`: a value of `OwnD d` whose buffers hold flat elements has the same
+  buffers at each depth from `d + flatDepth + 1`. `ownD_of_valOk`: a value of an
+  owning shape is `OwnD` of the depth of the shape.
+- `OwnOp`/`OwnOps`: a part is a flat value of its shape, or a move of a whole `Vec`
+  local or a whole owning local of its shape. `mapM_own` reads the parts; the values
+  are `Loose`, and the buffers of each cell only get fewer (`BufsSub`).
+- `OwnRv`: a tuple or a struct literal of such parts (`loose_agg`), or `l = move x` of a
+  whole owning local that is not linear. `ownRv_step`, `store_own_inv` (the store after
+  `dropBufs` of the old value), `own_assign_step`.
+- Checks `ownOpB`, `ownOpsB`, `ownRvB`, `ownAssignOk` (a new case of `assignOk`).
+  Mutations m10oa-m10od. 421 theorems. Yield: 790 scalar / 517 program (169 with a
+  call), from 785 / 512.
+
+**As built (O3).** The linear case of `ArgsTyped`, `LinArg` and `argsTypedB` uses
+`ownOf` in place of `linOf`: a move of a whole owning local is an argument for an owning
+parameter of the same shape (`linArg_safe` with `move_own_inv`; the new cells own the
+loose buffers, `own_extend_loose`). `RetOk` has a 5th case: one owning shape that is not
+linear (`retB`); `stack_return` stores the result with `store_own_inv`, as for a `Vec`.
+`callFrag` and `linArgOk` take owning locals. Mutations m10oe, m10of; m8d, m8e, m10tra
+updated. 422 theorems. Yield: 793 scalar / 519 program (171 with a call).
+
+**As built (O5).** A receiver can refer to a `Vec` field of an owning local:
+`r = &x.j`, where `x` has a value, `x` is a target of `r`, field `j` of the shape of
+`x` is a `Vec` of the element shape of `r`, and no closure keeps `r` (`vrefRvOk`).
+`VRefAt` now has a path `ps`: `VecPath x ps e` (a `Vec` local with `ps = []`, or an
+owning local with `ps = [j]`) and `VecIn s b ps` (the value of cell `b` has a `Vec` at
+`ps`). A kept receiver has an empty path (`ps = [] ∨ keptL bd r = false`), and a
+`ByRef` capture needs targets with no owning shape (`cloOpsOk`, `CapPre`, `CapCell`,
+`CapOk`): the view of a `vref` field of a closure stays a reference with an empty path.
+`vrefs_storeCell` takes a store that keeps a `Vec` at each `Vec` path of the target
+(`valOk_vecPath`). `vref_target` gives the cell, its value `w` with `OwnD flatDepth w`
+and the `Vec` at the path; `get_vec_tree` finds the buffer of the `Vec` in the buffers
+of the cell. `push` stores a longer list of flat elements in the buffer: the buffers of
+each cell stay the same (`own_bufStore` with `ownD_tree_swap`, `SameOrFlat`).
+Mutations m10og, m10oh, m10oi. 426 theorems. Yield: 816 scalar / 542 program (193
+with a call).
+
+### 4.4r Plan: the general unwinder (stage U)
+
+Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show
+that `Fail`, `with_timeout` and cancel all stop at one limit: an abort (`FailOk`,
+`RetAbort`) needs `AllAbort`, so each body of the program set must be `Abortable`
+(light cleanup blocks, only plain locals, no `Scope` terminator). Upper bounds of the
+program fragment (now 542):
+
+| Change | Program fragment |
+| --- | --- |
+| `Abortable` with any locals (drop of `Vec`, owning, closure values in an unwinding) | 548 |
+| also any cleanup blocks, and `perform` of `Fail` when the program has `Fail` handlers | 552 |
+| also `Scope` terminators in bodies that can unwind (cancel of the children) | 577 |
+
+Then `with_timeout` (22 bodies stop at it) and `sim.run` (18) build on this.
+
+Steps:
+
+- U1. Cells with `Vec`, owning and closure values in an unwinding. `unwindFrame` takes
+  the linear parts out of each cell value (`extractLinear`), drops the rest and frees the
+  cell. `FramesU` keeps `OwnInv` of the frames, so the drop of the buffers of a cell is
+  the drop of `endFrame` at a `Return` (`own_store_drop`, `dropBufs`). `Abortable` does
+  not need plain locals; a cell value has no linear id (task handles stay out).
+- U2. Other statements in cleanup blocks (as the trials show they are needed).
+- U3. `perform` of `Fail` with handlers of the program: as an operation of a user
+  effect, each clause of `fail` is `ClauseOk` with `RetAbort`; when no handler takes it,
+  the task aborts (`safe_rootOp_fail`). `FailOk` loses "no handler of `Fail`".
+- U4. A `Scope` frame in an unwinding: `unwindStep` cancels the children of the scopes
+  of the frames (prepass), and blocks until they are done (`block (.children ...)`);
+  liveness as for `ScopeWait`.
+- U5. `with_timeout`: a `timeout` mark in `Chain`, the timer of the deadline, `expired`,
+  and `lateTimeout`, which starts an unwinding to the mark that ends with `failWith`
+  (U3 from the frame below the mark).
+- U6. Cancel of a task (`abortTask .cancelled`) and the failure of a child of a scope
+  (`scopeFailUnwind`).
+
+**As built (U1).** The cells of an unwinding can hold a `Vec`, an owning value with
+`Vec` parts and a closure (`UnwindVal.lean`):
+
+- `OwnInv.nolin` (was `flat`): the buffers of a cell hold elements with no linear id
+  (`NoLin`, which gives `Flat`). Each store into a buffer already had this: an element
+  of a `Vec` has a flat shape, and a flat shape has no `.lin` part.
+- `CellVal`: the case of an owning local is `ValOk k v` only (the `Flat` alternative had
+  one use, `storeOwn_inv`, which has `ValOk`).
+- `NoLinT`: no linear id, a `Vec` and a closure are opaque. `CellsNoLin` of `FrameU`
+  holds `NoLinT flatDepth`. `NoLinH h`: no linear id with the buffers and owned cells of
+  heap `h`. `noLinH_of_noLinT` goes from `NoLinT` and `treeBufs` with `OwnInv.nolin` to
+  `NoLinH`; `run_extractLinear_noLinH`: `extractLinear` stores each buffer and owned
+  cell back and takes nothing out. `run_extractLinear_cell` packs this for a cell of
+  `OwnInv`; `run_unwindFrame_free`, `run_unwindExit` and `unwindValue_U` use it.
+- `Abortable`: each local is `unwL` (not a task handle local, and its owning shape has
+  no linear struct, `VTy.linFree`; `cellVal_unw`), and no block ends with `Spawn`
+  (`NoSpawnTerm`, `noSpawnB`: before U1 a spawned closure local was not plain, and
+  `spawn_step` used that to show `¬ AllAbort`). `RetAbort` asks for a plain return local
+  of the clause body (`ClauseRet.lean` reads its kind).
+- Mutations mua-mue; m9w, m9y and m10i follow the new lines.
+
+Counts: 431 theorems; 816 bodies in the scalar fragment, 545 in the program fragment
+(194 with a call). The rest of the trial bound (548) is locals with a linear struct
+part (part 5 of step D: `on abort`).
+
+**Trials after U1 (2026-12-19).** From 545, with the checks changed and no proofs:
+
+| Change | Program fragment |
+| --- | --- |
+| `Abortable` with `Scope` and `Spawn` terminators, any cleanup blocks, handled `Fail` | 547 |
+| also linear locals (`on abort` in an unwinding) | 549 without handled `Fail` |
+| also linear locals, with handled `Fail` | 557 |
+| also task handle locals (the unwinder cancels the task of a live handle) | 575 |
+| as the row above, but a `Fail` that no handler takes needs no `Scope` in the program | 575 |
+
+So the gain is in programs that handle `Fail` (or return from a clause) around a scope
+with tasks, and the root abort of a child (scope failure, U6) is not needed for it.
+Each part alone gives little: the parts are steps to the 575 bound. Order:
+
+- U3. `perform` of `Fail` when the program has `Fail` handlers: the handler search finds
+  a handler (the clause is `ClauseOk`, with `ResumeAt` or `RetAbort`), or none (the root
+  abort, `AllAbort`). `FailOk` loses "no handler of `Fail`".
+- U4. Scope frames in an unwinding, and task handle locals. The first step of an
+  unwinding (`pre = false`) cancels the children of the scopes of its frames
+  (`childrenIn`) and blocks until they are done (`Wait.children`); `unwindFrame` of a
+  `.scope` frame cancels the children that came later and blocks again, or drops the
+  results of the done children (`doneResults`). A live task handle in a cell is a
+  linear part (`extractLinear`): `unwindLin` marks it aborted and its `on abort` cancels
+  the task. A cancelled task aborts at its next suspension point (`checkInterrupt`,
+  `abortTask .cancelled`) and ends with `.cancelled`; a task with no suspension point
+  ends as usual. `TaskOkN` allows `cancel = true` when `AllAbort`. Liveness: a task that
+  waits for `.children ks` waits for tasks with larger numbers. A `Fail` that no handler
+  takes stays in programs with no `Scope` (no child fails, so no scope failure).
+- Part 5 of step D: linear values in an unwinding run their `on abort` (`runOnAbort`).
+- U2. Any cleanup statements (2 bodies).
+
+**As built (U3).** `FailRoot` (Stack.lean): a `perform` of `Fail` with an argument
+text of data, in a program set where each body is `Abortable`. The user branch of
+`ProgFrag.perform` takes `isStd env e = false ∨ FailRoot ...`: a handler that the search
+finds takes the operation as for a user effect (the clause proof does not read
+`isStd`), and with no handler on the stack the root handler aborts the task (the proof
+of `FailOk` in `stack_perform`). `failRootB`; mutation muf; m9h and m9i follow the new
+line. Yield +0 alone (the programs also need U4 and `on abort`).
+
+**Design notes for the rest of stage U (2026-12-19).** Facts of the machine that the
+next parts must take into account:
+
+- `on abort` (part 5 of step D). `unwindFrame` takes the live linear structs out of the
+  cells (`extractLinear`); `abortFound` marks each one `aborted` and keeps it in the
+  list `ab` of the unwinding (a value with no `on abort` is a `linFault`, not UB).
+  `unwindStep` with `ab = v :: more` runs `runOnAbort`: it pushes a frame of the
+  `on abort` function with the argument `.strct a fs none` and no handlers; its result
+  comes to the `.unwind` frame, which drops it. So: (1) `Chain` needs a base case for a
+  `.unwind` frame below code frames (the code stack of an `on abort` function on an
+  unwinding; about 12 chain lemmas in `Stack.lean`), and the `Return` of the last frame
+  of that stack delivers to the unwinding; (2) the parameter of the `on abort` body has
+  a linear type, but its value has no linear id, so `FrameInv.owns` (`ValOk (.lin ..)`,
+  `LinLive`) does not hold for it: the body check must treat that parameter as a plain
+  struct (a parameter that is only destructured, with `Consume` a no-op on a value with
+  no id).
+- Cancel (U4). A `.scope sid` mark is popped when the scope body returns; the children
+  can still run until the `ScopeWait` of the parent. So an unwinding of the parent
+  between the two does not cancel them through `childrenIn`: the task handle locals
+  (`unwindLin` of a live handle: `aborted`, then `runOnAbort` cancels the task) and
+  the `ScopeWait` in a cleanup block (U2) do it. A cancelled task aborts at its next
+  `checkInterrupt` (in `sleepFor`, `yieldNow`, `blockingCall`, `forkStep`, `ScopeWait`,
+  `Join`, `startQuantum` of a suspended task): each of these steps now takes
+  `cancel = false` (15 places) and needs the case `abortTask .cancelled` (as the
+  root abort of `Fail`, with `AllAbort`). A `join` of a cancelled task is a
+  `failWith` (`joinDone`), so a live handle of a cancelled task must not be in a live
+  frame (spawned closures have no captures, so the handles are only in frames of the
+  owner).
+- Scope failure (U6). A child of a scope has no handler marks of its parent on its stack
+  (`findH` reads the frames of the task), so a `Fail` in a child goes to the root
+  handler of the child: the child ends `.failed`, and `childFailed` cancels the siblings
+  and makes the owner unwind (`scopeFailUnwind` in `checkInterrupt`), with
+  `failWith` at the end. A program with handlers of `Fail` around a scope with tasks
+  (the target programs of the trials) needs this, unless the `fail` runs in the owner.
+
+**Decision for U4 (2026-12-19): no child fails.** A task of a scope that ends `.failed`
+needs U6 (`childFailed`, `scopeFailUnwind`). To leave U6 for later, the abort of a task
+by the root handler of `Fail` (`FailOk`, `FailRoot` with no handler on the stack) must
+not run in a child of a scope. The check computes `ChildBodies`: the bodies that a
+spawned closure body reaches by calls, closure calls, handled bodies, clause bodies and
+scope bodies (a set closed under the edges of `ProgFrag`). A `perform` of `Fail` that can
+go to the root is only in bodies outside `ChildBodies`. The invariant: each code frame of
+a child task runs a body of `ChildBodies` (from `RootFits` of the child, a spawned
+closure body, and `Chain`: each frame above a frame runs a callee of it). Then a child
+ends `.ok` or `.cancelled`, `TaskOkN` loses `scope = none ∨ ¬ AllAbort`, and a cancelled
+child aborts at its next `checkInterrupt` (U4a) with `AllAbort`.
+
+Steps of U4: U4a `TaskOkN` with `cancel = true → AllAbort`, and the abort at each
+`checkInterrupt` (6 places: `sleep_step`, `wait_step`, `join_step`, the start of a
+quantum of a suspended task (2), the end of an unwinding); U4b `ChildBodies`; U4c scope
+marks in an unwinding (`MarkU`), the first step of an unwinding (`childrenIn`, `cancel`,
+`Wait.children`, liveness), `unwindFrame` of a scope mark (`doneResults`); U4d task
+handle locals in an unwinding (`unwindLin` of a handle, `runOnAbort` cancels the task);
+U4e `UnwindKont` and `ScopeWait` in cleanup blocks (U2).
+
+**As built (U4a).** `Fail.lean`: `abortedState s r` is the state after `abortTask r`;
+`abort_ok` gives `UnwF`, `Still` and `OthersStep` for an abort after a part of a step of
+the top frame (the old proof of the root `Fail` in `stack_perform` now uses it);
+`abort_here` and `abort_inv0` for an abort with no step before it;
+`run_checkInterrupt_cancel` (a cancelled task with no unwinding on its stack aborts with
+`.cancelled`). The steps at a `checkInterrupt` take `t.cancel = true → AllAbort` in place
+of `t.cancel = false` and have one more outcome, the abort (`UnwF ∧ AllAbort`):
+`sleep_step` (`run_sleepFor_cancel`), `wait_step` (`run_scopeWait_cancel`), `join_step`
+(`run_join_cancel`) and `unwD_end` (`safe_checkInterrupt_cancel`). `stack_step` and
+`task_step` take the new hypothesis. The flow part of `stack_step` and `task_step` has a
+third case, `t.cancel = true ∧ UnwF ∧ AllAbort`: after the end of the unwinding of a
+dropped continuation the flow can be `.preempt` (a back edge of `goto`), and then the
+stack is an unwinding. Mutations m9z (changed), m10ca, m10cb, m10cc. 439 theorems.
+
+Not in U4a: `TaskOkN` still has `t.cancel = false`, and the start of a quantum of a
+suspended task still uses `run_checkInterrupt_false`. The change of `TaskOkN` needs the
+scheduler to keep a task whose stack is an unwinding while it does not run (a preempt
+after the case above, and in U4c the wait of an unwinding for the children of its
+scopes): a `TaskSt` case for an unwinding and a frame rule for `FramesU` (as
+`stackInv0_sw`). These go into U4c. Yield +0 (no task is cancelled before U4c).
+
+**Order after U4a (trials, 2026-12-19).** From 545, a trial that takes each call of
+`with_timeout` as of the fragment (no check of the block) gives 592 bodies; with
+`sim.run` too, 617. U4b (no child fails) needs the target body of each call in `Waits`
+(the call case of `WTerm` has no tie between the callee and the body of the frame
+above), and a `join` of a cancelled task needs a fact that no live frame holds its
+handle. So U5 (`with_timeout`) is next, before the rest of U4.
+
+Trials with `with_timeout` taken only when each body is `Abortable` (the expiry
+unwinds): 547. Then the parts of `Abortable` that each trial drops: the light cleanup
+blocks 571, and any locals 588, and scopes and spawns 622 (all three). With no
+`with_timeout`, the light cleanup blocks alone give +0. So the order is U5, then U2 (a
+cleanup block with `UnwindKont` and other statements), then part 5 (`on abort`), then
+the rest of U4.
+
+**Plan of U5 (`with_timeout`).** The machine: the call pushes a `.timeout id henv` mark
+and a frame of the block (`valueFrame`), and adds a timer `.timeout cur id`. A result
+of the block that comes to the mark pops it and removes the timer (`deliver.go`). The
+timer fires when the clock passes the deadline (`fireTimers`): the id goes into
+`expired`, and a blocked task with a live mark of that id wakes with no value. At the
+next `checkInterrupt` of the task, `lateTimeout` takes the outermost live mark whose id
+expired and unwinds the frames up to it (`timeoutUnwind`, `after = .fail "timeout"
+henv`); at the end of that unwinding, `failWith` performs `fail` of `Fail` from the
+frame below the mark (the caller, which waits for the result of `with_timeout`).
+
+- U5a. The mark in `Chain` (a case `.timeout id h :: .code g :: fs`, as `.scope`: `g`
+  waits at a call of `with_timeout` whose block has the body above the mark). The step of
+  the call (as a call of a closure value, `stack_callv`), with `Steady` that lets the
+  step add a timer `.timeout cur id` (`TimersUp`). The `deliver` through the mark
+  (`removeTimeout`). `TmInv` with timeout timers (`wake` becomes: a wake timer of a
+  sleep, or a timeout timer of a task).
+- U5b. `expired`: the hypothesis `s.expired = []` (in each step at a `checkInterrupt`)
+  becomes `LateNone s`: no id of `expired` is the id of a live mark of the running
+  task. `fireTimers` keeps an invariant for the tasks with a live mark: a timeout timer
+  for each live mark (removed only at its pop). The case that `lateTimeout` fires: the
+  frames up to the mark are an unwinding with `after = .fail` (`UnwInvR` with
+  `.fail`, as `UnwD` with `.deliver`), when each body is `Abortable` (`AllAbort`).
+- U5c. The end of that unwinding: `failWith` from a frame that waits at a call. With no
+  handler of `Fail` on the stack: the root abort (`safe_rootOp_fail`, `AllAbort`). With
+  a handler: `stack_perform` from a frame that waits (the continuation has a parked frame
+  at a call, `Parked` with a second case), and the clause of `fail` returns
+  (`RetAbort`).
+
+**As built (U5a, parts 1 to 3).** `Timeout.lean` has the call step (`stack_timeout`:
+the state after the call is `callState` with the mark and the timer, outcome `TimerAdd`)
+and the `Return` through the mark (`stack_timeout_ret`, outcome `CalmP (tmDel s id) s'`).
+`MarkList` has a fifth case (the mark), and `return_drop` and `stack_return` end in
+`CalmP (tmDelM ms s) s'`. `ProgFrag` has no call of `with_timeout` yet, so
+`Waits.notTimeout` makes the new cases of `Chain` absurd.
+
+**Correction to U5b (2026-12-19).** `LateNone` (no expired id is the id of a live mark
+of the running task) is not an invariant: a timer fires while its task is in a run
+queue (not blocked), so the task does not wake, and it runs on with the expired mark
+until its next `checkInterrupt`. So each step that runs `checkInterrupt` or
+`lateTimeout` (sleep, `ScopeWait`, `join`, `resume`, the end of an unwinding, the
+start of a quantum) gets a new outcome: the timeout fires, and the frames up to the
+mark start an unwinding with `after = .fail "timeout" h` (`UnwT`, as `UnwD`). No
+invariant on `expired` is needed for that: the ids of `expired` are free. A task that
+a timeout timer wakes (with no value) has a live mark whose id is in `expired`: a new
+case of `TaskSt`, and its quantum starts with that unwinding. The order of the work:
+
+- U5b.1. `MarkU` has the mark, the unwinder steps over it (`removeTimeout`), and
+  `Steady` lets a step remove the timer of a mark or add one (`TmUp`).
+- U5b.2. `TmInv` with timeout timers, and `fireTimers` for them.
+- U5b.3. `run_lateTimeout` (no change, or the unwinding), `UnwT` and its steps.
+- U5c. The end of `UnwT`: `failWith` from the frame that waits at the call. With no
+  handler of `Fail` in the program, the root abort (`UnwF`).
+- U5d. The call of `with_timeout` in `ProgFrag` (a third case of `call`), the Bool
+  check, and the steps of the call and of the return in the scheduler.
+
+**As built (U5b.1, U5b.3, U5c).** `Inv.lean`: `tmDels s ids xs` (a removal of timers and
+expired ids), `TmD` and `StillD` (`Still` up to such a removal); `Steady` allows it. The
+unwinder steps over a mark (`MarkU` third case, `removeTimeout`). `Stack.lean`:
+`LateFire s s'` (the frames up to the outermost live mark with an expired id become an
+unwinding with `after = .fail "timeout" h`), `safe_lateTimeoutF`, `safe_checkInterruptF`
+(no change, or `LateFire`). The `Chain` case of a mark carries `TmOk`: each body can
+abort (`AllAbort`), and the effect `Fail` is the standard one with no handler in the
+program. `Late.lean`: `UnwT` (the fifth case of `StackInv`), `late_ok`, `late_here`,
+`late_inv0` (a fire gives `UnwT` and `StillD`), `unwT_step`, `unwT_end` (`failWith`
+goes to the root handler: the task aborts, `UnwF`). `sleep_step`, `wait_step` and
+`join_step` take no `expired = []`: each has a third outcome, the fire. `unwD_end`
+has the fire too, but with `s.expired ≠ []`; `stack_step` and `stack_resume` took
+`expired = []` until U5b.2a.
+
+**Design of U5b.2 (2026-12-19).** The scheduler keeps `expired = []` (`SchedN`,
+`RunBase`, `One`) while `ProgFrag` has no call of `with_timeout`: no timeout timer
+exists (`TmInv.wake`). The scheduler work for U5d:
+
+- U5b.2a. A task preempted in an unwinding. After the end of an unwinding to a frame
+  that waits (`unwD_end`) or a `resume`, the value goes to the frame, which can go on
+  at a back edge and preempt; then `checkInterrupt` runs and a timeout can fire. The
+  task goes to its run queue with an unwinding on top. `TaskSt` gets a case `ready`,
+  not suspended, with a stored form of `UnwT` (`FramesU` without `nf` and `ot`, which
+  `SchedN` gives back from `nf` and `Sep` at the start of the quantum), a frame rule
+  for it (as `stackInv0_sw`), and `sched_preempt` for it. Then `stack_step` drops
+  `expired = []`. The problem: an `.unwind fs ...` frame has no `cellOf`, so the cells
+  of `fs` are not cells of `taskFrames`, and `Others`, `OthersKept`, `Sep` and `IsCell`
+  do not cover them for a task that does not run. The fix: `flatU` (an unwind frame
+  gives its frames `fs` and then itself) in `taskFrames` and in `Sep` (over
+  `flatU (StackOf s j)`); `stackInv_own` gives `OwnInv` of the state with the frames
+  `flatU s.frames`. For stacks of code frames and marks, `flatU` is the identity. The
+  same change lets a cancelled task (U4c) stop in an unwinding.
+- U5b.2b. The ids of the marks: the ids of the timeout marks of all stacks are
+  distinct and less than `nextId`, and the timer `.timeout j id` exists only for a mark
+  `id` of task `j` (or for a task that is done). So a step of a task removes only its
+  own ids (`TmD` of other tasks keeps their ids).
+- U5b.2c. `TmInv` with timeout timers, `fireTimers` for them, and a `TaskSt` case for a
+  task that a timeout woke: `ready`, suspended, `wake = none`, its stack as when it
+  blocked (`SleepInv0`, or `StackInv0` at a `ScopeWait` or `join`), with a live mark
+  whose id is in `expired` (kept by U5b.2b). Its quantum starts with the fire
+  (`late_sleep` for `SleepInv0`, `late_inv0` for the others). A wake timer of a sleep
+  that the timeout woke is old (`waitSeq`), as for a scope wait.
+
+**As built (U5b.2a, 2026-12-19).** Part 1: `flatU` (`Bufs.lean`) in `taskFrames` and in
+`Sep`; `IsCellF`, `OwnInvF` and `OthersF` (`Switch.lean`) are `IsCell`, `OwnInv` and
+`Others` of the state with the frames `flatU s.frames`. `IsCell` itself does not change:
+the running stack keeps its cells as before. Part 2: `Sched.lean` has `FramesUS`,
+`UnwInvRS` and `UnwTS` (the stored form of `UnwT`: `FramesU` without `own`, `nf` and
+`ot`), `UnwTS.toT` (it gives back those parts from `OwnInvF`, `NoFresh` and `OthersF`),
+`unwTS_sw` (the frame rule), and the sixth case of `TaskSt` (`ready`, not suspended,
+`wake = none`, `UnwTS`). `SchedN.own` is `OwnInvF`. `RunInv.fl` has a third case
+(`preempt` with `UnwT`), `sched_preempt` takes a stack of either kind, and
+`startQuantumN` starts the new case with `UnwT` (`checkInterrupt` does nothing with an
+unwinding on top). `stack_resume` gives the state before `lateTimeout` and the fire;
+`stack_step`, `stack_resume` and `task_step` take no `expired = []`: the flow conjunct
+has a fourth case `UnwT`. Mutation `muh` (`UnwTS` without `TmOk`). The scheduler still
+keeps `expired = []` in `SchedN` and `RunBase` until U5b.2c.
+
+**As built (U5b.2b part 1, 2026-12-19).** `MarkFrom s s'` (`Stack.lean`) is the fourth
+part of `OthersStep`: for each id `x < s.nextId`, a timeout mark `x` in
+`flatU (s'.frames ++ contFrames s')` was a mark in the same list of `s`, and `x` leaves
+`expired` only if it is a mark of `s`. So a step makes marks only with new ids and
+takes out of `expired` only its own ids. Each stack step shows it with `markFrom_top`,
+`markFrom_push`, `markFrom_push3`, `markFrom_mark` (the `with_timeout` call),
+`markFrom_pop` (a step of an unwinding), `markFrom_sub`, `markFrom_flat` and
+`markFrom_late` (a fire). `MarkFrom.trans` joins two steps. Mutation `mui` (a new mark
+with an old id). `MarkFrom` also says that a new mark has an id less than `nextId`
+after the step.
+
+**As built (U5b.2b part 2, 2026-12-19).** `MarkSep s` (`Switch.lean`) is the third part
+of `Sep`: each timeout mark of a stack or of a continuation has an id less than
+`nextId`, two stacks have no id in common, and a stack that does not run has no id in
+common with a continuation. `MarkSep.not_run`: after a step of the running task, a mark
+of a stack that does not run is no mark of the running stack. `MarkSep.step` (in
+`Sep.step`, which now takes `MarkFrom` and `nextId ≤`), `MarkSep.of_eq` (views),
+`MarkSep.of_stacks` (a switch with no continuation), `MarkSep.of_new` (a spawn) and
+`markSep_none` (the start: `sched_start` takes a stack with no mark). Mutation `muj`
+(no bound on the ids). Next, U5b.2c uses `MarkSep.not_run` with `MarkFrom` to keep the
+expired id of a task that a timeout woke.
+
+**As built (U5b.2c part 1, 2026-12-19).** `SchedN`, `SchedN0` and `RunBase` do not hold
+`expired = []`. At the start of a quantum of a suspended task (a new task, a woken
+waiter, a woken sleeper), `checkInterrupt` can fire a timeout: `startQuantumN` uses
+`safe_checkInterruptF`, and the fire gives `UnwT` (`late_inv0`, and `late_sleep` in
+`Sleep.lean` for a sleeper). This found a bug in the machine and in `weft-interp`: when
+an interrupt started an unwinding at the start of a quantum, the wake value stayed in
+the task record, and a later wake with no value (a wake of a `join` or a scope wait)
+gave that old value to the frame that waits. Program
+`crates/weft-interp/tests/programs/stale_wake.wf`: a clock advance fires the timer of
+a sleep and then the deadline; after the timeout, `c.join()` got the unit, and the
+run stopped with "this value has no method `join`". The fix (both machines): the start
+of a quantum takes the wake value before `checkInterrupt`. `diff-run` cannot run the
+program (the Lean machine has no `sim.clock.advance`); the interpreter test runs it.
+The case is a named test block of the file (not `main`, which the corpus tests do not
+run when a file has tests), so the test fails if the old wake handling comes back.
+
+**As built (U5b.2c part 2, 2026-12-19).** `SchedEq` has the field `expired`. The second
+case of `TaskSt` (a ready sleeper) holds `WokeVal S t.wake` (`Sched.lean`): the unit of
+its timer, or no value and an expired id of a mark of its stack (a timeout woke it).
+`taskInv_step` takes `MarkFrom` and `MarkSep` and keeps the expired id
+(`MarkSep.keep_exp`). `safe_lateTimeoutF` and `safe_checkInterruptF` give `NoLate s` when
+nothing fires; `noLate_absurd` shows that a sleeper that a timeout woke fires at the
+start of its quantum. Mutation `mul` (`WokeVal` with no expired id). Next (part 3):
+timeout timers in `TmInv` and the timeout branch of `fireTimers` (it makes the second
+case for a sleeper, and the first case for a task at a scope wait or a `join`).
+
+**As built (U5b.2c part 3, 2026-12-19).** `TmInv.wake` allows timeout timers.
+`fireTimers_safe` and `advance_safe` take a second step rule `hto` for a timeout timer
+(the task is gone or done; or the id goes into `expired` and the task wakes with no
+value when it is blocked with a live mark of the id; or the id goes into `expired`
+only). `sched_timeout` proves the rule for `SchedN`: `SchedN.dropTimeout` (a timer of a
+sleep is a wake timer, so it stays), `SchedN.exp` (more expired ids keep each
+`TaskSt`: `taskSt_exp`, `taskView_exp`), and `sched_wakeN` (`run_wakeN`; a sleeper
+becomes the second case with `WokeVal` none and the expired id of its live mark, a
+waiter becomes the first case; `wake_sched0` takes `t.wait ≠ some .sleep ∨ WokeVal`).
+`sched_advance` moved after `wakeRun_sched0`. Mutation `mum` (a fired timeout does not
+add its id to `expired`). Next: U5d (with_timeout calls in `ProgFrag`).
+
+**As built (U5d, 2026-12-19).** `ProgFrag.call` has a third case, `TimeoutCall`
+(`Stack.lean`): the deadline is a `Duration` or an integer, the body is a moved closure
+local whose closures have no parameter, a body in `B` and a result that fits the
+destination, and `TmOk` holds. `Abortable` does not hold `NoTimeoutTerm` (the unwinder
+steps over a timeout mark since U5b.1), and `Waits.notTimeout` is gone. `stack_step0`
+takes `¬ AtTimeoutC` and `¬ AtTimeoutRet`; `stack_step` runs `stack_timeout_ret` (moved
+to `Perform.lean`; `CalmP.del_steady`); `task_step` runs `timeout_step` (`Timeout.lean`)
+and has a fifth outcome `Timed` (the step adds a timeout timer, `TimerAdd`). `RunN.lean`:
+`VStep` (the parts of the view that the other tasks read; `Steady.vstep`,
+`TimerAdd.vstep`), `runBase_after_vstep` and `run_after_vstep`. `Run.lean` (one task)
+takes `NoSpawn`, which now also forbids a call of `with_timeout`
+(`NoSpawn.not_timeout`). The check: `timeoutB`, `tmoSrcB`, `tmOkB` in `callB`
+(`timeoutB_sound`). Mutations `mun` (no `tmOkB`) and `muo` (no `tmoSrcB`). Yield: no
+change (545 bodies). `weftir pwhy` gives the reasons of the 22 calls: 13 have a body that
+can not abort (`TmOk` needs `AllAbort`), 9 have a closure body out of the fragment. Next:
+make `TmOk` local (only the bodies that can be on the stack of a task that calls
+`with_timeout` must abort), or a handler of `Fail` that takes the timeout.
+
+**Measure after U5d (2026-12-19).** `weftir pwhy` now gives the first body that can not
+abort and its reason, and says if a handler of the program takes `Fail`. Of the 22
+calls, 19 are in programs with a handler of `Fail` (each test program catches the
+`fail("timeout")`). 10 calls also have a local that the unwinder can not drop (a
+linear struct with `on abort`), 2 have a body that is not light, and 7 have a closure
+body out of the fragment. So the next two parts are needed together for a yield:
+
+- U5e. A handler of `Fail` takes the fail of a timeout.
+- U5f. `on abort` in an unwinding (part 5 of step D, design notes above).
+
+**Design of U5e (2026-12-19).** At the end of the unwinding of a timeout
+(`unwT_end`) the machine runs `failWith "timeout" g.henv` on the frames `.code g :: fs`,
+where `g` waits at the call of `with_timeout` (`AtTimeout`). If the search finds a
+handler, `perform` makes a fresh continuation of the frames from `g` to the `handle`
+mark and runs the clause. Parts:
+
+1. `TmOk` allows handlers of `Fail`: each clause of the `fail` operation of a handler
+   of `Fail` is a body of `B` with `ClauseOk`, one parameter of the kind of a text, and
+   `RetAbort` (its entry block ends with `Return`, so it can not `resume`: the frame
+   `g` waits for the result of the call, not for a value of `fail`).
+2. `UnwTH` (Late.lean): the unwinding of a timeout with the full invariant of the
+   frames below it, as `UnwD`: `Waits` of `g`, `AtTimeout g`, `Chain` of `fs`, ids of
+   `g.henv` less than `nextId`. `late_ok` gives `UnwT` (no handler) or `UnwTH` (a
+   handler), from the `Chain` case of the mark. `unwTH_step` is a copy of `unwD_step`
+   (`waits_keep`, `chain_keep` by `RestKeep`). `StackInv` gets a sixth case.
+3. `FreshInv` with a timeout frame: the conjunct `Parked ... f0 ...` becomes
+   `Parked ... ∨ (∃ b, Waits ... f0 ... b) ∧ AtTimeout env f0 ∧ RetAbort env tys B bd`.
+   `stack_resume` refutes the second case (the clause entry ends with `Return`, not
+   `Resume`); `stack_clause_ret` gets `FrameU` of `f0` from `waits_U`; the keep
+   lemmas use `waits_keep`.
+4. `unwTH_end`: the run of `failWith` with a handler (`findH_some`, `run_perform`), and
+   `FreshInv` of the new state, as the user branch of `stack_perform`.
+5. The scheduler: a task preempted in `UnwTH` (as `UnwTS` of U5b.2a): a stored form
+   with the frame rule for `Waits` and `Chain` of the frames below the unwinding.
+
+**As built (U5e parts 1 and 2, 2026-12-19).** Part 1: `UnwTH` and `unwTH_step`
+(`Late.lean`); `chain_mark` also gives `Waits` and `AtTimeout`; the parked frame of
+`FreshInv` is `Parked` or a timeout frame (`parkedT_inv`). Part 2: after `failWith` the
+machine runs `checkInterrupt` on the clause frame, and an outer mark with a passed
+deadline would fire there. `lateTimeout` took the outermost live mark with an expired
+id, but then unwound at the topmost mark with that id (`splitAt`): with two marks of one
+id, the frames below the unwinding could hold an expired mark. The ids of the marks are
+distinct in each run, but no invariant says so. Both machines now unwind at the mark
+that the search found (Lean `outerMark`, interpreter `timeout_unwind` takes the index):
+the same runs when the ids are distinct (`diff-run` 164/164). `LateFire` has the new
+fact: no mark of the live frames below the unwinding has an expired id
+(`outerMark_some`, `outerMark_none`).
+
+**As built (U5e part 3, 2026-12-19).** `unwTH_end` (`Perform.lean`): with no handler
+of the `fail` on the frames, it is `unwT_end`. With a handler, `failWith` runs the
+clause (`run_perform`, `clause_entry`), and the new state has `FreshInv` with the
+timeout case of the parked frame. The `checkInterrupt` after `failWith` can not fire:
+`UnwTH` has a last conjunct (no mark with an expired id in the live frames below the
+unwinding; `unwTH_step` keeps it by `StillD.exp`), and `LateFire` would need such a
+mark. `TmH` (`Stack.lean`) is the condition on the clauses of the `fail` operation
+(`failOp`): a body of `B` with `ClauseOk`, one parameter of the kind of a text, and
+`RetAbort`. `UnwT` and `UnwTS` say "no handler of the `fail` operation" with `failOp`.
+Not yet used: part 4 adds the `StackInv` case and the fire sites.
+
+**As built (U5e part 4, 2026-12-19).** `StackInv` has a 6th case `UnwTH`, and
+`stack_step` runs `unwTH_end` or `unwTH_step` for it. Each fire site (`late_ok`, so
+`sleep`, `wait`, `join`, the end of `UnwD` and `stack_resume`) gives `UnwT` (no handler
+of the `fail` on the frames) or `UnwTH` (a handler takes it). For `UnwTH` the `Waits`
+and the `Chain` of the frames below the mark move through the foot of the step, as in
+`stack_perform`. The ids of the handler marks of the parked frame are now part of the
+`Parked` case of `FreshInv`, so `UnwTH` needs no fact on them.
+
+A preempt in the unwinding of `UnwTH` is possible, so `TaskSt` has a 7th case:
+`UnwTHS` (`Sched.lean`) keeps `UnwInvRS` for the unwinding, and `Waits` and `Chain` of
+the frames below it in the state with only these frames (`atG`). `wc_move` moves them
+between states with the same heap; `unwTHS_sw` is the frame rule. The last conjunct of
+`UnwTH` (no expired mark in the live frames) must hold while the task waits in its
+queue. A step of another task deletes ids only (`VStep.exp`, `TmD.sub`, a new argument
+of `taskInv_step`). The timers fire only when no task is ready (`pick` gives none): the
+new fact `SusRd` (each ready task is suspended; the task of `UnwTHS` is not) holds then,
+and each wake keeps it, so `SchedN.exp` can refute the 7th case.
+
+`TmOk` is now `AllAbort`, the `fail` of a timeout is the standard `Fail`, and `TmH`:
+the check `tmOkB` asks that `fail` is not `multi` and that each clause of it in a
+handler of the program passes `tmClauseB` (`ClauseOk`, one text parameter,
+`retAbortB`). Mutation `mup`. Yield: unchanged. Of the 22 `with_timeout` calls of the
+corpus, 13 have a body that can not abort (10 of them for linear locals: they need
+`on abort`, U5f) and 9 a closure body out of the fragment.
+
+**Design of U5f (2026-12-19).** `on abort` in an unwinding. The machine facts are in
+the design notes for the rest of stage U above. Steps:
+
+- U5f.1 (done). The argument of an `on abort` function is `.strct a fs none`: a value of
+  the linear shape with no id. `ValOk (.lin a ks)` does not ask for an id. Only two
+  lemmas read the id: the kind uniqueness (`valOk_uniq_unique` now takes both shapes
+  unique; `valOk_uniq_to` moves a value of a unique shape to the other shape) and
+  `consume_step` (a `Consume` of a struct with no id does nothing).
+- U5f.2. A `Chain` base for an unwinding: `.unwind fs ab after pre kids :: rest` under
+  code frames is the base of the code stack of an `on abort` function. The base holds
+  the invariant of the unwinding in the state with only its frames (as `atG` of
+  `UnwTHS`), and the body of the bottom frame is the `on abort` body (its result is the
+  unit, which `deliver` drops at the unwinding). `chain_keep` and the frame rules must
+  keep the cells of the frames inside the unwinding: their keep hypotheses go over
+  `flatU` of the frames (the same list for code frames).
+- U5f.3. The `Return` of the bottom frame of that stack: `deliver` drops the unit at the
+  unwinding, and the state has `UnwInvR` again (a new outcome of `stack_return` and
+  `stack_last`). Interrupts do not fire on that stack (`defers`), so `sleep` and the
+  other fire sites have no fire outcome there.
+- U5f.4. The producer. `FramesU.each` allows a cell with a live linear struct with
+  data fields whose type has an `on abort` function of the fragment (`OnAbOk`).
+  `unwindFrame` takes it out (`extractLinear`), marks it aborted (`abortFound`) and adds
+  it to the list `ab` of the unwinding; `AbOk` is the invariant of that list (aborted
+  id, `OnAbOk`, data fields). `unwindStep` with `ab = v :: more` runs `runOnAbort`: a
+  new code frame of the `on abort` body with the argument with no id, on the base of
+  U5f.2.
+- U5f.5. Checks: `onAbB` (the `on abort` body is in `bs`, one parameter of the linear
+  shape, the result is the unit), `unwL` allows a linear local whose type passes it.
+  Mutations for each check.
+
+**As built (U5f.2a, cells of an unwinding).** A first try (commit b82f49ab, reverted)
+added the frames inside unwindings to the parked frames (`hidFrames`). It was not enough:
+`Disj`, `Others` and the keep hypotheses of `chain_keep` read only the frames of the stack,
+so each of them needed the frames inside the unwindings too. The change that went in is
+smaller: an unwinding frame has the cells of the code frames inside it
+(`SFrame.cellOf (.unwind W ..) l` is the `l`-th cell of `W.flatMap innerCells`), and it owns
+each of them (`ownCell` is the same). So `IsCell`, `OwnInv`, `Disj`, `Others`, `Foot` and
+`chain_keep` count these cells with no new hypotheses. `cellOf_unwind_mem` and
+`cellOf_unwind_of_mem` go between a cell of the unwinding and a cell of a frame inside it.
+The lent cells of the frames inside an unwinding are cells of frames inside it too (an
+unwinding starts at a call or a mark, not at a scope body), so the unwinding can own all
+of them.
+
+**Design of U5f.2b (2026-12-19, with the cells of an unwinding above).** `Chain` gets an
+unwinding base. Its body refers to
+`Chain` again only on a suffix (structural recursion). The keeps of the frames inside the
+unwinding come from `chain_keep` as for any other frame of the chain:
+
+- `.unwind W [] after true [] :: .code g :: fs`: the base of an `on abort` code stack on
+  an unwinding of `UnwD` or `UnwTH` kind. It holds `OnAbBase` (below) and `Waits g fs`,
+  `Chain g.body g.henv fs` and the facts of the kind (`AtTimeout g` and the rest of
+  `UnwTH`, or the pending result of `UnwD`).
+- `.unwind W [] after true [] :: rest`: the base on an unwinding of `UnwF` or `UnwT` kind
+  (the frames `rest` are light). It holds `OnAbBase` and the facts of the kind.
+
+`OnAbBase` has no `Chain`: the henv is `[]`, the body `b` is an `on abort` body of the
+fragment (one parameter of a linear shape with no id, result unit, no perform of `Fail`),
+and `FramesUS` of the frames `W ++ rest` in the virtual state with the unwinding on top
+(`atU`, as `atG` of `UnwTHS`). The keep of `FramesUS` under the keeps of a step is the
+frame rule of `unwTHS_sw`. The first cut has an empty abort list `[]` on the unwinding
+(one value for each `runOnAbort`); U5f.4 adds the list. `AllCode` gets the unwinding
+frame as a sixth case only through the base: the lemmas that read `AllCode` for
+"no unwinding on the stack" get the stack above the base.
+
+**As built (U5f.2b and U5f.3, 2026-12-19).** The design above with these changes:
+
+- The body of an `on abort` function is a leaf (`LeafB`): each terminator is a `Goto`, a
+  `Switch`, a `Return`, an `UnwindExit` or `Unreachable` (`LeafT`), and the result has a
+  flat shape. So the frame of the function is the only frame above the unwinding
+  (`chain_code`: `AllCode` or the unwinding under the top frame; `OnAbShape`), it never
+  waits (`Waits.not_leaf`), and no interrupt, `fail` or suspension comes while it runs.
+  A frame that waits, calls or blocks is not a leaf, so the chain below it is `AllCode`
+  (`chain_code_nl`, `chain_noU_of_term`). With `OnAbShape` the cells of the frames of the
+  unwinding are cells of the unwinding frame (`UnwFlat`, `OwnInvF.of_own'`,
+  `Others.toF'`, `UnwFlat.cell`).
+- `OnAbBase` = no handler marks, no more values to abort, `pre`, no child tasks, `B b`,
+  `FramesUS (W ++ rest)`, `LentIn rest`, `BotFits rest` and `LeafB b`. The two kinds are
+  `UnwKindL` (`UnwF` or `UnwT`) and `UnwKindH` (`UnwD` or `UnwTH`, with `Waits` and
+  `Chain` of the frame `g` below).
+- The `UnwTH` kind keeps its fact "no expired id is a mark of the live frames". So
+  `chain_keep`, `stackInv0_keep` and `stackInv0_congr` take `hexp`: when the chain has an
+  unwinding frame, the step adds no expired id. A step of a quantum adds none
+  (`StillD.exp`, `Calm.expired`); the timers fire only when each ready task is suspended
+  (`SusRd`), and `TaskSt` now says that a suspended ready or blocked task has no
+  unwinding (`taskSt_exp`). A task that blocks at a `ScopeWait` or a `join` has none
+  (`Waited`, `JWaited`). `FreshInv` says that the frames between the clause and the
+  handle are no unwinding.
+- U5f.3 (`OnAbRet.lean`): `run_onab_return` (the `Return` of the top frame pops it and
+  the unwinding drops the flat result with no change of state), `stack_onab_ret` (the
+  unwinding goes on with `UnwF`, `UnwT`, `UnwD` or `UnwTH`: the frames `W ++ rest` get
+  `FramesU` from `FramesUS`, `OwnInv` after the pop, `NoFresh` and `Others`).
+  `stack_step` takes this case before `stack_step0`, which takes `¬ AtOnAbRet`.
+- At the start of a quantum `checkInterrupt` reads only the frames above the first
+  unwinding (`safe_checkInterruptL`), so a task preempted in its `on abort` code starts
+  again with no change.
+- Mutations muq (`TaskSt` suspended fact), mur (`LeafT`), mus (flat result). 451
+  theorems. No producer yet (U5f.4): no state of the run has an `on abort` frame yet.
+
+**Design of U5f.4 (2026-12-19): the producer of `on abort` frames.** The machine gets a
+live linear value to an `on abort` frame in three ways. All three take the value out of a
+cell of a frame of the unwinding (`extractLinear`), mark its record aborted (`abortFound`,
+`unwindLin`) and put it in an abort list:
+
+1. A cleanup statement `UnwindValue(l)` of a frame `g` in chain mode pushes a new
+   unwinding `.unwind [] [v] (.deliver ()) true []` on `g`. This is the usual path: the IR
+   builder puts `UnwindValue` in the cleanup chain of each linear local.
+2. `UnwindExit` of `g` adds the linear values of the cells of `g` to the abort list of the
+   unwinding below it.
+3. `unwindFrame` of a code frame with no cleanup pad adds the linear values of its cells to
+   the abort list of the unwinding.
+
+Then `unwindStep` with the abort list `v :: more` runs `runOnAbort v`: the frame of the
+`on abort` function (argument `.strct a fs none`) goes on the unwinding with the list
+`more`. When the list is empty, the unwinding goes on as before; the unwinding of path 1
+pops and gives `()` to `g`, which goes on with its cleanup chain.
+
+`unwindLin` is UB (`linFault`) for a live value whose record has the flag "no `on abort`".
+The flag is set when the struct is made (`lins.push (.live, d.on_abort.isSome)`), and no
+step changes it after. The steps:
+
+- **U5f.4a (the flag):** `OwnInv` gets a field `lflag`: the linear id in a cell has a
+  record with the flag `true`. The fragment gets a check: a struct aggregate of a linear
+  type needs an `on abort` function (only 3 of the 176 accepted programs have a linear
+  type with no `on abort`). The lemmas that keep `lid` with `s.lins.size ≤ s'.lins.size`
+  take `LinsUp s s'` (the records keep their flags) in its place.
+- **U5f.4b (linear cells in an unwinding):** `FrameU.cells` allows `OnAbV s v`: a struct
+  `.strct a fs (some n)` with `Flat` fields (no buffers, so the value in an abort list owns
+  no address), a live record with the flag `true`, and an `on abort` function of `a` with a
+  checked body (`B`, `LeafB`, one parameter of shape `.lin a ks`). `UnwInvR` gets abort
+  lists (values `OnAbA`: as `OnAbV`, with an aborted record) in its two cases, and a third
+  case for path 1 (`.unwind [] ab (.deliver ()) true [] :: .code g :: .unwind fs ab' after
+  true [] :: rest`, `ChainAt g`). `dead_U` drops an `OnAbV` value as a value with no id
+  (`dropVal` does not read the id). `unwindValue_U`, `run_unwindExit` and `unw_stepA` give
+  the abort lists. `RestKeep` loses `s'.lins = s.lins`: the step keeps the live records of
+  the frames `rest` and of the other tasks (`LinKeepAt`) and the flags (`LinsUp`); the
+  record that changes is the record of a value of the top frame (`luniq`).
+- **U5f.4c (the `on abort` frame):** `OnAbBase` gets the abort list `more` and the third
+  case of `UnwInvR` as a third kind `UnwKindC` (the frame `g` in chain mode below the
+  unwinding of path 1). The entry lemma `run_onab_entry` (`runOnAbort` finds the function,
+  `mkFrame` with one argument of `ValOk (.lin a ks)` with no id, U5f.1) gives `StackInv0`
+  with the new frame. `stack_onab_ret` goes back to the `UnwInvR` case with the list
+  `more`.
+- **U5f.4d (Abortable):** `unwL` allows a linear local whose type is `.lin a ks` with flat
+  fields and an `on abort` function with a checked body. The lemmas that make `FrameU`
+  from `FrameInv` at the start of an unwinding (`chain_U`, `fail_framesU`, `abort_here`,
+  `late_ok`) give `OnAbV` for such a local: `FrameInv.owns` gives `ValOk` and a live
+  record (`LinLive`), `OwnInv.lflag` gives the flag.
+- **U5f.5:** Bool checks (`onAbB`), mutations, yield, docs.
+
+**As built (U5f.4a to U5f.4c, 2026-12-19).** The unwinder runs `on abort` functions:
+
+- U5f.4a: `OwnInv.lflag` (the linear id in a cell has a record with the flag "has
+  `on abort`"); `LinsUp s s'` (the records keep their flags) replaces the size of `lins` in
+  the `own_*` lemmas.
+- U5f.4b: `FrameU.cells` allows `LinV` (a flat struct with a live linear record of a type
+  of `OnAbGood`); `UnwAt` (three cases: an unwinding with an abort list, a frame `g` in
+  chain mode on an unwinding, and the inner unwinding of `UnwindValue` on `g`) is the shape
+  of `UnwInvR`. `UnwindLin.lean`: `run_unwindExitL` and `run_unwindValue_lin` (the linear
+  values go to an abort list, their records become aborted: `abortPop`, `abortCell`).
+  `RestKeep` keeps the live records of the frames below (`LinKeepAt`) and the flags.
+- U5f.4c: `unw_onab` (`OnAbRet.lean`): a step of an unwinding with the abort list
+  `v :: more` pushes the frame of the `on abort` function of `v` (`run_onab_push`), and the
+  stack has `StackInv0` (`stack_onab_push`). The entry lemma is `push_inv` (`Entry.lean`: a
+  new frame with no caller frame, whose arguments are flat values with no linear id; the
+  frame of `main` is its case with no argument). `chain_of_unwind` makes the chain below
+  the new frame from the kind of the unwinding. Three new facts:
+  - `LightBody.noUp`: a body of an unwinding has no upvar local, so a frame of an unwinding
+    holds no lent cell (`FrameU.lent_nil`), and the unwinding frame owns each cell inside
+    it (`pairwise_unwind`). The yield does not change (545).
+  - `ProgFrag.onAb`: the body of each `on abort` function of `OnAbGood` is a body of `B`.
+    The check is `onAbsB` (the function is in the set, or its body is not a leaf body with
+    one flat linear parameter, `onAbLikeB`).
+  - `ProgFrag.tyEq` (`env.tys = tys`): `UnwF` and `UnwT` do not hold it, and the new frame
+    needs it (`At`). `UnwT` also holds `BotFits rest`.
+  Mutations `muu` (`lightBodyB` does not check upvar locals) and `muv` (`onAbsB` does not
+  need the function in the set).
+
+**As built (U5f.4d, 2026-12-19).** `Abortable` allows a linear local of `LinAbL`: its
+shape is `.lin a ks`, the shape `.strct a ks` is flat, it is not a task handle local, and
+type `a` has an `on abort` function of `OnAbGood`. The check is `linAbB` with `onAbGoodB`
+(`ProgCheck.lean`).
+
+- A consumed linear value stays in its cell: `Consume` marks the record and does not
+  change the cell, and the init state forgets the local, so `FrameInv` says nothing about
+  the record. The unwinder drops such a value (`extractLinear` does not take a struct whose
+  record is not live). So `CellsU` has a third case `DeadV` (a struct with a record that
+  is not live, whose fields have no linear id), and `foundAt` reads the record state
+  (`run_extractLinear_dead`, `cell_extract_drop`, `liveIds_found`).
+- `frameInv_U` splits on the record that `OwnInv.lflag` gives: live gives `LinV`, not live
+  gives `DeadV`; a value with no id gives `NoLinT`.
+- `DeadV` must stay true over the steps of the frames above. So `LinKeepAt` and `LinFoot`
+  now keep each record of a cell (any state, not only live ones). The proofs did not
+  change: a step changes only the record of a value of its own frame (`Consume`, abort)
+  or adds a record.
+- Mutations: `muw` (`linAbB` does not check flat fields), `mux` (`onAbGoodB` does not check
+  a leaf body), `muy` (`foundAt` finds a consumed value).
+- Yield: unchanged (816 / 545). The 9 `with_timeout` calls that stop at a linear local
+  now stop at its `on abort` function: each of them performs (`Clock.now`) and most
+  sleep, so the body is not a leaf (`weftir pwhy`: "on abort not leaf (term perform)").
+  A trial that skips `LeafB` gives 553. These are the programs of the interrupt tests,
+  which test deferral while an `on abort` function waits. Next (U5f.6): an `on abort`
+  frame that is not a leaf, i.e. a frame of `B` that waits on top of an unwinding.
+
+**Design of U5f.6 (2026-12-19): `on abort` functions that perform and sleep.** The
+`on abort` functions of the corpus (the interrupt tests of ADR 0010) read `Clock.now`
+and call `sleep`. They make no call of a function with a body, so the frame of the
+function stays the only frame above the unwinding (`OnAbShape` does not change). Facts
+of the machine:
+
+- The frame of an `on abort` function has no handler (`OnAbBase`: `h = []`), so a
+  `perform` in it goes to the root handler (`findH` gives none).
+- `checkInterrupt` defers while an unwinding is on the stack (`defers`,
+  `run_checkInterrupt_codeU`): the `sleep` blocks the task with one timer, and the start
+  of the quantum after the wake delivers the unit.
+- A fired timeout timer wakes a blocked task only if its mark is in the live frames
+  (`liveFrames`: the frames above the outermost unwinding). The frame of an `on abort`
+  function has no timeout mark, so a timeout does not wake it. The wake value is always
+  the unit of its own timer.
+
+Steps:
+
+- U5f.6a (check): `LeafB` becomes `OnAbB`: each terminator is of `LeafT`, a `perform`
+  that the root handler takes (`RootOk`, as `RootAt`), or a call of the native `sleep`
+  (as `AtSleep`). `Waits.not_leaf` stays true: a frame that waits is at a call of a
+  function with a body, a `handle`, a clause `perform`, a scope or a timeout call.
+- U5f.6b (steps): `root_step` and `sleep_step` accept a top frame on `OnAbShape`. In
+  `sleep_step`, `checkInterrupt` gives `false` with no change (`run_checkInterrupt_codeU`),
+  so the outcome is the slept state.
+- U5f.6c (scheduler): `SleepInv0` already allows the `Chain` base `.unwind`. The woken
+  case of `TaskSt` (`WokeVal`) gets the fact that a stack with an unwinding has the wake
+  value `some unit`: a timeout mark of `expired` is not in the live frames
+  (`MarkSep`, `liveFrames`). `stack_resume` on such a stack: `checkInterrupt` defers, and
+  the unit goes to the frame (`deliver`). The facts on `expired` in `chain_keep` with an
+  unwinding (`hexp`) must hold over the sleep.
+- U5f.6d: Bool check (`onAbB` in `onAbGoodB` and `onAbLikeB`), mutations, yield. The
+  target is the 9 `with_timeout` calls; some of the interrupt tests also need cancel
+  (U4b) or a scope failure (U6).
+
+**As built (U5f.6a, 2026-12-19).** `LeafB` now asks each terminator to be of `OnAbT`: a
+leaf terminator (`LeafT`) or a `perform` of `RootT` (an operation of a standard effect
+other than `Fail`, by its static capability effect `capE`). The root handler takes it, as
+for `RootAt`: the frame has no handler, so no frame goes above it. `Waits.not_leaf` stays
+true (a frame that waits is not at a `RootT` perform). `stack_perform` refutes a `perform`
+of `Fail` in such a body (`not_onAbT_fail`), because the root `Fail` would start a second
+unwinding. `CalleeOf` of a native callee now says that the callee is an intrinsic, so a
+later step can tell a frame at a call of `sleep` from a frame that waits. `safe_sleepFor`
+and `safe_sleepRest` already take a top frame on an unwinding (`OnUnw`; `checkInterrupt`
+defers). The call of `sleep` itself (`SleepT`, `sleepTB`) is defined but not yet part of
+`OnAbT`: the scheduler facts of U5f.6c come first. The facts that block it: `SleepInv0`
+gives `AllCode` of the frames (10 uses in `Run.lean`, `RunN.lean` and `Sched.lean`), and
+the timeout case of `UnwKindH` and `UnwTH` says that no expired id is a mark in the live
+frames, which a sleep in an unwinding breaks (an outer timeout can expire while the
+function sleeps). Bool check `onAbTB` (with `rootTB`), mutation muz (`RootT` without the
+name check). Counts: 553 bodies in the program fragment (197 with a call), up from 545; 467
+theorems.
+
+**Design of U5f.6c (2026-12-19): a `sleep` in an `on abort` function.** A `sleep` blocks
+the task while an unwinding is on its stack. Facts:
+
+- `checkInterrupt` defers (`defers`; `outerMark` stops at the first `.unwind` frame), so
+  the start of the next quantum gives the unit to the frame. The stack of a task that
+  sleeps is `AllCode` or `OnAbShape` (`sleepInv0_code`), and the facts of the scheduler
+  read the frames through `flatU` (`sleepInv0_ltF`, `Others.toF'`, `OwnInvF.of_own'`).
+- A timer of a timeout mark below the unwinding can fire while the task sleeps: its id
+  goes to `expired`, and it does not wake the task (`liveFrames`). So the facts on
+  `expired` in `UnwKindH` and `UnwTH` (no expired id is a mark of the live frames) can
+  not hold over a sleep. They go, with the `hexp` arguments of `chain_keep`,
+  `stackInv0_keep` and the other frame rules. `WokeVal` reads the live frames only.
+- Then the `checkInterrupt` after the `fail` at the end of a `UnwTH` unwinding can fire
+  (the test `interrupt_timeout_on_abort.wf`): the frames are the clause frame `f` of the
+  handler of `Fail`, its clause mark `.clause k` (a fresh continuation `k` with the
+  frames from the frame that waits at the inner `with_timeout` to the `handle` mark) and
+  the frames below, with the outer mark. The new unwinding takes the clause frame and
+  the clause mark. Its first step frees the cells of `f` (the clause is at its entry
+  block, which ends with `Return` (`RetAbort`), so no cleanup chain runs). Its second
+  step drops `k`, which is fresh, and adds the frames of `k` to the unwinding
+  (`takeFrames`, `dropNow`, `addToUnwind`). No step between them suspends the task.
+- So the proof has a new case of `StackInv`, `UnwTF`: the stack of the unwinding before
+  one of these two steps, with the full facts of `f` and of the frames of `k` in a
+  virtual state `V` (the state after the drop of `k`). `V` has `UnwT` or `UnwTH`. The
+  second step gives `V`. `late_fresh` builds `UnwTF` from the fire in the state after
+  the `fail` (as `late_ok`, with the frames of `k` in the unwinding). `FramesU` keeps
+  `NoFresh`.
+- The machine is not changed: ADR 0010 says that the task handles a deferred interrupt
+  after it performs the failure of the unwinding.
+
+**As built (U5f.6c, 2026-12-19).** `SleepT` is in `OnAbT`, and `sleepTB` in `onAbTB`.
+`sleepInv0_code` gives `AllCode` or `OnAbShape`. `UnwKindH`, `UnwTH` and `UnwTHS` have
+no fact on `expired`, and the frame rules have no `hexp` argument. `WokeVal` reads the
+live frames (`takeWhile`), and `noLate_live` refutes a fire there. The new file
+`Weft/Safety/LateFresh.lean` has the rest:
+
+- `inlK s k r fr`: the state `s` with the frames `fr` and the record `k` dropped with no
+  frames. `vOf` is the virtual state of `UnwTF`: the frames of `k` in the unwinding in
+  place of `.clause k`. `UnwTF` (the 7th case of `StackInv`): the frames are
+  `.unwind (X ++ .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest`, `k` is fresh,
+  `X` is empty (and `pre` is true) or the clause frame `G` (`DropG`: no pad, no owned
+  closure, its own cells hold values with no linear part), and `vOf` has `UnwT` or
+  `UnwTH`.
+- `late_fresh`: the fire after the `fail` gives `UnwTF` (`unwTH_end` has the third
+  outcome `UnwTF ∧ StillD`). `dropG_clause` gives `DropG` for the clause frame at its
+  entry.
+- `unwTF_stepG`: the step that drops `G` frees its own cells (`abortPop_inlK`); the
+  same step of the virtual state keeps `UnwT` or `UnwTH` (`unwT_step`, `unwTH_step`), so
+  the result is `UnwTF` with `X = []`. `unwTF_stepK`: the step that drops `.clause k`
+  (`run_unwindStep_clauseK`, `run_childrenIn_k`) gives the virtual state, which has
+  `UnwT` or `UnwTH`.
+- The facts of the scheduler come from the virtual state, which has the same cells
+  (`clW_vOf`): `unwTF_own`, `unwTF_others`, `unwTF_congr`, `unwTF_not_end`, and in
+  `Run.lean` `unwTF_ownF`, `unwTF_othersF`, `unwTF_sim`. A step of an unwinding does not
+  preempt, so the scheduler stores no `UnwTF` stack (no new case of `TaskSt`).
+
+Mutation mul is updated (the new `WokeVal`). A mutation that drops the name check of
+`SleepT` is not caught, and that is correct: `ProgFrag` accepts a call of a native
+function with no intrinsic only for `sleep` (`AtSleep`). Counts: 553 bodies in the
+program fragment (197 with a call), unchanged: the 6 bodies of `with_timeout` with a
+`sleep` in an `on abort` function now stop at the next blocker, a cleanup statement
+`UnwindKont` (7 bodies); 473 theorems.
+
+**Design of U5g (2026-12-19): clauses that run past their entry while their continuation
+is fresh.** Trials on the 176 accepted programs: `lightStmt` with `UnwindKont` gives 553 to
+554; that and a `RetAbort` with no `Return` at the entry (a clause that does not resume
+runs any code of the fragment) give 570 (204 with a call). The 5 `with_timeout` calls with
+"a Fail clause can not take the timeout" and the bodies "clause entry ends with perform"
+or "call" need it. Facts:
+
+- Now a fresh continuation exists only in `FreshInv`: the clause frame runs its entry
+  block, and the next step resumes or returns. Each other invariant has `NoFresh`, and
+  many lemmas use its corollary `contFrames s = []`.
+- A clause body that sleeps or calls a function holds its fresh continuation `k` across
+  steps, frames of callees and task switches. While it holds `k`, the parked frames of
+  `k` are in `s.conts`, not in a stack.
+- The unwinder meets a held fresh continuation in two ways. The clause frame unwinds with
+  no pad: then the clause mark `.clause k` adds the parked frames to the unwinding (as
+  `UnwTF`). Or its pad runs `UnwindKont` on its kont local: the parked frames unwind in
+  an inner unwinding on the clause frame (`.unwind K [] (.deliver ()) false []`), then the
+  pad goes on. When no continuation is fresh, `UnwindKont` only reads (`dropNow` gives
+  false), but it needs `k < s.conts.size` for each `.kont k` in a cell of an unwinding.
+
+Plan (each step keeps the build green and the yield, the last one adds the bodies):
+
+1. U5g.1, the logical stack: `inl s ws` puts the parked frames of each fresh `.clause k`
+   of `ws` below its mark (the `Disj` order of `FreshInv`). `FreshHeld s` replaces
+   `NoFresh` where a stack is in use: each fresh continuation has frames, `multi =
+   false`, and its mark is in exactly one stack (running or stored). The facts on
+   cells (`Others`, `Sep`, `MarkSep`, `taskFrames`) read logical stacks. With no fresh
+   continuation, `inl s ws = ws`, so the old lemmas stay as special cases.
+2. U5g.2, a fresh clause in a chain: `Chain` gets a case `.clause k :: .code g :: fs`
+   with `k` fresh (the parked part of `FreshInv`: `Parked` or the timeout case, the
+   chain of the parked frames to `g`), and the frame above the mark holds `.kont k` in
+   its kont local (or a moved value). `FreshInv` becomes `StackInv0` with such a chain.
+   The steps of the clause frame are the usual steps; `resume` and the `Return` of the
+   clause frame use the new case.
+3. U5g.3, suspension: a task that sleeps, waits or is preempted holds its fresh
+   continuations; the scheduler facts take logical stacks (`TaskSt`, `Sep`).
+4. U5g.4, unwinding: `FramesU` takes logical frames; a code frame of an unwinding keeps
+   the bound on its `.kont` values; the drop of a clause frame with no pad and of the
+   clause mark (general `UnwTF`), and `UnwindKont` with a fresh continuation (an inner
+   unwinding on a chain frame: the third case of `UnwAt` with frames and `pre = false`).
+5. U5g.5, the checks: `lightStmt` takes `UnwindKont` of a kont local, `retAbortB` without
+   `isRetB`; mutations; yield.
+
+**As built (U5g.1, 2026-12-19).** `OwnInv` gets the field `kont`: a cell that holds
+`.kont k` names a continuation of the state (`k < conts.size`). Each constructor of
+`OwnInv` proves it: a write takes `KontV` of the new value (`own_store`; the tactic
+`kont_ok` proves it for a value that is not a continuation, `kontV_of_valOk`,
+`kontV_of_own`), and the lemmas that change the cells take a table of continuations that
+does not get shorter (`own_cz`). Arguments are not continuations (`ArgV.kontV`,
+`ArgK.notKont`). With no fresh continuation, `UnwindKont` only reads the record and
+changes nothing (`run_unwindKont_nf`), so `lightStmt` takes it (`unw_stepB`). Mutation
+`mva`. Yield: 816 scalar, 554 program (197 with a call). The plan steps above keep their
+names; this step is a part of U5g.4 that the yield needed first.
+
+**As built (U5g.5 lite, 2026-12-19).** A clause body of `RetAbort` can run past its entry
+block while its continuation is fresh. `RetT` replaces `isRetB`: each block that is not a
+cleanup block ends with `Return` or with a `perform` that the root handler takes, whose
+next block comes after the block (`RootFwd`); an entry block with no statement has no
+unwind successor (a frame at its start unwinds with no pad, `DropG`). The forward edge
+keeps the flow: the `goto` to the next block does not end the quantum (`goto_post`,
+`deliver_dropN` and `perform_tail` give `f.block < n → s'.flow = s.flow`), so the task
+is not preempted while its continuation is fresh. `FreshInv` holds `(f.block = bd.entry ∧
+ResumeAt ..) ∨ RetAbort ..`. The root `perform` of the clause frame is `stack_fresh_root`:
+the handler search skips the clause frame and the clause mark (`findH_cons_none`), and
+the run is the run of `root_step` (`root_frame`, now shared by both). Checks: `retTB`,
+`retTermB`, `retTB_sound`. Mutations `mvb` (`b ≤ n`), `mvc` (no entry check); `m9w`,
+`m9x`, `mue` follow the new check. Yield: 816 scalar, 562 program (203 with a call). The
+full plan steps above (a fresh clause in a chain, suspension) stay open.
 
 ### 4.5 Keeping the two models in step
 

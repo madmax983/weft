@@ -4,10 +4,10 @@ import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Join.lean"
 s = p.read_text()
 for old, new in [
-    ("    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ s.cur < t\n",
-     "    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ True\n"),
-    ("    exact .inr ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct⟩\n",
-     "    exact .inr ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, trivial⟩\n"),
+    ("    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ s.cur < t ∧\n",
+     "    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ True ∧\n"),
+    ("      exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct, hac.noU⟩)\n",
+     "      exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, trivial, hac.noU⟩)\n"),
 ]:
     assert s.count(old) == 1, old
     s = s.replace(old, new)

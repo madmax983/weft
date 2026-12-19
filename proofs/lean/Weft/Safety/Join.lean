@@ -42,14 +42,14 @@ theorem notFits_of_tsk {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l
 theorem callFrag_join {tys : Tys} {bd : Body} {i : Cells} {task : Operand} {dest : Place}
     {n : BlockId} {u : Option BlockId} (h : callFrag tys bd i (.Join task dest n u) = true) :
     ∃ x d k, task = .Move ⟨x, #[]⟩ ∧ dest = ⟨d, #[]⟩ ∧ i.has x = true ∧ tskOf tys bd x = true ∧
-      freeOf (targets tys bd) i x = true ∧ kindOf tys bd d = some k ∧ tskShape tys bd x = some k ∧
-      d ≠ x ∧ isEnvL bd d = false := by
+      freeOf (targets tys bd) i x = true ∧ upvarL bd x = false ∧ kindOf tys bd d = some k ∧
+      tskShape tys bd x = some k ∧ d ≠ x ∧ isEnvL bd d = false := by
   rcases task with ⟨⟨x, px⟩⟩ | ⟨⟨x, px⟩⟩ | _ <;> rcases dest with ⟨d, pd⟩ <;> simp [callFrag] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hpx, hx⟩, htx⟩, hfx⟩, hpd⟩, hks0⟩, hks⟩, hne⟩, hev⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hpx, hx⟩, htx⟩, hfx⟩, hux⟩, hpd⟩, hks0⟩, hks⟩, hne⟩, hev⟩ := h
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hks0
   subst hpx; subst hpd
   rw [hk] at hks
-  exact ⟨x, d, k, rfl, rfl, hx, htx, hfx, hk, hks.symm, hne, hev⟩
+  exact ⟨x, d, k, rfl, rfl, hx, htx, hfx, hux, hk, hks.symm, hne, hev⟩
 
 /-- The run of a `join` of a task that is done, up to `joinDone`: the move of the handle
 and the wait of the frame for the result. -/
@@ -179,15 +179,15 @@ theorem footP_retask {f : Frame} {O : Addr → Prop} {X Y : State} (h : FootP f 
         unfold parkFrames; rw [hX]; rfl
       rw [this] at hw; exact hw
 
-/-- A `join` of a task that is not done blocks the task. -/
-theorem run_join_block (env : Env) (bd : Body) (s : State) (f : Frame) (fs : List SFrame)
+/-- A `join` of a task that is not done, in a cancelled task, aborts the task (U4a). -/
+theorem run_join_cancel (env : Env) (bd : Body) (s : State) (f : Frame) (fs : List SFrame)
     (x d : LocalId) (n : BlockId) (u : Option BlockId) (a : Addr) (t : Nat) (xr : Weft.Sem.Task)
     (hfr : s.frames = .code f :: fs) (hpl : PlainLocal f x a)
     (hv : s.heap[a]? = some (some (.task t))) (hxr : s.tasks[t]? = some xr) (hdn : xr.st ≠ .done)
-    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt) (hcn : pt.cancel = false)
-    (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s) :
+    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt) (hcn : pt.cancel = true)
+    (hc : AllCode s.frames) :
     StateT.run (ExceptT.run (execTerm env bd (.Join (.Move ⟨x, #[]⟩) ⟨d, #[]⟩ n u))) s =
-      (.ok (), jwaitState s t) := by
+      (.ok (), abortedState s .cancelled) := by
   have hd : StateT.run (ExceptT.run (derefVal (.task t))) s = (.ok (.task t), s) := rfl
   have hi : StateT.run (ExceptT.run (isDone t)) s =
       (.ok (((s.tasks[t]?).map (·.st == .done)).getD true), s) := rfl
@@ -197,10 +197,7 @@ theorem run_join_block (env : Env) (bd : Body) (s : State) (f : Frame) (fs : Lis
   unfold execTerm
   simp only [run_bind, run_pure, evalPlace, deepFuel_succ,
     run_evalPlace_local s f x a 99999 ⟨fs, hfr⟩ hpl, run_load s a _ hv, hd, hi, hb,
-    Bool.false_eq_true, ↓reduceIte, run_checkInterrupt_false s pt hpt hcn hex hc hso]
-  unfold block setTask
-  simp only [run_bind, run_get, run_modify]
-  rfl
+    Bool.false_eq_true, ↓reduceIte, run_checkInterrupt_cancel s pt hpt hcn hc]
 
 /-- The task records keep their frames and their scopes. -/
 structure Retask (X : State) (T : Array Weft.Sem.Task) : Prop where
@@ -231,7 +228,7 @@ theorem FrameInv.retask {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : C
     (h : FrameInv tys bd X f c i) {T : Array Weft.Sem.Task} (hT : Retask X T) :
     FrameInv tys bd { X with tasks := T } f c i :=
   inv_keep h h.top (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) h.ksz rfl (fun _ _ _ _ _ => keeps_of_eq rfl)
-    (own_eq h.own rfl rfl rfl rfl (Nat.le_refl _) (contsSame_of_eq rfl hT.taskFrames))
+    (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_of_eq rfl hT.taskFrames))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) hT.scopesKeep
 
@@ -255,17 +252,21 @@ def Joined (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
 def JWaited (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
   ∃ (t : Nat) (x : Weft.Sem.Task), StackInv0 env tys B ann s ∧ NoFresh s ∧ PreMoveS env tys s ∧
-    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ s.cur < t
+    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ s.cur < t ∧
+    ∀ w ∈ s.frames, isUnwind w = false
 
 /-- A step at a `join` of the fragment: no UB, and the facts of `Joined` or `JWaited`.
 The result of a child task fits each task handle shape (`ResFits`). -/
 theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hj : AtJoin env s)
-    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt) (hcn : pt.cancel = false)
-    (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s)
+    (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt)
+    (hca : pt.cancel = true → AllAbort env tys B)
+    (hso : ScopesOk s) (hO : Others s)
     (hrf : ∀ (t : Nat) (x : Weft.Sem.Task), s.cur < t → s.tasks[t]? = some x → ResFits env tys B x) :
-    Safe (step env) s fun _ s' => Joined env tys B ann s s' ∨ JWaited env tys B ann s s' := by
+    Safe (step env) s fun _ s' => Joined env tys B ann s s' ∨ JWaited env tys B ann s s' ∨
+      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have h0' := h0
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, task, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hj
@@ -286,7 +287,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact h
     · rw [hkd] at h; simp [termFrag] at h
   rw [hkd] at hcf
-  obtain ⟨x, d, k, rfl, rfl, hhx, htx, hfx, hkdk, hks, hdx, hev⟩ := callFrag_join hcf
+  obtain ⟨x, d, k, rfl, rfl, hhx, htx, hfx, hux, hkdk, hks, hdx, hev⟩ := callFrag_join hcf
   obtain ⟨a, t, ha, hv⟩ := hinv.tsks.held x hhx htx
   obtain ⟨hct, xr, hxr, hxsc⟩ := hinv.tsks.res x a t htx ha hv
   have hpl := plain_of_inv hinv ha
@@ -302,10 +303,35 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨f, rfl⟩
-      · exact chain_code ws f.body f.henv hc w hw
+      · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) w hw
     unfold Safe
-    rw [run_join_block env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hex hac hso]
-    exact .inr ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct⟩
+    cases hcn : pt.cancel
+    · have hd' : StateT.run (ExceptT.run (derefVal (.task t))) s = (.ok (.task t), s) := rfl
+      have hi : StateT.run (ExceptT.run (isDone t)) s =
+          (.ok (((s.tasks[t]?).map (·.st == .done)).getD true), s) := rfl
+      have hb' : ((s.tasks[t]?).map (·.st == .done)).getD true = false := by
+        rw [hxr]; simp only [Option.map_some, Option.getD_some]
+        cases e : xr.st <;> first | rfl | exact absurd e hdn
+      unfold execTerm
+      simp only [run_bind, run_pure, evalPlace, deepFuel_succ,
+        run_evalPlace_local s f x a 99999 ⟨ws, hfr⟩ hpl, run_load s a _ hv, hd', hi, hb',
+        Bool.false_eq_true, ↓reduceIte]
+      have hci := safe_checkInterruptF s pt hpt hcn hac hso
+      unfold Safe at hci
+      revert hci
+      generalize StateT.run (ExceptT.run checkInterrupt) s = r
+      rcases r with ⟨e | b, s1⟩
+      · cases e <;> simp
+      rintro (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩)
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        unfold block setTask
+        simp only [run_bind, run_get, run_modify, run_pure]
+        exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct, hac.noU⟩)
+      · simp only [↓reduceIte, run_pure]
+        exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hL)))
+    · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
+      exact .inr (.inr (.inl (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled
+        (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])))))
   -- The task is done: the run up to `joinDone`.
   have hdn' : ((s.tasks[t]?).map (·.st == .done)).getD true = true := by
     rw [hxr]; simp only [Option.map_some, Option.getD_some, hdn]; rfl
@@ -319,7 +345,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (h k hsh)
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
   -- The move of the handle.
-  obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx a ha hfx (.inl (notFits_of_tsk htx))
+  obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux
   let S0 := storeCell s a .moved
   have hRT : Retask S0 (joinT S0.tasks t) := retask_joinT S0 t
   have hinvT := hinvK.retask hRT
@@ -336,8 +362,8 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have htl := dest_tail (O := O) env tys bd (ann f.body).1 (ann f.body).2
     { S0 with tasks := joinT S0.tasks t } f ws hfrag hb hnr htys blk c0 i0 hblk hc0 hi0 hcl d n hug
     (by rw [hkd]; simp [TermKind.useOps, Operand.useOps, Place.useOps]) hev
-    (by rw [hkd]; simp [TermKind.normalSuccs]) (by rw [hkd]; simp [TermKind.edgeOps]) hfr hch hinvT'
-    k hkdk
+    (by rw [hkd]; simp [TermKind.normalSuccs]) (by rw [hkd]; simp [TermKind.edgeOps]) hfr hch
+    (hfrag.udests _ _ hblk _ (by rw [hkd]; rfl)) hinvT' k hkdk
   refine joinDone_safe env t f.henv _ xr _ (by rw [tasks_withTop]; exact hxr)
     (hres.imp id fun ⟨v, hv, _⟩ => ⟨v, hv⟩) (withTop { S0 with tasks := joinT S0.tasks t }
       { f with pending := some ⟨⟨d, #[]⟩, some n⟩ })
@@ -362,7 +388,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hftQ : FootP f O S0 Q :=
     footP_retask hfp s.tasks hRT.symm.taskFrames hRS.taskFrames
   have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw hpm' hid hfo hO
-    hfrag.entry Q ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h⟩, hgb, hgch, hmv⟩,
+    hfrag.entry Q ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
       footP_trans hftK hftQ⟩
   obtain ⟨xs, hxs⟩ := hatQ.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have hpmQ : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
