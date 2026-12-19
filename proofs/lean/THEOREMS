@@ -297,7 +297,6 @@ Weft.Safety.deliver_waits
 Weft.Safety.unwInvR_own
 Weft.Safety.unwInvR_rest
 Weft.Safety.unwD_step
-Weft.Safety.safe_checkInterrupt
 Weft.Safety.safe_checkInterrupt_cancel
 Weft.Safety.run_sleepFor_cancel
 Weft.Safety.run_scopeWait_cancel
@@ -326,7 +325,6 @@ Weft.Safety.sched_asleep
 Weft.Safety.frame_keep
 Weft.Safety.run_callFn_sleep
 Weft.Safety.run_checkInterrupt_false
-Weft.Safety.run_sleepFor
 Weft.Safety.run_durArg
 Weft.Safety.safe_sleepRest
 Weft.Safety.call_wait_tail
@@ -347,7 +345,6 @@ Weft.Safety.sched_preempt
 Weft.Safety.run_after_step
 Weft.Safety.sched_after_end
 Weft.Safety.sched_after_sleep
-Weft.Safety.run_scopeWait_block
 Weft.Safety.wait_step
 Weft.Safety.TmInv.mono
 Weft.Safety.WaitHeld.mono
@@ -402,7 +399,6 @@ Weft.Safety.runInv_join
 Weft.Safety.sched_after_blk
 Weft.Safety.sched_after_jwait
 Weft.Safety.callFrag_join
-Weft.Safety.run_join_block
 Weft.Safety.joinDone_safe
 Weft.Safety.ResT.keep
 Weft.Safety.dest_tail

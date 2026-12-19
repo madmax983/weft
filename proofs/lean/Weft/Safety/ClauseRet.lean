@@ -605,26 +605,6 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
     (fun _ h => h.keep hcs) hS.scopesLe
 
-/-- `checkInterrupt` of a task that is not cancelled, with no expired timeout and no
-scope frame: no UB, and nothing changes. -/
-theorem safe_checkInterrupt (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s) :
-    Safe checkInterrupt s fun _ s' => s' = s := by
-  unfold checkInterrupt lateTimeout liveFrames defers framesOf taskOf
-  simp only [Safe, run_bind, run_get, ht, run_pure, hcn, Bool.false_and, Bool.false_eq_true,
-    ↓reduceIte, hex, List.isEmpty_nil, beq_self_eq_true]
-  rw [List.findSome?_eq_none_iff.mpr ?_]
-  · rfl
-  · intro x hx
-    rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
-    show (match s.scopes[sid]? with
-      | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s.cur then some sid else none
-      | none => none) = none
-    rcases e : s.scopes[sid]? with _ | sc
-    · rfl
-    · simp [(hso sid sc e).1]
-
 /-- `checkInterrupt` of a cancelled task with no unwinding: no UB, and the task aborts
 (U4a). -/
 theorem safe_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
@@ -632,91 +612,6 @@ theorem safe_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks
     Safe checkInterrupt s fun _ s' => s' = abortedState s .cancelled := by
   have e := run_checkInterrupt_cancel s t ht hcn hc
   unfold Safe; rw [e]
-
-theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (h : UnwD env tys B ann s) (he : UnwDEnd s) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
-    (hex : s.expired = []) (hso : ScopesOk s) :
-    Safe (step env) s fun _ s' =>
-      (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersKept s s' ∧ Others s' ∧
-        BgKeep s s' ∧ PreMoveS env tys s') ∨
-      (t.cancel = true ∧ ((UnwF env s' ∧ AllAbort env tys B) ∧ Steady s s') ∧ OthersKept s s' ∧
-        Others s' ∧ BgKeep s s') := by
-  obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
-  obtain ⟨v', g', fs', pre, hfr⟩ := he
-  obtain ⟨W, ⟨pre', hfr', hFU⟩ | ⟨g2, hfr', -⟩⟩ := hU
-  rotate_left
-  · rw [hfr] at hfr'; cases hfr'
-  rw [hfr] at hfr'
-  simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr'
-  obtain ⟨⟨rfl, -, ⟨⟩, rfl, -⟩, ⟨⟩, rfl⟩ := hfr'
-  have hFU' : FramesU env s (.code g :: fs') := by simpa using hFU
-  have hmain : Safe (deliver env v >>= fun _ => (get >>= fun st =>
-      if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :
-      M Unit) { s with frames := .code g :: fs' }
-      (fun _ s' => (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧
-        OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ PreMoveS env tys s') ∨
-      (t.cancel = true ∧ ((UnwF env s' ∧ AllAbort env tys B) ∧ Steady s s') ∧ OthersKept s s' ∧
-        Others s' ∧ BgKeep s s')) := by
-    have hsub : ∀ w ∈ (SFrame.code g :: fs'), w ∈ ({ s with frames := .code g :: fs' } : State).frames ∨
-        w ∈ contFrames ({ s with frames := .code g :: fs' } : State) := fun w hw => .inl hw
-    have hW1 : Waits env tys B ann { s with frames := .code g :: fs' } g fs' b :=
-      waits_keep g fs' b hW (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
-        (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hks hFU'.own hsub (fun _ _ _ _ _ => linKeepAt_of_eq rfl)
-        (Nat.le_refl _)
-    have hC1 : Chain env tys B ann { s with frames := .code g :: fs' } g.body g.henv fs' :=
-      chain_keep fs' g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
-        (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hks hFU'.own
-        (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq rfl)
-        (Nat.le_refl _) (Nat.le_refl _) (fun _ h => h.keep (contsSame_of_eq rfl))
-    refine safe_bind _ _ _ _ _ (deliver_waits env tys B ann hP _ g fs' b bd l n k v rfl hW1 hC1 hid
-      hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
-    rintro _ s2 ⟨⟨⟨h0, hcm⟩, hOS⟩, hpm2⟩
-    have hOK : OthersKept s s2 := hOS.1
-    have hBG : BgKeep s s2 := hOS.2.2
-    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 (taskFrames_of_view hcm.1)
-    have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
-    have hS : Steady s s2 := hcm.steady
-    refine safe_bind _ _ s2 _ (fun st s' => s' = s2 ∧ st = s2) ⟨rfl, rfl⟩ ?_
-    rintro st s3 ⟨e1, e2⟩
-    subst e2; subst e1
-    split
-    · have hv2 := hcm.1
-      simp only [schedView, Prod.mk.injEq] at hv2
-      have ht2 : s3.tasks[s3.cur]? = some t := by rw [hv2.1, hv2.2.1]; exact ht
-      have hex2 : s3.expired = [] := by rw [hv2.2.2.2.2.2.2.2.2]; exact hex
-      have hc2 : AllCode s3.frames := by
-        obtain ⟨f2, ws3, _, hfr2, -, -, -, -, hc2, -⟩ := h0
-        rw [hfr2]
-        intro w hw
-        rcases List.mem_cons.mp hw with rfl | hw
-        · exact .inl ⟨f2, rfl⟩
-        · exact chain_code ws3 _ _ hc2 w hw
-      cases hcn : t.cancel
-      · refine safe_bind _ _ s3 _ _ (safe_checkInterrupt s3 t ht2 hcn hex2 hc2
-          (hso.of_view hcm.1)) ?_
-        rintro _ _ rfl
-        exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
-      · -- A cancelled task aborts (U4a).
-        refine safe_bind _ _ s3 _ _ (safe_checkInterrupt_cancel s3 t ht2 hcn hc2) ?_
-        rintro _ _ rfl
-        obtain ⟨⟨hU, hst⟩, hOS'⟩ := abort_inv0 hP (hca hcn) h0 hnf2 hO2 .cancelled
-        exact .inr ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG⟩
-    · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hpm2⟩
-  have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
-      let x ← isDone t
-      pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
-  have hch : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
-    unfold childrenIn; rw [show deepFuel = 99999 + 1 from rfl]; exact childrenIn_go_nil _ _
-  unfold Safe step unwindStep
-  simp only [run_bind, run_get, hfr]
-  cases pre <;>
-  · simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hch, hfm,
-      List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get]
-    unfold Safe at hmain
-    simp only [run_bind, run_get] at hmain
-    exact hmain
 
 /-- `UnwD` does not depend on the parts of the state that the scheduler changes. -/
 theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}

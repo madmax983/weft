@@ -98,18 +98,6 @@ theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s
     · rfl
     · simp [(hso sid sc e).1]
 
-/-- `sleepFor` blocks the task with one timer. -/
-theorem run_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames) (hso : ScopesOk s)
-    (ms : Nat) :
-    StateT.run (ExceptT.run (sleepFor ms)) s = (.ok (), sleptState s t.waitSeq ms) := by
-  unfold sleepFor
-  simp only [run_bind, run_checkInterrupt_false s t ht hcn hex hc hso]
-  unfold taskOf addTimer block setTask
-  simp only [run_bind, run_get, ht, run_pure, run_modify, Bool.false_eq_true, ↓reduceIte]
-  rfl
-
-
 /-- `sleepFor` in a cancelled task aborts the task (U4a). -/
 theorem run_sleepFor_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hcn : t.cancel = true) (hc : AllCode s.frames) (ms : Nat) :
@@ -118,6 +106,23 @@ theorem run_sleepFor_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]
   simp only [run_bind, run_checkInterrupt_cancel s t ht hcn hc, ↓reduceIte, run_pure]
 
 
+
+/-- `sleepFor` has no UB: it blocks the task with one timer, or it aborts a cancelled task,
+or an expired timeout fires (U5b). -/
+theorem safe_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
+    (hc : AllCode s.frames) (hso : ScopesOk s) (ms : Nat) :
+    Safe (sleepFor ms) s fun _ s' => (t.cancel = false ∧ s' = sleptState s t.waitSeq ms) ∨
+      (t.cancel = true ∧ s' = abortedState s .cancelled) ∨ (t.cancel = false ∧ LateFire s s') := by
+  cases hcn : t.cancel
+  · unfold sleepFor
+    refine safe_bind _ _ s _ _ (safe_checkInterruptF s t ht hcn hc hso) ?_
+    rintro r s1 (⟨rfl, rfl⟩ | ⟨rfl, hL⟩)
+    · unfold taskOf addTimer block setTask
+      simp only [Safe, run_bind, run_get, ht, run_pure, run_modify, Bool.false_eq_true, ↓reduceIte]
+      exact .inl ⟨trivial, rfl⟩
+    · simp only [Safe, ↓reduceIte, run_pure]
+      exact .inr (.inr ⟨trivial, hL⟩)
+  · unfold Safe; rw [run_sleepFor_cancel s t ht hcn hc ms]; exact .inr (.inl ⟨rfl, rfl⟩)
 
 /-- A `Duration` or an integer. -/
 def DurV (v : Val) : Prop := (∃ x, v = .dur x) ∨ ∃ x, v = .int x
@@ -134,13 +139,14 @@ theorem run_durArg (v : Val) (hv : DurV v) (s : State) :
 
 /-- The rest of a call of `sleep` has no UB: it faults, or it blocks the task. -/
 theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Weft.Sem.Task)
-    (ht : W.tasks[W.cur]? = some t) (hex : W.expired = [])
+    (ht : W.tasks[W.cur]? = some t)
     (hc : AllCode W.frames) (hso : ScopesOk W) (hdv : DurV dv) (hse : SleepEnv env)
     (hnh : ∀ e op, (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
       hd.effect ≠ e) → findH W.frames e op henv = none) :
     Safe (sleepRest env dv henv) W fun _ s' =>
       (t.cancel = false ∧ ∃ ms, s' = sleptState W t.waitSeq ms) ∨
-        (t.cancel = true ∧ s' = abortedState W .cancelled) := by
+        (t.cancel = true ∧ s' = abortedState W .cancelled) ∨
+        (t.cancel = false ∧ LateFire W s') := by
   obtain ⟨ms, hms⟩ := run_durArg dv hdv W
   unfold sleepRest
   cases hf : (List.range env.tys.effects.size).find? (fun e =>
@@ -148,11 +154,9 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
   | none =>
     unfold Safe
     simp only [run_bind, hms]
-    cases hcn : t.cancel
-    · rw [run_sleepFor W t ht hcn hex hc hso ms]
-      exact .inl ⟨rfl, ms, rfl⟩
-    · rw [run_sleepFor_cancel W t ht hcn hc ms]
-      exact .inr ⟨rfl, rfl⟩
+    show Safe (sleepFor ms) W _
+    exact safe_mono _ _ _ _ (safe_sleepFor W t ht hc hso ms) fun _ _ h =>
+      h.imp (fun h => ⟨h.1, ms, h.2⟩) id
   | some e =>
     obtain ⟨d, j, hd, hstd, hn, hj, hnoh⟩ := hse e hf
     have hop : ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "sleep"))).getD 0 = j := by
@@ -178,11 +182,9 @@ theorem safe_sleepRest (env : Env) (dv : Val) (henv : HEnv) (W : State) (t : Wef
     · simp only [hcz, ↓reduceIte, run_bind]; exact trivial
     simp only [Bool.not_eq_true] at hcz
     simp only [hcz, Bool.false_eq_true, ↓reduceIte, run_bind, hms]
-    cases hcn : t.cancel
-    · rw [run_sleepFor W t ht hcn hex hc hso ms]
-      exact .inl ⟨rfl, ms, rfl⟩
-    · rw [run_sleepFor_cancel W t ht hcn hc ms]
-      exact .inr ⟨rfl, rfl⟩
+    show Safe (sleepFor ms) W _
+    exact safe_mono _ _ _ _ (safe_sleepFor W t ht hc hso ms) fun _ _ h =>
+      h.imp (fun h => ⟨h.1, ms, h.2⟩) id
 
 
 
@@ -303,10 +305,11 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hsl : AtSleep env tys ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
-    (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s) :
+    (hso : ScopesOk s) (hO : Others s) :
     Safe (step env) s fun _ s' => (∃ W ms, SleepInv env tys B ann W ∧
       s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W) ∨
-      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') := by
+      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
+      ((UnwT env tys B s' ∧ StillD s s') ∧ OthersStep s s') := by
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, fn, ty, args, dest, caps, n, u, i0', hfr', hb', hblk, hst, hkd,
@@ -369,7 +372,6 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [schedView, Prod.mk.injEq] at hsv
   have hfhW : g1.henv = f.henv := by rw [← hg1]
   have hsafe := safe_sleepRest env dv f.henv W t (by rw [hsv.1, hsv.2.1]; exact ht)
-    (by rw [hsv.2.2.2.2.2.2.2.2]; exact hex)
     (by
       rw [hWf]
       intro w hw
@@ -383,15 +385,18 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   generalize StateT.run (ExceptT.run (sleepRest env dv f.henv)) W = r
   rcases r with ⟨e | ⟨⟩, s'⟩
   · cases e <;> simp
-  rintro (⟨-, ms, hms⟩ | ⟨hcn, hms⟩)
+  have hWe : W = { s1 with frames := .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws } := by
+    rw [← hW, ← hg1]; unfold withTop; rw [hs1f]
+  rintro (⟨-, ms, hms⟩ | ⟨hcn, hms⟩ | ⟨-, hL⟩)
   rotate_left
   · -- A cancelled task aborts (U4a).
-    have hWe : W = { s1 with frames := .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws } := by
-      rw [← hW, ← hg1]; unfold withTop; rw [hs1f]
     subst hms hWe
     obtain ⟨⟨hU, hst⟩, hos⟩ := abort_ok hP (hca hcn) hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1
       hft (some ⟨⟨l, #[]⟩, some nn⟩) .cancelled
-    exact .inr ⟨⟨⟨hU, hca hcn⟩, hst⟩, hos⟩
+    exact .inr (.inl ⟨⟨⟨hU, hca hcn⟩, hst⟩, hos⟩)
+  · -- An expired timeout fires (U5b).
+    subst hWe
+    exact .inr (.inr (late_ok hP hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft _ hL))
   refine .inl ⟨W, ms, ?_, hms, hsvW, othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h,

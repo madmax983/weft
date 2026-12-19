@@ -719,8 +719,11 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg h.2.1⟩,
         .inl h.2.1.flow⟩
   · by_cases hE : UnwDEnd s
-    · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hex hso) ?_
-      rintro _ _ (h | h)
+    · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hso) ?_
+      rintro _ _ (h | h | h)
+      rotate_right
+      · -- No timeout fires here while no timeout has expired (U5b; see the plan doc).
+        exact absurd hex h.2
       · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
           .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).

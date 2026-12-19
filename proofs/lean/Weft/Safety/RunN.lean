@@ -1921,8 +1921,15 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         obtain ⟨x0, hx0, hok0, -⟩ := hR1.task j (lt_of_getElem? hx) (Nat.ne_of_gt hj)
         rw [hx] at hx0; cases hx0; exact hok0.2.2.2.2
       refine safe_bind _ _ _ _ _ (join_step env tys B ann hP (tick s) hjn.1.1 hjn.1.2 hjn.2 t ht
-        (fun h => by rw [hok.2.1] at h; cases h) hR1.expired hR1.scopes hR1.oth hrf) ?_
-      rintro _ s' (⟨Q, tj, x, rfl, ⟨⟨h0Q, hcm⟩, hOS⟩, hpmQ, hx, hxd, hxs, hlt⟩ | hjw | hab)
+        (fun h => by rw [hok.2.1] at h; cases h) hR1.scopes hR1.oth hrf) ?_
+      rintro _ s' (⟨Q, tj, x, rfl, ⟨⟨h0Q, hcm⟩, hOS⟩, hpmQ, hx, hxd, hxs, hlt⟩ | hjw | hab | hab)
+      rotate_right
+      · -- An expired timeout fires (U5b).
+        have hsd := hab.1.2.steady
+        have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inr (.inr hab.1.1)))) hsd
+          (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
+          (others_ok hR1.oth hab.2 hsd).2.2 (.inl hab.1.2.flow)
+        exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
       rotate_right
       · -- A cancelled task aborts (U4a).
         have hsd := hab.1.2.steady

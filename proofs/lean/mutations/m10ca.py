@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Sleep.lean"
 s = p.read_text()
-old = "    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)\n    (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s) :\n    Safe (step env) s fun _ s' => (∃ W ms,"
+old = "    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)\n    (hso : ScopesOk s) (hO : Others s) :\n    Safe (step env) s fun _ s' => (∃ W ms,"
 assert s.count(old) == 1
-p.write_text(s.replace(old, "    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → True)\n    (hex : s.expired = []) (hso : ScopesOk s) (hO : Others s) :\n    Safe (step env) s fun _ s' => (∃ W ms,"))
+p.write_text(s.replace(old, "    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → True)\n    (hso : ScopesOk s) (hO : Others s) :\n    Safe (step env) s fun _ s' => (∃ W ms,"))
