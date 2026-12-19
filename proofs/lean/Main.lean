@@ -513,15 +513,19 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
               if !Weft.Safety.rootKindB d op vk then
                 return s!"perform: std effect {d.name}.{od.name}"
               return "perform: root other"
-            if env.prog.handlers.toList.any (·.effect == e) then return "perform Fail: handled"
             if !Weft.Safety.adtsInL tys ks then return "perform Fail: arg text"
             match bs.find? (fun b => !Weft.Safety.abortB env tys b) with
             | some b' => match env.prog.bodies[b']? with
               | some bd' =>
                 if !Weft.Safety.lightBodyB bd' then return "perform Fail: a body not light"
-                return "perform Fail: a body with a vec, owning or fn local"
+                if !Weft.Safety.noScopeB bd' then return "perform Fail: a body with a scope"
+                if !Weft.Safety.noSpawnB bd' then return "perform Fail: a body with a spawn"
+                if (List.range bd'.locals.size).any (fun l => Weft.Safety.tskOf tys bd' l) then
+                  return "perform Fail: a body with a task handle local"
+                return "perform Fail: a body with a linear owning local"
               | none => return "perform Fail: no body"
-            | none => return "perform Fail: other"
+            | none =>
+              if !env.prog.handlers.toList.any (·.effect == e) then return "perform Fail: other"
           for hd in env.prog.handlers.toList do
             if hd.effect != e then continue
             for p in hd.clauses.toList do

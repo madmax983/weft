@@ -268,6 +268,7 @@ Weft.Safety.run_unwindFrame_clause
 Weft.Safety.framesU_conts
 Weft.Safety.abortB_sound
 Weft.Safety.failB_sound
+Weft.Safety.failRootB_sound
 Weft.Safety.performUserB_sound
 Weft.Safety.frameInv_U
 Weft.Safety.waits_U

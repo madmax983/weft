@@ -389,11 +389,14 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
   | none =>
     unfold perform findHandler Safe
     simp only [run_bind, run_get, run_pure, hfh]
-    rcases hbr with ⟨l, vk, od, rfl, hkl, hod, hmul, hstd, hcls⟩ | hF
+    have hcase : isStd env e = false ∨ FailRoot env tys B e d ks := by
+      rcases hbr with ⟨-, -, -, -, -, -, -, hstd, -⟩ | hF
+      · exact hstd
+      · exact .inr ⟨hF.1, hF.2.1, hF.2.2.2.1, hF.2.2.2.2⟩
+    rcases hcase with hstd | ⟨hstd, hn, hadt, hab⟩
     · exact safe_rootOp env e op vs s2 _ d hdE hstd
-    -- A `perform` of `Fail`: the task aborts, and its frames are the frames of an
-    -- unwinding.
-    obtain ⟨hstd, hn, -, hadt, hab⟩ := hF
+    -- A `perform` of `Fail` that no handler on the stack takes: the task aborts, and its
+    -- frames are the frames of an unwinding.
     have hcm1 : Calm s s1 := hft.2.2.2.1
     have hsv := hcm1.1
     simp only [schedView, Prod.mk.injEq] at hsv

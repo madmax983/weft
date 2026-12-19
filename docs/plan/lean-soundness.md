@@ -2368,6 +2368,14 @@ Each part alone gives little: the parts are steps to the 575 bound. Order:
 - Part 5 of step D: linear values in an unwinding run their `on abort` (`runOnAbort`).
 - U2. Any cleanup statements (2 bodies).
 
+**As built (U3).** `FailRoot` (Stack.lean): a `perform` of `Fail` with an argument
+text of data, in a program set where each body is `Abortable`. The user branch of
+`ProgFrag.perform` takes `isStd env e = false ∨ FailRoot ...`: a handler that the search
+finds takes the operation as for a user effect (the clause proof does not read
+`isStd`), and with no handler on the stack the root handler aborts the task (the proof
+of `FailOk` in `stack_perform`). `failRootB`; mutation muf; m9h and m9i follow the new
+line. Yield +0 alone (the programs also need U4 and `on abort`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

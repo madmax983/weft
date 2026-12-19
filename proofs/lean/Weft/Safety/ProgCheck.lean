@@ -996,6 +996,18 @@ theorem performClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {ks : Li
     · cases h
   · cases h
 
+/-- The check of `FailRoot` (stage U3). -/
+def failRootB (env : Env) (tys : Tys) (bs : List BodyId) (e : EffectId) (d : EffectDecl)
+    (ks : List VTy) : Bool :=
+  isStd env e && d.name == "Fail" && adtsInL tys ks && bs.all (abortB env tys)
+
+theorem failRootB_sound {env : Env} {tys : Tys} {bs : List BodyId} {e : EffectId}
+    {d : EffectDecl} {ks : List VTy} (h : failRootB env tys bs e d ks = true) :
+    FailRoot env tys (· ∈ bs) e d ks := by
+  simp only [failRootB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨hstd, hn⟩, ha⟩, hab⟩ := h
+  exact ⟨hstd, hn, ha, fun b bd hB hb => abortB_sound (hab b hB) hb⟩
+
 /-- The check of `ProgFrag.perform` for a `perform` of a `once` operation of an effect
 that is not a standard effect (M9 step B.2). -/
 def performUserB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (op : OpIdx)
@@ -1005,7 +1017,7 @@ def performUserB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (op : Op
     pd.isEmpty &&
     match kindOf tys bd l, d.ops[op]? with
     | some vk, some od =>
-      !od.multi && !isStd env e &&
+      !od.multi && (!isStd env e || failRootB env tys bs e d ks) &&
       env.prog.handlers.toList.all fun hd => hd.effect != e ||
         hd.clauses.toList.all fun p => p.1 != op || performClauseB env tys bs ks vk p.2
     | _, _ => false
@@ -1014,7 +1026,7 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
     {dest : Place} {e : EffectId} {ks : List VTy} {d : EffectDecl}
     (h : performUserB env tys bs bd op dest e ks d = true) :
     ∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-      od.multi = false ∧ isStd env e = false ∧
+      od.multi = false ∧ (isStd env e = false ∨ FailRoot env tys (· ∈ bs) e d ks) ∧
       ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
         hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
         ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
@@ -1029,7 +1041,8 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, Bool.or_eq_true,
       bne_iff_ne, ne_eq] at h
     obtain ⟨⟨hmul, hstd⟩, hall⟩ := h
-    refine ⟨l, vk, od, rfl, hkl, hod, hmul, hstd, fun hid hdl hh he p hp hop => ?_⟩
+    refine ⟨l, vk, od, rfl, hkl, hod, hmul, hstd.imp id failRootB_sound,
+      fun hid hdl hh he p hp hop => ?_⟩
     have h1 := hall hdl (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hh))
     rcases h1 with h1 | h1
     · exact absurd he h1
@@ -1103,7 +1116,7 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
     ∃ e ks d, CapAt tys bd i cap e ∧
       opsKindM tys bd (i.run (capOps cap)) args.toList = some ks ∧ env.tys.effects[e]? = some d ∧
       ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-        od.multi = false ∧ isStd env e = false ∧
+        od.multi = false ∧ (isStd env e = false ∨ FailRoot env tys (· ∈ bs) e d ks) ∧
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧

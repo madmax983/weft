@@ -163,6 +163,13 @@ def FailOk (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : Eff
     (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
     adtsInL tys ks = true ∧ ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd
 
+/-- A `perform` of the standard effect `Fail` in a program with handlers of `Fail`
+(stage U3): a handler that the search finds takes it as an operation of a user effect, and
+with no handler on the stack the root handler aborts the task, as for `FailOk`. -/
+def FailRoot (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : EffectDecl)
+    (ks : List VTy) : Prop :=
+  isStd env e = true ∧ d.name = "Fail" ∧ adtsInL tys ks = true ∧ AllAbort env tys B
+
 /-- The value that a root handler gives back for an operation of `Log` or of `Clock.now`
 (M9): a unit or a `Duration`. -/
 def RootKind (d : EffectDecl) (op : OpIdx) (k : VTy) : Prop :=
@@ -257,8 +264,9 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
         RetOk tys cq bd dest.local
   /-- Each `perform` of a body of `B` (M9 step B.2) is through an effect row or a whole
   capability local with a value, and its arguments have shapes. It is a `perform` of a
-  `once` operation of an effect that is not a standard effect, a `perform` of `Fail`
-  (`FailOk`, M9 step D part 3), or a `perform` that the root handler takes (`RootOk`).
+  `once` operation of an effect that is not a standard effect or of `Fail` (`FailRoot`,
+  stage U3), a `perform` of `Fail` in a program with no handler of `Fail` (`FailOk`, M9
+  step D part 3), or a `perform` that the root handler takes (`RootOk`).
   For an effect that is not a standard effect, the result goes to a whole local of a
   shape `vk`. Each clause of a handler of the effect for the operation has a body of `B`
   of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
@@ -271,7 +279,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) args.toList =
         some ks ∧ env.tys.effects[e]? = some d ∧
       ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-        od.multi = false ∧ isStd env e = false ∧
+        od.multi = false ∧ (isStd env e = false ∨ FailRoot env tys B e d ks) ∧
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
