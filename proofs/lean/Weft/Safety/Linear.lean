@@ -216,7 +216,7 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' r hasz]
     by_cases he : a = a'
-    · subst he; have e := h.distinct l l' a ha ha'; subst e; exact ⟨r, by simp, .inr (.inr (.inl ⟨by rw [hk]; rfl, hfl⟩))⟩
+    · subst he; have e := h.distinct l l' a ha ha'; subst e; exact ⟨r, by simp, .inr (.inr (.inl ⟨k, hk, .inl hfl⟩))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     rw [has_setOps i l l' hsz] at hl'
@@ -284,7 +284,7 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
       exact ⟨oa', lins_push_keep _ _ n oa' h'⟩
   obtain ⟨a, ha⟩ := hinv1.cell l hcl
   obtain ⟨-, old, hold, hcv⟩ := hinv1.live l a ha
-  have hfo : Flat old := hcv.flat' (vecOf_of_own ho) (fnOf_of_own ho) (tskOf_of_own ho)
+  have hfo : Flat old := hcv.flat' hk
   unfold Safe
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local { s with lins := s.lins.push (.live, oa) } f l a 99999 hinv1.top

@@ -50,11 +50,6 @@ theorem tail_withTop (s : State) (g : Frame) : (withTop s g).frames.tail = s.fra
 theorem calm_withTop (s : State) (g : Frame) : Calm s (withTop s g) := by
   unfold withTop; split <;> exact calm_same rfl rfl
 
-theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
-    (hp : Safe m s P) (hq : Safe m s Q) : Safe m s fun a s' => P a s' ∧ Q a s' := by
-  unfold Safe at *
-  split at hp <;> simp_all
-
 theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
     (ha : f.cells[l]? = some (some a)) (hl : l ∉ f.lent := by lent_ok) :
     Foot f O s (freeState s a) := by

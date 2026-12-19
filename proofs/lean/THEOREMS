@@ -417,3 +417,8 @@ Weft.Safety.envViews_keys
 Weft.Safety.retTskB_sound
 Weft.Safety.tree_vec_flat
 Weft.Safety.bufs_vec_flat
+Weft.Safety.ownD_tree
+Weft.Safety.store_own_inv
+Weft.Safety.ownRv_step
+Weft.Safety.own_assign_step
+Weft.Safety.ownAssignOk_sound

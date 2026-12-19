@@ -167,12 +167,13 @@ theorem VRefAt.mono {tys : Tys} {bd : Body} {s : State} {f : Frame} {i i' : Cell
 
 /-- A value that the cell of local `l` can hold: data with no linear id (`NoLin`, M9
 step D), the `Vec` of a `Vec` local
-(M6 part 4), data in a local of an owning shape (M6 part 6; `FrameInv.owns` gives its
-shape; M8: a linear struct is data), a function value of a function local, or a task
+(M6 part 4), data or a value of the shape in a local of an owning shape (M6 part 6;
+M8: a linear struct is data; stage O2: a value of the shape can hold `Vec` parts), a
+function value of a function local, or a task
 handle of a task handle local (M10 part 3). -/
 def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
   NoLin v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨
-    ((ownOf tys bd l).isSome = true ∧ Flat v) ∨
+    (∃ k, ownOf tys bd l = some k ∧ (Flat v ∨ ValOk k v)) ∨
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h) ∨
     (tskOf tys bd l = true ∧ ∃ t, v = .task t)
 
@@ -191,10 +192,12 @@ theorem CellVal.notTask {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (ht : tskOf tys bd l = false) : ∀ t, v ≠ .task t := by
   intro t e
   subst e
-  rcases h with h | ⟨_, b, hb⟩ | ⟨_, h⟩ | ⟨_, c, cs, os, e, he⟩ | ⟨h, -⟩
+  rcases h with h | ⟨_, b, hb⟩ | ⟨k, hk, h | h⟩ | ⟨_, c, cs, os, e, he⟩ | ⟨h, -⟩
   · simp [NoLin, NoLinD] at h
   · cases hb
   · simp [Flat, Data] at h
+  · have := (ownOf_spec hk).1
+    cases k <;> simp [ValOk, VTy.isAgg] at h this
   · cases he
   · rw [ht] at h; cases h
 
@@ -203,10 +206,10 @@ function local is data. -/
 theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (_ho : ownOf tys bd l = none)
     (hf : fnOf tys bd l = false) (ht : tskOf tys bd l = false) : Flat v := by
-  rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩ | ⟨h, _⟩
+  rcases h with h | ⟨h, _⟩ | ⟨k, hk, -⟩ | ⟨h, _⟩ | ⟨h, _⟩
   · exact h.flat
   · rw [hn] at h; cases h
-  · exact h.2
+  · rw [_ho] at hk; cases hk
   · rw [hf] at h; cases h
   · rw [ht] at h; cases h
 
@@ -218,21 +221,22 @@ theorem CellVal.noLin {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
   rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩ | ⟨h, _⟩
   · exact h
   · rw [hn] at h; cases h
-  · have h1 := h.1; rw [ho] at h1; cases h1
+  · obtain ⟨k, hk, -⟩ := h; rw [ho] at hk; cases hk
   · rw [hf] at h; cases h
   · rw [ht] at h; cases h
 
-/-- A cell value of a local that is not a `Vec` and is not a function local is data
-(M8: the cell of an owning local holds data, `CellVal`). -/
-theorem CellVal.flat' {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
-    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) (hf : fnOf tys bd l = false)
-    (ht : tskOf tys bd l = false) : Flat v := by
-  rcases h with h | ⟨h, _⟩ | h | ⟨h, _⟩ | ⟨h, _⟩
+/-- A cell value of a linear struct local is data (M8): the shape of the local has no
+`Vec` part. -/
+theorem CellVal.flat' {tys : Tys} {bd : Body} {l : LocalId} {v : Val} {k : VTy}
+    (h : CellVal tys bd l v) (hl : linOf tys bd l = some k) : Flat v := by
+  have ho := (linOf_own hl).1
+  rcases h with h | ⟨h, _⟩ | ⟨k', hk, h | h⟩ | ⟨h, _⟩ | ⟨h, _⟩
   · exact h.flat
-  · rw [hn] at h; cases h
-  · exact h.2
-  · rw [hf] at h; cases h
-  · rw [ht] at h; cases h
+  · rw [vecOf_of_own ho] at h; cases h
+  · exact h
+  · rw [ho] at hk; cases hk; exact flat_of_linOf hl h
+  · rw [fnOf_of_own ho] at h; cases h
+  · rw [tskOf_of_own ho] at h; cases h
 
 /-- Local `l` of body `bd` can be a kept capture: the operand `copy l` of a closure
 aggregate of the body (M7 part 2). A kept capture sets the `kept` flag of the cell of

@@ -9,7 +9,7 @@ A read of an argument keeps this for the values so far (`loose_moveOut`). At the
 entry of the callee, the new cells own the buffers of the values
 (`own_extend_loose`).
 -/
-import Weft.Safety.Return
+import Weft.Safety.Linear
 
 namespace Weft.Safety
 

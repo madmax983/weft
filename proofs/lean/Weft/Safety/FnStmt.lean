@@ -1093,7 +1093,7 @@ theorem run_dropVal_fnCell {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (s : 
   rcases h with h | h | h | ⟨-, c, cs, os, e, rfl⟩ | ⟨h, -⟩
   · exact run_dropVal_flat v s h.flat
   · rw [vecOf_of_fn hfn] at h; cases h.1
-  · exact run_dropVal_flat v s h.2
+  · obtain ⟨k, hk, -⟩ := h; rw [ownOf_of_fn hfn] at hk; cases hk
   · exact run_dropVal_closure c cs os e s
   · rw [tskOf_of_fn hfn] at h; cases h
 

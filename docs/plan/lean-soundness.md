@@ -2234,6 +2234,24 @@ elements has the buffers `[b]` at each depth above `flatDepth + 1`; `bufs_vec_fl
 (Push.lean): the `Vec` in a cell owns only its buffer. O1 adds no check, so it has no
 mutation. 416 theorems; yield unchanged.
 
+**As built (O2).** `CellVal` (Inv.lean): the owning case is `∃ k, ownOf l = some k ∧
+(Flat v ∨ ValOk k v)`. `CellVal.flat'` takes `linOf l = some k` (a linear shape has no
+`Vec` part). New file `OwnAgg.lean` (between `Linear` and `Stmt`; `Loose` moved there
+too):
+- `OwnD d v`: the parts of `v` to depth `d`, with a `Vec` as a part of depth 1.
+  `ownD_tree`: a value of `OwnD d` whose buffers hold flat elements has the same
+  buffers at each depth from `d + flatDepth + 1`. `ownD_of_valOk`: a value of an
+  owning shape is `OwnD` of the depth of the shape.
+- `OwnOp`/`OwnOps`: a part is a flat value of its shape, or a move of a whole `Vec`
+  local or a whole owning local of its shape. `mapM_own` reads the parts; the values
+  are `Loose`, and the buffers of each cell only get fewer (`BufsSub`).
+- `OwnRv`: a tuple or a struct literal of such parts (`loose_agg`), or `l = move x` of a
+  whole owning local that is not linear. `ownRv_step`, `store_own_inv` (the store after
+  `dropBufs` of the old value), `own_assign_step`.
+- Checks `ownOpB`, `ownOpsB`, `ownRvB`, `ownAssignOk` (a new case of `assignOk`).
+  Mutations m10oa-m10od. 421 theorems. Yield: 790 scalar / 517 program (169 with a
+  call), from 785 / 512.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

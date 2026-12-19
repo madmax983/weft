@@ -2940,7 +2940,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [ho2] at ho'; cases ho'
       have hown := (linOf_own hkl).1
       have hB : bufsAt P.heap b = [] :=
-        bufsAt_some ho2 (flat_tree _ (hcv.flat' (vecOf_of_own hown) (fnOf_of_own hown) (tskOf_of_own hown)))
+        bufsAt_some ho2 (flat_tree _ (hcv.flat' hkl))
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       -- The id of the result was in the result cell `a` only, which the pop ended.

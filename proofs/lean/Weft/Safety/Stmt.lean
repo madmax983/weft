@@ -10,6 +10,7 @@ cell ops of the statement and the init state moved by its init ops.
 -/
 import Weft.Safety.EnvRead
 import Weft.Safety.Linear
+import Weft.Safety.OwnAgg
 
 namespace Weft.Safety
 
@@ -18,13 +19,15 @@ open Weft.Sem Weft.IR
 variable {O : Addr → Prop}
 
 /-- An assignment of the fragment to a whole local `l`: an rvalue of the shape of `l`,
-or (stage M6) a reference rvalue for a reference local (`refRvOk`). -/
+or (stage M6) a reference rvalue for a reference local (`refRvOk`), or (stage O2) a
+literal or a move for an owning local (`ownAssignOk`). -/
 def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
   (match rvKindM tys bd i rv, kindOf tys bd l with
    | some k, some k' => k == k'
    | _, _ => false) || refRvOk tys bd i l rv || vecRvOk tys bd i l rv ||
     vrefRvOk tys bd i l rv || fnRvOk tys bd i l rv || envRvOk tys bd i l rv ||
-    envRefOk tys bd l rv || envVRefOk tys bd l rv || linAssignOk tys bd i l rv
+    envRefOk tys bd l rv || envVRefOk tys bd l rv || linAssignOk tys bd i l rv ||
+    ownAssignOk tys bd i l rv
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
@@ -135,7 +138,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
   simp only [assignOk, Bool.or_eq_true] at h
-  rcases h with (((((((hm | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm
+  rcases h with ((((((((hm | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm
   · split at hm
     · rename_i k k' hk hk'
       have hkk : k = k' := by simpa using hm
@@ -150,6 +153,8 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   · exact env_ref_assign_step env hinv hvw hvr l rv hcl hsz hu hm
   · exact env_vref_assign_step env hinv hvw hvr l rv hcl hsz hu hm
   · exact lin_assign_any env htys hinv l rv hcl hsz hu hm
+  · obtain ⟨k, hk, hr⟩ := ownAssignOk_sound hm
+    exact own_assign_step env htys hinv l rv hcl hsz hu k hk hr hO
 
 /-- The init ops of `Consume` of a whole local: the use, then the kill. -/
 theorem initOps_consume (i : Cells) (l : LocalId) :

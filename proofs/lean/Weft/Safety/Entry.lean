@@ -5,6 +5,7 @@ invariant with the cells and the values at the entry (`entry_inv`), and only new
 cells are its cells. The caller waits with its pending result (`call_step`).
 -/
 import Weft.Safety.Loose
+import Weft.Safety.Return
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
@@ -977,7 +978,7 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
     · exact .inl (by simp [NoLin, NoLinD])
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
-  · exact .inr (.inr (.inl ⟨by rw [(linOf_own hk).1]; rfl, flat_of_linOf hk hv⟩))
+  · exact .inr (.inr (.inl ⟨k, (linOf_own hk).1, .inr hv⟩))
 
 /-- The value of a cell of a new frame is not a task handle (M10 part 3). -/
 theorem ArgR.notTask {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
