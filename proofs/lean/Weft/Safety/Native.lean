@@ -283,10 +283,61 @@ theorem deliver_clause (env : Env) (s : State) (k : Nat) (r : ContRec) (g : Fram
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
 /-- The frames between a frame that returns and the frame that waits for it (M9):
-none, one `handle` mark, or the clause mark of a continuation that has resumed. -/
+none, one `handle` mark, the clause mark of a continuation that has resumed, a `scope`
+mark, or a timeout mark (U5a). -/
 def MarkList (s : State) (ms : List SFrame) : Prop :=
   ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
-    ∃ sid, ms = [.scope sid]
+    (∃ sid, ms = [.scope sid]) ∨ ∃ id h, ms = [.timeout id h]
+
+/-- The state after the timer of timeout `id` goes (`removeTimeout`, U5a). -/
+def tmDel (s : State) (id : Nat) : State :=
+  { s with
+    timers := s.timers.filter fun (_, tm) => match tm with
+      | .timeout _ x => x != id
+      | _ => true
+    expired := s.expired.filter (· != id) }
+
+/-- The change of the timers when a value goes through the marks `ms` (U5a). -/
+def tmDelM : List SFrame → State → State
+  | [.timeout id _], s => tmDel s id
+  | _, s => s
+
+theorem calm_tmDelM {s s' : State} (ms : List SFrame) (h : Calm s s') :
+    Calm (tmDelM ms s) (tmDelM ms s') := by
+  unfold tmDelM
+  split
+  · have hv := h.1
+    simp only [schedView, Prod.mk.injEq] at hv
+    refine ⟨?_, h.2.1, ?_, h.2.2.2⟩
+    · simp only [schedView, tmDel, hv]
+    · exact ⟨h.2.2.1.1, h.2.2.1.2.1, h.2.2.1.2.2⟩
+  · exact h
+
+theorem tmDelM_conts (ms : List SFrame) (s : State) : ContsSame s (tmDelM ms s) := by
+  unfold tmDelM
+  split <;> exact contsSame_of_eq rfl rfl
+
+theorem tmDelM_scopes (ms : List SFrame) (s : State) : ScopesKeep s (tmDelM ms s) := by
+  unfold tmDelM
+  split <;> exact ScopesKeep.refl s
+
+theorem tmDelM_nextId (ms : List SFrame) (s : State) : (tmDelM ms s).nextId = s.nextId := by
+  unfold tmDelM
+  split <;> rfl
+
+/-- A value that comes to a timeout mark goes to the frame below it, and the timer of
+the mark goes (U5a). -/
+theorem deliver_timeout (env : Env) (s : State) (id : Nat) (h : HEnv) (g : Frame)
+    (rest : List SFrame) (v : Val) (hfr : s.frames = .timeout id h :: .code g :: rest) :
+    StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (deliver env v)) (tmDel { s with frames := .code g :: rest } id) := by
+  unfold deliver
+  rw [deepFuel_succ]
+  conv => lhs; unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+  rw [run_pop _ _ _ hfr]
+  simp only [removeTimeout, run_modify]
+  exact deliver_go_code env _ g rest v rfl 99998 99999
 
 /-- `Return` of a frame whose result cell holds `v`, to a caller frame that waits in
 a whole plain local of `OwnInv`: the callee's own cells are dropped, the old value of
@@ -311,7 +362,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
         (popState (storeCell s a .moved) bd f (.code g :: rest)) b) b v).heap ∧
       s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧
-      CalmP s s' := by
+      CalmP (tmDelM ms s) s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have e0 : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
@@ -327,20 +378,21 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
   -- The marks go: the state `S` at the frame that waits.
   obtain ⟨S, eS, hSc, hSh, hSk, hScp, hSl, hSf⟩ : ∃ S : State,
       StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
-        StateT.run (ExceptT.run (deliver env v)) S ∧ Calm s2 S ∧ S.heap = s2.heap ∧
+        StateT.run (ExceptT.run (deliver env v)) S ∧ Calm (tmDelM ms s2) S ∧ S.heap = s2.heap ∧
       S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
-    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩
     · exact ⟨s2, rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · exact ⟨s2, deliver_handle env _ i c o g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     rotate_left
     · exact ⟨s2, deliver_scope env _ sid g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact ⟨_, deliver_timeout env _ id h g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · have hr2 : s2.conts[k]? = some r := by
         show (endState s1 _).conts[k]? = _
         rw [endState_eq]; exact hr
       exact ⟨dropCont s2 k r, deliver_clause env _ k r g rest v rfl hr2 hst hrf,
         calm_dropCont hr2 hst, rfl, rfl, rfl, rfl, rfl⟩
   have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by rw [hSl]; exact Nat.le_refl _)
-    hSc.conts
+    ((tmDelM_conts ms _).trans hSc.conts)
   have h := deliver_drop env S g rest v l b old n hSf hch hp hl (by rw [hSh]; exact ho2) hownS
     hr
   unfold Safe at h ⊢
@@ -350,7 +402,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
     rw [heq]
     obtain ⟨ht, hh, hk, hcp, htl, hli, hcm⟩ := h
     refine ⟨ht, by rw [hh, heap_storeCell_congr (heap_dropBufs_congr _ _ _ _ hSh) b v, hSh], ?_, ?_,
-      htl, ?_, (hcm.trans hSc).trans (calm_endState s1 _)⟩
+      htl, ?_, (hcm.trans hSc).trans (calm_tmDelM ms (calm_endState s1 _))⟩
     · rw [hk, hSk]
       show (endState s1 (ownList s1 bd f)).kept = s.kept
       rw [kept_endState]; rfl

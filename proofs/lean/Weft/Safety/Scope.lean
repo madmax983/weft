@@ -618,7 +618,7 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
         .code { f with pending := some ⟨dest, some next⟩ } :: fs := by
     simp [storeCell, withTop, allocState, h2]
   have M := inv_noPars (inv_marks St _ [.scope s.scopes.size] hfr2
-    (noCells_marks (s := s) (.inr (.inr (.inr ⟨_, rfl⟩)))))
+    (noCells_marks (s := s) (.inr (.inr (.inr (.inl ⟨_, rfl⟩))))))
   have hSh : S.heap = s.heap.push (some .moved) := by
     rw [← hS]; simp [callState, argCells, allocState, heap_withTop, parsOf, noPars, s1]
   have eG1 : ({ G0 with cells := G0.cells.set! scL (some S.heap.size) } : Frame) =

@@ -549,6 +549,11 @@ theorem Calm.rootOf {s s' : State} (h : Calm s s') : RootOf s' = RootOf s := roo
 theorem CalmP.rootOf {s s' : State} (h : CalmP s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem Still.rootOf {s s' : State} (h : Still s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 
+theorem tmDelM_rootOf (ms : List SFrame) (s : State) : RootOf (tmDelM ms s) = RootOf s := by
+  unfold tmDelM
+  split <;> rfl
+
+
 /-- The bottom frame of the stack of the running task is of a body `b` whose result fits
 each task handle, or the task is not a child (it is in no scope). Step 3f. -/
 def ChildRet (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (b : BodyId) : Prop :=
@@ -2817,7 +2822,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (hk : blk.term.kind = .Return)
     (hnc : contFrames s = []) (hO : Others s) :
-    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+    Safe (step env) s fun _ s' =>
+      ((StackInv0 env tys B ann s' ∧ CalmP (tmDelM ms s) s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩, -⟩ := hat
@@ -3037,6 +3043,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n ms hms hfr he ha hv hown1 hcl1
     hnd1 (ownList_noTask hinv a hax ha (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
+  have hcmC : ContsSame s s' := (tmDelM_conts ms s).trans hcm.conts
+  have hcmS : ScopesKeep s s' := (tmDelM_scopes ms s).trans hcm.scopesLe
+  have hcmN : s.nextId ≤ s'.nextId := tmDelM_nextId ms s ▸ hcm.nextId
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
   have hfrP := freed_dropBufs P.heap P b
@@ -3248,13 +3257,13 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (by rw [hli, ← hPl]; show _ = (dropBufs P.heap P b).lins; rw [hfrP.1])
     (by
       refine ContsSame.trans (contsSame_of_eq ?_
-        (by rw [taskFrames_storeCell, taskFrames_dropBufs, htP])) hcm.conts
+        (by rw [taskFrames_storeCell, taskFrames_dropBufs, htP])) hcmC
       simp only [storeCell, conts_dropBufs]
       show s.conts = (endState (storeCell s a .moved) _).conts
       rw [endState_eq]; rfl)
     (hsc := ScopesKeep.trans (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs, hPsc])
       (by simp [storeCell, cur_dropBufs, hPcur]) (.of_eq (by simp [storeCell, tasks_dropBufs, hPtk])))
-      hcm.scopesLe)
+      hcmS)
   have htc := hfragg.tedges g.block blkg c0g hblkg hc0g n hn1 t ht
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
   have h4 := inv_sub h3 hsub hsub' (hfragg.closed n t' ht') htc
@@ -3287,14 +3296,14 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have h0 := hinv.own.capB y x hyc hm
       rw [hx] at h0; cases h0
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, bgKeep_of_calmP hkc hcm⟩
+    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS⟩⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
       refine ⟨keeps_of_eq (hsh x hxb (.inr ⟨w, List.mem_append_right _ (htP ▸ hw), l', hx⟩) hn.1 hn.2
         (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))), by rw [hkept], ?_⟩
       exact linKeepAt_of_eq (by rw [hli, ← hPl])
-    · have hc' : contFrames s' = contFrames s := by rw [hcm.conts.frames]
+    · have hc' : contFrames s' = contFrames s := by rw [hcmC.frames]
       rw [hxs, hc'] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -3313,13 +3322,14 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
   · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own
-      (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw))
+      (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hsco := hcmS)
+      (hrf := fun h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s)))
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩
   · refine ⟨views_keep (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
-      fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcm.nextId, hwog⟩
+      fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog⟩
 
 /-- The top frame is the last frame and returns: the task ends (out of stage M5). -/
 def LastReturn (env : Env) (s : State) : Prop :=
@@ -4566,7 +4576,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
           (.inr (.inr (.inl ⟨k, rfl, hcd⟩))) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp))
           hd blk hblk hst hkd hnc hO)
       · exact (stack_return env tys B ann hP s f g rest bd [.scope sid]
-          (.inr (.inr (.inr ⟨sid, rfl⟩))) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp))
+          (.inr (.inr (.inr (.inl ⟨sid, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp))
           hd blk hblk hst hkd hnc hO)
     | Call callee args dest caps n u =>
       cases callee with
