@@ -2452,6 +2452,41 @@ after the case above, and in U4c the wait of an unwinding for the children of it
 scopes): a `TaskSt` case for an unwinding and a frame rule for `FramesU` (as
 `stackInv0_sw`). These go into U4c. Yield +0 (no task is cancelled before U4c).
 
+**Order after U4a (trials, 2026-12-19).** From 545, a trial that takes each call of
+`with_timeout` as of the fragment (no check of the block) gives 592 bodies; with
+`sim.run` too, 617. U4b (no child fails) needs the target body of each call in `Waits`
+(the call case of `WTerm` has no tie between the callee and the body of the frame
+above), and a `join` of a cancelled task needs a fact that no live frame holds its
+handle. So U5 (`with_timeout`) is next, before the rest of U4.
+
+**Plan of U5 (`with_timeout`).** The machine: the call pushes a `.timeout id henv` mark
+and a frame of the block (`valueFrame`), and adds a timer `.timeout cur id`. A result
+of the block that comes to the mark pops it and removes the timer (`deliver.go`). The
+timer fires when the clock passes the deadline (`fireTimers`): the id goes into
+`expired`, and a blocked task with a live mark of that id wakes with no value. At the
+next `checkInterrupt` of the task, `lateTimeout` takes the outermost live mark whose id
+expired and unwinds the frames up to it (`timeoutUnwind`, `after = .fail "timeout"
+henv`); at the end of that unwinding, `failWith` performs `fail` of `Fail` from the
+frame below the mark (the caller, which waits for the result of `with_timeout`).
+
+- U5a. The mark in `Chain` (a case `.timeout id h :: .code g :: fs`, as `.scope`: `g`
+  waits at a call of `with_timeout` whose block has the body above the mark). The step of
+  the call (as a call of a closure value, `stack_callv`), with `Steady` that lets the
+  step add a timer `.timeout cur id` (`TimersUp`). The `deliver` through the mark
+  (`removeTimeout`). `TmInv` with timeout timers (`wake` becomes: a wake timer of a
+  sleep, or a timeout timer of a task).
+- U5b. `expired`: the hypothesis `s.expired = []` (in each step at a `checkInterrupt`)
+  becomes `LateNone s`: no id of `expired` is the id of a live mark of the running
+  task. `fireTimers` keeps an invariant for the tasks with a live mark: a timeout timer
+  for each live mark (removed only at its pop). The case that `lateTimeout` fires: the
+  frames up to the mark are an unwinding with `after = .fail` (`UnwInvR` with
+  `.fail`, as `UnwD` with `.deliver`), when each body is `Abortable` (`AllAbort`).
+- U5c. The end of that unwinding: `failWith` from a frame that waits at a call. With no
+  handler of `Fail` on the stack: the root abort (`safe_rootOp_fail`, `AllAbort`). With
+  a handler: `stack_perform` from a frame that waits (the continuation has a parked frame
+  at a call, `Parked` with a second case), and the clause of `fail` returns
+  (`RetAbort`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
