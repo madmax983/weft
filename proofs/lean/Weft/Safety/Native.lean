@@ -289,14 +289,6 @@ def MarkList (s : State) (ms : List SFrame) : Prop :=
   ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
     (∃ sid, ms = [.scope sid]) ∨ ∃ id h, ms = [.timeout id h]
 
-/-- The state after the timer of timeout `id` goes (`removeTimeout`, U5a). -/
-def tmDel (s : State) (id : Nat) : State :=
-  { s with
-    timers := s.timers.filter fun (_, tm) => match tm with
-      | .timeout _ x => x != id
-      | _ => true
-    expired := s.expired.filter (· != id) }
-
 /-- The change of the timers when a value goes through the marks `ms` (U5a). -/
 def tmDelM : List SFrame → State → State
   | [.timeout id _], s => tmDel s id

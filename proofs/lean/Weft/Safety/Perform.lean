@@ -806,7 +806,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · exact safe_mono _ s _ _ (unw_step env _ [] s hu fun pre e => he ⟨_, pre, e⟩)
       fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1]; exact hks⟩, haa⟩)),
         h.2.1.steady⟩, ⟨h.2.2.others, unwInvR_others h.1, h.2.2.bg h.2.1⟩,
-        .inl h.2.1.2⟩
+        .inl h.2.1.flow⟩
   · by_cases hE : UnwDEnd s
     · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hex hso) ?_
       rintro _ _ (h | h)
@@ -816,6 +816,6 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr ⟨h.1, h.2.1.1⟩)⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
-      exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩, .inl h.1.2.2⟩
+      exact ⟨⟨.inr (.inr (.inr h.1.1)), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩, .inl h.1.2.flow⟩
 
 end Weft.Safety

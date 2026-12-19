@@ -56,7 +56,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · obtain ⟨r, hr, -⟩ := hcd
-      exact .inr (.inr ⟨k, r, rfl, hr⟩)
+      exact .inr (.inr (.inl ⟨k, r, rfl, hr⟩))
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc w hw
@@ -64,10 +64,12 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     exfalso
     obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
     exact (hab _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
-  | .timeout _ _ :: .code g :: ws, b, _, ⟨hw0, hat, _, _, hc⟩, w, hw => by
-    exfalso
-    obtain ⟨bd, blk, fn, ty, d, args, dest, caps, n, u, hbd, hblk, hk, hd, hto⟩ := hat
-    exact (hab _ _ hw0.inB hbd).2.2.2.2 _ blk fn ty args dest caps n u d hblk hk hd hto
+  | .timeout id th :: .code g :: ws, b, _, ⟨hw0, _, _, _, hc⟩, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (.inr (.inr ⟨id, th, rfl⟩))
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
+    · exact chain_U hP hab ws g.body g.henv hc w hw
   | .handle _ _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
@@ -118,10 +120,11 @@ theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
 
 theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s s') :
     MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm
   · exact .inl hm
   · obtain ⟨r', hr', -⟩ := hc.2.1 k r hr
-    exact .inr ⟨k, r', hw, hr'⟩
+    exact .inr (.inl ⟨k, r', hw, hr'⟩)
+  · exact .inr (.inr hm)
 
 /-- The frames of a stack of the fragment whose top frame `f` has read the arguments of a
 `perform` (state `s1`): with the top frame `g` (`f` with a new destination), they are the
@@ -233,10 +236,11 @@ theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
 /-- The frames of an unwinding are code frames and marks. -/
 theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
     AllCode W := fun w hw => by
-  rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩
+  rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
+  · exact .inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))
 
 /-- The state after `abortTask r`: one unwinding of all the frames, that ends the task
 with `r`. -/

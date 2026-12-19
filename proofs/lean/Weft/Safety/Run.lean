@@ -251,8 +251,8 @@ theorem qEmpty_steady {s s' : State} (h : QEmpty s) (hv : Steady (tick s) s') : 
 theorem one_steady {s s' : State} {t : Weft.Sem.Task} (h : One s t) (hv : Steady (tick s) s') :
     One s' t := by
   obtain ⟨h1, h2, h3, h4, h5, -, -, h8, h9⟩ := hv.view
-  exact ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h4.trans h.sims, h8.trans h.expired,
-    fun w q hq => h.queues w q (h3 ▸ hq), h3 ▸ h.qsize, h5.trans h.timers,
+  exact ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h4.trans h.sims, h8 h.expired,
+    fun w q hq => h.queues w q (h3 ▸ hq), h3 ▸ h.qsize, h5.timers_nil h.timers,
     ScopesUp.ok (s := tick s) h9 (Nat.le_of_eq (by rw [h1])) h.scopes⟩
 
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by

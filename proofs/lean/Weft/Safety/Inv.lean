@@ -2529,35 +2529,131 @@ theorem ScopesUp.ok {s s' : State} (h : ScopesUp s.scopes s'.scopes)
     obtain ⟨h1, h2⟩ := hn sc (Array.mem_of_getElem? e)
     exact ⟨h1, fun c hc => by rw [h2] at hc; cases hc⟩
 
+/-- The timers that stay after a removal of the timeouts `ids` (`removeTimeout`, U5). -/
+def tmKeep (ids : List Nat) : (Nat × Nat) × Timer → Bool
+  | (_, .timeout _ x) => !ids.contains x
+  | _ => true
+
+theorem tmKeep_nil : tmKeep [] = fun _ => true := by
+  funext e; rcases e with ⟨k, _ | _⟩ <;> rfl
+
+theorem filter_all_true {α : Type} (l : List α) : l.filter (fun _ => true) = l := by
+  induction l with
+  | nil => rfl
+  | cons a l ih => simp [List.filter, ih]
+
+/-- The state after a removal of the timeouts `ids`: their timers and their expired ids
+(U5). -/
+def tmDels (s : State) (ids : List Nat) : State :=
+  { s with timers := s.timers.filter (tmKeep ids),
+           expired := s.expired.filter fun x => !ids.contains x }
+
+/-- The state after the timer of timeout `id` goes (`removeTimeout`, U5a). -/
+def tmDel (s : State) (id : Nat) : State :=
+  { s with
+    timers := s.timers.filter fun (_, tm) => match tm with
+      | .timeout _ x => x != id
+      | _ => true
+    expired := s.expired.filter (· != id) }
+
+theorem tmDel_eq (s : State) (id : Nat) : tmDel s id = tmDels s [id] := by
+  unfold tmDel tmDels
+  congr 1
+  · congr 1; funext e; rcases e with ⟨k, _ | ⟨_, x⟩⟩
+    · rfl
+    · by_cases hx : x = id <;> simp [tmKeep, hx]
+  · congr 1; funext x; by_cases hx : x = id <;> simp [hx]
+
 /-- The parts of `Calm` that the scheduler reads: a step of a task keeps the view of the
 scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`).
 The table of scopes can grow (`ScopesUp`, M10 part 3: a `Scope` terminator makes a
 scope). -/
 def Steady (s s' : State) : Prop :=
-  (∃ sc, schedView s' = schedView { s with scopes := sc } ∧ ScopesUp s.scopes sc) ∧
+  (∃ sc ids, schedView s' = schedView { tmDels s ids with scopes := sc } ∧ ScopesUp s.scopes sc) ∧
     (s'.flow = s.flow ∨ s'.flow = .preempt)
+
+/-- The timers and the expired ids after a removal of the timeouts `ids` (U5b). -/
+def TmD (s s' : State) : Prop :=
+  ∃ ids, s'.timers = (tmDels s ids).timers ∧ s'.expired = (tmDels s ids).expired
+
+theorem TmD.refl (s : State) : TmD s s := ⟨[], by simp [tmDels, tmKeep_nil, filter_all_true], by simp [tmDels, filter_all_true]⟩
+
+theorem TmD.empty {s s' : State} (h : TmD s s') (he : s.expired = []) : s'.expired = [] := by
+  obtain ⟨ids, -, e⟩ := h; rw [e]; simp [tmDels, he]
+
+theorem TmD.timers_nil {s s' : State} (h : TmD s s') (he : s.timers = []) : s'.timers = [] := by
+  obtain ⟨ids, e, -⟩ := h; rw [e]; simp [tmDels, he]
+
+theorem tmDels_dels (s : State) (a b : List Nat) :
+    (tmDels (tmDels s a) b).timers = (tmDels s (a ++ b)).timers ∧
+      (tmDels (tmDels s a) b).expired = (tmDels s (a ++ b)).expired := by
+  refine ⟨?_, ?_⟩
+  · simp only [tmDels, List.filter_filter]
+    congr 1; funext e; rcases e with ⟨k, _ | ⟨_, x⟩⟩ <;> simp [tmKeep, Bool.and_comm]
+  · simp only [tmDels, List.filter_filter]
+    congr 1; funext x; simp [Bool.and_comm]
+
+theorem TmD.trans {s1 s2 s3 : State} (h1 : TmD s1 s2) (h2 : TmD s2 s3) : TmD s1 s3 := by
+  obtain ⟨a, ha1, ha2⟩ := h1
+  obtain ⟨b, hb1, hb2⟩ := h2
+  refine ⟨a ++ b, ?_, ?_⟩
+  · rw [hb1, ← (tmDels_dels s1 a b).1]; simp only [tmDels, ha1]
+  · rw [hb2, ← (tmDels_dels s1 a b).2]; simp only [tmDels, ha2]
 
 /-- The parts of the scheduler view that a `Steady` step keeps. -/
 theorem Steady.view {s s' : State} (h : Steady s s') :
     s'.tasks = s.tasks ∧ s'.cur = s.cur ∧ s'.queues = s.queues ∧ s'.sims = s.sims ∧
-      s'.timers = s.timers ∧ s'.steps = s.steps ∧ s'.sched = s.sched ∧
-      s'.expired = s.expired ∧ ScopesUp s.scopes s'.scopes := by
-  obtain ⟨⟨sc, hv, hu⟩, -⟩ := h
+      TmD s s' ∧ s'.steps = s.steps ∧ s'.sched = s.sched ∧
+      (s.expired = [] → s'.expired = []) ∧ ScopesUp s.scopes s'.scopes := by
+  obtain ⟨⟨sc, ids, hv, hu⟩, -⟩ := h
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv
-  exact ⟨h1, h2, h3, h4, h5, h7, h8, h9, h6 ▸ hu⟩
+  have hd : TmD s s' := ⟨ids, h5, h9⟩
+  exact ⟨h1, h2, h3, h4, hd, h7, h8, hd.empty, h6 ▸ hu⟩
+
+theorem schedView_dels_nil (s : State) : schedView (tmDels s []) = schedView s := by
+  simp [schedView, tmDels, tmKeep_nil, filter_all_true]
 
 theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' :=
-  ⟨⟨s.scopes, h.1, .refl _⟩, .inl h.2.1⟩
+  ⟨⟨s.scopes, [], by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩, .inl h.2.1⟩
 
 theorem CalmP.steady {s s' : State} (h : CalmP s s') : Steady s s' :=
-  ⟨⟨s.scopes, h.1, .refl _⟩, h.2.1⟩
+  ⟨⟨s.scopes, [], by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩, h.2.1⟩
+
+/-- A `Steady` step that removes no timeout. -/
+theorem Steady.of_sc {s s' : State} (sc : Array Weft.Sem.ScopeRec)
+    (hv : schedView s' = schedView { s with scopes := sc }) (hu : ScopesUp s.scopes sc)
+    (hf : s'.flow = s.flow ∨ s'.flow = .preempt) : Steady s s' :=
+  ⟨⟨sc, [], by rw [hv]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], hu⟩, hf⟩
 
 /-- `Steady` with the same flow: the step does not end the quantum (M10 part 2). -/
 def Still (s s' : State) : Prop := schedView s' = schedView s ∧ s'.flow = s.flow
 
 theorem Still.steady {s s' : State} (h : Still s s') : Steady s s' :=
-  ⟨⟨s.scopes, h.1, .refl _⟩, .inl h.2⟩
+  ⟨⟨s.scopes, [], by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩, .inl h.2⟩
+
+/-- `Still`, but the step can remove the timer and the expired id of timeouts (U5b: the
+unwinder steps over a `with_timeout` mark). -/
+def StillD (s s' : State) : Prop := ∃ ids, Still (tmDels s ids) s'
+
+theorem Still.d {s s' : State} (h : Still s s') : StillD s s' :=
+  ⟨[], by rw [Still, schedView_dels_nil]; exact h⟩
+
+theorem StillD.flow {s s' : State} (h : StillD s s') : s'.flow = s.flow := by
+  obtain ⟨ids, -, hf⟩ := h; exact hf
+
+theorem StillD.scopesLe {s s' : State} (h : StillD s s') : ScopesKeep s s' := by
+  obtain ⟨ids, hv, -⟩ := h
+  simp only [schedView, tmDels, Prod.mk.injEq] at hv
+  exact ScopesKeep.of_eq hv.2.2.2.2.2.1 hv.2.1 (.of_eq hv.1)
+
+theorem StillD.trans {s1 s2 s3 : State} (h1 : StillD s1 s2) (h2 : Still s2 s3) : StillD s1 s3 := by
+  obtain ⟨ids, hv, hf⟩ := h1
+  exact ⟨ids, h2.1.trans hv, h2.2.trans hf⟩
+
+theorem StillD.steady {s s' : State} (h : StillD s s') : Steady s s' := by
+  obtain ⟨ids, hv, hf⟩ := h
+  exact ⟨⟨s.scopes, ids, hv, .refl _⟩, .inl hf⟩
 
 theorem Calm.still {s s' : State} (h : Calm s s') : Still s s' := ⟨h.1, h.2.1⟩
 
@@ -2566,12 +2662,13 @@ theorem Still.trans {s1 s2 s3 : State} (h1 : Still s1 s2) (h2 : Still s2 s3) : S
 
 theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) : Steady s1 s3 := by
   refine ⟨?_, ?_⟩
-  · obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := h1.view
-    obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := h2.view
-    refine ⟨s3.scopes, ?_, a9.trans b9⟩
+  · obtain ⟨a1, a2, a3, a4, a5, a6, a7, -, a9⟩ := h1.view
+    obtain ⟨b1, b2, b3, b4, b5, b6, b7, -, b9⟩ := h2.view
+    obtain ⟨ids, e1, e2⟩ := a5.trans b5
+    refine ⟨s3.scopes, ids, ?_, a9.trans b9⟩
     simp only [schedView, Prod.mk.injEq]
-    exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, trivial, b6.trans a6,
-      b7.trans a7, b8.trans a8⟩
+    exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, e1, trivial, b6.trans a6,
+      b7.trans a7, e2⟩
   rcases h2.2 with e2 | e2
   · rcases h1.2 with e1 | e1
     · exact .inl (e2.trans e1)

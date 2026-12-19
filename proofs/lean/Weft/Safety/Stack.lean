@@ -548,6 +548,9 @@ theorem rootOf_of_view {s s' : State} (h : schedView s' = schedView s) : RootOf 
 theorem Calm.rootOf {s s' : State} (h : Calm s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem CalmP.rootOf {s s' : State} (h : CalmP s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem Still.rootOf {s s' : State} (h : Still s s') : RootOf s' = RootOf s := rootOf_of_view h.1
+theorem StillD.rootOf {s s' : State} (h : StillD s s') : RootOf s' = RootOf s := by
+  obtain ⟨ids, hv, -⟩ := h
+  exact (rootOf_of_view hv).trans (by simp [RootOf, tmDels])
 
 theorem tmDelM_rootOf (ms : List SFrame) (s : State) : RootOf (tmDelM ms s) = RootOf s := by
   unfold tmDelM
@@ -973,6 +976,8 @@ macro_rules
   | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (CalmP.rootOf ‹_›))
 macro_rules
   | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (Still.rootOf ‹_›))
+macro_rules
+  | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (StillD.rootOf ‹_›))
 
 /-- The frames of a chain keep their invariants in a new state where their cells
 have the same contents. -/
@@ -3608,7 +3613,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨e1, -, e3⟩ := h4 a (lt_of_capture hinv.own hca)
     exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩
   have hsteady : Steady s R :=
-    ⟨⟨_, hRv, .push _ _ ⟨rfl, rfl⟩⟩, .inl hRf⟩
+    .of_sc _ hRv (.push _ _ ⟨rfl, rfl⟩) (.inl hRf)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
@@ -4475,7 +4480,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     have e3 := hcm.nextId
     rw [h3nid] at e3
     omega
-  · refine ⟨⟨s.scopes, by rw [hcm.1, h3sv, _hcm1.1], .refl _⟩, ?_⟩
+  · refine .of_sc s.scopes (by rw [hcm.1, h3sv, _hcm1.1]) (.refl _) ?_
     rcases hcm.2.1 with e | e
     · rw [e, h3flow]; exact .inl _hcm1.2.1
     · exact .inr e

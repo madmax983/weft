@@ -232,6 +232,17 @@ theorem TmInv.congr {s s' : State} (h : TmInv s) (ht : s'.tasks = s.tasks)
   ⟨fun e he => h.wake e (htm ▸ he), fun k t hk hb => htm ▸ h.cover k t (ht ▸ hk) hb,
     fun k0 j seq v hm => by rw [ht]; exact h.fresh k0 j seq v (htm ▸ hm)⟩
 
+/-- `TmInv` after a removal of timeouts (U5b): the wake timers stay. -/
+theorem TmInv.dels {s s' : State} (h : TmInv s) (ht : s'.tasks = s.tasks) (hd : TmD s s') :
+    TmInv s' := by
+  obtain ⟨ids, htm, -⟩ := hd
+  have hsub : ∀ e ∈ s'.timers, e ∈ s.timers := fun e he => by
+    rw [htm] at he; exact (List.mem_filter.mp he).1
+  refine ⟨fun e he => h.wake e (hsub e he), fun k t hk hb hw => ?_,
+    fun k0 j seq v hm => by rw [ht]; exact h.fresh k0 j seq v (hsub _ hm)⟩
+  obtain ⟨k', hk'⟩ := h.cover k t (ht ▸ hk) hb hw
+  exact ⟨k', by rw [htm]; exact List.mem_filter.mpr ⟨hk', rfl⟩⟩
+
 /-- How a task record changes for the timers: it keeps its wait; or it was not blocked
 and keeps its wait number, and it does not sleep; or it is not blocked with a new wait
 number. -/
@@ -965,11 +976,11 @@ theorem runBase_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨htk, hcur, hq, hsm, htm, -, -, hex, -⟩ := hsd.view
   obtain ⟨t, ht, hok, hsus, hwk, hst⟩ := h.run
   have hc' : s'.cur < s'.tasks.size := by rw [htk, hcur]; exact h.cur
-  exact ⟨hc', hsm ▸ h.sims, hex ▸ h.expired, hq ▸ h.qsize,
+  exact ⟨hc', hsm ▸ h.sims, hex h.expired, hq ▸ h.qsize,
     Sep.step h.sep hO' hcur (fun j hj => by rw [stackOf_ne (hcur ▸ hj), stackOf_ne hj, htk]), hO',
     fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
       (by rw [htk]) hOK hbg hown hks,
-    h.q.congr htk hq, h.tm.congr htk htm, h.scopes.of_steady hsd,
+    h.q.congr htk hq, h.tm.dels htk htm, h.scopes.of_steady hsd,
     WaitHeld.mono h.held (fun x sc e => scopesUp_get hsd.view.2.2.2.2.2.2.2.2 e)
       (fun _ t' _ hi hb hw _ => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
     t, by rw [htk, hcur]; exact ht, hok, hsus, hwk, hst⟩

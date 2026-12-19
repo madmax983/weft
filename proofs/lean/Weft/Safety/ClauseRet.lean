@@ -112,10 +112,11 @@ theorem run_clause_return (env : Env) (cb : Body) (s : State) (f g : Frame) (k :
 
 theorem MarkU.size {s s' : State} {w : SFrame} (h : MarkU s w)
     (hz : s'.conts.size = s.conts.size) : MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm
   · exact .inl hm
   · have hlt : k < s'.conts.size := hz ▸ lt_of_getElem? hr
-    exact .inr ⟨k, s'.conts[k], hw, Array.getElem?_eq_getElem hlt⟩
+    exact .inr (.inl ⟨k, s'.conts[k], hw, Array.getElem?_eq_getElem hlt⟩)
+  · exact .inr (.inr hm)
 
 /-- A frame of an unwinding keeps `FrameU` when one cell `a` gets the value `.moved` and
 the other cells keep their values. -/
@@ -579,7 +580,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
     (he : ¬ UnwDEnd s) :
     Safe (step env) s fun _ s' =>
-      (UnwD env tys B ann s' ∧ Still s s') ∧ OthersKept s s' ∧ BgKeep s s' := by
+      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
     fun pre e => he ⟨v, g, fs, pre, e⟩) ?_
