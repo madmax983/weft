@@ -92,6 +92,7 @@ Weft.Safety.move_inv
 Weft.Safety.assign_gen
 Weft.Safety.opKindM_step
 Weft.Safety.rvKindM_step
+Weft.Safety.concat_step
 Weft.Safety.assign_step
 Weft.Safety.wakeLoop_safe
 Weft.Safety.run_readyLoop

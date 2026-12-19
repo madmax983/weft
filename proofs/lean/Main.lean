@@ -283,6 +283,14 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
               let ky := Weft.Safety.opKindM tys bd (i.run x.initOps) y
               s!" {repr op}: {operandName x} {(repr kx).pretty} {operandName y} {(repr ky).pretty} into {tyName tys bd p.local}"
             | .Assign p (.Aggregate (.Struct _) _) => s!" into {tyName tys bd p.local}"
+            | .Assign _ (.Concat ops) =>
+              match ops.toList.find? (fun o => !Weft.Safety.showOk tys bd i o) with
+              | some o =>
+                let base := match o with
+                  | .Copy q | .Move q => s!" (base of type {tyName tys bd q.local}, {(repr (Weft.Safety.opKind tys bd i o)).pretty})"
+                  | _ => ""
+                s!": {operandName o}{base}"
+              | none => ""
             | .Assign p (.Aggregate (.Closure c) ops) =>
               if !Weft.Safety.fnOf tys bd p.local then " (dest not fn)"
               else if ops.size != Weft.Safety.envSize tys c then " (env size)"

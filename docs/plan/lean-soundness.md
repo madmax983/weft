@@ -2168,7 +2168,13 @@ needs a handler of another task (not in the first cut).
   Mutations m10ka, m10kb. Yield: 716 scalar (+8 scope bodies) / 476 program.
 - `weftir pwhy` gives the reason of a spawn. The next blocker: 7 spawned closure bodies
   perform through a capability field of the environment (`term perform: capability
-  field`), then K4 (spawn of a closure with captures).
+  field`), then K4 (spawn of a closure with captures). These 7 bodies all `fail` through
+  a captured `Fail` capability to a handler of the parent task (a cross-task abort):
+  heavy, so it waits.
+- String interpolation with moves: `rvKindM` takes a `Concat` whose operands are read
+  from left to right with moves (`opsKindM`), each of a shape that `showVal` can show
+  (`concat_step`, `safe_forIn_list`). Mutation m5ca. Yield: 752 scalar / 501 program
+  (164 with a call).
 
 ### 4.5 Keeping the two models in step
 
