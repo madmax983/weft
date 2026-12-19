@@ -1928,8 +1928,9 @@ theorem entryC_noTsk {tys : Tys} {cb X : Body}
     (hl : tskOf tys cb l = true) : (entryC X).has l = false := by
   cases h : (entryC X).has l
   · rfl
-  · rw [entryC, envClear_has, Bool.and_eq_true] at h
-    have h1 := h.1
+  · rw [entryC, upClear_has, envClear_has] at h
+    simp only [Bool.and_eq_true] at h
+    have h1 := h.1.1
     unfold Body.entryCells at h1
     rcases has_foldl_set _ _ _ h1 with hm | hm
     · rw [hte l (hsub l hm)] at hl; cases hl
@@ -1981,6 +1982,7 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
     (hcl : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false)
     (hce : ∀ t, ca[cb.entry]? = some (some t) → ∀ l, t.has l = true → isEnvL cb l = false)
     (hie : ∀ t, ia[cb.entry]? = some (some t) → ∀ l, t.has l = true → isEnvL cb l = false)
+    (hnu : ∀ l, upvarL cb l = false)
     (hinv : FrameInv tys cb s g (entryC cb) (entryI cb)) :
     At env tys cb ca ia s g := by
   obtain ⟨t, ht, hsub⟩ := hfrag.cells.2.1
@@ -1994,7 +1996,8 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
   · rw [hst]; exact Nat.zero_le _
   · rw [hst]
     simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
-    exact inv_sub hinv (sub_envClear hsub (hce t ht)) (sub_envClear hsub' (hie t' ht'))
+    exact inv_sub hinv (sub_upClear (sub_envClear hsub (hce t ht)) fun l _ => hnu l)
+      (sub_upClear (sub_envClear hsub' (hie t' ht')) fun l _ => hnu l)
       (hfrag.closed cb.entry t' ht') (fun l hk hc => by
         rw [entryC_noTsk (fun _ h => h) hfrag.tentry l hk] at hc; cases hc)
 
@@ -2207,7 +2210,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inl ht))
-      (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) hG
+      (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) he.noUp hG
   · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, args, l, nn, cb, hb,
       hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl⟩⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
@@ -2383,7 +2386,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inl ht))
-      (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) hG
+      (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) he.noUp hG
   · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, args, l, nn, cb, hb, hblk, hc0, hi0,
       hcl, hend, .inl ⟨.Value (.Copy ⟨x, #[]⟩), caps, u, hk, .inr ⟨x, rfl⟩⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩

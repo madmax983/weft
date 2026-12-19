@@ -32,6 +32,20 @@ def plainKind : Option LocalKind → Bool
   | some .Env | some .ScopeCap | some (.Upvar _) => false
   | _ => true
 
+/-- A body whose locals are all plain has no upvar local. -/
+theorem upvarL_plain {cb : Body}
+    (h : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true) (l : LocalId) :
+    upvarL cb l = false := by
+  unfold upvarL
+  by_cases hl : l < cb.locals.size
+  · have := h l hl
+    revert this
+    generalize cb.locals[l]?.map (·.kind) = ok
+    rcases ok with _ | k
+    · simp
+    · cases k <;> simp [plainKind]
+  · rw [Array.getElem?_eq_none (Nat.not_lt.mp hl)]; rfl
+
 /-- The parameters that get an argument (`mkFrame`): the `Param` locals of the list of
 parameters. The list of a closure body also has its environment local (M7 part 1). -/
 def parsOf (cb : Body) : List LocalId :=
@@ -384,6 +398,25 @@ structure EntryOk (env : Env) (b : BodyId) (cb : Body) : Prop where
   /-- The entry block is not a cleanup block. -/
   entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
 
+/-- A body of `EntryOk` has no upvar local. -/
+theorem EntryOk.noUp {env : Env} {b : BodyId} {cb : Body} (he : EntryOk env b cb) (l : LocalId) :
+    upvarL cb l = false := by
+  unfold upvarL
+  by_cases hl : l < cb.locals.size
+  · rcases he.plain l hl with h | h
+    · revert h
+      generalize cb.locals[l]?.map (·.kind) = ok
+      rcases ok with _ | k
+      · simp
+      · cases k <;> simp [plainKind]
+    · revert h
+      unfold isEnvL
+      generalize cb.locals[l]?.map (·.kind) = ok
+      rcases ok with _ | k
+      · simp
+      · cases k <;> simp
+  · rw [Array.getElem?_eq_none (Nat.not_lt.mp hl)]; rfl
+
 /-- The facts of `EntryOk` but `plain` (M10 part 3): the entry state of a frame
 (`entry_inv`) needs only these. A scope body has a scope capability local, which is not
 plain. -/
@@ -394,26 +427,28 @@ structure EntryBase (env : Env) (b : BodyId) (cb : Body) : Prop where
   caps : cb.caps = #[]
   kont : cb.kont = none
   retEnv : isEnvL cb cb.ret = false
-  foreign : ∀ l, cb.foreign l = true → isEnvL cb l = true
+  foreign : ∀ l, cb.foreign l = true → isEnvL cb l = true ∨ upvarL cb l = true
   ret : cb.ret < cb.locals.size
   reg : NoRegion env b
   entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
 
 theorem EntryOk.base {env : Env} {b : BodyId} {cb : Body} (h : EntryOk env b cb) :
     EntryBase env b cb :=
-  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, h.foreign, h.ret, h.reg, h.entry⟩
+  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, fun l h' => .inl (h.foreign l h'), h.ret, h.reg, h.entry⟩
 
 /-- The cells at the entry of a frame: the cells of the analysis, with no environment
 local. -/
-def entryC (cb : Body) : Cells := envClear cb cb.entryCells
+def entryC (cb : Body) : Cells := upClear cb (envClear cb cb.entryCells)
 
 /-- The values at the entry of a frame, with no environment local. -/
-def entryI (cb : Body) : Cells := envClear cb cb.entryInit
+def entryI (cb : Body) : Cells := upClear cb (envClear cb cb.entryInit)
 
 theorem entry_has (env : Env) (b : BodyId) (cb : Body) (he : EntryBase env b cb) (j : LocalId)
     (h : (entryC cb).has j = true) : j ∈ parsOf cb ∨ j = cb.ret := by
+  rw [entryC, upClear_has, Bool.and_eq_true] at h
+  obtain ⟨h, hnu⟩ := h
   have hne := envClear_noEnv h
-  rw [entryC, envClear_has] at h
+  rw [envClear_has] at h
   simp only [Bool.and_eq_true] at h
   have h := h.1
   unfold Body.entryCells at h
@@ -424,7 +459,9 @@ theorem entry_has (env : Env) (b : BodyId) (cb : Body) (he : EntryBase env b cb)
     rcases h with (h | h) | ⟨-, h⟩
     · exact .inl (mem_parsOf h (.inl hne) he.par)
     · exact .inr h
-    · rw [he.foreign j h] at hne; cases hne
+    · rcases he.foreign j h with h' | h'
+      · rw [h'] at hne; cases hne
+      · rw [h'] at hnu; cases hnu
   · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at h
     split at h <;> simp at h
 
@@ -761,18 +798,20 @@ theorem size_entryInit (cb : Body) : cb.entryInit.size = cb.locals.size := by
   simp [Body.entryInit, size_entryCells]
 
 theorem size_entryC (cb : Body) : (entryC cb).size = cb.locals.size := by
-  rw [entryC, envClear_size, size_entryCells]
+  rw [entryC, upClear_size, envClear_size, size_entryCells]
 
 theorem size_entryI (cb : Body) : (entryI cb).size = cb.locals.size := by
-  rw [entryI, envClear_size, size_entryInit]
+  rw [entryI, upClear_size, envClear_size, size_entryInit]
 
 theorem entryI_has (cb : Body) (j : LocalId) (h : (entryI cb).has j = true) :
     j ≠ cb.ret ∧ (entryC cb).has j = true := by
+  rw [entryI, upClear_has, Bool.and_eq_true] at h
+  obtain ⟨h, hnu⟩ := h
   have hne := envClear_noEnv h
-  rw [entryI, envClear_has] at h
+  rw [envClear_has] at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨h1, h2⟩ := entryInit_has cb j h.1
-  exact ⟨h1, by rw [entryC, envClear_has, h2, hne]; rfl⟩
+  exact ⟨h1, by rw [entryC, upClear_has, envClear_has, h2, hne, hnu]; rfl⟩
 
 theorem mem_zip_of_mem {α β} (xs : List α) (ys : List β) (h : xs.length = ys.length) (x : α)
     (hx : x ∈ xs) : ∃ y, (x, y) ∈ xs.zip ys := by

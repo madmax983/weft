@@ -688,7 +688,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     own_cells hinv.own rfl rfl rfl (fun a ha => .inl ((isCell_sw htc hSc).mpr ha)) (Nat.le_refl _)⟩
   exact at_entry env tys cb _ _ V G he.body he.reg htys (frag_unique hP cb_id cb hB he.body).1 rfl rfl
     he.entry (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inl ht))
-    (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inr ht)) hinv
+    (fun t ht => hP.envFree cb_id cb hB he.body _ t (.inr ht)) he.noUp hinv
 
 /-! ## The step of the parent -/
 

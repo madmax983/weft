@@ -2479,7 +2479,7 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         ((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl)
     · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry
         (fun t ht => hP.envFree b cb hB he.body _ t (.inl ht))
-        (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) hinv
+        (fun t ht => hP.envFree b cb hB he.body _ t (.inr ht)) he.noUp hinv
     · rw [hSf]; exact List.pairwise_singleton _ _
   have hpm : PreMoveS env tys S := preMoveS_top hSf he.body
     (.inr fun j e h => by have := envFieldB_lt h; omega)

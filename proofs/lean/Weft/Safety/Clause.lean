@@ -417,9 +417,9 @@ theorem size_cEntryI (cb : Body) (kl : LocalId) : (cEntryI cb kl).size = cb.loca
 theorem entryC_noKont_has {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
     (hok : ClauseOk env tys b cb kl) {l : LocalId} (h : (noKont cb).entryCells.has l = true) :
     (entryC (noKont cb)).has l = true := by
-  rw [entryC, envClear_has, h]
-  simp only [Bool.true_and, Bool.not_eq_true']
-  exact isEnvL_plain (cb := noKont cb) hok.plain l
+  rw [entryC, upClear_has, envClear_has, h]
+  simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+  exact ⟨isEnvL_plain (cb := noKont cb) hok.plain l, upvarL_plain (cb := noKont cb) hok.plain l⟩
 
 /-- The cells of the analysis at the entry of a clause body are cells of `cEntryC`. -/
 theorem sub_cEntryC {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
@@ -448,9 +448,9 @@ theorem sub_cEntryI {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : Local
   simp only [Cells.run, List.foldl]
   rw [Cells.has_step]
   simp only [hik, false_and, ↓reduceIte]
-  rw [entryI, envClear_has]
+  rw [entryI, upClear_has, envClear_has]
   simp only [Bool.and_eq_true, Bool.not_eq_true']
-  refine ⟨?_, isEnvL_plain (cb := noKont cb) hok.plain i⟩
+  refine ⟨⟨?_, isEnvL_plain (cb := noKont cb) hok.plain i⟩, upvarL_plain (cb := noKont cb) hok.plain i⟩
   simp only [Body.entryInit, Cells.has, Array.getD_eq_getD_getElem?,
     Array.getElem?_setIfInBounds]
   have hr : (noKont cb).ret ≠ i := fun e => hne e.symm

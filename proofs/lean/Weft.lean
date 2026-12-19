@@ -31,6 +31,7 @@ import Weft.Safety.Targets
 import Weft.Safety.OwnOf
 import Weft.Safety.FnOf
 import Weft.Safety.Inv
+import Weft.Safety.Lent
 import Weft.Safety.Path
 import Weft.Safety.Show
 import Weft.Safety.Rv

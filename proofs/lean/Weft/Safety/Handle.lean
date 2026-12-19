@@ -282,12 +282,12 @@ theorem entryI_noCaps_none {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body
   | true =>
     exfalso
     obtain ⟨hne, hc⟩ := entryInit_has _ l (by
-      have := h; rw [entryI, envClear_has] at this; simp at this; exact this.1)
+      have := h; rw [entryI, upClear_has, envClear_has] at this; simp at this; exact this.1.1)
     have he := handled_entryOk hok
     have hcE : (entryC (noCaps cb)).has l = true := by
-      rw [entryC, envClear_has, hc]
-      simp only [Bool.true_and, Bool.not_eq_true']
-      exact isEnvL_plain (cb := noCaps cb) hok.plain l
+      rw [entryC, upClear_has, envClear_has, hc]
+      simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+      exact ⟨isEnvL_plain (cb := noCaps cb) hok.plain l, upvarL_plain (cb := noCaps cb) hok.plain l⟩
     rcases entry_has _ _ _ he.base l hcE with hp | hp
     · simp [parsOf, noCaps, hok.params] at hp
     · exact hne hp
@@ -458,10 +458,10 @@ theorem sub_hEntryC {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body} {capL
   have hsz : (entryC (noCaps cb)).size = cb.locals.size := size_entryC _
   rcases handled_entryCells hok i hc with rfl | rfl
   · have hR : (entryC (noCaps cb)).has cb.ret = true := by
-      rw [entryC, envClear_has]
+      rw [entryC, upClear_has, envClear_has]
       simp only [Bool.and_eq_true, Bool.not_eq_true']
-      exact ⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noCaps]) (by simp [hok.ret, noCaps]),
-        isEnvL_plain (cb := noCaps cb) hok.plain _⟩
+      exact ⟨⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noCaps]) (by simp [hok.ret, noCaps]),
+        isEnvL_plain (cb := noCaps cb) hok.plain _⟩, upvarL_plain (cb := noCaps cb) hok.plain _⟩
     simp only [hEntryC, Cells.run, List.foldl]
     rw [Cells.has_step]
     simp [hR]

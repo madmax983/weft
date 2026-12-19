@@ -723,6 +723,28 @@ def main (args : List String) : IO UInt32 := do
     for (k, r) in histogram all do
       IO.println s!"  {k}  {r}"
     return 0
+  | "upv" :: files@(_ :: _) =>
+    -- The bodies with an upvar local: in the scalar fragment or the first reason, and
+    -- the kinds of the upvar locals.
+    let mut all : List String := []
+    for f in files do
+      let text ← IO.FS.readFile f
+      match Json.parseDoc text with
+      | .error _ => pure ()
+      | .ok d =>
+        let tys := Weft.Safety.withPars { prog := d.program, tys := d.tys } d.tys
+        for bd in d.program.bodies.toList do
+          let ups := (List.range bd.locals.size).filter fun l => Weft.Safety.upvarL bd l
+          if ups.isEmpty then continue
+          let ks := ups.map fun l => (match Weft.Safety.kindOf tys bd l with | some k => reprStr k | none => tyName tys bd l) ++
+            (if (Weft.Safety.refKindOf tys bd l).isSome then " ref" else "")
+          let st := if Weft.Safety.bodyFrag tys bd then "scalar"
+            else ((whyBody tys bd).head?.getD "?")
+          all := all ++ [s!"{st} | {ks.eraseDups}"]
+    IO.println s!"upv: {all.length} bodies with an upvar local"
+    for (n, k) in histogram all do
+      IO.println s!"  {n}  {k}"
+    return 0
   | "pwhy" :: files@(_ :: _) =>
     let mut all : List String := []
     for f in files do

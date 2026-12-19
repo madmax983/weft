@@ -174,6 +174,20 @@ theorem ScopeBodyOk.isEnv {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {
       · cases k <;> simp [plainKind]
   · rw [Array.getElem?_eq_none (Nat.not_lt.mp hl)]; rfl
 
+theorem ScopeBodyOk.upvarL {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {scL : LocalId}
+    (hok : ScopeBodyOk env tys sd cb scL) (l : LocalId) : Weft.Safety.upvarL cb l = false := by
+  unfold Weft.Safety.upvarL
+  by_cases hl : l < cb.locals.size
+  · by_cases e : l = scL
+    · subst e; rw [hok.scK]
+    · have := hok.plain l hl e
+      revert this
+      generalize cb.locals[l]?.map (·.kind) = ok
+      rcases ok with _ | k
+      · simp
+      · cases k <;> simp [plainKind]
+  · rw [Array.getElem?_eq_none (Nat.not_lt.mp hl)]; rfl
+
 theorem ScopeBodyOk.parsOf_nil {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body}
     {scL : LocalId} (hok : ScopeBodyOk env tys sd cb scL) : parsOf cb = [] := by
   simp [parsOf, hok.params, hok.scK]
@@ -376,11 +390,11 @@ theorem entryI_noPars_none {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} 
   | true =>
     exfalso
     obtain ⟨hne, hc⟩ := entryInit_has _ l (by
-      have := h; rw [entryI, envClear_has] at this; simp at this; exact this.1)
+      have := h; rw [entryI, upClear_has, envClear_has] at this; simp at this; exact this.1.1)
     have hcE : (entryC (noPars cb)).has l = true := by
-      rw [entryC, envClear_has, hc]
-      simp only [Bool.true_and, Bool.not_eq_true']
-      exact hok.isEnv l
+      rw [entryC, upClear_has, envClear_has, hc]
+      simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+      exact ⟨hok.isEnv l, hok.upvarL l⟩
     rcases entry_has _ _ _ (scope_entryBase hok) l hcE with hp | hp
     · simp [parsOf, noPars] at hp
     · exact hne hp
@@ -522,10 +536,10 @@ theorem sub_sEntryC {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {scL : 
   have hsz : (entryC (noPars cb)).size = cb.locals.size := size_entryC _
   rcases scope_entryCells hok i hc with rfl | rfl
   · have hR : (entryC (noPars cb)).has cb.ret = true := by
-      rw [entryC, envClear_has]
+      rw [entryC, upClear_has, envClear_has]
       simp only [Bool.and_eq_true, Bool.not_eq_true']
-      exact ⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noPars]) (by simp [hok.ret, noPars]),
-        hok.isEnv _⟩
+      exact ⟨⟨has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noPars]) (by simp [hok.ret, noPars]),
+        hok.isEnv _⟩, hok.upvarL _⟩
     simp only [sEntryC, Cells.run, List.foldl]
     rw [Cells.has_step]
     simp [hR]

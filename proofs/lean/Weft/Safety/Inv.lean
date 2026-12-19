@@ -565,6 +565,35 @@ def upvarL (bd : Body) (l : LocalId) : Bool :=
   | some (LocalKind.Upvar _) => true
   | _ => false
 
+/-- The state `c` with no upvar local: an upvar local gets its cell from the site after
+the frame is made (`bindsFor`, M10). -/
+def upClear (bd : Body) (c : Cells) : Cells := c.mapIdx fun l x => x && !upvarL bd l
+
+theorem upClear_size (bd : Body) (c : Cells) : (upClear bd c).size = c.size := by
+  simp [upClear]
+
+theorem upClear_has (bd : Body) (c : Cells) (l : LocalId) :
+    (upClear bd c).has l = (c.has l && !upvarL bd l) := by
+  simp only [upClear, Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]
+  cases c[l]? <;> simp
+
+theorem sub_upClear {bd : Body} {t c : Cells} (h : Cells.Sub t c)
+    (hn : ∀ l, t.has l = true → upvarL bd l = false) : Cells.Sub t (upClear bd c) := by
+  refine ⟨by rw [upClear_size]; exact h.1, fun i hi ht => ?_⟩
+  have hti : t.has i = true := by
+    simp [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hi, ht]
+  have hc : c.has i = true := h.2 i hi ht
+  have : (upClear bd c).has i = true := by rw [upClear_has, hc, hn i hti]; rfl
+  have hci : i < (upClear bd c).size := by rw [upClear_size]; exact h.1 ▸ hi
+  simpa [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hci] using this
+
+/-- With no upvar local, `upClear` changes nothing. -/
+theorem upClear_noUp {bd : Body} (h : ∀ l, upvarL bd l = false) (c : Cells) : upClear bd c = c := by
+  apply Array.ext
+  · simp [upClear]
+  · intro j h1 h2
+    simp [upClear, h j]
+
 /-- A local that keeps its cell at `Dead` (`Body.foreign`) is not an upvar local. -/
 theorem upvarL_of_foreign {bd : Body} {l : LocalId} (h : bd.foreign l = false) :
     upvarL bd l = false := by
