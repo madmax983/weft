@@ -23,7 +23,7 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
     Safe (goto env b) s fun _ s' =>
       TopIs s' { f with block := b, stmt := 0 } ∧ s'.heap = s.heap ∧ s'.kept = s.kept ∧
       s'.capture = s.capture ∧ s'.frames.tail = s.frames.tail ∧ s'.lins = s.lins ∧
-        CalmP s s' := by
+        CalmP s s' ∧ (f.block < b → s'.flow = s.flow) := by
   obtain ⟨fs, hfs⟩ := ht
   unfold Safe goto enterBlock enterAt
   simp only [run_bind, run_top s f ⟨fs, hfs⟩, find_region_none env f f.block hr,
@@ -31,9 +31,12 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, rfl, Or.inr rfl, contsSame_refl _, Nat.le_refl _⟩
+    refine ⟨⟨fs, rfl⟩, trivial, trivial, trivial, rfl, by trivial, ⟨rfl, Or.inr rfl, contsSame_refl _,
+      Nat.le_refl _⟩, fun h => ?_⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    exact absurd h (Nat.not_lt.mpr hc.1.1)
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, (calm_same rfl rfl).p⟩
+    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl, rfl, (calm_same rfl rfl).p, fun _ => rfl⟩
 
 /-- The frame invariant holds for a frame with the same cells in a state with the
 same heap. -/
@@ -624,7 +627,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   obtain ⟨t', ht', -, hsub'⟩ := his b hs
   have hbl : b < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine safe_mono _ s _ _ (goto_post env s f b hinv.top hr) ?_
-  rintro _ s' ⟨htop, hh, hk, hcp, htl, hli, hcm⟩
+  rintro _ s' ⟨htop, hh, hk, hcp, htl, hli, hcm, -⟩
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,

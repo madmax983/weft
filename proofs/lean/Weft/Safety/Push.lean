@@ -352,7 +352,7 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
         g.chain = f.chain ∧ Moved bd f g) ∧ FootP f O s s' by
     unfold Safe at hW ⊢; rw [e]; exact hW
   refine safe_mono _ _ _ _ hd2 ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   have h3 := inv_move (s' := s')
     (g := { g1 with pending := none, chain := false, block := n, stmt := 0 })
     hst htop rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)

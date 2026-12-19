@@ -249,7 +249,7 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     (plain_of_inv hinv hbc) ho hinv.own hr hold.notTask
   rw [hdrop] at hd2
   refine safe_mono _ _ _ _ hd2 ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
     hst htop rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)

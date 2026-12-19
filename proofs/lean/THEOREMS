@@ -475,3 +475,7 @@ Weft.Safety.clW_vOf
 Weft.Safety.unwTF_congr
 Weft.Safety.unwTF_own
 Weft.Safety.run_unwindKont_nf
+Weft.Safety.stack_fresh_root
+Weft.Safety.root_frame
+Weft.Safety.findH_cons_none
+Weft.Safety.retTB_sound

@@ -139,28 +139,29 @@ def RootAt (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : St
     CapAt tys bd (i0.run (stmtsInit blk blk.stmts.size)) cap e ∧
     env.tys.effects[e]? = some d ∧ RootOk env tys bd e d op dest
 
-/-- A step of a frame at a `perform` that the root handler takes (M9) has no UB: the
-root handler faults, or it gives back a unit or a `Duration` and the frame goes on at
-its next block. -/
-theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hR : RootAt env tys ann s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hO : Others s) :
-    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
-      FlowPM env tys s s' := by
-  have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
-  obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, i0', e, d, hfr', hb', hblk, hst, hkd,
-    hi0', hcapR, hdR, hRo⟩ := hR
-  rw [hfr] at hfr'
-  have e1 := List.cons.inj hfr'
-  injection e1.1 with e3
-  subst e3; have e2 := e1.2; subst e2
-  rw [hb] at hb'; cases hb'
+/-- The run of a `perform` that the root handler takes, from the end of a block of the
+top frame (M9, U5g): the root handler faults, or the frame goes on at the next block of
+the `perform`. The flow does not change when that block comes after the block. -/
+theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
+    (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
+    (hch : f.chain = false) (blk : Block) (cap : CapOperand) (op : OpIdx) (args : Array Operand)
+    (dest : Place) (n : BlockId) (u : Option BlockId) (i0' : Cells) (e : EffectId) (d : EffectDecl)
+    (hblk : bd.blocks[f.block]? = some blk) (hst : f.stmt = blk.stmts.size)
+    (hkd : blk.term.kind = .Perform cap op args dest n u)
+    (hi0' : (ann f.body).2[f.block]? = some (some i0'))
+    (hcapR : CapAt tys bd (i0'.run (stmtsInit blk blk.stmts.size)) cap e)
+    (hdR : env.tys.effects[e]? = some d) (hRo : RootOk env tys bd e d op dest)
+    (hfh : ∀ g, (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
+      hd.effect ≠ e) → findH (.code g :: ws) e op f.henv = none)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
+    Safe (step env) s fun _ s' =>
+      ((∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
+        g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
+      FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') ∧
+      (f.block < n → s'.flow = s.flow) := by
   have hfrag := (frag_unique hP f.body bd hB hb).1
-  refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
-    (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
-      rw [hkd] at hk'; cases hk') hid hfo hO hfrag.entry ?_
   have htys := hat.tyEq
   obtain ⟨hb2, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := id hat
   rw [hblk] at hblk'; cases hblk'
@@ -209,7 +210,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hW : (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }).frames =
       .code { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } :: ws := by
     unfold withTop; rw [hs1f]
-  have hfh := findH_noHandler hc e op { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } hnoh
+  have hfh := hfh { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } hnoh
   have hcm1 : Calm s s1 := hft.2.2.2.1
   have hsv := hcm1.1
   simp only [schedView, Prod.mk.injEq] at hsv
@@ -221,10 +222,247 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ _ _ _ (perform_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s1 f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl cap op args l n u hkd
     hs1f hch hinv1 k hkl v hv) ?_
-  rintro _ s' ⟨⟨g, hg, hgc, hgb, hgch, hgm⟩, hf4⟩
-  exact ⟨⟨g, hg, fun l' a h => Or.inl ⟨l', by rw [← hgc]; exact h, fun hm => hgm.2.2.2.2 ▸ hm⟩,
+  rintro _ s' ⟨⟨g, hg, hgc, hgb, hgch, hgm⟩, hf4, hfl⟩
+  exact ⟨⟨⟨g, hg, fun l' a h => Or.inl ⟨l', by rw [← hgc]; exact h, fun hm => hgm.2.2.2.2 ▸ hm⟩,
     hgb, hgch, hgm⟩,
-    footP_trans hft hf4⟩
+    footP_trans hft hf4⟩, fun hlt => (hfl hlt).trans hcm1.2.1⟩
+
+
+/-- A step of a frame at a `perform` that the root handler takes (M9) has no UB: the
+root handler faults, or it gives back a unit or a `Duration` and the frame goes on at
+its next block. -/
+theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hR : RootAt env tys ann s)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hO : Others s) :
+    Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      FlowPM env tys s s' := by
+  have hnc := hnf.frames
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, i0', e, d, hfr', hb', hblk, hst, hkd,
+    hi0', hcapR, hdR, hRo⟩ := hR
+  rw [hfr] at hfr'
+  have e1 := List.cons.inj hfr'
+  injection e1.1 with e3
+  subst e3; have e2 := e1.2; subst e2
+  rw [hb] at hb'; cases hb'
+  refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
+    (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
+      rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry ?_
+  exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch blk cap op args
+    dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo
+    (fun g hn => findH_noHandler hc e op g hn) t ht) fun _ _ h => h.1
+
+/-- A frame that is not a handler mark does not change the search for a handler
+(U5g). -/
+theorem findH_cons_none {ws : List SFrame} {x : SFrame} {e : EffectId} {op : OpIdx}
+    (hx : ∀ h, isMark h x = false) : ∀ H, findH ws e op H = none → findH (x :: ws) e op H = none
+  | [] => fun _ => rfl
+  | (e', h) :: hs => by
+    intro hn
+    have ih := findH_cons_none (ws := ws) (e := e) (op := op) hx hs
+    unfold findH at hn ⊢
+    by_cases he : (e' != e) = true
+    · simp only [he, ↓reduceIte] at hn ⊢; exact ih hn
+    · simp only [he, Bool.false_eq_true, ↓reduceIte] at hn ⊢
+      rw [List.findIdx?_cons, hx h]
+      cases hi : ws.findIdx? (isMark h) with
+      | none =>
+        simp only [hi] at hn
+        simp only [Bool.false_eq_true, ↓reduceIte, Option.map_none]
+        exact ih hn
+      | some idx =>
+        simp only [hi] at hn
+        simp only [Bool.false_eq_true, ↓reduceIte, Option.map_some, List.getElem?_cons_succ]
+        cases hw : ws[idx]? with
+        | none => simp only [hw] at hn ⊢; exact ih hn
+        | some w =>
+          simp only [hw] at hn ⊢
+          cases w with
+          | handle _ cls outer =>
+            simp only at hn ⊢
+            cases hc : cls.find? (·.op == op) with
+            | none => simp only [hc] at hn ⊢; exact ih hn
+            | some cl => simp only [hc] at hn; cases hn
+          | _ => simp only at hn ⊢; exact ih hn
+
+/-- A `perform` that the root handler takes, at the end of a block of a clause frame whose
+continuation is fresh (U5g): the clause frame goes on at its next block, which comes after
+the block (`RootFwd`), so the quantum does not end, and `FreshInv` stays. -/
+theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hs : FreshInv env tys B ann s) (hO : Others s)
+    (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
+    (hrt : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+        bd.blocks[f.block]? = some blk ∧ RootT env bd blk.term.kind)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
+    Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+  obtain ⟨f1, ws1, bd1, blk, hfr1, hb1, hblk, hrT⟩ := hrt
+  rw [hfr] at hfr1
+  have e1 := List.cons.inj hfr1
+  injection e1.1 with e3
+  subst e3; have e2 := e1.2; subst e2
+  rw [hb] at hb1; cases hb1
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
+  rw [hblk] at hblk'; cases hblk'
+  have hst : f.stmt = blk.stmts.size := Nat.le_antisymm hle (Nat.not_lt.mp fun hlt =>
+    hk0 fun f' ws' hf' bd' blk' hb' hblk' => by
+      rw [hfr] at hf'
+      have e4 := List.cons.inj hf'
+      injection e4.1 with e5
+      subst e5
+      rw [hb] at hb'; cases hb'
+      rw [hblk] at hblk'; cases hblk'
+      exact hlt)
+  obtain ⟨cap, op, args, dest, n, u, e, d, hkd, hce, hdR, hstd, hnF⟩ := hrT
+  obtain ⟨e', ks, d', hcap, -, hdE, hcase⟩ :=
+    hP.perform f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 cap op args dest n u hkd
+  have htys := hat.tyEq
+  rw [htys, capE_of_capAt hcap] at hce
+  cases hce
+  rw [hdR] at hdE; cases hdE
+  have hRo : RootOk env tys bd e d op dest := by
+    rcases hcase with ⟨-, -, -, -, -, -, -, hs' | hFR, -⟩ | hFO | hRo
+    · rw [hstd] at hs'; cases hs'
+    · exact absurd hFR.2.1 hnF
+    · exact absurd hFO.2.1 hnF
+    · exact hRo
+  -- The clause frame is not at the entry with `resume`: it is a clause of `RetAbort`, and
+  -- the next block comes after the block.
+  have hab : RetAbort env tys B bd := by
+    rcases hra with ⟨he, blk0, _, _, _, _, _, _, hblk0, -, hk0', -⟩ | hab
+    · rw [← he, hblk] at hblk0
+      injection hblk0 with hb0
+      rw [← hb0, hkd] at hk0'
+      cases hk0'
+    · exact hab
+  have hfw : f.block < n := by
+    rcases hab.1.1 f.block blk hblk hcl with h | h
+    · rw [hkd] at h; cases h
+    · exact h.2 cap op args dest n u hkd
+  have hpre := entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
+    rw [hkd] at hk'; cases hk'
+  have hstep := root_frame env tys B ann hP s f ws bd hfr hB hb hat hch blk cap op args dest n u
+    i0 e d hblk hst hkd hi0 hcap hdR hRo
+    (fun g' hn => by
+      rw [hws, hhe]
+      exact findH_cons_none (fun _ => rfl) _ (findH_cons_none (fun _ => rfl) _
+        (findH_noHandler hcg e op g hn)))
+    t ht
+  refine safe_mono _ s _ _ hstep ?_
+  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv⟩, hftP⟩, hfl⟩
+  have hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s' :=
+    ⟨hftP.1, hftP.2.1, hftP.2.2.1, ⟨hftP.2.2.2.1.1, hfl hfw, hftP.2.2.2.1.2.2⟩, hftP.2.2.2.2⟩
+  -- The frames below the clause frame and the parked frames.
+  have hLlt : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
+      (a : Addr), w.cellOf l = some a → a < s.heap.size := by
+    intro w hw l a ha
+    rcases List.mem_cons.mp hw with rfl | hw
+    · obtain ⟨-, -, _, _, _, -, hinv0⟩ := parkedT_inv hpk
+      exact addr_lt hinv0 ((cellOf_code _ l a).mp ha)
+    · exact chain_lt _ f0.body hcq w hw l a ha
+  have hWL : ∀ w ∈ ws ++ contFrames s,
+      w = .clause k ∨ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) := by
+    intro w hw
+    rw [hws, hcf, hrf] at hw
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hw ⊢
+    rcases hw with (h | h | h) | (h | h | h)
+    · exact .inl h
+    · exact .inr (.inr (.inr (.inr (.inl h))))
+    · exact .inr (.inr (.inr (.inr (.inr h))))
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr (.inl h)))
+  have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
+  have hWlt : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      a < s.heap.size := by
+    intro w hw l a ha
+    rcases hWL w hw with rfl | hw'
+    · simp [SFrame.cellOf] at ha
+    · exact hLlt w hw' l a ha
+  have hcell : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      IsCell s a := by
+    intro w hw l a ha
+    rcases List.mem_append.mp hw with hw | hw
+    · exact .inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩
+    · exact .inr ⟨w, park_of_cont hw, l, ha⟩
+  have hdis : ∀ w ∈ ws ++ contFrames s, Disj (.code f) w := fun w hw =>
+    (List.pairwise_cons.mp hd).1 w ((fresh_rest_mem hws w).mp hw)
+  have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+    rintro a (⟨w, hw, x, hx⟩ | ⟨w, hw, x, hx⟩)
+    · rw [hfr] at hw
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+      · exact hWlt w (List.mem_append_left _ hw') x a hx
+    · rcases List.mem_append.mp hw with hw | hw
+      · exact hWlt w (List.mem_append_right _ hw) x a hx
+      · exact (hO w hw x a hx).1
+  have _hcm : Calm s s' := hft.2.2.2.1
+  have hcs : ContsSame s s' := _hcm.conts
+  have hcfe : contFrames s' = contFrames s := hcs.frames
+  obtain ⟨-, -, ⟨blk1, c1, i1, hblk1, hc1, hi1, hcl1, hle1, hinv1⟩, -⟩ := id hat'
+  obtain ⟨xs, hxs⟩ := hinv1.top
+  have htl := hft.2.2.1
+  rw [hxs, hfr] at htl
+  simp only [List.tail_cons] at htl
+  subst htl
+  have hks : s'.kept.size ≤ s'.heap.size := hinv1.ksz
+  have hown' := hinv1.own
+  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCell s a' ∧ a ∈ bufsAt s.heap a' := by
+    rintro a hca ⟨a', ha', hm⟩
+    exact (hinv.own.out a' a ha' hm).1 hca
+  have hOS : OthersStep s s' :=
+    ⟨othersKept_of_foot hfr hO hnotO hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+      cellsFrom_top hfr hxs hnew hcfe, bgKeep_of_footP hinv.own hfr
+        (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft.p, markFrom_top hfr hxs hcfe _hcm.expired⟩
+  suffices h0 : FreshInv env tys B ann s' from ⟨⟨h0, _hcm⟩, hOS⟩
+  -- A cell of a frame below or of a parked frame keeps its value or its shape.
+  have hbelow : ∀ w ∈ xs ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false := by
+    intro w hw l a ha
+    refine (fun h => ⟨h.1, h.2.1⟩) (hft.2.1 a (hWlt w hw l a ha) ?_
+      (hnotO a (hcell w hw l a ha)))
+    intro l' hnl hl'
+    exact hdis w hw l' l a (ownCell_code hnl hl') ha
+  have hcap := foot_capture hinv.own hfr
+    (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft
+  have hlk : ∀ w ∈ xs ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      LinKeepAt s s' a := fun w hw l a ha =>
+    linKeep_below hfr hft.2.2.2.2 rfl hw ha (hWlt w hw l a ha)
+      (fun l' hnl hl' => hdis w hw l' l a (ownCell_code hnl hl') ha)
+      (hnotO a (hcell w hw l a ha))
+  have hsubW : ∀ w ∈ xs ++ contFrames s, w ∈ s'.frames ∨ w ∈ contFrames s' := by
+    intro w hw
+    rcases List.mem_append.mp hw with hw | hw
+    · exact .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)
+    · exact .inr (by rw [hcfe]; exact hw)
+  obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
+    fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
+      (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe
+      _hcm.rootOf
+  refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, hxs, hws, hgb ▸ hB, hgb ▸ hb,
+    hgb ▸ hat', hgc ▸ hch,
+    views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
+      hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
+    hgv.2.1.trans hfo, ?_, Or.inr hab, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
+    hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
+    hgb ▸ hcl0⟩
+  · -- `PreMove`: the frame goes to the next block, which is not the entry block.
+    rcases hpre with h | h
+    · rcases hgv.2.2.2.1 with h' | ⟨blk2, hblk2, hs2⟩
+      · exact .inl (by rw [h']; exact h)
+      · exact .inl fun he => (frag_unique hP f.body bd hB hb).1.entry _ _ hblk2 (he ▸ hs2)
+    · exact .inr (entryLoose_noVec h)
+  · rw [hcfe]
+    refine List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd).2⟩
+    intro w hw l₁ l₂ a h₁ h₂
+    have hw := (fresh_rest_mem hws w).mpr hw
+    rcases hnew.own h₁ with ⟨l', hl'⟩ | hge
+    · exact hdis w hw l' l₂ a hl' h₂
+    · exact absurd (hWlt w hw l₂ a h₂) (Nat.not_lt.mpr hge)
 
 /-- A `perform` (M9 step B.2) from a stack with no fresh continuation has no UB. It
 faults, or the frames from the mark up become a fresh continuation and the frame of the
@@ -585,7 +823,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       viewsOk_nil hGv (isEnvL_plain hok.plain), (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by
         rw [hGh] at hp; exact Nat.lt_of_lt_of_le (Nat.lt_trans (hlto p hp) hidl) hRn),
-      by rw [← hG]; rfl, ?_, by rw [← hG]; rfl, hGb ▸ hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
+      by rw [← hG]; rfl, ?_, (by rcases hra with h | h; exact .inl ⟨by rw [← hG]; rfl, hGb ▸ h⟩; exact .inr h), ?_,
+      hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu⟩, ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
@@ -896,7 +1135,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
       viewsOk_nil hGv (isEnvL_plain hok.plain), (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
-      by rw [← hG]; rfl, ?_, by rw [← hG]; rfl, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl,
+      by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl,
       hcfR, ?_, .inr ⟨⟨bT, ?_⟩, hat, hra⟩, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu⟩,
       ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩⟩, hOS⟩
@@ -963,7 +1202,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hP.body _ (hGb ▸ hBc)).choose_spec.2.2 (by rw [← hG]; rfl)
   have hGd : DropG env R G := by
     rw [← hR, ← hG]
-    exact dropG_clause env S g fs' cl.body cbb kl o' [.str "timeout"] s.conts.size hok.body hra.1
+    exact dropG_clause env S g fs' cl.body cbb kl o' [.str "timeout"] s.conts.size hok.body hra.1.2
       (fun v hv => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; subst hv; simp [NoLinT])
   have hmain : Safe (failWith env "timeout" gT.henv >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure () :
@@ -1123,10 +1362,17 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hO hk0)
         fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2.1⟩
-    -- At the end of its entry block the clause frame is at the `resume` or at a `Return`.
+    -- At the end of a block the clause frame is at a root `perform` (U5g), at the `resume`
+    -- or at a `Return`.
+    by_cases hrt : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+        bd.blocks[f.block]? = some blk ∧ RootT env bd blk.term.kind
+    · exact safe_mono _ s _ _ (stack_fresh_root env tys B ann hP s hf hO hk0 hrt t ht)
+        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+          .inl h.1.2.2.1⟩
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
-    · refine safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR) ?_
+    · refine safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR
+        fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, h⟩) ?_
       rintro _ s' ⟨s4, h, rfl | hL⟩
       · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩

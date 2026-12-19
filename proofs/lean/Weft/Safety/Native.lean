@@ -56,7 +56,8 @@ theorem deliver_dropN (env : Env) (s : State) (g : Frame) (rest : List SFrame) (
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
-      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' := by
+      s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' ∧
+      (g.block < n → s'.flow = s.flow) := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -105,7 +106,7 @@ theorem deliver_dropN (env : Env) (s : State) (g : Frame) (rest : List SFrame) (
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, hcp, htl', hli, hcm⟩ := h
+    obtain ⟨ht, hh, hk, hcp, htl', hli, hcm, hfw⟩ := h
     have hcap : (storeCell (dropBufs (withTop s g1).heap (withTop s g1) b) b v).capture =
         s.capture := by
       show (dropBufs _ _ b).capture = _
@@ -115,7 +116,7 @@ theorem deliver_dropN (env : Env) (s : State) (g : Frame) (rest : List SFrame) (
       show (dropBufs _ _ b).lins = _
       rw [hfr1.1]; exact lins_withTop _ _
     exact ⟨ht, by rw [hh, hheap], by rw [hk, hkept], by rw [hcp, hcap], by rw [htl', htl],
-      by rw [hli, hlins], hcm.trans hcalm⟩
+      by rw [hli, hlins], hcm.trans hcalm, fun hb => (hfw hb).trans hcalm.2.1⟩
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 
@@ -131,7 +132,8 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
       s'.heap = (storeCell (dropBufs s.heap s b) b v).heap ∧ s'.kept = s.kept ∧
       s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧ CalmP s s' := by
   by_cases hnt : ∀ t, old ≠ .task t
-  · exact deliver_dropN env s g rest v l b old n hfr hch hp hl ho hown hr hnt
+  · exact safe_mono _ _ _ _ (deliver_dropN env s g rest v l b old n hfr hch hp hl ho hown hr hnt)
+      fun _ _ h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1⟩
   obtain ⟨t, ht⟩ := Classical.not_forall.mp hnt
   have ht' : old = .task t := Classical.not_not.mp ht
   subst ht'
@@ -164,7 +166,7 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, hcp, htl', hli, hcm⟩ := h
+    obtain ⟨ht, hh, hk, hcp, htl', hli, hcm, -⟩ := h
     refine ⟨ht, ?_, ?_, ?_, ?_, ?_, hcm.trans hcalm⟩
     · rw [hh]; show (withTop s g1).heap.set! b (some v) = (storeCell (dropBufs s.heap s b) b v).heap
       simp only [storeCell, hdrop, heap_withTop]
@@ -537,7 +539,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   rw [run_callFn_new env fn d _ _ s f ⟨fs, hfr⟩ hd hdb hi hx hn]
   show Safe (deliver env (.vec s.heap.size)) W _
   refine safe_mono _ _ _ _ hd2 ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   have hfrS := freed_dropBufs W.heap W b
   -- The frame at the next block.
   have h3 := inv_move (s' := s')

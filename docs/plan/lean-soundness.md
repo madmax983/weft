@@ -1413,7 +1413,7 @@ below it go on after it. A clause that ends with a fresh continuation, `with_tim
   (`deliver_waits`), and `checkInterrupt` does nothing (`safe_checkInterrupt`: the task
   is not cancelled and no timeout expired); the stack is `StackInv0` again. `stack_step`
   and `task_step` take the task facts `t.cancel = false` and `s.expired = []`.
-- Mutations m9w (`retAbortB` with no `Abortable` check), m9x (`isRetB` takes any
+- Mutations m9w (`retAbortB` with no `Abortable` check), m9x (`isRetB`, now `retTermB`, takes any
   terminator), m9y (`RetAbort` with no `Abortable`), m9z (`unwD_end` with no cancel fact);
   m9k now changes the `resumeAtB || retAbortB` check.
 - Yield: the corpus has one clause that returns before a `resume`
@@ -3113,6 +3113,21 @@ does not get shorter (`own_cz`). Arguments are not continuations (`ArgV.kontV`,
 changes nothing (`run_unwindKont_nf`), so `lightStmt` takes it (`unw_stepB`). Mutation
 `mva`. Yield: 816 scalar, 554 program (197 with a call). The plan steps above keep their
 names; this step is a part of U5g.4 that the yield needed first.
+
+**As built (U5g.5 lite, 2026-12-19).** A clause body of `RetAbort` can run past its entry
+block while its continuation is fresh. `RetT` replaces `isRetB`: each block that is not a
+cleanup block ends with `Return` or with a `perform` that the root handler takes, whose
+next block comes after the block (`RootFwd`); an entry block with no statement has no
+unwind successor (a frame at its start unwinds with no pad, `DropG`). The forward edge
+keeps the flow: the `goto` to the next block does not end the quantum (`goto_post`,
+`deliver_dropN` and `perform_tail` give `f.block < n → s'.flow = s.flow`), so the task
+is not preempted while its continuation is fresh. `FreshInv` holds `(f.block = bd.entry ∧
+ResumeAt ..) ∨ RetAbort ..`. The root `perform` of the clause frame is `stack_fresh_root`:
+the handler search skips the clause frame and the clause mark (`findH_cons_none`), and
+the run is the run of `root_step` (`root_frame`, now shared by both). Checks: `retTB`,
+`retTermB`, `retTB_sound`. Mutations `mvb` (`b ≤ n`), `mvc` (no entry check); `m9w`,
+`m9x`, `mue` follow the new check. Yield: 816 scalar, 562 program (203 with a call). The
+full plan steps above (a fresh clause in a chain, suspension) stay open.
 
 ### 4.5 Keeping the two models in step
 

@@ -177,7 +177,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu⟩ := hs
   subst hws
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -205,7 +205,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact e
   have hab : (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable env tys bd') ∧
       plainL tys bd bd.ret = true := by
-    rcases hra with ⟨blk2, i02, kl, arg, l, n, u, hblk2, -, hterm, -⟩ | ⟨-, hab⟩
+    rcases hra with ⟨hent, blk2, i02, kl, arg, l, n, u, hblk2, -, hterm, -⟩ | ⟨-, hab⟩
     · rw [← hent, hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
     · exact hab
   obtain ⟨hab, hpr0⟩ := hab

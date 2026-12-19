@@ -1075,31 +1075,55 @@ theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
   · exact (h.1.1.2 l hl).imp id linAbB_sound
   · exact .inl (unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))))
 
-/-- The entry block of body `cb` ends with `Return`. -/
-def isRetB (cb : Body) : Bool :=
-  match cb.blocks[cb.entry]? with
-  | some blk => match blk.term.kind with
-    | .Return => true
-    | _ => false
-  | none => false
+/-- The check of the terminator of block `b` for `RetT` (U5g): `Return`, or a `perform`
+that the root handler takes, with a next block after `b`. -/
+def retTermB (env : Env) (cb : Body) (b : BlockId) (k : TermKind) : Bool :=
+  match k with
+  | .Return => true
+  | .Perform _ _ _ _ n _ => rootTB env cb k && decide (b < n)
+  | _ => false
 
-/-- The check of `RetAbort` (M9 step D part 4). -/
+/-- The check of `RetT` (U5g). -/
+def retTB (env : Env) (cb : Body) : Bool :=
+  (List.range cb.blocks.size).all (fun b => match cb.blocks[b]? with
+    | some blk => blk.cleanup || retTermB env cb b blk.term.kind
+    | none => true) &&
+  match cb.blocks[cb.entry]? with
+  | some blk => !blk.stmts.isEmpty || blk.term.kind.unwindSucc.isNone
+  | none => true
+
+theorem retTB_sound {env : Env} {cb : Body} (h : retTB env cb = true) : RetT env cb := by
+  simp only [retTB, Bool.and_eq_true] at h
+  obtain ⟨h, he⟩ := h
+  refine ⟨fun b blk hb hcl => ?_, fun blk hb hz => ?_⟩
+  rotate_left
+  · rw [hb] at he
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at he
+    rcases he with he | he
+    · exact absurd (Array.isEmpty_iff_size_eq_zero.mpr hz) (by simp_all)
+    · exact he
+  simp only [List.all_eq_true, List.mem_range] at h
+  have h1 := h b (lt_of_getElem? hb)
+  rw [hb] at h1
+  simp only [hcl, Bool.false_or] at h1
+  unfold retTermB at h1
+  split at h1
+  · exact .inl ‹_›
+  · rename_i cap op args dest n u hk
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+    refine .inr ⟨rootTB_sound h1.1, fun cap' op' args' dest' n' u' e => ?_⟩
+    rw [hk] at e; cases e; exact h1.2
+  · cases h1
+
+/-- The check of `RetAbort` (M9 step D part 4, U5g). -/
 def retAbortB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
-  isRetB cb && bs.all (abortB env tys) && plainL tys cb cb.ret
+  retTB env cb && bs.all (abortB env tys) && plainL tys cb cb.ret
 
 theorem retAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
     (h : retAbortB env tys bs cb = true) : RetAbort env tys (· ∈ bs) cb := by
   simp only [retAbortB, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  refine ⟨?_, fun b bd hB hb => abortB_sound (h2 b hB) hb, h3⟩
-  unfold isRetB at h1
-  split at h1
-  · rename_i blk hb
-    refine ⟨blk, hb, ?_⟩
-    split at h1
-    · assumption
-    · cases h1
-  · cases h1
+  exact ⟨retTB_sound h1, fun b bd hB hb => abortB_sound (h2 b hB) hb, h3⟩
 
 /-- The check of a clause of a handler for a `perform` (M9 step B.2): a body of `bs` of
 `ClauseOk` with parameters of the shapes `ks`, whose entry block ends with a `resume`

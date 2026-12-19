@@ -174,11 +174,25 @@ def AtTimeout (env : Env) (g : Frame) : Prop :=
     bd.blocks[g.block]? = some blk ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps n u ∧
     env.prog.fns[fn]? = some d ∧ IsTimeoutFn d
 
-/-- The entry block of body `bd` ends with `Return`, each body of `B` is `Abortable`, and
-the return local of `bd` is plain (M9 step D part 4): a clause body of this form returns
-while its continuation is fresh, so the parked frames of the continuation unwind. -/
+/-- A block `b` of body `bd` that ends with a `perform` that the root handler takes, and
+whose next block comes after `b` (U5g): the step does not end the quantum. -/
+def RootFwd (env : Env) (bd : Body) (b : BlockId) (k : TermKind) : Prop :=
+  RootT env bd k ∧ ∀ cap op args dest n u, k = .Perform cap op args dest n u → b < n
+
+/-- Each block of body `bd` that is not a cleanup block ends with `Return` or with a
+`perform` that the root handler takes (`RootFwd`, U5g). An entry block with no statement
+has no unwind successor: a frame at its start unwinds with no pad (`DropG`). -/
+def RetT (env : Env) (bd : Body) : Prop :=
+  (∀ b blk, bd.blocks[b]? = some blk → blk.cleanup = false →
+    blk.term.kind = .Return ∨ RootFwd env bd b blk.term.kind) ∧
+  ∀ blk, bd.blocks[bd.entry]? = some blk → blk.stmts.size = 0 → blk.term.kind.unwindSucc = none
+
+/-- Each block of body `bd` ends with `Return` or a `perform` of the root handler, each
+body of `B` is `Abortable`, and the return local of `bd` is plain (M9 step D part 4, U5g):
+a clause body of this form returns while its continuation is fresh, so the parked frames
+of the continuation unwind. -/
 def RetAbort (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) : Prop :=
-  (∃ blk, bd.blocks[bd.entry]? = some blk ∧ blk.term.kind = .Return) ∧
+  RetT env bd ∧
     (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable env tys bd') ∧
     plainL tys bd bd.ret = true
 
@@ -984,7 +998,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     f.chain = false ∧ ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     List.Pairwise Disj (.code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
-    f.block = bd.entry ∧ (ResumeAt tys bd (ann f.body).2 vk ∨ RetAbort env tys B bd) ∧
+    ((f.block = bd.entry ∧ ResumeAt tys bd (ann f.body).2 vk) ∨ RetAbort env tys B bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
@@ -2546,7 +2560,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) :
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -2652,12 +2666,12 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
-    hgv.2.1.trans hfo, ?_, hgbl.trans hent, hgb ▸ hra, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
+    hgv.2.1.trans hfo, ?_, hra.imp (fun h => ⟨hgbl.trans h.1, hgb ▸ h.2⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
     rcases entry_lite hP hB hb hblk hle (fun h => absurd h (Nat.ne_of_lt hlt0')) with h | h
-    · exact absurd hent h
+    · exact .inl (by rw [hgbl]; exact h)
     · exact .inr (entryLoose_noVec h)
   · rw [hcfe]
     refine List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd).2⟩
@@ -5006,12 +5020,14 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
-      bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
+      bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return)
+    (hnrt : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ RootT env bd blk.term.kind) :
     Safe (step env) s fun _ s' => ∃ s4,
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -5025,14 +5041,14 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hblk] at hblk'; cases hblk'
     exact h
   rw [hst] at hinv
-  rcases hra with hra | ⟨⟨blkR, hblkR, hkR⟩, -⟩
-  rotate_left
-  · rw [← hent, hblk] at hblkR; cases hblkR
-    exact absurd hkR (hnr f ws hfr bd blk hb hblk)
+  -- A clause that can not `resume` ends each block with `Return` or a root `perform`.
+  have hnrA : ¬ RetAbort env tys B bd := fun ⟨hrt, _⟩ => by
+    rcases hrt.1 f.block blk hblk hcl with hkR | hkR
+    · exact hnr f ws hfr bd blk hb hblk hkR
+    · exact hnrt f ws hfr bd blk hb hblk hkR.1
+  obtain ⟨hent, hra⟩ := hra.resolve_right hnrA
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
-  obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, ⟨blkR, hblkR, hkR⟩, _⟩ => by
-    rw [← hent, hblk] at hblkR; cases hblkR
-    exact hnr f ws hfr bd blk hb hblk hkR
+  obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
   rw [← hent, hblk] at hblk2; cases hblk2
   rw [← hent, hi0] at hi02; cases hi02
@@ -5408,7 +5424,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The value goes to the parked frame.
   refine safe_bind _ _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
     (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
-  rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
+  rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl

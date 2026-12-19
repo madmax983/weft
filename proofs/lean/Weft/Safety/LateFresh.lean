@@ -828,13 +828,12 @@ continuation: no linear value (U5f.6c). -/
 theorem dropG_clause (env : Env) (S : State) (g : Frame) (fs : List SFrame) (b : BodyId)
     (cb : Body) (kl : LocalId) (henv : HEnv) (args : List Val) (k : Nat)
     (hb : env.prog.bodies[b]? = some cb)
-    (hent : ∃ blk, cb.blocks[cb.entry]? = some blk ∧ blk.term.kind = .Return)
+    (hent : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.stmts.size = 0 →
+      blk.term.kind.unwindSucc = none)
     (hargs : ∀ v ∈ args, NoLinT flatDepth v) :
     DropG env (clauseState S g fs b cb kl henv args k) (cFrame b cb henv kl (argCells cb args S)) := by
   refine ⟨cb, hb, .inr fun blk hblk _ => ?_, rfl, fun a ha => ?_⟩
-  · obtain ⟨blk0, h0, ht⟩ := hent
-    have e : cb.blocks[cb.entry]? = some blk := hblk
-    rw [h0] at e; cases e; rw [ht]; rfl
+  · exact hent blk hblk (by rename_i h; simpa [cFrame] using h)
   obtain ⟨j, hj⟩ := mem_ownList ha
   have hR : (clauseState S g fs b cb kl henv args k).heap =
       (((argCells cb args S).2.heap.push (some .moved)).push (some (.kont k))) := rfl

@@ -152,7 +152,7 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, hcp, htl, hli, hcm⟩ := h
+    obtain ⟨ht, hh, hk, hcp, htl, hli, hcm, -⟩ := h
     refine ⟨ht, ?_, ?_, ?_, ?_, ?_, hcm.trans (calm_withTop s g1)⟩
     rotate_left 4
     · rw [hli]; simp [storeCell, lins_withTop]
