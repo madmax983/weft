@@ -235,7 +235,7 @@ theorem TmInv.congr {s s' : State} (h : TmInv s) (ht : s'.tasks = s.tasks)
 /-- `TmInv` after a removal of timeouts (U5b): the wake timers stay. -/
 theorem TmInv.dels {s s' : State} (h : TmInv s) (ht : s'.tasks = s.tasks) (hd : TmD s s') :
     TmInv s' := by
-  obtain ⟨ids, htm, -⟩ := hd
+  obtain ⟨ids, xs, htm, -⟩ := hd
   have hsub : ∀ e ∈ s'.timers, e ∈ s.timers := fun e he => by
     rw [htm] at he; exact (List.mem_filter.mp he).1
   refine ⟨fun e he => h.wake e (hsub e he), fun k t hk hb hw => ?_,

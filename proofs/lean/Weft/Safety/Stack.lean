@@ -549,7 +549,7 @@ theorem Calm.rootOf {s s' : State} (h : Calm s s') : RootOf s' = RootOf s := roo
 theorem CalmP.rootOf {s s' : State} (h : CalmP s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem Still.rootOf {s s' : State} (h : Still s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem StillD.rootOf {s s' : State} (h : StillD s s') : RootOf s' = RootOf s := by
-  obtain ⟨ids, hv, -⟩ := h
+  obtain ⟨ids, xs, hv, -⟩ := h
   exact (rootOf_of_view hv).trans (by simp [RootOf, tmDels])
 
 theorem tmDelM_rootOf (ms : List SFrame) (s : State) : RootOf (tmDelM ms s) = RootOf s := by
@@ -3810,6 +3810,127 @@ theorem safe_lateTimeout (s : State) (hex : s.expired = []) :
   unfold Safe
   simp [run_bind, run_get, hex]
   rfl
+
+theorem splitAt_congr {p : SFrame → Bool} (q : SFrame → Bool) (h : ∀ f, p f = q f)
+    (l : List SFrame) : splitAt p l = splitAt q l := by
+  have : p = q := funext h
+  rw [this]
+
+theorem splitAt_take (p q : SFrame → Bool) : ∀ (fs : List SFrame) (m : SFrame),
+    m ∈ fs.takeWhile q → p m = true → ∃ pre w post, fs = pre ++ w :: post ∧ p w = true ∧
+      (∀ x ∈ pre, q x = true) ∧ splitAt p fs = some (pre ++ [w], post)
+  | [], m, hm, _ => by simp at hm
+  | a :: l, m, hm, hp => by
+    by_cases hq : q a = true
+    · rw [List.takeWhile_cons_of_pos hq] at hm
+      by_cases hpa : p a = true
+      · exact ⟨[], a, l, rfl, hpa, by simp, by simp [splitAt, List.findIdx?_cons, hpa]⟩
+      · rcases List.mem_cons.mp hm with rfl | hm
+        · exact absurd hp hpa
+        obtain ⟨pre, w, post, rfl, hw, hpre, hs⟩ := splitAt_take p q l m hm hp
+        refine ⟨a :: pre, w, post, rfl, hw, ?_, ?_⟩
+        · intro x hx
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact hq
+          · exact hpre x hx
+        · unfold splitAt at hs ⊢
+          cases hi : (pre ++ w :: post).findIdx? p with
+          | none => rw [hi] at hs; cases hs
+          | some i =>
+            rw [hi] at hs
+            simp only [Option.some.injEq, Prod.mk.injEq] at hs
+            simp only [List.findIdx?_cons, Bool.not_eq_true] at hpa ⊢
+            simp [hpa, hi, List.take_succ_cons, List.drop_succ_cons, hs.1, hs.2]
+    · rw [List.takeWhile_cons_of_neg hq] at hm
+      simp at hm
+
+
+/-- `lateTimeout` fires (U5b): the outermost live mark of the running task whose id
+expired starts an unwinding of the frames up to it, then `fail("timeout")` with the
+handlers of the mark. -/
+def LateFire (s s' : State) : Prop :=
+  ∃ id h pre rest, s.frames = pre ++ .timeout id h :: rest ∧
+    (∀ x ∈ pre, isUnwind x = false) ∧ id ∈ s.expired ∧
+    s' = { s with expired := s.expired.filter (· != id),
+                  frames := .unwind (pre ++ [.timeout id h]) [] (.fail "timeout" h) false [] :: rest }
+
+/-- `lateTimeout` has no UB: it changes nothing, or it fires (U5b). -/
+theorem safe_lateTimeoutF (s : State) :
+    Safe lateTimeout s fun r s' => (r = false ∧ s' = s) ∨ (r = true ∧ LateFire s s') := by
+  unfold lateTimeout liveFrames framesOf
+  unfold Safe
+  by_cases he : s.expired.isEmpty = true
+  · simp only [run_bind, run_get, he, ↓reduceIte, run_pure]
+    simp
+  simp only [run_bind, run_get, he, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, run_pure]
+  cases hid : List.findSome? (fun f => match f with
+      | SFrame.timeout x _ => if s.expired.contains x = true then some x else none
+      | _ => none) (List.takeWhile (fun x => !isUnwind x) s.frames).reverse with
+  | none => simp only [run_pure]; simp
+  | some id =>
+  obtain ⟨m, hm, hfm⟩ := List.exists_of_findSome?_eq_some hid
+  have hm' := List.mem_reverse.mp hm
+  obtain ⟨x, hx, rfl⟩ : ∃ x hx, m = .timeout x hx := by
+    cases m <;> simp at hfm
+    exact ⟨_, _, rfl⟩
+  have hxe : x = id ∧ s.expired.contains x = true := by
+    simp only at hfm
+    split at hfm
+    · cases hfm; exact ⟨rfl, by assumption⟩
+    · cases hfm
+  obtain ⟨rfl, hcon⟩ := hxe
+  obtain ⟨pre, w, post, hfr, hw, hpre, hs⟩ := splitAt_take
+    (fun f => match f with | .timeout y _ => y == x | _ => false) (fun f => !isUnwind f)
+    s.frames (.timeout x hx) hm' (by simp)
+  obtain ⟨y, hy, rfl⟩ : ∃ y hy, w = .timeout y hy := by
+    cases w <;> simp at hw
+    exact ⟨_, _, rfl⟩
+  have hyx : y = x := by simpa using hw
+  subst hyx
+  unfold timeoutUnwind
+  simp only [run_bind, run_get, run_modify]
+  rw [splitAt_congr (fun f => match f with | .timeout y' _ => y' == y | _ => false)
+    (fun f => by cases f <;> rfl), hs]
+  simp only [run_bind, run_modify, List.getLast?_append, List.getLast?_singleton,
+    Option.some_or, run_pure]
+  exact .inr ⟨trivial, y, hy, pre, post, hfr, fun z hz => by simpa using hpre z hz,
+    List.elem_iff.mp hcon, rfl⟩
+
+/-- `checkInterrupt` of a task that is not cancelled, with no scope frame: no UB; it
+changes nothing, or a timeout fires (U5b). -/
+theorem safe_checkInterruptF (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
+    (hcn : t.cancel = false) (hc : AllCode s.frames) (hso : ScopesOk s) :
+    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s) ∨ (r = true ∧ LateFire s s') := by
+  have hdf : StateT.run (ExceptT.run (defers s.cur)) s = (.ok (s.frames.any isUnwind), s) := by
+    unfold defers framesOf; simp only [run_bind, run_get, beq_self_eq_true, ↓reduceIte, run_pure]
+  unfold checkInterrupt taskOf
+  simp only [Safe, run_bind, run_get, ht, run_pure, hdf, hcn, Bool.false_and, Bool.false_eq_true,
+    ↓reduceIte]
+  have h := safe_lateTimeoutF s
+  unfold Safe at h
+  revert h
+  cases e : StateT.run (ExceptT.run lateTimeout) s with
+  | mk r s1 =>
+    intro h
+    cases r with
+    | error x => cases x <;> simp_all
+    | ok b =>
+      rcases h with ⟨rfl, rfl⟩ | ⟨rfl, hl⟩
+      · simp only [Bool.false_eq_true, ↓reduceIte, run_bind, run_get, beq_self_eq_true,
+          run_pure, liveFrames, framesOf]
+        rw [List.findSome?_eq_none_iff.mpr ?_]
+        · exact .inl ⟨rfl, rfl⟩
+        · intro x hx
+          rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
+            ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
+          show (match s1.scopes[sid]? with
+            | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s1.cur then some sid else none
+            | none => none) = none
+          rcases e : s1.scopes[sid]? with _ | sc
+          · rfl
+          · simp [(hso sid sc e).1]
+      · simp only [↓reduceIte, run_pure]
+        exact .inr ⟨trivial, hl⟩
 
 /-- Two frames with the same cells. -/
 def SameCells (x y : SFrame) : Prop :=

@@ -771,7 +771,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more rest : List SFrame)
     show (fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ RestKeep rest s s') ()
       (tmDel { s with frames := .unwind more [] after true [] :: rest } id)
     refine ⟨⟨more, .inl ⟨true, rfl, framesU_congr (framesU_tail h1) rfl rfl rfl rfl rfl rfl⟩⟩,
-      ⟨[id], ?_, rfl⟩, fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, rfl,
+      ⟨[id], [id], ?_, rfl⟩, fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, rfl,
       contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
     rw [tmDel_eq]; rfl
   · obtain ⟨bd, hbd, hL, -⟩ := hU.body
