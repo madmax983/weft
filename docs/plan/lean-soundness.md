@@ -2494,6 +2494,33 @@ frame below the mark (the caller, which waits for the result of `with_timeout`).
   at a call, `Parked` with a second case), and the clause of `fail` returns
   (`RetAbort`).
 
+**As built (U5a, parts 1 to 3).** `Timeout.lean` has the call step (`stack_timeout`:
+the state after the call is `callState` with the mark and the timer, outcome `TimerAdd`)
+and the `Return` through the mark (`stack_timeout_ret`, outcome `CalmP (tmDel s id) s'`).
+`MarkList` has a fifth case (the mark), and `return_drop` and `stack_return` end in
+`CalmP (tmDelM ms s) s'`. `ProgFrag` has no call of `with_timeout` yet, so
+`Waits.notTimeout` makes the new cases of `Chain` absurd.
+
+**Correction to U5b (2026-12-19).** `LateNone` (no expired id is the id of a live mark
+of the running task) is not an invariant: a timer fires while its task is in a run
+queue (not blocked), so the task does not wake, and it runs on with the expired mark
+until its next `checkInterrupt`. So each step that runs `checkInterrupt` or
+`lateTimeout` (sleep, `ScopeWait`, `join`, `resume`, the end of an unwinding, the
+start of a quantum) gets a new outcome: the timeout fires, and the frames up to the
+mark start an unwinding with `after = .fail "timeout" h` (`UnwT`, as `UnwD`). No
+invariant on `expired` is needed for that: the ids of `expired` are free. A task that
+a timeout timer wakes (with no value) has a live mark whose id is in `expired`: a new
+case of `TaskSt`, and its quantum starts with that unwinding. The order of the work:
+
+- U5b.1. `MarkU` has the mark, the unwinder steps over it (`removeTimeout`), and
+  `Steady` lets a step remove the timer of a mark or add one (`TmUp`).
+- U5b.2. `TmInv` with timeout timers, and `fireTimers` for them.
+- U5b.3. `run_lateTimeout` (no change, or the unwinding), `UnwT` and its steps.
+- U5c. The end of `UnwT`: `failWith` from the frame that waits at the call. With no
+  handler of `Fail` in the program, the root abort (`UnwF`).
+- U5d. The call of `with_timeout` in `ProgFrag` (a third case of `call`), the Bool
+  check, and the steps of the call and of the return in the scheduler.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
