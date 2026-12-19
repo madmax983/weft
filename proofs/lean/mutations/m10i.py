@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Stack.lean"
 s = p.read_text()
-old = '  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ NoScopeTerm bd ∧ NoSpawnTerm bd\n'
+old = '  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ NoScopeTerm bd ∧ NoSpawnTerm bd ∧\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ True ∧ NoSpawnTerm bd\n'))
+p.write_text(s.replace(old, '  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ True ∧ NoSpawnTerm bd ∧\n'))

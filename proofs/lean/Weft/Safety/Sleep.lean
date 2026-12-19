@@ -90,7 +90,7 @@ theorem run_checkInterrupt_false (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s
   · rfl
   · intro x hx
     rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
     show (match s.scopes[sid]? with
       | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s.cur then some sid else none
       | none => none) = none

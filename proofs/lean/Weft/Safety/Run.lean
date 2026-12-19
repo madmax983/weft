@@ -262,7 +262,7 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
     cases n with
     | zero => rfl
     | succ n =>
-      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;>
+      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;>
         exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
 
 /-- The frames of a stack with `StackInv0` are code frames. -/
@@ -489,7 +489,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (hrt := by simp [RootOf, hO.tasks, hO.cur]), Or.inl rfl⟩⟩
     · intro x hx
       rcases hcode x (List.mem_reverse.mp hx) with
-        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
       scope_none hO.scopes
 
 /-- The timer of a `sleep` woke the task (M10 part 1): the task is ready and
@@ -540,7 +540,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [S2, t2, hcur, hexp, h2]
     · intro x hx
       rcases hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+        ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
       scope_none hso
   suffices hd : Safe (deliver env .unit) S2 fun _ s' => InQ env tys B ann s' by
     unfold Safe at hd ⊢; rw [e]; exact hd

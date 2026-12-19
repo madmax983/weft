@@ -33,7 +33,7 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
   | succ n ih =>
     intro ws hl b H hc e id j hm hj
     rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
-      ⟨sid, rfl, -, hHe⟩⟩
+      ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩⟩
     · simp at hj
     · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
       obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj
@@ -78,6 +78,12 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
       exact ⟨.scope sid :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
+    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
+      obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
+      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
+        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
+      exact ⟨.timeout tid th :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
 
 theorem run_derefVal_cap (e : EffectId) (id : Nat) (s : State) :
     StateT.run (ExceptT.run (derefVal (.cap e id))) s = (.ok (.cap e id), s) := rfl
@@ -791,7 +797,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     -- At the end of its entry block the clause frame is at the `resume` or at a `Return`.
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
-    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR)
+    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hex hk0 hR)
         fun _ _ h => ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)

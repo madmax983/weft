@@ -921,19 +921,40 @@ theorem noSpawnB_sound {bd : Body} (h : noSpawnB bd = true) : NoSpawnTerm bd := 
   have := (Array.all_eq_true.mp h) b hlt
   rw [e] at this; cases this
 
+/-- The terminator is not a call of `with_timeout` (U5a). -/
+def notTimeoutB (env : Env) : TermKind → Bool
+  | .Call (.Fn fn _) .. => match env.prog.fns[fn]? with
+    | some d => !(d.body.isNone && d.intrinsic == some .WithTimeout)
+    | none => true
+  | _ => true
+
+/-- The check of `NoTimeoutTerm`. -/
+def noTimeoutB (env : Env) (bd : Body) : Bool := bd.blocks.all fun blk => notTimeoutB env blk.term.kind
+
+theorem noTimeoutB_sound {env : Env} {bd : Body} (h : noTimeoutB env bd = true) :
+    NoTimeoutTerm env bd := by
+  intro b blk fn ty args dest caps n u d hblk e hd ⟨h1, h2⟩
+  have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+  rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+  have := (Array.all_eq_true.mp h) b hlt
+  rw [e] at this
+  simp [notTimeoutB, hd, h1, h2] at this
+  exact absurd this (by decide)
+
 /-- The check of `Abortable` for body `b`. -/
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
   | some bd => lightBodyB bd && (List.range bd.locals.size).all (unwL tys bd) && noScopeB bd &&
-      noSpawnB bd
+      noSpawnB bd && noTimeoutB env bd
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
-    (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable tys bd := by
+    (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable env tys bd := by
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  refine ⟨lightBodyB_sound h.1.1.1, fun l => ?_, noScopeB_sound h.1.2, noSpawnB_sound h.2⟩
+  refine ⟨lightBodyB_sound h.1.1.1.1, fun l => ?_, noScopeB_sound h.1.1.2, noSpawnB_sound h.1.2,
+    noTimeoutB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact h.1.1.2 l hl
+  · exact h.1.1.1.2 l hl
   · exact unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl)))
 
 /-- The entry block of body `cb` ends with `Return`. -/

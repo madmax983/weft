@@ -22,7 +22,7 @@ theorem cellVal_plain {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (h : CellV
 /-- A frame of an abortable body with a frame invariant is a frame of an unwinding. -/
 theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (hb : env.prog.bodies[f.body]? = some bd)
-    (hab : Abortable tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
+    (hab : Abortable env tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
   refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
     fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
@@ -31,7 +31,7 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
 /-- A frame that waits is a frame of an unwinding. -/
 theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} {g : Frame} {fs : List SFrame} {b : BodyId} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
     (h : Waits env tys B ann s g fs b) : FrameU env s g := by
   obtain ⟨bd, _, _, _, _, _, _, _, hbd, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
   have hU := frameInv_U hinv hbd (hab _ _ h.inB hbd) (hP.body _ h.inB).choose_spec.2.2 h.owned
@@ -39,7 +39,7 @@ theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
 
 theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd) :
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd) :
     (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
       Chain env tys B ann s b he ws → ∀ w ∈ ws, (∃ g, w = .code g ∧ FrameU env s g) ∨ MarkU s w
   | [], _, _, _, _, hw => absurd hw (by simp)
@@ -64,6 +64,10 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     exfalso
     obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
     exact (hab _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
+  | .timeout _ _ :: .code g :: ws, b, _, ⟨hw0, hat, _, _, hc⟩, w, hw => by
+    exfalso
+    obtain ⟨bd, blk, fn, ty, d, args, dest, caps, n, u, hbd, hblk, hk, hd, hto⟩ := hat
+    exact (hab _ _ hw0.inB hbd).2.2.2.2 _ blk fn ty args dest caps n u d hblk hk hd hto
   | .handle _ _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
@@ -89,7 +93,14 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .scope _ :: .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .scope _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .scope _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
-  | .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .clause _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .unwind .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .scope _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .timeout .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .sim .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
   | .fork .. :: _, _, _, h, _, _ => absurd h (by simp [Chain])
 
@@ -117,7 +128,7 @@ theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s
 frames of an unwinding when each body of the fragment is `Abortable`. -/
 theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
     {s s1 : State} {f g : Frame} {ws : List SFrame} {bd : Body} {c i : Cells} {O : Addr → Prop}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws)
     (hc : Chain env tys B ann s f.body f.henv ws)
@@ -238,7 +249,7 @@ def abortedState (s : State) (r : TaskRes) : State :=
 keeps the view of the scheduler and the cells of the other tasks (U4a). -/
 theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable tys bd)
+    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
     {s s1 : State} {f : Frame} {ws : List SFrame} {bd : Body} {c i c1 i1 : Cells}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
@@ -305,7 +316,8 @@ theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem allCode_noUnwind {fs : List SFrame} (hc : AllCode fs) : fs.any isUnwind = false := by
   rw [List.any_eq_false]
   intro x hx
-  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> simp [isUnwind]
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;>
+    simp [isUnwind]
 
 /-- `checkInterrupt` in a cancelled task with no unwinding aborts the task (U4a). -/
 theorem run_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)

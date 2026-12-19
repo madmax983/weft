@@ -200,7 +200,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hb] at hb'; cases hb'
     rw [hblk] at hblk'; cases hblk'
     exact e
-  have hab : (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable tys bd') ∧
+  have hab : (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable env tys bd') ∧
       plainL tys bd bd.ret = true := by
     rcases hra with ⟨blk2, i02, kl, arg, l, n, u, hblk2, -, hterm, -⟩ | ⟨-, hab⟩
     · rw [← hent, hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
@@ -616,7 +616,7 @@ theorem safe_checkInterrupt (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]
   · rfl
   · intro x hx
     rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ <;> try rfl
+      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
     show (match s.scopes[sid]? with
       | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s.cur then some sid else none
       | none => none) = none
