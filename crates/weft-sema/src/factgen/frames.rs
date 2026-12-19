@@ -4055,6 +4055,20 @@ impl Frames {
                 }
             }
         }
+        // The bodies in each body, and the nodes of `each_at` of each
+        // handler: [`sure_runs`] reads only the bodies in the handled body.
+        let mut inner: BTreeMap<BodyId, Vec<BodyId>> = BTreeMap::new();
+        for (i, b) in p.bodies.iter().enumerate() {
+            if let (Some(up), Ok(i)) = (b.parent, u32::try_from(i)) {
+                inner.entry(up).or_default().push(BodyId(i));
+            }
+        }
+        let mut each_of: BTreeMap<HandlerId, Vec<(BodyId, BlockId)>> = BTreeMap::new();
+        for (&at, hs) in &each_at {
+            for &h in hs {
+                each_of.entry(h).or_default().push(at);
+            }
+        }
         let maybe = p
             .handlers
             .iter()
@@ -4062,7 +4076,12 @@ impl Frames {
             .filter_map(|(i, d)| {
                 let h = HandlerId(u32::try_from(i).ok()?);
                 let b = p.bodies.get(d.handled.index())?;
-                let sure = sure_runs(p, &each_at, h);
+                // With no node that runs a clause of `h` each time, no block
+                // runs one each time.
+                let Some(own) = each_of.get(&h) else {
+                    return Some(h);
+                };
+                let sure = sure_runs(p, (&each_at, own), &inner, h);
                 let none = std::collections::BTreeSet::new();
                 returns_without_blocks(b, sure.get(&d.handled).unwrap_or(&none), false).then_some(h)
             })
@@ -4528,46 +4547,66 @@ fn returns_without_blocks(
     false
 }
 
-/// The blocks of each body that run a clause of handler `h` each time they
-/// run (track P, [`Frames::post_maybe`]):
+/// The blocks of the handled body of handler `h`, and of the bodies in it,
+/// that run a clause of `h` each time they run (track P,
+/// [`Frames::post_maybe`]):
 ///
-/// - a node of `each_at` that runs a clause of `h` each time;
+/// - a node of `own` (the nodes of `each_at` that run a clause of `h` each
+///   time);
 /// - a node of `each_at` that runs a clause of another handler each time,
 ///   if each clause of that handler runs a clause of `h` on each path to
 ///   its end (a `Return` or a `resume`);
 /// - the `handle` of a handled body that runs a clause of `h` on each path
 ///   to its `Return`, if each clause of its handler resumes on each path
-///   (`clause::lands`): else a clause can stop the handled body early.
+///   (`clause::lands`): else a clause can stop the handled body early;
+/// - the `scope` of a scope body that runs a clause of `h` on each path to
+///   its `Return`.
+///
+/// `inner` gives the bodies in each body. Only the bodies in the handled
+/// body count: the work grows with their size, not with the program.
 fn sure_runs(
     p: &Program,
-    each_at: &BTreeMap<(BodyId, BlockId), Vec<HandlerId>>,
+    (each_at, own): (
+        &BTreeMap<(BodyId, BlockId), Vec<HandlerId>>,
+        &[(BodyId, BlockId)],
+    ),
+    inner: &BTreeMap<BodyId, Vec<BodyId>>,
     h: HandlerId,
 ) -> BTreeMap<BodyId, std::collections::BTreeSet<BlockId>> {
     let mut sure: BTreeMap<BodyId, std::collections::BTreeSet<BlockId>> = BTreeMap::new();
-    for (&(body, block), hs) in each_at {
-        if hs.contains(&h) {
-            sure.entry(body).or_default().insert(block);
-        }
+    for &(body, block) in own {
+        sure.entry(body).or_default().insert(block);
     }
+    let Some(hb) = p.handlers.get(h.index()).map(|d| d.handled) else {
+        return sure;
+    };
+    // The handled body and the bodies in it, the innermost first.
+    let mut bodies = vec![hb];
+    let mut i = 0;
+    while let Some(&b) = bodies.get(i) {
+        bodies.extend(inner.get(&b).into_iter().flatten().copied());
+        i += 1;
+    }
+    bodies.reverse();
     let none = std::collections::BTreeSet::new();
+    let each_path =
+        |sure: &BTreeMap<BodyId, std::collections::BTreeSet<BlockId>>, b: BodyId, resume: bool| {
+            p.bodies
+                .get(b.index())
+                .is_some_and(|x| !returns_without_blocks(x, sure.get(&b).unwrap_or(&none), resume))
+        };
     let clauses_run = |sure: &BTreeMap<BodyId, std::collections::BTreeSet<BlockId>>,
                        h2: HandlerId| {
         p.handlers.get(h2.index()).is_some_and(|d| {
-            !d.clauses.is_empty()
-                && d.clauses.iter().all(|&(_, c)| {
-                    p.bodies.get(c.index()).is_some_and(|cb| {
-                        !returns_without_blocks(cb, sure.get(&c).unwrap_or(&none), true)
-                    })
-                })
+            !d.clauses.is_empty() && d.clauses.iter().all(|&(_, c)| each_path(sure, c, true))
         })
     };
-    for _ in 0..=p.bodies.len() {
+    for _ in 0..=bodies.len() {
         let mut changed = false;
-        for (bi, b) in p.bodies.iter().enumerate() {
-            let Ok(bi) = u32::try_from(bi) else {
+        for &body in &bodies {
+            let Some(b) = p.bodies.get(body.index()) else {
                 continue;
             };
-            let body = BodyId(bi);
             for (i, blk) in b.blocks.iter().enumerate() {
                 let Ok(i) = u32::try_from(i) else {
                     continue;
@@ -4580,15 +4619,19 @@ fn sure_runs(
                     TermKind::Handle { handler, .. } => {
                         p.handlers.get(handler.index()).is_some_and(|d| {
                             d.clauses.iter().all(|&(_, c)| !clause::lands(p, c))
-                                && p.bodies.get(d.handled.index()).is_some_and(|hb| {
-                                    !returns_without_blocks(
-                                        hb,
-                                        sure.get(&d.handled).unwrap_or(&none),
-                                        false,
-                                    )
-                                })
+                                && each_path(&sure, d.handled, false)
                         })
                     }
+                    TermKind::Scope { scope, .. } => inner
+                        .get(&body)
+                        .into_iter()
+                        .flatten()
+                        .filter(|&&sb| {
+                            p.bodies
+                                .get(sb.index())
+                                .is_some_and(|x| x.kind == BodyKind::Scope(*scope))
+                        })
+                        .any(|&sb| each_path(&sure, sb, false)),
                     TermKind::Perform { .. } | TermKind::Call { .. } => each_at
                         .get(&(body, block))
                         .is_some_and(|hs| hs.iter().any(|&h2| h2 != h && clauses_run(&sure, h2))),
