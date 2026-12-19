@@ -2411,6 +2411,26 @@ next parts must take into account:
   `failWith` at the end. A program with handlers of `Fail` around a scope with tasks
   (the target programs of the trials) needs this, unless the `fail` runs in the owner.
 
+**Decision for U4 (2026-12-19): no child fails.** A task of a scope that ends `.failed`
+needs U6 (`childFailed`, `scopeFailUnwind`). To leave U6 for later, the abort of a task
+by the root handler of `Fail` (`FailOk`, `FailRoot` with no handler on the stack) must
+not run in a child of a scope. The check computes `ChildBodies`: the bodies that a
+spawned closure body reaches by calls, closure calls, handled bodies, clause bodies and
+scope bodies (a set closed under the edges of `ProgFrag`). A `perform` of `Fail` that can
+go to the root is only in bodies outside `ChildBodies`. The invariant: each code frame of
+a child task runs a body of `ChildBodies` (from `RootFits` of the child, a spawned
+closure body, and `Chain`: each frame above a frame runs a callee of it). Then a child
+ends `.ok` or `.cancelled`, `TaskOkN` loses `scope = none ∨ ¬ AllAbort`, and a cancelled
+child aborts at its next `checkInterrupt` (U4a) with `AllAbort`.
+
+Steps of U4: U4a `TaskOkN` with `cancel = true → AllAbort`, and the abort at each
+`checkInterrupt` (6 places: `sleep_step`, `wait_step`, `join_step`, the start of a
+quantum of a suspended task (2), the end of an unwinding); U4b `ChildBodies`; U4c scope
+marks in an unwinding (`MarkU`), the first step of an unwinding (`childrenIn`, `cancel`,
+`Wait.children`, liveness), `unwindFrame` of a scope mark (`doneResults`); U4d task
+handle locals in an unwinding (`unwindLin` of a handle, `runOnAbort` cancels the task);
+U4e `UnwindKont` and `ScopeWait` in cleanup blocks (U2).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
