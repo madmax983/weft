@@ -2337,6 +2337,37 @@ Counts: 431 theorems; 816 bodies in the scalar fragment, 545 in the program frag
 (194 with a call). The rest of the trial bound (548) is locals with a linear struct
 part (part 5 of step D: `on abort`).
 
+**Trials after U1 (2026-12-19).** From 545, with the checks changed and no proofs:
+
+| Change | Program fragment |
+| --- | --- |
+| `Abortable` with `Scope` and `Spawn` terminators, any cleanup blocks, handled `Fail` | 547 |
+| also linear locals (`on abort` in an unwinding) | 549 without handled `Fail` |
+| also linear locals, with handled `Fail` | 557 |
+| also task handle locals (the unwinder cancels the task of a live handle) | 575 |
+| as the row above, but a `Fail` that no handler takes needs no `Scope` in the program | 575 |
+
+So the gain is in programs that handle `Fail` (or return from a clause) around a scope
+with tasks, and the root abort of a child (scope failure, U6) is not needed for it.
+Each part alone gives little: the parts are steps to the 575 bound. Order:
+
+- U3. `perform` of `Fail` when the program has `Fail` handlers: the handler search finds
+  a handler (the clause is `ClauseOk`, with `ResumeAt` or `RetAbort`), or none (the root
+  abort, `AllAbort`). `FailOk` loses "no handler of `Fail`".
+- U4. Scope frames in an unwinding, and task handle locals. The first step of an
+  unwinding (`pre = false`) cancels the children of the scopes of its frames
+  (`childrenIn`) and blocks until they are done (`Wait.children`); `unwindFrame` of a
+  `.scope` frame cancels the children that came later and blocks again, or drops the
+  results of the done children (`doneResults`). A live task handle in a cell is a
+  linear part (`extractLinear`): `unwindLin` marks it aborted and its `on abort` cancels
+  the task. A cancelled task aborts at its next suspension point (`checkInterrupt`,
+  `abortTask .cancelled`) and ends with `.cancelled`; a task with no suspension point
+  ends as usual. `TaskOkN` allows `cancel = true` when `AllAbort`. Liveness: a task that
+  waits for `.children ks` waits for tasks with larger numbers. A `Fail` that no handler
+  takes stays in programs with no `Scope` (no child fails, so no scope failure).
+- Part 5 of step D: linear values in an unwinding run their `on abort` (`runOnAbort`).
+- U2. Any cleanup statements (2 bodies).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
