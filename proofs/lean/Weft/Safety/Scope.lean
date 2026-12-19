@@ -518,24 +518,22 @@ def sEntryI (cb : Body) (scL : LocalId) : Cells := (sEntryI0 cb scL).run (upOps 
 
 /-- The site conditions of the lent cells of a scope body `cb` at a `Scope` of frame `f`
 in state `s`: each source local has a cell and no view, the sources are distinct, and the
-cell of a source has a value of the kind of the upvar local and no `kept` mark. -/
+cell of a source has a value of the kind of the upvar local. -/
 structure LendOk (tys : Tys) (cb : Body) (s : State) (f : Frame) : Prop where
   site : SiteOk cb f
   src : ∀ l₁ l₂ x, upOf cb l₁ = some x → upOf cb l₂ = some x → l₁ = l₂
   val : ∀ l x a, upOf cb l = some x → f.cells[x]? = some (some a) →
-    ∃ k v, kindOf tys cb l = some k ∧ s.heap[a]? = some (some v) ∧ ValOk k v ∧
-      s.kept.getD a false = false
+    ∃ k v, kindOf tys cb l = some k ∧ s.heap[a]? = some (some v) ∧ ValOk k v
   distinct : ∀ (x₁ x₂ : LocalId) (a : Addr), f.cells[x₁]? = some (some a) →
     f.cells[x₂]? = some (some a) → x₁ = x₂
 
 /-- The checked conditions on the upvar locals of a scope body `cb` at a `Scope` of body
 `bd` with the values `i` (step R2): each source local has a value of the kind of the upvar
-local, no `kept` mark and is not an environment local, and no two upvar locals have the
+local and is not an environment local, and no two upvar locals have the
 same source. -/
 structure UpSite (tys : Tys) (bd cb : Body) (i : Cells) : Prop where
   init : ∀ l x, upOf cb l = some x → i.has x = true
   kind : ∀ l x, upOf cb l = some x → ∃ k, kindOf tys bd x = some k ∧ kindOf tys cb l = some k
-  kept : ∀ l x, upOf cb l = some x → keptL bd x = false
   env : ∀ l x, upOf cb l = some x → isEnvL bd x = false
   src : ∀ l₁ l₂ x, upOf cb l₁ = some x → upOf cb l₂ = some x → l₁ = l₂
 
@@ -561,10 +559,7 @@ theorem lendOk_of_site {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
     exact ⟨a, ha⟩
   · obtain ⟨a', v, k, ha', hv, -, hk', hvk⟩ := hval l x hx
     rw [ha] at ha'; cases ha'
-    refine ⟨k, v, hk', hv, hvk, ?_⟩
-    rcases (hinv.live x a ha).1 with h | h
-    · exact h
-    · rw [hu.kept l x hx] at h; cases h
+    exact ⟨k, v, hk', hv, hvk⟩
 
 /-- A `Scope` terminator (`run_scope`) gives the frame of the scope body the frame
 invariant with the cells and the values at the entry (`sEntryC`, `sEntryI`); only new
@@ -752,7 +747,7 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
   · obtain ⟨x, hx, hxa⟩ := hpair p hp
     have halt : p.2 < s.heap.size := hlt p.2 (.inl ⟨.code f, by rw [hfr]; exact List.mem_cons_self ..,
       x, (cellOf_code f x p.2).mpr hxa⟩)
-    obtain ⟨k, v, hk, hv, hvk, hka⟩ := hlend.val p.1 x p.2 hx hxa
+    obtain ⟨k, v, hk, hv, hvk⟩ := hlend.val p.1 x p.2 hx hxa
     have hpl := upOf_lt hx
     have hne1 : p.1 ≠ scL := fun e => by rw [e, hok.scUp] at hx; cases hx
     have hne2 : p.1 ≠ cb.ret := fun e => by
@@ -760,7 +755,6 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
     refine ⟨by simp only [size_run, size_entryI]; exact hpl, fun b hb => ?_,
       upvarL_of_upOf hx, isEnvL_of_upOf hx,
       ⟨k, v, hk, by rw [hR1h, (hold _ halt).1]; exact hv, hvk⟩,
-      by rw [hR1k, (hold _ halt).2]; exact hka,
       fun j hj => absurd (hG1new j _ hj) (Nat.not_le.mpr halt),
       ⟨.code f1, by simp [R1], x, (cellOf_code f1 x p.2).mpr hxa⟩⟩
     rw [hG1c, cells_set _ _ _ _ (by simp [hok.scLt]), ite_eq_right (Ne.symm hne1),

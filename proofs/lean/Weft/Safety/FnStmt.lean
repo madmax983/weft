@@ -155,7 +155,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
   obtain ⟨hk', hv⟩ := h.live l b hb
   refine ⟨?_, hv⟩
   by_cases e : b = a
-  · subst e; exact .inr (h.distinct l x b hb hx ▸ hk)
+  · subst e; exact .inr (.inl (h.distinct l x b hb hx ▸ hk))
   · rw [kept_keptSet s a b e]; exact hk'
 
 theorem foot_keptSet {f : Frame} {s : State} {x : LocalId} {a : Addr}

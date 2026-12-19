@@ -30,7 +30,7 @@ theorem lendCell_cells {f : Frame} {l : LocalId} {a : Addr} (hl : l < f.cells.si
   rw [cells_set _ _ _ _ hl]
 
 /-- A lent cell for an upvar local `l` with no cell keeps the frame invariant. The cell
-`a` is a cell of a frame below, with a value of the kind of `l` and no `kept` mark. The
+`a` is a cell of a frame below, with a value of the kind of `l`. The
 other locals with a value are not references, receivers or function locals (the frame is
 at its entry). -/
 theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -38,7 +38,7 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (hi : l < i.size)
     (hnone : ∀ b : Addr, f.cells[l]? ≠ some (some b))
     (hu : upvarL bd l = true) (henv : isEnvL bd l = false) (hk : kindOf tys bd l = some k)
-    (hv : s.heap[a]? = some (some v)) (hvk : ValOk k v) (hka : s.kept.getD a false = false)
+    (hv : s.heap[a]? = some (some v)) (hvk : ValOk k v)
     (hnot : ∀ j : LocalId, f.cells[j]? ≠ some (some a))
     (hbelow : ∃ w ∈ s.frames.tail, ∃ l' : LocalId, w.cellOf l' = some a)
     (hni : ∀ r : LocalId, i.has r = true → (refKindOf tys bd r).isSome = false ∧
@@ -64,7 +64,7 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     by_cases he : l = l'
     · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
       subst ha'
-      exact ⟨.inl hka, v, hv, .inl (noLin_of_valOk' hvk hkd)⟩
+      exact ⟨.inr (.inr (he ▸ plainL_of_kind hk)), v, hv, .inl (noLin_of_valOk' hvk hkd)⟩
     · simp only [he, ↓reduceIte] at ha'
       exact hinv.live l' a' ha'
   · intro l₁ l₂ b h₁ h₂
@@ -243,7 +243,7 @@ theorem bindAll_inv {tys : Tys} {bd : Body} (ps : List (LocalId × Addr)) :
     (∀ p ∈ ps, p.1 < i.size ∧ (∀ b : Addr, f.cells[p.1]? ≠ some (some b)) ∧
       upvarL bd p.1 = true ∧ isEnvL bd p.1 = false ∧
       (∃ k v, kindOf tys bd p.1 = some k ∧ s.heap[p.2]? = some (some v) ∧ ValOk k v) ∧
-      s.kept.getD p.2 false = false ∧ (∀ j : LocalId, f.cells[j]? ≠ some (some p.2)) ∧
+      (∀ j : LocalId, f.cells[j]? ≠ some (some p.2)) ∧
       ∃ w ∈ s.frames.tail, ∃ l' : LocalId, w.cellOf l' = some p.2) →
     (∀ r : LocalId, i.has r = true → (refKindOf tys bd r).isSome = false ∧
       (vrefOf tys bd r).isSome = false ∧ fnOf tys bd r = false) →
@@ -258,8 +258,8 @@ theorem bindAll_inv {tys : Tys} {bd : Body} (ps : List (LocalId × Addr)) :
     simpa [lendAll, lendOps, Cells.run, this] using hinv
   | cons p ps ih =>
     intro s f c i hinv hn1 hn2 hps hni
-    obtain ⟨hi, hnone, hu, henv, ⟨k, v, hk, hv, hvk⟩, hka, hnot, hbelow⟩ := hps p (List.mem_cons_self ..)
-    have B := bind_inv hinv hi hnone hu henv hk hv hvk hka hnot hbelow hni
+    obtain ⟨hi, hnone, hu, henv, ⟨k, v, hk, hv, hvk⟩, hnot, hbelow⟩ := hps p (List.mem_cons_self ..)
+    have B := bind_inv hinv hi hnone hu henv hk hv hvk hnot hbelow hni
     have ht := hinv.top
     have hl : p.1 < f.cells.size := hinv.fsz ▸ hi
     have hC := lendCell_cells (a := p.2) hl
@@ -271,12 +271,12 @@ theorem bindAll_inv {tys : Tys} {bd : Body} (ps : List (LocalId × Addr)) :
     have R := ih _ _ _ _ B hn1' hn2' (fun q hq => ?_) (fun r hr => ?_)
     · rw [withTop_withTop ht] at R
       exact R
-    · obtain ⟨hi', hnone', hu', henv', ⟨k', v', hk', hv', hvk'⟩, hka', hnot', hbelow'⟩ :=
+    · obtain ⟨hi', hnone', hu', henv', ⟨k', v', hk', hv', hvk'⟩, hnot', hbelow'⟩ :=
         hps q (List.mem_cons_of_mem _ hq)
       have hq1 : p.1 ≠ q.1 := fun e => hn1h (e ▸ List.mem_map_of_mem hq)
       have hq2 : p.2 ≠ q.2 := fun e => hn2h (e ▸ List.mem_map_of_mem hq)
       refine ⟨by rw [size_run]; exact hi', fun b => ?_, hu', henv',
-        ⟨k', v', hk', by rw [heap_withTop]; exact hv', hvk'⟩, by rw [kept_withTop]; exact hka',
+        ⟨k', v', hk', by rw [heap_withTop]; exact hv', hvk'⟩,
         fun j => ?_, by rw [tail_withTop']; exact hbelow'⟩
       · rw [hC]; simp only [hq1, ↓reduceIte]; exact hnone' b
       · rw [hC]

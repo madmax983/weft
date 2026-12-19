@@ -176,6 +176,16 @@ def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h) ∨
     (tskOf tys bd l = true ∧ ∃ t, v = .task t)
 
+/-- Local `l` of body `bd` is not a `Vec`, has no owning shape and is not a function
+local: the value of its cell has no linear id (M9 step D). -/
+def plainL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l && !tskOf tys bd l
+
+/-- A local with a scalar kind is plain. -/
+theorem plainL_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : plainL tys bd l = true := by
+  simp [plainL, vecOf_of_kind h, ownOf_of_kind h, fnOf_of_kind h, tskOf_of_kind h]
+
 /-- A cell value of a local that is not a task handle local is not a task handle. -/
 theorem CellVal.notTask {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (ht : tskOf tys bd l = false) : ∀ t, v ≠ .task t := by
@@ -637,8 +647,12 @@ theorem lent_mono {bd : Body} {s s' : State} {f g : Frame}
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
   top : TopIs s f
   noEnv : EnvOk bd f
+  /-- Each cell has a value that the local can hold. A cell with a `kept` mark is the
+  cell of a local that a closure of the body keeps, or of a plain local (`plainL`, step
+  K1): a closure of a scope body can keep a lent cell of the site, and the value of a
+  plain local has no linear id, so a cell that stays in the heap is not a fault. -/
   live : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-    (s.kept.getD a false = false ∨ keptL bd l = true) ∧
+    (s.kept.getD a false = false ∨ keptL bd l = true ∨ plainL tys bd l = true) ∧
       ∃ v, s.heap[a]? = some (some v) ∧ CellVal tys bd l v
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) → f.cells[l₂]? = some (some a) → l₁ = l₂
   cell : ∀ l : LocalId, c.has l = true → ∃ a : Addr, f.cells[l]? = some (some a)

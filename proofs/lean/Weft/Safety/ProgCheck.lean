@@ -638,28 +638,28 @@ of body `bd` with the values `i`. -/
 def upSiteB (tys : Tys) (bd cb : Body) (i : Cells) : Bool :=
   (List.range cb.locals.size).all fun l => match upOf cb l with
     | some x => i.has x && (kindOf tys bd x).isSome && kindOf tys bd x == kindOf tys cb l &&
-        !keptL bd x && !isEnvL bd x &&
+        !isEnvL bd x &&
         (List.range cb.locals.size).all fun l₂ => l₂ == l || upOf cb l₂ != some x
     | none => true
 
 theorem upSiteB_sound {tys : Tys} {bd cb : Body} {i : Cells} (h : upSiteB tys bd cb i = true) :
     UpSite tys bd cb i := by
   have H : ∀ l x, upOf cb l = some x → i.has x = true ∧ (∃ k, kindOf tys bd x = some k ∧
-      kindOf tys cb l = some k) ∧ keptL bd x = false ∧ isEnvL bd x = false ∧
+      kindOf tys cb l = some k) ∧ isEnvL bd x = false ∧
       ∀ l₂, upOf cb l₂ = some x → l₂ = l := by
     intro l x hx
     have := List.all_eq_true.mp h l (List.mem_range.mpr (upOf_lt hx))
     simp only [hx, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, List.all_eq_true,
       List.mem_range, Bool.or_eq_true, bne_iff_ne, ne_eq] at this
-    obtain ⟨⟨⟨⟨⟨hi, hs⟩, he⟩, hk⟩, hv⟩, hu⟩ := this
-    refine ⟨hi, ?_, hk, hv, fun l₂ h₂ => ?_⟩
+    obtain ⟨⟨⟨⟨hi, hs⟩, he⟩, hv⟩, hu⟩ := this
+    refine ⟨hi, ?_, hv, fun l₂ h₂ => ?_⟩
     · obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp hs
       exact ⟨k, hk', by rw [← he, hk']⟩
     · rcases hu l₂ (upOf_lt h₂) with e | e
       · exact e
       · exact absurd h₂ e
   exact ⟨fun l x hx => (H l x hx).1, fun l x hx => (H l x hx).2.1, fun l x hx => (H l x hx).2.2.1,
-    fun l x hx => (H l x hx).2.2.2.1, fun l₁ l₂ x h₁ h₂ => ((H l₁ x h₁).2.2.2.2 l₂ h₂).symm⟩
+    fun l₁ l₂ x h₁ h₂ => ((H l₁ x h₁).2.2.2 l₂ h₂).symm⟩
 
 /-- The check of a `Scope` terminator of body `bd` with the values `i` (M10 part 3): the
 scope body is a body of `bs` of `ScopeBodyOk`, whose result fits the destination, and its

@@ -112,11 +112,6 @@ def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
     blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
     opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
 
-/-- Local `l` of body `bd` is not a `Vec`, has no owning shape and is not a function
-local: the value of its cell has no linear id (M9 step D). -/
-def plainL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
-  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l && !tskOf tys bd l
-
 /-- No block of body `bd` ends with a `Scope` terminator (M10 part 2). -/
 def NoScopeTerm (bd : Body) : Prop :=
   ∀ (b : BlockId) (blk : Block) (sc : ScopeId) (d : Place) (n : BlockId) (u : Option BlockId),
