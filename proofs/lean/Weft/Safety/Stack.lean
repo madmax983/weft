@@ -404,9 +404,11 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   tyEq : env.tys = tys
 
 /-- The callee of a call of the fragment: an item, or a copy of a whole local (that holds
-a function value, M7 part 1). -/
-def CalleeOf (callee : Callee) : Prop :=
-  (∃ fn ty, callee = .Fn fn ty) ∨ ∃ x, callee = .Value (.Copy ⟨x, #[]⟩)
+a function value, M7 part 1). An item with no body is an intrinsic (`with_timeout`): a
+frame does not wait at a call of a native function such as `sleep` (U5f.6a). -/
+def CalleeOf (env : Env) (callee : Callee) : Prop :=
+  (∃ fn ty, callee = .Fn fn ty ∧ ∀ d, env.prog.fns[fn]? = some d → d.body = none →
+    d.intrinsic ≠ none) ∨ ∃ x, callee = .Value (.Copy ⟨x, #[]⟩)
 
 /-- Body `b` is the body of a clause of handler `hd` (M9). -/
 def ClauseOf (hd : HandlerDecl) (b : BodyId) : Prop := ∃ op, (op, b) ∈ hd.clauses.toList
@@ -416,7 +418,7 @@ then goes on at block `n`: a call of the fragment with the arguments `args`, or 
 `handle` whose handled body is `b` (M9, with no arguments). -/
 def WTerm (env : Env) (b gb : BodyId) (k : TermKind) (args : Array Operand) (l : LocalId)
     (n : BlockId) : Prop :=
-  (∃ callee caps u, k = .Call callee args ⟨l, #[]⟩ caps (some n) u ∧ CalleeOf callee) ∨
+  (∃ callee caps u, k = .Call callee args ⟨l, #[]⟩ caps (some n) u ∧ CalleeOf env callee) ∨
   (∃ h hd u, k = .Handle h ⟨l, #[]⟩ n u ∧ env.prog.handlers[h]? = some hd ∧
     (hd.handled = b ∨ ClauseOf hd b) ∧ args = #[]) ∨
   (∃ (kl : LocalId) (arg : Operand) (u : Option BlockId) (h : HandlerId) (hd : HandlerDecl),
@@ -686,9 +688,12 @@ theorem Waits.not_leaf {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : Waits env tys B ann s g fs b) (hl : LeafB env g.body) : False := by
   obtain ⟨bd, blk, -, -, args, l, n, -, hb, hblk, -, -, -, -, hw, -⟩ := h.pos
   have ht := (hl bd hb).2 g.block blk hblk
-  rcases hw with ⟨_, _, _, e, -⟩ | ⟨_, _, _, e, -⟩ | ⟨_, _, _, _, _, e, -⟩ | ⟨_, _, _, e, -⟩ <;>
-    rw [e] at ht <;>
-    rcases ht with h | h | h | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  rcases ht with ht | ⟨_, _, _, _, _, _, _, _, ht, -⟩
+  · rcases hw with ⟨_, _, _, e, -⟩ | ⟨_, _, _, e, -⟩ | ⟨_, _, _, _, _, e, -⟩ | ⟨_, _, _, e, -⟩ <;>
+      rw [e] at ht <;>
+      rcases ht with h | h | h | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  · rcases hw with ⟨_, _, _, e, -⟩ | ⟨_, _, _, e, -⟩ | ⟨_, _, _, _, _, e, -⟩ | ⟨_, _, _, e, -⟩ <;>
+      rw [e] at ht <;> cases ht
 
 /-- The base of the code stack of an `on abort` function (U5f.2b): the unwinding
 `.unwind W ab after pre kids` on the frames `rest`. The code stack starts with no handler
@@ -2941,7 +2946,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inl ht))
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) he.noUp hG
   · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, args, l, nn, cb, hb,
-      hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl⟩⟩, rfl, hch,
+      hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
+        fun d' hd'' hnb => by rw [hd'] at hd''; cases hd''; rw [hdb] at hnb; cases hnb⟩⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
       exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
@@ -3369,12 +3375,12 @@ theorem wterm_facts {env : Env} {b gb : BodyId} {k : TermKind} {args : Array Ope
       ⟨kl, arg, u, hh, hd, rfl, rfl, -, -, -⟩ | ⟨sc, sd, u, rfl, -, -, rfl⟩
   · refine ⟨?_, by simp [TermKind.useOps, Place.useOps], by simp [TermKind.succs, TermKind.normalSuccs],
       by simp [TermKind.normalSuccs], fun ret t => ?_⟩
-    · rcases hcal with ⟨fn, ty, rfl⟩ | ⟨x, rfl⟩
+    · rcases hcal with ⟨fn, ty, rfl, -⟩ | ⟨x, rfl⟩
       · exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
           (usesOnly_place _)
       · exact usesOnly_append (usesOnly_append (usesOnly_place _) (usesOnly_flatMap _))
           (usesOnly_place _)
-    · rcases hcal with ⟨fn, ty, rfl⟩ | ⟨x, rfl⟩ <;>
+    · rcases hcal with ⟨fn, ty, rfl, -⟩ | ⟨x, rfl⟩ <;>
         simp [TermKind.initOps, operandsInit, TermKind.edgeOps, Place.writeOps, Cells.run,
           Operand.initOps, Place.readOps, Cells.step]
   · refine ⟨usesOnly_place _, by simp [TermKind.useOps, Place.useOps],
@@ -4470,11 +4476,31 @@ theorem live_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape 
       List.not_mem_nil, or_false] at hw
     subst hw; exact .inl ⟨f, rfl⟩
 
-/-- A body with a terminator that is not of `LeafT` is not `LeafB`. -/
+/-- A body with a terminator that is not of `OnAbT` is not `LeafB`. -/
 theorem not_leaf_of_term {env : Env} {b : BodyId} {bd : Body} {j : Nat} {blk : Block}
     (hb : env.prog.bodies[b]? = some bd) (hblk : bd.blocks[j]? = some blk)
-    (hk : ¬ LeafT blk.term.kind) : ¬ LeafB env b :=
+    (hk : ¬ OnAbT env bd blk.term.kind) : ¬ LeafB env b :=
   fun hl => hk ((hl bd hb).2 j blk hblk)
+
+/-- The effect of a capability operand with a value is its effect from the types. -/
+theorem capE_of_capAt {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e : EffectId}
+    (h : CapAt tys bd i cap e) : capE tys bd cap = some e := by
+  rcases h with rfl | ⟨x, rfl, hk, -⟩
+  · rfl
+  · simp [capE, hk]
+
+/-- A `perform` of `Fail` is not a terminator of an `on abort` function (U5f.6a). -/
+theorem not_onAbT_fail {env : Env} {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand}
+    {op : OpIdx} {args : Array Operand} {dest : Place} {n : BlockId} {u : Option BlockId}
+    {e : EffectId} {d : EffectDecl} (htys : env.tys = tys) (hcap : CapAt tys bd i cap e)
+    (hd : env.tys.effects[e]? = some d) (hn : d.name = "Fail") :
+    ¬ OnAbT env bd (.Perform cap op args dest n u) := by
+  rintro (h | ⟨cap', _, _, _, _, _, e', d', e1, hce, hd', -, hn'⟩)
+  · rcases h with h | h | h | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  · injection e1 with e2; subst e2
+    rw [htys, capE_of_capAt hcap] at hce; cases hce
+    rw [hd] at hd'; cases hd'
+    exact hn' hn
 
 /-- Below a top frame whose body is not `LeafB`, the chain is code frames and marks. -/
 theorem chain_code_nl {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -4482,12 +4508,12 @@ theorem chain_code_nl {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : Chain env tys B ann s b he ws) (hnl : ¬ LeafB env b) : AllCode ws :=
   (chain_code ws b he h).resolve_right fun ⟨_, _, _, _, _, _, _, hl⟩ => hnl hl
 
-/-- Below a top frame at a terminator that is not of `LeafT`, the chain has no unwinding. -/
+/-- Below a top frame at a terminator that is not of `OnAbT`, the chain has no unwinding. -/
 theorem chain_noU_of_term {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {ws : List SFrame} {b : BodyId} {he : HEnv}
     {bd : Body} {j : Nat} {blk : Block} (h : Chain env tys B ann s b he ws)
     (hb : env.prog.bodies[b]? = some bd) (hblk : bd.blocks[j]? = some blk)
-    (hk : ¬ LeafT blk.term.kind) : ∀ w ∈ ws, isUnwind w = false :=
+    (hk : ¬ OnAbT env bd blk.term.kind) : ∀ w ∈ ws, isUnwind w = false :=
   (chain_code_nl h (not_leaf_of_term hb hblk hk)).noU
 
 /-! ### `resume` (M9 step B.2) -/

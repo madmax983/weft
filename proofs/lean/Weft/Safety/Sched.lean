@@ -43,7 +43,7 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
       (rootFits_re hc (hfr ▸ hro)) (fun ⟨w, hw, hu⟩ => by
-        rw [chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]) w hw] at hu; cases hu),
+        rw [chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT]) w hw] at hu; cases hu),
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, hpm, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -63,7 +63,7 @@ theorem sleepInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   intro w hw
   rcases List.mem_cons.mp hw with rfl | hw
   · exact .inl ⟨f, rfl⟩
-  · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])) w hw
+  · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT])) w hw
 
 /-- The frame rule for the stack of a task that sleeps and does not run (as
 `stackInv0_sw`). -/

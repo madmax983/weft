@@ -2979,6 +2979,24 @@ Steps:
   target is the 9 `with_timeout` calls; some of the interrupt tests also need cancel
   (U4b) or a scope failure (U6).
 
+**As built (U5f.6a, 2026-12-19).** `LeafB` now asks each terminator to be of `OnAbT`: a
+leaf terminator (`LeafT`) or a `perform` of `RootT` (an operation of a standard effect
+other than `Fail`, by its static capability effect `capE`). The root handler takes it, as
+for `RootAt`: the frame has no handler, so no frame goes above it. `Waits.not_leaf` stays
+true (a frame that waits is not at a `RootT` perform). `stack_perform` refutes a `perform`
+of `Fail` in such a body (`not_onAbT_fail`), because the root `Fail` would start a second
+unwinding. `CalleeOf` of a native callee now says that the callee is an intrinsic, so a
+later step can tell a frame at a call of `sleep` from a frame that waits. `safe_sleepFor`
+and `safe_sleepRest` already take a top frame on an unwinding (`OnUnw`; `checkInterrupt`
+defers). The call of `sleep` itself (`SleepT`, `sleepTB`) is defined but not yet part of
+`OnAbT`: the scheduler facts of U5f.6c come first. The facts that block it: `SleepInv0`
+gives `AllCode` of the frames (10 uses in `Run.lean`, `RunN.lean` and `Sched.lean`), and
+the timeout case of `UnwKindH` and `UnwTH` says that no expired id is a mark in the live
+frames, which a sleep in an unwinding breaks (an outer timeout can expire while the
+function sleeps). Bool check `onAbTB` (with `rootTB`), mutation muz (`RootT` without the
+name check). Counts: 553 bodies in the program fragment (197 with a call), up from 545; 467
+theorems.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

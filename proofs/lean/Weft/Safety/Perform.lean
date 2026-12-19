@@ -250,6 +250,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hst] at hinv
   obtain ⟨e, ks, d, hcap, hks, hdE, hbr⟩ :=
     hP.perform f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 _ op args _ n u hkd
+  have hnot : d.name = "Fail" → ¬ OnAbT env bd blk.term.kind := fun hn => by
+    rw [hkd]; exact not_onAbT_fail htys hcap hdE hn
   -- A `perform` that the root handler takes is not a step of this theorem.
   replace hbr := hbr.imp_right fun h => h.resolve_right fun hRo =>
     hnr ⟨f, ws, bd, blk, cap, op, args, dest, n, u, i0, e, d, hfr, hb, hblk, hst, hkd, hi0, hcap,
@@ -322,7 +324,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [htys]; exact hadt) _ fun msg => ?_
     obtain ⟨⟨hU, hst⟩, hos⟩ := abort_ok hP hab hfr hs1f hB hb hat.noRegion hfo hc hd hnf hO hinv
       hinv1 hft (some ⟨dest, some n⟩) (.failed msg)
-      (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]))
+      (chain_noU_of_term hc hb hblk (hnot hn))
     exact ⟨⟨.inr ⟨hU, hab⟩, hst⟩, hos⟩
   | some t =>
     refine safe_mono _ _ (fun _ s' => (FreshInv env tys B ann s' ∧ Still s s') ∧ OthersStep s s')

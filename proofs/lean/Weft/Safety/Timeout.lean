@@ -404,7 +404,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hChain : Chain env tys B ann T G.body G.henv
       (.timeout s1.nextId f.henv :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
     refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
-      hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl⟩⟩, rfl, hch,
+      hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
+        fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩⟩, rfl, hch,
       hGb ▸ hen.body, hro, hinvW⟩,
       ⟨⟨bd, blk, fn, ty, d, #[dv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
         htmo⟩, hGh, rfl, ?_⟩
@@ -419,7 +420,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
           (fun j hnj hj => hdf w hw j l' a (ownCell_code hnj hj) ha) (fun h => h))
         (Nat.le_of_eq hcT.1.symm) hnid (fun _ h => h.keep hcT) (hcs.scopesLe.trans hTsc)
         (fun h => RootFits.of_eq h (by rw [← hT]; exact hcs.rootOf)) fun ⟨w, hw, hu⟩ => by
-          rw [chain_noU_of_term hc hb hblk (by rw [hk]; simp [LeafT]) w hw] at hu; cases hu
+          rw [chain_noU_of_term hc hb hblk (by rw [hk]; simp [OnAbT, LeafT, RootT]) w hw] at hu; cases hu
   -- No two frames have a cell in common.
   have hDisj : List.Pairwise Disj T.frames := by
     rw [hTfr]

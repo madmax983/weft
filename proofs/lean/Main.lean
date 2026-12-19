@@ -497,7 +497,7 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
                   | some ocb =>
                     if !Weft.Safety.entryOkB env ob ocb then "unwL: on abort entry"
                     else if let some blk := ocb.blocks.toList.find?
-                        (fun blk => !Weft.Safety.leafTB blk.term.kind) then
+                        (fun blk => !Weft.Safety.onAbTB env ocb blk.term.kind) then
                       s!"unwL: on abort not leaf (term {termName blk.term.kind})"
                     else if Weft.Safety.envSizeB env.tys ocb != 0 then "unwL: on abort env"
                     else "unwL: on abort param or ret"

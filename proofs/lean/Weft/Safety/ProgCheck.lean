@@ -938,12 +938,82 @@ theorem leafTB_sound {k : TermKind} (h : leafTB k = true) : LeafT k := by
   · exact .inr (.inl rfl)
   · exact .inr (.inr (.inl rfl))
 
+/-- The Bool check of `RootT` (U5f.6a). -/
+def rootTB (env : Env) (bd : Body) : TermKind → Bool
+  | .Perform cap _ _ _ _ _ => match capE env.tys bd cap with
+    | some e => match env.tys.effects[e]? with
+      | some d => isStd env e && d.name != "Fail"
+      | none => false
+    | none => false
+  | _ => false
+
+theorem rootTB_sound {env : Env} {bd : Body} {k : TermKind} (h : rootTB env bd k = true) :
+    RootT env bd k := by
+  unfold rootTB at h
+  split at h
+  · rename_i cap op args dest n u
+    split at h
+    · rename_i e he
+      split at h
+      · rename_i d hd
+        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+        exact ⟨cap, op, args, dest, n, u, e, d, rfl, he, hd, h.1, h.2⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem rootTB_of {env : Env} {bd : Body} {k : TermKind} (h : RootT env bd k) :
+    rootTB env bd k = true := by
+  obtain ⟨cap, op, args, dest, n, u, e, d, rfl, he, hd, hs, hn⟩ := h
+  simp only [rootTB, he, hd, hs, Bool.true_and, bne_iff_ne, ne_eq]
+  exact hn
+
+/-- The Bool check of `SleepT` (U5f.6a). -/
+def sleepTB (env : Env) : TermKind → Bool
+  | .Call (.Fn fn _) _ _ _ _ _ => match env.prog.fns[fn]? with
+    | some d => d.body.isNone && d.intrinsic.isNone && d.name == "sleep"
+    | none => false
+  | _ => false
+
+theorem sleepTB_sound {env : Env} {k : TermKind} (h : sleepTB env k = true) : SleepT env k := by
+  unfold sleepTB at h
+  split at h
+  · rename_i fn ty args dest caps n u
+    split at h
+    · rename_i d hd
+      simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at h
+      exact ⟨fn, ty, args, dest, caps, n, u, d, rfl, hd, h.1.1, h.1.2, h.2⟩
+    · cases h
+  · cases h
+
+theorem sleepTB_of {env : Env} {k : TermKind} (h : SleepT env k) : sleepTB env k = true := by
+  obtain ⟨fn, ty, args, dest, caps, n, u, d, rfl, hd, hb, hi, hn⟩ := h
+  simp [sleepTB, hd, hb, hi, hn]
+
+/-- The Bool check of `OnAbT` (U5f.6a). -/
+def onAbTB (env : Env) (bd : Body) (k : TermKind) : Bool :=
+  leafTB k || rootTB env bd k
+
+theorem onAbTB_sound {env : Env} {bd : Body} {k : TermKind} (h : onAbTB env bd k = true) :
+    OnAbT env bd k := by
+  simp only [onAbTB, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact .inl (leafTB_sound h)
+  · exact .inr (rootTB_sound h)
+
+theorem onAbTB_of {env : Env} {bd : Body} {k : TermKind} (h : OnAbT env bd k) :
+    onAbTB env bd k = true := by
+  simp only [onAbTB, Bool.or_eq_true]
+  rcases h with h | h
+  · exact .inl (leafTB_of h)
+  · exact .inr (rootTB_of h)
+
 /-- The check of `OnAbGood` (U5f.4d). -/
 def onAbGoodB (env : Env) (a : AdtId) (ks : List VTy) : Bool :=
   match onAbFnOf env a with
   | some ob => match env.prog.bodies[ob]? with
     | some cb => entryOkB env ob cb && (kindOf env.tys cb cb.ret).isSome &&
-        cb.blocks.all (fun blk => leafTB blk.term.kind) &&
+        cb.blocks.all (fun blk => onAbTB env cb blk.term.kind) &&
         (match parsOf cb with
           | [p] => decide (linOf env.tys cb p = some (.lin a ks))
           | _ => false) && envSizeB env.tys cb == 0
@@ -964,7 +1034,7 @@ theorem onAbGoodB_sound {env : Env} {a : AdtId} {ks : List VTy} (h : onAbGoodB e
         refine ⟨ob, cb, p, hob, entryOkB_sound env ob cb hcb he, fun bd hbd => ?_, hps,
           of_decide_eq_true hp, hz⟩
         rw [hcb] at hbd; cases hbd
-        refine ⟨hk, fun j blk hj => leafTB_sound ?_⟩
+        refine ⟨hk, fun j blk hj => onAbTB_sound ?_⟩
         have hlt : j < cb.blocks.size := lt_of_getElem? hj
         rw [Array.getElem?_eq_getElem hlt] at hj; cases hj
         exact Array.all_eq_true.mp hl j hlt
@@ -1632,7 +1702,7 @@ def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
 /-- The body `bd` could be the body of an `on abort` function that the unwinder runs: each
 terminator is a leaf terminator, and it has one linear parameter of flat fields. -/
 def onAbLikeB (env : Env) (bd : Body) : Bool :=
-  bd.blocks.all (fun blk => leafTB blk.term.kind) &&
+  bd.blocks.all (fun blk => onAbTB env bd blk.term.kind) &&
     match parsOf bd with
     | [p] => (linOf env.tys bd p).isSome
     | _ => false
@@ -1665,7 +1735,7 @@ theorem onAbsB_sound {env : Env} {bs : List BodyId} (h : onAbsB env bs = true) (
       unfold onAbLikeB
       rw [hpar]
       simp only [hlin, Option.isSome_some, Bool.and_true]
-      refine Array.all_eq_true.mpr fun j hj => leafTB_of ((hlf cb he.body).2 j _ ?_)
+      refine Array.all_eq_true.mpr fun j hj => onAbTB_of ((hlf cb he.body).2 j _ ?_)
       exact Array.getElem?_eq_getElem hj
     rw [hall] at h1; cases h1
 

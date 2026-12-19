@@ -305,13 +305,43 @@ def LeafT (k : TermKind) : Prop :=
   k = .Return ∨ k = .UnwindExit ∨ k = .Unreachable ∨ (∃ n, k = .Goto n) ∨
     ∃ on arms o, k = .Switch on arms o
 
-/-- Body `b` of an `on abort` function is a leaf (U5f.2b): each terminator is a `goto`, a
-`switch` or a `return`. So its frame is the only frame above the unwinding, and no
-interrupt, `fail` or suspension can come while it runs. Its result has a flat shape, so the
-unwinding drops it with no change of state (U5f.3). -/
+/-- The effect of a capability operand, from the types only (U5f.6): an effect row, or a
+whole local of a capability type. -/
+def capE (tys : Tys) (bd : Body) : CapOperand → Option EffectId
+  | .Row e => some e
+  | .Local ⟨x, px⟩ =>
+    if px.isEmpty then
+      match kindOf tys bd x with
+      | some (.cap e) => some e
+      | _ => none
+    else none
+
+/-- A `perform` of a standard effect that is not `Fail` (U5f.6a): in a body of `B` the root
+handler takes it (`RootOk`), so the frame does not wait. -/
+def RootT (env : Env) (bd : Body) (k : TermKind) : Prop :=
+  ∃ cap op args dest n u e d, k = .Perform cap op args dest n u ∧ capE env.tys bd cap = some e ∧
+    env.tys.effects[e]? = some d ∧ isStd env e = true ∧ d.name ≠ "Fail"
+
+/-- A call of the native function `sleep` (U5f.6a): the task blocks, and no frame is
+pushed. -/
+def SleepT (env : Env) (k : TermKind) : Prop :=
+  ∃ fn ty args dest caps n u d, k = .Call (.Fn fn ty) args dest caps n u ∧
+    env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = none ∧ d.name = "sleep"
+
+/-- A terminator of the body of an `on abort` function (U5f.6a): a leaf terminator or a
+`perform` that the root handler takes. No frame goes above the frame of the function. A
+call of `sleep` (`SleepT`) comes with the scheduler step U5f.6c. -/
+def OnAbT (env : Env) (bd : Body) (k : TermKind) : Prop :=
+  LeafT k ∨ RootT env bd k
+
+/-- Body `b` of an `on abort` function pushes no frame (U5f.2b, U5f.6a): each terminator is
+of `OnAbT`. So its frame is the only frame above the unwinding, and no interrupt, `fail` or
+frame of a callee comes above it: `checkInterrupt` defers while the unwinding is on the
+stack. Its result has a flat shape, so the unwinding drops it with no change of state
+(U5f.3). -/
 def LeafB (env : Env) (b : BodyId) : Prop :=
   ∀ bd, env.prog.bodies[b]? = some bd → (kindOf env.tys bd bd.ret).isSome = true ∧
-    ∀ (j : Nat) (blk : Block), bd.blocks[j]? = some blk → LeafT blk.term.kind
+    ∀ (j : Nat) (blk : Block), bd.blocks[j]? = some blk → OnAbT env bd blk.term.kind
 
 /-- The body of the `on abort` function of type `a`, as `runOnAbort` finds it (U5f.4). -/
 def onAbFnOf (env : Env) (a : AdtId) : Option BodyId :=
