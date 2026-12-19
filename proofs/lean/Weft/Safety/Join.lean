@@ -321,7 +321,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       generalize StateT.run (ExceptT.run checkInterrupt) s = r
       rcases r with ⟨e | b, s1⟩
       · cases e <;> simp
-      rintro (⟨rfl, rfl⟩ | ⟨rfl, hL⟩)
+      rintro (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩)
       · simp only [Bool.false_eq_true, ↓reduceIte]
         unfold block setTask
         simp only [run_bind, run_get, run_modify, run_pure]

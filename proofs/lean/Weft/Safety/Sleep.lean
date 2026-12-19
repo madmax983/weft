@@ -116,7 +116,7 @@ theorem safe_sleepFor (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = so
   cases hcn : t.cancel
   · unfold sleepFor
     refine safe_bind _ _ s _ _ (safe_checkInterruptF s t ht hcn hc hso) ?_
-    rintro r s1 (⟨rfl, rfl⟩ | ⟨rfl, hL⟩)
+    rintro r s1 (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩)
     · unfold taskOf addTimer block setTask
       simp only [Safe, run_bind, run_get, ht, run_pure, run_modify, Bool.false_eq_true, ↓reduceIte]
       exact .inl ⟨trivial, rfl⟩

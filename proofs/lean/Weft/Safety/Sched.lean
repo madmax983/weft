@@ -250,6 +250,17 @@ theorem unwTS_sw {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {i
   | none => rw [ht] at hw; cases hw
   | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
 
+/-- The wake value of a sleeper that is ready (U5b.2c): the unit of its timer, or no value
+when a timeout woke it. Then an id of a mark of its stack is expired, so the timeout fires
+at the start of its quantum. -/
+def WokeVal (S : State) (v : Option Val) : Prop :=
+  v = some .unit ∨ (v = none ∧ ∃ x ∈ S.expired, TmIn x S.frames)
+
+/-- `WokeVal` in another state with the same frames and expired ids. -/
+theorem WokeVal.congr {S S' : State} {v : Option Val} (h : WokeVal S v) (hf : S'.frames = S.frames)
+    (he : S'.expired = S.expired) : WokeVal S' v :=
+  h.imp id fun ⟨hv, x, hx, hm⟩ => ⟨hv, x, he ▸ hx, hf ▸ hm⟩
+
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong
 `PreMove`; no value waits, and the task can be suspended); ready after the timer of its `sleep` woke it (the value `()` waits, the
@@ -260,7 +271,7 @@ the task wakes). -/
 def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (S : State) (t : Weft.Sem.Task) : Prop :=
   (t.st = .ready ∧ t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S) ∨
-    (t.st = .ready ∧ t.suspended = true ∧ t.wake = some .unit ∧ SleepInv0 env tys B ann S) ∨
+    (t.st = .ready ∧ t.suspended = true ∧ WokeVal S t.wake ∧ SleepInv0 env tys B ann S) ∨
     (t.st = .blocked ∧ t.wait = some .sleep ∧ t.suspended = true ∧ t.wake = none ∧
       SleepInv0 env tys B ann S) ∨
     (t.st = .done ∧ (t.scope = none → ∃ r, t.result = some r) ∧ S.frames = []) ∨
@@ -281,8 +292,8 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {j : Nat}
     (h : TaskInv env tys B ann s j) (hj : j ≠ s.cur) (hcur : s'.cur = s.cur)
     (hc' : s'.cur < s'.tasks.size) (htk : s'.tasks[j]? = s.tasks[j]?)
-    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
-    (hks : s'.kept.size ≤ s'.heap.size) :
+    (hOK : OthersKept s s') (hbg : BgKeep s s') (hmf : MarkFrom s s') (hms : MarkSep s)
+    (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size) :
     TaskInv env tys B ann s' j := by
   obtain ⟨t, ht, hok, hst⟩ := h
   have hj' : j ≠ s'.cur := hcur ▸ hj
@@ -298,7 +309,10 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   rotate_right
   · exact .inr (.inr (.inr (.inr (.inr ⟨h1, h2, h3, unwTS_sw h4 hj hj' htm hOK hbg⟩))))
   · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks, h5.frames hfr⟩
-  · exact .inr (.inl ⟨h1, h2, h3, sleepInv0_sw h4 hj hj' hc' htm hOK hbg hown hks⟩)
+  · refine .inr (.inl ⟨h1, h2, h3.imp id fun ⟨hv, x, hx, hm⟩ => ⟨hv, x, ?_, hfr ▸ hm⟩,
+      sleepInv0_sw h4 hj hj' hc' htm hOK hbg hown hks⟩)
+    have hm' : TmIn x (StackOf s j) := by rw [stackOf_ne hj, ← swState_frames s hj]; exact hm
+    exact hms.keep_exp hmf hj hm' hx
   · exact .inr (.inr (.inl ⟨h1, h2, h3, h4, sleepInv0_sw h5 hj hj' hc' htm hOK hbg hown hks⟩))
   · exact .inr (.inr (.inr (.inl ⟨h1, h2, hfr.trans h3⟩)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4,

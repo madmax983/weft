@@ -4113,19 +4113,47 @@ theorem markFrom_late {s s' : State} (h : LateFire s s') : MarkFrom s s' := by
       exact .inr ⟨th, hin _ (List.mem_append_right _ (List.mem_singleton_self _))⟩
     · exact .inl (List.mem_filter.mpr ⟨hx, by simp [e]⟩)
 
+/-- No live timeout mark of the stack has an expired id (U5b.2c). -/
+def NoLate (s : State) : Prop :=
+  ∀ x ∈ s.expired, ∀ th, SFrame.timeout x th ∉ s.frames.takeWhile (fun w => !isUnwind w)
+
+/-- With no unwinding on the stack, `NoLate` says that no mark of the stack has an expired
+id. -/
+theorem noLate_absurd {s : State} (h : NoLate s) (hu : ∀ w ∈ s.frames, isUnwind w = false)
+    {x : Nat} (hx : x ∈ s.expired) (hm : TmIn x s.frames) : False := by
+  obtain ⟨th, hm⟩ := hm
+  rw [flatU_of_noUnwind hu] at hm
+  have e : ∀ fs : List SFrame, (∀ w ∈ fs, isUnwind w = false) →
+      fs.takeWhile (fun w => !isUnwind w) = fs := by
+    intro fs
+    induction fs with
+    | nil => intro _; rfl
+    | cons a l ih =>
+      intro h
+      rw [List.takeWhile_cons_of_pos (by simp [h a (List.mem_cons_self ..)]),
+        ih fun w hw => h w (List.mem_cons_of_mem _ hw)]
+  have e := e s.frames hu
+  exact h x hx th (by rw [e]; exact hm)
+
 /-- `lateTimeout` has no UB: it changes nothing, or it fires (U5b). -/
 theorem safe_lateTimeoutF (s : State) :
-    Safe lateTimeout s fun r s' => (r = false ∧ s' = s) ∨ (r = true ∧ LateFire s s') := by
+    Safe lateTimeout s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ LateFire s s') := by
   unfold lateTimeout liveFrames framesOf
   unfold Safe
   by_cases he : s.expired.isEmpty = true
   · simp only [run_bind, run_get, he, ↓reduceIte, run_pure]
-    simp
+    refine .inl ⟨trivial, trivial, fun x hx => ?_⟩
+    rw [List.isEmpty_iff.mp he] at hx; cases hx
   simp only [run_bind, run_get, he, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, run_pure]
   cases hid : List.findSome? (fun f => match f with
       | SFrame.timeout x _ => if s.expired.contains x = true then some x else none
       | _ => none) (List.takeWhile (fun x => !isUnwind x) s.frames).reverse with
-  | none => simp only [run_pure]; simp
+  | none =>
+    simp only [run_pure]
+    refine .inl ⟨trivial, trivial, fun x hx th hm => ?_⟩
+    have := List.findSome?_eq_none_iff.mp hid (.timeout x th) (List.mem_reverse.mpr hm)
+    simp only [List.elem_iff.mpr hx, ↓reduceIte] at this
+    cases this
   | some id =>
   obtain ⟨m, hm, hfm⟩ := List.exists_of_findSome?_eq_some hid
   have hm' := List.mem_reverse.mp hm
@@ -4159,7 +4187,7 @@ theorem safe_lateTimeoutF (s : State) :
 changes nothing, or a timeout fires (U5b). -/
 theorem safe_checkInterruptF (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hcn : t.cancel = false) (hc : AllCode s.frames) (hso : ScopesOk s) :
-    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s) ∨ (r = true ∧ LateFire s s') := by
+    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ LateFire s s') := by
   have hdf : StateT.run (ExceptT.run (defers s.cur)) s = (.ok (s.frames.any isUnwind), s) := by
     unfold defers framesOf; simp only [run_bind, run_get, beq_self_eq_true, ↓reduceIte, run_pure]
   unfold checkInterrupt taskOf
@@ -4174,11 +4202,11 @@ theorem safe_checkInterruptF (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur
     cases r with
     | error x => cases x <;> simp_all
     | ok b =>
-      rcases h with ⟨rfl, rfl⟩ | ⟨rfl, hl⟩
+      rcases h with ⟨rfl, rfl, hnl⟩ | ⟨rfl, hl⟩
       · simp only [Bool.false_eq_true, ↓reduceIte, run_bind, run_get, beq_self_eq_true,
           run_pure, liveFrames, framesOf]
         rw [List.findSome?_eq_none_iff.mpr ?_]
-        · exact .inl ⟨rfl, rfl⟩
+        · exact .inl ⟨rfl, rfl, hnl⟩
         · intro x hx
           rcases hc x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx)) with
             ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;> try rfl
@@ -4772,7 +4800,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- After the value goes to the frame, an expired timeout can fire (U5b.2a).
   refine safe_bind _ _ s4 _ _ (safe_lateTimeoutF s4) ?_
   intro _ s5 h5
-  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2) (fun h => h.2)⟩
+  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2.1) (fun h => h.2)⟩
   have h3 := inv_move (s' := s4)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)

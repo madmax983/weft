@@ -2614,8 +2614,16 @@ a sleep and then the deadline; after the timeout, `c.join()` got the unit, and t
 run stopped with "this value has no method `join`". The fix (both machines): the start
 of a quantum takes the wake value before `checkInterrupt`. `diff-run` cannot run the
 program (the Lean machine has no `sim.clock.advance`); the interpreter test runs it.
-Next (part 2): timeout timers in `TmInv`, the wake of a blocked task by a timeout, and
-a `TaskSt` case for a sleeper that a timeout woke (it must fire, by `MarkSep`).
+
+**As built (U5b.2c part 2, 2026-12-19).** `SchedEq` has the field `expired`. The second
+case of `TaskSt` (a ready sleeper) holds `WokeVal S t.wake` (`Sched.lean`): the unit of
+its timer, or no value and an expired id of a mark of its stack (a timeout woke it).
+`taskInv_step` takes `MarkFrom` and `MarkSep` and keeps the expired id
+(`MarkSep.keep_exp`). `safe_lateTimeoutF` and `safe_checkInterruptF` give `NoLate s` when
+nothing fires; `noLate_absurd` shows that a sleeper that a timeout woke fires at the
+start of its quantum. Mutation `mul` (`WokeVal` with no expired id). Next (part 3):
+timeout timers in `TmInv` and the timeout branch of `fireTimers` (it makes the second
+case for a sleeper, and the first case for a task at a scope wait or a `join`).
 
 ### 4.5 Keeping the two models in step
 

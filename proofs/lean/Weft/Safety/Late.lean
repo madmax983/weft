@@ -468,7 +468,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       cases hcn : t.cancel
       · refine safe_bind _ _ s3 _ _ (safe_checkInterruptF s3 t ht2 hcn hc2
           (hso.of_view hcm.1)) ?_
-        rintro _ s4 (⟨-, rfl⟩ | ⟨-, hL⟩)
+        rintro _ s4 (⟨-, rfl, -⟩ | ⟨-, hL⟩)
         · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩
         · -- An expired timeout fires (U5b).
           have hML := hMF.trans (markFrom_late hL) hBG.2.2.1 (Nat.le_of_eq hL.nextId.symm)

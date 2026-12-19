@@ -394,6 +394,24 @@ theorem MarkSep.of_new {s s' : State} (h : MarkSep s) {t : Nat} {fs : List SFram
     fun j k hjk x hx hx' => h.2.2.1 j k hjk x (hj j x hx).2 (hj k x hx').2,
     fun j hj' x hx hx' => h.2.2.2 j (hcur ▸ hj') x (hj j x hx).2 (hcf ▸ hx')⟩
 
+/-- A mark of a stack that does not run is no mark of the running stack or of a
+continuation. -/
+theorem MarkSep.not_cur {s : State} (h : MarkSep s) {j : Nat} (hj : j ≠ s.cur) {x : Nat}
+    (hx : TmIn x (StackOf s j)) (hx' : TmIn x (s.frames ++ contFrames s)) : False := by
+  rcases tmIn_append.mp hx' with h1 | h1
+  · rw [← stackOf_cur] at h1
+    exact h.2.2.1 j s.cur hj x hx h1
+  · exact h.2.2.2 j hj x hx h1
+
+/-- After a step of the running task, an expired id of a mark of a stack that does not
+run is still expired (U5b.2c). -/
+theorem MarkSep.keep_exp {s s' : State} (h : MarkSep s) (hmf : MarkFrom s s') {j : Nat}
+    (hj : j ≠ s.cur) {x : Nat} (hx : TmIn x (StackOf s j)) (he : x ∈ s.expired) :
+    x ∈ s'.expired := by
+  by_cases e : x ∈ s'.expired
+  · exact e
+  · exact (h.not_cur hj hx ((hmf x).2 (h.1 j x hx) he e)).elim
+
 /-- A step of the running task keeps `MarkSep`. -/
 theorem MarkSep.step {s s' : State} (h : MarkSep s) (hmf : MarkFrom s s') (hn : s.nextId ≤ s'.nextId)
     (hcur : s'.cur = s.cur) (hst : ∀ j, j ≠ s.cur → StackOf s' j = StackOf s j) : MarkSep s' := by
