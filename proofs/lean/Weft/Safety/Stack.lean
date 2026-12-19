@@ -137,21 +137,12 @@ def NoSpawnTerm (bd : Body) : Prop :=
   ∀ (b : BlockId) (blk : Block) (st : SpawnId) (sc t : Operand) (d : Option Place) (n : BlockId),
     bd.blocks[b]? = some blk → blk.term.kind ≠ .Spawn st sc t d n
 
-/-- No block of body `bd` ends with a call of `with_timeout` (U5a): the first cut of the
-unwinder does not unwind a timeout mark. -/
-def NoTimeoutTerm (env : Env) (bd : Body) : Prop :=
-  ∀ (b : BlockId) (blk : Block) (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place)
-    (caps : CapArgs) (n : Option BlockId) (u : Option BlockId) (d : FnDecl),
-    bd.blocks[b]? = some blk → blk.term.kind = .Call (.Fn fn ty) args dest caps n u →
-    env.prog.fns[fn]? = some d → ¬ (d.body = none ∧ d.intrinsic = some .WithTimeout)
-
 /-- A body whose frames an unwinding of the first cut of step D drops (M9 step D part 3):
 its cleanup blocks are light, and the cell value of each of its locals has no linear id
 outside its buffers (`unwL`, stage U1). It makes no scope (M10 part 2) and spawns no
 task: the unwinder of the first cut does not wait for the children of a scope. -/
-def Abortable (env : Env) (tys : Tys) (bd : Body) : Prop :=
-  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ NoScopeTerm bd ∧ NoSpawnTerm bd ∧
-    NoTimeoutTerm env bd
+def Abortable (_env : Env) (tys : Tys) (bd : Body) : Prop :=
+  LightBody bd ∧ (∀ l, unwL tys bd l = true) ∧ NoScopeTerm bd ∧ NoSpawnTerm bd
 
 /-- Each body of `B` is `Abortable` (M10 part 3). A `Fail` that no handler takes needs
 it (`FailOk`), and then no body of `B` makes a scope, so no task is a child of a scope. -/
@@ -211,6 +202,27 @@ def TmOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
     isStd env e = true ∧ d.name = "Fail" ∧
     ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e
 
+/-- A call of `with_timeout` (U5d) in init state `i`: the deadline is a `Duration` or an
+integer, the body is a closure local with no parameter that it moves, and each closure
+that the local can hold has a body of `B` whose result fits the destination. A timeout
+fails with the standard `Fail` and no handler, so each body must be able to abort
+(`TmOk`). -/
+def TimeoutCall (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) (i : Cells) (fn : FnId)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d dv x l nn k, args = #[dv, .Move ⟨x, #[]⟩] ∧ dest = ⟨l, #[]⟩ ∧ n = some nn ∧
+    env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = some .WithTimeout ∧
+    opKindM tys bd i dv = some k ∧ (k = .dur ∨ k = .int) ∧
+    (i.run dv.initOps).has x = true ∧ x ∉ fnProt tys bd (i.run dv.initOps) x ∧
+    fnOf tys bd x = true ∧ freeOf (targets tys bd) (i.run dv.initOps) x = true ∧
+    upvarL bd x = false ∧ (∀ z ∈ (targets tys bd).getD x [], (i.run dv.initOps).has z = true) ∧
+    (∀ y : LocalId, keptL bd y = true → (vrefOf tys bd y).isSome = true →
+      y < (i.run dv.initOps).size → ∀ z ∈ (targets tys bd).getD y [], (i.run dv.initOps).has z = true) ∧
+    noVecSrcs tys ((fnSrcs tys bd).getD x []) = true ∧
+    (∀ src ∈ (fnSrcs tys bd).getD x [], ∃ c cd cb, src = .clo c ∧
+      env.prog.closures[c]? = some cd ∧ B cd.body ∧ EntryOk env cd.body cb ∧ parsOf cb = [] ∧
+      RetOk tys cb bd l ∧ cb.kind = .Closure c) ∧
+    TmOk env tys B
+
 /-- The value that a root handler gives back for an operation of `Log` or of `Clock.now`
 (M9): a unit or a `Duration`. -/
 def RootKind (d : EffectDecl) (op : OpIdx) (k : VTy) : Prop :=
@@ -253,7 +265,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
         (parsOf cb) ∨ (k = bd.entry ∧
           EntryArgs tys bd cb (i0.run (stmtsInit blk blk.stmts.size)) args.toList (parsOf cb))) ∧
       RetOk tys cb bd dest.local ∧ envSizeB tys cb = 0) ∨
-    NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+    NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n ∨
+    TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
   /-- The entry block of a body with a `Vec` field has no statement and calls an item
   with a body (M7 part 5): the call moves the `Vec` out of the environment. -/
   vecEntry : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (j : Nat) (e : VTy),
@@ -490,21 +503,6 @@ structure Waits (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → 
     FrameInv tys bd { s with frames := .code g :: fs } g
       (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps))
-
-/-- A waiting frame of the fragment does not wait for a call of `with_timeout` (U5a, first
-cut: `ProgFrag` has no such call). -/
-theorem Waits.notTimeout {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
-    (hP : ProgFrag env tys B ann) (hw : Waits env tys B ann s g fs b) : ¬ AtTimeout env g := by
-  intro ⟨bd, blk, fn, ty, d, args, dest, caps, n, u, hbd, hblk, hk, hd, hb0, hin⟩
-  obtain ⟨bd', blk', c0, i0, -, -, -, -, hbd', hblk', hc0, hi0, -⟩ := hw.pos
-  rw [hbd] at hbd'; cases hbd'
-  rw [hblk] at hblk'; cases hblk'
-  rcases hP.call g.body bd hw.inB hbd g.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk with
-    ⟨d', _, _, _, -, -, hd', hb', -⟩ | hn
-  · rw [hd] at hd'; cases hd'; rw [hb0] at hb'; cases hb'
-  · obtain ⟨d', hd', hi'⟩ := hn.noIntr
-    rw [hd] at hd'; cases hd'; rw [hin] at hi'; cases hi'
 
 /-- Handler `hid` is the handler of a `handle` of a body of `B` (M9): `ProgFrag.handle`
 gives its facts. -/
@@ -2398,7 +2396,9 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps n u)
     (hnc : contFrames s = []) (hO : Others s)
     (hns : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
-      ¬ SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n) :
+      ¬ SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n)
+    (hnt : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
+      ¬ TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have htys := hat.tyEq
@@ -2418,10 +2418,12 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun _ fn' ty' args' dest' caps' n' u' d' cb' hk' hd'' hdb'' => by
         rw [hk] at hk'; cases hk'; rw [hd0] at hd''; cases hd''; rw [hb0] at hdb''; cases hdb''
   obtain ⟨d, cb_id, cb, nn, rfl, hproj, hd', hdb, hBc, he, hty, hro, hz⟩ |
-      ⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
+      (⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
       ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ |
-      hsl :=
+      hsl) | htc :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
+  rotate_right
+  · exact absurd htc (hnt i0 hi0)
   rotate_left
   · -- A call of `Vec.new`: one step of the frame.
     obtain ⟨l, pj⟩ := dest
@@ -4917,6 +4919,15 @@ def AtSleep (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : S
     (ann f.body).2[f.block]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
 
+/-- The top frame is at a call of `with_timeout` (U5d). -/
+def AtTimeoutC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  ∃ f ws bd blk fn ty args dest caps n u i0, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps n u ∧
+    (ann f.body).2[f.block]? = some (some i0) ∧
+    TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+
 /-- The top frame is at the `perform` that ends its block (M9 step B.2). -/
 def AtPerform (env : Env) (s : State) : Prop :=
   ∃ f ws bd blk cap op args dest n u, s.frames = .code f :: ws ∧
@@ -4953,11 +4964,14 @@ def AtJoin (env : Env) (s : State) : Prop :=
 `join`. The scheduler runs these steps (`RunN.lean`), not `stack_step`. -/
 def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s
 
-/-- No body of `B` has a `spawn` or a `join` (the scheduler with one task, `Run.lean`). -/
+/-- No body of `B` has a `spawn`, a `join` or a call of `with_timeout` (the scheduler with
+one task, `Run.lean`: it has no timeout timers). -/
 def NoSpawn (env : Env) (B : BodyId → Prop) : Prop :=
   ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (blk : Block),
     bd.blocks[k]? = some blk → (∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n) ∧
-      ∀ task dest n u, blk.term.kind ≠ .Join task dest n u
+      (∀ task dest n u, blk.term.kind ≠ .Join task dest n u) ∧
+      ∀ fn ty args dest caps n u d, blk.term.kind = .Call (.Fn fn ty) args dest caps n u →
+        env.prog.fns[fn]? = some d → d.intrinsic ≠ some .WithTimeout
 
 theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
@@ -4969,7 +4983,16 @@ theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact (h f.body bd hB hb f.block blk hblk).1 site sc task dest n hk
   · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
     rw [hfr] at hfr'; cases hfr'
-    exact (h f.body bd hB hb f.block blk hblk).2 task dest n u hk
+    exact (h f.body bd hB hb f.block blk hblk).2.1 task dest n u hk
+
+theorem NoSpawn.not_timeout {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
+    (h0 : StackInv0 env tys B ann s) : ¬ AtTimeoutC env tys B ann s := by
+  rintro ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0, hfr, hb, hblk, -, hk, -,
+    ⟨d, _, _, _, _, _, -, -, -, hd, -, hi, -⟩⟩
+  obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+  rw [hfr] at hfr'; cases hfr'
+  exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd hi
 
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
 a `perform` not at a `Scope` and not at a `spawn`. -/
@@ -4977,7 +5000,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s) :
+    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
+    (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -4992,7 +5016,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases chain_cases hc with rfl | ⟨g, rest, hw, hc', ⟨rfl, hhe⟩ | ⟨i, c, o, rfl, hm⟩ |
           ⟨k, rfl, hcd, hhe⟩ | ⟨sid, rfl, -, hhe⟩ | ⟨tid, th, rfl, hto, -, -⟩⟩
       rotate_right
-      · exact absurd hto.1 (hw.notTimeout hP)
+      · exact absurd ⟨f, tid, th, g, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ hntr
       · exact absurd ⟨f, bd, blk, hfr, hb, hblk, hst, hkd⟩ hl
       · exact (stack_return env tys B ann hP s f g rest bd [] (.inl rfl) hfr hB hb hat
           ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO)
@@ -5012,6 +5036,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact (stack_call env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw hpm hid
           hfo blk hblk hst fn ty args dest caps n u hkd hnc hO fun i0' hi0' hsc =>
             hns ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsc⟩)
+          fun i0' hi0' htc =>
+            hnt ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', htc⟩
       | Value o =>
         match o, hkd with
         | .Copy ⟨x, px⟩, hkd =>

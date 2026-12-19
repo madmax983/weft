@@ -2637,6 +2637,24 @@ waiter becomes the first case; `wake_sched0` takes `t.wait ≠ some .sleep ∨ W
 `sched_advance` moved after `wakeRun_sched0`. Mutation `mum` (a fired timeout does not
 add its id to `expired`). Next: U5d (with_timeout calls in `ProgFrag`).
 
+**As built (U5d, 2026-12-19).** `ProgFrag.call` has a third case, `TimeoutCall`
+(`Stack.lean`): the deadline is a `Duration` or an integer, the body is a moved closure
+local whose closures have no parameter, a body in `B` and a result that fits the
+destination, and `TmOk` holds. `Abortable` does not hold `NoTimeoutTerm` (the unwinder
+steps over a timeout mark since U5b.1), and `Waits.notTimeout` is gone. `stack_step0`
+takes `¬ AtTimeoutC` and `¬ AtTimeoutRet`; `stack_step` runs `stack_timeout_ret` (moved
+to `Perform.lean`; `CalmP.del_steady`); `task_step` runs `timeout_step` (`Timeout.lean`)
+and has a fifth outcome `Timed` (the step adds a timeout timer, `TimerAdd`). `RunN.lean`:
+`VStep` (the parts of the view that the other tasks read; `Steady.vstep`,
+`TimerAdd.vstep`), `runBase_after_vstep` and `run_after_vstep`. `Run.lean` (one task)
+takes `NoSpawn`, which now also forbids a call of `with_timeout`
+(`NoSpawn.not_timeout`). The check: `timeoutB`, `tmoSrcB`, `tmOkB` in `callB`
+(`timeoutB_sound`). Mutations `mun` (no `tmOkB`) and `muo` (no `tmoSrcB`). Yield: no
+change (545 bodies). `weftir pwhy` gives the reasons of the 22 calls: 13 have a body that
+can not abort (`TmOk` needs `AllAbort`), 9 have a closure body out of the fragment. Next:
+make `TmOk` local (only the bodies that can be on the stack of a task that calls
+`with_timeout` must abort), or a handler of `Fail` that takes the timeout.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

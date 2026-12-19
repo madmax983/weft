@@ -675,6 +675,26 @@ theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Ste
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
   ⟨h.1, hO.step' h.1 h.2.1 hs.taskFrames, h.2.2.1, h.2.2.2⟩
 
+/-- A `Return` to a timeout mark (U5a): the value goes through the mark to the frame
+that waits below it, and the timer of the mark goes (`tmDel`). -/
+theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (h0 : StackInv0 env tys B ann s) (hnc : contFrames s = []) (hO : Others s)
+    (ht : AtTimeoutRet env s) :
+    Safe (step env) s fun _ s' =>
+      ((StackInv0 env tys B ann s' ∧ ∃ id, CalmP (tmDel s id) s') ∧ OthersStep s s') ∧
+        FlowPM env tys s s' := by
+  obtain ⟨f, id, th, g, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ := ht
+  obtain ⟨f', ws, bd', hfr', hB, hb', hat, -, hc, hd, -, -, hid, -⟩ := h0
+  rw [hfr] at hfr'; cases hfr'
+  rw [hb] at hb'; cases hb'
+  obtain ⟨hw, -, hhe, -, hc'⟩ := hc
+  refine safe_mono _ s _ _ (stack_return env tys B ann hP s f g rest bd [.timeout id th]
+    (.inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩
+    (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO) ?_
+  rintro _ s' ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+  exact ⟨⟨⟨h1, id, h2⟩, h3⟩, h4⟩
+
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
 frame, or the end of an unwinding of the task. The step keeps the cells of the other
@@ -686,14 +706,22 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
-    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s) :
+    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
+    (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s') := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT
-  · by_cases hro : RootAt env tys ann s
+  · by_cases htr : AtTimeoutRet env s
+    · -- A `Return` through a timeout mark removes its timer (U5d).
+      refine safe_mono _ s _ _ (stack_timeout_ret env tys B ann hP s h0 hnf.frames hO htr) ?_
+      rintro _ s' ⟨⟨⟨h0', x, hcm⟩, hOS⟩, hpf⟩
+      have hst := hcm.del_steady
+      have hnf' : NoFresh s' := NoFresh.keep (s := tmDel s x) hnf hcm.conts
+      exact ⟨⟨.inl ⟨h0', hnf'⟩, hst⟩, others_ok hO hOS hst, hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
+    by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
       rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
       have hnf' := hnf.keep hcm.conts
@@ -712,7 +740,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         blk hblk hst sc dest n u hkd hnf.frames hO hid hfo) fun _ _ h =>
           ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_ok hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hso (hnw h0 hnf)
-      (hnsp h0 hnf)) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,

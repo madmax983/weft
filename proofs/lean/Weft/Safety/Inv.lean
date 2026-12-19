@@ -2655,6 +2655,11 @@ theorem StillD.steady {s s' : State} (h : StillD s s') : Steady s s' := by
   obtain ⟨ids, xs, hv, hf⟩ := h
   exact ⟨⟨s.scopes, ids, xs, hv, .refl _⟩, .inl hf⟩
 
+/-- `CalmP` after the removal of the timer of a timeout (a `Return` through the mark,
+U5d) is `Steady`. -/
+theorem CalmP.del_steady {s s' : State} {id : Nat} (h : CalmP (tmDel s id) s') : Steady s s' :=
+  ⟨⟨s.scopes, [id], [id], by rw [h.1, tmDel_eq]; rfl, .refl _⟩, h.2.1⟩
+
 theorem Calm.still {s s' : State} (h : Calm s s') : Still s s' := ⟨h.1, h.2.1⟩
 
 theorem Still.trans {s1 s2 s3 : State} (h1 : Still s1 s2) (h2 : Still s2 s3) : Still s1 s3 :=

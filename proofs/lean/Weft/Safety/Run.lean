@@ -414,7 +414,9 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simp at hx
         rw [hx', hst]; intro e; cases e
       · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hEn, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩ |
-          ⟨sid, sc, -, -, -, -, hsc, -, hnd⟩)
+          ⟨sid, sc, -, -, -, -, hsc, -, hnd⟩ | ⟨⟨h0, hat⟩, -⟩)
+        rotate_right
+        · exact absurd hat (hNS.not_timeout h0)
         rotate_right
         · -- With one task, a scope has no child, so a `ScopeWait` does not block.
           refine absurd (fun c hc tc htc => ?_) hnd

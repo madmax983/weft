@@ -507,24 +507,32 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hTn]
   exact Nat.lt_succ_of_le (Nat.le_trans (Nat.le_of_lt (hid p hp)) hcm1.nextId)
 
-/-- A `Return` to a timeout mark (U5a): the value goes through the mark to the frame
-that waits below it, and the timer of the mark goes (`tmDel`). -/
-theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
+
+theorem TimerAdd.conts {s s' : State} (h : TimerAdd s s') : ContsSame s s' := by
+  obtain ⟨W, ms, hW, -, -, -, -, -, hc, -⟩ := h
+  exact hW.conts.trans hc
+
+/-- A step at a call of `with_timeout` of the fragment (U5d): `stack_timeout` with the
+facts of `TimeoutCall`. -/
+theorem timeout_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (h0 : StackInv0 env tys B ann s) (hnc : contFrames s = []) (hO : Others s)
-    (ht : AtTimeoutRet env s) :
+    (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hat : AtTimeoutC env tys B ann s)
+    (hO : Others s) :
     Safe (step env) s fun _ s' =>
-      ((StackInv0 env tys B ann s' ∧ ∃ id, CalmP (tmDel s id) s') ∧ OthersStep s s') ∧
-        FlowPM env tys s s' := by
-  obtain ⟨f, id, th, g, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ := ht
-  obtain ⟨f', ws, bd', hfr', hB, hb', hat, -, hc, hd, -, -, hid, -⟩ := h0
+      (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ TimerAdd s s') ∧ OthersStep s s' := by
+  obtain ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0, hfr, hb, hblk, hst, hk, hi0, htc⟩ := hat
+  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo⟩ := h0
   rw [hfr] at hfr'; cases hfr'
   rw [hb] at hb'; cases hb'
-  obtain ⟨hw, -, hhe, -, hc'⟩ := hc
-  refine safe_mono _ s _ _ (stack_return env tys B ann hP s f g rest bd [.timeout id th]
-    (.inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩
-    (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO) ?_
-  rintro _ s' ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
-  exact ⟨⟨⟨h1, id, h2⟩, h3⟩, h4⟩
+  obtain ⟨blk', c0, i0', hblk', hc0, hi0', -⟩ := hat.pos
+  rw [hblk] at hblk'; cases hblk'
+  rw [hi0] at hi0'; cases hi0'
+  obtain ⟨d, dv, x, l, nn, k, rfl, rfl, rfl, hd', hdb, hi, hkd, hkk, hx, hxp, hfx, hfree, hux, htx,
+    hkv, hnv, hsrc, htmo⟩ := htc
+  refine safe_mono _ s _ _ (stack_timeout env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
+    hid hfo blk hblk hst c0 i0 hc0 hi0 fn ty dv x l caps nn u hk d hd' hdb hi k hkd hkk hx hxp hfx
+    hfree hux htx hkv hnv hsrc htmo hnf.frames hO) ?_
+  rintro _ s' ⟨⟨h1, h2⟩, h3⟩
+  exact ⟨⟨h1, hnf.keep h2.conts, h2⟩, h3⟩
 
 end Weft.Safety

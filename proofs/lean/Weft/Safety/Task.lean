@@ -7,6 +7,7 @@ frame and stops the task with its result.
 -/
 import Weft.Safety.Sched
 import Weft.Safety.Wait
+import Weft.Safety.Timeout
 
 namespace Weft.Safety
 
@@ -726,6 +727,13 @@ def Slept (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
   ∃ W ms t, SleepInv env tys B ann W ∧ s.tasks[s.cur]? = some t ∧
     s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W
 
+/-- A step at a call of `with_timeout` (U5d): the stack after it is of the fragment, and
+the step adds a timeout timer (`TimerAdd`). -/
+def Timed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s s' : State) : Prop :=
+  (StackInv0 env tys B ann s ∧ AtTimeoutC env tys B ann s) ∧
+    (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ TimerAdd s s') ∧ OthersStep s s'
+
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
 of the fragment again, the task has ended with no frame, or the task sleeps. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -741,7 +749,11 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s')) ∨
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
-        Slept env tys B ann s s' ∨ Waited env tys B ann s s' := by
+        Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' := by
+  by_cases htc : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTimeoutC env tys B ann s
+  · obtain ⟨⟨h0, hnf⟩, hat⟩ := htc
+    exact safe_mono _ s _ _ (timeout_step env tys B ann hP s h0 hnf hat hO) fun _ _ h =>
+      .inr (.inr (.inr (.inr ⟨⟨h0, hat⟩, h⟩)))
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
     refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hso hO) ?_
@@ -755,7 +767,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
     rintro _ s' (h | h | h)
-    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr (.inr (.inl h)))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩
     · exact .inl ⟨⟨.inr (.inr (.inr (.inr h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
@@ -803,7 +815,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
-    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩))
+    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩))
     fun _ _ h => Or.inl h
 
 end Weft.Safety

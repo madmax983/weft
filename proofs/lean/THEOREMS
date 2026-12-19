@@ -444,3 +444,8 @@ Weft.Safety.deliver_timeout
 Weft.Safety.late_ok
 Weft.Safety.unwT_step
 Weft.Safety.unwT_end
+Weft.Safety.sched_timeout
+Weft.Safety.sched_wakeN
+Weft.Safety.timeout_step
+Weft.Safety.timeoutB_sound
+Weft.Safety.TimerAdd.vstep
