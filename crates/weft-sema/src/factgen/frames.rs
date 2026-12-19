@@ -4547,6 +4547,9 @@ fn returns_without_blocks(
     false
 }
 
+/// The handlers whose clauses run each time at a node.
+type EachAt = BTreeMap<(BodyId, BlockId), Vec<HandlerId>>;
+
 /// The blocks of the handled body of handler `h`, and of the bodies in it,
 /// that run a clause of `h` each time they run (track P,
 /// [`Frames::post_maybe`]):
@@ -4566,10 +4569,7 @@ fn returns_without_blocks(
 /// body count: the work grows with their size, not with the program.
 fn sure_runs(
     p: &Program,
-    (each_at, own): (
-        &BTreeMap<(BodyId, BlockId), Vec<HandlerId>>,
-        &[(BodyId, BlockId)],
-    ),
+    (each_at, own): (&EachAt, &[(BodyId, BlockId)]),
     inner: &BTreeMap<BodyId, Vec<BodyId>>,
     h: HandlerId,
 ) -> BTreeMap<BodyId, std::collections::BTreeSet<BlockId>> {

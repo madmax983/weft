@@ -17111,9 +17111,9 @@ handled body and the bodies in it: a first version read each body of the
 program for each handler, and the shape `handlers` of
 `crates/weft-check/tests/scale.rs` (4000 handlers in one function) took
 13 s in a release build (main: 1.4 s; now 1.4 s). The test has the new shapes `post`
-(the clause changes `t` after its `resume`; 441 programs for the callees
-`work1()`, `maybe(c)`, `twice()`, `looped()`, `in_handle()`, `in_block(c)`
-and `if c { solo() }`) and `direct` (`if c { solo() }`, 63 programs).
+(the clause changes `t` after its `resume`; 504 programs for the callees
+`work1()`, `maybe(c)`, `twice()`, `looped()`, `in_handle()`, `in_block(c)`,
+`in_scope()` and `if c { solo() }`) and `direct` (`if c { solo() }`, 63 programs).
 Program 273 has the cases `post_moves` (clean), `post_maybe_moves` (W0601)
 and `post_twice_moves` (W0302).
 
@@ -17206,9 +17206,9 @@ a moved value (W0302); the oracle does not see these faults. The column
 
 Of the 618 false positives of main, 480 were not by design; 119 stay. The
 table counts only the programs of main and the `Raw` programs. The `post`
-and `direct` programs (504) have 38 false positives: 33 by design, 5 other
+and `direct` programs (567) have 43 false positives: 38 by design, 5 other
 (a count that is not sure: `twice()`, `looped()` with a value that was
-`None`). The test has 5040 programs, 458 false positives, 0 holes. What
+`None`). The test has 5103 programs, 463 false positives, 0 holes. What
 stays:
 
 - `seqparam`: the callee runs a function value that performs `two`. The
