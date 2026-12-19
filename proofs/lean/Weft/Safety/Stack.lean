@@ -195,6 +195,21 @@ def failEff (env : Env) : Option EffectId :=
   (List.range env.tys.effects.size).find? fun e =>
     (env.tys.effects[e]?.map (·.identity)) == some "Fail"
 
+/-- The operation `fail` of effect `e`, as `failWith` finds it. -/
+def failOp (env : Env) (e : EffectId) : OpIdx :=
+  ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "fail"))).getD 0
+
+/-- The handlers of `Fail` can take the `fail` of a timeout (U5e): the operation `fail`
+is not `multi`, and each clause of it in a handler of the program is a clause body of `B`
+with one parameter of a text that can not `resume` (`RetAbort`). -/
+def TmH (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
+  ∀ e, failEff env = some e → ∃ d od, env.tys.effects[e]? = some d ∧
+    d.ops[failOp env e]? = some od ∧ od.multi = false ∧
+    ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
+      hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = failOp env e →
+      ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
+        (parsOf cbb).map (kindOf tys cbb) = [some VTy.str] ∧ RetAbort env tys B cbb
+
 /-- A `with_timeout` of the fragment (U5): each body of `B` can abort, and the `fail` of
 `Fail` after a timeout goes to the root handler (no handler of the program takes it). -/
 def TmOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=

@@ -2705,6 +2705,17 @@ the same runs when the ids are distinct (`diff-run` 164/164). `LateFire` has the
 fact: no mark of the live frames below the unwinding has an expired id
 (`outerMark_some`, `outerMark_none`).
 
+**As built (U5e part 3, 2026-12-19).** `unwTH_end` (`Perform.lean`): with no handler
+of the `fail` on the frames, it is `unwT_end`. With a handler, `failWith` runs the
+clause (`run_perform`, `clause_entry`), and the new state has `FreshInv` with the
+timeout case of the parked frame. The `checkInterrupt` after `failWith` can not fire:
+`UnwTH` has a last conjunct (no mark with an expired id in the live frames below the
+unwinding; `unwTH_step` keeps it by `StillD.exp`), and `LateFire` would need such a
+mark. `TmH` (`Stack.lean`) is the condition on the clauses of the `fail` operation
+(`failOp`): a body of `B` with `ClauseOk`, one parameter of the kind of a text, and
+`RetAbort`. `UnwT` and `UnwTS` say "no handler of the `fail` operation" with `failOp`.
+Not yet used: part 4 adds the `StackInv` case and the fire sites.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

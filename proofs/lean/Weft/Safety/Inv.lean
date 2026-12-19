@@ -2639,6 +2639,15 @@ def StillD (s s' : State) : Prop := ∃ ids xs, Still (tmDels s ids xs) s'
 theorem Still.d {s s' : State} (h : Still s s') : StillD s s' :=
   ⟨[], [], by rw [Still, schedView_dels_nil]; exact h⟩
 
+/-- After a `StillD` step each expired id was an expired id before it. -/
+theorem StillD.exp {s s' : State} (h : StillD s s') : ∀ x ∈ s'.expired, x ∈ s.expired := by
+  obtain ⟨ids, xs, hv, -⟩ := h
+  intro x hx
+  have e : s'.expired = (tmDels s ids xs).expired := by
+    simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.2.2.2.2.2.2.2
+  rw [e] at hx
+  exact (List.mem_filter.mp hx).1
+
 theorem StillD.flow {s s' : State} (h : StillD s s') : s'.flow = s.flow := by
   obtain ⟨ids, xs, -, hf⟩ := h; exact hf
 

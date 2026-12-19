@@ -151,7 +151,7 @@ below the mark, with `fail("timeout")` with the handlers `h` of the mark after i
 body of the fragment can abort, and no handler of `rest` takes `fail` of `Fail`. -/
 def UnwT (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) : Prop :=
   ∃ h rest, UnwInvR env (.fail "timeout" h) rest s ∧ s.kept.size ≤ s.heap.size ∧
-    TmOk env tys B ∧ (∀ e op, failEff env = some e → findH rest e op h = none) ∧ rest ≠ []
+    TmOk env tys B ∧ (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ rest ≠ []
 
 theorem filter_bne_eq (l : List Nat) (id : Nat) :
     l.filter (· != id) = l.filter fun x => ![id].contains x := by
@@ -189,7 +189,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   simp only [abortedState, List.cons.injEq, SFrame.unwind.injEq] at hA
   obtain ⟨⟨rfl, -, -, -, -⟩, -⟩ := hA
   have hcm1 : Calm s s1 := hft.2.2.2.1
-  refine ⟨⟨⟨h, rest, ⟨_, .inl ⟨false, rfl, ?_⟩⟩, hks, htm, fun e op he => ?_,
+  refine ⟨⟨⟨h, rest, ⟨_, .inl ⟨false, rfl, ?_⟩⟩, hks, htm, fun e he => ?_,
     by rw [hrest]; simp⟩, ?_⟩, ?_, ?_, ?_⟩
   · have e : x :: pre ++ [SFrame.timeout id h] ++ rest =
         (SFrame.code { f with pending := p } :: ws) ++ [] := by
@@ -198,7 +198,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact framesU_congr hFU rfl rfl rfl rfl rfl rfl
   · obtain ⟨d, -, -, -, hn⟩ := htm.2 e he
     rw [hrest, hhg]
-    exact findH_noHandler hcf e op g hn
+    exact findH_noHandler hcf e (failOp env e) g hn
   · have hv := hst.1
     simp only [schedView, abortedState, Prod.mk.injEq] at hv
     refine ⟨[], [id], ?_, by show s1.flow = s.flow; exact hcm1.2.1⟩
@@ -271,7 +271,8 @@ def UnwTH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
   ∃ (g : Frame) (fs : List SFrame) (b : BodyId),
     UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s ∧ Waits env tys B ann s g fs b ∧
     AtTimeout env g ∧ Chain env tys B ann s g.body g.henv fs ∧ (∀ p ∈ g.henv, p.2 < s.nextId) ∧
-    s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys
+    s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys ∧
+    ∀ z ∈ s.expired, ∀ th, SFrame.timeout z th ∉ (SFrame.code g :: fs).takeWhile (fun w => !isUnwind w)
 
 /-- A step of the unwinding of `UnwTH` that is not at its end: no UB, and `UnwTH` holds
 after it (U5e). -/
@@ -280,7 +281,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (he : ¬ UnwTEnd s) :
     Safe (step env) s fun _ s' =>
       (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, hid, hks, htm, hty⟩ := h
+  obtain ⟨g, fs, b, hU, hW, hat, hC, hid, hks, htm, hty, hnl⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" g.henv) (.code g :: fs) s hU
     fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
@@ -298,7 +299,8 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   refine ⟨⟨⟨g, fs, b, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct hS.scopesLe, hat, ?_,
-    fun p hp => by rw [hnid]; exact hid p hp, hks', htm, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
+    fun p hp => by rw [hnid]; exact hid p hp, hks', htm, hty,
+    fun z hz => hnl z (hS.exp z hz)⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun _ _ _ _ _ => linKeepAt_of_eq hlins) hct (by rw [hnid]; exact Nat.le_refl _)
@@ -396,7 +398,8 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       simp only [failEff] at hfe
       simp only [hfe]
       obtain ⟨d, hd, hstd, hn, -⟩ := htm.2 e hfe'
-      have hf0 : ∀ op, findH S0.frames e op hh = none := fun op => hfh e op hfe'
+      have hf0 : findH S0.frames e (failOp env e) hh = none := hfh e hfe'
+      unfold failOp at hf0
       unfold perform findHandler
       simp only [Safe, run_bind, run_get, run_pure, hf0]
       exact safe_rootOp_fail env e _ [.str "timeout"] [.str] S0 d t hd hstd hn ht ⟨trivial, trivial⟩ rfl _

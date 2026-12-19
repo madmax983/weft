@@ -113,7 +113,7 @@ def UnwInvRS (env : Env) (after : After) (rest : List SFrame) (s : State) : Prop
 after a timeout. -/
 def UnwTS (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) : Prop :=
   ∃ h rest, UnwInvRS env (.fail "timeout" h) rest s ∧ TmOk env tys B ∧
-    (∀ e op, failEff env = some e → findH rest e op h = none) ∧ rest ≠ []
+    (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ rest ≠ []
 
 theorem UnwT.toS {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State} (h : UnwT env tys B s) :
     UnwTS env tys B s := by
