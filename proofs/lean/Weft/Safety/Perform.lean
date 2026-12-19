@@ -732,6 +732,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · -- An expired timeout fires after the resume (U5b.2a).
         have hO4 := others_ok hO h.1.2 h.1.1.2
         have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
+          (Nat.le_of_eq hL.nextId.symm)
         obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
         obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
         exact ⟨⟨.inr (.inr (.inr (.inr hT))), h.1.1.2.trans hst.steady⟩,

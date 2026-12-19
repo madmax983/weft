@@ -1521,23 +1521,31 @@ def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ 
 or of a continuation before the step, and an id that goes from `expired` is the id of
 such a mark. So the step does not touch the timeout marks of the other tasks. -/
 def MarkFrom (s s' : State) : Prop :=
-  ∀ x, x < s.nextId → (TmIn x (s'.frames ++ contFrames s') → TmIn x (s.frames ++ contFrames s)) ∧
-    (x ∈ s.expired → x ∉ s'.expired → TmIn x (s.frames ++ contFrames s))
+  ∀ x, (TmIn x (s'.frames ++ contFrames s') →
+      TmIn x (s.frames ++ contFrames s) ∨ (s.nextId ≤ x ∧ x < s'.nextId)) ∧
+    (x < s.nextId → x ∈ s.expired → x ∉ s'.expired → TmIn x (s.frames ++ contFrames s))
 
 /-- What a step of the current task gives to the other tasks. -/
 def OthersStep (s s' : State) : Prop :=
   OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s' ∧ MarkFrom s s'
 
-theorem MarkFrom.refl (s : State) : MarkFrom s s := fun _ _ => ⟨id, fun h h' => absurd h h'⟩
+theorem MarkFrom.refl (s : State) : MarkFrom s s := fun _ => ⟨.inl, fun _ h h' => absurd h h'⟩
 
 theorem MarkFrom.trans {s1 s2 s3 : State} (h1 : MarkFrom s1 s2) (h2 : MarkFrom s2 s3)
-    (hn : s1.nextId ≤ s2.nextId) : MarkFrom s1 s3 := by
-  intro x hx
-  have hx2 : x < s2.nextId := Nat.lt_of_lt_of_le hx hn
-  refine ⟨fun h => (h1 x hx).1 ((h2 x hx2).1 h), fun he hn3 => ?_⟩
+    (hn : s1.nextId ≤ s2.nextId) (hn' : s2.nextId ≤ s3.nextId) : MarkFrom s1 s3 := by
+  intro x
+  have hm2 : TmIn x (s2.frames ++ contFrames s2) →
+      TmIn x (s1.frames ++ contFrames s1) ∨ (s1.nextId ≤ x ∧ x < s3.nextId) := fun h =>
+    ((h1 x).1 h).imp id fun ⟨a, b⟩ => ⟨a, Nat.lt_of_lt_of_le b hn'⟩
+  refine ⟨fun h => ?_, fun hx he hn3 => ?_⟩
+  · rcases (h2 x).1 h with h | ⟨a, b⟩
+    · exact hm2 h
+    · exact .inr ⟨Nat.le_trans hn a, b⟩
   by_cases he2 : x ∈ s2.expired
-  · exact (h1 x hx).1 ((h2 x hx2).2 he2 hn3)
-  · exact (h1 x hx).2 he he2
+  · rcases hm2 ((h2 x).2 (Nat.lt_of_lt_of_le hx hn) he2 hn3) with h | ⟨a, -⟩
+    · exact h
+    · exact absurd hx (Nat.not_lt.mpr a)
+  · exact (h1 x).2 hx he he2
 
 theorem CalmP.expired {s s' : State} (h : CalmP s s') : s'.expired = s.expired :=
   congrArg (fun v => v.2.2.2.2.2.2.2.2) h.1
@@ -1549,13 +1557,13 @@ theorem Calm.expired {s s' : State} (h : Calm s s') : s'.expired = s.expired :=
 for its own marks. -/
 theorem markFrom_of {s s' : State}
     (hm : ∀ x th, SFrame.timeout x th ∈ flatU (s'.frames ++ contFrames s') →
-      SFrame.timeout x th ∈ flatU (s.frames ++ contFrames s) ∨ s.nextId ≤ x)
+      SFrame.timeout x th ∈ flatU (s.frames ++ contFrames s) ∨ (s.nextId ≤ x ∧ x < s'.nextId))
     (he : ∀ x ∈ s.expired, x ∈ s'.expired ∨ TmIn x (s.frames ++ contFrames s)) : MarkFrom s s' := by
-  intro x hx
-  refine ⟨fun ⟨th, h⟩ => ?_, fun h1 h2 => (he x h1).resolve_left h2⟩
+  intro x
+  refine ⟨fun ⟨th, h⟩ => ?_, fun _ h1 h2 => (he x h1).resolve_left h2⟩
   rcases hm x th h with h | h
-  · exact ⟨th, h⟩
-  · exact absurd hx (Nat.not_lt.mpr h)
+  · exact .inl ⟨th, h⟩
+  · exact .inr h
 
 /-- A frame that is no timeout mark and no unwinding. -/
 def noTm : SFrame → Bool
@@ -1678,7 +1686,7 @@ theorem markFrom_push {s s' : State} {f g G : Frame} {ws : List SFrame}
 top code frame and a new code frame keeps the old timeout marks. -/
 theorem markFrom_mark {s s' : State} {f g G : Frame} {ws : List SFrame} {id : Nat} {h : HEnv}
     (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = .code G :: .timeout id h :: .code g :: ws)
-    (hid : s.nextId ≤ id)
+    (hid : s.nextId ≤ id) (hid' : id < s'.nextId)
     (hc : contFrames s' = contFrames s) (he : s'.expired = s.expired) : MarkFrom s s' := by
   have hin : ∀ w, w ∈ ws ++ contFrames s → w ∈ s.frames ++ contFrames s := fun w hw => by
     rw [hfr]; exact List.mem_cons_of_mem _ hw
@@ -1688,7 +1696,7 @@ theorem markFrom_mark {s s' : State} {f g G : Frame} {ws : List SFrame} {id : Na
   · simp only [List.cons_append, List.mem_cons] at hm
     rcases hm with hm | hm | hm | hm
     · cases hm
-    · cases hm; exact .inr hid
+    · cases hm; exact .inr ⟨hid, hid'⟩
     · cases hm
     · exact .inl (mem_flatU.mpr (.inl (hin _ hm)))
   · simp only [List.cons_append, List.mem_cons] at hu
@@ -4070,6 +4078,9 @@ def LateFire (s s' : State) : Prop :=
 
 /-- A fire of a timeout keeps the timeout marks: the mark and the frames above it go into
 the new unwinding, and the id that goes from `expired` is the id of the mark (U5b.2b). -/
+theorem LateFire.nextId {s s' : State} (h : LateFire s s') : s'.nextId = s.nextId := by
+  obtain ⟨_, _, _, _, -, -, -, rfl⟩ := h; rfl
+
 theorem markFrom_late {s s' : State} (h : LateFire s s') : MarkFrom s s' := by
   obtain ⟨id, th, pre, rest, hfr, -, -, rfl⟩ := h
   have hin : ∀ w, w ∈ pre ++ [SFrame.timeout id th] → w ∈ flatU (s.frames ++ contFrames s) := by

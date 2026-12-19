@@ -172,6 +172,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hL : LateFire { s1 with frames := .code { f with pending := p } :: ws } S') :
     (UnwT env tys B S' ∧ StillD s S') ∧ OthersStep s S' := by
   have hmL := markFrom_late hL
+  have hLn := hL.nextId
   obtain ⟨id, h, pre, rest, hSf, -, -, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
   · simp at hSf
@@ -215,7 +216,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [hcm1.conts.frames, hnf.frames] at hw'
       cases hw'
   · refine ⟨hos.2.2.1, MarkFrom.trans (s2 := { s1 with frames := .code { f with pending := p } :: ws })
-      (markFrom_top hfr rfl hcm1.conts.frames hcm1.expired) hmL hcm1.2.2.2⟩
+      (markFrom_top hfr rfl hcm1.conts.frames hcm1.expired) hmL hcm1.2.2.2 (Nat.le_of_eq hLn.symm)⟩
 
 /-- A timeout that fires before a step of the top frame changes the state (U5b). -/
 theorem late_here {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -442,7 +443,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hOK : OthersKept s s2 := hOS.1
     have hBG : BgKeep s s2 := hOS.2.2.1
     have hMF : MarkFrom s s2 := by
-      refine MarkFrom.trans (s2 := { s with frames := .code g :: fs' }) ?_ hOS.2.2.2 (Nat.le_refl _)
+      refine MarkFrom.trans (s2 := { s with frames := .code g :: fs' }) ?_ hOS.2.2.2 (Nat.le_refl _) hOS.2.2.1.2.2.1
       refine markFrom_sub (fun w hw => .inr ?_) (fun x hx => .inl hx)
       rcases List.mem_append.mp hw with hw | hw
       · exact List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
@@ -470,7 +471,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         rintro _ s4 (⟨-, rfl⟩ | ⟨-, hL⟩)
         · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩
         · -- An expired timeout fires (U5b).
-          have hML := hMF.trans (markFrom_late hL) hBG.2.2.1
+          have hML := hMF.trans (markFrom_late hL) hBG.2.2.1 (Nat.le_of_eq hL.nextId.symm)
           obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h0 hnf2 hO2 hL
           have hne : s.expired ≠ [] := by
             obtain ⟨_, _, _, _, -, -, hid, -⟩ := hL
@@ -483,7 +484,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         rintro _ _ rfl
         obtain ⟨⟨hU, hst⟩, hOS'⟩ := abort_inv0 hP (hca hcn) h0 hnf2 hO2 .cancelled
         exact .inr (.inl ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG,
-          hMF.trans hOS'.2.2.2 hBG.2.2.1⟩)
+          hMF.trans hOS'.2.2.2 hBG.2.2.1 hOS'.2.2.1.2.2.1⟩)
     · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t

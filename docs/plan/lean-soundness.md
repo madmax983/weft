@@ -2587,8 +2587,19 @@ takes out of `expired` only its own ids. Each stack step shows it with `markFrom
 `markFrom_push`, `markFrom_push3`, `markFrom_mark` (the `with_timeout` call),
 `markFrom_pop` (a step of an unwinding), `markFrom_sub`, `markFrom_flat` and
 `markFrom_late` (a fire). `MarkFrom.trans` joins two steps. Mutation `mui` (a new mark
-with an old id). Part 2 (next): the scheduler invariant that the marks of the stacks
-that do not run have ids less than `nextId` and not in the running stack.
+with an old id). `MarkFrom` also says that a new mark has an id less than `nextId`
+after the step.
+
+**As built (U5b.2b part 2, 2026-12-19).** `MarkSep s` (`Switch.lean`) is the third part
+of `Sep`: each timeout mark of a stack or of a continuation has an id less than
+`nextId`, two stacks have no id in common, and a stack that does not run has no id in
+common with a continuation. `MarkSep.not_run`: after a step of the running task, a mark
+of a stack that does not run is no mark of the running stack. `MarkSep.step` (in
+`Sep.step`, which now takes `MarkFrom` and `nextId ≤`), `MarkSep.of_eq` (views),
+`MarkSep.of_stacks` (a switch with no continuation), `MarkSep.of_new` (a spawn) and
+`markSep_none` (the start: `sched_start` takes a stack with no mark). Mutation `muj`
+(no bound on the ids). Next, U5b.2c uses `MarkSep.not_run` with `MarkFrom` to keep the
+expired id of a task that a timeout woke.
 
 ### 4.5 Keeping the two models in step
 
