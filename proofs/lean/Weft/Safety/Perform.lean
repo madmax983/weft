@@ -667,14 +667,14 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
-    (hex : s.expired = []) (hso : ScopesOk s)
+    (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
-          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B)) := by
+          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s') := by
   rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT
   · by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
@@ -708,9 +708,16 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     -- At the end of its entry block the clause frame is at the `resume` or at a `Return`.
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
-    · exact safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hex hk0 hR)
-        fun _ _ h => ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
+    · refine safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR) ?_
+      rintro _ s' ⟨s4, h, rfl | hL⟩
+      · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
+      · -- An expired timeout fires after the resume (U5b.2a).
+        have hO4 := others_ok hO h.1.2 h.1.1.2
+        obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
+        obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
+        exact ⟨⟨.inr (.inr (.inr (.inr hT))), h.1.1.2.trans hst.steady⟩,
+          ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2⟩, .inr (.inr (.inr hT))⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
         fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
@@ -722,12 +729,12 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hso) ?_
       rintro _ _ (h | h | h)
       rotate_right
-      · -- No timeout fires here while no timeout has expired (U5b; see the plan doc).
-        exact absurd hex h.2
+      · -- An expired timeout fires after the end of the unwinding (U5b.2a).
+        exact ⟨⟨.inr (.inr (.inr (.inr h.1.1.1))), h.1.1.2⟩, h.1.2, .inr (.inr (.inr h.1.1.1))⟩
       · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1⟩,
           .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).
-        exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr ⟨h.1, h.2.1.1⟩)⟩
+        exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr (.inl ⟨h.1, h.2.1.1⟩))⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2⟩,

@@ -2532,8 +2532,8 @@ program. `Late.lean`: `UnwT` (the fifth case of `StackInv`), `late_ok`, `late_he
 `late_inv0` (a fire gives `UnwT` and `StillD`), `unwT_step`, `unwT_end` (`failWith`
 goes to the root handler: the task aborts, `UnwF`). `sleep_step`, `wait_step` and
 `join_step` take no `expired = []`: each has a third outcome, the fire. `unwD_end`
-has the fire too, but with `s.expired ≠ []`; `stack_step` and `stack_resume` still take
-`expired = []` (see U5b.2a).
+has the fire too, but with `s.expired ≠ []`; `stack_step` and `stack_resume` took
+`expired = []` until U5b.2a.
 
 **Design of U5b.2 (2026-12-19).** The scheduler keeps `expired = []` (`SchedN`,
 `RunBase`, `One`) while `ProgFrag` has no call of `with_timeout`: no timeout timer
@@ -2563,6 +2563,21 @@ exists (`TmInv.wake`). The scheduler work for U5d:
   whose id is in `expired` (kept by U5b.2b). Its quantum starts with the fire
   (`late_sleep` for `SleepInv0`, `late_inv0` for the others). A wake timer of a sleep
   that the timeout woke is old (`waitSeq`), as for a scope wait.
+
+**As built (U5b.2a, 2026-12-19).** Part 1: `flatU` (`Bufs.lean`) in `taskFrames` and in
+`Sep`; `IsCellF`, `OwnInvF` and `OthersF` (`Switch.lean`) are `IsCell`, `OwnInv` and
+`Others` of the state with the frames `flatU s.frames`. `IsCell` itself does not change:
+the running stack keeps its cells as before. Part 2: `Sched.lean` has `FramesUS`,
+`UnwInvRS` and `UnwTS` (the stored form of `UnwT`: `FramesU` without `own`, `nf` and
+`ot`), `UnwTS.toT` (it gives back those parts from `OwnInvF`, `NoFresh` and `OthersF`),
+`unwTS_sw` (the frame rule), and the sixth case of `TaskSt` (`ready`, not suspended,
+`wake = none`, `UnwTS`). `SchedN.own` is `OwnInvF`. `RunInv.fl` has a third case
+(`preempt` with `UnwT`), `sched_preempt` takes a stack of either kind, and
+`startQuantumN` starts the new case with `UnwT` (`checkInterrupt` does nothing with an
+unwinding on top). `stack_resume` gives the state before `lateTimeout` and the fire;
+`stack_step`, `stack_resume` and `task_step` take no `expired = []`: the flow conjunct
+has a fourth case `UnwT`. Mutation `muh` (`UnwTS` without `TmOk`). The scheduler still
+keeps `expired = []` in `SchedN` and `RunBase` until U5b.2c.
 
 ### 4.5 Keeping the two models in step
 

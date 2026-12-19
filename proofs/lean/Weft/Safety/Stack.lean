@@ -4121,14 +4121,14 @@ theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} (hk : ¬ ClauseD
 and goes on at its next block. After it no continuation is fresh. -/
 theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (hs : FreshInv env tys B ann s) (hO : Others s) (hex : s.expired = [])
+    (hs : FreshInv env tys B ann s) (hO : Others s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
-    Safe (step env) s fun _ s' =>
-      (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Steady s s') ∧ OthersStep s s') ∧
-        PreMoveS env tys s' := by
+    Safe (step env) s fun _ s' => ∃ s4,
+      ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
+        PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hid0, hcl0⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
@@ -4522,12 +4522,10 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
-  refine safe_bind _ _ s4 _ _ (safe_lateTimeout s4 ?_) ?_
-  · have e4 := congrArg (fun v => v.2.2.2.2.2.2.2.2) (hcm.1.trans (h3sv.trans _hcm1.1))
-    exact e4.trans hex
-  intro _ s5 e5
-  refine safe_pure _ _ _ ?_
-  rw [e5]
+  -- After the value goes to the frame, an expired timeout can fire (U5b.2a).
+  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutF s4) ?_
+  intro _ s5 h5
+  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2) (fun h => h.2)⟩
   have h3 := inv_move (s' := s4)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)
