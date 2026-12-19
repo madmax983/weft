@@ -2276,6 +2276,42 @@ each cell stay the same (`own_bufStore` with `ownD_tree_swap`, `SameOrFlat`).
 Mutations m10og, m10oh, m10oi. 426 theorems. Yield: 816 scalar / 542 program (193
 with a call).
 
+### 4.4r Plan: the general unwinder (stage U)
+
+Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show
+that `Fail`, `with_timeout` and cancel all stop at one limit: an abort (`FailOk`,
+`RetAbort`) needs `AllAbort`, so each body of the program set must be `Abortable`
+(light cleanup blocks, only plain locals, no `Scope` terminator). Upper bounds of the
+program fragment (now 542):
+
+| Change | Program fragment |
+| --- | --- |
+| `Abortable` with any locals (drop of `Vec`, owning, closure values in an unwinding) | 548 |
+| also any cleanup blocks, and `perform` of `Fail` when the program has `Fail` handlers | 552 |
+| also `Scope` terminators in bodies that can unwind (cancel of the children) | 577 |
+
+Then `with_timeout` (22 bodies stop at it) and `sim.run` (18) build on this.
+
+Steps:
+
+- U1. Cells with `Vec`, owning and closure values in an unwinding. `unwindFrame` takes
+  the linear parts out of each cell value (`extractLinear`), drops the rest and frees the
+  cell. `FramesU` keeps `OwnInv` of the frames, so the drop of the buffers of a cell is
+  the drop of `endFrame` at a `Return` (`own_store_drop`, `dropBufs`). `Abortable` does
+  not need plain locals; a cell value has no linear id (task handles stay out).
+- U2. Other statements in cleanup blocks (as the trials show they are needed).
+- U3. `perform` of `Fail` with handlers of the program: as an operation of a user
+  effect, each clause of `fail` is `ClauseOk` with `RetAbort`; when no handler takes it,
+  the task aborts (`safe_rootOp_fail`). `FailOk` loses "no handler of `Fail`".
+- U4. A `Scope` frame in an unwinding: `unwindStep` cancels the children of the scopes
+  of the frames (prepass), and blocks until they are done (`block (.children ...)`);
+  liveness as for `ScopeWait`.
+- U5. `with_timeout`: a `timeout` mark in `Chain`, the timer of the deadline, `expired`,
+  and `lateTimeout`, which starts an unwinding to the mark that ends with `failWith`
+  (U3 from the frame below the mark).
+- U6. Cancel of a task (`abortTask .cancelled`) and the failure of a child of a scope
+  (`scopeFailUnwind`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
