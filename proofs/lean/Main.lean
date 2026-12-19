@@ -366,6 +366,12 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                 | .Copy q | .Move q => s!" of type {tyName tys bd q.local}"
                 | _ => "")
               | none => ""
+            | .Assign p (.Ref q) =>
+              s!" {(repr q.proj).pretty} dst {tyName tys bd p.local} rk {(repr (Weft.Safety.refKindOf tys bd p.local)).pretty} vr {(repr (Weft.Safety.vrefOf tys bd p.local)).pretty} src {tyName tys bd q.local} k {(repr (Weft.Safety.kindOf tys bd q.local)).pretty} has {i.has q.local} tgt {((Weft.Safety.targets tys bd).getD p.local []).contains q.local}"
+            | .Assign _ (.Iter (.Range _ _)) => " range"
+            | .Assign _ (.Iter (.Elems q)) => s!" elems {(repr q.proj).pretty} of {tyName tys bd q.local}"
+            | .Bounds p o =>
+              s!" {(repr p.proj).pretty} of {tyName tys bd p.local} vec {(repr (Weft.Safety.vecOf tys bd p.local)).pretty} vref {(repr (Weft.Safety.vrefOf tys bd p.local)).pretty} has {i.has p.local} idx {(repr (Weft.Safety.opKindM tys bd i o)).pretty}"
             | _ => ""
           let up := match st with
             | .Assign p _ | .Consume p => p.proj.isEmpty && Weft.Safety.upvarL bd p.local
