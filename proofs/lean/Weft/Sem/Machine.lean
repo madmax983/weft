@@ -2500,10 +2500,10 @@ def startQuantum (env : Env) (t : Nat) : M Unit := do
   setTask t fun x => { x with st := .running }
   let task ← taskOf t
   if task.suspended then
-    setTask t fun x => { x with suspended := false }
+    -- The wake value goes away also when an interrupt starts an unwinding.
+    setTask t fun x => { x with suspended := false, wake := none }
     if !(← checkInterrupt) then
       if let some v := task.wake then
-        setTask t fun x => { x with wake := none }
         deliver env v
 
 /-- One round of a quantum of task `t`: a step, or the end of the quantum (`true`).

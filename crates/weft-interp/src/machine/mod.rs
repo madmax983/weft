@@ -1041,9 +1041,12 @@ impl<'r, 'a> Machine<'r, 'a> {
         let mut flow = Flow::Continue;
         if self.tasks[t].suspended {
             self.tasks[t].suspended = false;
+            // The wake value goes away also when an interrupt starts an unwinding:
+            // a value that stays would go to a later suspension point.
+            let wake = self.tasks[t].wake.take();
             if let Some(f) = self.check_interrupt() {
                 flow = f;
-            } else if let Some(v) = self.tasks[t].wake.take() {
+            } else if let Some(v) = wake {
                 flow = self.deliver(v)?;
             }
         }

@@ -2601,6 +2601,22 @@ of a stack that does not run is no mark of the running stack. `MarkSep.step` (in
 (no bound on the ids). Next, U5b.2c uses `MarkSep.not_run` with `MarkFrom` to keep the
 expired id of a task that a timeout woke.
 
+**As built (U5b.2c part 1, 2026-12-19).** `SchedN`, `SchedN0` and `RunBase` do not hold
+`expired = []`. At the start of a quantum of a suspended task (a new task, a woken
+waiter, a woken sleeper), `checkInterrupt` can fire a timeout: `startQuantumN` uses
+`safe_checkInterruptF`, and the fire gives `UnwT` (`late_inv0`, and `late_sleep` in
+`Sleep.lean` for a sleeper). This found a bug in the machine and in `weft-interp`: when
+an interrupt started an unwinding at the start of a quantum, the wake value stayed in
+the task record, and a later wake with no value (a wake of a `join` or a scope wait)
+gave that old value to the frame that waits. Program
+`crates/weft-interp/tests/programs/stale_wake.wf`: a clock advance fires the timer of
+a sleep and then the deadline; after the timeout, `c.join()` got the unit, and the
+run stopped with "this value has no method `join`". The fix (both machines): the start
+of a quantum takes the wake value before `checkInterrupt`. `diff-run` cannot run the
+program (the Lean machine has no `sim.clock.advance`); the interpreter test runs it.
+Next (part 2): timeout timers in `TmInv`, the wake of a blocked task by a timeout, and
+a `TaskSt` case for a sleeper that a timeout woke (it must fire, by `MarkSep`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

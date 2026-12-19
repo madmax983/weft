@@ -564,7 +564,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
       run_modify, ht, modify_one, get0_one, hsus, h2, Bool.false_and, hexp,
       List.isEmpty_nil, Bool.false_eq_true]
     rw [List.findSome?_eq_none_iff.mpr ?_]
-    · simp only [run_pure, Bool.not_false, ↓reduceIte, h3, run_bind, run_modify, modify_one]
+    · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
       congr 1
       simp only [S2, t2, hcur, hexp, h2]
     · intro x hx

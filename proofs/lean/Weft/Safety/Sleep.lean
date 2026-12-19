@@ -294,6 +294,17 @@ def SleepInv0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = []
 
+/-- A timeout that fires on the stack of a task that sleeps (at the start of its quantum,
+U5b.2c) starts the unwinding after the timeout. -/
+theorem late_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
+    {s : State} (h : SleepInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) {S' : State}
+    (hL : LateFire s S') :
+    (UnwT env tys B S' ∧ StillD s S') ∧ OthersStep s S' := by
+  obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, -, -, -, -, -, -, -, -, -,
+    hinv, hc, hd, -, -, -, hfo⟩ := h
+  exact late_here hP hfr hB hb hr hfo hc hd hnf hO hinv hL
+
 /-- The stack while the task sleeps, with no fresh continuation. -/
 def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
