@@ -150,8 +150,10 @@ use weft_sema::Options;
 /// of a callee that performs in a handled body brought in 8 more. Its cases
 /// of the order of the operations at a call and of callees that do not
 /// return brought in 28 more. Its cases of new values at a run node and of
-/// code of a clause after its `resume` brought in 20 more.
-const BORROWING_BODIES: usize = 5164;
+/// code of a clause after its `resume` brought in 20 more. Its cases of a
+/// clause that gives `t` an empty value or a new value of a value that was
+/// `None` or moved brought in 8 more.
+const BORROWING_BODIES: usize = 5172;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -193,8 +195,13 @@ const BORROWING_BODIES: usize = 5164;
 /// performs in a handled body 7 more, and its cases of the order of the
 /// operations at a call and of callees that do not return 23 more, and its
 /// cases of new values at a run node and of code of a clause after its
-/// `resume` 18 more.
-const EFFECTS_BODIES: usize = 5360;
+/// `resume` 18 more. The end of a value with no move at a node of the
+/// normal path (`unwound_at`), an overwrite in another body, a value of a
+/// frame around that a handled body only binds, and an edge that acquires
+/// a value that is live at the join on another path brought in 4 more, and
+/// the cases of program 273 of a clause that gives `t` an empty value or a
+/// new value of a value that was `None` or moved 8 more.
+const EFFECTS_BODIES: usize = 5372;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -292,7 +299,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// and 23 more with its cases of the order of the operations at a call and
 /// of callees that do not return, and 18 more with its cases of new values
 /// at a run node and of code of a clause after its `resume`.
-const PROVED_BODIES: usize = 4881;
+/// The end of a value with no move at a node of the normal path and the
+/// other changes of the effects mirror brought in 4 more, and the cases of
+/// program 273 of a clause that gives `t` an empty value or a new value of
+/// a value that was `None` or moved 8 more (as for `EFFECTS_BODIES`).
+const PROVED_BODIES: usize = 4893;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -349,8 +360,10 @@ const PROVED_BODIES: usize = 4881;
 /// of a callee that performs in a handled body, and ten more of its cases
 /// of the order of the operations at a call and of callees that do not
 /// return, and four more of its cases of new values at a run node and of
-/// code of a clause after its `resume`).
-const PROVED_FUNCTIONS: usize = 2415;
+/// code of a clause after its `resume`, and four more of its cases of a
+/// clause that gives `t` an empty value or a new value of a value that was
+/// `None` or moved).
+const PROVED_FUNCTIONS: usize = 2419;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1172,4 +1185,26 @@ fn a_clause_that_a_multi_resume_runs_again_keeps_its_nodes() {
         ["an edge into the body from nodes that invalidate its references"],
         "{p:?}"
     );
+}
+
+/// A linear value that is live at a join on one path only: the variable
+/// holds `None` on the other path (`live_linear` is a may analysis). The
+/// checker accepts the function. Before, the effects mirror rejected it (a
+/// disagreement): the state of the slot was not the same on the two edges
+/// into the join. The edge from the empty path acquires the value now.
+#[test]
+fn a_linear_value_live_on_one_path_into_a_join_gets_the_effects_proof() {
+    let src = "linear struct Tx { id: u64 }\n\
+        on abort = rollback\n\
+        fn rollback(tx: Tx) { let Tx(i) = tx }\n\
+        fn begin(n: u64) -> Tx { Tx { id: n } }\n\
+        fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }\n\
+        fn maybe_new(c: bool) {\n\
+        let t: Option<Tx> = None\n\
+        if c { t = Some(begin(2)) }\n\
+        eat(t)\n\
+        }\n\
+        fn main() { maybe_new(true) }\n";
+    let p = fn_proof(src, "maybe_new");
+    assert!(p.proved(), "no proof: {:?}", p.first_unproved());
 }
