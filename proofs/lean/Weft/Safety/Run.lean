@@ -19,7 +19,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
     (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s) :
+    (hrt : RootOf s' = RootOf s) (hx : s'.expired = s.expired := by rfl) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hent, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := h
@@ -35,7 +35,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => (List.mem_append.mp (hLW w hw)).elim
         (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
         (fun h => .inr (by rw [hcfe]; exact h)))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc hrt
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc hrt (fun z hz => hx ▸ hz)
   refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
@@ -53,7 +53,9 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le)
     (hsc : ScopesKeep s s' := by scopes_le)
-    (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames := by exact .inl (by root_eq)) :
+    (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames := by exact .inl (by root_eq))
+    (hx : (∃ w ∈ s.frames, isUnwind w = true) → ∀ z ∈ s'.expired, z ∈ s.expired :=
+      by exact fun _ => by exp_le) :
     StackInv0 env tys B ann s' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
@@ -68,6 +70,7 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
     (hsco := hsc) (hrf := rootFits_re hc (hfr ▸ hro))
+    (hexp := fun ⟨w, hw, hu⟩ => hx ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, hu⟩)
 
 /-- The stack invariant does not depend on the parts of the state that the scheduler
 changes. -/
@@ -81,7 +84,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     StackInv env tys B ann s' := by
   rcases h with ⟨h0, hnc⟩ | h | h | h | h | h
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt), hnc.keep hct⟩
-  · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt))
+  · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt hx))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct, h.2⟩))
   · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt))))
   · exact .inr (.inr (.inr (.inr (.inl (unwT_congr h hh hk hcp hf hli hct)))))
@@ -272,15 +275,12 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s) :
-    AllCode s.frames := by
-  rcases h with ⟨⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩, -⟩ | h
-  · rw [hfr]
-    intro w hw
-    rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨f, rfl⟩
-    · exact chain_code ws f.body f.henv hc w hw
+    AllCode s.frames ∨ OnAbShape env s.frames := by
+  rcases h with ⟨h, -⟩ | h
+  · exact stackInv0_code h
   · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -, -,
-      -, -, hcg, -⟩ := h
+      hwg, -, hcg, -⟩ := h
+    refine .inl ?_
     rw [hfr, hws]
     intro w hw
     simp only [List.mem_cons] at hw
@@ -288,7 +288,23 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl ⟨f, rfl⟩
     · exact .inr (.inr (.inl ⟨k, rfl⟩))
     · exact .inl ⟨g, rfl⟩
-    · exact chain_code fs g.body g.henv hcg w hw
+    · exact chain_code_nl hcg (fun hl => hwg.not_leaf hl) w hw
+
+theorem stack_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s) :
+    UnwFlat s.frames :=
+  (stack_code h).elim AllCode.flat OnAbShape.flat
+
+/-- A stack of code frames and marks, or of the frame of an `on abort` function on its
+unwinding, has no simulation frame. -/
+theorem simIn_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape env fs) :
+    simIn.go deepFuel fs = none := by
+  rcases h with h | ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩
+  · exact simIn_code _ _ h
+  · rw [show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ hW, simIn_code _ _ hr, Option.orElse]
+
 
 /-- The cases of `StackInv` with the two unwindings after a timeout in one case: only
 the unwinding is used (U5e). -/
@@ -315,8 +331,8 @@ theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInvF s := by
   rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
-  · exact OwnInvF.of_own (stackInv_own (.inl h)).1 (allCode_noU (stack_code (.inl h)))
-  · exact OwnInvF.of_own (stackInv_own (.inr (.inl h))).1 (allCode_noU (stack_code (.inr h)))
+  · exact OwnInvF.of_own' (stackInv_own (.inl h)).1 (stack_flat (.inl h))
+  · exact OwnInvF.of_own' (stackInv_own (.inr (.inl h))).1 (stack_flat (.inr h))
   · exact unwInvR_ownF hu
   · exact unwInvR_ownF hU
   · exact unwInvR_ownF hU
@@ -326,8 +342,8 @@ theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
     (hO : Others s) : OthersF s := by
   rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩
-  · exact hO.toF (allCode_noU (stack_code (.inl h)))
-  · exact hO.toF (allCode_noU (stack_code (.inr h)))
+  · exact hO.toF' (stack_flat (.inl h))
+  · exact hO.toF' (stack_flat (.inr h))
   · exact unwInvR_othersF hu
   · exact unwInvR_othersF hU
   · exact unwInvR_othersF hU
@@ -341,8 +357,8 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
       ⟨_, _, _, _, _, _, _, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ |
       ⟨_, _, ⟨fs, ⟨pre, hfr, hU⟩ | ⟨g, hfr, -, hU⟩⟩, -⟩ <;>
     (try simp only [List.append_nil] at hU)
-  · exact simIn_code _ _ (stack_code (.inl h))
-  · exact simIn_code _ _ (stack_code (.inr h))
+  · exact simIn_shape (stack_code (.inl h))
+  · exact simIn_shape (stack_code (.inr h))
   · rw [hfr, show deepFuel = 99999 + 1 from rfl]
     simp only [simIn.go, simIn_code _ _ hU.code, Option.orElse]
   · rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
@@ -383,8 +399,8 @@ theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
       List.not_mem_nil, or_false] at hw
     subst hw; exact .inl ⟨g, rfl⟩
-  · exact fun w hw => stack_code (.inl h) w ((List.takeWhile_sublist _).subset hw)
-  · exact fun w hw => stack_code (.inr h) w ((List.takeWhile_sublist _).subset hw)
+  · exact live_shape (stack_code (.inl h))
+  · exact live_shape (stack_code (.inr h))
   · rw [hfr]; intro w hw; simp [List.takeWhile, isUnwind] at hw
   · rw [hfr]; intro w hw
     simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
@@ -437,7 +453,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simp at hx
         rw [hx', hst]; intro e; cases e
       · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hEn, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩ |
-          ⟨sid, sc, -, -, -, -, hsc, -, hnd⟩ | ⟨⟨h0, hat⟩, -⟩)
+          ⟨sid, sc, -, -, -, -, hsc, -, hnd, -⟩ | ⟨⟨h0, hat⟩, -⟩)
         rotate_right
         · exact absurd hat (hNS.not_timeout h0)
         rotate_right
@@ -563,14 +579,8 @@ def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
 /-- The frames of a stack that waits for the result of `sleep` are code frames. -/
 theorem sleep_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv env tys B ann s) :
-    AllCode s.frames := by
-  obtain ⟨⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    hch, _⟩, -⟩ := h
-  rw [hfr]
-  intro w hw
-  rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inl ⟨f, rfl⟩
-  · exact chain_code ws f.body f.henv hch w hw
+    AllCode s.frames :=
+  sleepInv0_code h.1
 
 /-- The start of a quantum of the woken task gives it the value `()` of `sleep`. -/
 theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)

@@ -12,6 +12,13 @@ import Weft.Safety.ClauseRet
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
+theorem noU_cons {x : SFrame} {Q : List SFrame} (hx : isUnwind x = false)
+    (h : ∀ w ∈ Q, isUnwind w = false) : ∀ w ∈ x :: Q, isUnwind w = false := by
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact hx
+  · exact h w hw
+
 /-- The first mark with id `id` in a chain whose handlers hold `(e, id)`: it is the mark
 of a handler of effect `e` (`MarkOk`), above a frame `g` that waits for each clause body
 of the handler. -/
@@ -21,6 +28,7 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
       Chain env tys B ann s b H ws → ∀ (e : EffectId) (id j : Nat),
       (e, id) ∈ H → ws.findIdx? (isMark id) = some j →
       ∃ Q c o g fs hid hd, ws = Q ++ .handle id c o :: .code g :: fs ∧ Q.length = j ∧
+        (∀ w ∈ Q, isUnwind w = false) ∧
         env.prog.handlers[hid]? = some hd ∧ HandleSite env B ann hid ∧ c = plainClauses hd ∧
         hd.effect = e ∧ o = g.henv ∧ id < s.nextId ∧ (∀ p ∈ o, p.2 < id) ∧
         (∀ b', ClauseOf hd b' → Waits env tys B ann s g fs b') ∧
@@ -32,13 +40,15 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
   | succ n ih =>
     intro ws hl b H hc e id j hm hj
     rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
-      ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩⟩
+      ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩⟩ | ⟨W, ab, af, p, k, rest, rfl, hB, -⟩
+    rotate_right
+    · rw [hB.1] at hm; cases hm
     · simp at hj
     · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
       obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, hQu, rest⟩ :=
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
+      exact ⟨.code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], noU_cons rfl hQu, rest⟩
     · obtain ⟨hid, hd, hh, hsite, hcp, hHo, hog, hi, hlt, -, hW⟩ := hmk
       have hWc : ∀ b', ClauseOf hd b' → Waits env tys B ann s g fs b' := fun b' h => hW b' (.inr h)
       by_cases hii : i = id
@@ -51,7 +61,7 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
           rcases List.mem_cons.mp hm with h | h
           · exact (Prod.mk.inj h).1.symm
           · exact absurd (hlt _ h) (Nat.lt_irrefl _)
-        exact ⟨[], c, o, g, fs, hid, hd, rfl, rfl, hh, hsite, hcp, he, hog, hi, hlt, hWc, hc'⟩
+        exact ⟨[], c, o, g, fs, hid, hd, rfl, rfl, fun _ h => absurd h (by simp), hh, hsite, hcp, he, hog, hi, hlt, hWc, hc'⟩
       · have hne : (i == id) = false := by simpa using hii
         simp only [List.findIdx?_cons, isMark, hne, Bool.false_eq_true, ↓reduceIte] at hj
         obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
@@ -61,28 +71,31 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
           rcases List.mem_cons.mp hm with h | h
           · exact absurd (Prod.mk.inj h).2.symm hii
           · exact hog ▸ h
-        obtain ⟨Q, c', o', g', fs', hid', hd', e1, e2, rest⟩ :=
+        obtain ⟨Q, c', o', g', fs', hid', hd', e1, e2, hQu, rest⟩ :=
           ih fs (by simp at hl; omega) g.body g.henv hc' e id j' hm' hj'
         exact ⟨.handle i c o :: .code g :: Q, c', o', g', fs', hid', hd', by rw [e1]; rfl,
-          by simp [e2], rest⟩
+          by simp [e2], noU_cons rfl (noU_cons rfl hQu), rest⟩
     · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
       obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
       obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, hQu, rest⟩ :=
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.clause k :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
+      exact ⟨.clause k :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2],
+        noU_cons rfl (noU_cons rfl hQu), rest⟩
     · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
       obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
       obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, hQu, rest⟩ :=
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.scope sid :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
+      exact ⟨.scope sid :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2],
+        noU_cons rfl (noU_cons rfl hQu), rest⟩
     · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
       obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
       obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
-      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, rest⟩ :=
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, hQu, rest⟩ :=
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
-      exact ⟨.timeout tid th :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2], rest⟩
+      exact ⟨.timeout tid th :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2],
+        noU_cons rfl (noU_cons rfl hQu), rest⟩
 
 /-- No handler of the chain below the top frame takes an effect that no handler of the
 program takes. -/
@@ -98,7 +111,7 @@ theorem findH_noHandler {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨id', c, hmem, hfi, -, -⟩ := findH_some _ e op H idx cl outer hfh
     simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hfi
-    obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, hh, hsite, hcp, heff, -⟩ :=
+    obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, -, hh, hsite, hcp, heff, -⟩ :=
       chain_find ws.length ws (Nat.le_refl _) b H hc e id' j hmem hj
     exact absurd heff (hn hid' hd' hh)
 
@@ -109,34 +122,42 @@ theorem chain_mark {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} : ∀ (n : Nat) (ws : List SFrame) (b : BodyId)
     (he : HEnv), ws.length ≤ n → Chain env tys B ann s b he ws →
     ∀ (pre : List SFrame) (id : Nat) (h : HEnv) (rest : List SFrame),
-    ws = pre ++ .timeout id h :: rest →
+    ws = pre ++ .timeout id h :: rest → (∀ x ∈ pre, isUnwind x = false) →
     ∃ g fs, rest = .code g :: fs ∧ h = g.henv ∧ TmOk env tys B ∧
       Chain env tys B ann s g.body g.henv fs ∧ (∃ b', Waits env tys B ann s g fs b') ∧
       AtTimeout env g
-  | 0, ws, _, _, hn, _, pre, _, _, _, hws => by
+  | 0, ws, _, _, hn, _, pre, _, _, _, hws, _ => by
     have : ws.length = 0 := Nat.le_zero.mp hn
     rw [hws] at this; simp at this
-  | n + 1, ws, b, he, hn, hc, pre, id, h, rest, hws => by
-    rcases chain_cases hc with rfl | ⟨g, fs, hwt, hcf, hcase⟩
+  | n + 1, ws, b, he, hn, hc, pre, id, h, rest, hws, hpre => by
+    rcases chain_cases hc with rfl | ⟨g, fs, hwt, hcf, hcase⟩ | ⟨W, ab, af, p, k, rest', rfl, -⟩
+    rotate_right
+    · rcases pre with _ | ⟨x, pre⟩
+      · simp at hws
+      · simp only [List.cons_append, List.cons.injEq] at hws
+        obtain ⟨rfl, -⟩ := hws
+        exact absurd (hpre _ (List.mem_cons_self ..)) (by simp [isUnwind])
     · cases pre <;> simp at hws
-    have ih : ∀ p', fs = p' ++ .timeout id h :: rest → (fs.length + 1 ≤ ws.length) →
+    have ih : ∀ p', fs = p' ++ .timeout id h :: rest → (∀ x ∈ p', isUnwind x = false) →
+        (fs.length + 1 ≤ ws.length) →
         ∃ g fs, rest = .code g :: fs ∧ h = g.henv ∧ TmOk env tys B ∧
           Chain env tys B ann s g.body g.henv fs ∧ (∃ b', Waits env tys B ann s g fs b') ∧
           AtTimeout env g :=
-      fun p' e hl => chain_mark n fs g.body g.henv (by omega) hcf p' id h rest e
+      fun p' e hp hl => chain_mark n fs g.body g.henv (by omega) hcf p' id h rest e hp
     rcases hcase with ⟨rfl, -⟩ | ⟨i, c, o, rfl, -⟩ | ⟨k, rfl, -, -⟩ | ⟨sid, rfl, -, -⟩ |
       ⟨id', th, rfl, hat, -, hth⟩
     · rcases pre with _ | ⟨x, pre⟩
       · simp at hws
       · simp only [List.cons_append, List.cons.injEq] at hws
-        exact ih pre hws.2 (by simp)
+        exact ih pre hws.2 (fun x hx => hpre x (List.mem_cons_of_mem _ hx)) (by simp)
     all_goals
       first
       | (rcases pre with _ | ⟨x, _ | ⟨y, pre⟩⟩
          · simp at hws
          · simp at hws
          · simp only [List.cons_append, List.cons.injEq] at hws
-           exact ih pre hws.2.2 (by simp))
+           exact ih pre hws.2.2
+             (fun x hx => hpre x (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx))) (by simp))
       | skip
     rcases pre with _ | ⟨x, _ | ⟨y, pre⟩⟩
     · simp only [List.nil_append, List.cons.injEq, SFrame.timeout.injEq] at hws
@@ -144,7 +165,8 @@ theorem chain_mark {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨g, fs, rfl, hth, hat.2, hcf, ⟨_, hwt⟩, hat.1⟩
     · simp at hws
     · simp only [List.cons_append, List.cons.injEq] at hws
-      exact ih pre hws.2.2 (by simp)
+      exact ih pre hws.2.2
+        (fun x hx => hpre x (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx))) (by simp)
 
 /-- The invariant of an unwinding after a timeout (U5b): an unwinding on the frames `rest`
 below the mark, with `fail("timeout")` with the handlers `h` of the mark after it. Each
@@ -185,15 +207,26 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
   have hmL := markFrom_late hL
   have hLn := hL.nextId
-  obtain ⟨id, h, pre, rest, hSf, -, -, hnl, rfl⟩ := hL
+  obtain ⟨id, h, pre, rest, hSf, hpre, -, hnl, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
   · simp at hSf
   simp only [List.cons_append, List.cons.injEq] at hSf
   obtain ⟨hx, hws⟩ := hSf
+  have hpre' : ∀ y ∈ pre, isUnwind y = false := fun y hy => hpre y (List.mem_cons_of_mem _ hy)
+  -- The mark is above each unwinding, so the stack has no unwinding below `f`.
+  have hac : ∀ w ∈ ws, isUnwind w = false := by
+    rcases chain_code ws f.body f.henv hc with h0 | ⟨W, ab, af, p', k, rest', rfl, -⟩
+    · exact h0.noU
+    · exfalso
+      rcases pre with _ | ⟨y, pre⟩
+      · simp at hws
+      · simp only [List.cons_append, List.cons.injEq] at hws
+        obtain ⟨rfl, -⟩ := hws
+        exact absurd (hpre' _ (List.mem_cons_self ..)) (by simp [isUnwind])
   obtain ⟨g, fs, hrest, hhg, htm, hcf, ⟨b', hwg⟩, hat⟩ :=
-    chain_mark ws.length ws f.body f.henv (Nat.le_refl _) hc pre id h rest hws
+    chain_mark ws.length ws f.body f.henv (Nat.le_refl _) hc pre id h rest hws hpre'
   obtain ⟨⟨⟨r', ⟨fs0, ⟨pre0, hA, hFU⟩ | ⟨g0, hA, -⟩⟩, hks⟩, hst⟩, hos⟩ :=
-    abort_ok hP htm.1 hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft p .cancelled
+    abort_ok hP htm.1 hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft p .cancelled hac
   rotate_left
   · simp [abortedState] at hA
   simp only [abortedState, List.cons.injEq, SFrame.unwind.injEq] at hA
@@ -577,7 +610,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         (Nat.le_refl _) (Nat.le_refl _) (fun _ h => h.keep (contsSame_of_eq rfl))
     refine safe_bind _ _ _ _ _ (deliver_waits env tys B ann hP _ g fs' b bd l n k v rfl hW1 hC1 hid
       hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
-    rintro _ s2 ⟨⟨⟨h0, hcm⟩, hOS⟩, hpm2⟩
+    rintro _ s2 ⟨⟨⟨⟨h0, hnu2⟩, hcm⟩, hOS⟩, hpm2⟩
     have hOK : OthersKept s s2 := hOS.1
     have hBG : BgKeep s s2 := hOS.2.2.1
     have hMF : MarkFrom s s2 := by
@@ -599,10 +632,10 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hc2 : AllCode s3.frames := by
         obtain ⟨f2, ws3, _, hfr2, -, -, -, -, hc2, -⟩ := h0
         rw [hfr2]
-        intro w hw
-        rcases List.mem_cons.mp hw with rfl | hw
-        · exact .inl ⟨f2, rfl⟩
-        · exact chain_code ws3 _ _ hc2 w hw
+        rcases chain_code' f2 ws3 hc2 with h | ⟨_, _, _, _, _, _, _, e, _⟩
+        · exact h
+        · rw [hfr2, e] at hnu2
+          exact absurd (hnu2 _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))) (by simp [isUnwind])
       cases hcn : t.cancel
       · refine safe_bind _ _ s3 _ _ (safe_checkInterruptF s3 t ht2 hcn hc2
           (hso.of_view hcm.1)) ?_
@@ -620,7 +653,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       · -- A cancelled task aborts (U4a).
         refine safe_bind _ _ s3 _ _ (safe_checkInterrupt_cancel s3 t ht2 hcn hc2) ?_
         rintro _ _ rfl
-        obtain ⟨⟨hU, hst⟩, hOS'⟩ := abort_inv0 hP (hca hcn) h0 hnf2 hO2 .cancelled
+        obtain ⟨⟨hU, hst⟩, hOS'⟩ := abort_inv0 hP (hca hcn) h0 hnf2 hO2 .cancelled hnu2
         exact .inr (.inl ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG,
           hMF.trans hOS'.2.2.2 hBG.2.2.1 hOS'.2.2.1.2.2.1⟩)
     · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩

@@ -286,4 +286,47 @@ theorem lightBodyB_sound {bd : Body} (h : lightBodyB bd = true) : LightBody bd :
     simp only [lightBlockB, hp, Bool.and_eq_true] at h1
     exact isCleanupB_sound h1.2
 
+/-- Each cell of frame `f` has a value with no linear id outside its buffers (stage U1:
+a `Vec`, an owning value with `Vec` parts or a closure is allowed). -/
+def CellsNoLin (s : State) (f : Frame) : Prop :=
+  ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
+    ∃ v, s.heap[a]? = some (some v) ∧ NoLinT flatDepth v
+
+/-- A code frame of an unwinding (M9 step D part 2): its body has light cleanup blocks,
+its cells hold values with no linear id, and it owns no closure cell. -/
+structure FrameU (env : Env) (s : State) (f : Frame) : Prop where
+  body : ∃ bd, env.prog.bodies[f.body]? = some bd ∧ LightBody bd ∧ EnvOk bd f
+  noRegion : NoRegion env f.body
+  owned : f.owned = []
+  cells : CellsNoLin s f
+  distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) →
+    f.cells[l₂]? = some (some a) → l₁ = l₂
+  /-- Only upvar locals of the body hold lent cells. -/
+  lent : ∀ bd, env.prog.bodies[f.body]? = some bd → ∀ l ∈ f.lent, upvarL bd l = true
+
+/-- A local of the body that is not foreign holds no lent cell in a frame of an
+unwinding. -/
+theorem FrameU.notLent {env : Env} {s : State} {f : Frame} {bd : Body} {l : LocalId}
+    (h : FrameU env s f) (hb : env.prog.bodies[f.body]? = some bd)
+    (hfor : bd.foreign l = false) : l ∉ f.lent := fun hl => by
+  have := h.lent bd hb l hl
+  rw [upvarL_of_foreign hfor] at this
+  cases this
+
+/-- A mark of an unwinding of the first cut: a `handle` mark, the clause mark of a
+continuation of the state, or a `with_timeout` mark (U5b). -/
+def MarkU (s : State) (w : SFrame) : Prop :=
+  (∃ i c o, w = .handle i c o) ∨ (∃ k r, w = .clause k ∧ s.conts[k]? = some r) ∨
+    ∃ id h, w = .timeout id h
+
+theorem MarkU.congr {s s' : State} {w : SFrame} (h : MarkU s w) (hc : s'.conts = s.conts) :
+    MarkU s' w := by
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm
+  · exact .inl hm
+  · exact .inr (.inl ⟨k, r, hw, by rw [hc]; exact hr⟩)
+  · exact .inr (.inr hm)
+
+theorem MarkU.not_code {s : State} {g : Frame} (h : MarkU s (.code g)) : False := by
+  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ <;> cases h
+
 end Weft.Safety

@@ -175,7 +175,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hent, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu⟩ := hs
   subst hws
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -275,8 +275,15 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨hB0, hfo0, bd0, _, _, hb0, hinv0⟩ := parkedT_inv hpk
       refine .inl ⟨f0, rfl, frameU_keep (frameInv_U hinv0 hb0 (hab _ _ hB0 hb0)
         (hP.body _ hB0).choose_spec.2.2 hfo0) fun _ _ _ => keeps_refl _ _⟩
-    · refine chain_U hP hab _ f0.body f0.henv hcq w ?_
-      simpa [List.mem_append, List.mem_cons] using hw
+    · refine chain_U hP hab _ f0.body f0.henv hcq (fun x hx => ?_) w ?_
+      · rcases List.mem_append.mp hx with hx | hx
+        · exact hQu x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · rfl
+        rcases List.mem_cons.mp hx with rfl | hx
+        · rfl
+        · exact (chain_code_nl hcg fun hl => hwg.not_leaf hl).noU x hx
+      · simpa [List.mem_append, List.mem_cons] using hw
   have hWs : ∀ w ∈ (SFrame.code f :: W), w ∈ s.frames ++ contFrames s := by
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
@@ -326,6 +333,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; show dropConts (endState _ _).conts k r = _; rw [endState_eq]; rfl
   have hs'n : s'.nextId = s.nextId := by
     rw [← hs']; show (endState _ _).nextId = _; rw [endState_eq]; rfl
+  have hs'x : s'.expired = s.expired := by
+    rw [← hs']; show (endState _ _).expired = _; rw [endState_eq]; rfl
   have hs'f : s'.frames = .unwind r.frames [] (.deliver v) false [] :: .code g :: fs := by
     rw [← hs']; rfl
   have hs'z : s'.heap.size = s.heap.size := by
@@ -377,7 +386,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
-      (fun h => h.of_eq hs'r)
+      (fun h => h.of_eq hs'r) (fun _ z hz => hs'x ▸ hz)
     rintro j ⟨r', hr', hst', hfr', hm'⟩
     have hjk : k ≠ j := by
       rintro rfl; rw [hk] at hr'; cases hr'; exact hst' hrst
@@ -452,8 +461,10 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hbd : env.prog.bodies[g.body]? = some bdg) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
     (hkl : kindOf tys bdg l = some kv) (hvk : ValOk kv v) (htys : env.tys = tys)
     (hO : Others s) :
-    Safe (deliver env v) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧
+    Safe (deliver env v) s fun _ s' => (((StackInv0 env tys B ann s' ∧
+      ∀ w ∈ s'.frames, isUnwind w = false) ∧ CalmP s s') ∧
       OthersStep s s') ∧ PreMoveS env tys s' := by
+  have hfsU := (chain_code_nl hC fun hl => hW.not_leaf hl).noU
   obtain ⟨hvg, hBg, hwog, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
@@ -526,7 +537,12 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hne : n ≠ bdg.entry := fun e => hfragg.entry _ _ hblkg (by
     show bdg.entry ∈ blkg.term.kind.succs
     rw [← e]; exact hn1)
-  refine ⟨⟨⟨?_, hcm⟩, hOS⟩, preMoveS_top hxs hbd (.inl hne)⟩
+  refine ⟨⟨⟨⟨?_, fun w hw => ?_⟩, hcm⟩, hOS⟩, preMoveS_top hxs hbd (.inl hne)⟩
+  rotate_left
+  · rw [hxs] at hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · rfl
+    · exact hfsU w hw
   -- The frame at its next block.
   obtain ⟨t, ht, hsub⟩ := hsucc n hn1
   obtain ⟨-, -, hisucc⟩ := (hbeg ▸ hfragg.init.2.2 g.block hltg) i0g hi0g
@@ -664,6 +680,7 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt) fun ⟨w, hw, hu⟩ => by
+      rw [(chain_code_nl hC fun hl => hW.not_leaf hl).noU w hw] at hu; cases hu
 
 end Weft.Safety

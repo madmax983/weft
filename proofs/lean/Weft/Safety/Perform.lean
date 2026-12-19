@@ -7,7 +7,7 @@ frame of the clause body goes on top of a clause mark (`stack_perform`). The sta
 has the invariant `FreshInv`. `stack_step` is the main theorem of the stack: each step
 keeps `StackInv`.
 -/
-import Weft.Safety.Root
+import Weft.Safety.OnAbRet
 
 namespace Weft.Safety
 
@@ -322,6 +322,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [htys]; exact hadt) _ fun msg => ?_
     obtain ⟨⟨hU, hst⟩, hos⟩ := abort_ok hP hab hfr hs1f hB hb hat.noRegion hfo hc hd hnf hO hinv
       hinv1 hft (some ⟨dest, some n⟩) (.failed msg)
+      (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]))
     exact ⟨⟨.inr ⟨hU, hab⟩, hst⟩, hos⟩
   | some t =>
     refine safe_mono _ _ (fun _ s' => (FreshInv env tys B ann s' ∧ Still s s') ∧ OthersStep s s')
@@ -333,7 +334,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hs2f] at hfi hget
       simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
       obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hfi
-      obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, hh, hsite, hcp, heff, -⟩ :=
+      obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, -, hh, hsite, hcp, heff, -⟩ :=
         chain_find ws.length ws (Nat.le_refl _) f.body f.henv hc e id' j hmem hj
       exact absurd heff (hF.2.2.1 hid' hd' hh)
     obtain ⟨idx, cl, outer⟩ := t
@@ -341,7 +342,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hs2f] at hfi hget
     simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hfi
-    obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, hh, hsite, hcp, heff, hog, hidl, hlto, hWc, hcg⟩ :=
+    obtain ⟨Q, c', o', g, fs, hid', hd', hws, hQ, hQu, hh, hsite, hcp, heff, hog, hidl, hlto, hWc, hcg⟩ :=
       chain_find ws.length ws (Nat.le_refl _) f.body f.henv hc e id' j hmem hj
     subst hws hQ
     have hget' := hget
@@ -538,6 +539,10 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hIn : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
         w ∈ s.frames ++ contFrames s := fun w hw => by
       rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+    have hRxe : ∀ z ∈ R.expired, z ∈ s.expired := fun z hz => by
+      have hRx : R.expired = s.expired :=
+        congrArg (fun v => v.2.2.2.2.2.2.2.2) (hRS.2.2.1.trans (hSn.2.1.trans _hcm1.1))
+      exact hRx ▸ hz
     -- The timeout marks: the frames of the new continuation were frames of the stack.
     have hmf : MarkFrom s R := by
       have hRx : R.expired = s.expired :=
@@ -582,7 +587,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun p hp => by
         rw [hGh] at hp; exact Nat.lt_of_lt_of_le (Nat.lt_trans (hlto p hp) hidl) hRn),
       by rw [← hG]; rfl, ?_, by rw [← hG]; rfl, hGb ▸ hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
-      cl, hcm, hGb.symm⟩, ?_⟩, hOS⟩
+      ⟨cl, hcm, hGb.symm⟩, hQu⟩, ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
@@ -632,7 +637,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
-        hctR hRn hcdR hscR (fun h => h.of_eq hrtR)
+        hctR hRn hcdR hscR (fun h => h.of_eq hrtR) (fun _ => hRxe)
     · rw [hRc, Array.getElem?_push, hk1]; simp
     · intro j r' hj hr'
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
@@ -653,7 +658,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw y a hy => (hbelow w hw y a hy).1) hcapk
     · rw [hf1b, hf1h]
       exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
-        (fun h => h.of_eq hrtR)
+        (fun h => h.of_eq hrtR) (fun _ => hRxe)
     · refine _hcm1.still.trans ⟨?_, ?_⟩
       · rw [hRS.2.2.1, hSn.2.1]
       · rw [hRS.2.2.2, hSn.2.2]
@@ -714,7 +719,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨id', c, hmem, hfi, hget, hfind⟩ := findH_some _ e (failOp env e) gT.henv idx cl outer hfs
   simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
   obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp hfi
-  obtain ⟨Q, c', o', g, fs', hid', hd', hws, hQ, hh, hsite, hcp, heff, hog, hidl, hlto, hWc, hcg⟩ :=
+  obtain ⟨Q, c', o', g, fs', hid', hd', hws, hQ, hQu, hh, hsite, hcp, heff, hog, hidl, hlto, hWc, hcg⟩ :=
     chain_find fs.length fs (Nat.le_refl _) gT.body gT.henv hC e id' j hmem hj
   subst hws hQ
   have hget' := hget
@@ -761,7 +766,8 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact lt_park hnc hO hw hy
   have hAC : AllCode (SFrame.code gT :: (Q ++ SFrame.handle id' (plainClauses hd') o' ::
       SFrame.code g :: fs')) := fun w hw =>
-    (List.mem_cons.mp hw).elim (fun h => .inl ⟨gT, h⟩) (chain_code _ _ _ hC w)
+    (List.mem_cons.mp hw).elim (fun h => .inl ⟨gT, h⟩)
+      (chain_code_nl hC (fun hl => hW.not_leaf hl) w)
   -- The frame `g` waits at the `handle`.
   have hWg := hWc cl.body ⟨cl.op, mem_plainClauses hcm⟩
   obtain ⟨-, -, -, -, -, lg, ng, -, -, -, -, -, -, -, -, hgp, -, -, -, -⟩ := hWg.pos
@@ -896,7 +902,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
       by rw [← hG]; rfl, ?_, by rw [← hG]; rfl, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl,
       hcfR, ?_, .inr ⟨⟨bT, ?_⟩, hat, hra⟩, ?_,
-      cl, hcm, hGb.symm⟩,
+      ⟨cl, hcm, hGb.symm⟩, hQu⟩,
       ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
@@ -1090,8 +1096,18 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact safe_mono _ s _ _ (stack_scope env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         blk hblk hst sc dest n u hkd hnf.frames hO hid hfo) fun _ _ h =>
           ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_ok hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
+    by_cases hor : AtOnAbRet env s
+    · -- The `Return` of an `on abort` function: the unwinding goes on (U5f.3).
+      refine safe_mono _ s _ _ (stack_onab_ret env tys B ann hP s h0 hnf hO hor) ?_
+      rintro _ s' ⟨⟨hk, hst⟩, hOS⟩
+      refine ⟨⟨?_, hst.steady⟩, others_ok hO hOS hst.steady, .inl hst.2⟩
+      rcases hk with h | h | h | h
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr (.inl h)))
+      · exact .ofT (.inl h)
+      · exact .ofT (.inr h)
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hso (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,

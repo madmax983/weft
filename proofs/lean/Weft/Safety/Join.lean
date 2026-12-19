@@ -252,7 +252,8 @@ def Joined (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
 def JWaited (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
   ∃ (t : Nat) (x : Weft.Sem.Task), StackInv0 env tys B ann s ∧ NoFresh s ∧ PreMoveS env tys s ∧
-    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ s.cur < t
+    s' = jwaitState s t ∧ s.tasks[t]? = some x ∧ x.st ≠ .done ∧ s.cur < t ∧
+    ∀ w ∈ s.frames, isUnwind w = false
 
 /-- A step at a `join` of the fragment: no UB, and the facts of `Joined` or `JWaited`.
 The result of a child task fits each task handle shape (`ResFits`). -/
@@ -302,7 +303,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨f, rfl⟩
-      · exact chain_code ws f.body f.henv hc w hw
+      · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])) w hw
     unfold Safe
     cases hcn : pt.cancel
     · have hd' : StateT.run (ExceptT.run (derefVal (.task t))) s = (.ok (.task t), s) := rfl
@@ -325,11 +326,12 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · simp only [Bool.false_eq_true, ↓reduceIte]
         unfold block setTask
         simp only [run_bind, run_get, run_modify, run_pure]
-        exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct⟩)
+        exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct, hac.noU⟩)
       · simp only [↓reduceIte, run_pure]
         exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hL)))
     · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
-      exact .inr (.inr (.inl (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled)))
+      exact .inr (.inr (.inl (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled
+        (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT])))))
   -- The task is done: the run up to `joinDone`.
   have hdn' : ((s.tasks[t]?).map (·.st == .done)).getD true = true := by
     rw [hxr]; simp only [Option.map_some, Option.getD_some, hdn]; rfl

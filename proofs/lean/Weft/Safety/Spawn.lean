@@ -665,7 +665,12 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The move of the function local.
   obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx ax hax hfree (.inl (notFits_of_fn hfx)) hux
   let Q0 := storeCell s ax .moved
-  have hcode : AllCode s.frames := stackInv0_code h0'
+  have hcode : AllCode s.frames := by
+    rw [hfr]
+    intro w hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨f, rfl⟩
+    · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])) w hw
   have hsn : n ∈ blk.term.kind.normalSuccs := by rw [hkd]; simp [TermKind.normalSuccs]
   -- The state `Q1` before the allocation of the result cell of the new frame: the state
   -- after the move, and, for a handle local, after the drop of its old value and the
@@ -810,7 +815,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hzB : envSizeB tys cb = 0 := by simp [envSizeB, hck, hz]
   have hch' := spawn_child env tys B ann hP Q1 (gotoSt env Q f n) f { f with block := n, stmt := 0 } ws
     d.body cb f.henv sid pt ds (by rw [hQ1fr]; exact hfr) hPf
-    (allCode_noU fun w hw => chain_code ws f.body f.henv hc w hw) rfl (own_eq hinvK1.own rfl rfl rfl rfl (Nat.le_refl _)
+    (allCode_noU (chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])))) rfl (own_eq hinvK1.own rfl rfl rfl rfl (Nat.le_refl _)
       (contsSame_of_eq rfl (taskFrames_pushT Q1 _ rfl).symm)) hinvK1.ksz ePh ePk ePc ePt ePcur ePconts ePl hcur
     hBc he hlen hzB htys (fun p hp => by
       rw [ePn, show Q.nextId = s.nextId from hQ1n]; exact hid p hp) hra

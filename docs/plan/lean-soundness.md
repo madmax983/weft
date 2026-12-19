@@ -2805,6 +2805,40 @@ frame rule of `unwTHS_sw`. The first cut has an empty abort list `[]` on the unw
 frame as a sixth case only through the base: the lemmas that read `AllCode` for
 "no unwinding on the stack" get the stack above the base.
 
+**As built (U5f.2b and U5f.3, 2026-12-19).** The design above with these changes:
+
+- The body of an `on abort` function is a leaf (`LeafB`): each terminator is a `Goto`, a
+  `Switch`, a `Return`, an `UnwindExit` or `Unreachable` (`LeafT`), and the result has a
+  flat shape. So the frame of the function is the only frame above the unwinding
+  (`chain_code`: `AllCode` or the unwinding under the top frame; `OnAbShape`), it never
+  waits (`Waits.not_leaf`), and no interrupt, `fail` or suspension comes while it runs.
+  A frame that waits, calls or blocks is not a leaf, so the chain below it is `AllCode`
+  (`chain_code_nl`, `chain_noU_of_term`). With `OnAbShape` the cells of the frames of the
+  unwinding are cells of the unwinding frame (`UnwFlat`, `OwnInvF.of_own'`,
+  `Others.toF'`, `UnwFlat.cell`).
+- `OnAbBase` = no handler marks, no more values to abort, `pre`, no child tasks, `B b`,
+  `FramesUS (W ++ rest)`, `LentIn rest`, `BotFits rest` and `LeafB b`. The two kinds are
+  `UnwKindL` (`UnwF` or `UnwT`) and `UnwKindH` (`UnwD` or `UnwTH`, with `Waits` and
+  `Chain` of the frame `g` below).
+- The `UnwTH` kind keeps its fact "no expired id is a mark of the live frames". So
+  `chain_keep`, `stackInv0_keep` and `stackInv0_congr` take `hexp`: when the chain has an
+  unwinding frame, the step adds no expired id. A step of a quantum adds none
+  (`StillD.exp`, `Calm.expired`); the timers fire only when each ready task is suspended
+  (`SusRd`), and `TaskSt` now says that a suspended ready or blocked task has no
+  unwinding (`taskSt_exp`). A task that blocks at a `ScopeWait` or a `join` has none
+  (`Waited`, `JWaited`). `FreshInv` says that the frames between the clause and the
+  handle are no unwinding.
+- U5f.3 (`OnAbRet.lean`): `run_onab_return` (the `Return` of the top frame pops it and
+  the unwinding drops the flat result with no change of state), `stack_onab_ret` (the
+  unwinding goes on with `UnwF`, `UnwT`, `UnwD` or `UnwTH`: the frames `W ++ rest` get
+  `FramesU` from `FramesUS`, `OwnInv` after the pop, `NoFresh` and `Others`).
+  `stack_step` takes this case before `stack_step0`, which takes `¬ AtOnAbRet`.
+- At the start of a quantum `checkInterrupt` reads only the frames above the first
+  unwinding (`safe_checkInterruptL`), so a task preempted in its `on abort` code starts
+  again with no change.
+- Mutations muq (`TaskSt` suspended fact), mur (`LeafT`), mus (flat result). 451
+  theorems. No producer yet (U5f.4): no state of the run has an `on abort` frame yet.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

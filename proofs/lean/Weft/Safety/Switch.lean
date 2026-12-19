@@ -154,16 +154,36 @@ theorem isCell_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks
   · rintro ⟨w, hw, h⟩; exact ⟨w, (mem_sw hi hc).mp hw, h⟩
   · rintro ⟨w, hw, h⟩; exact ⟨w, (mem_sw hi hc).mpr hw, h⟩
 
-/-- The frames of a stack with `StackInv0` are code frames and marks. -/
+/-- The frames of a stack with `StackInv0` are code frames and marks, or they have the
+shape of the stack of an `on abort` function (U5f.2b). -/
 theorem stackInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
-    AllCode s.frames := by
+    AllCode s.frames ∨ OnAbShape env s.frames := by
   obtain ⟨f, ws, _, hfr, -, -, -, -, hc, -⟩ := h
   rw [hfr]
-  intro w hw
-  rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inl ⟨f, rfl⟩
-  · exact chain_code ws f.body f.henv hc w hw
+  exact chain_code' f ws hc
+
+/-- The frames of each unwinding of a stack are code frames and marks (U5f.2b). -/
+def UnwFlat (fs : List SFrame) : Prop :=
+  ∀ W ab af p k, SFrame.unwind W ab af p k ∈ fs → AllCode W
+
+theorem AllCode.flat {fs : List SFrame} (h : AllCode fs) : UnwFlat fs := by
+  intro W ab af p k hw
+  rcases h _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+
+theorem OnAbShape.flat {env : Env} {fs : List SFrame} (h : OnAbShape env fs) : UnwFlat fs := by
+  obtain ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩ := h
+  intro W' ab' af' p' k' hw
+  rcases List.mem_cons.mp hw with h | hw
+  · cases h
+  rcases List.mem_cons.mp hw with h | hw
+  · cases h; exact hW
+  · rcases hr _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+
+theorem stackInv0_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
+    UnwFlat s.frames :=
+  (stackInv0_code h).elim AllCode.flat OnAbShape.flat
 
 theorem IsCell.toF {s : State} {a : Addr} (h : IsCell s a) : IsCellF s a := by
   rcases h with ⟨w, hw, h⟩ | h
@@ -173,6 +193,20 @@ theorem IsCell.toF {s : State} {a : Addr} (h : IsCell s a) : IsCellF s a := by
 theorem IsCellF.of_noUnwind {s : State} {a : Addr} (h : IsCellF s a)
     (hn : ∀ w ∈ s.frames, isUnwind w = false) : IsCell s a := by
   unfold IsCellF at h; rw [flatU_of_noUnwind hn] at h; exact h
+
+/-- A cell of a frame of an unwinding of a stack with `UnwFlat` is a cell of the
+unwinding frame, so `IsCellF` is `IsCell` (U5f.2b). -/
+theorem IsCellF.of_flat {s : State} {a : Addr} (h : IsCellF s a) (hn : UnwFlat s.frames) :
+    IsCell s a := by
+  rcases h with ⟨w, hw, l, ha⟩ | h
+  · rcases mem_flatU.mp hw with hw | ⟨W, ab, af, p, k, hu, hwW⟩
+    · exact .inl ⟨w, hw, l, ha⟩
+    · rcases hn W ab af p k hu w hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
+        ⟨_, _, rfl⟩
+      · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW ha
+        exact .inl ⟨_, hu, l', hl'⟩
+      all_goals simp [SFrame.cellOf] at ha
+  · exact .inr h
 
 /-- `OwnInvF` of `s` gives `OwnInvF` of `swState s i`: the cells are the same. -/
 theorem own_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.size)
@@ -187,6 +221,14 @@ theorem OwnInvF.of_noUnwind {s : State} (h : OwnInvF s) (hn : ∀ w ∈ s.frames
 theorem OwnInvF.of_own {s : State} (h : OwnInv s) (hn : ∀ w ∈ s.frames, isUnwind w = false) :
     OwnInvF s := by
   unfold OwnInvF; rw [flatU_of_noUnwind hn]; exact h
+
+/-- With `UnwFlat`, `OwnInvF` gives `OwnInv` (U5f.2b). -/
+theorem OwnInvF.of_flat {s : State} (h : OwnInvF s) (_hn : UnwFlat s.frames) : OwnInv s :=
+  own_cells h rfl rfl rfl (fun a ha => .inl ((IsCell.toF ha)))
+
+/-- With `UnwFlat`, `OwnInv` gives `OwnInvF` (U5f.2b). -/
+theorem OwnInvF.of_own' {s : State} (h : OwnInv s) (hn : UnwFlat s.frames) : OwnInvF s :=
+  own_cells h rfl rfl rfl (fun a ha => .inl (IsCellF.of_flat ha hn))
 
 /-- Code frames and marks have no unwinding. -/
 theorem allCode_noU {fs : List SFrame} (hc : AllCode fs) : ∀ w ∈ fs, isUnwind w = false := by
@@ -215,7 +257,9 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
-    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
+    (hexp : (∃ w ∈ S.frames, isUnwind w = true) → ∀ z ∈ S'.expired, z ∈ S.expired :=
+      by exact fun _ => by exp_le) :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -228,7 +272,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
-      (rootFits_re hC (hfr ▸ hro)),
+      (rootFits_re hC (hfr ▸ hro)) (fun ⟨w, hw, hu⟩ => hexp ⟨w, hws w hw, hu⟩),
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -251,15 +295,16 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
-    (hks : s'.kept.size ≤ s'.heap.size) :
+    (hks : s'.kept.size ≤ s'.heap.size)
+    (hexp : (∃ w ∈ (swState s i).frames, isUnwind w = true) → ∀ z ∈ s'.expired, z ∈ s.expired) :
     StackInv0 env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
   refine stackInv0_keep h hpm hfr
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
-    ((own_sw hi' hc' hown).of_noUnwind (by rw [hfr]; exact allCode_noU (stackInv0_code h))) hks
+    ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
-    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
+    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk])) hexp
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
@@ -467,6 +512,22 @@ theorem Others.toF {s : State} (h : Others s) (hn : ∀ w ∈ s.frames, isUnwind
     OthersF s := by
   unfold OthersF; rw [flatU_of_noUnwind hn]; exact h
 
+/-- With `UnwFlat`, `Others` gives `OthersF`: a cell of a frame of an unwinding is a cell
+of the unwinding frame (U5f.2b). -/
+theorem Others.toF' {s : State} (h : Others s) (hn : UnwFlat s.frames) : OthersF s := by
+  intro w hw l a ha
+  obtain ⟨hlt, hno⟩ := h w hw l a ha
+  refine ⟨hlt, fun w' hw' l' hl' => ?_⟩
+  rcases List.mem_append.mp hw' with hw' | hw'
+  · rcases mem_flatU.mp hw' with hw' | ⟨W, ab, af, p, k, hu, hwW⟩
+    · exact hno w' (List.mem_append_left _ hw') l' hl'
+    · rcases hn W ab af p k hu w' hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
+        ⟨_, _, rfl⟩
+      · obtain ⟨l2, hl2⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW hl'
+        exact hno _ (List.mem_append_left _ hu) l2 hl2
+      all_goals simp [SFrame.cellOf] at hl'
+  · exact hno w' (List.mem_append_right _ hw') l' hl'
+
 /-- With no frame in a continuation, `Sep` gives `Others`. -/
 theorem Sep.others {s : State} (h : Sep s) (hc : contFrames s = []) : Others s :=
   (h.othersF hc).others
@@ -533,5 +594,26 @@ theorem stackInv0_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
   · obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
     exact addr_lt hinv ((cellOf_code f l a).mp ha)
   · exact chain_lt ws f.body hc w hw l a ha
+
+/-- With `UnwFlat`, a cell of a frame of `flatU fs` is a cell of a frame of `fs`. -/
+theorem UnwFlat.cell {fs : List SFrame} (hn : UnwFlat fs) {w : SFrame} {l : LocalId} {a : Addr}
+    (hw : w ∈ flatU fs) (ha : w.cellOf l = some a) :
+    ∃ w' ∈ fs, ∃ l' : LocalId, w'.cellOf l' = some a := by
+  rcases mem_flatU.mp hw with hw | ⟨W, ab, af, p, k, hu, hwW⟩
+  · exact ⟨w, hw, l, ha⟩
+  · rcases hn W ab af p k hu w hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
+      ⟨_, _, rfl⟩
+    · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW ha
+      exact ⟨_, hu, l', hl'⟩
+    all_goals simp [SFrame.cellOf] at ha
+
+/-- The cells of the frames of a stack with `StackInv0`, with the frames of its unwinding,
+are addresses of the heap. -/
+theorem stackInv0_ltF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
+    ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size :=
+  fun _ hw _ _ ha => by
+    obtain ⟨w', hw', l', hl'⟩ := (stackInv0_flat h).cell hw ha
+    exact stackInv0_lt h w' hw' l' _ hl'
 
 end Weft.Safety

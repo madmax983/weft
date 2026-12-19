@@ -317,6 +317,16 @@ theorem tmDelM_nextId (ms : List SFrame) (s : State) : (tmDelM ms s).nextId = s.
   unfold tmDelM
   split <;> rfl
 
+/-- `tmDelM` takes ids from `expired` and adds none. -/
+theorem tmDelM_expired (ms : List SFrame) (s : State) :
+    ∀ z ∈ (tmDelM ms s).expired, z ∈ s.expired := by
+  unfold tmDelM
+  split
+  · intro z hz
+    simp only [tmDel, List.mem_filter] at hz
+    exact hz.1
+  · exact fun _ h => h
+
 /-- A value that comes to a timeout mark goes to the frame below it, and the timer of
 the mark goes (U5a). -/
 theorem deliver_timeout (env : Env) (s : State) (id : Nat) (h : HEnv) (g : Frame)

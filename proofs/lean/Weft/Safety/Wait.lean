@@ -51,7 +51,8 @@ the block. -/
 def Waited (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
   ∃ (sid : Nat) (sc : ScopeRec), StackInv0 env tys B ann s ∧ NoFresh s ∧ PreMoveS env tys s ∧
-    s' = waitedState s sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧ ¬ ChildrenDone s sc
+    s' = waitedState s sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧ ¬ ChildrenDone s sc ∧
+    ∀ w ∈ s.frames, isUnwind w = false
 
 /-- A step at a `ScopeWait` that blocks: no UB, and the facts of `Waited`. -/
 theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -94,7 +95,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨f, rfl⟩
-    · exact chain_code ws f.body f.henv hc w hw
+    · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])) w hw
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
   unfold Safe
@@ -115,11 +116,12 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · simp only [Bool.false_eq_true, ↓reduceIte]
       unfold block setTask
       simp only [run_bind, run_get, run_modify, run_pure]
-      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how, hnd⟩
+      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how, hnd, hac.noU⟩
     · simp only [↓reduceIte, run_pure]
       exact .inr (.inr (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq hL))
   · rw [run_scopeWait_cancel env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
       t ht hcn hac]
-    exact .inr (.inl (abort_here hP (hca hcn) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv .cancelled))
+    exact .inr (.inl (abort_here hP (hca hcn) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv .cancelled
+      (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]))))
 
 end Weft.Safety

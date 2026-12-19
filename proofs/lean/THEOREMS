@@ -390,7 +390,7 @@ Weft.Safety.run_spawnTask
 Weft.Safety.run_spawn_dest
 Weft.Safety.store_tsk_inv
 Weft.Safety.chain_lastBody
-Weft.Safety.chain_root
+Weft.Safety.stack_onab_ret
 Weft.Safety.rootFits_re
 Weft.Safety.rootOf_sw
 Weft.Safety.rootOf_tasks
@@ -451,3 +451,4 @@ Weft.Safety.timeoutB_sound
 Weft.Safety.TimerAdd.vstep
 Weft.Safety.unwTH_step
 Weft.Safety.unwTH_end
+Weft.Safety.run_onab_return

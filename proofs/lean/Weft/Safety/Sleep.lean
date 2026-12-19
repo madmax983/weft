@@ -388,7 +388,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨g1, rfl⟩
-      · exact chain_code ws f.body f.henv hc w hw)
+      · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [LeafT])) w hw)
     (hso.of_view hsvW) hdv hse
     (fun e op hnoh => by rw [hWf]; exact findH_noHandler hc e op g1 hnoh)
   unfold Safe at hsafe
@@ -403,7 +403,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- A cancelled task aborts (U4a).
     subst hms hWe
     obtain ⟨⟨hU, hst⟩, hos⟩ := abort_ok hP (hca hcn) hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1
-      hft (some ⟨⟨l, #[]⟩, some nn⟩) .cancelled
+      hft (some ⟨⟨l, #[]⟩, some nn⟩) .cancelled (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]))
     exact .inr (.inl ⟨⟨⟨hU, hca hcn⟩, hst⟩, hos⟩)
   · -- An expired timeout fires (U5b).
     subst hWe
@@ -490,7 +490,8 @@ theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by rw [hli]; exact Nat.le_refl _))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)) (hsco := hsc)
-    (hrf := rootFits_re hc (hfr ▸ hro))
+    (hrf := rootFits_re hc (hfr ▸ hro)) (hexp := fun ⟨w, hw, hu⟩ => by
+      rw [chain_noU_of_term hc hb hblk (by rw [hkd]; simp [LeafT]) w hw] at hu; cases hu)
 
 
 end Weft.Safety
