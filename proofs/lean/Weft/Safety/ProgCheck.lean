@@ -1246,9 +1246,10 @@ def fieldVec : Option EnvF → Bool
 theorem fieldVec_iff (o : Option EnvF) : fieldVec o = true ↔ ∃ e, o = some (.vec e) := by
   rcases o with _ | (k | k | k | k) <;> simp [fieldVec]
 
-/-- The check of `CloOk` for each assignment of a body (M7 parts 1 to 5): a kept capture
-of a copy of a whole local, or a `ByRef` or `ByMove` capture of a move of a whole local.
-A capture is `ByMove` if and only if its field of the environment holds a `Vec`. -/
+/-- The check of `CloOk` for each assignment of a body (M7 parts 1 to 5, step K3): a kept
+or `Cap` capture of a copy of a whole local, or a `ByRef` or `ByMove` capture of a move of
+a whole local. A capture is `ByMove` if and only if its field of the environment holds a
+`Vec`, and `Cap` if and only if the field holds a capability. -/
 def stmtCloB (env : Env) (tys : Tys) : StmtKind → Bool
   | .Assign _ (.Aggregate (.Closure c) ops) =>
     match env.prog.closures[c]? with
@@ -1257,9 +1258,11 @@ def stmtCloB (env : Env) (tys : Tys) : StmtKind → Bool
         | .Kept, .Copy q => q.proj.isEmpty
         | .ByRef, .Move q => q.proj.isEmpty
         | .ByMove, .Move q => q.proj.isEmpty
+        | .Cap, .Copy q => q.proj.isEmpty
         | _, _ => false) &&
       (List.range d.captures.size).all fun j => match d.captures[j]? with
-        | some cap => capMove cap.mode == fieldVec (envField tys c j)
+        | some cap => capMove cap.mode == fieldVec (envField tys c j) &&
+            capCap cap.mode == fieldCap (envField tys c j)
         | none => false
     | none => false
   | _ => true
@@ -1276,8 +1279,8 @@ theorem stmtCloB_sound (env : Env) (tys : Tys) (st : StmtKind) (h : stmtCloB env
     rotate_left
     · have hj' := h.2 j (List.mem_range.mpr hj)
       rw [Array.getElem?_eq_getElem hj] at hj'
-      simp only [beq_iff_eq] at hj'
-      rw [← capMove_iff, ← fieldVec_iff, hj']
+      simp only [Bool.and_eq_true, beq_iff_eq] at hj'
+      exact ⟨by rw [← capMove_iff, ← fieldVec_iff, hj'.1], by rw [← capCap_iff, ← fieldCap_iff, hj'.2]⟩
     have := h.1.2 q hq
     obtain ⟨cap, o⟩ := q
     simp only at this ⊢

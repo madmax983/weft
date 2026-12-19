@@ -485,6 +485,26 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
             | _ => return "scope: params"
           | none => return "scope: no body"
         | none => return "scope: no decl"
+      | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) _ _ =>
+        if !py.isEmpty || !px.isEmpty then return "spawn: proj"
+        if Weft.Safety.upvarL bd x then return "spawn: upvar fn"
+        if !Weft.Safety.freeOf (Weft.Safety.targets tys bd) i x then return "spawn: not free"
+        for src in Weft.Safety.srcsOf tys bd x do
+          match src with
+          | .item _ => return "spawn: item src"
+          | .clo c => match env.prog.closures[c]? with
+            | some d => match env.prog.bodies[d.body]? with
+              | some cb =>
+                if !bs.contains d.body then
+                  return s!"spawn: closure body out ({(whyBody tys cb).headD "in scalar"})"
+                if !Weft.Safety.entryOkB env d.body cb then return "spawn: entry"
+                if !(Weft.Safety.parsOf cb).isEmpty then return "spawn: params"
+                if Weft.Safety.vecEnv tys c then return "spawn: vec env"
+                if Weft.Safety.envSize tys c != 0 then return "spawn: env (captures)"
+                if !Weft.Safety.retAllB env tys bs cb then return "spawn: ret"
+              | none => return "spawn: no body"
+            | none => return "spawn: no closure"
+        return "spawn: other"
       | t => return s!"term {termName t}"
     | _, _, _ => continue
   return "other"

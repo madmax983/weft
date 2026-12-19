@@ -2150,6 +2150,26 @@ Steps:
 The yield comes only with K4. A perform of the child task through a captured capability
 needs a handler of another task (not in the first cut).
 
+#### As built (K1a and K3, 2026-12-19)
+
+- K1a. `FrameInv.live` says `kept = false ∨ keptL bd l ∨ plainL tys bd l` (`plainL` moved
+  to `Inv.lean`): the value of a plain local has no linear id, so a kept cell of a plain
+  local that stays in the heap is not a fault. An upvar local has a scalar kind, so it is
+  plain (`plainL_of_kind`): `bind_inv`, `bindAll_inv` and `LendOk` do not need
+  `kept = false`, and `UpSite`/`upSiteB` drop the `keptL` check of the source local
+  (mutation m10uc removed). The keep lemmas of the frames below (`chain_keep`) still ask
+  for the same `kept` marks: K2 must relax them.
+- K3. `Cap` captures. `CloOk`/`stmtCloB`: a `Cap` capture copies a whole local, and a
+  capture is `Cap` if and only if its field holds a capability (`fieldCap`, `capCap`).
+  `cloOpsOk` takes a copy of a local (also an upvar local) for a capability field.
+  `capStep` has a `Cap` case (a new cell with the copy and the `capture` mark, as the
+  machine), `CapPre` and `CapCell` have a fourth case, `inv_capStep` proves it, and the
+  closure value gets the cell as `KeptBelow` (a capture cell with a `FieldVal`).
+  Mutations m10ka, m10kb. Yield: 716 scalar (+8 scope bodies) / 476 program.
+- `weftir pwhy` gives the reason of a spawn. The next blocker: 7 spawned closure bodies
+  perform through a capability field of the environment (`term perform: capability
+  field`), then K4 (spawn of a closure with captures).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

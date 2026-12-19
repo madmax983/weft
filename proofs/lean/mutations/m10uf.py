@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = "        !keptL bd x && !isEnvL bd x &&\n"
+old = "        !isEnvL bd x &&\n"
 assert s.count(old) == 1
-p.write_text(s.replace(old, "        !keptL bd x && true &&\n"))
+p.write_text(s.replace(old, "        true &&\n"))
