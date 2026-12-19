@@ -1328,6 +1328,103 @@ fn stopped_aborts_are_in_the_fragment() {
     assert!(moves_into_a_handle(&m));
 }
 
+/// A linear value of the site that a clause makes live and a later clause
+/// ends, in a handled body that a clause of `Fail` stops. The value is a
+/// variable of the site: the abort does not unwind it, so it can be live
+/// after the `handle`. The mirror keeps the value in the frame of the site
+/// and acquires it after the call of the handled body, as for a value that
+/// the handled body only binds. The validation (`eff_refines`) checks each
+/// node of the handled body: the value has no slot there, so no rule of
+/// the facts can hold for it at those nodes (`spec_direct`).
+///
+/// - `renew`: the clause of `one` moves `t` and gives it a new value, the
+///   clause of `two` moves it and gives it `None`. The site consumes `t`
+///   after the `handle`: the body is in.
+/// - `over`: the clause of `one` gives the empty `t` a new value: the body
+///   is in.
+/// - The guards: in `raw` the value has no `on abort`, so an abort past the
+///   function cannot finish it (W0602); in `left` the site does not consume
+///   `t` after the `handle` (W0601). The checker and the check reject both.
+#[test]
+fn a_value_that_a_stopped_handled_body_makes_live_and_ends_is_in_the_fragment() {
+    let src = "linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+linear struct Raw { id: u64 }
+fn raw(n: u64) -> Raw { Raw { id: n } }
+fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+effect Ops { fn one(), fn two() }
+fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
+fn renew() {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+    handle Ops {
+        fn one() { eat(t); t = Some(begin(2)); resume(()) }
+        fn two() { eat(t); t = None; resume(()) }
+    } in { both_fail() }
+    }
+    eat(t)
+}
+fn over() {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+    handle Ops {
+        fn one() { t = Some(begin(3)); resume(()) }
+        fn two() { eat(t); t = None; resume(()) }
+    } in { both_fail() }
+    }
+    eat(t)
+}
+fn raw_out() / fail {
+    let t: Option<Raw> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+    handle Ops {
+        fn one() { t = Some(raw(3)); resume(()) }
+        fn two() { eat_raw(t); t = None; fail(\"y\"); resume(()) }
+    } in { both_fail() }
+    }
+    eat_raw(t)
+}
+fn left() {
+    let t: Option<Tx> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+    handle Ops {
+        fn one() { eat(t); t = Some(begin(2)); resume(()) }
+        fn two() { eat(t); t = None; resume(()) }
+    } in { both_fail() }
+    }
+}
+fn main() {
+    handle Fail { fn fail(m) { print(m) } } in { raw_out() }
+}
+";
+    let mut mu = [(0, 0); 15];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let entry = |f: &str| {
+        vs.iter()
+            .find(|(n, _)| n == f)
+            .map(|(_, v)| v)
+            .expect("the function has a body")
+    };
+    for f in ["renew", "over"] {
+        assert_eq!(entry(f), &Verdict::Accepted, "`{f}`");
+    }
+    for f in ["raw_out", "left"] {
+        assert!(
+            matches!(entry(f), Verdict::Rejected | Verdict::Out(_)),
+            "`{f}`: {:?}",
+            entry(f)
+        );
+    }
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
+
 /// The handlers whose clauses only resume, on the effects mirror. A local
 /// handler spares the values outside its handled body (`spared_at`). When
 /// the mirror of a body fails for that reason, the handled body of each such

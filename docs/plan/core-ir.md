@@ -17299,6 +17299,80 @@ Program 273 has the four clean cases `empty_left`, `renew_from_none`,
 borrowing 5172, effects 5372, both 4893, functions 2419, the soundness gap
 0; the effects model rejects 215 bodies. 0 disagreements.
 
+### A value of the site that a stopped handled body ends (as built)
+
+The last two bodies of the gap of the clause values were
+`none_seqfail_renew_empty_consume` and `none_seqfail_over_empty_consume`.
+`t` holds `None` before the `handle`. In the handled body that a clause of
+`Fail` stops, the clause of `one` gives `t` a new value and the clause of
+`two` moves it and gives it `None`. The glue refused the body when a node
+of the handled body ends such a value (a move, or `unwound_at` on the abort
+path past the function).
+
+The plan was a change of the model: a `Handle` that gives linear values of
+the handled body back to the frame around it, at the return of the body
+and at an abort that a clause stops. That change is not necessary. `t` is
+a variable of the site (an upvar of the handled body), not a value of the
+handled body: the abort that the clause stops does not unwind it. So the
+mirror keeps `t` in the frame of the site and acquires it after the call
+of the handled body (`Frame::lifts`), as it does for a value that the
+handled body only binds. The value has no slot in the handled body. At
+each node of the handled body the validation (`eff_refines`) then needs
+that no rule of the facts holds for it (`spec_direct`): no binding while it
+is live, no end of its scope, and `on abort` where an abort reaches it.
+These are the two shapes:
+
+- the facts give the overwrite of `one` at the call node of the handled
+  body, where `t` is not live yet;
+- the abort path past the function unwinds `t` (`unwound_at`), and `Tx`
+  has `on abort`.
+
+With no `on abort` (`raw_out` in
+`a_value_that_a_stopped_handled_body_makes_live_and_ends_is_in_the_fragment`,
+`crates/weft-check/tests/eff_embed.rs`) the checker rejects the body
+(W0602) and the validation fails. If the site does not consume `t` after
+the `handle` (`left`), the checker rejects it (W0601) and the check fails
+on the mirror (the site acquires a value that it does not consume). In each
+case the body is out with the reason of before.
+
+The glue makes only mirrors; the verified checks decide. So no Verus change
+and no new mutation: the counts of `proofs/link`, `proofs/effects` and
+`weft-verified` do not change. The gap of the clause values is now 0
+(`GAP_BODIES`), with 0 holes. The corpus counts do not change: borrowing
+5172, effects 5372, both 4893, functions 2419, the soundness gap 0; the
+effects model rejects 215 bodies. 0 disagreements.
+
+The test fixture `SHARE` of `crates/weft-cli/tests/cli.rs` (a body out with
+"a linear value of a handled body and its site") is now a value with no
+value before two `handle`s side by side, each of which gives it a new value.
+
+Limit. A handled body that itself (not a clause) gives a value of the site
+a new value and then moves it, with an abort point between them that a
+clause of `Fail` can stop, is still out ("a value of the site that a
+stopped abort keeps", `kept_by_stop`). For example: `t = Some(begin());
+maybe(c); eat(t); t = None` in the handled body, and `eat(t)` after the
+`handle`. The checker accepts it. No program of the corpus and no clause
+values program has this shape. The mirror must give the value a slot in
+the handled body (the body moves it), and the model then unwinds it at
+the stop. A design of the model change for it:
+
+- `Handle` gets a flag for each moved slot: the value stays a value of the
+  site. The checker state after the `Handle` has the kept slots live. A
+  `Return` of the body block needs each kept slot live and each other slot
+  empty, and the return moves the kept values back into their site slots.
+- The body frame records its kept slots and their site slots. When the
+  unwinder takes the body frame, it moves each live kept value into the
+  frame right below the handler frame of the body (on the stack after a
+  stop or a cancel, or in the pending list when the abort goes past the
+  site, where the site frame then aborts it with `on abort`).
+- The abort rule at a suspension point of the body needs no `on abort`
+  for a kept value when the point passes up only the capability of the
+  handler of the body; for a capability of a handler outside, it needs
+  `on abort`, as now.
+- The proof: `inv_b` (one owner, the slots match the checker state) at
+  the return of the body and at the new unwinder step, and `progress` for
+  that step.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

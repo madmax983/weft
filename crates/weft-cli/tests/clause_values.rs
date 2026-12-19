@@ -417,7 +417,10 @@ fn each_fault_of_a_clause_value_is_an_error() {
 /// `seqfail` cases where the clause of `one` gives `t` a new value and the
 /// clause of `two` gives it an empty value, in a handled body that a
 /// clause of `Fail` stops (a linear value of a handled body and its site).
-const GAP_BODIES: usize = 2;
+/// The glue then let the site acquire such a value after the `handle` also
+/// when a node of the handled body ends it. The validation checks each
+/// node of the handled body, and the count is 0.
+const GAP_BODIES: usize = 0;
 
 /// The proof coverage of the cases: each body with no proof whose function
 /// the checker accepts is in the gap. The count must not grow.
@@ -486,8 +489,9 @@ fn the_proof_gap_of_the_clause_values_does_not_grow() {
     for (r, n) in &top {
         eprintln!("  {n:5} {r}");
     }
-    assert!(
-        gap <= GAP_BODIES,
+    // The gap is empty. (`<=` with a floor of 0 is `==`.)
+    assert_eq!(
+        gap, GAP_BODIES,
         "the soundness gap of the clause values grows: {gap}, at most {GAP_BODIES}"
     );
 }
