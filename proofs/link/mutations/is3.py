@@ -7,5 +7,5 @@ sub(d,f,"""    &&& forall|n: int, x: usize|
             stores,
             n,
             x,
-        )
+        ) || spec_after_call(b, n, x)
 ""","")

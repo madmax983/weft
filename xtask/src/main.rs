@@ -92,6 +92,9 @@ enum Task {
         /// The mutations to run (all if none).
         names: Vec<String>,
     },
+    /// Check that each mutation of the Verus proof crates applies to the
+    /// sources and changes them (no Verus).
+    MutationPatches,
     /// Install elan (the Lean toolchain manager) if it is not installed.
     InstallElan,
     /// Check that the Lean IR types copy the types of `crates/weft-ir`.
@@ -131,7 +134,7 @@ enum Task {
 /// A CI job of `.github/workflows/ci.yml`.
 #[derive(Clone, Copy, ValueEnum)]
 enum Job {
-    /// fmt, clippy, test, doc, agreement, scale.
+    /// fmt, clippy, test, doc, mutation-patches, agreement, scale.
     Rust,
     /// The line coverage.
     Coverage,
@@ -195,6 +198,7 @@ fn run(task: Task) -> Result<()> {
         Task::VerusMutations { name, verus, names } => {
             mutations::verus(root, &verus.tool(root), name, &names)
         }
+        Task::MutationPatches => mutations::patches(root),
         Task::InstallElan => lean::install_elan(),
         Task::LeanSyntax => syntax::run(root),
         Task::LeanVerify { dir } => {
@@ -217,6 +221,7 @@ fn ci(root: &Path, job: Job, verus_dir: &Path) -> Result<()> {
             rust::clippy(root)?;
             rust::test(root)?;
             rust::doc(root)?;
+            mutations::patches(root)?;
             rust::agreement(root)?;
             rust::scale(root)
         }
@@ -267,7 +272,7 @@ mod tests {
 
     #[test]
     fn each_task_parses() {
-        let lines: [&[&str]; 22] = [
+        let lines: [&[&str]; 23] = [
             &["ci", "rust"],
             &["ci", "verus", "--verus-dir", "v"],
             &["fmt"],
@@ -289,6 +294,7 @@ mod tests {
             &["verify-crate", "link"],
             &["check-copies"],
             &["verus-mutations", "effects", "call", "--verus-dir", "v"],
+            &["mutation-patches"],
             &["install-elan"],
             &["lean-syntax"],
             &["lean-verify", "--dir", "d"],

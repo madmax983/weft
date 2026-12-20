@@ -17,7 +17,7 @@ expressions.
 
 | Job | Steps |
 |---|---|
-| `rust` | `fmt`, `clippy`, `test`, `doc`, `agreement`, `scale` |
+| `rust` | `fmt`, `clippy`, `test`, `doc`, `mutation-patches`, `agreement`, `scale` |
 | `coverage` | `coverage` (needs `cargo-llvm-cov`) |
 | `verus` | `verus-build --dir verus`, `verify --no-lean --verus-dir verus` |
 | `lean` | `install-elan`, `lean-syntax`, `lean-verify`, `lean-mutations`, `ir-corpus`, `spec-agree`, `facts-of`, `diff-run`, `diff-run --seed 7` |
@@ -38,6 +38,7 @@ expressions.
 | `verify-crate CRATE` | verifies one proof crate; for `link`, `check-copies` runs first |
 | `check-copies` | the link includes the files of `proofs/link/INCLUDES` and has no shadow copies |
 | `verus-mutations CRATE [NAME...]` | the mutation table of a Verus proof crate (ADR 0008) |
+| `mutation-patches` | each mutation of each Verus proof crate applies to a copy of the sources and changes it; no Verus, so it does not show that Verus catches the mutation |
 | `install-elan` | installs elan if it is not installed; adds it to `GITHUB_PATH` in CI |
 | `lean-syntax` | the Lean IR types copy the types of `crates/weft-ir` |
 | `lean-verify [--dir DIR]` | the check of the Lean proofs: total semantics, `lake build --wfail`, forbidden words, axioms |
