@@ -268,6 +268,35 @@ fn call_seq_fails_raw_moves() / fail {
     } in { swap_finish_fail() }
 }
 
+// Clean: the callee performs `swap`, then `finish`, and then fails past
+// the function. `finish` consumes `r` and gives it `None`: the runs at the
+// call end the value with no move (`unwound_at`) before the abort, so no
+// value with no `on abort` is live at the abort.
+fn call_seq_fails_raw_empties() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Ops {
+        fn swap() { print(0); resume(()) }
+        fn finish() { drop_raw(r); r = None; resume(()) }
+    } in { swap_finish_fail() }
+    drop_raw(r)
+}
+
+// Clean: the callee performs `note` and then fails past the function. The
+// clause consumes `r` and gives it `None` before the abort.
+fn call_fail_raw_empties() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Note { fn note(x) { drop_raw(r); r = None; resume(()) } } in { note_fail() }
+    drop_raw(r)
+}
+
+// The callee can fail before it performs `note`. Then `r` still holds its
+// first value at the abort, and the type of `r` has no `on abort` (W0602).
+fn call_fail_first_raw_empties(c: bool) / fail {
+    let r = Some(Raw { id: 1 })
+    handle Note { fn note(x) { drop_raw(r); r = None; resume(()) } } in { fail_note(c) }   //~ W0602
+    drop_raw(r)
+}
+
 // Clean: the callee performs `swap`, then `finish`, and then fails to a
 // local handler. `swap` consumes `t`, and `finish` does not touch it.
 fn call_seq_fails_in_moves() {
@@ -449,6 +478,8 @@ fn main() {
     call_fails_in()
     call_seq_fails_in_moves()
     handle Fail { fn fail(m) { print(m) } } in { call_seq_fails_raw_moves() }
+    handle Fail { fn fail(m) { print(m) } } in { call_seq_fails_raw_empties() }
+    handle Fail { fn fail(m) { print(m) } } in { call_fail_raw_empties() }
     handle Fail { fn fail(m) { print(m) } } in { call_fails_out() }
     call_twice_renews()
     once_renewed()
