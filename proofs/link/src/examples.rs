@@ -787,7 +787,7 @@ pub open spec fn ex_prog(code: Seq<em::Instr>, mode: em::Mode) -> em::Prog {
         effs: Map::empty(),
         blocks: Map::empty().insert(
             0nat,
-            em::Block { sig: em::Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: Some(mode), lins: Seq::empty(), rups: None }, code },
+            em::Block { sig: em::Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: Some(mode), lins: Seq::empty(), rups: None, kept: Seq::empty(), stops: Seq::empty() }, code },
         ),
         main: 0,
     }
@@ -983,7 +983,7 @@ pub fn ex_unwind_once() {
         assert(em::pf(s) == ex_frame(0, Map::empty().insert(0nat, 0nat)));
         assert(em::max_slot(em::pf(s).slots, 0));
     }
-    let run1 = unwind_linked(&mut l, Ghost(s), Ghost(0nat));
+    let run1 = unwind_linked(&mut l, Ghost(ex_prog(Seq::empty(), em::Mode::Once)), Ghost(s), Ghost(0nat));
     assert(run1 == Ok::<bool, LinError>(true));
     assert(em::step_unwind_abort(s, em::do_abort(s, 0)));
     assert(l.state == LinState::Aborted);
@@ -993,7 +993,7 @@ pub fn ex_unwind_once() {
         assert(em::max_slot(em::pf(s2).slots, 0));
         assert(em::err_unwind_dead(s2));
     }
-    let run2 = unwind_linked(&mut l, Ghost(s2), Ghost(0nat));
+    let run2 = unwind_linked(&mut l, Ghost(ex_prog(Seq::empty(), em::Mode::Once)), Ghost(s2), Ghost(0nat));
     assert(run2 == Ok::<bool, LinError>(false));
     assert(l.state == LinState::Aborted);
 }
@@ -1008,9 +1008,9 @@ pub fn ex_unwind_no_on_abort() {
         assert(em::pf(s) == ex_frame(0, Map::empty().insert(0nat, 0nat)));
         assert(em::max_slot(em::pf(s).slots, 0));
     }
-    let r = unwind_linked(&mut l, Ghost(s), Ghost(0nat));
+    let r = unwind_linked(&mut l, Ghost(ex_prog(Seq::empty(), em::Mode::Once)), Ghost(s), Ghost(0nat));
     assert(r is Err);
-    assert(em::err_no_on_abort(s));
+    assert(em::err_no_on_abort(ex_prog(Seq::empty(), em::Mode::Once), s));
     assert(l.state == LinState::Live);
 }
 

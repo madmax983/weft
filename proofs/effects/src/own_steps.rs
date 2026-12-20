@@ -182,6 +182,14 @@ pub proof fn lemma_mk_same(prog: Prog, s: State, s2: State)
 // The capture rule (the flow argument)
 // ---------------------------------------------------------------------------
 
+/// The abort rule that a frame keeps when an abort through `h` can capture
+/// it: each live value has `on abort`, or `h` is the handler of a stop
+/// capability of the frame and each live value has `on abort` or is in a
+/// kept slot.
+pub open spec fn abort_up(prog: Prog, f: CFrame, h: HId) -> bool {
+    all_abortable(ss_of(prog, f)) || (kept_abortable(sig_of(prog, f), ss_of(prog, f)) && stop_h(prog, f, h))
+}
+
 /// A suspended frame that passes up capability `h`, whose effect has an
 /// operation of mode `mode`, satisfies the abort rule or the multi rule.
 pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
@@ -193,8 +201,8 @@ pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
         s.hinfo.contains_key(h),
         has_mode(prog, s.hinfo[h].eff, mode),
     ensures
-        mode == Mode::Once ==> all_abortable(ss_of(prog, f)),
-        mode == Mode::Fail ==> all_abortable(ss_of(prog, f)),
+        mode == Mode::Once ==> abort_up(prog, f, h),
+        mode == Mode::Fail ==> abort_up(prog, f, h),
         mode == Mode::Multi ==> all_many(sig_of(prog, f), ss_of(prog, f)),
 {
     lemma_susp_ss(prog, f);
@@ -209,6 +217,10 @@ pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
             assert(s.hinfo[f.env[caps[jj] as int]].eff == ss.env[caps[jj] as int]);
             assert(has_mode(prog, prog.blocks[block].sig.caps[jj], mode));
             assert(any_mode(prog, prog.blocks[block].sig.caps, mode));
+            if stops_only(sig, caps) {
+                assert(is_stop(sig, caps[jj] as int));
+                assert(caps[jj] < f.env.len());
+            }
         },
         Instr::Handle { eff, clauses, body, .. } => {
             let m = choose|m: int| 0 <= m < f.env.len() && f.env[m] == h;
@@ -262,8 +274,8 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
         forall|m: int|
             j < m < s.stack.len() && #[trigger] s.stack[m] is Code ==> {
                 let g = s.stack[m]->Code_0;
-                &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Once ==> all_abortable(ss_of(prog, g))
-                &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Fail ==> all_abortable(ss_of(prog, g))
+                &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Once ==> abort_up(prog, g, tf(s).env[cap as int])
+                &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Fail ==> abort_up(prog, g, tf(s).env[cap as int])
                 &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Multi ==> all_many(
                     sig_of(prog, g),
                     ss_of(prog, g),
@@ -283,8 +295,8 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
     assert(has_mode(prog, s.hinfo[c].eff, mode));
     assert forall|m: int| j < m < s.stack.len() && #[trigger] s.stack[m] is Code implies {
         let g = s.stack[m]->Code_0;
-        &&& mode == Mode::Once ==> all_abortable(ss_of(prog, g))
-        &&& mode == Mode::Fail ==> all_abortable(ss_of(prog, g))
+        &&& mode == Mode::Once ==> abort_up(prog, g, c)
+        &&& mode == Mode::Fail ==> abort_up(prog, g, c)
         &&& mode == Mode::Multi ==> all_many(sig_of(prog, g), ss_of(prog, g))
     } by {
         if m < t {
@@ -299,6 +311,11 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
                 assert(!is_handler(st[m2], c));
             }
             lemma_up_rule(prog, s, g, c, mode);
+        } else {
+            assert(st[m]->Code_0 == f);
+            if is_stop(sig_of(prog, f), cap as int) {
+                assert(cap < f.env.len());
+            }
         }
     }
 }
@@ -1210,6 +1227,59 @@ pub proof fn lemma_b_unwind_abort(prog: Prog, s: State, s2: State)
     lemma_b_local(prog, s, s2, p0);
 }
 
+/// `inv_b` survives an unwinder release of a kept value.
+pub proof fn lemma_b_unwind_keep(prog: Prog, s: State, s2: State)
+    requires
+        inv_b(prog, s),
+        step_unwind_keep(prog, s, s2),
+    ensures
+        inv_b(prog, s2),
+{
+    let f = pf(s);
+    let l = (s.pending.len() - 1) as nat;
+    let p0 = Pos::Pnd(l);
+    let sl0 = choose|sl: Slot|
+        #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl) && releasable(prog, s, pf(s), sl)
+            && s2 == do_release(s, sl);
+    let r0 = f.slots[sl0];
+    let f2 = CFrame { slots: f.slots.remove(sl0), ..f };
+    assert(ocode(s, p0));
+    assert(pos_ok(prog, s, p0));
+    assert(cf_at(s2, p0) == f2);
+    assert forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) implies ss_of(prog, f2).lin.contains_key(sl)
+        && live(s2, f2.slots[sl]) && s2.res[f2.slots[sl]].on_abort == ss_of(prog, f2).lin[sl] by {
+        assert(f.slots.contains_key(sl));
+        assert(f.slots[sl] != r0);
+    }
+    assert forall|a: Slot, b: Slot|
+        #[trigger] f2.slots.contains_key(a) && #[trigger] f2.slots.contains_key(b) && f2.slots[a] == f2.slots[b] implies a
+        == b by {
+        assert(f.slots.contains_key(a));
+        assert(f.slots.contains_key(b));
+    }
+    assert(frame_good(prog, s2, f2, false, true));
+    assert forall|r: ResId| #[trigger] has_res(f2.slots, r) && live(s, r) implies has_res(f.slots, r) by {
+        let sl = choose|sl: Slot| #[trigger] f2.slots.contains_key(sl) && f2.slots[sl] == r;
+        assert(f.slots.contains_key(sl));
+    }
+    assert forall|r: ResId| #[trigger] has_res(f.slots, r) && live(s2, r) implies has_res(f2.slots, r) by {
+        let sl = choose|sl: Slot| #[trigger] f.slots.contains_key(sl) && f.slots[sl] == r;
+        assert(r != r0);
+        assert(sl != sl0);
+        assert(f2.slots.contains_key(sl));
+    }
+    assert forall|r: ResId| #[trigger] live(s, r) && !has_res(f.slots, r) implies live(s2, r)
+        && s2.res[r].on_abort == s.res[r].on_abort by {
+        assert(f.slots.contains_key(sl0));
+        assert(r != r0);
+    }
+    assert(local_res_ok(s, s2, f, f2));
+    assert forall|q: Pos| #[trigger] ocode(s, q) && q != p0 implies ocode(s2, q) && cf_at(s2, q) == cf_at(s, q) by {}
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && p != p0 implies (ocode(s, p) && cf_at(s2, p) == cf_at(s, p))
+        || empty_new(prog, s2, p) by {}
+    lemma_b_local(prog, s, s2, p0);
+}
+
 // ---------------------------------------------------------------------------
 // Steps that move frames
 // ---------------------------------------------------------------------------
@@ -1756,7 +1826,7 @@ pub proof fn lemma_b_cancel(prog: Prog, s: State, s2: State)
                     let i = q->Stk_0 as int;
                     assert(st[i] is Code);
                     assert(i > j);
-                    assert(all_abortable(ss_of(prog, g)));
+                    assert(kept_abortable(sig_of(prog, g), ss_of(prog, g)));
                     assert(frame_good(prog, s, g, true, true));
                     lemma_good_move(prog, s, s2, g, cf_at(s2, p), true, true, false, true);
                 } else {
@@ -1802,6 +1872,7 @@ pub proof fn lemma_many_clean(prog: Prog, s: State, s2: State, g: CFrame)
         clean(prog, s2, g),
         !nonempty(g.slots),
         all_abortable(ss_of(prog, g)),
+        kept_abortable(sig_of(prog, g), ss_of(prog, g)),
 {
     assert forall|sl: Slot| !#[trigger] g.slots.contains_key(sl) by {
         if g.slots.contains_key(sl) {
@@ -1871,7 +1942,7 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         &&& frame_good(prog, s, g, true, false)
         &&& cf_ok(prog, s, g)
         &&& (multi ==> all_many(sig_of(prog, g), ss_of(prog, g)))
-        &&& (!multi ==> all_abortable(ss_of(prog, g)))
+        &&& (!multi ==> kept_abortable(sig_of(prog, g), ss_of(prog, g)))
     } by {
         assert(ocode(s, Pos::Stk(i as nat)));
         assert(pos_ok(prog, s, Pos::Stk(i as nat)));
@@ -2011,7 +2082,7 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
                 if multi {
                     lemma_many_clean(prog, s, s2, g);
                 }
-                assert(all_abortable(ss_of(prog, g)));
+                assert(kept_abortable(sig_of(prog, g), ss_of(prog, g)));
                 assert(frame_good(prog, s, g, true, true));
                 lemma_good_move(prog, s, s2, g, cf_at(s2, p), true, true, true, true);
             } else {
@@ -2254,6 +2325,8 @@ pub proof fn lemma_b_step(prog: Prog, s: State, s2: State)
         lemma_b_goto(prog, s, s2);
     } else if step_capture(prog, s, s2) {
         lemma_b_capture(prog, s, s2);
+    } else if step_unwind_keep(prog, s, s2) {
+        lemma_b_unwind_keep(prog, s, s2);
     } else {
         lemma_b_unwind_abort(prog, s, s2);
     }

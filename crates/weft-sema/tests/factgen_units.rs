@@ -1379,6 +1379,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 // empty value (`factgen::handlers::Settle`, track P).
                 "empty_at",
                 "unwound_at",
+                // A call whose aborts each go to a local handler spares the
+                // values of the site at the call node (track P, kept slots).
+                "spared_at",
             ],
             &[],
         ),

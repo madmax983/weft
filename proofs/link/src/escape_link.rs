@@ -60,7 +60,7 @@ pub open spec fn esc_node(instr: VInstr, succ: Seq<nat>, env: Seq<nat>, k: bool)
 pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
     let none: Seq<nat> = Seq::empty();
     let main = VBlock {
-        sig: VSig { caps: none, rets: none, kmode: None, lins: Seq::empty(), rups: None },
+        sig: VSig { caps: none, rets: none, kmode: None, lins: Seq::empty(), rups: None, kept: seq![], stops: seq![] },
         nslots: 0,
         nodes: seq![
             esc_node(VInstr::Handle { eff: 0, clauses: seq![2nat], body: 1, moves: seq![] }, seq![1nat], none, false),
@@ -68,7 +68,7 @@ pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
         ],
     };
     let body = VBlock {
-        sig: VSig { caps: seq![0nat], rets: esc_rets(own), kmode: None, lins: Seq::empty(), rups: None },
+        sig: VSig { caps: seq![0nat], rets: esc_rets(own), kmode: None, lins: Seq::empty(), rups: None, kept: seq![], stops: seq![] },
         nslots: 0,
         nodes: seq![
             esc_node(VInstr::Perform { cap: 0, op: 0 }, seq![1nat], seq![0nat], false),
@@ -76,7 +76,7 @@ pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
         ],
     };
     let clause = VBlock {
-        sig: VSig { caps: none, rets: none, kmode: Some(OpMode::Once), lins: Seq::empty(), rups: None },
+        sig: VSig { caps: none, rets: none, kmode: Some(OpMode::Once), lins: Seq::empty(), rups: None, kept: seq![], stops: seq![] },
         nslots: 0,
         nodes: seq![esc_node(VInstr::Resume, seq![1nat], none, true), esc_node(VInstr::Return, none, none, false)],
     };
@@ -125,7 +125,7 @@ pub proof fn lemma_esc_mirror(own: Seq<bool>)
         let after = v_post(p, b0.sig, b0.nodes[0].ann, i0);
         assert(v_remove_moves(b0.nodes[0].ann.lin, seq![]) =~= b0.nodes[0].ann.lin);
         assert(after == esc_ann(none, false));
-        assert(v_susp_ok(p, b0.sig, after, none));
+        assert(v_susp_ok(p, b0.sig, after, none, false));
         assert(v_handle_ok(p, b0.sig, b0.nodes[0].ann, 0, clauses, 1, seq![]));
         assert(v_node_ok(p, b0, 0));
         assert(v_node_ok(p, b0, 1));
@@ -146,7 +146,7 @@ pub proof fn lemma_esc_mirror(own: Seq<bool>)
         assert(v_entry(b2).lin =~= empty_lin);
         let after2 = v_post(p, b2.sig, b2.nodes[0].ann, VInstr::Resume);
         assert(after2 == esc_ann(none, false));
-        assert(v_susp_ok(p, b2.sig, after2, none));
+        assert(v_susp_ok(p, b2.sig, after2, none, false));
         assert(v_node_ok(p, b2, 0));
         assert(v_node_ok(p, b2, 1));
         assert forall|n: int| 0 <= n < b2.nodes.len() implies #[trigger] v_node_ok(p, b2, n) by {

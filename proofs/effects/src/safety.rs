@@ -8,6 +8,7 @@ use super::scope_steps::*;
 use super::lexical::*;
 use super::own::*;
 use super::own_steps::*;
+use super::kept::*;
 
 verus! {
 
@@ -25,25 +26,29 @@ pub proof fn lemma_inv_trace(prog: Prog, tr: Seq<State>, i: int)
     ensures
         inv_a(prog, tr[i]),
         inv_b(prog, tr[i]),
+        inv_c(prog, tr[i]),
     decreases i,
 {
     if i == 0 {
         lemma_a_init(prog);
         lemma_b_init(prog);
+        lemma_c_init(prog);
     } else {
         lemma_inv_trace(prog, tr, i - 1);
         assert(step(prog, tr[i - 1], tr[i]));
         lemma_a_step(prog, tr[i - 1], tr[i]);
         lemma_b_step(prog, tr[i - 1], tr[i]);
+        lemma_c_step(prog, tr[i - 1], tr[i]);
     }
 }
 
-/// With both invariants, no ownership error is possible.
+/// With the invariants, no ownership error is possible.
 pub proof fn lemma_no_own_error(prog: Prog, s: State)
     requires
         check(prog),
         inv_a(prog, s),
         inv_b(prog, s),
+        inv_c(prog, s),
     ensures
         !err_resume_used(prog, s),
         !err_resume_fail(prog, s),
@@ -52,7 +57,7 @@ pub proof fn lemma_no_own_error(prog: Prog, s: State)
         !err_consumed_twice(prog, s),
         !err_leak(prog, s),
         !err_unwind_dead(s),
-        !err_no_on_abort(s),
+        !err_no_on_abort(prog, s),
 {
     if at_instr(prog, s) {
         let f = tf(s);
@@ -88,9 +93,17 @@ pub proof fn lemma_no_own_error(prog: Prog, s: State)
         let p = Pos::Pnd((s.pending.len() - 1) as nat);
         assert(ocode(s, p));
         assert(pos_ok(prog, s, p));
-        assert forall|sl: Slot| #[trigger] max_slot(f.slots, sl) implies slot_live(s, f, sl) && s.res[f.slots[sl]].on_abort by {
+        assert(wait_ok(prog, s, p));
+        assert forall|sl: Slot| #[trigger] max_slot(f.slots, sl) implies slot_live(s, f, sl) && (
+        s.res[f.slots[sl]].on_abort || releasable(prog, s, f, sl)) by {
             assert(f.slots.contains_key(sl));
             assert(ss_of(prog, f).lin.contains_key(sl));
+            if !s.res[f.slots[sl]].on_abort {
+                assert(!ss_of(prog, f).lin[sl]);
+                assert(!all_abortable(ss_of(prog, f)));
+                assert(is_kept(sig_of(prog, f), sl));
+                assert(base_of(s, p) == s.pending[0]);
+            }
         }
     }
 }
@@ -228,6 +241,8 @@ pub proof fn lemma_res_step(prog: Prog, s: State, s2: State)
                 && s.res[r].on_abort,
         forall|r: ResId| #[trigger] live(s, r) && s2.res[r].st == RState::Consumed ==> step_consume(prog, s, s2),
         forall|r: ResId|
+            #[trigger] live(s, r) && s2.res[r].st == RState::Released ==> step_unwind_keep(prog, s, s2),
+        forall|r: ResId|
             #[trigger] s2.res.contains_key(r) && !s.res.contains_key(r) ==> step_acquire(prog, s, s2)
                 && s2.res[r].st == RState::Live,
 {
@@ -262,6 +277,10 @@ pub proof fn lemma_res_step(prog: Prog, s: State, s2: State)
         assert forall|r: ResId| #[trigger] live(s, r) && s2.res[r].st == RState::Aborted implies s.res[r].on_abort by {
             assert(r == r0);
         }
+    } else if step_unwind_keep(prog, s, s2) {
+        let sl = choose|sl: Slot|
+            #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl) && releasable(prog, s, pf(s), sl)
+                && s2 == do_release(s, sl);
     }
 }
 
@@ -422,7 +441,9 @@ pub proof fn lemma_unwind_start(prog: Prog, s: State, s2: State)
 /// (2) Each resource is finalized at most once: once consumed or aborted, it
 ///     never changes.
 /// (3) `on abort` runs only from the unwinder (and only for a type that
-///     declares it); a consume happens only on the normal path. The machine
+///     declares it); a consume happens only on the normal path; the
+///     unwinder gives a value back to a handle site only from a kept slot,
+///     when the abort stops at the handler of its body (`releasable`). The machine
 ///     starts to unwind only when a clause drops a fresh `once` continuation,
 ///     or at a cancellation.
 /// (4) No leak: at the end of the execution, no resource is live. So each
@@ -436,7 +457,7 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
         forall|i: int|
             0 <= i < tr.len() ==> !#[trigger] err_leak(prog, tr[i]) && !err_overwrite(prog, tr[i])
                 && !err_use_moved(prog, tr[i]) && !err_consumed_twice(prog, tr[i]) && !err_unwind_dead(tr[i])
-                && !err_no_on_abort(tr[i]),
+                && !err_no_on_abort(prog, tr[i]),
         forall|i: int, j: int, r: ResId|
             0 <= i <= j < tr.len() && #[trigger] tr[i].res.contains_key(r) && tr[i].res[r].st != RState::Live
                 ==> #[trigger] tr[j].res.contains_key(r) && tr[j].res[r] == tr[i].res[r],
@@ -446,6 +467,9 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
         forall|i: int, r: ResId|
             0 <= i < tr.len() - 1 && #[trigger] live(tr[i], r) && tr[i + 1].res[r].st == RState::Consumed
                 ==> step_consume(prog, tr[i], tr[i + 1]) && running(tr[i]),
+        forall|i: int, r: ResId|
+            0 <= i < tr.len() - 1 && #[trigger] live(tr[i], r) && tr[i + 1].res[r].st == RState::Released
+                ==> step_unwind_keep(prog, tr[i], tr[i + 1]) && unwinding(tr[i]),
         forall|i: int|
             0 <= i < tr.len() - 1 && !unwinding(tr[i]) && #[trigger] unwinding(tr[i + 1]) ==> (step_return(
                 prog,
@@ -458,7 +482,7 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
 {
     assert forall|i: int| 0 <= i < tr.len() implies !#[trigger] err_leak(prog, tr[i]) && !err_overwrite(prog, tr[i])
         && !err_use_moved(prog, tr[i]) && !err_consumed_twice(prog, tr[i]) && !err_unwind_dead(tr[i])
-        && !err_no_on_abort(tr[i]) by {
+        && !err_no_on_abort(prog, tr[i]) by {
         lemma_inv_trace(prog, tr, i);
         lemma_no_own_error(prog, tr[i]);
     }
@@ -483,6 +507,16 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
         tr[i],
         tr[i + 1],
     ) && running(tr[i]) by {
+        lemma_inv_trace(prog, tr, i);
+        assert(step(prog, tr[i], tr[i + 1]));
+        lemma_res_step(prog, tr[i], tr[i + 1]);
+    }
+    assert forall|i: int, r: ResId|
+        0 <= i < tr.len() - 1 && #[trigger] live(tr[i], r) && tr[i + 1].res[r].st == RState::Released implies step_unwind_keep(
+        prog,
+        tr[i],
+        tr[i + 1],
+    ) && unwinding(tr[i]) by {
         lemma_inv_trace(prog, tr, i);
         assert(step(prog, tr[i], tr[i + 1]));
         lemma_res_step(prog, tr[i], tr[i + 1]);

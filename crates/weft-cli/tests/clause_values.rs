@@ -31,7 +31,10 @@
 //!
 //! The test also makes the cases of `KEPT_BODIES`: the handled body itself
 //! gives `t` a new value and moves it, with an abort point that a clause
-//! stops (`kept_cases`).
+//! stops (`kept_cases`). The cases of `MIXED` have two clauses of one
+//! handler at one call node: one can end the call while the other aborts
+//! past the function (`mixed_cases`), also next to a clause of a `multi`
+//! operation that resumes two times (`multi_cases`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
@@ -412,6 +415,8 @@ fn cases() -> Vec<Case> {
         }
     }
     out.extend(kept_cases());
+    out.extend(mixed_cases());
+    out.extend(multi_cases());
     out
 }
 
@@ -446,33 +451,63 @@ const KEPT_BODIES: [(&str, &str, &str); 5] = [
     ("pre", "live", "STOP; PAST; eat(t); t = None"),
 ];
 
-/// The cases of [`KEPT_BODIES`]: a handler of `Fail` that stops the abort
-/// of `fail_if(c)` (`in`), or a handler of `Stop` that stops the abort of
-/// `stop_if(c)`, with an abort of `fail_if(d)` past the function (`past`:
-/// `main` handles it). The site consumes `t` after the `handle`, or leaves
-/// it. Each case also runs with `Raw`, a type with no `on abort`.
+/// The handlers of [`kept_cases`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// A handler of `Fail` stops the abort of `fail_if(c)`.
+    In,
+    /// A handler of `Stop` stops the abort of `stop_if(c)`, and the abort of
+    /// `fail_if(d)` goes past the function (`main` handles it).
+    Past,
+    /// As `Past`, in a handled body of a handler of `Fail` that stops the
+    /// abort of `fail_if(d)`.
+    Nest,
+    /// A handler of `Fail` stops the abort of `fail_if(c)` in a handled body
+    /// of a handler of `Stop` inside its handled body.
+    Outer,
+}
+
+/// The cases of [`KEPT_BODIES`], for each [`Keep`]. The site consumes `t`
+/// after the `handle`, or leaves it. Each case also runs with `Raw`, a type
+/// with no `on abort`.
 fn kept_cases() -> Vec<Case> {
+    const STOP: &str = "fn stop() { print(1) }";
+    const FAIL: &str = "fn fail(m) { print(m) }";
     let mut out = Vec::new();
     for (bname, init, body) in KEPT_BODIES {
-        for past in [false, true] {
+        for keep in [Keep::In, Keep::Past, Keep::Nest, Keep::Outer] {
+            let past = keep == Keep::Past;
             for (aname, after) in [("consume", "eat(t)"), ("leave", "")] {
                 for raw in [false, true] {
-                    let (wrap, row, handled) = if past {
-                        let b = body
-                            .replace("STOP", "stop_if(c)")
-                            .replace("PAST", "fail_if(d)");
-                        (
+                    let two = body
+                        .replace("STOP", "stop_if(c)")
+                        .replace("PAST", "fail_if(d)");
+                    let one = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
+                    let (wrap, row, handled) = match keep {
+                        Keep::Past => (
                             Wrap::FailOut,
                             " / fail",
-                            format!("handle Stop {{ fn stop() {{ print(1) }} }} in {{ {b} }}"),
-                        )
-                    } else {
-                        let b = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
-                        (
+                            format!("handle Stop {{ {STOP} }} in {{ {two} }}"),
+                        ),
+                        Keep::In => (
                             Wrap::Plain,
                             "",
-                            format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ {b} }}"),
-                        )
+                            format!("handle Fail {{ {FAIL} }} in {{ {one} }}"),
+                        ),
+                        Keep::Nest => (
+                            Wrap::Plain,
+                            "",
+                            format!(
+                                "handle Fail {{ {FAIL} }} in {{ handle Stop {{ {STOP} }} in {{ {two} }} }}"
+                            ),
+                        ),
+                        Keep::Outer => (
+                            Wrap::Plain,
+                            "",
+                            format!(
+                                "handle Fail {{ {FAIL} }} in {{ handle Stop {{ {STOP} }} in {{ {one} }} }}"
+                            ),
+                        ),
                     };
                     let init = if init == "live" {
                         "let t = Some(begin(1))"
@@ -485,16 +520,21 @@ fn kept_cases() -> Vec<Case> {
                     let mut runs = Vec::new();
                     for c in [true, false] {
                         for d in [true, false] {
-                            if past || d {
+                            if past || keep == Keep::Nest || d {
                                 runs.push((c, d));
                             }
                         }
                     }
+                    let kname = match keep {
+                        Keep::In => "in",
+                        Keep::Past => "past",
+                        Keep::Nest => "nest",
+                        Keep::Outer => "outer",
+                    };
                     out.push(Case {
                         name: format!(
-                            "kept{}_{bname}_{}_{aname}",
-                            if raw { "raw" } else { "" },
-                            if past { "past" } else { "in" }
+                            "kept{}_{bname}_{kname}_{aname}",
+                            if raw { "raw" } else { "" }
                         ),
                         src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
                         shape: format!("{}kept_{bname}", if raw { "raw " } else { "" }),
@@ -502,6 +542,103 @@ fn kept_cases() -> Vec<Case> {
                         runs,
                     });
                 }
+            }
+        }
+    }
+    out
+}
+
+/// The clauses of [`mixed_cases`]: a clause that ends the call and
+/// returns, a clause that fails past the function, and a clause that
+/// fails past the function through a call. (A failed assertion aborts
+/// too, but the oracle cannot tell its fault from a fault of `t`.)
+const MIXED: [(&str, &str); 3] = [
+    ("ret", "print(1)"),
+    ("fail", "fail(\"x\")"),
+    ("failcall", "fail_if(true)"),
+];
+
+/// The cases of two clauses of one handler at one call node: the callee
+/// performs `one` or `two` (`c`), directly or through one more call. Each
+/// clause ends the call or aborts past the function. A clause that ends
+/// the call must not spare `t` at the node if the other clause aborts past
+/// the function: the abort unwinds `t` (W0602 for `Raw`).
+fn mixed_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (an, a) in MIXED {
+        for (bn, b) in MIXED {
+            for (lname, run) in [("call", "work(c)"), ("call2", "work2(c)")] {
+                for raw in [false, true] {
+                    let fails = an != "ret" || bn != "ret";
+                    let (wrap, row) = if fails {
+                        (Wrap::FailOut, " / fail")
+                    } else {
+                        (Wrap::Plain, "")
+                    };
+                    let code = format!(
+                        "fn work2(c: bool) / Ops {{ work(c) }}\n\
+                         fn case(c: bool, d: bool){row} {{\n    \
+                         let t = Some(begin(1))\n    \
+                         handle Ops {{ fn one() {{ {a} }} fn two() {{ {b} }} }} in {{ {run} }}\n    \
+                         eat(t)\n}}\n"
+                    );
+                    out.push(Case {
+                        name: format!("mixed{}_{an}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                        shape: format!("{}mixed_{lname}", if raw { "raw " } else { "" }),
+                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        wrap,
+                        runs: vec![(true, true), (false, true)],
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The callees of [`multi_cases`]: `mone` or `mtwo` (`c`), and `mone`
+/// and then `mtwo` after each resume, directly or through one more call.
+const MULTI_CALLEES: [(&str, &str); 4] = [
+    ("either", "workm(c)"),
+    ("either2", "workm2(c)"),
+    ("after", "workma()"),
+    ("after2", "workma2()"),
+];
+
+/// The functions of [`multi_cases`]: an effect with a `multi` operation.
+const MULTI_HEAD: &str = "effect M { multi fn mone() -> bool, fn mtwo() }
+fn workm(c: bool) / M { if c { if mone() { print(1) } } else { mtwo() } }
+fn workm2(c: bool) / M { workm(c) }
+fn workma() / M { if mone() { mtwo() } }
+fn workma2() / M { workma() }
+";
+
+/// The cases of a clause that resumes two times (a `multi` handler whose
+/// rest of the handled body runs again at `Post`) next to a clause of the
+/// same handler at the same call node ([`MIXED`]). A spare at `Post`
+/// (`quiet_reruns`) must not hold if the other clause aborts past the
+/// function. Only the clauses that abort: with a clause that returns, the
+/// spare at `Post` holds, and the effects mirror has no such spare (the
+/// body is outside: "a value that a local handler spares").
+fn multi_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (bn, b) in MIXED.into_iter().filter(|(n, _)| *n != "ret") {
+        for (lname, run) in MULTI_CALLEES {
+            for raw in [false, true] {
+                let (wrap, row) = (Wrap::FailOut, " / fail");
+                let code = format!(
+                    "{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    \
+                     let t = Some(begin(1))\n    \
+                     handle M {{ fn mone() {{ resume(true); resume(false) }} fn mtwo() {{ {b} }} }} in {{ {run} }}\n    \
+                     eat(t)\n}}\n"
+                );
+                out.push(Case {
+                    name: format!("multi{}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                    shape: format!("{}multi_{lname}", if raw { "raw " } else { "" }),
+                    src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                    wrap,
+                    runs: vec![(true, true), (false, true)],
+                });
             }
         }
     }

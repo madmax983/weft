@@ -825,6 +825,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     }
     row_only_handled(em, nodes, t);
     let hs = clause::run_handlers(&em.cx(), body, block, t);
+    // Each abort of the call goes to a local handler: the abort does not
+    // reach a value outside the handled bodies of these handlers, as for
+    // a perform (ADR 0005). A call with no clause to run has no spare.
+    let spared = if hs.is_empty() {
+        None
+    } else {
+        spares(em, body, t)
+    };
     // A node that a `multi` resume runs again (its `Copy` node goes on at
     // `Ret`): the callee runs again from the operation that resumed, and
     // the clauses of the other handlers that it reaches after that
@@ -1065,7 +1073,9 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                     args: args.clone(),
                     deps: deps.clone(),
                     at: body,
-                    spares: None,
+                    // Only at the call node: the abort edges of a later node
+                    // that runs the clause again are not in `spares`.
+                    spares: spared.clone().filter(|_| at_node == n),
                     ins: Vec::new(),
                     given: Some(gv.roots.clone()),
                     maker: false,
@@ -4100,8 +4110,15 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The body and the block of each node, made at the first run node that
     // needs it ([`slot_drops`]).
     let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
+    // The spares of the runs whose clause does not abort, and the nodes
+    // with a run whose clause can abort past the function (or with no
+    // clause part). A call node can run more than one clause: a spare
+    // holds only if no run at the node aborts (W0602).
+    let mut spare_runs: Vec<(NodeId, &[BodyId])> = Vec::new();
+    let mut abort_at: HashSet<NodeId> = HashSet::new();
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
+            abort_at.insert(r.node);
             continue;
         };
         let nodes = if r.post { post } else { pre };
@@ -4406,12 +4423,20 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if let Some(c) = clause_of.get(&r.node) {
             add_rows(parts.entry(*c).or_default(), &new);
         }
+        if abort {
+            abort_at.insert(r.node);
+        }
         if let (Some(hs), false) = (&r.spares, abort) {
-            spare(p, facts, &cands, (r.node, hs));
+            spare_runs.push((r.node, hs));
         } else if r.post && !abort && quiet.contains(&r.handler) {
             if let Some(hb) = p.handlers.get(r.handler.index()).map(|d| d.handled) {
                 spare(p, facts, &cands, (r.node, &[hb]));
             }
+        }
+    }
+    for (n, hs) in spare_runs {
+        if !abort_at.contains(&n) {
+            spare(p, facts, &cands, (n, hs));
         }
     }
     // A use of a clause that ends the call with no resume, of a value that

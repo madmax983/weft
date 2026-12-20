@@ -87,23 +87,23 @@ pub open spec fn p_dead(ca: Seq<Instr>) -> Prog {
         effs: map![EC() => seq![Mode::Multi], EA() => seq![Mode::Once]],
         blocks: map![
             DM() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Handle { eff: EC(), clauses: seq![DCC()], body: DB1(), moves: seq![] }, Instr::Return],
             },
             DB1() => Block {
-                sig: Sig { caps: seq![EC()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![EC()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Handle { eff: EA(), clauses: seq![DCA()], body: DB2(), moves: seq![] }, Instr::Return],
             },
             DB2() => Block {
-                sig: Sig { caps: seq![EC(), EA()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![EC(), EA()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Perform { cap: 1, op: 0 }, Instr::Return],
             },
             DCA() => Block {
-                sig: Sig { caps: seq![EC()], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None },
+                sig: Sig { caps: seq![EC()], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: ca,
             },
             DCC() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Resume, Instr::Resume, Instr::Return],
             },
         ],

@@ -71,9 +71,14 @@ pub proof fn progress(prog: Prog, s: State)
         } else if nonempty(pf(s).slots) {
             let sl = lemma_max_slot_exists(pf(s).slots);
             assert(slot_live(s, pf(s), sl));
-            assert(s.res[pf(s).slots[sl]].on_abort);
-            assert(step_unwind_abort(s, do_abort(s, sl)));
-            assert(step(prog, s, do_abort(s, sl)));
+            if s.res[pf(s).slots[sl]].on_abort {
+                assert(step_unwind_abort(s, do_abort(s, sl)));
+                assert(step(prog, s, do_abort(s, sl)));
+            } else {
+                assert(releasable(prog, s, pf(s), sl));
+                assert(step_unwind_keep(prog, s, do_release(s, sl)));
+                assert(step(prog, s, do_release(s, sl)));
+            }
         } else {
             let s2 = State { pending: s.pending.drop_last(), ..s };
             assert(step_unwind_pop(s, s2));

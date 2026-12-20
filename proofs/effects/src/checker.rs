@@ -19,7 +19,11 @@
 //! perform through them, and such a perform captures this frame.
 //! * Abort rule: if a passed-up capability has a `once` or a `fail`
 //!   operation, the continuation can abort, so each live linear value must
-//!   declare `on abort`.
+//!   declare `on abort`. A frame that passes up only stop capabilities
+//!   (`Sig::stops`) needs no `on abort` for a value in a kept slot
+//!   (`kept_abortable`): an abort there stops at the handler of a stop
+//!   capability, and the value goes back to its handle site. The clauses of
+//!   such a handler are inert.
 //! * Multi rule: if a passed-up capability has a `multi` operation, the frame
 //!   can be copied, so it must hold no linear value, and it must not resume its
 //!   `once` continuation after the copy (`k` false). A fresh `once`
@@ -69,6 +73,46 @@ pub open spec fn all_abortable(ss: SS) -> bool {
     forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) ==> ss.lin[sl]
 }
 
+/// Abort rule at a suspension point that passes up only stop capabilities:
+/// each live linear value declares `on abort`, or is in a kept slot. An
+/// abort there stops at the handler of a stop capability, and the value
+/// goes back to its handle site (`step_unwind_keep`).
+pub open spec fn kept_abortable(sig: Sig, ss: SS) -> bool {
+    forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) ==> ss.lin[sl] || is_kept(sig, sl)
+}
+
+/// Each index of `idxs` is a stop capability of `sig`.
+pub open spec fn stops_only(sig: Sig, idxs: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < idxs.len() ==> is_stop(sig, #[trigger] idxs[j] as int)
+}
+
+/// The stop capabilities of `sig` are capability parameters.
+pub open spec fn stops_ok(sig: Sig) -> bool {
+    sig.stops.len() <= sig.caps.len()
+}
+
+/// The abort rule: with `own` (the point passes up only stop
+/// capabilities), `kept_abortable`, else `all_abortable`.
+pub open spec fn abort_rule(sig: Sig, ss: SS, own: bool) -> bool {
+    if own {
+        kept_abortable(sig, ss)
+    } else {
+        all_abortable(ss)
+    }
+}
+
+/// Block `b` cannot be captured: no instruction passes up a capability.
+/// It has no `perform`, no `handle`, no `resume`, and only calls that pass
+/// no capability. The clauses of the handler of a stop capability are
+/// inert: they cannot wait for an abort while they hold the continuation
+/// of the body.
+pub open spec fn inert(prog: Prog, b: BlockId) -> bool {
+    let code = prog.blocks[b].code;
+    forall|pc: int|
+        0 <= pc < code.len() ==> !(#[trigger] code[pc] is Perform) && !(code[pc] is Handle) && !(code[pc] is Resume)
+            && (code[pc] is Call ==> code[pc]->Call_caps.len() == 0)
+}
+
 /// Multi rule: no live linear value, and no `once` (or `fail`)
 /// continuation that the frame can still resume.
 pub open spec fn all_many(sig: Sig, ss: SS) -> bool {
@@ -77,10 +121,11 @@ pub open spec fn all_many(sig: Sig, ss: SS) -> bool {
 }
 
 /// The rules for a suspension point that passes up capabilities of effects
-/// `ups`. `after` is the checker state while the frame is suspended.
-pub open spec fn susp_ok(prog: Prog, sig: Sig, after: SS, ups: Seq<EffId>) -> bool {
-    &&& any_mode(prog, ups, Mode::Once) ==> all_abortable(after)
-    &&& any_mode(prog, ups, Mode::Fail) ==> all_abortable(after)
+/// `ups`. `after` is the checker state while the frame is suspended. `own`:
+/// the point passes up only stop capabilities.
+pub open spec fn susp_ok(prog: Prog, sig: Sig, after: SS, ups: Seq<EffId>, own: bool) -> bool {
+    &&& any_mode(prog, ups, Mode::Once) ==> abort_rule(sig, after, own)
+    &&& any_mode(prog, ups, Mode::Fail) ==> abort_rule(sig, after, own)
     &&& any_mode(prog, ups, Mode::Multi) ==> all_many(sig, after)
 }
 
@@ -168,6 +213,7 @@ pub open spec fn clause_sig_ok(prog: Prog, env: Seq<EffId>, eff: EffId, clauses:
             &&& sig.rets == Seq::<nat>::empty()
             &&& sig.kmode == Some(prog.effs[eff][o])
             &&& sig.lins == Seq::<bool>::empty()
+            &&& sig.stops == Seq::<bool>::empty()
         }
 }
 
@@ -227,6 +273,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
         Instr::Call { block, caps, moves } => {
             &&& prog.blocks.contains_key(block)
             &&& prog.blocks[block].sig.kmode is None
+            &&& stops_ok(prog.blocks[block].sig)
             &&& caps.len() == prog.blocks[block].sig.caps.len()
             &&& forall|j: int|
                 0 <= j < caps.len() ==> #[trigger] caps[j] < ss.env.len() && ss.env[caps[j] as int]
@@ -236,17 +283,25 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& forall|j: int|
                 0 <= j < moves.len() ==> ss.lin.contains_key(#[trigger] moves[j]) && ss.lin[moves[j]]
                     == prog.blocks[block].sig.lins[j]
-            &&& susp_ok(prog, sig, post(prog, sig, ss, i), prog.blocks[block].sig.caps)
+            &&& forall|j: int|
+                0 <= j < caps.len() && #[trigger] is_stop(prog.blocks[block].sig, j) ==> is_stop(sig, caps[j] as int)
+            &&& susp_ok(prog, sig, post(prog, sig, ss, i), prog.blocks[block].sig.caps, stops_only(sig, caps))
         },
         // (a) the handle adds a capability for `eff`; (d) the body cannot return
         // it; (c) each moved value is live, with the type of the parameter of
-        // the body; (c) and multi rule at the handle for the values that stay
+        // the body; (c) and multi rule at the handle for the values that stay;
+        // a stop capability of the body is a stop capability of the site, or
+        // the new one, and then the clauses are inert
         Instr::Handle { eff, clauses, body, moves } => {
             &&& prog.effs.contains_key(eff)
             &&& clauses.len() == prog.effs[eff].len()
             &&& clause_sig_ok(prog, ss.env, eff, clauses)
             &&& prog.blocks.contains_key(body)
             &&& rups_quiet(prog, clauses, body)
+            &&& stops_ok(prog.blocks[body].sig)
+            &&& forall|j: int| 0 <= j < ss.env.len() && #[trigger] is_stop(prog.blocks[body].sig, j) ==> is_stop(sig, j)
+            &&& is_stop(prog.blocks[body].sig, ss.env.len() as int) ==> forall|o: int|
+                0 <= o < clauses.len() ==> #[trigger] inert(prog, clauses[o])
             &&& prog.blocks[body].sig.caps == ss.env.push(eff)
             &&& prog.blocks[body].sig.kmode is None
             &&& moves.len() == prog.blocks[body].sig.lins.len()
@@ -257,15 +312,17 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& forall|j: int|
                 0 <= j < prog.blocks[body].sig.rets.len() ==> #[trigger] prog.blocks[body].sig.rets[j]
                     < ss.env.len()
-            &&& susp_ok(prog, sig, post(prog, sig, ss, i), ss.env)
+            &&& susp_ok(prog, sig, post(prog, sig, ss, i), ss.env, false)
         },
-        // (a) a capability for the effect is in scope; (c) and multi rule at the perform
+        // (a) a capability for the effect is in scope; (c) and multi rule at
+        // the perform (a kept value needs no `on abort` at a perform through
+        // a stop capability)
         Instr::Perform { cap, op } => {
             &&& cap < ss.env.len()
             &&& prog.effs.contains_key(ss.env[cap as int])
             &&& op < prog.effs[ss.env[cap as int]].len()
-            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Once ==> all_abortable(ss)
-            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Fail ==> all_abortable(ss)
+            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Once ==> abort_rule(sig, ss, is_stop(sig, cap as int))
+            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Fail ==> abort_rule(sig, ss, is_stop(sig, cap as int))
             &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Multi ==> all_many(sig, ss)
         },
         // (b) the continuation is still usable; W0504: a clause of a `fail`
@@ -276,7 +333,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& sig.kmode is Some
             &&& sig.kmode != Some(Mode::Fail)
             &&& rups_in(sig, ss.env)
-            &&& susp_ok(prog, sig, post(prog, sig, ss, i), resume_ups(sig, ss.env))
+            &&& susp_ok(prog, sig, post(prog, sig, ss, i), resume_ups(sig, ss.env), false)
         },
         // (b) a capture moves a usable continuation into a value: it is not
         // a suspension point (the value runs later, as a call of the value)
@@ -350,6 +407,8 @@ pub open spec fn check(prog: Prog) -> bool {
         kmode: None,
         lins: Seq::empty(),
         rups: None,
+        kept: Seq::empty(),
+        stops: Seq::empty(),
     })
     &&& forall|b: BlockId| prog.blocks.contains_key(b) ==> #[trigger] block_ok(prog, b)
 }
