@@ -30,6 +30,11 @@ jobs:
         run: cargo xtask test
       - name: doc
         run: cargo xtask doc
+      # Each mutation of the Verus proof crates must apply to the sources.
+      # This step does not run Verus (the job `verus` does not run the
+      # mutations: they take hours).
+      - name: mutation patches apply (no Verus)
+        run: cargo xtask mutation-patches
       - name: corpus agreement (release, more random cases)
         run: cargo xtask agreement
       # The time bounds of the scale tests hold only in a release build. In a

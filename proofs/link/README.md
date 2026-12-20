@@ -1568,7 +1568,15 @@ alone.
 ```bash
 cargo xtask verus-mutations link          # all mutations
 cargo xtask verus-mutations link m3b l2   # some mutations
+cargo xtask mutation-patches              # each patch applies (no Verus)
 ```
+
+CI does not run the mutations (they take hours). The CI job `rust` runs
+`cargo xtask mutation-patches`: each mutation of `link`, `effects` and
+`borrowing` must apply to a copy of the sources and change it. Thus a
+refactor that removes the text of a mutation makes CI fail. That task does
+not show that Verus catches the mutation. After a change to the code of a
+mutation, run `verus-mutations` for it.
 
 The column "Core verifies" says if `crates/weft-verified` still verifies
 alone on the copy. If it does, only the proofs in `proofs/` find the change.
@@ -1881,7 +1889,7 @@ that postcondition.
 | hm6 | Homes link: `thm_glue_w0301_homes` does not ask for the homes of `mirror_homes` (`spec_homes_of`). | yes | `held_link.rs` (`thm_glue_w0301_homes`) |
 | is1 | IR stores exec: `stores_ok` does not check that the mirror explains a store into a load root (exec only). | no | `weft-verified ir_stores.rs` |
 | is2 | IR stores exec: `stores_ok` does not check that a binding of a variable with the home of a load root has a store (exec only). | no | `weft-verified ir_stores.rs` |
-| is3 | IR stores spec: `spec_stores_ok` does not need a store at a binding of a variable with the home of a load root. | no | `weft-verified ir_stores.rs` |
+| is3 | IR stores spec: `spec_stores_ok` does not need a store at a binding of a variable with the home of a load root. | no | `weft-verified ir_stores.rs`, `stores_link.rs` |
 | is4 | IR stores: a store that can write each root (`StoreRoot::Any`) hits no root (spec and exec). | yes | `stores_link.rs` (`ex_stores_ok_not_vacuous`) |
 | is5 | IR stores: a store through the reference in a variable (`StoreRoot::Via`) hits no root (spec and exec). | yes | `stores_link.rs` (`ex_stores_ok_not_vacuous`) |
 | is6 | IR stores link: in an IR trace, a cell with no store and no change of its root does not keep its value (`ir_cell_next`). | yes | `stores_link.rs` (`lemma_cell_next`) |

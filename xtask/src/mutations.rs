@@ -235,12 +235,23 @@ pub fn where_errors(dir: &Path, log: &str) -> Result<String> {
     })
 }
 
-/// The files where the link fails: each location of the log, relative to
-/// the root, with its count.
+/// The files where the link fails: each location of an error of the log,
+/// relative to the root, with its count. A location of a `note` or a
+/// `warning` (for example the triggers that Verus chose) does not count: the
+/// link has such notes also when it verifies.
 pub fn link_where(log: &str) -> Result<String> {
     let at = re::compile(r"^ *--> (.*?)(:[0-9]+:[0-9]+)?$")?;
+    let mut in_error = false;
     let mut paths: Vec<String> = log
         .lines()
+        .filter(|l| {
+            if l.starts_with("error") {
+                in_error = true;
+            } else if l.starts_with("note") || l.starts_with("warning") {
+                in_error = false;
+            }
+            in_error
+        })
         .filter_map(|l| at.captures(l))
         .map(|c| {
             let p = &c[1];
@@ -367,6 +378,27 @@ fn crate_row(
     })
 }
 
+/// Copies the sources that a link mutation can change to `d`: the proof
+/// crates and the exec core, not the Lean proofs.
+fn link_copy(root: &Path, d: &Path) -> Result<()> {
+    copy_tree(&root.join("proofs"), &d.join("proofs"), &["lean"])?;
+    copy_tree(
+        &root.join("crates/weft-verified"),
+        &d.join("crates/weft-verified"),
+        &[],
+    )
+}
+
+/// Copies the sources that a mutation of `krate` can change to `d`, as the
+/// runner of the mutation table does.
+fn crate_copy(root: &Path, krate: ProofCrate, d: &Path) -> Result<()> {
+    if krate == ProofCrate::Link {
+        link_copy(root, d)
+    } else {
+        copy_tree(&root.join("proofs").join(krate.name()), d, &["mutations"])
+    }
+}
+
 /// One row of `link`. Gives whether it passes.
 fn link_row(
     root: &Path,
@@ -376,13 +408,7 @@ fn link_row(
     n: &str,
     h: &Header,
 ) -> Result<bool> {
-    // The link needs the proof crates and the exec core, not the Lean proofs.
-    copy_tree(&root.join("proofs"), &d.join("proofs"), &["lean"])?;
-    copy_tree(
-        &root.join("crates/weft-verified"),
-        &d.join("crates/weft-verified"),
-        &[],
-    )?;
+    link_copy(root, d)?;
     if let Some(log) = patch(script, d)? {
         println!("{n}: PATCH DOES NOT APPLY: {log}");
         return Ok(false);
@@ -410,6 +436,80 @@ fn link_row(
     };
     println!("{n}: caught, {only}. Fails at: {}", link_where(&log)?);
     Ok(true)
+}
+
+/// Gives whether the trees `a` and `b` have the same files with the same
+/// contents.
+pub fn same_tree(a: &Path, b: &Path) -> Result<bool> {
+    let list = |d: &Path| -> Result<Vec<(std::ffi::OsString, bool)>> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(d).with_context(|| format!("read {}", d.display()))? {
+            let entry = entry?;
+            out.push((entry.file_name(), entry.file_type()?.is_dir()));
+        }
+        out.sort();
+        Ok(out)
+    };
+    let (la, lb) = (list(a)?, list(b)?);
+    if la != lb {
+        return Ok(false);
+    }
+    for (name, dir) in la {
+        let (x, y) = (a.join(&name), b.join(&name));
+        let same = if dir {
+            same_tree(&x, &y)?
+        } else {
+            std::fs::read(&x).with_context(|| format!("read {}", x.display()))?
+                == std::fs::read(&y).with_context(|| format!("read {}", y.display()))?
+        };
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `cargo xtask mutation-patches`: applies each mutation of each Verus proof
+/// crate to a copy of the sources, with no Verus. A row passes only if the
+/// patch applies and changes the copy. A refactor can remove the text that
+/// a mutation looks for; then the mutation tests nothing. This task finds
+/// such a mutation in seconds, but it does not show that Verus catches the
+/// mutation (`verus-mutations` does that).
+pub fn patches(root: &Path) -> Result<()> {
+    let work = fs::temp_dir()?;
+    let mut t = Tally::default();
+    for krate in ProofCrate::ALL {
+        let here = root.join("proofs").join(krate.name()).join("mutations");
+        // One clean copy for each crate, to compare against.
+        let base = work.path().join(krate.name());
+        crate_copy(root, krate, &base)?;
+        for n in names(&here, &[])? {
+            let script = here.join(format!("{n}.py"));
+            let d = work.path().join("row");
+            crate_copy(root, krate, &d)?;
+            let name = format!("{}/{n}", krate.name());
+            if let Some(log) = patch(&script, &d)? {
+                println!("{name}: PATCH DOES NOT APPLY: {}", log.trim_end());
+                t.bad += 1;
+            } else if same_tree(&base, &d)? {
+                println!("{name}: PATCH CHANGES NOTHING");
+                t.bad += 1;
+            } else {
+                t.caught += 1;
+            }
+            std::fs::remove_dir_all(&d).with_context(|| format!("remove {}", d.display()))?;
+        }
+    }
+    println!(
+        "mutation patches: {} apply, {} do not apply or change nothing",
+        t.caught, t.bad
+    );
+    ensure!(
+        t.bad == 0,
+        "{} mutation patches do not apply or change nothing",
+        t.bad
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -530,6 +630,24 @@ mod tests {
             "crates/weft-verified/src/ir_wf.rs (2) proofs/borrowing/src/model.rs (1) proofs/link/src/lib.rs (1) "
         );
         assert_eq!(link_where("FAIL: a\nFAIL: b\n")?, "FAIL: a");
+        let notes = "note: automatically chose triggers\n --> src/a.rs:1:1\nerror: x\n --> src/b.rs:2:2\nwarning: w\n --> src/c.rs:3:3\n";
+        assert_eq!(link_where(notes)?, "proofs/link/src/b.rs (1) ");
+        Ok(())
+    }
+
+    #[test]
+    fn same_tree_sees_each_change() -> Result<()> {
+        let dir = fs::temp_dir()?;
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for d in [&a, &b] {
+            fs::write_with_parents(d.join("src/x.rs"), "x")?;
+        }
+        assert!(same_tree(&a, &b)?);
+        fs::write_string(b.join("src/x.rs"), "y")?;
+        assert!(!same_tree(&a, &b)?);
+        fs::write_string(b.join("src/x.rs"), "x")?;
+        fs::write_string(b.join("src/new.rs"), "")?;
+        assert!(!same_tree(&a, &b)?);
         Ok(())
     }
 
@@ -602,6 +720,36 @@ mod tests {
                 .err()
                 .context("no error")?;
             assert_eq!(err.to_string(), "4 mutations not caught or not applied");
+            Ok(())
+        }
+
+        #[test]
+        fn patches_that_fail_or_change_nothing_are_found() -> Result<()> {
+            let good = "# DESC: ok\nimport sys, pathlib\np = pathlib.Path(sys.argv[1], 'src/lib.rs')\np.write_text(p.read_text() + 'x')\n";
+            let root = tree(&[
+                ("proofs/borrowing/mutations/b1.py", good),
+                ("proofs/borrowing/mutations/_lib.py", ""),
+                ("proofs/effects/mutations/e1.py", good),
+                (
+                    "proofs/link/mutations/l1.py",
+                    &append("crates/weft-verified/src/places.rs", "// MUTANT"),
+                ),
+            ])?;
+            link_tree(root.path())?;
+            patches(root.path())?;
+            fs::write_string(
+                root.path().join("proofs/effects/mutations/e2.py"),
+                "# DESC: nothing\n",
+            )?;
+            fs::write_string(
+                root.path().join("proofs/link/mutations/l2.py"),
+                "import sys\nsys.exit(1)\n",
+            )?;
+            let err = patches(root.path()).err().context("no error")?;
+            assert_eq!(
+                err.to_string(),
+                "2 mutation patches do not apply or change nothing"
+            );
             Ok(())
         }
 
