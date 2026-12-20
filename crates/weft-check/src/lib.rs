@@ -15,8 +15,11 @@ mod flows;
 pub mod proof;
 pub mod rules;
 pub mod spec_lean;
+pub mod spec_mutants;
 
-pub use driver::{agreement, check_analysis, check_source, Checked};
+pub use driver::{
+    agreement, check_analysis, check_analysis_with, check_source, BodyCheck, Checked,
+};
 pub use rules::{
     check, check_counted, invalidated_at, try_check, try_check_counted, Cause, Conflict,
     IllFormedFacts, Invalidation, Report, Work,

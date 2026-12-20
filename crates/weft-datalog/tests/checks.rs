@@ -229,3 +229,23 @@ fn components_group_relations_that_depend_on_each_other() {
     assert!(find("live_out") < find("top"));
     assert_eq!(comps.iter().map(Vec::len).sum::<usize>(), 5);
 }
+
+#[test]
+fn with_rule_changes_or_removes_one_rule() {
+    let p = parse_program("p(X) :- a(X).\nq(X) :- p(X).\nr(X) :- a(X).").expect("parses");
+    let changed = parse_program("p(X) :- b(X).").expect("parses");
+    let new_rule = changed.rules()[0].clone();
+    let q = p.with_rule(0, Some(new_rule.clone()));
+    assert_eq!(q.rules()[0], new_rule);
+    assert_eq!(q.rules()[1], p.rules()[1]);
+    let gone = p.with_rule(1, None);
+    assert_eq!(gone.rules().len(), 2);
+    assert_eq!(gone.rules()[1], p.rules()[2]);
+    // An index out of range changes nothing.
+    assert_eq!(p.with_rule(9, None), p);
+    // The result is not checked: a rule can lose its only binding atom.
+    let mut bad = p.rules()[2].clone();
+    bad.body.clear();
+    let unchecked = p.with_rule(2, Some(bad));
+    assert_eq!(unchecked.rules().len(), 3);
+}

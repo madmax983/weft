@@ -229,6 +229,26 @@ impl Program {
         self.rules.extend(other.rules);
     }
 
+    /// Returns a copy of the program with rule `index` changed to `rule`, or
+    /// with no rule `index` if `rule` is `None`. The rules after a removed
+    /// rule get an index that is one lower. An `index` out of range changes
+    /// nothing.
+    ///
+    /// This function does not check the result. Call [`Program::check`].
+    #[must_use]
+    pub fn with_rule(&self, index: usize, rule: Option<Rule>) -> Self {
+        let mut out = self.clone();
+        if index < out.rules.len() {
+            match rule {
+                Some(r) => out.rules[index] = r,
+                None => {
+                    out.rules.remove(index);
+                }
+            }
+        }
+        out
+    }
+
     /// Checks arity, range restriction and stratification.
     pub fn check(&self) -> Result<(), Error> {
         crate::check::analyze(self).map(|_| ())

@@ -35,6 +35,15 @@ jobs:
       # mutations: they take hours).
       - name: mutation patches apply (no Verus)
         run: cargo xtask mutation-patches
+      # The generated proof mutants apply and the ledger of their survivors
+      # names only mutants that exist (ADR 0020; the weekly workflow
+      # `proof-mutants` runs them with the provers).
+      - name: generated proof mutants (no prover)
+        run: cargo xtask proof-mutants check
+      # Each mutant of spec/weft.dl changes the markers of a corpus program,
+      # or the ledger spec/mutants.txt gives the reason (ADR 0020).
+      - name: spec mutants (does the spec say what the corpus means?)
+        run: cargo xtask spec-mutants
       - name: corpus agreement (release, more random cases)
         run: cargo xtask agreement
       # The time bounds of the scale tests hold only in a release build. In a

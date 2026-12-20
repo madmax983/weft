@@ -27,6 +27,9 @@ Weft Phase 1: a checker for places, modes and effects, specified in Datalog
   10. the Lean copy of the spec: run `cargo run -p weft-check --bin spec2lean` (it
      writes `proofs/lean/Weft/Spec/Gen.lean`; the test `spec_lean` fails if the file is
      not up to date), then `cargo xtask spec-agree` (Track M, ADR 0018).
+  11. the mutation test of the spec: `cargo xtask spec-mutants` (ADR 0020). Each
+     mutant of a new or changed rule must change the markers of a corpus program, or
+     have a line with a reason in `spec/mutants.txt`.
   The agreement tests must pass.
 - Facts: `crates/weft-facts`. Fact generation (the `ir` pipeline): the type pass
   `crates/weft-sema/src/thir/typeck/`, the IR builder `crates/weft-sema/src/irbuild/`,
@@ -35,6 +38,9 @@ Weft Phase 1: a checker for places, modes and effects, specified in Datalog
 - Verified code (`crates/weft-verified`) must verify: no `assume`, `admit`,
   `external_body`. Run `cargo xtask verify` (it also runs `proofs/link`, which includes
   the `weft-verified` sources).
+- Generated proof mutants (ADR 0020): `cargo xtask proof-mutants run --target T
+  --sample N --verus-dir DIR`. A mutant that survives needs a stronger spec or proof,
+  or a line with a reason in `proofs/mutants/survivors.txt`.
 - Comments and docs: ASD-STE100 Simplified Technical English. Short sentences.
 - Before a commit: `cargo fmt --all`, `cargo xtask clippy`, `cargo xtask test`.
 - CI runs only `cargo xtask <task>` steps (`xtask/`, ADR 0019). Put new CI logic in

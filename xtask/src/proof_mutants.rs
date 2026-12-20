@@ -1,0 +1,1142 @@
+//! Generated mutants of the proofs (ADR 0020).
+//!
+//! The hand-written mutation tables (`proofs/*/mutations`, ADR 0008) show
+//! that each theorem fails for the mistakes that its author thought of. The
+//! generated mutants ask a wider question: which changes to the verified code
+//! and to the models do the proofs NOT see?
+//!
+//! - A mutant of exec code (`crates/weft-verified`, the exec functions of the
+//!   proof crates) that still verifies is a behavior that no `ensures` pins:
+//!   the spec of that function is too weak for that line.
+//! - A mutant of a spec function (a model, a property) that still verifies is
+//!   a part of the model that no proof reads: a vacuous or dead part.
+//! - For Lean, a mutant of a `def` that still builds is a part of the
+//!   semantics or of the rules that no theorem reads.
+//!
+//! The generator reads the sources line by line. It changes only lines of the
+//! bodies of exec and spec functions (Verus) or of `def`s (Lean). It never
+//! changes a `proof fn`, a `theorem`, a `requires`, `ensures`, `invariant` or
+//! `decreases` clause, a `proof { }` block or an `assert`. The operators:
+//!
+//! | name   | change                                                   |
+//! |--------|----------------------------------------------------------|
+//! | `rel`  | ` < ` and ` <= `, ` > ` and ` >= ` (both ways)          |
+//! | `eq`   | ` == ` and ` != ` (both ways)                            |
+//! | `and`  | ` && ` and ` \|\| ` (both ways)                          |
+//! | `bool` | `true` and `false` (both ways)                           |
+//! | `not`  | `if !` and `while !` lose the `!`                        |
+//! | `inc`  | ` + 1` to ` + 0`, ` - 1` to ` - 0`                       |
+//! | `stmt` | remove a statement (exec code; not `let`, not `return`)  |
+//! | `conj` | remove a conjunct line `&&& ...` or `\|\|\| ...` (spec)  |
+//!
+//! Each mutant has a name `FILE:FN:OP@HASH`: `HASH` is a hash of the line
+//! and of its place among equal mutants of the function. So the name stays
+//! the same when other lines change. A mutant is *killed* if the proofs
+//! fail with an error count; *invalid* if they fail with no error count (the
+//! change does not compile: it does not count); it *survives* if they pass.
+//! A surviving mutant needs a stronger spec, a new proof, or an entry in the
+//! ledger `proofs/mutants/survivors.txt` with the reason (an equivalent
+//! change, for example).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use smop::prelude::*;
+
+use crate::mutations::{copy_tree, verus_result};
+use crate::verus::Verus;
+
+/// The language of a source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    /// Verus (Rust in `verus! { }`).
+    Verus,
+    /// Lean 4.
+    Lean,
+}
+
+/// The kind of function that holds a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnKind {
+    /// Exec code (Verus).
+    Exec,
+    /// A spec function (Verus) or a `def` (Lean).
+    Spec,
+}
+
+/// One mutant: one line of one file, changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Site {
+    /// The name of the mutant.
+    pub id: String,
+    /// The line number (from 1).
+    pub line: usize,
+    /// The function that holds the line.
+    pub func: String,
+    /// The kind of the function.
+    pub kind: FnKind,
+    /// The operator.
+    pub op: &'static str,
+    /// The line after the change (empty: the line is removed).
+    pub new: String,
+}
+
+/// The FNV-1a hash (32 bits) of `text`, as 8 hex digits.
+pub fn hash(text: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in text.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{h:08x}")
+}
+
+/// The change of each operator of a binary token: `(op, from, to)`.
+const SWAPS: [(&str, &str, &str); 12] = [
+    ("rel", " < ", " <= "),
+    ("rel", " <= ", " < "),
+    ("rel", " > ", " >= "),
+    ("rel", " >= ", " > "),
+    ("eq", " == ", " != "),
+    ("eq", " != ", " == "),
+    ("and", " && ", " || "),
+    ("and", " || ", " && "),
+    ("inc", " + 1", " + 0"),
+    ("inc", " - 1", " - 0"),
+    ("not", "if !", "if "),
+    ("not", "while !", "while "),
+];
+
+/// The changes of the Lean operators (in place of the Rust ones).
+const LEAN_SWAPS: [(&str, &str, &str); 10] = [
+    ("rel", " < ", " ≤ "),
+    ("rel", " ≤ ", " < "),
+    ("eq", " == ", " != "),
+    ("eq", " != ", " == "),
+    ("and", " && ", " || "),
+    ("and", " || ", " && "),
+    ("inc", " + 1", " + 0"),
+    ("inc", " - 1", " - 0"),
+    ("not", "if !", "if "),
+    ("not", "!(", "("),
+];
+
+/// The code of a line: the text before a `//` (Verus) or `--` (Lean)
+/// comment.
+fn code(line: &str, lang: Lang) -> &str {
+    let mark = match lang {
+        Lang::Verus => "//",
+        Lang::Lean => "--",
+    };
+    line.find(mark).map_or(line, |i| &line[..i])
+}
+
+/// The ends of each match of `pat` in `s`, at a word boundary for words.
+fn find_all(s: &str, pat: &str) -> Vec<usize> {
+    let word = pat.chars().all(char::is_alphanumeric);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = s.get(from..).and_then(|t| t.find(pat)) {
+        let at = from + i;
+        let end = at + pat.len();
+        let ok = !word
+            || (!s[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                && !s[end..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_'));
+        if ok {
+            out.push(at);
+        }
+        from = end;
+    }
+    out
+}
+
+/// The changes of one line of code: `(op, new line)`.
+fn line_changes(line: &str, kind: FnKind, lang: Lang) -> Vec<(&'static str, String)> {
+    let c = code(line, lang);
+    let mut out = Vec::new();
+    // A string can hold any text: leave such lines alone.
+    if c.contains('"') {
+        return out;
+    }
+    let swaps: &[(&str, &str, &str)] = match lang {
+        Lang::Verus => &SWAPS,
+        Lang::Lean => &LEAN_SWAPS,
+    };
+    for &(op, from, to) in swaps {
+        for at in find_all(c, from) {
+            // `<` of a generic type (`Vec<u8>`) has no spaces, so it does
+            // not match. `if !` must start the expression of the line.
+            let new = format!("{}{to}{}", &line[..at], &line[at + from.len()..]);
+            out.push((op, new));
+        }
+    }
+    for (from, to) in [("true", "false"), ("false", "true")] {
+        for at in find_all(c, from) {
+            out.push((
+                "bool",
+                format!("{}{to}{}", &line[..at], &line[at + from.len()..]),
+            ));
+        }
+    }
+    let t = c.trim();
+    match (lang, kind) {
+        (Lang::Verus, FnKind::Spec) | (Lang::Lean, _) => {
+            if t.starts_with("&&& ") || t.starts_with("||| ") {
+                out.push(("conj", String::new()));
+            }
+        }
+        (Lang::Verus, FnKind::Exec) => {
+            let balanced = t.matches('(').count() == t.matches(')').count()
+                && !t.contains('{')
+                && !t.contains('}');
+            if t.ends_with(';')
+                && balanced
+                && !t.starts_with("let ")
+                && !t.starts_with("return")
+                && !t.starts_with("break")
+                && !t.starts_with("continue")
+            {
+                out.push(("stmt", String::new()));
+            }
+        }
+    }
+    out
+}
+
+/// The brace depth change of a line of code.
+fn depth_delta(c: &str) -> i64 {
+    let open = i64::try_from(c.matches('{').count()).unwrap_or(0);
+    let close = i64::try_from(c.matches('}').count()).unwrap_or(0);
+    open - close
+}
+
+/// True if a line starts a clause of a function or of a loop.
+fn is_clause(t: &str) -> bool {
+    [
+        "requires",
+        "ensures",
+        "invariant",
+        "decreases",
+        "recommends",
+    ]
+    .iter()
+    .any(|k| t == *k || t.starts_with(&format!("{k} ")))
+}
+
+/// The name and kind of a Verus function that a line declares, or `None`.
+fn verus_fn(t: &str) -> Option<(String, Option<FnKind>)> {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let i = words.iter().position(|w| *w == "fn")?;
+    let before = &words[..i];
+    let ok = before.iter().all(|w| {
+        matches!(
+            *w,
+            "pub" | "pub(crate)" | "open" | "closed" | "spec" | "proof" | "exec" | "const"
+        )
+    });
+    if !ok {
+        return None;
+    }
+    let name: String = words
+        .get(i + 1)?
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    let kind = if before.contains(&"proof") {
+        None
+    } else if before.contains(&"spec") {
+        Some(FnKind::Spec)
+    } else {
+        Some(FnKind::Exec)
+    };
+    Some((name, kind))
+}
+
+/// A ghost region of exec code: lines that are not code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ghost {
+    /// The clauses of a loop, until the `{` of its body. The depth is the
+    /// depth before the clauses.
+    Clauses(i64),
+    /// A block (`proof { }`, `assert ... by { }`) that ends when the depth
+    /// is back at this depth.
+    Block(i64),
+}
+
+/// The state of the Verus scanner inside a function.
+struct InFn {
+    name: String,
+    kind: Option<FnKind>,
+    /// The body has started.
+    body: bool,
+    /// The brace depth inside the function.
+    depth: i64,
+    /// The ghost region of the line, if any.
+    ghost: Option<Ghost>,
+}
+
+/// The mutants of one Verus source file. `file` is its path for the names.
+///
+/// The scanner follows the layout of `verusfmt`: the clauses of a function
+/// or of a loop come on their own lines, and the `{` of the body is alone on
+/// its line after them.
+pub fn verus_sites(file: &str, src: &str) -> Vec<Site> {
+    let mut raw: Vec<(usize, String, FnKind, &'static str, String, String)> = Vec::new();
+    let mut cur: Option<InFn> = None;
+    for (i, line) in src.lines().enumerate() {
+        let c = code(line, Lang::Verus);
+        let t = c.trim();
+        if t.starts_with("#[cfg(test)]") || t.starts_with("} // verus!") {
+            break;
+        }
+        let Some(f) = cur.as_mut() else {
+            if let Some((name, kind)) = verus_fn(t) {
+                let depth = depth_delta(c);
+                // A one-line function (`fn f() { x }`) has no line to change.
+                if depth <= 0 && t.ends_with('}') {
+                    continue;
+                }
+                cur = Some(InFn {
+                    name,
+                    kind,
+                    // With no clauses the line ends with the `{` of the body.
+                    body: depth > 0 && t.ends_with('{'),
+                    depth,
+                    ghost: None,
+                });
+            }
+            continue;
+        };
+        let before = f.depth;
+        f.depth += depth_delta(c);
+        if !f.body {
+            // The signature and the clauses: the body starts at a `{` alone.
+            if t == "{" && f.depth == 1 {
+                f.body = true;
+            } else if f.depth < 0 {
+                cur = None;
+            }
+            continue;
+        }
+        if f.depth <= 0 {
+            cur = None;
+            continue;
+        }
+        let Some(kind) = f.kind else {
+            continue;
+        };
+        match f.ghost {
+            Some(Ghost::Clauses(d)) => {
+                if (t == "{" && f.depth == d + 1) || f.depth < d {
+                    f.ghost = None;
+                }
+                continue;
+            }
+            Some(Ghost::Block(d)) => {
+                if f.depth <= d {
+                    f.ghost = None;
+                }
+                continue;
+            }
+            None => {}
+        }
+        if is_clause(t) {
+            f.ghost = Some(Ghost::Clauses(before));
+            continue;
+        }
+        let ghost = t.starts_with("proof {")
+            || t.starts_with("assert")
+            || t.starts_with("let ghost")
+            || t.starts_with("let tracked")
+            || t.starts_with("reveal")
+            || t.contains("lemma_")
+            || t.contains("Ghost(")
+            || t.contains("Tracked(");
+        if ghost {
+            if f.depth > before {
+                f.ghost = Some(Ghost::Block(before));
+            }
+            continue;
+        }
+        if t.starts_with("#[") {
+            continue;
+        }
+        for (op, new) in line_changes(line, kind, Lang::Verus) {
+            raw.push((i + 1, f.name.clone(), kind, op, new, line.trim().to_owned()));
+        }
+    }
+    name_sites(file, raw)
+}
+
+/// The name of a Lean declaration that a line starts, and whether its body
+/// can change (`def`, `abbrev`, `instance`), or `None` for a line that
+/// starts no declaration.
+fn lean_decl(t: &str) -> Option<(String, bool)> {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let mut i = 0;
+    while words.get(i).is_some_and(|w| {
+        matches!(
+            *w,
+            "private" | "protected" | "noncomputable" | "partial" | "@[simp]" | "@[reducible]"
+        ) || w.starts_with("@[")
+    }) {
+        i += 1;
+    }
+    let kw = *words.get(i)?;
+    let body = matches!(kw, "def" | "abbrev");
+    let decl = body
+        || matches!(
+            kw,
+            "theorem"
+                | "lemma"
+                | "instance"
+                | "structure"
+                | "inductive"
+                | "class"
+                | "example"
+                | "axiom"
+                | "opaque"
+                | "namespace"
+                | "section"
+                | "end"
+                | "open"
+                | "mutual"
+                | "variable"
+                | "set_option"
+                | "import"
+                | "attribute"
+                | "deriving"
+        );
+    if !decl {
+        return None;
+    }
+    let name = words
+        .get(i + 1)
+        .map_or_else(String::new, |w| (*w).to_owned());
+    Some((name, body))
+}
+
+/// The mutants of one Lean source file: lines of the bodies of `def`s and
+/// `abbrev`s (after `:=` or in `|` match arms), not of theorems.
+pub fn lean_sites(file: &str, src: &str) -> Vec<Site> {
+    let mut raw = Vec::new();
+    let mut cur: Option<String> = None;
+    let mut in_body = false;
+    let mut in_comment = false;
+    for (i, line) in src.lines().enumerate() {
+        let t = line.trim();
+        if in_comment {
+            in_comment = !t.contains("-/");
+            continue;
+        }
+        if t.starts_with("/-") {
+            in_comment = !t.contains("-/");
+            continue;
+        }
+        // A declaration starts at column 0.
+        if !line.starts_with(' ') && !t.is_empty() {
+            if let Some((name, body)) = lean_decl(t) {
+                cur = body.then_some(name);
+                in_body =
+                    code(t, Lang::Lean).contains(":=") || code(t, Lang::Lean).ends_with("where");
+                continue;
+            }
+        }
+        let Some(name) = cur.as_ref() else {
+            continue;
+        };
+        let c = code(line, Lang::Lean);
+        if !in_body {
+            // The signature of the def: its body starts after `:=` or with
+            // the first match arm.
+            if c.contains(":=")
+                || c.trim_start().starts_with('|')
+                || c.trim_end().ends_with("where")
+            {
+                in_body = true;
+            } else {
+                continue;
+            }
+            if !c.trim_start().starts_with('|') {
+                continue;
+            }
+        }
+        // A proof inside a def (`by ...`, `decreasing_by`, `termination_by`)
+        // is not code.
+        if t.starts_with("termination_by") || t.starts_with("decreasing_by") || t.contains(" by ") {
+            continue;
+        }
+        for (op, new) in line_changes(line, FnKind::Spec, Lang::Lean) {
+            raw.push((
+                i + 1,
+                name.clone(),
+                FnKind::Spec,
+                op,
+                new,
+                line.trim().to_owned(),
+            ));
+        }
+    }
+    name_sites(file, raw)
+}
+
+/// Names the raw mutants of one file.
+fn name_sites(
+    file: &str,
+    raw: Vec<(usize, String, FnKind, &'static str, String, String)>,
+) -> Vec<Site> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    raw.into_iter()
+        .map(|(line, func, kind, op, new, old)| {
+            let key = format!("{func}\n{old}\n{new}");
+            let n = seen.entry(key.clone()).or_insert(0);
+            let id = format!("{file}:{func}:{op}@{}", hash(&format!("{key}\n{n}")));
+            *n += 1;
+            Site {
+                id,
+                line,
+                func,
+                kind,
+                op,
+                new,
+            }
+        })
+        .collect()
+}
+
+/// A group of sources whose mutants run one way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
+pub enum Target {
+    /// `crates/weft-verified/src` (Verus on the crate, then the link).
+    Verified,
+    /// `proofs/borrowing/src` (the crate, then the link).
+    Borrowing,
+    /// `proofs/effects/src` (the crate, then the link).
+    Effects,
+    /// The own files of `proofs/link/src` (the link).
+    Link,
+    /// `proofs/lean/Weft` (`cargo xtask lean-verify`).
+    Lean,
+}
+
+impl Target {
+    /// All targets.
+    pub const ALL: [Self; 5] = [
+        Self::Verified,
+        Self::Borrowing,
+        Self::Effects,
+        Self::Link,
+        Self::Lean,
+    ];
+
+    /// The directory of the sources, relative to the root.
+    pub const fn dir(self) -> &'static str {
+        match self {
+            Self::Verified => "crates/weft-verified/src",
+            Self::Borrowing => "proofs/borrowing/src",
+            Self::Effects => "proofs/effects/src",
+            Self::Link => "proofs/link/src",
+            Self::Lean => "proofs/lean/Weft",
+        }
+    }
+
+    const fn lang(self) -> Lang {
+        match self {
+            Self::Lean => Lang::Lean,
+            _ => Lang::Verus,
+        }
+    }
+}
+
+/// The source files of a directory, recursively, sorted, relative to `root`.
+fn files(root: &Path, dir: &str, ext: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut todo = vec![root.join(dir)];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).with_context(|| format!("read {}", d.display()))? {
+            let p = e?.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if p.extension().is_some_and(|x| x == ext) {
+                if let Ok(rel) = p.strip_prefix(root) {
+                    out.push(rel.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The mutants of a target: `(file, site)`, in the order of the files.
+pub fn target_sites(root: &Path, t: Target) -> Result<Vec<(String, Site)>> {
+    let ext = match t.lang() {
+        Lang::Verus => "rs",
+        Lang::Lean => "lean",
+    };
+    let mut out = Vec::new();
+    for f in files(root, t.dir(), ext)? {
+        let src = fs::read_string(root.join(&f))?;
+        let sites = match t.lang() {
+            Lang::Verus => verus_sites(&f, &src),
+            Lang::Lean => lean_sites(&f, &src),
+        };
+        out.extend(sites.into_iter().map(|s| (f.clone(), s)));
+    }
+    Ok(out)
+}
+
+/// A small deterministic random generator (`SplitMix64`), so that a seed
+/// gives the same sample on each machine.
+struct Rng(u64);
+
+impl Rng {
+    const fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+}
+
+/// `n` items of `items` chosen with `seed` (all if `n` is at least the
+/// length), in their first order.
+pub fn sample<T: Clone>(items: &[T], n: usize, seed: u64) -> Vec<T> {
+    if n >= items.len() {
+        return items.to_vec();
+    }
+    let mut idx: Vec<usize> = (0..items.len()).collect();
+    let mut rng = Rng(seed);
+    // A partial Fisher-Yates shuffle.
+    for i in 0..n {
+        let span = u64::try_from(items.len() - i).unwrap_or(1);
+        let j = i + usize::try_from(rng.next() % span).unwrap_or(0);
+        idx.swap(i, j);
+    }
+    let mut pick: Vec<usize> = idx.into_iter().take(n).collect();
+    pick.sort_unstable();
+    pick.into_iter()
+        .filter_map(|i| items.get(i).cloned())
+        .collect()
+}
+
+/// The number of whole weeks since 1970 (the default seed of a sample).
+pub fn week() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / (7 * 24 * 3600))
+}
+
+/// Changes line `site.line` of `text` as `site` says. `None` if the file
+/// has no such line.
+pub fn apply(text: &str, site: &Site) -> Option<String> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    let slot = lines.get_mut(site.line.checked_sub(1)?)?;
+    *slot = &site.new;
+    Some(lines.join("\n"))
+}
+
+/// One line of the ledger of surviving mutants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The name of the mutant.
+    pub id: String,
+    /// Why it survives.
+    pub reason: String,
+}
+
+/// The path of the ledger, relative to the root.
+pub const LEDGER: &str = "proofs/mutants/survivors.txt";
+
+/// Reads the ledger: `ID REASON` on each line; `#` starts a comment line.
+pub fn read_ledger(text: &str) -> Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (id, reason) = line
+            .split_once(char::is_whitespace)
+            .with_context(|| format!("{LEDGER}:{}: no reason for `{line}`", i + 1))?;
+        out.push(Entry {
+            id: id.to_owned(),
+            reason: reason.trim().to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+/// The end of one mutant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    /// The proofs fail with an error count; the text says where.
+    Killed(String),
+    /// The proofs pass.
+    Survived,
+    /// The change does not compile (no error count).
+    Invalid,
+}
+
+/// How to check a copy of the sources.
+pub struct Checker<'a> {
+    /// Verus.
+    pub verus: &'a Verus,
+    /// The `xtask` program (for `lean-verify`).
+    pub exe: PathBuf,
+}
+
+impl Checker<'_> {
+    /// Runs Verus on `lib` in `dir` with `args`. `Some(killed)` with an
+    /// error count, `None` with no count (it does not compile) and
+    /// `Some(false)` if it verifies.
+    fn verus_in(&self, dir: &Path, lib: &str, args: &[String]) -> Result<Option<bool>> {
+        let got = self.verus.lib(lib, args).dir(dir).capture()?;
+        if got.success() {
+            return Ok(Some(false));
+        }
+        let log = format!("{}{}", got.stdout(), got.stderr());
+        Ok(match verus_result(&log)? {
+            Some((_, n)) if n > 0 => Some(true),
+            _ => None,
+        })
+    }
+
+    /// Checks the copy `d` for a mutant of `file` (of target `t`).
+    ///
+    /// Verus verifies an exec function alone: a caller reads only its
+    /// `ensures`, never its body. So for a mutant of exec code it verifies
+    /// only the module of the file, in the crate of the file. A spec
+    /// function is open to all modules and to the link, so for its mutant it
+    /// verifies the crate of the file and then the link.
+    fn check(&self, root: &Path, t: Target, file: &str, kind: FnKind, d: &Path) -> Result<End> {
+        if t == Target::Lean {
+            let got = sh::cmd(&self.exe)
+                .arg("lean-verify")
+                .arg("--dir")
+                .arg(d.join("proofs/lean"))
+                .dir(root)
+                .capture()?;
+            if got.success() {
+                return Ok(End::Survived);
+            }
+            let log = format!("{}{}", got.stdout(), got.stderr());
+            // Lean gives no count: any error kills. A change that does not
+            // type-check (an error in the changed def) is the same for Lean.
+            return Ok(if log.contains("error") {
+                End::Killed("lean".to_owned())
+            } else {
+                End::Invalid
+            });
+        }
+        let (name, crate_dir, lib) = match t {
+            Target::Verified => ("core", d.to_path_buf(), "crates/weft-verified/src/lib.rs"),
+            Target::Borrowing => ("borrowing", d.join("proofs/borrowing"), "src/lib.rs"),
+            Target::Effects => ("effects", d.join("proofs/effects"), "src/lib.rs"),
+            _ => ("link", d.join("proofs/link"), "src/lib.rs"),
+        };
+        let mut steps: Vec<(&str, PathBuf, &str, Vec<String>)> = Vec::new();
+        if let (FnKind::Exec, Some(m)) = (kind, module_of(t.dir(), file)) {
+            steps.push((name, crate_dir, lib, vec!["--verify-module".to_owned(), m]));
+        } else {
+            steps.push((name, crate_dir, lib, Vec::new()));
+            if t != Target::Link {
+                steps.push(("link", d.join("proofs/link"), "src/lib.rs", Vec::new()));
+            }
+        }
+        for (what, dir, lib, args) in steps {
+            match self.verus_in(&dir, lib, &args)? {
+                Some(true) => return Ok(End::Killed(what.to_owned())),
+                Some(false) => {}
+                None => return Ok(End::Invalid),
+            }
+        }
+        Ok(End::Survived)
+    }
+}
+
+/// The module path of `file` in the crate whose sources are in `dir`
+/// (`a/b.rs` is `a::b`, `a/mod.rs` is `a`). `None` for the root (`lib.rs`).
+pub fn module_of(dir: &str, file: &str) -> Option<String> {
+    let rel = file.strip_prefix(dir)?.trim_start_matches('/');
+    let rel = rel.strip_suffix(".rs")?;
+    let rel = rel.strip_suffix("/mod").unwrap_or(rel);
+    if rel == "lib" || rel.is_empty() {
+        return None;
+    }
+    Some(rel.replace('/', "::"))
+}
+
+/// Copies what target `t` checks to `d`.
+fn copy_for(root: &Path, t: Target, d: &Path) -> Result<()> {
+    if t == Target::Lean {
+        return copy_tree(
+            &root.join("proofs/lean"),
+            &d.join("proofs/lean"),
+            &["mutations"],
+        );
+    }
+    copy_tree(&root.join("proofs"), &d.join("proofs"), &["lean"])?;
+    copy_tree(
+        &root.join("crates/weft-verified"),
+        &d.join("crates/weft-verified"),
+        &[],
+    )
+}
+
+/// The options of a run.
+pub struct RunOpts {
+    /// The targets.
+    pub targets: Vec<Target>,
+    /// At most this many mutants of each target (all if `None`).
+    pub sample: Option<usize>,
+    /// The seed of the sample.
+    pub seed: u64,
+    /// Only the mutants with these names (all if empty).
+    pub only: Vec<String>,
+}
+
+/// `cargo xtask proof-mutants run`: runs the mutants and prints the kill
+/// rate. Fails if a mutant survives that is not in the ledger.
+pub fn run(root: &Path, check: &Checker<'_>, o: &RunOpts) -> Result<()> {
+    let ledger: BTreeMap<String, String> = read_ledger(&fs::read_string(root.join(LEDGER))?)?
+        .into_iter()
+        .map(|e| (e.id, e.reason))
+        .collect();
+    let work = fs::temp_dir()?;
+    let (mut killed, mut survived, mut invalid, mut new) = (0usize, 0usize, 0usize, 0usize);
+    for &t in &o.targets {
+        let all = target_sites(root, t)?;
+        let picked: Vec<(String, Site)> = if o.only.is_empty() {
+            sample(&all, o.sample.unwrap_or(usize::MAX), o.seed)
+        } else {
+            all.into_iter()
+                .filter(|(_, s)| o.only.contains(&s.id))
+                .collect()
+        };
+        println!("== {} ({} mutants)", t.dir(), picked.len());
+        let d = work.path().join("copy");
+        for (file, site) in picked {
+            if d.exists() {
+                std::fs::remove_dir_all(&d)?;
+            }
+            copy_for(root, t, &d)?;
+            let path = d.join(&file);
+            let text = fs::read_string(&path)?;
+            let changed =
+                apply(&text, &site).with_context(|| format!("{}: no line {}", file, site.line))?;
+            std::fs::write(&path, changed).with_context(|| format!("write {}", path.display()))?;
+            let end = check.check(root, t, &file, site.kind, &d)?;
+            let line = format!("{}:{}", file, site.line);
+            match end {
+                End::Killed(by) => {
+                    killed += 1;
+                    println!("{}: killed by {by} ({line})", site.id);
+                }
+                End::Invalid => {
+                    invalid += 1;
+                    println!("{}: invalid, does not compile ({line})", site.id);
+                }
+                End::Survived => {
+                    survived += 1;
+                    let known = ledger.get(&site.id);
+                    if known.is_none() {
+                        new += 1;
+                    }
+                    println!(
+                        "{}: {} ({line}: `{}`)",
+                        site.id,
+                        known.map_or_else(
+                            || "SURVIVES (new)".to_owned(),
+                            |r| format!("survives, in the ledger: {r}")
+                        ),
+                        site.new.trim()
+                    );
+                }
+            }
+        }
+    }
+    let valid = killed + survived;
+    let rate = if valid == 0 {
+        100.0
+    } else {
+        #[allow(clippy::cast_precision_loss)]
+        let r = killed as f64 * 100.0 / valid as f64;
+        r
+    };
+    println!(
+        "proof mutants: {killed} killed, {survived} survive ({new} not in the ledger), {invalid} invalid; kill rate {rate:.1} %"
+    );
+    ensure!(
+        new == 0,
+        "{new} mutants survive that the ledger does not explain"
+    );
+    Ok(())
+}
+
+/// `cargo xtask proof-mutants list`: prints each mutant, and the count of
+/// each target and operator.
+pub fn list(root: &Path, targets: &[Target], verbose: bool) -> Result<()> {
+    for &t in targets {
+        let all = target_sites(root, t)?;
+        let mut by_op: BTreeMap<&str, usize> = BTreeMap::new();
+        for (file, s) in &all {
+            *by_op.entry(s.op).or_insert(0) += 1;
+            if verbose {
+                println!("{}  {}:{}  `{}`", s.id, file, s.line, s.new.trim());
+            }
+        }
+        let ops: Vec<String> = by_op.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        println!("{}: {} mutants ({})", t.dir(), all.len(), ops.join(", "));
+    }
+    Ok(())
+}
+
+/// `cargo xtask proof-mutants check` (no prover): each mutant applies to
+/// its file and changes it, no two mutants have one name, and each entry of
+/// the ledger names a mutant that exists (an entry of a changed line is
+/// stale).
+pub fn check_static(root: &Path) -> Result<()> {
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut bad = 0usize;
+    for t in Target::ALL {
+        let all = target_sites(root, t)?;
+        let mut texts: BTreeMap<String, String> = BTreeMap::new();
+        for (file, s) in &all {
+            if !texts.contains_key(file) {
+                texts.insert(file.clone(), fs::read_string(root.join(file))?);
+            }
+            let text = texts.get(file).map_or("", String::as_str);
+            match apply(text, s) {
+                Some(new) if new != text => {}
+                _ => {
+                    bad += 1;
+                    println!("{}: does not change {file}:{}", s.id, s.line);
+                }
+            }
+            if names.insert(s.id.clone(), file.clone()).is_some() {
+                bad += 1;
+                println!("{}: two mutants have this name", s.id);
+            }
+        }
+        println!("{}: {} mutants", t.dir(), all.len());
+    }
+    for e in read_ledger(&fs::read_string(root.join(LEDGER))?)? {
+        if !names.contains_key(&e.id) {
+            bad += 1;
+            println!(
+                "{LEDGER}: STALE ENTRY {} (no such mutant now): {}",
+                e.id, e.reason
+            );
+        }
+    }
+    ensure!(bad == 0, "{bad} problems with the generated proof mutants");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VERUS: &str = r"
+use vstd::prelude::*;
+verus! {
+pub open spec fn spec_ok(a: int, b: int) -> bool {
+    &&& 0 <= a < b
+    &&& a == b - 1
+}
+
+pub proof fn lemma_x(a: int)
+    requires
+        a < 3,
+    ensures
+        a <= 3,
+{
+    assert(a < 3);
+}
+
+pub fn run(n: usize) -> (out: bool)
+    requires
+        n < 10,
+    ensures
+        out == (n < 5),
+{
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            k <= n,
+        decreases n - k,
+    {
+        proof {
+            lemma_x(1);
+        }
+        k += 1;
+    }
+    v.push(k);
+    if !done {
+        x = true;
+    }
+    n < 5
+}
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    fn t() { assert!(1 < 2); }
+}
+";
+
+    fn ops_at(sites: &[Site], line: usize) -> Vec<&str> {
+        sites
+            .iter()
+            .filter(|s| s.line == line)
+            .map(|s| s.op)
+            .collect()
+    }
+
+    #[test]
+    fn verus_mutants_are_only_in_exec_and_spec_bodies() {
+        let s = verus_sites("f.rs", VERUS);
+        // The conjuncts of the spec fn: removal, and the operators.
+        assert_eq!(ops_at(&s, 5), ["rel", "rel", "conj"]);
+        assert_eq!(ops_at(&s, 6), ["eq", "inc", "conj"]);
+        // The proof fn, the clauses, `let`, the loop clauses, the proof
+        // block and the tests have none.
+        for line in [11, 13, 15, 20, 22, 24, 26, 27, 28, 30, 31, 32, 45] {
+            assert!(
+                ops_at(&s, line).is_empty(),
+                "line {line}: {:?}",
+                ops_at(&s, line)
+            );
+        }
+        // The loop condition, statements, a negated `if`, a bool.
+        assert_eq!(ops_at(&s, 25), ["rel"]);
+        assert_eq!(ops_at(&s, 33), ["stmt"]);
+        assert_eq!(ops_at(&s, 35), ["stmt"]);
+        assert_eq!(ops_at(&s, 36), ["not"]);
+        assert_eq!(ops_at(&s, 37), ["bool", "stmt"]);
+        assert_eq!(ops_at(&s, 39), ["rel"]);
+        assert!(s.iter().all(|x| x.func == "spec_ok" || x.func == "run"));
+    }
+
+    #[test]
+    fn names_are_stable_and_unique() {
+        let s = verus_sites("f.rs", VERUS);
+        let mut ids: Vec<&str> = s.iter().map(|x| x.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
+        // A new line above does not change the names.
+        let moved = verus_sites("f.rs", &format!("// new\n{VERUS}"));
+        let a: Vec<&str> = s.iter().map(|x| x.id.as_str()).collect();
+        let b: Vec<&str> = moved.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(a, b);
+        assert!(s[0].id.starts_with("f.rs:spec_ok:rel@"));
+    }
+
+    #[test]
+    fn a_mutant_changes_its_line() {
+        let s = verus_sites("f.rs", VERUS);
+        let stmt = s
+            .iter()
+            .find(|x| x.op == "stmt" && x.line == 35)
+            .expect("stmt");
+        let out = apply(VERUS, stmt).expect("applies");
+        assert!(!out.contains("v.push(k);"));
+        assert_eq!(out.lines().count(), VERUS.lines().count());
+        assert_eq!(
+            apply(
+                VERUS,
+                &Site {
+                    line: 9999,
+                    ..stmt.clone()
+                }
+            ),
+            None
+        );
+    }
+
+    const LEAN: &str = "\
+namespace Weft
+
+/-- A doc
+comment with a < b. -/
+def ok (a b : Nat) : Bool :=
+  a < b && b != 0
+
+def pick : Nat → Bool
+  | 0 => true
+  | _ => false
+
+theorem ok_lt (h : ok a b = true) : a < b := by
+  simp [ok] at h
+  exact h.1
+
+end Weft
+";
+
+    #[test]
+    fn lean_mutants_are_only_in_defs() {
+        let s = lean_sites("W.lean", LEAN);
+        assert_eq!(ops_at(&s, 6), ["rel", "eq", "and"]);
+        assert_eq!(ops_at(&s, 9), ["bool"]);
+        assert_eq!(ops_at(&s, 10), ["bool"]);
+        for line in [4, 12, 13, 14] {
+            assert!(ops_at(&s, line).is_empty(), "line {line}");
+        }
+    }
+
+    #[test]
+    fn the_module_of_a_file() {
+        let m = |f| module_of("crates/weft-verified/src", f);
+        assert_eq!(
+            m("crates/weft-verified/src/dataflow.rs").as_deref(),
+            Some("dataflow")
+        );
+        assert_eq!(
+            m("crates/weft-verified/src/a/b.rs").as_deref(),
+            Some("a::b")
+        );
+        assert_eq!(m("crates/weft-verified/src/a/mod.rs").as_deref(), Some("a"));
+        assert_eq!(m("crates/weft-verified/src/lib.rs"), None);
+        assert_eq!(m("other/x.rs"), None);
+    }
+
+    #[test]
+    fn a_sample_is_fixed_by_its_seed() {
+        let items: Vec<usize> = (0..100).collect();
+        let a = sample(&items, 10, 7);
+        assert_eq!(a, sample(&items, 10, 7));
+        assert_ne!(a, sample(&items, 10, 8));
+        assert_eq!(a.len(), 10);
+        assert!(a.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(sample(&items, 1000, 1).len(), 100);
+    }
+
+    #[test]
+    fn the_ledger_needs_reasons() -> Result<()> {
+        let l = read_ledger("# c\nf.rs:run:stmt@00 equivalent\n")?;
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].reason, "equivalent");
+        assert!(read_ledger("f.rs:run:stmt@00\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_sources_have_mutants_and_the_ledger_is_current() -> Result<()> {
+        let root = path::workspace_root()?;
+        check_static(&root)?;
+        for t in Target::ALL {
+            assert!(!target_sites(&root, t)?.is_empty(), "{}", t.dir());
+        }
+        Ok(())
+    }
+}
