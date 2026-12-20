@@ -87,6 +87,10 @@ Two questions had no test:
   `tests/programs/274_task_write_write.wf`. The other survivors are in
   `spec/mutants.txt` as `UNTRIAGED`. They are the work list of the question "does the
   spec say what we mean": each one gets a program, a simpler rule, or a reason.
+  Programs 275 to 277 then killed 40 more (685 killed, 128 survive). Three rules
+  never fire on generated facts; the ledger names the invariant (`facts:`), for
+  example `mutates_at :- performs_at, footprint`: the `ir` pipeline makes no
+  `footprint` facts.
 - The first sample of the proof mutants (8 of `crates/weft-verified`) killed 7. The
   survivor strengthens `window::spec_slot`, a premise that no proof connects to the
   fact generator (the module says so). It is in the ledger.
