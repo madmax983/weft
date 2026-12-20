@@ -1,0 +1,44 @@
+// A move of a whole value frees the memory under its root. A move of a part
+// frees that part only (`part_moved_at`). The two rules look at the variable:
+// a part move of another variable at the same node, or a part move of the same
+// variable on another path, does not stop the free of the whole value.
+
+struct Two { x: Vec<i32>, y: Vec<i32> }
+
+fn take(p: Vec<i32>, q: Vec<i32>) {}
+
+// One call moves all of `a` and a part of `b`. The move of `a` frees `a`, and
+// `r` is invalid after it. The reference `q` into the other part of `b` stays
+// valid.
+fn whole_and_part(a0: Vec<i32>, b0: Two) {
+    let a = a0
+    let b = b0
+    let r = &a
+    let q = &b.y
+    take(a, b.x)
+    print(q.len())
+    print(r.len())   //~ W0301
+}
+
+// One branch moves a part of `a`, the other branch moves all of `a`. The whole
+// move frees `a` on its own branch.
+fn part_on_other_branch(a: Two, c: bool) {
+    let r = &a
+    if c {
+        let t = a.x
+    } else {
+        let u = a
+        print(r.y.len())   //~ W0301
+    }
+}
+
+// Clean: after the move of a part, a reference into the other part is valid.
+fn part_then_other_part(a: Two, c: bool) {
+    let ry = &a.y
+    if c {
+        let t = a.x
+        print(ry.len())
+    }
+}
+
+fn main() {}

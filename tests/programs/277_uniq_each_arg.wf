@@ -1,0 +1,28 @@
+// W0406 looks at one argument of one call (`not_uniq(P, I)`). A `@ uniq`
+// argument at another call, or another `@ uniq` argument of the same call,
+// does not make an aliased argument correct, and an aliased argument does not
+// make them wrong.
+
+fn needs_uniq(es: &[u64] @ uniq) / mut(es) {}
+fn needs_two(a: &[u64] @ uniq, b: &[u64] @ uniq) / mut(a, b) {}
+
+// Two calls: the first gets a `@ uniq` part, the second an aliased place.
+fn one_aliased_call(v: &Vec<u64>, w: &Vec<u64>) / mut(v[], w[]) {
+    let (l, r) = v.split_mut(1)
+    needs_uniq(l)
+    needs_uniq(&w[])   //~ W0406
+}
+
+// One call with two `@ uniq` parameters: only the first argument is aliased.
+fn one_aliased_arg(v: &Vec<u64>, w: &Vec<u64>) / mut(v[], w[]) {
+    let (l, r) = v.split_mut(1)
+    needs_two(&w[], l)   //~ W0406
+}
+
+// Clean: both arguments are disjoint `@ uniq` parts.
+fn both_uniq(v: &Vec<u64>) / mut(v[]) {
+    let (l, r) = v.split_mut(1)
+    needs_two(l, r)
+}
+
+fn main() {}
