@@ -21,7 +21,8 @@ locals. No reference local with a value can point to a local that is moved
 (stage M6, `freeOf`). -/
 def opKindM (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
   | .Move p =>
-    if p.proj.isEmpty && i.has p.local && freeOf (targets tys bd) i p.local && !keptL bd p.local then
+    if p.proj.isEmpty && i.has p.local && freeOf (targets tys bd) i p.local && !keptL bd p.local &&
+        !upvarL bd p.local then
       kindOf tys bd p.local
     else none
   | o => opKind tys bd i o
@@ -56,6 +57,10 @@ def rvKindM (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
       | some ks => if opsKindM tys bd i ops.toList = some ks then some (.enm a kss) else none
       | none => none
     | _ => none
+  | .Concat ops =>
+    match opsKindM tys bd i ops.toList with
+    | some ks => if ks.all (fun k => k.adtsIn tys && decide k.flat) then some .str else none
+    | none => none
   | rv => rvKind tys bd i rv
 
 theorem run_kill_use (i : Cells) (l : LocalId) :
@@ -75,11 +80,11 @@ theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩ := hc
+      obtain ⟨⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩, hup⟩ := hc
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ :=
-        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) (kontOf_of_kind h) (scpOf_of_kind h) (tskOf_of_kind h) hfree (by simpa using hkp)
+        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) (kontOf_of_kind h) (scpOf_of_kind h) (tskOf_of_kind h) hfree (by simpa using hkp) (by simpa using hup)
       rw [h] at hk'; cases hk'
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv, run_kill_use]
@@ -122,6 +127,57 @@ theorem opsKindM_step {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
       rw [List.flatMap_cons, Cells.run, List.foldl_append]
       exact hinv2
     · cases h
+
+/-- A loop that goes on at each element, with an invariant `P` on the elements that are
+left and the state. -/
+theorem safe_forIn_list {α β} (F : α → β → M (ForInStep β)) (P : List α → State → Prop)
+    (Q : State → Prop)
+    (hF : ∀ x xs s, P (x :: xs) s → ∀ b, Safe (F x b) s fun r s' => P xs s' ∧ ∃ b', r = .yield b')
+    (hnil : ∀ s, P [] s → Q s) :
+    ∀ (xs : List α) (b : β) (s : State), P xs s → Safe (forIn xs b F) s fun _ s' => Q s'
+  | [], _, s, h => safe_pure _ _ _ (hnil s h)
+  | x :: xs, b, s, h => by
+    rw [List.forIn_cons]
+    refine safe_bind _ _ s _ _ (hF x xs s h b) ?_
+    rintro r s1 ⟨h1, b', rfl⟩
+    exact safe_forIn_list F P Q hF hnil xs b' s1 h1
+
+/-- The operands of a string interpolation (`Concat`), with moves: each one is read
+and shown in turn. The frame invariant holds with the init state after the ops of the
+operands that are read. -/
+theorem concat_step (env : Env) {tys : Tys} {bd : Body} {f : Frame} {c : Cells}
+    (htys : env.tys = tys) (s0 : State) (iE : Cells) (F : Operand → String → M (ForInStep String))
+    (hFdef : ∀ o acc, F o acc = (readOperand o >>= fun v => showVal env v true 0 >>= fun t =>
+      pure (.yield (acc ++ t)))) :
+    ∀ (os : List Operand) (acc : String) (s : State) (i : Cells) (ks : List VTy),
+      FrameInv tys bd s f c i → opsKindM tys bd i os = some ks →
+      ks.all (fun k => k.adtsIn tys && decide k.flat) = true →
+      i.run (os.flatMap Operand.initOps) = iE → Foot f O s0 s →
+      Safe (forIn os acc F) s fun _ s' => FrameInv tys bd s' f c iE ∧ Foot f O s0 s' := by
+  intro os acc s i ks hinv hks hall hE hf
+  refine safe_forIn_list F (fun os s => ∃ i ks, FrameInv tys bd s f c i ∧
+      opsKindM tys bd i os = some ks ∧ ks.all (fun k => k.adtsIn tys && decide k.flat) = true ∧
+      i.run (os.flatMap Operand.initOps) = iE ∧ Foot f O s0 s)
+    (fun s => FrameInv tys bd s f c iE ∧ Foot f O s0 s) ?_ ?_ os acc s ⟨i, ks, hinv, hks, hall, hE, hf⟩
+  · rintro o os s ⟨i, ks, hinv, hks, hall, hE, hf⟩ b
+    simp only [opsKindM] at hks
+    split at hks
+    · rename_i k ks' hk hks'
+      cases hks
+      simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hall
+      rw [hFdef]
+      refine safe_bind _ _ s _ _ (opKindM_step (O := O) hinv o k hk) ?_
+      rintro v s1 ⟨hv, hinv1, hf1⟩
+      refine safe_bind _ _ s1 _ _ (showVal_safe env _ k v true 0 s1 hv (htys ▸ hall.1.1)) ?_
+      rintro _ s2 hs2
+      subst hs2
+      refine safe_pure _ _ _ ⟨⟨i.run o.initOps, ks', hinv1, hks', hall.2, ?_, foot_trans hf hf1⟩, _, rfl⟩
+      rw [← hE, List.flatMap_cons]; simp only [Cells.run, List.foldl_append]
+    · cases hks
+  · rintro s ⟨i, ks, hinv, hks, -, hE, hf⟩
+    simp only [List.flatMap_nil] at hE
+    rw [show i.run [] = i from rfl] at hE
+    exact ⟨hE ▸ hinv, hf⟩
 
 /-- An rvalue with no move: the step form of `rvKind_safe`. -/
 theorem rvKind_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -244,6 +300,20 @@ theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
   | .Len p, h => exact rvKind_step env htys hinv _ k h
   | .Discriminant p, h => exact rvKind_step env htys hinv _ k h
   | .ClosureIs p cs, h => exact rvKind_step env htys hinv _ k h
-  | .Concat ops, h => exact rvKind_step env htys hinv _ k h
+  | .Concat ops, h =>
+    simp only [rvKindM] at h
+    split at h
+    · rename_i ks hks
+      split at h
+      · rename_i hall
+        cases h
+        simp only [evalRvalue, ← Array.forIn_toList]
+        refine safe_bind _ _ s _ _ (concat_step (O := O) env htys s (i.run (Rvalue.initOps (.Concat ops))) _
+          (fun _ _ => rfl) ops.toList "" s i ks hinv hks hall (by simp [Rvalue.initOps, operandsInit])
+          (foot_refl f s)) ?_
+        rintro _ s1 ⟨hinv1, hf1⟩
+        exact safe_pure _ _ _ ⟨trivial, hinv1, hf1⟩
+      · cases h
+    · cases h
 
 end Weft.Safety

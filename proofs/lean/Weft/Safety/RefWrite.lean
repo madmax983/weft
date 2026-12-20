@@ -61,6 +61,27 @@ def derefAssignOk (tys : Tys) (bd : Body) (c i : Cells) (p : Place) (rv : Rvalue
        | none => false)
   | _ => false
 
+/-- A part of a value of a unique shape has a unique shape (U5f). -/
+theorem projKind_uniq : ∀ (k : VTy) (r : List Proj) (kf : VTy), k.uniq = true →
+    projKind (.ty k) r = some kf → kf.uniq = true
+  | k, [], kf, hu, h => by simp only [projKind, Option.some.injEq] at h; subst h; exact hu
+  | .tuple ks, .Field j :: r, kf, hu, h | .strct _ ks, .Field j :: r, kf, hu, h => by
+    simp only [projKind] at h
+    split at h
+    · rename_i k hk
+      exact projKind_uniq k r kf (uniqs_get ks j k hu hk) h
+    · cases h
+  | .int, _ :: _, _, _, h | .bool, _ :: _, _, _, h | .unit, _ :: _, _, _, h
+  | .str, _ :: _, _, _, h | .dur, _ :: _, _, _, h => by
+    rename_i p _; cases p <;> simp [projKind] at h
+  | .tuple _, .Variant _ :: _, _, _, h | .tuple _, .Deref _ :: _, _, _, h
+  | .tuple _, .Index _ :: _, _, _, h | .strct _ _, .Variant _ :: _, _, _, h
+  | .strct _ _, .Deref _ :: _, _, _, h | .strct _ _, .Index _ :: _, _, _, h => by
+    simp [projKind] at h
+  | .enm _ _, _ :: _, _, hu, _ | .vec _, _ :: _, _, hu, _ | .lin _ _, _ :: _, _, hu, _
+  | .cap _, _ :: _, _, hu, _ | .kont, _ :: _, _, hu, _ | .scp, _ :: _, _, hu, _
+  | .tsk _, _ :: _, _, hu, _ => by simp [VTy.uniq] at hu
+
 theorem derefAssignOk_spec {tys : Tys} {bd : Body} {c i : Cells} {p : Place} {rv : Rvalue}
     (h : derefAssignOk tys bd c i p rv = true) :
     ∃ rest, p.proj.toList = .Deref .Ref :: rest ∧ c.has p.local = true ∧
@@ -130,7 +151,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   rintro ⟨qa, qp⟩ s2 ⟨rfl, hqa, x, hx, hxk⟩
   simp only at hqa hx
   subst hqa
-  obtain ⟨w', hset, hw'k⟩ := valOk_set qp kr w x v kf hr.1 hwk hx hxk hvk
+  obtain ⟨w', hset, hw'k⟩ := valOk_set qp kr w x v kf hr.1 (projKind_uniq k0 rest kf hu hkf) hwk hx hxk hvk
   have hxf : Flat x := data_get qp flatDepth w x hwf hx
   unfold Safe
   simp only [run_bind, run_load_path s2 qa w x qp hw hx, run_dropVal_flat x s2 hxf,
@@ -141,7 +162,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     (by simpa [storeCell] using hinv1.ksz) rfl
     (fun _ _ _ y _ => keeps_storeCell hr hw hwk hw'k y)
     (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2)
-      (linOk_none (linIdOf_flat hr.2 hw'k)))
+      (linOk_none (linIdOf_flat hr.2 hw'k)) (kontV_of_valOk hw'k hr.2))
     fun y hy => ⟨keeps_storeCell hr hw hwk hw'k y, hy⟩
 
 end Weft.Safety

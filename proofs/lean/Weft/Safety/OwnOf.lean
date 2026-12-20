@@ -165,7 +165,7 @@ theorem flat_of_lin {a : AdtId} {ks : List VTy} {v : Val} (h : ValOk (.lin a ks)
     (hd : (VTy.lin a ks).depth ≤ flatDepth) (hn : noVecs ks = true) : Flat v := by
   cases v <;> try exact h.elim
   rename_i a' vs l
-  obtain ⟨-, -, hvs⟩ := h
+  obtain ⟨-, hvs⟩ := h
   have hD : Data (VTy.lin a ks).depth (.strct a' vs l) := by
     simp only [VTy.depth, Data]
     exact fun x hx => data_of_valOks ks vs hn hvs x hx

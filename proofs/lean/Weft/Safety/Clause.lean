@@ -74,7 +74,7 @@ theorem run_mkFrameKont (env : Env) (b : BodyId) (cb : Body) (args : List Val) (
       rw [List.filterMap_eq_nil_iff]
       intro r hr
       simp [hreg r hr]
-    simp only [hc, argCells]
+    simp only [hc, argCells, lentOf_nil]
     have hsz : ∀ (t : State), (allocState t Val.moved).heap.size = t.heap.size + 1 := by
       intro t; simp [allocState]
     simp only [hsz]
@@ -157,13 +157,13 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     own_store_flat h.own (isCell_top h.top ha) hasz (flat_kont k) (linOk_none rfl),
     vecs_storeCell h ha hasz (.inl (vecOf_of_kont hk)) hi,
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_kont hk)) hi
-      (fun _ _ _ _ hv => by rw [vecOf_of_kont hk] at hv; cases hv),
+      (fun _ _ _ _ _ _ hp => absurd hp (vecPath_none (vecOf_of_kont hk) (ownOf_of_kont hk))),
     owns_storeCell h ha hasz (.inl (ownOf_of_kont hk)) hi,
     fns_storeCell h ha hasz (.inl (fnOf_of_kont hk)) hi (fun _ hx => has_setOps_mono hsz hx)
       (fun hv => by rw [vecOf_of_kont hk] at hv; cases hv), ?_,
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_kont hk)) hi,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_kont hk)) hi (fun _ e => by cases e)
-      (.inl (tskOf_of_kont hk))⟩
+      (.inl (tskOf_of_kont hk)), h.lent⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -210,7 +210,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noKont cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
 /-- The clause body with no continuation local is a body of `EntryOk` in the environment
 where it is body `b`. -/
@@ -325,7 +325,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     rw [← hS, ← hG0]; simp only [callState, hw]; rfl
   have hI : kl < (entryI (noKont cb)).size := by rw [size_entryI]; exact hok.klLt
   have L := live_inv_st tys (noKont cb) S G0 _ _ kl h1 hI hok.free
-    (isEnvL_plain (cb := noKont cb) hok.plain kl) hok.capf
+    (isEnvL_plain (cb := noKont cb) hok.plain kl) hok.capf (by rw [← hG0]; simp [entryFrame])
   have hcl : kl < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! kl (some S.heap.size) } : Frame).cells[kl]? =
       some (some S.heap.size) := by
@@ -417,9 +417,9 @@ theorem size_cEntryI (cb : Body) (kl : LocalId) : (cEntryI cb kl).size = cb.loca
 theorem entryC_noKont_has {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
     (hok : ClauseOk env tys b cb kl) {l : LocalId} (h : (noKont cb).entryCells.has l = true) :
     (entryC (noKont cb)).has l = true := by
-  rw [entryC, envClear_has, h]
-  simp only [Bool.true_and, Bool.not_eq_true']
-  exact isEnvL_plain (cb := noKont cb) hok.plain l
+  rw [entryC, upClear_has, envClear_has, h]
+  simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+  exact ⟨isEnvL_plain (cb := noKont cb) hok.plain l, upvarL_plain (cb := noKont cb) hok.plain l⟩
 
 /-- The cells of the analysis at the entry of a clause body are cells of `cEntryC`. -/
 theorem sub_cEntryC {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
@@ -448,9 +448,9 @@ theorem sub_cEntryI {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : Local
   simp only [Cells.run, List.foldl]
   rw [Cells.has_step]
   simp only [hik, false_and, ↓reduceIte]
-  rw [entryI, envClear_has]
+  rw [entryI, upClear_has, envClear_has]
   simp only [Bool.and_eq_true, Bool.not_eq_true']
-  refine ⟨?_, isEnvL_plain (cb := noKont cb) hok.plain i⟩
+  refine ⟨⟨?_, isEnvL_plain (cb := noKont cb) hok.plain i⟩, upvarL_plain (cb := noKont cb) hok.plain i⟩
   simp only [Body.entryInit, Cells.has, Array.getD_eq_getD_getElem?,
     Array.getElem?_setIfInBounds]
   have hr : (noKont cb).ret ≠ i := fun e => hne e.symm
@@ -474,7 +474,7 @@ theorem loose_flat (s : State) (vs : List Val) (h : ∀ v ∈ vs, Flat v ∧ lin
     unfold linIds
     rw [List.filterMap_eq_nil_iff]
     intro v hv; exact (h v hv).2
-  refine ⟨[], ht vs h, List.nodup_nil, ?_, ?_, ?_, looseIds_nil_ids hl⟩ <;> simp
+  refine ⟨[], ht vs h, List.nodup_nil, ?_, ?_, ?_, looseIds_nil_ids hl, ?_⟩ <;> simp [BufsFlat]
 
 /-- Values of the shapes `ks` are flat and have no linear id when each shape is the
 shape of a local. -/

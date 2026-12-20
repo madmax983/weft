@@ -760,10 +760,95 @@ end
 
 /-! ## The owned buffers of the cells -/
 
-/-- The cell of local `l` of a stack frame, if it is a code frame. -/
+/-- The cells of a code frame inside an unwinding (U5f.2). A frame of another kind has no
+cells here. -/
+def innerCells : SFrame → List Addr
+  | .code f => (List.range f.cells.size).filterMap fun j => f.cells[j]?.join
+  | _ => []
+
+/-- The cell of local `l` of a stack frame, if it is a code frame. An unwinding has the
+cells of the code frames inside it (U5f.2): local `l` of the unwinding names the `l`-th
+of them. -/
 def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
   | .code f, l => f.cells[l]?.join
+  | .unwind W _ _ _ _, l => (W.flatMap innerCells)[l]?
   | _, _ => none
+
+/-- The cell of local `l` of a stack frame that the frame owns: not a cell of the site
+that an upvar local names (`Frame.lent`). Two frames share only such cells. An unwinding
+owns each cell of the frames inside it: their lent cells are cells of frames inside it
+too. -/
+def _root_.Weft.Sem.SFrame.ownCell : SFrame → LocalId → Option Addr
+  | .code f, l => if l ∈ f.lent then none else f.cells[l]?.join
+  | .unwind W _ _ _ _, l => (W.flatMap innerCells)[l]?
+  | _, _ => none
+
+/-- A cell of an unwinding is a cell of a code frame inside it. -/
+theorem cellOf_unwind_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
+    {k : List Nat} {l : LocalId} {a : Addr}
+    (h : (SFrame.unwind W ab af p k).cellOf l = some a) :
+    ∃ w ∈ W, ∃ l' : LocalId, w.cellOf l' = some a := by
+  have hm : a ∈ W.flatMap innerCells := List.mem_of_getElem? h
+  obtain ⟨w, hw, ha⟩ := List.mem_flatMap.mp hm
+  cases w with
+  | code f =>
+    simp only [innerCells, List.mem_filterMap, List.mem_range] at ha
+    obtain ⟨j, -, hj⟩ := ha
+    exact ⟨.code f, hw, j, hj⟩
+  | _ => simp [innerCells] at ha
+
+/-- A cell of a code frame inside an unwinding is a cell of the unwinding. -/
+theorem cellOf_unwind_of_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
+    {k : List Nat} {f : Frame} (hf : SFrame.code f ∈ W) {l : LocalId} {a : Addr}
+    (h : (SFrame.code f).cellOf l = some a) :
+    ∃ l' : LocalId, (SFrame.unwind W ab af p k).cellOf l' = some a := by
+  have hl : l < f.cells.size := by
+    simp only [SFrame.cellOf] at h
+    cases e : f.cells[l]? with
+    | none => rw [e] at h; cases h
+    | some _ => exact (Array.getElem?_eq_some_iff.mp e).1
+  have hm : a ∈ W.flatMap innerCells :=
+    List.mem_flatMap.mpr ⟨_, hf, by
+      simp only [innerCells, List.mem_filterMap, List.mem_range]; exact ⟨l, hl, h⟩⟩
+  obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp hm
+  exact ⟨i, by simp only [SFrame.cellOf]; rw [List.getElem?_eq_getElem hi, e]⟩
+
+theorem ownCell_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.ownCell l = some a) :
+    w.cellOf l = some a := by
+  cases w with
+  | code f =>
+    simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
+    split at h
+    · cases h
+    · exact h
+  | unwind W ab af p k => exact h
+  | _ => cases h
+
+theorem ownCell_of_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.cellOf l = some a)
+    (hl : ∀ f, w = .code f → l ∉ f.lent) (hc : ∃ f, w = .code f) : w.ownCell l = some a := by
+  obtain ⟨f, rfl⟩ := hc
+  simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
+  simp only [hl f rfl, ↓reduceIte]; exact h
+
+theorem ownCell_code {f : Frame} {l : LocalId} {a : Addr} (hn : l ∉ f.lent)
+    (h : f.cells[l]? = some (some a)) : (SFrame.code f).ownCell l = some a := by
+  simp only [SFrame.ownCell, hn, ↓reduceIte]; simp [h]
+
+theorem ownCell_code_inv {f : Frame} {l : LocalId} {a : Addr}
+    (h : (SFrame.code f).ownCell l = some a) : l ∉ f.lent ∧ f.cells[l]? = some (some a) := by
+  simp only [SFrame.ownCell] at h
+  split at h
+  · cases h
+  · rename_i hn
+    refine ⟨hn, ?_⟩
+    cases hc : f.cells[l]? with
+    | none => simp [hc] at h
+    | some v => simp [hc] at h; rw [h]
+
+theorem ownCell_same {f g : Frame} {l : LocalId} {a : Addr} (hc : g.cells = f.cells)
+    (hl : g.lent = f.lent) (h : (SFrame.code g).ownCell l = some a) :
+    (SFrame.code f).ownCell l = some a := by
+  simp only [SFrame.ownCell, hc, hl] at h ⊢; exact h
 
 theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
     (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
@@ -773,17 +858,62 @@ theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
   | some x => cases x <;> simp
 
 /-- The depth to which the buffers of the value of a cell are counted. -/
-def treeDepth : Nat := flatDepth + 1
+def treeDepth : Nat := 2 * flatDepth + 2
 
 /-- The frames of the continuations of `s` (M9): a fresh continuation holds the frames
 of a performer until a `resume` puts them back on the stack. -/
 def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
 
+/-- A frame, after the frames of an unwinding (U5b.2a). -/
+def flatW : SFrame → List SFrame
+  | .unwind fs ds a p xs => fs ++ [.unwind fs ds a p xs]
+  | w => [w]
+
+/-- The frames of a stack with the frames that each unwinding holds before it (U5b.2a):
+the cells of those frames are cells of the stack. -/
+def flatU (ws : List SFrame) : List SFrame := ws.flatMap flatW
+
+theorem mem_flatU {ws : List SFrame} {w : SFrame} :
+    w ∈ flatU ws ↔ w ∈ ws ∨ ∃ fs ds a p xs, SFrame.unwind fs ds a p xs ∈ ws ∧ w ∈ fs := by
+  unfold flatU
+  rw [List.mem_flatMap]
+  constructor
+  · rintro ⟨x, hx, hw⟩
+    cases x with
+    | unwind fs ds a p xs =>
+      simp only [flatW, List.mem_append, List.mem_singleton] at hw
+      rcases hw with hw | rfl
+      · exact .inr ⟨fs, ds, a, p, xs, hx, hw⟩
+      · exact .inl hx
+    | _ => simp only [flatW, List.mem_singleton] at hw; subst hw; exact .inl hx
+  · rintro (hw | ⟨fs, ds, a, p, xs, hx, hw⟩)
+    · refine ⟨w, hw, ?_⟩
+      cases w <;> simp [flatW]
+    · exact ⟨_, hx, by simp [flatW, hw]⟩
+
+theorem mem_flatU_self {ws : List SFrame} {w : SFrame} (h : w ∈ ws) : w ∈ flatU ws :=
+  mem_flatU.mpr (.inl h)
+
+/-- A stack with no unwinding is its own `flatU`. -/
+theorem flatU_of_noUnwind {ws : List SFrame} (h : ∀ w ∈ ws, isUnwind w = false) :
+    flatU ws = ws := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    have hw := h w (List.mem_cons_self ..)
+    have ht := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    unfold flatU at ht ⊢
+    rw [List.flatMap_cons, ht]
+    cases w <;> first | rfl | simp [isUnwind] at hw
+
+@[simp] theorem flatU_nil : flatU [] = [] := rfl
+
 /-- The frames of the tasks that do not run (M10 part 2). The `frames` field of the
-current task is stale while it runs, so it is not in the list. -/
+current task is stale while it runs, so it is not in the list. The frames that an
+unwinding holds are in the list (`flatU`, U5b.2a). -/
 def taskFrames (s : State) : List SFrame :=
   (List.range s.tasks.size).flatMap fun i =>
-    if i = s.cur then [] else ((s.tasks[i]?).map (·.frames)).getD []
+    if i = s.cur then [] else flatU (((s.tasks[i]?).map (·.frames)).getD [])
 
 @[simp] theorem taskFrames_setFrames (s : State) (w : List SFrame) :
     taskFrames { s with frames := w } = taskFrames s := rfl
@@ -850,6 +980,9 @@ theorem contsSame_of_eq {s s' : State} (h : s'.conts = s.conts)
 
 theorem contsSame_refl (s : State) : ContsSame s s := contsSame_of_eq rfl
 
+theorem ContsSame.le {s s' : State} (h : ContsSame s s') : s.conts.size ≤ s'.conts.size :=
+  Nat.le_of_eq h.1.symm
+
 theorem ContsSame.trans {s1 s2 s3 : State} (h1 : ContsSame s1 s2) (h2 : ContsSame s2 s3) :
     ContsSame s1 s3 := by
   refine ⟨h2.1.trans h1.1, fun k r hr => ?_, h2.2.2.trans h1.2.2⟩
@@ -907,6 +1040,15 @@ theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = 
     cellId h a = linIdOf v := by
   simp [cellId, hv]
 
+/-- Each buffer of `bx` that holds a list holds elements with no linear id (stage O1,
+stage U1). -/
+def BufsFlat (s : State) (bx : List Addr) : Prop :=
+  ∀ y ∈ bx, ∀ xs, s.heap[y]? = some (some (.list xs)) → ∀ z ∈ xs, NoLin z
+
+theorem BufsFlat.flat {s : State} {bx : List Addr} (h : BufsFlat s bx) :
+    ∀ y ∈ bx, ∀ xs, s.heap[y]? = some (some (.list xs)) → ∀ z ∈ xs, Flat z :=
+  fun y hy xs hxs z hz => noLinD_data _ _ (h y hy xs hxs z hz)
+
 /-- The ownership invariant of the buffers. -/
 structure OwnInv (s : State) : Prop where
   /-- The value of each cell is a tree: its buffers are known. Or it is a task handle
@@ -926,10 +1068,57 @@ structure OwnInv (s : State) : Prop where
   csz : s.capture.size = s.heap.size
   /-- The linear id in a cell has a record in the linear table (M8). -/
   lid : ∀ a n, IsCell s a → cellId s.heap a = some n → n < s.lins.size
+  /-- The record of the linear id in a cell has the flag "has `on abort`" (U5f.4a): the
+  fragment makes no struct of a linear type with no `on abort`. So the unwinder can finish
+  each linear value in a cell. -/
+  lflag : ∀ a n, IsCell s a → cellId s.heap a = some n → ∃ st, s.lins[n]? = some (st, true)
   /-- Two cells do not hold the same linear id (M8): a linear value is moved, never
   copied. -/
   luniq : ∀ a b n, IsCell s a → IsCell s b → cellId s.heap a = some n →
     cellId s.heap b = some n → a = b
+  /-- A buffer of a cell that holds a list holds flat elements with no linear id (stage
+  O1, stage U1): the elements of a `Vec` have a flat shape, and a flat shape has no
+  linear struct. So the buffers of a value of a shape do not depend on the depth at
+  which the value is (`tree_shape`), and the unwinder finds no linear value in them. -/
+  nolin : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs, s.heap[b]? = some (some (.list xs)) →
+    ∀ x ∈ xs, NoLin x
+  /-- A continuation value in a cell names a continuation of the state (U5g): the
+  cleanup statement `UnwindKont` reads the record of the continuation. -/
+  kont : ∀ a k, IsCell s a → s.heap[a]? = some (some (.kont k)) → k < s.conts.size
+
+/-- Value `x` is a continuation value only of a continuation of state `s` (U5g). -/
+def KontV (s : State) (x : Val) : Prop := ∀ k, x = .kont k → k < s.conts.size
+
+/-- A value of a flat shape is not a continuation. -/
+theorem kontV_of_valOk {s : State} {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
+    KontV s v := by
+  intro n e; subst e
+  cases k <;> simp [ValOk] at h
+  simp [VTy.flat, VTy.noVec] at hd
+
+syntax "kont_ok" : tactic
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| (intro _ h; cases h; done))
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| (intro _ h; simp at h; done))
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| assumption)
+macro_rules
+  | `(tactic| kont_ok) => `(tactic| (intro _ h; cases h; assumption))
+macro_rules
+  | `(tactic| kont_ok) => `(tactic|
+      (exact kontV_of_valOk (by assumption) (kindOf_depth (by assumption)); done))
+
+syntax "own_cz" : tactic
+macro_rules
+  | `(tactic| own_cz) => `(tactic| exact Nat.le_refl _)
+macro_rules
+  | `(tactic| own_cz) => `(tactic| (simp; done))
+
+/-- A buffer of a cell that holds a list holds flat elements. -/
+theorem OwnInv.flat {s : State} (h : OwnInv s) : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
+    ∀ xs, s.heap[b]? = some (some (.list xs)) → ∀ x ∈ xs, Flat x :=
+  fun a b ha hb xs hxs x hx => noLinD_data _ _ (h.nolin a b ha hb xs hxs x hx)
 
 /-- No cell of `xs` holds a task handle. -/
 def NoTaskIn (s : State) (xs : List Addr) : Prop :=

@@ -28,25 +28,22 @@ theorem all_isDone_false {s : State} {sc : ScopeRec} (h : ¬ ChildrenDone s sc) 
     simp only [Option.map_some, Option.getD_some] at hx
     cases hst : tc.st <;> rw [hst] at hx <;> first | rfl | cases hx
 
-/-- A `ScopeWait` on a scope with a child that is not done blocks the task. -/
-theorem run_scopeWait_block (env : Env) (bd : Body) (s : State) (f : Frame) (x : LocalId)
+/-- A `ScopeWait` on a scope with a child that is not done, in a cancelled task, aborts
+the task (U4a). -/
+theorem run_scopeWait_cancel (env : Env) (bd : Body) (s : State) (f : Frame) (x : LocalId)
     (orphans : Array LocalId) (n : BlockId) (u : Option BlockId) (a : Addr) (sid : Nat)
     (sc : ScopeRec) (ht : TopIs s f) (hpl : PlainLocal f x a)
     (hv : s.heap[a]? = some (some (.scope sid))) (hsc : s.scopes[sid]? = some sc)
     (hnd : ¬ ChildrenDone s sc) (t : Weft.Sem.Task) (htk : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hex : s.expired = []) (hc : AllCode s.frames)
-    (hso : ScopesOk s) :
+    (hcn : t.cancel = true) (hc : AllCode s.frames) :
     StateT.run (ExceptT.run (execTerm env bd (.ScopeWait ⟨x, #[]⟩ orphans n u))) s =
-      (.ok (), waitedState s sid) := by
+      (.ok (), abortedState s .cancelled) := by
   unfold execTerm
   simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f x a 99999 ht hpl,
     run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
     run_allM_isDone, all_isDone_false hnd]
-  simp only [↓reduceIte, run_bind,
-    run_checkInterrupt_false s t htk hcn hex hc hso, Bool.false_eq_true]
-  unfold block setTask
-  simp only [run_bind, run_get, run_modify, run_pure]
-  rfl
+  simp only [Bool.false_eq_true, ↓reduceIte, run_bind, run_checkInterrupt_cancel s t htk hcn hc,
+    run_pure]
 
 /-- The facts of a block at a `ScopeWait` (M10 part 3): the stack before the block, the
 scope of the wait (its owner is the task, and a child is not done), and the state after
@@ -54,15 +51,18 @@ the block. -/
 def Waited (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
   ∃ (sid : Nat) (sc : ScopeRec), StackInv0 env tys B ann s ∧ NoFresh s ∧ PreMoveS env tys s ∧
-    s' = waitedState s sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧ ¬ ChildrenDone s sc
+    s' = waitedState s sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧ ¬ ChildrenDone s sc ∧
+    ∀ w ∈ s.frames, isUnwind w = false
 
 /-- A step at a `ScopeWait` that blocks: no UB, and the facts of `Waited`. -/
 theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hw : AtWaitB env s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false)
-    (hex : s.expired = []) (hso : ScopesOk s) :
-    Safe (step env) s fun _ s' => Waited env tys B ann s s' := by
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
+    (hso : ScopesOk s) (hO : Others s) :
+    Safe (step env) s fun _ s' => Waited env tys B ann s s' ∨
+      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have h0' := h0
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, x, o, n, u, a, sid, sc, hfr', hb', hblk, hst, hkd, ha, hv, hsc,
@@ -95,12 +95,33 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨f, rfl⟩
-    · exact chain_code ws f.body f.henv hc w hw
+    · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) w hw
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
   unfold Safe
-  rw [run_scopeWait_block env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
-    t ht hcn hex hac hso]
-  exact ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how, hnd⟩
+  cases hcn : t.cancel
+  · unfold execTerm
+    simp only [run_bind, evalPlace, deepFuel_succ,
+      run_evalPlace_local s f x a 99999 ⟨ws, hfr⟩ (plain_of_inv hinv ha),
+      run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
+      run_allM_isDone, all_isDone_false hnd]
+    simp only [Bool.false_eq_true, ↓reduceIte, run_bind]
+    have hci := safe_checkInterruptF s t ht hcn hac hso
+    unfold Safe at hci
+    revert hci
+    generalize StateT.run (ExceptT.run checkInterrupt) s = r
+    rcases r with ⟨e | b, s1⟩
+    · cases e <;> simp
+    rintro (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩)
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      unfold block setTask
+      simp only [run_bind, run_get, run_modify, run_pure]
+      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how, hnd, hac.noU⟩
+    · simp only [↓reduceIte, run_pure]
+      exact .inr (.inr (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq hL))
+  · rw [run_scopeWait_cancel env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
+      t ht hcn hac]
+    exact .inr (.inl (abort_here hP (hca hcn) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv .cancelled
+      (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT]))))
 
 end Weft.Safety

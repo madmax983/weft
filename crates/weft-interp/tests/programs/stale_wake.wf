@@ -1,0 +1,41 @@
+// A task sleeps in a with_timeout block. A clock advance fires the timer of the
+// sleep and then the deadline. The task starts with a wake value and a passed
+// deadline: the deadline wins. Then the task joins a child. The old wake value
+// must not go to the join.
+test "a stale wake value does not go to a later join" {
+    sim.run(seed: 1) {
+        scope { s =>
+            let b = s.spawn(|| {
+                handle Fail { fn fail(m) { print("b caught: {m}") } } in {
+                    with_timeout(10.ms) { sleep(5.ms); print("b woke") }
+                }
+                scope { s2 =>
+                    let c = s2.spawn(|| { sleep(1.ms); 42 })
+                    let v = c.join()
+                    print("b joined: {v}")
+                }
+            })
+            sleep(1.ms)
+            sim.clock.advance(20.ms)
+            b.join()
+        }
+    }
+}
+
+test "control: the deadline wakes the task, no wake value" {
+    sim.run(seed: 1) {
+        scope { s =>
+            let b = s.spawn(|| {
+                handle Fail { fn fail(m) { print("b caught: {m}") } } in {
+                    with_timeout(10.ms) { sleep(50.ms); print("b woke") }
+                }
+                scope { s2 =>
+                    let c = s2.spawn(|| { sleep(1.ms); 42 })
+                    let v = c.join()
+                    print("b joined: {v}")
+                }
+            })
+            b.join()
+        }
+    }
+}

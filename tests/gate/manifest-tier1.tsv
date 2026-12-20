@@ -285,6 +285,7 @@ b15c93b521bc298a6777566b6f399615289288334a7cc6d630fcae058389cb04	crates/weft-int
 92b6481dc2101dd6d217004d79c2ff7dff95cb608c43a414d2259d082ead7c7c	crates/weft-interp/tests/programs/sim_lexical.wf	interp	file	0	1	
 6fcc89fc6bdfd47085fce4d9005fd4234cf97d87294e6e1266fd119371fb8578	crates/weft-interp/tests/programs/sim_tasks.wf	interp	file	0	1	
 00ae11d6509c46c7d189fc2f9eda08a593ef72df432ea2a8e64b1e40e8ddd531	crates/weft-interp/tests/programs/sim_workers.wf	interp	file	0	1	
+3b6563f97ac2416032d74f0334b222b7959e9d02e3e17f76633d324a8f4c65a3	crates/weft-interp/tests/programs/stale_wake.wf	interp	file	0	1	
 d31301d94c3c5b1b88041035e21108f83a03734de2eae7c3e42511c0a5b7c696	crates/weft-interp/tests/programs/steal.wf	interp	file	1	0	
 b133b03789c140f972858539939bde5f254dc774cafaa30ee022ec9611e5be7d	crates/weft-interp/tests/programs/stealable_refs.wf	interp	file	1	0	
 adf65505ea848adf19b6232f0be3e59dc9f9d11b90d012b4d4838cb444cd36f1	crates/weft-interp/tests/programs/task_fail_embedded.wf	interp	file	1	0	
