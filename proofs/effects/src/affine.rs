@@ -95,7 +95,7 @@ pub proof fn affine_safety(prog: Prog, tr: Seq<State>)
 pub open spec fn p_main(code: Seq<Instr>) -> Prog {
     Prog {
         effs: Map::empty(),
-        blocks: map![0nat => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None }, code }],
+        blocks: map![0nat => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code }],
         main: 0,
     }
 }
@@ -441,14 +441,14 @@ pub open spec fn p_borrow_call() -> Prog {
     Prog {
         effs: map![E() => seq![Mode::Multi]],
         blocks: map![
-            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None }, code: main_ok() },
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: main_ok() },
             BODY() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Acquire { slot: 0, on_abort: true }, call, Instr::Consume { slot: 0 }, Instr::Return],
             },
-            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None }, code: clause_twice() },
+            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: clause_twice() },
             CALLEE() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Perform { cap: 0, op: 0 }, Instr::Return],
             },
         ],
@@ -476,7 +476,7 @@ pub proof fn example_borrow_call_rejected()
         assert(prog.effs[E()][0] == Mode::Multi);
     }
     assert(any_mode(prog, prog.blocks[CALLEE()].sig.caps, Mode::Multi));
-    assert(!susp_ok(prog, sig, after, prog.blocks[CALLEE()].sig.caps));
+    assert(!susp_ok(prog, sig, after, prog.blocks[CALLEE()].sig.caps, stops_only(sig, seq![0nat])));
     assert(!instr_ok_line(prog, sig, b1, i));
     assert(!block_ok_line(prog, BODY()));
     lemma_reject_line(prog, BODY());

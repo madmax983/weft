@@ -825,6 +825,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     }
     row_only_handled(em, nodes, t);
     let hs = clause::run_handlers(&em.cx(), body, block, t);
+    // Each abort of the call goes to a local handler: the abort does not
+    // reach a value outside the handled bodies of these handlers, as for
+    // a perform (ADR 0005). A call with no clause to run has no spare.
+    let spared = if hs.is_empty() {
+        None
+    } else {
+        spares(em, body, t)
+    };
     // A node that a `multi` resume runs again (its `Copy` node goes on at
     // `Ret`): the callee runs again from the operation that resumed, and
     // the clauses of the other handlers that it reaches after that
@@ -910,6 +918,28 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // Only the clauses of the operations that the call can perform to
         // the handler run there (plan stage R0z P-OP).
         let clauses = clause::call_op_clauses(em.p, em.tys, h, ops.as_ref());
+        // The counts are for the effect, not for the handler. An operation
+        // with no clause here goes to a handler outside it: a perform of it
+        // runs no clause of this handler. If the call can perform such an
+        // operation, a count of performs is no count of runs here: the runs
+        // are not sure, not early and not two.
+        let served = |k: u32| clauses.iter().any(|&(op, _)| op.0 == k);
+        let serves_all = match count.order.as_ref() {
+            Some(o) => o.all().all(served),
+            None => {
+                em.p.handlers
+                    .get(h.index())
+                    .and_then(|d| em.tys.effects().get(d.effect.index()))
+                    .and_then(|e| u32::try_from(e.ops.len()).ok())
+                    .is_some_and(|k| (0..k).all(served))
+            }
+        };
+        if !serves_all {
+            count.sure = false;
+            count.early = false;
+            count.twice = false;
+            count.twice_early = false;
+        }
         // A clause that can end with no resume ends the call: the abort to
         // the handler comes after the other runs at the node.
         if clauses.iter().any(|&(_, c)| clause::lands(em.p, c)) {
@@ -1017,7 +1047,18 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 }
             })
         };
+        // A run at `Main` of an operation that cannot be first, and that
+        // runs at `Ret` too, comes after a run of an operation of `first`
+        // (`Handlers::later_runs`). `project` reads it only for a certain
+        // handler, which serves each operation of the call.
+        let later = |op: weft_ir::OpIdx| {
+            again.is_some()
+                && order.is_some_and(|o| !o.first.contains(&op.0) && o.follow.contains(&op.0))
+        };
         for (op, clause) in clauses {
+            if later(op) && runs_at((op, clause), n) {
+                em.hx.later_runs.insert((n, h, clause));
+            }
             let (args, deps) = gv.sigma(em.p, em.tys, clause);
             for at_node in std::iter::once(n)
                 .chain(again)
@@ -1032,7 +1073,9 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                     args: args.clone(),
                     deps: deps.clone(),
                     at: body,
-                    spares: None,
+                    // Only at the call node: the abort edges of a later node
+                    // that runs the clause again are not in `spares`.
+                    spares: spared.clone().filter(|_| at_node == n),
                     ins: Vec::new(),
                     given: Some(gv.roots.clone()),
                     maker: false,
@@ -4033,11 +4076,22 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let mut certain_at: HashMap<(NodeId, HandlerId), usize> = HashMap::new();
     let mut certain_moves: HashMap<(VarId, NodeId, HandlerId), usize> = HashMap::new();
     let mut runs_at: HashMap<NodeId, usize> = HashMap::new();
+    // The runs of each certain handler at a node that are not later runs
+    // (`Handlers::later_runs`), and the pairs (variable, node) that a later
+    // run there moves or gives a new value. A later run that does not touch
+    // a variable comes after a run of `first`: if each such run ends the
+    // variable, the later run does not keep the old value.
+    let later = |r: &ClauseRun| !r.post && hx.later_runs.contains(&(r.node, r.handler, r.clause));
+    let mut first_at: HashMap<(NodeId, HandlerId), usize> = HashMap::new();
+    let mut later_touch: HashSet<(VarId, NodeId)> = HashSet::new();
     for r in &order {
         if regions.contains_key(&r.clause) {
             *runs_at.entry(r.node).or_default() += 1;
             if hx.certain_runs.contains(&(r.node, r.handler)) {
                 *certain_at.entry((r.node, r.handler)).or_default() += 1;
+                if !later(r) {
+                    *first_at.entry((r.node, r.handler)).or_default() += 1;
+                }
             }
         }
     }
@@ -4056,8 +4110,15 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The body and the block of each node, made at the first run node that
     // needs it ([`slot_drops`]).
     let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
+    // The spares of the runs whose clause does not abort, and the nodes
+    // with a run whose clause can abort past the function (or with no
+    // clause part). A call node can run more than one clause: a spare
+    // holds only if no run at the node aborts (W0602).
+    let mut spare_runs: Vec<(NodeId, &[BodyId])> = Vec::new();
+    let mut abort_at: HashSet<NodeId> = HashSet::new();
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
+            abort_at.insert(r.node);
             continue;
         };
         let nodes = if r.post { post } else { pre };
@@ -4193,6 +4254,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                         .insert(r.handler);
                     classed.push(v);
                 }
+            }
+            if later(r) {
+                later_touch.insert((v, r.node));
             }
             let tv = touched.entry((v, r.node)).or_default();
             tv.0 += 1;
@@ -4359,12 +4423,20 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if let Some(c) = clause_of.get(&r.node) {
             add_rows(parts.entry(*c).or_default(), &new);
         }
+        if abort {
+            abort_at.insert(r.node);
+        }
         if let (Some(hs), false) = (&r.spares, abort) {
-            spare(p, facts, &cands, (r.node, hs));
+            spare_runs.push((r.node, hs));
         } else if r.post && !abort && quiet.contains(&r.handler) {
             if let Some(hb) = p.handlers.get(r.handler.index()).map(|d| d.handled) {
                 spare(p, facts, &cands, (r.node, &[hb]));
             }
+        }
+    }
+    for (n, hs) in spare_runs {
+        if !abort_at.contains(&n) {
+            spare(p, facts, &cands, (n, hs));
         }
     }
     // A use of a clause that ends the call with no resume, of a value that
@@ -4386,6 +4458,16 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // run of a certain handler at the node (`Handlers::certain_runs`), they
     // come before each other run there and before each abort.
     let early: HashSet<NodeId> = hx.early_aborts.iter().map(|&(n, _)| n).collect();
+    // The runs of certain handler `h` at node `n` that can keep the old
+    // value of `v`: each run, or each run that is not a later run if no
+    // later run touches `v`.
+    let need = |v: VarId, n: NodeId, h: HandlerId| {
+        if later_touch.contains(&(v, n)) {
+            certain_at.get(&(n, h)).copied()
+        } else {
+            first_at.get(&(n, h)).copied()
+        }
+    };
     let mut settle = Settle::default();
     for (&(v, n), &[empty, renewed, bound]) in &kinds {
         if mixed.contains(&(v, n)) || site_kept.contains(&(v, n)) {
@@ -4395,9 +4477,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         let k = empty + renewed + bound;
         let certain = kind_handlers.get(&(v, n)).is_some_and(|hs| {
             hs.len() == 1
-                && hs.iter().all(|&h| {
-                    hx.certain_runs.contains(&(n, h)) && certain_at.get(&(n, h)) == Some(&k)
-                })
+                && hs
+                    .iter()
+                    .all(|&h| hx.certain_runs.contains(&(n, h)) && need(v, n, h) == Some(k))
         });
         let old = !certain && (early.contains(&n) || k < all);
         let all = if certain { k } else { all };
@@ -4421,8 +4503,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let full: BTreeSet<(VarId, NodeId)> = certain_moves
         .iter()
         .filter(|&(&(v, n, h), &k)| {
-            certain_at.get(&(n, h)) == Some(&k)
-                && touched.get(&(v, n)).is_some_and(|t| t.0 == k && !t.1)
+            need(v, n, h) == Some(k) && touched.get(&(v, n)).is_some_and(|t| t.0 == k && !t.1)
         })
         .map(|(&(v, n, _), _)| (v, n))
         .collect();
@@ -5393,7 +5474,9 @@ fn may_live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
 /// live, the node moves it only in part (`rest_linear`): the value can still
 /// be live after the node (W0601). A move in `full` is a move of all of it:
 /// each run of a handler that runs on each path before the other runs
-/// moves it, and no other run touches it.
+/// moves it, and no other run touches it. If no later run of the handler
+/// (`Handlers::later_runs`) touches it, only the runs that are not later
+/// runs must move it: a later run comes after one of them.
 fn split_moves(
     facts: &mut FnFacts,
     runs_at: &HashMap<NodeId, usize>,

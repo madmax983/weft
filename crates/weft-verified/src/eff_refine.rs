@@ -155,14 +155,17 @@ pub open spec fn spec_chain_ok(blk: crate::eff_embed::VBlock, first: int, len: i
 /// Instruction `i` with the state `a` before it is an abort point that
 /// keeps slot `s`: a call whose callee can perform a `once` operation and
 /// that does not take the slot, or a `resume` with a capability of a
-/// `once` operation in scope.
+/// `once` operation in scope. A call that passes only stop capabilities is
+/// not an abort point for a kept slot: the abort stops at the handler of a
+/// stop capability, and the value goes back to its handle site
+/// (`v_kept_abortable`).
 pub open spec fn spec_abort_point(p: crate::eff_embed::VProg, sig: crate::eff_embed::VSig, a: crate::eff_embed::VAnn, i: crate::eff_embed::VInstr, s: nat) -> bool {
     match i {
-        crate::eff_embed::VInstr::Call { block, moves, .. } => block < p.blocks.len() && crate::eff_embed::v_any_mode(
+        crate::eff_embed::VInstr::Call { block, caps, moves } => block < p.blocks.len() && crate::eff_embed::v_any_mode(
             p,
             p.blocks[block as int].sig.caps,
             OpMode::Once,
-        ) && !moves.contains(s),
+        ) && !moves.contains(s) && !(crate::eff_embed::v_stops_only(sig, caps) && crate::eff_embed::v_is_kept(sig, s as int)),
         crate::eff_embed::VInstr::Resume => crate::eff_embed::v_rups_in(sig, a.env) && crate::eff_embed::v_any_mode(
             p,
             crate::eff_embed::v_resume_ups(sig, a.env),
@@ -172,7 +175,8 @@ pub open spec fn spec_abort_point(p: crate::eff_embed::VProg, sig: crate::eff_em
     }
 }
 
-/// Block `c` performs a `once` operation at its first node.
+/// Block `c` performs a `once` operation at its first node, through a
+/// capability that is not a stop capability.
 pub open spec fn spec_aborts_first(p: crate::eff_embed::VProg, c: nat) -> bool {
     &&& c < p.blocks.len()
     &&& p.blocks[c as int].nodes.len() > 0
@@ -183,6 +187,7 @@ pub open spec fn spec_aborts_first(p: crate::eff_embed::VProg, c: nat) -> bool {
             &&& caps[cap as int] < p.effs.len()
             &&& op < p.effs[caps[cap as int] as int].len()
             &&& p.effs[caps[cap as int] as int][op as int] == OpMode::Once
+            &&& !crate::eff_embed::v_is_stop(p.blocks[c as int].sig, cap as int)
         },
         _ => false,
     }
@@ -944,13 +949,14 @@ fn abort_point(p: &EffProg, sig: &crate::eff_embed::EffSig, a: &crate::eff_embed
         r == spec_abort_point(p@, sig@, a@, i@, s as nat),
 {
     match i {
-        EffInstr::Call { block, moves, .. } => {
+        EffInstr::Call { block, caps: passed, moves } => {
             if *block >= p.blocks.len() {
                 return false;
             }
             let caps = &p.blocks[*block].sig.caps;
             assert(crate::eff_embed::nats(caps@) == p@.blocks[*block as int].sig.caps);
-            any_once(p, caps.as_slice()) && !holds_nat(moves.as_slice(), s)
+            let kept = s < sig.kept.len() && sig.kept[s];
+            any_once(p, caps.as_slice()) && !holds_nat(moves.as_slice(), s) && !(crate::eff_embed::stops_only(sig, passed.as_slice()) && kept)
         },
         EffInstr::Resume => match crate::eff_embed::rups_effects(sig, a.env.as_slice()) {
             Some(ups) => any_once(p, ups.as_slice()),
@@ -988,7 +994,7 @@ fn aborts_first(p: &EffProg, c: usize) -> (r: bool)
             if *op >= p.effs[e].len() {
                 return false;
             }
-            matches!(p.effs[e][*op], OpMode::Once)
+            matches!(p.effs[e][*op], OpMode::Once) && !crate::eff_embed::is_stop(&b.sig, *cap)
         },
         _ => false,
     }

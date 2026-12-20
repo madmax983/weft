@@ -1676,7 +1676,9 @@ fn one_body(
     }
     prune_lifts(ix, &mut fs, &kept, &lives, cfg);
     let (lives, extras): (Vec<_>, Vec<_>) = (0..nf).map(|fi| frame_flow(ix, &fs, fi, cfg)).unzip();
-    for &(_, z, v) in &kept_by_stop(ix, &fs, &ups, &lives, cfg) {
+    let kept = kept_by_stop(ix, &fs, &ups, &lives, cfg);
+    let (stop_toks, kept_vars) = stop_caps(f, &fs, &kept);
+    for &(_, z, v) in &kept {
         let (p, main) = lift_at(&fs, cfg, z).ok_or(KEPT)?;
         let lifted = fs
             .list
@@ -1753,6 +1755,8 @@ fn one_body(
                         kmode,
                         lins: Vec::new(),
                         rups: None,
+                        kept: Vec::new(),
+                        stops: Vec::new(),
                     },
                     nslots: fr.slot_of.len() + toks.slot.len(),
                     nodes: built.nodes,
@@ -1760,6 +1764,25 @@ fn one_body(
             );
             continue;
         }
+        // Linear parameter `j` is in slot `j`.
+        let kept_slots: Vec<bool> = fr
+            .params
+            .iter()
+            .map(|&v| kept_vars.contains(&(fi, v)))
+            .collect();
+        let st = stop_toks.get(fi);
+        let stops: Vec<bool> = fr
+            .env
+            .iter()
+            .map(|t| st.is_some_and(|x| x.contains(t)))
+            .collect();
+        let own_stop = stops.last().copied().unwrap_or(false);
+        let site_stops: Vec<bool> = stops
+            .get(..stops.len().saturating_sub(1))
+            .unwrap_or(&[])
+            .to_vec();
+        let has_kept = kept_slots.contains(&true);
+        let has_stops = stops.contains(&true);
         b.set(
             bb,
             EffBlock {
@@ -1769,6 +1792,8 @@ fn one_body(
                     kmode: None,
                     lins: lins.clone(),
                     rups: None,
+                    kept: if has_kept { kept_slots } else { Vec::new() },
+                    stops: if has_stops { stops } else { Vec::new() },
                 },
                 nslots: fr.slot_of.len(),
                 nodes: built.nodes,
@@ -1787,8 +1812,12 @@ fn one_body(
             .site
             .and_then(|x| cfg.sites.get(x))
             .is_some_and(|x| x.near == Some(true));
+        // The handler of a stop capability needs inert clauses: the clause
+        // stub returns, so it stops each abort to the handler.
         let (heff, clause) = if multi_site {
             (EFF_MULTI, b.clause_stub(&site_effs, true))
+        } else if own_stop {
+            (EFF_ONCE, b.clause_stub(&site_effs, false))
         } else {
             (EFF_ONCE, b.resume_stub(&site_effs))
         };
@@ -1806,6 +1835,12 @@ fn one_body(
                     kmode: None,
                     lins: lins.clone(),
                     rups: None,
+                    kept: Vec::new(),
+                    stops: if site_stops.contains(&true) {
+                        site_stops
+                    } else {
+                        Vec::new()
+                    },
                 },
                 nslots: lins.len(),
                 nodes: vec![
@@ -1975,6 +2010,59 @@ fn kept_by_stop(
         }
     }
     out
+}
+
+/// The stop capabilities of each frame and the kept values (track P,
+/// "kept slots"), from the values that a stop keeps ([`kept_by_stop`]).
+///
+/// A value `v` of frame `x` that a stop to the handler of the site of frame
+/// `z` keeps is in a kept slot of `x` (`EffSig::kept`). The capability of
+/// that handler ([`Tok::Local`]) is a stop capability of each frame from
+/// `x` up to `z` (`EffSig::stops`): the model asks that a stop capability
+/// of a handled body is one of its site, or its own. At a node that
+/// suspends only through stop capabilities, a value in a kept slot needs
+/// no `on abort`: the stop gives it back to the site of `z`, and that site
+/// acquires it after the `handle` (`Frame::lifts`). The handler of `z` then
+/// has an inert clause stub: the mirror stops each abort there and does not
+/// resume. Only a value with no `on abort` gets a kept slot: a value with
+/// `on abort` needs none, and its mirror keeps the clause stub that resumes.
+fn stop_caps(
+    f: &FnFacts,
+    fs: &Frames,
+    kept: &BTreeSet<(usize, usize, usize)>,
+) -> (Vec<BTreeSet<Tok>>, BTreeSet<(usize, usize)>) {
+    let mut toks: Vec<BTreeSet<Tok>> = vec![BTreeSet::new(); fs.list.len()];
+    let mut vars = BTreeSet::new();
+    for &(x, z, v) in kept {
+        if f.vars.get(v).is_none_or(|i| i.has_on_abort) {
+            continue;
+        }
+        let own = fs
+            .list
+            .get(z)
+            .filter(|_| z != 0)
+            .and_then(|fr| fr.env.last());
+        let Some(&t @ Tok::Local(_)) = own else {
+            continue;
+        };
+        let mut path = Vec::new();
+        let mut y = x;
+        while y != z && y != 0 {
+            path.push(y);
+            y = fs.list.get(y).map_or(0, |fr| fr.parent);
+        }
+        if y != z {
+            continue;
+        }
+        path.push(z);
+        for y in path {
+            if let Some(set) = toks.get_mut(y) {
+                set.insert(t);
+            }
+        }
+        vars.insert((x, v));
+    }
+    (toks, vars)
 }
 
 /// Removes from `Frame::lifts` each value that the handled body has as a
@@ -3161,6 +3249,8 @@ impl Builder {
                 kmode: Some(OpMode::Once),
                 lins: Vec::new(),
                 rups: None,
+                kept: Vec::new(),
+                stops: Vec::new(),
             },
             nslots: 0,
             nodes: vec![
@@ -3194,6 +3284,8 @@ impl Builder {
                 kmode: Some(if multi { OpMode::Multi } else { OpMode::Once }),
                 lins: Vec::new(),
                 rups: None,
+                kept: Vec::new(),
+                stops: Vec::new(),
             },
             nslots: 0,
             nodes: vec![EffNode {
@@ -3291,6 +3383,8 @@ fn two(caps: &[usize], instr: EffInstr) -> EffBlock {
             kmode: None,
             lins: Vec::new(),
             rups: None,
+            kept: Vec::new(),
+            stops: Vec::new(),
         },
         nslots: 0,
         nodes: vec![
@@ -3362,6 +3456,8 @@ fn stub(caps: &[usize], lins: &[bool], cancel: bool, performs: &[usize]) -> EffB
             kmode: None,
             lins: lins.to_vec(),
             rups: None,
+            kept: Vec::new(),
+            stops: Vec::new(),
         },
         nslots: n,
         nodes,

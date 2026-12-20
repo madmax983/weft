@@ -60,9 +60,9 @@ pub open spec fn prog_of(
     Prog {
         effs: map![E() => seq![m]],
         blocks: map![
-            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None }, code: main_code },
-            BODY() => Block { sig: Sig { caps: seq![E()], rets, kmode: None, lins: seq![], rups: None }, code: body_code },
-            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(m), lins: seq![], rups: None }, code: clause_code },
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: main_code },
+            BODY() => Block { sig: Sig { caps: seq![E()], rets, kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: body_code },
+            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(m), lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: clause_code },
         ],
         main: MAIN(),
     }
@@ -557,7 +557,7 @@ pub proof fn example_no_abort_is_error()
     ensures
         is_trace(p_no_abort(), seq![s0(), s1(), s2(false), s3(false, false), s4_drop()]),
         init(p_no_abort()) == s0(),
-        err_no_on_abort(s4_drop()),
+        err_no_on_abort(p_no_abort(), s4_drop()),
 {
     let prog = p_no_abort();
     lemma_steps_0_3(prog, Mode::Once, main_ok(), seq![], body_no_abort(), clause_drop(), false);
@@ -847,20 +847,20 @@ pub open spec fn p_lex() -> Prog {
         effs: map![E() => seq![Mode::Once]],
         blocks: map![
             MAIN() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Handle { eff: E(), clauses: seq![LCA()], body: LBA(), moves: seq![] }, Instr::Return],
             },
             LBA() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Handle { eff: E(), clauses: seq![LCB()], body: LBB(), moves: seq![] }, Instr::Return],
             },
             LBB() => Block {
-                sig: Sig { caps: seq![E(), E()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![E(), E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Perform { cap: 0, op: 0 }, Instr::Return],
             },
-            LCA() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None }, code: seq![Instr::Return] },
+            LCA() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: seq![Instr::Return] },
             LCB() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Resume, Instr::Return],
             },
         ],
@@ -1280,9 +1280,9 @@ pub open spec fn prog_mv(main_code: Seq<Instr>) -> Prog {
     Prog {
         effs: Map::empty(),
         blocks: map![
-            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None }, code: main_code },
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: main_code },
             FN() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![true], rups: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![true], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Consume { slot: 0 }, Instr::Return],
             },
         ],

@@ -10,7 +10,11 @@
 //! other; a callee that performs and then fails or stops, that performs
 //! on one branch and then fails, or that fails
 //! between two performs, also where a call of one or two levels makes the
-//! first perform; a callee that
+//! first perform; a callee that performs three times in a row and then
+//! fails or can fail before the third perform, also where a call of one or
+//! two levels makes the first performs; the same where the first perform
+//! can be of an operation that a handler outside the handler of the case
+//! serves (`Tri`, `tres`); a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -27,18 +31,33 @@
 //!
 //! The test also makes the cases of `KEPT_BODIES`: the handled body itself
 //! gives `t` a new value and moves it, with an abort point that a clause
-//! stops (`kept_cases`).
+//! stops (`kept_cases`). The cases of `MIXED` have two clauses of one
+//! handler at one call node: one can end the call while the other aborts
+//! past the function (`mixed_cases`), also next to a clause of a `multi`
+//! operation that resumes two times (`multi_cases`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
 //! A body with no proof whose function the checker accepts is in the
 //! soundness gap. The count of these bodies must not grow (`GAP_BODIES`).
 //! `CLAUSE_VALUES_GAP=1` prints each body of the gap with its reason.
+//!
+//! The two tests use the same outcomes (`outcomes`). The test checks each
+//! program one time, with the library calls of `weft check` and `weft run`.
+//! The run of `case(true, true)` and the proof coverage use that check.
+//! The threads of the test take the cases one at a time, one thread for
+//! each available core. The workspace builds the crates of the checker
+//! and of the interpreter with optimization in the test profile
+//! (`Cargo.toml`), else this test is too slow for CI.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+use weft_check::Checked;
+use weft_cli::package::{Package, Profile};
 
 const HEAD: &str = "linear struct Tx { id: u64 }
     on abort = rollback
@@ -67,11 +86,26 @@ fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
 fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
 fn mid_fail(c: bool) / Ops, fail { one(); if c { fail(\"x\") }; two() }
 fn seq2_fail() / Ops, fail { one(); two(); two(); fail(\"x\") }
+fn seq2() / Ops { one(); two(); two() }
+fn seq3_fail() / Ops, fail { one(); two(); one(); fail(\"x\") }
+fn seq2_mid_fail(c: bool) / Ops, fail { one(); two(); if c { fail(\"x\") }; two() }
 fn first_op() / Ops { one() }
 fn first_op2() / Ops { first_op() }
 fn call_mid(c: bool) / Ops, fail { first_op(); if c { fail(\"x\") }; two() }
 fn call_mid2(c: bool) / Ops, fail { first_op2(); if c { fail(\"x\") }; two() }
 fn both_call_fail() / Ops, fail { both(); fail(\"x\") }
+fn seq2_call_fail() / Ops, fail { both(); two(); fail(\"x\") }
+fn seq2_call2_fail() / Ops, fail { first_op2(); two(); two(); fail(\"x\") }
+effect Tri { fn uno(), fn duo(), fn tres() }
+fn tri2(c: bool) / Tri { if c { uno() } else { tres() }; duo(); duo() }
+fn tri_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; duo(); duo(); fail(\"x\") }
+fn tri_first(c: bool) / Tri { if c { uno() } else { tres() } }
+fn tri_first2(c: bool) / Tri { tri_first(c) }
+fn tri_call_fail(c: bool) / Tri, fail { tri_first(c); duo(); duo(); fail(\"x\") }
+fn tri_call2_fail(c: bool) / Tri, fail { tri_first2(c); duo(); duo(); fail(\"x\") }
+fn tri_one_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; fail(\"x\") }
+fn tri_split(c: bool) / Tri { if c { uno(); tres() } else { uno(); duo() } }
+fn tri_split_fail(c: bool) / Tri, fail { tri_split(c); fail(\"x\") }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -134,7 +168,7 @@ const BODIES: [(&str, &str); 7] = [
 /// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 40] = [
+const CALLEES: [(&str, usize, &str, Wrap); 60] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -155,12 +189,32 @@ const CALLEES: [(&str, usize, &str, Wrap); 40] = [
     ("midfailout", 2, "mid_fail(c)", Wrap::FailOut),
     ("seq2fail", 2, "seq2_fail()", Wrap::FailIn),
     ("seq2failout", 2, "seq2_fail()", Wrap::FailOut),
+    ("seq2failpeek", 2, "seq2_fail()", Wrap::FailPeek),
+    ("seq2", 2, "seq2()", Wrap::Plain),
+    ("seq3fail", 2, "seq3_fail()", Wrap::FailIn),
+    ("seq3failout", 2, "seq3_fail()", Wrap::FailOut),
+    ("seq2midfailout", 2, "seq2_mid_fail(c)", Wrap::FailOut),
     ("callmid", 2, "call_mid(c)", Wrap::FailIn),
     ("callmidout", 2, "call_mid(c)", Wrap::FailOut),
     ("callmid2", 2, "call_mid2(c)", Wrap::FailIn),
     ("callmid2out", 2, "call_mid2(c)", Wrap::FailOut),
     ("seqcallfail", 2, "both_call_fail()", Wrap::FailIn),
     ("seqcallfailout", 2, "both_call_fail()", Wrap::FailOut),
+    ("seq2callfail", 2, "seq2_call_fail()", Wrap::FailIn),
+    ("seq2callfailout", 2, "seq2_call_fail()", Wrap::FailOut),
+    ("seq2call2failout", 2, "seq2_call2_fail()", Wrap::FailOut),
+    ("tri2", 2, "tri2(c)", Wrap::Plain),
+    ("trifail", 2, "tri_fail(c)", Wrap::FailIn),
+    ("trifailout", 2, "tri_fail(c)", Wrap::FailOut),
+    ("tricallfail", 2, "tri_call_fail(c)", Wrap::FailIn),
+    ("tricallfailout", 2, "tri_call_fail(c)", Wrap::FailOut),
+    ("tricall2fail", 2, "tri_call2_fail(c)", Wrap::FailIn),
+    ("tricall2failout", 2, "tri_call2_fail(c)", Wrap::FailOut),
+    ("trifailpeek", 2, "tri_fail(c)", Wrap::FailPeek),
+    ("trionefail", 2, "tri_one_fail(c)", Wrap::FailIn),
+    ("trionefailout", 2, "tri_one_fail(c)", Wrap::FailOut),
+    ("trisplit", 2, "tri_split(c)", Wrap::Plain),
+    ("trisplitfailout", 2, "tri_split_fail(c)", Wrap::FailOut),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),
@@ -215,6 +269,9 @@ const AFTERS: [(&str, &str, &str); 3] = [
 
 struct Case {
     name: String,
+    /// The shape of the case for the histogram of the false positives: the
+    /// callee (or `kept`), with `raw` for a value of `Raw`.
+    shape: String,
     src: String,
     wrap: Wrap,
     /// The values of `(c, d)` for each run of the oracle.
@@ -237,8 +294,30 @@ fn case(
         ),
         _ => unreachable!(),
     };
-    let eff = if bodies.len() == 1 { "One" } else { "Ops" };
+    let eff = if bodies.len() == 1 {
+        "One"
+    } else if run.starts_with("tri") {
+        "Tri"
+    } else {
+        "Ops"
+    };
+    // The handler of `Tri` in the case has the clauses `uno` and `duo` (the
+    // bodies of `one` and `two`), and no clause of `tres`: a handler
+    // outside it runs `tres` (a first operation that the inner handler does
+    // not serve).
+    let clauses = if eff == "Tri" {
+        clauses
+            .replace("fn one()", "fn uno()")
+            .replace("fn two()", "fn duo()")
+    } else {
+        clauses
+    };
     let inner = format!("handle {eff} {{\n{clauses}    }} in {{ {run} }}");
+    let inner = if eff == "Tri" {
+        format!("handle Tri {{ fn tres() {{ print(3); resume(()) }} }} in {{\n    {inner}\n    }}")
+    } else {
+        inner
+    };
     let (row, handled) = match wrap {
         Wrap::Plain => ("", inner),
         Wrap::FailIn => (
@@ -321,6 +400,11 @@ fn cases() -> Vec<Case> {
                         };
                         out.push(Case {
                             name: format!("{kind}{iname}_{callee}{}_{aname}", names.join("_")),
+                            shape: format!(
+                                "{kind}{}{}",
+                                if kind.is_empty() { "" } else { " " },
+                                if cname.is_empty() { run } else { cname }
+                            ),
                             src: case(init, &bodies, (run, wrap), (pre, post), (raw, after_resume)),
                             wrap,
                             runs: runs.clone(),
@@ -331,6 +415,8 @@ fn cases() -> Vec<Case> {
         }
     }
     out.extend(kept_cases());
+    out.extend(mixed_cases());
+    out.extend(multi_cases());
     out
 }
 
@@ -365,33 +451,63 @@ const KEPT_BODIES: [(&str, &str, &str); 5] = [
     ("pre", "live", "STOP; PAST; eat(t); t = None"),
 ];
 
-/// The cases of [`KEPT_BODIES`]: a handler of `Fail` that stops the abort
-/// of `fail_if(c)` (`in`), or a handler of `Stop` that stops the abort of
-/// `stop_if(c)`, with an abort of `fail_if(d)` past the function (`past`:
-/// `main` handles it). The site consumes `t` after the `handle`, or leaves
-/// it. Each case also runs with `Raw`, a type with no `on abort`.
+/// The handlers of [`kept_cases`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// A handler of `Fail` stops the abort of `fail_if(c)`.
+    In,
+    /// A handler of `Stop` stops the abort of `stop_if(c)`, and the abort of
+    /// `fail_if(d)` goes past the function (`main` handles it).
+    Past,
+    /// As `Past`, in a handled body of a handler of `Fail` that stops the
+    /// abort of `fail_if(d)`.
+    Nest,
+    /// A handler of `Fail` stops the abort of `fail_if(c)` in a handled body
+    /// of a handler of `Stop` inside its handled body.
+    Outer,
+}
+
+/// The cases of [`KEPT_BODIES`], for each [`Keep`]. The site consumes `t`
+/// after the `handle`, or leaves it. Each case also runs with `Raw`, a type
+/// with no `on abort`.
 fn kept_cases() -> Vec<Case> {
+    const STOP: &str = "fn stop() { print(1) }";
+    const FAIL: &str = "fn fail(m) { print(m) }";
     let mut out = Vec::new();
     for (bname, init, body) in KEPT_BODIES {
-        for past in [false, true] {
+        for keep in [Keep::In, Keep::Past, Keep::Nest, Keep::Outer] {
+            let past = keep == Keep::Past;
             for (aname, after) in [("consume", "eat(t)"), ("leave", "")] {
                 for raw in [false, true] {
-                    let (wrap, row, handled) = if past {
-                        let b = body
-                            .replace("STOP", "stop_if(c)")
-                            .replace("PAST", "fail_if(d)");
-                        (
+                    let two = body
+                        .replace("STOP", "stop_if(c)")
+                        .replace("PAST", "fail_if(d)");
+                    let one = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
+                    let (wrap, row, handled) = match keep {
+                        Keep::Past => (
                             Wrap::FailOut,
                             " / fail",
-                            format!("handle Stop {{ fn stop() {{ print(1) }} }} in {{ {b} }}"),
-                        )
-                    } else {
-                        let b = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
-                        (
+                            format!("handle Stop {{ {STOP} }} in {{ {two} }}"),
+                        ),
+                        Keep::In => (
                             Wrap::Plain,
                             "",
-                            format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ {b} }}"),
-                        )
+                            format!("handle Fail {{ {FAIL} }} in {{ {one} }}"),
+                        ),
+                        Keep::Nest => (
+                            Wrap::Plain,
+                            "",
+                            format!(
+                                "handle Fail {{ {FAIL} }} in {{ handle Stop {{ {STOP} }} in {{ {two} }} }}"
+                            ),
+                        ),
+                        Keep::Outer => (
+                            Wrap::Plain,
+                            "",
+                            format!(
+                                "handle Fail {{ {FAIL} }} in {{ handle Stop {{ {STOP} }} in {{ {one} }} }}"
+                            ),
+                        ),
                     };
                     let init = if init == "live" {
                         "let t = Some(begin(1))"
@@ -404,18 +520,24 @@ fn kept_cases() -> Vec<Case> {
                     let mut runs = Vec::new();
                     for c in [true, false] {
                         for d in [true, false] {
-                            if past || d {
+                            if past || keep == Keep::Nest || d {
                                 runs.push((c, d));
                             }
                         }
                     }
+                    let kname = match keep {
+                        Keep::In => "in",
+                        Keep::Past => "past",
+                        Keep::Nest => "nest",
+                        Keep::Outer => "outer",
+                    };
                     out.push(Case {
                         name: format!(
-                            "kept{}_{bname}_{}_{aname}",
-                            if raw { "raw" } else { "" },
-                            if past { "past" } else { "in" }
+                            "kept{}_{bname}_{kname}_{aname}",
+                            if raw { "raw" } else { "" }
                         ),
                         src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        shape: format!("{}kept_{bname}", if raw { "raw " } else { "" }),
                         wrap,
                         runs,
                     });
@@ -426,15 +548,107 @@ fn kept_cases() -> Vec<Case> {
     out
 }
 
+/// The clauses of [`mixed_cases`]: a clause that ends the call and
+/// returns, a clause that fails past the function, and a clause that
+/// fails past the function through a call. (A failed assertion aborts
+/// too, but the oracle cannot tell its fault from a fault of `t`.)
+const MIXED: [(&str, &str); 3] = [
+    ("ret", "print(1)"),
+    ("fail", "fail(\"x\")"),
+    ("failcall", "fail_if(true)"),
+];
+
+/// The cases of two clauses of one handler at one call node: the callee
+/// performs `one` or `two` (`c`), directly or through one more call. Each
+/// clause ends the call or aborts past the function. A clause that ends
+/// the call must not spare `t` at the node if the other clause aborts past
+/// the function: the abort unwinds `t` (W0602 for `Raw`).
+fn mixed_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (an, a) in MIXED {
+        for (bn, b) in MIXED {
+            for (lname, run) in [("call", "work(c)"), ("call2", "work2(c)")] {
+                for raw in [false, true] {
+                    let fails = an != "ret" || bn != "ret";
+                    let (wrap, row) = if fails {
+                        (Wrap::FailOut, " / fail")
+                    } else {
+                        (Wrap::Plain, "")
+                    };
+                    let code = format!(
+                        "fn work2(c: bool) / Ops {{ work(c) }}\n\
+                         fn case(c: bool, d: bool){row} {{\n    \
+                         let t = Some(begin(1))\n    \
+                         handle Ops {{ fn one() {{ {a} }} fn two() {{ {b} }} }} in {{ {run} }}\n    \
+                         eat(t)\n}}\n"
+                    );
+                    out.push(Case {
+                        name: format!("mixed{}_{an}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                        shape: format!("{}mixed_{lname}", if raw { "raw " } else { "" }),
+                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        wrap,
+                        runs: vec![(true, true), (false, true)],
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The callees of [`multi_cases`]: `mone` or `mtwo` (`c`), and `mone`
+/// and then `mtwo` after each resume, directly or through one more call.
+const MULTI_CALLEES: [(&str, &str); 4] = [
+    ("either", "workm(c)"),
+    ("either2", "workm2(c)"),
+    ("after", "workma()"),
+    ("after2", "workma2()"),
+];
+
+/// The functions of [`multi_cases`]: an effect with a `multi` operation.
+const MULTI_HEAD: &str = "effect M { multi fn mone() -> bool, fn mtwo() }
+fn workm(c: bool) / M { if c { if mone() { print(1) } } else { mtwo() } }
+fn workm2(c: bool) / M { workm(c) }
+fn workma() / M { if mone() { mtwo() } }
+fn workma2() / M { workma() }
+";
+
+/// The cases of a clause that resumes two times (a `multi` handler whose
+/// rest of the handled body runs again at `Post`) next to a clause of the
+/// same handler at the same call node ([`MIXED`]). A spare at `Post`
+/// (`quiet_reruns`) must not hold if the other clause aborts past the
+/// function. Only the clauses that abort: with a clause that returns, the
+/// spare at `Post` holds, and the effects mirror has no such spare (the
+/// body is outside: "a value that a local handler spares").
+fn multi_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (bn, b) in MIXED.into_iter().filter(|(n, _)| *n != "ret") {
+        for (lname, run) in MULTI_CALLEES {
+            for raw in [false, true] {
+                let (wrap, row) = (Wrap::FailOut, " / fail");
+                let code = format!(
+                    "{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    \
+                     let t = Some(begin(1))\n    \
+                     handle M {{ fn mone() {{ resume(true); resume(false) }} fn mtwo() {{ {b} }} }} in {{ {run} }}\n    \
+                     eat(t)\n}}\n"
+                );
+                out.push(Case {
+                    name: format!("multi{}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                    shape: format!("{}multi_{lname}", if raw { "raw " } else { "" }),
+                    src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                    wrap,
+                    runs: vec![(true, true), (false, true)],
+                });
+            }
+        }
+    }
+    out
+}
+
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("clause_values");
     std::fs::create_dir_all(&d).unwrap();
     d
-}
-
-fn weft(args: &[&str]) -> weft_cli::Output {
-    let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
-    weft_cli::run(&args).expect("command runs")
 }
 
 /// The `main` of a case that calls `case(c, d)` (`call`).
@@ -448,68 +662,173 @@ fn main_of(c: &Case, call: &str) -> String {
     }
 }
 
-/// The result of one case: the checker rejects it, the oracle finds a fault
-/// in a run, and the text of the check.
-fn verdict(c: &Case, d: &Path) -> (bool, bool, String) {
-    let base = d.join(format!("{}.wf", c.name));
+/// Writes the program of a case whose `main` calls `case(x, y)` to a file
+/// in `d`, and returns its path.
+fn program(c: &Case, d: &Path, (x, y): (bool, bool)) -> PathBuf {
+    let p = d.join(format!("{}_{x}_{y}.wf", c.name));
     std::fs::write(
-        &base,
-        format!("{}{}", c.src, main_of(c, "case(true, true)")),
+        &p,
+        format!("{}{}", c.src, main_of(c, &format!("case({x}, {y})"))),
     )
     .unwrap();
-    let checked = weft(&["check", &base.display().to_string()]);
-    let rejected = checked.code != 0;
-    let mut fault = false;
-    for &(x, y) in &c.runs {
-        let p = d.join(format!("{}_{x}_{y}.wf", c.name));
-        std::fs::write(
-            &p,
-            format!("{}{}", c.src, main_of(c, &format!("case({x}, {y})"))),
-        )
-        .unwrap();
-        let out = weft(&[
-            "run",
-            &p.display().to_string(),
-            "--unchecked",
-            "--oracle",
-            "--seed",
-            "1",
-        ]);
-        if out.code != 0 {
-            fault = true;
+    p
+}
+
+/// Checks a program as `weft check` and `weft run` do.
+fn check(p: &Path) -> (Package, Checked) {
+    weft_cli::check_path(p, Profile::default()).expect("the program loads")
+}
+
+/// The text of `weft check` that the test reads: each diagnostic, and the
+/// note of a refusal of the program (W0708).
+fn check_text(pkg: &Package, c: &Checked) -> String {
+    let mut text = String::new();
+    for d in &c.diags {
+        match pkg.files.get(d.unit) {
+            Some(f) => text.push_str(&d.render(f)),
+            None => {
+                let _ = writeln!(text, "error[{}]: {}", d.code, d.message);
+            }
         }
     }
-    (rejected, fault, checked.text + &checked.stderr)
+    if let Some(why) = c
+        .analysis
+        .ir_scope
+        .as_ref()
+        .and_then(|s| s.fallback.as_ref())
+        .filter(|_| c.refused())
+    {
+        let _ = writeln!(text, "note: the checker refuses the program (W0708): {why}");
+    }
+    text
+}
+
+/// Runs `main` of a checked program as `weft run --unchecked --oracle
+/// --seed 1` does. Returns true if the run stops with an error (the oracle
+/// finds a fault).
+fn faults(pkg: &Package, c: &Checked) -> bool {
+    let opts = weft_interp::RunOptions {
+        seed: 1,
+        capture_output: true,
+        no_runtime: pkg.options(Profile::default()).no_runtime,
+        oracle: true,
+        ..weft_interp::RunOptions::default()
+    };
+    weft_interp::run_main(c, &opts).is_err()
+}
+
+/// The bodies of a checked program that are in the soundness gap, as
+/// `function body [class] reasons` (`weft_check::proof::coverage`, as
+/// `weft check --proof-coverage` does).
+fn gap_of(checked: &Checked) -> Vec<String> {
+    let cov = weft_check::proof::coverage(checked);
+    let mut gap = Vec::new();
+    for (j, k, class) in cov.classes(checked) {
+        if !class.is_gap() {
+            continue;
+        }
+        let f = &cov.functions[j];
+        let why = f.bodies[k]
+            .unproved()
+            .map(|(cert, u)| format!("{} {}: {}", cert.name(), u.kind(), u.reason()))
+            .collect::<Vec<_>>()
+            .join("; ");
+        gap.push(format!("{} {k} [{}] {why}", f.name, class_tag(class)));
+    }
+    gap
+}
+
+/// The result of one case.
+struct Outcome {
+    /// The checker rejects the program.
+    rejected: bool,
+    /// The oracle finds a fault in a run.
+    fault: bool,
+    /// The text of the check.
+    text: String,
+    /// The bodies of the soundness gap ([`gap_of`]).
+    gap: Vec<String>,
+}
+
+/// Checks a case, runs it with each value of `runs`, and gets its proof
+/// coverage. The program of `case(true, true)` is the program that the
+/// test checks, and each case runs it: the check, that run and the proof
+/// coverage use one check. Each other run checks its own program, as
+/// `weft run` does.
+fn outcome(c: &Case, d: &Path) -> Outcome {
+    let p = program(c, d, (true, true));
+    let (pkg, checked) = check(&p);
+    let mut fault = false;
+    for &run in &c.runs {
+        let f = if run == (true, true) {
+            faults(&pkg, &checked)
+        } else {
+            let (pkg, checked) = check(&program(c, d, run));
+            faults(&pkg, &checked)
+        };
+        fault |= f;
+    }
+    Outcome {
+        rejected: !checked.ok(),
+        fault,
+        text: check_text(&pkg, &checked),
+        gap: gap_of(&checked),
+    }
+}
+
+/// The cases and their outcomes. `CLAUSE_VALUES_ONLY=text` keeps only the
+/// cases whose name has `text`. The two tests use the same outcomes: the
+/// first test that asks for them computes them one time, with one thread
+/// for each available core. Each thread takes the next case that no
+/// thread took.
+fn outcomes() -> &'static [(Case, Outcome)] {
+    static ALL: OnceLock<Vec<(Case, Outcome)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
+        let all: Vec<Case> = cases()
+            .into_iter()
+            .filter(|c| c.name.contains(&only))
+            .collect();
+        let d = dir();
+        let next = AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        let mut done: Vec<(usize, Outcome)> = std::thread::scope(|s| {
+            let work = || {
+                // One large stack for each thread, for all of its cases.
+                weft_sema::on_large_stack(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(c) = all.get(i) else {
+                            break out;
+                        };
+                        out.push((i, outcome(c, &d)));
+                    }
+                })
+            };
+            // Start each thread before the first join.
+            let mut hs = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                hs.push(s.spawn(work));
+            }
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        done.sort_by_key(|(i, _)| *i);
+        assert_eq!(done.len(), all.len(), "each case has an outcome");
+        all.into_iter()
+            .zip(done.into_iter().map(|(_, o)| o))
+            .collect()
+    })
 }
 
 #[test]
 fn each_fault_of_a_clause_value_is_an_error() {
-    // `CLAUSE_VALUES_ONLY=text` runs only the cases whose name has `text`.
-    let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
-    let all: Vec<Case> = cases()
-        .into_iter()
-        .filter(|c| c.name.contains(&only))
-        .collect();
-    let d = dir();
-    let results: Vec<(String, bool, bool, String)> = std::thread::scope(|s| {
-        // Four threads, each with a part of the cases.
-        let mut hs = Vec::new();
-        for ch in all.chunks(all.len().div_ceil(4)) {
-            let d = &d;
-            hs.push(s.spawn(move || {
-                ch.iter()
-                    .map(|c| {
-                        let (r, f, text) = verdict(c, d);
-                        (c.name.clone(), r, f, text)
-                    })
-                    .collect::<Vec<_>>()
-            }));
-        }
-        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+    let results = outcomes();
     let mut holes = Vec::new();
     let mut fps = Vec::new();
-    for (name, rejected, fault, text) in &results {
+    let mut hist: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (c, o) in results {
+        let (name, text) = (&c.name, &o.text);
         // A program that does not type-check, or with an effect that no
         // handler handles, is a bug of the test.
         assert!(
@@ -518,11 +837,13 @@ fn each_fault_of_a_clause_value_is_an_error() {
                 .any(|c| text.contains(c)),
             "{name} does not type-check:\n{text}"
         );
-        if *fault && !rejected {
+        if o.fault && !o.rejected {
             holes.push(name.clone());
         }
-        if *rejected && !fault {
+        if o.rejected && !o.fault {
             fps.push(name.clone());
+            let key = format!("{} {}", c.shape, fp_kind(&c.src, text));
+            *hist.entry(key).or_default() += 1;
         }
     }
     eprintln!(
@@ -530,10 +851,46 @@ fn each_fault_of_a_clause_value_is_an_error() {
         results.len(),
         fps.len()
     );
+    let mut top: Vec<_> = hist.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    eprintln!("false positives by shape and error:");
+    for (k, n) in &top {
+        eprintln!("  {n:5} {k}");
+    }
     assert!(
         holes.is_empty(),
         "the oracle faults, the checker accepts: {holes:?}"
     );
+}
+
+/// The kind of a false positive: the codes of its errors, each with `@resume`
+/// if its line has a `resume` (W0602 there is by design, ADR 0005), with
+/// `ref` if the site takes a reference before the `handle`.
+fn fp_kind(src: &str, text: &str) -> String {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut codes = std::collections::BTreeSet::new();
+    let mut it = text.lines().peekable();
+    while let Some(l) = it.next() {
+        let Some(rest) = l.strip_prefix("error[") else {
+            continue;
+        };
+        let code = rest.split(']').next().unwrap_or("?");
+        let line = it
+            .peek()
+            .and_then(|at| at.rsplit(".wf:").next())
+            .and_then(|lc| lc.split(':').next())
+            .and_then(|n| n.parse::<usize>().ok());
+        let at = line
+            .and_then(|n| lines.get(n.wrapping_sub(1)))
+            .is_some_and(|x| x.contains("resume("));
+        codes.insert(format!("{code}{}", if at { "@resume" } else { "" }));
+    }
+    let refs = if src.contains("let r = &t") {
+        " ref"
+    } else {
+        ""
+    };
+    format!("{}{refs}", codes.into_iter().collect::<Vec<_>>().join(","))
 }
 
 /// The most bodies of the cases that have no proof while the checker
@@ -559,57 +916,16 @@ const GAP_BODIES: usize = 0;
 /// the checker accepts is in the gap. The count must not grow.
 #[test]
 fn the_proof_gap_of_the_clause_values_does_not_grow() {
-    use weft_check::proof::coverage;
-    let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
-    let all: Vec<Case> = cases()
-        .into_iter()
-        .filter(|c| c.name.contains(&only))
-        .collect();
-    // For each case: the gap bodies, as (function, body, reason).
-    let results: Vec<(String, Vec<String>)> = std::thread::scope(|s| {
-        let mut hs = Vec::new();
-        for ch in all.chunks(all.len().div_ceil(4)) {
-            hs.push(s.spawn(move || {
-                ch.iter()
-                    .map(|c| {
-                        let src = format!("{}{}", c.src, main_of(c, "case(true, true)"));
-                        let checked = weft_check::check_source(
-                            "case.wf",
-                            &src,
-                            weft_sema::Options::from_markers(&src),
-                        );
-                        let cov = coverage(&checked);
-                        let mut gap = Vec::new();
-                        for (j, k, class) in cov.classes(&checked) {
-                            if !class.is_gap() {
-                                continue;
-                            }
-                            let f = &cov.functions[j];
-                            let why = f.bodies[k]
-                                .unproved()
-                                .map(|(cert, u)| {
-                                    format!("{} {}: {}", cert.name(), u.kind(), u.reason())
-                                })
-                                .collect::<Vec<_>>()
-                                .join("; ");
-                            gap.push(format!("{} {k} [{}] {why}", f.name, class_tag(class)));
-                        }
-                        (c.name.clone(), gap)
-                    })
-                    .collect::<Vec<_>>()
-            }));
-        }
-        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+    let results = outcomes();
     let mut reasons: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut gap = 0;
-    for (name, bodies) in &results {
-        for b in bodies {
+    for (c, o) in results {
+        for b in &o.gap {
             gap += 1;
             let why = b.split_once("] ").map_or(b.as_str(), |(_, w)| w);
             *reasons.entry(why.to_string()).or_default() += 1;
             if std::env::var_os("CLAUSE_VALUES_GAP").is_some() {
-                eprintln!("gap: {name}: {b}");
+                eprintln!("gap: {}: {b}", c.name);
             }
         }
     }

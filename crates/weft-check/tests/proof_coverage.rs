@@ -156,8 +156,10 @@ use weft_sema::Options;
 /// callee fails after the runs, and its cases of program 273, brought in
 /// 12 more, and the callees of its case of a perform in a call 6 more.
 /// The abort rule that reads `unwound_at` (W0602), and its cases of
-/// program 273, brought in 9 more.
-const BORROWING_BODIES: usize = 5199;
+/// program 273, brought in 9 more. The later runs at `Main` and the runs
+/// of a handler that does not serve each operation of a call, with their
+/// cases of program 273, brought in 20 more.
+const BORROWING_BODIES: usize = 5219;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -208,8 +210,11 @@ const BORROWING_BODIES: usize = 5199;
 /// `Ret` of a call whose callee fails after the runs, and its cases of
 /// program 273, brought in 9 more, and the callees of its case of a
 /// perform in a call 5 more. The abort rule that reads `unwound_at`
-/// (W0602), and its cases of program 273, brought in 8 more.
-const EFFECTS_BODIES: usize = 5394;
+/// (W0602), and its cases of program 273, brought in 8 more. The later
+/// runs at `Main` and the runs of a handler that does not serve each
+/// operation of a call, with their cases of program 273, brought in 17
+/// more.
+const EFFECTS_BODIES: usize = 5411;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -222,8 +227,9 @@ const EFFECTS_BODIES: usize = 5394;
 /// third rules of W0503. The capture of a continuation (plan stage F16)
 /// moved one clause with W0502 here. The bad cases of
 /// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one. The bad
-/// cases of program 273 of the order of the operations at a call add two.
-const EFFECTS_BY_MODEL: usize = 215;
+/// cases of program 273 of the order of the operations at a call add two
+/// (216 is the exact count; the floor was 215 before).
+const EFFECTS_BY_MODEL: usize = 216;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
@@ -314,8 +320,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// abort from `Ret` of a call whose callee fails after the runs, and its
 /// cases of program 273, brought in 9 more, and the callees of its case of
 /// a perform in a call 5 more. The abort rule that reads `unwound_at`
-/// (W0602), and its cases of program 273, brought in 8 more.
-const PROVED_BODIES: usize = 4915;
+/// (W0602), and its cases of program 273, brought in 8 more. The later
+/// runs at `Main` and the runs of a handler that does not serve each
+/// operation of a call, with their cases of program 273, brought in 17
+/// more.
+const PROVED_BODIES: usize = 4932;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -377,8 +386,10 @@ const PROVED_BODIES: usize = 4915;
 /// `None` or moved), and two more of the clean cases of program 273 of an
 /// abort from `Ret` of a call whose callee fails after the runs, and the
 /// two callees of its case of a perform in a call, and the two clean cases
-/// of program 273 of the abort rule that reads `unwound_at` (W0602).
-const PROVED_FUNCTIONS: usize = 2425;
+/// of program 273 of the abort rule that reads `unwound_at` (W0602), and
+/// the clean cases and callees of program 273 of the later runs at `Main`
+/// (five more).
+const PROVED_FUNCTIONS: usize = 2430;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

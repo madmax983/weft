@@ -68,12 +68,18 @@ pub open spec fn sbody() -> Seq<Instr> {
 /// The program: the flag `oa` of the value and the code `tail` of the site
 /// after the handle.
 pub open spec fn p_stop(oa: bool, tail: Seq<Instr>) -> Prog {
+    p_stopk(oa, tail, seq![])
+}
+
+/// The program with the kept slots `kept` of the body (`keep.rs`). Its
+/// capability is a stop capability when `kept` is not empty.
+pub open spec fn p_stopk(oa: bool, tail: Seq<Instr>, kept: Seq<bool>) -> Prog {
     Prog {
         effs: map![SE() => seq![Mode::Once]],
         blocks: map![
-            SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None }, code: smain(oa, tail) },
-            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None }, code: sbody() },
-            SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None }, code: seq![Instr::Return] },
+            SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: smain(oa, tail) },
+            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None, kept, stops: kept }, code: sbody() },
+            SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: seq![Instr::Return] },
         ],
         main: SMAIN(),
     }
@@ -266,8 +272,23 @@ pub proof fn lemma_stop_steps_0_4(oa: bool)
         step(p_stop(oa, seq![]), t2(oa), t3(oa)),
         step(p_stop(oa, seq![]), t3(oa), t4(oa)),
 {
-    let prog = p_stop(oa, seq![]);
-    assert(smain(oa, seq![]) =~= seq![Instr::Acquire { slot: 0, on_abort: oa }, handle_moves(), Instr::Return]);
+    lemma_stopk_steps_0_4(oa, seq![], seq![]);
+}
+
+/// Steps 0 to 4 for the program with flag `oa`, tail `tail` and the kept
+/// slots `kept` of the body.
+pub proof fn lemma_stopk_steps_0_4(oa: bool, tail: Seq<Instr>, kept: Seq<bool>)
+    ensures
+        init(p_stopk(oa, tail, kept)) == t0(),
+        step(p_stopk(oa, tail, kept), t0(), t1(oa)),
+        step(p_stopk(oa, tail, kept), t1(oa), t2(oa)),
+        step(p_stopk(oa, tail, kept), t2(oa), t3(oa)),
+        step(p_stopk(oa, tail, kept), t3(oa), t4(oa)),
+{
+    let prog = p_stopk(oa, tail, kept);
+    let code = smain(oa, tail);
+    assert(code[0] == Instr::Acquire { slot: 0, on_abort: oa });
+    assert(code[1] == handle_moves());
     assert(init(prog) == t0());
     // acquire
     let d1 = do_acquire(t0(), 0, oa);
@@ -430,7 +451,7 @@ pub proof fn example_stop_no_on_abort_rejected()
 pub proof fn example_stop_no_on_abort_is_error()
     ensures
         is_trace(p_stop(false, seq![]), seq![t0(), t1(false), t2(false), t3(false), t4(false)]),
-        err_no_on_abort(t4(false)),
+        err_no_on_abort(p_stop(false, seq![]), t4(false)),
 {
     let prog = p_stop(false, seq![]);
     lemma_stop_steps_0_4(false);

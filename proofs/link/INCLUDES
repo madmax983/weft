@@ -58,6 +58,7 @@
 ../../effects/src/lexical.rs
 ../../effects/src/own.rs
 ../../effects/src/own_steps.rs
+../../effects/src/kept.rs
 ../../effects/src/safety.rs
 ../../effects/src/progress.rs
 ../../effects/src/made_site.rs
