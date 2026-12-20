@@ -28,6 +28,7 @@ fn finish_swap_swap() / Ops { finish(); swap(); swap() }
 fn note_fail() / Note, fail { note(1); fail("x") }
 fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
 fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
+fn swap_finish2_fail() / Ops, fail { swap(); finish(); finish(); fail("x") }
 fn swap_then_run(f: fn()) / Ops { swap(); f() }
 fn do_finish() / Ops { finish() }
 fn do_swap() / Ops { swap() }
@@ -35,6 +36,7 @@ fn swap_call_fail(c: bool) / Ops, fail { do_swap(); if c { fail("x") }; finish()
 fn swap_tick_finish() / Ops { handle Tick { fn tick() { resume(()) } } in { swap(); tick(); finish() } }
 linear struct Raw { id: u64 }
 fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+fn has_raw(o: &Option<Raw>) -> bool { match o { Some(x) => true, None => false } }
 
 // The clause consumes `t` and binds a new value. The site consumes it.
 fn rebind() {
@@ -297,6 +299,51 @@ fn call_fail_first_raw_empties(c: bool) / fail {
     drop_raw(r)
 }
 
+// Clean: the callee performs `swap`, then `finish` two times, and then
+// fails past the function. `swap` is the first run: it consumes `r`, and no
+// clause gives `r` a new value. The run of `finish` at the call comes after
+// the run of `swap`, so it does not keep `r` live at the abort.
+fn call_seq2_fails_raw_moves() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Ops {
+        fn swap() { drop_raw(r); resume(()) }
+        fn finish() { print(0); resume(()) }
+    } in { swap_finish2_fail() }
+}
+
+// Clean: as `call_seq2_fails_raw_moves`, but `swap` gives `r` the value
+// `None` after it consumes it, and `finish` reads `r`.
+fn call_seq2_fails_raw_empties() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Ops {
+        fn swap() { drop_raw(r); r = None; resume(()) }
+        fn finish() { print(has_raw(&r)); resume(()) }
+    } in { swap_finish2_fail() }
+    drop_raw(r)
+}
+
+// The first run is of `swap`, and only `finish` consumes `r`: `r` is live
+// before the runs of `finish`, so the run of `finish` at the call keeps
+// it. The second run of `finish` consumes it again (W0302).
+fn call_seq2_fails_raw_late_moves() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Ops {
+        fn swap() { print(0); resume(()) }
+        fn finish() { drop_raw(r); resume(()) }
+    } in { swap_finish2_fail() }   //~ W0302
+}
+
+// No clause consumes `r`: it is live at the abort, and its type has no
+// `on abort` (W0602).
+fn call_seq2_fails_raw_kept() / fail {
+    let r = Some(Raw { id: 1 })
+    handle Ops {
+        fn swap() { print(0); resume(()) }
+        fn finish() { print(1); resume(()) }
+    } in { swap_finish2_fail() }   //~ W0602
+    drop_raw(r)
+}
+
 // Clean: the callee performs `swap`, then `finish`, and then fails to a
 // local handler. `swap` consumes `t`, and `finish` does not touch it.
 fn call_seq_fails_in_moves() {
@@ -479,6 +526,8 @@ fn main() {
     call_seq_fails_in_moves()
     handle Fail { fn fail(m) { print(m) } } in { call_seq_fails_raw_moves() }
     handle Fail { fn fail(m) { print(m) } } in { call_seq_fails_raw_empties() }
+    handle Fail { fn fail(m) { print(m) } } in { call_seq2_fails_raw_moves() }
+    handle Fail { fn fail(m) { print(m) } } in { call_seq2_fails_raw_empties() }
     handle Fail { fn fail(m) { print(m) } } in { call_fail_raw_empties() }
     handle Fail { fn fail(m) { print(m) } } in { call_fails_out() }
     call_twice_renews()

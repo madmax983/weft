@@ -288,6 +288,14 @@ pub struct Handlers {
     /// handler at the node comes after it, not in place of it
     /// (`split_moves`).
     pub certain_runs: BTreeSet<(weft_facts::NodeId, HandlerId)>,
+    /// The runs at the `Main` node of a call of a clause of an operation
+    /// that cannot be the first perform of the effect (`OpOrder::first`)
+    /// and that runs at `Ret` too: the node, the handler and the clause.
+    /// Such a run comes after a run of an operation of `first`. If the
+    /// handler is in [`Self::certain_runs`], the runs of `first` end a value
+    /// of the site on each path, and the run does not touch that value, it
+    /// does not keep the old value (`split_moves`, `Settle`).
+    pub later_runs: BTreeSet<(weft_facts::NodeId, HandlerId, BodyId)>,
     /// The `Main` nodes of calls where the callee can abort before it
     /// performs the effect of a handler (no `SiteCount::early`). On that
     /// abort no clause of the handler ran: a value of the site that a

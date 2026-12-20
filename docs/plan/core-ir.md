@@ -17676,6 +17676,96 @@ The corpus: borrowing 5199, effects 5394, both 4915, functions 2425, the
 soundness gap 0; the effects model rejects 215 bodies. The floors of
 `crates/weft-check/tests/proof_coverage.rs` are these exact counts.
 
+### A later run at `Main` does not keep a value that the first runs end (track P, as built)
+
+This closes the bullet "`seq2failout` (9)" above. The callee
+`one(); two(); two(); fail("x")` has the order `first = {one}`,
+`lead = {one, two}`, `follow = {two}`. So `Main` runs the clauses of `one`
+and `two`, each on a path, and `Ret` runs the clause of `two`. When `one`
+moves `t` (or moves it and gives it `None`) and `two` does not touch it,
+the path through the run of `two` at `Main` kept the old value of `t`:
+`split_moves` made the move a move in part (`rest_linear`), and `Settle`
+made the empty value a `quiet` pair with the old value. So `t` was live at
+`Ret`, where the abort is (W0602 with `Raw`, W0601 or W0302 with `Tx`).
+
+But the run of `two` at `Main` cannot be the first run. Each path of the
+callee performs an operation of `first` before it. A new set
+`Handlers::later_runs` (`call_clauses`) has each run at `Main` of an
+operation that is not in `first`, is in `follow`, and runs at `Ret` too.
+If the handler is certain at the node (`Handlers::certain_runs`: the first
+run comes on each path before each abort, and no clause can abort), and no
+later run moves the variable or gives it a value (`later_touch`), then
+`full` (`split_moves`) and the certain pairs of `Settle` count only the
+runs that are not later runs (`need` in `project`). The runs of `first`
+then end the value on each path: a move of all of it, or `unwound_at`.
+
+Why this is safe. A later run that does not touch the variable comes after
+a run of `first`, which ended the value. A clause that gives the variable
+a new value after that runs at `Main` (then it touches the variable, and
+nothing changes) or only at `Ret` (then the paths through `Ret` have the
+new value). A use or a move of the variable by the later run after the
+end is a use after a move: the run of the same clause at `Ret` finds it
+(W0302), as before. Only facts at `Main` go (`rest_linear`, the old value
+on a path). No rule changes.
+
+New shapes of the differential test (`crates/weft-cli/tests/clause_values.rs`,
+5292 programs): `seq2` (`one(); two(); two()`), `seq2failpeek`, `seq3fail`
+and `seq3failout` (`one(); two(); one(); fail("x")`), `seq2midfailout`
+(`one(); two(); if c { fail("x") }; two()`), `seq2callfail` and
+`seq2callfailout` (`both(); two(); fail("x")`, a call of one level) and
+`seq2call2failout` (`first_op2(); two(); two(); fail("x")`, two levels).
+The test now prints a histogram of the false positives by shape and error
+code (`@resume`: the error is at a line with a `resume`; `ref`: the site
+takes a reference before the `handle`).
+
+Before the change, with the new shapes: 17743 programs, 0 holes, 1430
+false positives (990 of the 12451 programs of before). After: 0 holes,
+1350 false positives (963 of the programs of before), 0 bodies in the proof
+gap. The changed shapes:
+
+| shape | before | after |
+|---|---|---|
+| `seq2failout` with `Raw` | 22 | 13 |
+| `seq2callfailout`, `seq2call2failout` with `Raw` (new) | 22 each | 13 each |
+| `seq2midfailout` with `Raw` (new) | 27 | 22 |
+| `seq3failout` with `Raw` (new) | 37 | 31 |
+| `midfail`, `callmid`, `callmid2` | 52 each | 48 each |
+| `seqfailpeek` | 59 | 57 |
+| `seq2fail`; `seq2`, `seq2callfail`, `seq2midfailout` (new) | 41 each | 37 each |
+| `seq2failpeek` (new) | 45 | 43 |
+| `seq3fail` (new) | 60 | 56 |
+| `seq3failout` (new) | 64 | 58 |
+
+`midfail` and its call forms gain too: the clause of `two` runs at `Main`
+for the abort (`for_abort`), and it is a later run.
+
+What stays (not by design):
+
+- A clause that moves the value and gives it a new value at a node where
+  the value is live before the node on some paths only (for example `Ret`
+  of `seq2` after the runs of `one` and `two` at `Main`). The facts have
+  no way to say "a move and then a new value" there: `moved_at` makes the
+  value moved after the node (`moved`), and `rebound_at` or `overwrites`
+  of a live value is W0601. A change of the rules.
+- A clause that runs at `Main` only for the abort (`for_abort`) also runs
+  on the normal edge to `Ret`: a move there and a second move at `Ret` is
+  a false W0302 (`none_midfail_none_move_leave`). A run on the abort path
+  only would remove it.
+- `seq3failout` with `Raw` where only `two` ends the value: the abort from
+  `Ret` sees the path of two runs of `one`.
+- `seqparam` (a function value performs an operation: no order), and the
+  limit of the mirror (`follow_binds`, `seqfail`, `seqfailpeek`).
+- `keptraw_*_in_consume` (3): a change of the effects model, not here.
+
+Program 273 has new cases: `call_seq2_fails_raw_moves` and
+`call_seq2_fails_raw_empties` (clean), `call_seq2_fails_raw_late_moves`
+(W0302: only `finish` consumes `r`, two times) and
+`call_seq2_fails_raw_kept` (W0602).
+
+The corpus counts do not change: borrowing 5199, effects 5394, both 4915,
+functions 2425, the soundness gap 0. No rule of `spec/weft.dl` changes. No
+Verus change.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
