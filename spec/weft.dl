@@ -241,7 +241,10 @@ moved_immovable(V, P) :- moved_at(V, P), immovable(V).
 // the value (`may_abort` needs its `on abort`, W0602). An operation of a local
 // handler aborts only the values of the handled body (`spared_at`). A move ends
 // the value, but a move of a part that leaves a linear part does not
-// (`rest_linear`): the rest is still live, at the move and after it.
+// (`rest_linear`): the rest is still live, at the move and after it. A value
+// that a node ends with no move (`unwound_at`) is not live across an abort at
+// that node: on the normal path, the clause runs at the node move the value
+// and give the variable an empty value before each abort there.
 ends_linear(V, P)     :- moved_at(V, P), !rest_linear(V, P).
 live_linear(V, Q)     :- linear(V), rebound_at(V, P), !empty_at(V, P), cfg_edge(P, Q).
 live_linear(V, Q)     :- linear(V), overwrites(V, P), cfg_edge(P, Q).
@@ -250,8 +253,8 @@ live_linear(V, Q)     :- live_linear(V, P), cfg_edge(P, Q), !ends_linear(V, P), 
 unconsumed(V, P)      :- live_linear(V, P), scope_end(V, P).
 overwritten(V, P)     :- live_linear(V, P), rebound_at(V, P).
 overwritten(V, P)     :- live_linear(V, P), overwrites(V, P).
-abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !has_on_abort(V),
-                         !spared_at(V, P).
+abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P),
+                         !has_on_abort(V), !spared_at(V, P).
 
 // A scope can cancel a task, and a `fork` its branches, before the task runs: a
 // sibling fails, or the owner times out or is cancelled. Then the closure of the

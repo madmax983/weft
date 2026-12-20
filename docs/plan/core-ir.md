@@ -17299,6 +17299,383 @@ Program 273 has the four clean cases `empty_left`, `renew_from_none`,
 borrowing 5172, effects 5372, both 4893, functions 2419, the soundness gap
 0; the effects model rejects 215 bodies. 0 disagreements.
 
+### A value of the site that a stopped handled body ends (as built)
+
+The last two bodies of the gap of the clause values were
+`none_seqfail_renew_empty_consume` and `none_seqfail_over_empty_consume`.
+`t` holds `None` before the `handle`. In the handled body that a clause of
+`Fail` stops, the clause of `one` gives `t` a new value and the clause of
+`two` moves it and gives it `None`. The glue refused the body when a node
+of the handled body ends such a value (a move, or `unwound_at` on the abort
+path past the function).
+
+The plan was a change of the model: a `Handle` that gives linear values of
+the handled body back to the frame around it, at the return of the body
+and at an abort that a clause stops. That change is not necessary. `t` is
+a variable of the site (an upvar of the handled body), not a value of the
+handled body: the abort that the clause stops does not unwind it. So the
+mirror keeps `t` in the frame of the site and acquires it after the call
+of the handled body (`Frame::lifts`), as it does for a value that the
+handled body only binds. The value has no slot in the handled body. At
+each node of the handled body the validation (`eff_refines`) then needs
+that no rule of the facts holds for it (`spec_direct`): no binding while it
+is live, no end of its scope, and `on abort` where an abort reaches it.
+These are the two shapes:
+
+- the facts give the overwrite of `one` at the call node of the handled
+  body, where `t` is not live yet;
+- the abort path past the function unwinds `t` (`unwound_at`), and `Tx`
+  has `on abort`.
+
+With no `on abort` (`raw_out` in
+`a_value_that_a_stopped_handled_body_makes_live_and_ends_is_in_the_fragment`,
+`crates/weft-check/tests/eff_embed.rs`) the checker rejects the body
+(W0602) and the validation fails. If the site does not consume `t` after
+the `handle` (`left`), the checker rejects it (W0601) and the check fails
+on the mirror (the site acquires a value that it does not consume). In each
+case the body is out with the reason of before.
+
+The glue makes only mirrors; the verified checks decide. So no Verus change
+and no new mutation: the counts of `proofs/link`, `proofs/effects` and
+`weft-verified` do not change. The gap of the clause values is now 0
+(`GAP_BODIES`), with 0 holes. The corpus counts do not change: borrowing
+5172, effects 5372, both 4893, functions 2419, the soundness gap 0; the
+effects model rejects 215 bodies. 0 disagreements.
+
+The test fixture `SHARE` of `crates/weft-cli/tests/cli.rs` (a body out with
+"a linear value of a handled body and its site") is now a value with no
+value before two `handle`s side by side, each of which gives it a new value.
+
+Limit. A handled body that itself (not a clause) gives a value of the site
+a new value and then moves it, with an abort point between them that a
+clause of `Fail` can stop, is still out ("a value of the site that a
+stopped abort keeps", `kept_by_stop`). For example: `t = Some(begin());
+maybe(c); eat(t); t = None` in the handled body, and `eat(t)` after the
+`handle`. The checker accepts it. No program of the corpus and no clause
+values program has this shape. The mirror must give the value a slot in
+the handled body (the body moves it), and the model then unwinds it at
+the stop. A design of the model change for it:
+
+- `Handle` gets a flag for each moved slot: the value stays a value of the
+  site. The checker state after the `Handle` has the kept slots live. A
+  `Return` of the body block needs each kept slot live and each other slot
+  empty, and the return moves the kept values back into their site slots.
+- The body frame records its kept slots and their site slots. When the
+  unwinder takes the body frame, it moves each live kept value into the
+  frame right below the handler frame of the body (on the stack after a
+  stop or a cancel, or in the pending list when the abort goes past the
+  site, where the site frame then aborts it with `on abort`).
+- The abort rule at a suspension point of the body needs no `on abort`
+  for a kept value when the point passes up only the capability of the
+  handler of the body; for a capability of a handler outside, it needs
+  `on abort`, as now.
+- The proof: `inv_b` (one owner, the slots match the checker state) at
+  the return of the body and at the new unwinder step, and `progress` for
+  that step.
+
+### A value of the site that the handled body moves across a stop (as built)
+
+This closes the limit above. The handled body itself gives a value of the
+site a new value and moves it, with an abort point between them that a
+clause stops. For example: `t = Some(begin()); maybe(c); eat(t); t = None`
+in the handled body, and `eat(t)` after the `handle`.
+
+The design above changes the model: a kept value goes back to the site at
+the stop. The measurement shows that this change is not necessary. At
+such a stop the checker needs `on abort` for the value, as for a value
+that the abort ends (W0602: `keptraw_live_in_consume`, `keptraw_renew_in_consume` and
+`keptraw_pre_in_consume` of `crates/weft-cli/tests/clause_values.rs` are
+false positives of the checker, with no fault of the oracle). So the
+model can unwind the value at the stop, as it does now: the mirror needs
+`on abort` at the same nodes as the checker. The site then acquires the
+value after the call of the handled body (`Frame::lifts`), as it does for
+a value that a clause binds. The glue makes only mirrors; the verified
+check (`eff_check`) and the validation (`eff_refines`) decide. So no Verus
+change and no new mutation: the counts of `proofs/link`, `proofs/effects`
+and `weft-verified` do not change.
+
+The glue changes (`crates/weft-sema/src/factgen/eff_embed.rs`):
+
+- `kept_by_stop` gives the values that a stop keeps, not an error: the
+  frame with the value as a parameter, the handled body of the site of
+  the stop, and the value. The frame around that handled body acquires the
+  value after its call (`Frame::lifts`, `lift_at`): the frame of the value,
+  or a handled body between them that has the value as a parameter (a
+  stop to a nested `handle`). If no such frame has a slot for the value,
+  the body is out ("a value of the site that a stopped abort keeps"). If
+  the check of the mirror fails, the body is out with that reason.
+- `prune_lifts`: a value that the `handle` moves into the handled body
+  stays in `Frame::lifts` only if the site gets it back: a stop keeps it,
+  or it is live at the end of the handled body. Else the site does not
+  acquire it (for example, the handled body moves it before the stop and
+  gives it `None` at the end).
+- The liveness of the frame of the site (`frame_flow`): a lifted value is
+  live after the node of the `handle`, also when the `handle` moves it.
+- At the end of the handled body, the chain consumes each live value that
+  the site gets back.
+- A new value of a parameter of a handled body first consumes the value
+  that the site acquired for an empty variable (`None` before the
+  `handle`).
+
+The cases (`kept_cases` of `clause_values.rs`, 40 programs): the value is
+live at the stop (`live`), empty again before the stop (`gone`), moved
+before the stop (`moved`), live before the `handle` and at the end
+(`renew`), or live before the `handle` and moved after the stop (`pre`); a
+handler of `Fail` stops the abort (`in`), or a handler of
+`Stop` stops it and an abort of `fail` leaves the function (`past`); the
+site consumes the value or leaves it; with `Tx` and with `Raw`. Before the
+change: 0 holes, and 18 bodies in the gap (`live`, `renew` and `pre` with
+"a value of the site that a stopped abort keeps", `gone` and `moved` with
+"a linear value of a handled body and its site"). After the change: 0
+holes and 0 bodies in the gap. The regression test is
+`a_value_that_a_handled_body_makes_live_and_moves_across_a_stop_is_in_the_fragment`
+(`crates/weft-check/tests/eff_embed.rs`), with a stop to a nested
+`handle` (`nested`).
+
+No program of the corpus has this shape. The corpus counts do not change:
+borrowing 5172, effects 5372, both 4893, functions 2419, the soundness gap
+0; the effects model rejects 215 bodies. 0 disagreements. The floors of
+`crates/weft-check/tests/proof_coverage.rs` are these exact counts. The
+full set of the clause values (5143 programs) has 0 holes and 0 bodies in
+the gap.
+
+### An abort from `Ret` of a call whose callee fails after the runs (track P)
+
+The differential test `crates/weft-cli/tests/clause_values.rs` found false
+positives where a callee performs the operations of a local handler and
+then fails (`seqfail`, `seqfailout`). The abort of such a call went only
+from `Main`. So each clause of an operation that only follows (it runs at
+`Ret` on the normal path) ran at `Main` too, for the abort
+(`for_abort`). Then `Main` had the change of the first clause and the
+change of the later clause in one node, in no order: for example a move
+of `t` by `one` and a new value by `two` was an overwrite of a live value
+(W0601) and a use after a move (W0302).
+
+The facts now give such a call an abort edge from `Ret`
+(`factgen::handlers::ret_aborts`, `abort_edges_from_ret`): from `Ret` to
+the first node of each abort path of `Main` (its `AbortValue` or
+`FrameEnd` node). A clause of an operation that only follows then does not
+run at `Main` for the abort. The abort sees the state after the first run
+(from `Main`) and the state after the later runs (from `Ret`). The
+conditions:
+
+- each clause of the handler resumes on each path and cannot abort (the
+  callee aborts, not a clause);
+- `Main` goes to `Ret` with no task node between them;
+- the result of the call is a plain value (its binding at `Ret` changes
+  nothing that a rule of an abort reads);
+- each clause of each other handler that runs at the call touches no
+  value of the site (no upvar, no closure environment, no nested body):
+  such a run is at `Main`, but it comes after the runs at `Ret` (the
+  clause of a local `Fail` handler).
+
+A new part of the summary, `Summary::perform_twice_early` (from
+`Inferred::late_two`, `analysis::summarize::aborts_before_two`): the body
+performs the effect two times on each path before it can abort. A
+`perform` of the effect itself does not count as an abort there: the
+user of the part must know that each clause resumes. For such a callee,
+each abort comes after a run at `Main` and a run at `Ret`. Then the abort
+edges from `Main` go, `Ret` is the node that can abort (`may_abort`), and
+a run at `Main` does not make `Main` a node that can abort
+(`Handlers::ret_aborts`, `project`). This holds only if no other handler
+at the call runs at `Ret`.
+
+A call in the body is a site with two counts: how many times it performs
+the effect before the call itself can abort (two if the callee has
+`perform_twice_early`), and how many times on each path that the call
+returns on (two only if the callee also has `perform_twice`). A callee
+that performs one time and returns (`fn first() / Ops { one() }`) has
+`perform_twice_early` (it does not abort), but a later abort of the
+caller comes after one perform only. With one count for both,
+`first(); if c { fail("x") }; two()` had `perform_twice_early`, and the
+abort edge went to `Ret`: the value that the run of `one` makes live and
+the run of `two` ends was not seen on the path that fails before `two`
+(a hole that a review found; the shapes `callmid` and `callmid2` of the
+test, with one and two call levels, had 30 holes). `aborts_before_two`
+now adds the count at the abort before the terminator can abort, and the
+count at the return on the paths after it.
+
+The effects mirror (`eff_embed`) has a limit here: a value of the site
+that the handled body changes at `Main` and binds at `Ret`, where a clause
+of a local handler stops the abort from `Ret` (a value of the site that a
+stopped abort keeps; for example `one` moves `t` and `two` gives it a new
+value). With the abort edge from `Ret` the checker accepts these bodies,
+but they have no proof. So for an abort to a local handler the edge needs
+`perform_twice_early`, and no clause of an operation that follows assigns
+a value that moves in to an upvar that a clause at `Main` has
+(`follow_binds`, `moves_in`). An abort past the function has no such
+limit.
+
+A hole of main that the new shapes found. The clause of a local `Fail`
+handler that the abort of a call runs is a run at `Main`, as each other
+run there, and the facts give no order to the runs of one node. A use of
+`t` by that clause after a move of `t` by `one` was not a use after a
+move: `none_seqfailpeek_move_none_leave` (the clause of `Fail` reads `t`)
+was clean for the checker and a fault for the oracle. Now each use of a
+value of the site by a clause that can end with no resume is also a use at
+the `AbortValue` node of the abort to its handler (`Handlers::land_uses`).
+This only adds facts.
+
+New shapes of the test (2960 programs): `seqfailpeek` (`both_fail()` in a
+handler of `Fail` whose clause reads `t`), `midfail` and `midfailout`
+(`one(); if c { fail("x") }; two()`), and `seq2fail` and `seq2failout`
+(`one(); two(); two(); fail("x")`). The test has 8230 programs. Before the
+change: 1 hole (above), 746 false positives. After: 0 holes, 691 false
+positives, and 0 bodies in the proof gap. The shapes `callmid`,
+`callmid2` (a call of one or two levels performs `one`, then the callee
+can fail before `two`) and `seqcallfail` (a call performs `one` and `two`,
+then the callee fails) and their `out` forms bring the test to 12199
+programs: 0 holes, 1022 false positives (`callmid` and `callmid2` as
+`midfail`, `seqcallfail` as `seqfail`), and 0 bodies in the proof gap.
+
+| shape | before | after |
+|---|---|---|
+| `seqfail` | 70 | 44 |
+| `seqfailout` with `Raw` | 49 | 31 |
+| `twicefailout` with `Raw` | 4 | 1 |
+| `seq2fail` (new) | 46 | 41 |
+| `seq2failout` with `Raw` (new) | 31 | 28 |
+| the shapes of before | 466 | 419 |
+| all | 746 | 691 |
+
+What stays:
+
+- `seqfail`: 35 of the 44 take a reference before the `handle` and read it
+  after (W0301 or W0302 by design, as with no handler). In the other 9,
+  `two` gives `t` a new value that moves in, and `one` has `t`
+  (`follow_binds`). With the edge from `Ret`, 4 of them had no proof (the
+  limit of the mirror above: `move_over` and `empty_over` of a live value,
+  `move_over` of `None`, `empty_renew`). `follow_binds` is syntactic, so it
+  keeps the other 5 out too.
+- `seqfailout` with `Raw`: a clause that gives `t` a new value and then
+  resumes holds a value with no `on abort` across the `resume`, and a
+  `resume` can abort (ADR 0005, by design). A run that moves `t` and gives
+  it `None` ends it with no move (`unwound_at`), and `abort_unhandled` does
+  not read `unwound_at`: a change of the rule.
+- `keptraw_live_in_consume`, `keptraw_renew_in_consume`,
+  `keptraw_pre_in_consume`: a call whose aborts each go to a local handler
+  gives no `spared_at` (only a `perform` does). With `spared_at` at such a
+  call (as for a `perform`, ADR 0005) the checker accepts them, but the
+  mirror needs `on abort` at the stop (the model unwinds the value there),
+  so the 3 bodies have no proof. They need the change of the model of
+  "A value of the site that a stopped handled body ends" (kept slots).
+
+Program 273 has new cases: `call_seq_fails_raw_moves` and
+`call_seq_fails_in_moves` (clean), and `call_seq_fails_in_reads` (W0302,
+the hole above), and `call_first_fails_leaves` (W0601, the hole of a
+perform in a call). `call_seq_fails_raw` loses its false W0601.
+
+The losses of the validation (`LOSSES` in `eff_embed.rs`) ask that
+`eff_refines` finds each lost fact. With the edge from `Ret`, a value of
+the site that the runs end before the abort is live at no node of the frame
+of the site. The mirror acquires it there only to move it into the handled
+body. So a loss of it in that frame (an erased value, a wrong `on abort`)
+changes no fact that the validation reads, and the validation cannot find
+it; the mirror stays a proof of the facts. The test of `renew` and `over`
+thus uses a callee that can also fail between `one` and `two` (the abort
+at `Main`, as before). A separate test checks that `left_empty` (the old
+`left`, with `both_fail`) is accepted, with no count of the mutations.
+
+No rule of `spec/weft.dl` changes. No new theorem. No Verus change.
+
+### The abort rule reads `unwound_at` (track P, as built)
+
+This closes the bullet "`seqfailout` with `Raw`" above, for the W0602
+errors at the call. A value of the site that the clause runs at a call
+end with no move (each run moves it and gives the variable an empty
+value: `Settle::unwinds` of `factgen::handlers`, the fact `unwound_at` at
+the run node) is not live across an abort at that node. The runs are each
+run of a certain handler at the node, so they come before each abort
+there. Before, `abort_unhandled` read `ends_linear` but not `unwound_at`,
+so such a value with no `on abort` got W0602 at the call. For example
+`rawlive_seqfailout_none_empty_consume`: `one` prints, `two` moves `t` and
+gives it `None`, and then the callee fails past the function. The oracle
+finds no fault.
+
+The change of the rule (ADR 0002):
+
+```text
+abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P),
+                         !has_on_abort(V), !spared_at(V, P).
+```
+
+`live_linear` already stops at `unwound_at`, so this is the same premise
+at the node itself. ADR 0005 says that a linear value live across a node
+that can abort needs `on abort`. A value that the node ends before each
+abort is not live across the abort, so the ADR does not change. On an
+abort path, `unwound_at` is the end of the value by the unwinder. The
+check of W0602 for that value is at the node that starts the abort path,
+where the value is live and `unwound_at` does not hold. No `//~ W0602`
+marker of the corpus goes away.
+
+- `spec/weft.dl`, `proofs/lean/Weft/Spec/Gen.lean` (generated).
+- `weft_verified::flows_linear`: `spec_abort_live` has
+  `!spec_has(f.unwound_at@, v, p)`, and `linear_violations` uses the kill
+  set of `live_linear` (`ends_linear` or `unwound_at`) for the abort hits.
+- `weft_verified::eff_refine`: the validation needs no abort point that
+  keeps the slot of a value that the node ends with no move
+  (`spec_live_ok`, `spec_direct`, exec `live_ok`).
+  `thm_eff_refines_sound` (`proofs/link`) proves the same theorem with no
+  change of its proof: the new premise of `spec_abort_live` is the new
+  premise of the validation.
+- The effects mirror (`factgen::eff_embed`): at a node with an abort
+  point, the call of the chain takes each live slot of a value that the
+  node ends with no move (`moves`), and the stub consumes it before it
+  aborts. Before, the chain consumed it after the abort point, so the
+  model needed `on abort` for it.
+- `weft explain W0602` says it.
+
+The Verus counts do not change: `proofs/link` 1862, `proofs/effects` 210,
+`crates/weft-verified` 1077. New mutations (`proofs/link/mutations`):
+`uw1` (exec: the abort hits use only `ends_linear`), `uw2` (spec:
+`spec_abort_live` without the premise) and `uw3` (the rule of before in
+spec and exec, with the validation of now: `weft-verified` verifies, and
+`eff_refine_link.rs` fails). Each is caught.
+
+Program 273 has new cases: `call_seq_fails_raw_empties` and
+`call_fail_raw_empties` (clean: the runs end `r` before the failure), and
+`call_fail_first_raw_empties` (W0602: the callee can fail before the run).
+The clause values test has new shapes `maybefailout` (`solo(); if c {
+fail("x") }`) and `skipfailout` (`if c { solo() }; fail("x")`, the abort
+can come before the run), each with `Raw`: 0 holes, 0 bodies in the gap.
+
+The clause values (12199 programs of before): 0 holes, 0 bodies in the
+gap, 980 false positives (1022 before). With the new shapes (12451
+programs): 0 holes, 0 bodies in the gap, 990 false positives. The false
+positives with `Raw`:
+
+| shape | before | after |
+|---|---|---|
+| `midfailout`, `callmidout`, `callmid2out` | 37 each | 30 each |
+| `seqfailout`, `seqcallfailout` | 31 each | 25 each |
+| `seq2failout` | 28 | 22 |
+| `oncefailout` | 4 | 1 |
+| `failfirstout` | 7 | 7 |
+| `twicefailout` | 1 | 1 |
+| `keptraw_*_in_consume` | 3 | 3 |
+| all with `Raw` | 216 | 174 |
+
+What stays with `Raw`:
+
+- W0602 at a `resume` (132 programs): a clause holds a value with no
+  `on abort` across its `resume`, and a `resume` can abort (ADR 0005, by
+  design).
+- W0301 or W0302 of the `ref` and `moved` cases (by design, as with no
+  handler).
+- `seq2failout` (9): `one(); two(); two(); fail("x")`. The facts give the
+  run of `one` at `Main` no fact of `t` (a use only), so `t` is live at
+  `Ret`, where the abort is. A change of the facts at `Main`, not of the
+  rule.
+- `keptraw_live_in_consume`, `keptraw_renew_in_consume`,
+  `keptraw_pre_in_consume`: they need `spared_at` at a call whose aborts
+  each go to a local handler, and the change of the effects model of
+  "A value of the site that a stopped handled body ends" (kept slots in
+  `Handle`). Not done here.
+
+The corpus: borrowing 5199, effects 5394, both 4915, functions 2425, the
+soundness gap 0; the effects model rejects 215 bodies. The floors of
+`crates/weft-check/tests/proof_coverage.rs` are these exact counts.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

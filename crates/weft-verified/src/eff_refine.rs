@@ -28,8 +28,9 @@
 //!   chain has the slot of `v` live, with the `on abort` flag of `v`. The
 //!   scope of `v` does not end at `n`. If `n` gives `v` a new value, the
 //!   chain has an `Acquire` of the slot while the slot is still live. If
-//!   `n` can abort, does not end `v`, and no local handler spares `v` at
-//!   `n` (`spared_at`: the abort does not reach `v`), the chain has an
+//!   `n` can abort, does not end `v` (with a move, or with no move:
+//!   `unwound_at`), and no local handler spares `v` at `n` (`spared_at`:
+//!   the abort does not reach `v`), the chain has an
 //!   abort point (a call whose callee can perform a `once` operation, or a
 //!   `resume` with such a capability in scope) while the slot is still
 //!   live, and the
@@ -258,7 +259,8 @@ pub open spec fn spec_direct(f: &FlowFacts, v: int, n: int) -> bool {
     &&& !crate::flows::spec_has(f.scope_end@, v, n)
     &&& !crate::flows::spec_rebound_at(f, v, n)
     &&& !crate::flows::spec_has(f.overwrites@, v, n)
-    &&& !(crate::flows::spec_flag(f.may_abort@, n) && !crate::flows_linear::spec_ends_linear(f, v, n) && !crate::flows_linear::spec_has_on_abort(f, v)
+    &&& !(crate::flows::spec_flag(f.may_abort@, n) && !crate::flows_linear::spec_ends_linear(f, v, n)
+        && !crate::flows::spec_has(f.unwound_at@, v, n) && !crate::flows_linear::spec_has_on_abort(f, v)
         && !crate::flows::spec_spared_at(f, v, n))
 }
 
@@ -286,7 +288,8 @@ pub open spec fn spec_live_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffR
                 s as nat,
             )
             &&& crate::flows::spec_flag(f.may_abort@, n) && !crate::flows_linear::spec_ends_linear(f, v, n)
-                && !crate::flows::spec_spared_at(f, v, n) ==> spec_aborts_at(
+                && !crate::flows::spec_has(f.unwound_at@, v, n) && !crate::flows::spec_spared_at(f, v, n)
+                ==> spec_aborts_at(
                 p,
                 blk,
                 at.first as int,
@@ -1167,6 +1170,7 @@ struct Rows {
     se: Vec<Vec<usize>>,
     sp: Vec<Vec<usize>>,
     us: Vec<Vec<usize>>,
+    uw: Vec<Vec<usize>>,
 }
 
 /// The rows are the relations of `f`.
@@ -1178,6 +1182,7 @@ spec fn spec_rows_ok(f: &FlowFacts, w: Rows) -> bool {
     &&& crate::flows_linear::spec_rows_of(f, w.se@, f.scope_end@)
     &&& crate::flows_linear::spec_rows_of(f, w.sp@, f.spared_at@)
     &&& crate::flows_linear::spec_rows_of(f, w.us@, f.uses@)
+    &&& crate::flows_linear::spec_rows_of(f, w.uw@, f.unwound_at@)
 }
 
 /// The nodes that start a task that captures a linear variable with no
@@ -1344,6 +1349,8 @@ fn live_ok(
         let ow = row_has(w.ow[v].as_slice(), n);
         let ends = row_has(w.mv[v].as_slice(), n) && !row_has(w.rs[v].as_slice(), n);
         let sp = row_has(w.sp[v].as_slice(), n);
+        // A value that the node ends with no move (`unwound_at`).
+        let uw = row_has(w.uw[v].as_slice(), n);
         let ma = f.may_abort[n];
         let oa = f.has_on_abort[v];
         proof {
@@ -1352,10 +1359,11 @@ fn live_ok(
             assert(ow == crate::flows::spec_has(f.overwrites@, vi, n as int));
             assert(ends == crate::flows_linear::spec_ends_linear(f, vi, n as int));
             assert(sp == crate::flows::spec_spared_at(f, vi, n as int));
+            assert(uw == crate::flows::spec_has(f.unwound_at@, vi, n as int));
             assert(ma == crate::flows::spec_flag(f.may_abort@, n as int));
             assert(oa == crate::flows_linear::spec_has_on_abort(f, vi));
         }
-        let direct = !se && !rb && !ow && (!ma || ends || oa || sp);
+        let direct = !se && !rb && !ow && (!ma || ends || uw || oa || sp);
         let slot = if v < slots.len() {
             slots[v]
         } else {
@@ -1385,7 +1393,7 @@ fn live_ok(
                     if (rb || ow) && !scan(p, b, first, len, s, Find::Acquire) {
                         return false;
                     }
-                    if ma && !ends && !sp && !scan(p, b, first, len, s, Find::Abort) {
+                    if ma && !ends && !uw && !sp && !scan(p, b, first, len, s, Find::Abort) {
                         return false;
                     }
                 }
@@ -2390,6 +2398,7 @@ pub fn eff_refines(f: &FlowFacts, m: &MovesMulti, p: &EffProg, r: &EffRefinement
         se: rows_of(f, &f.scope_end),
         sp: rows_of(f, &f.spared_at),
         us: rows_of(f, &f.uses),
+        uw: rows_of(f, &f.unwound_at),
     };
     let st = starts(f);
     let (need, tm, tl) = tok_tables(f, r);

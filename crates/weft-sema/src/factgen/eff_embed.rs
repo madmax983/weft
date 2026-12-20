@@ -830,9 +830,13 @@ struct Frame {
     /// The capabilities of the frame.
     env: Vec<Tok>,
     /// For a node of the frame with a `handle` of a handled body: the
-    /// linear values of the frame that only a node inside the handled body
-    /// binds (a clause that a callee runs there binds a value of the site).
-    /// The chain acquires them after the call of the handled body.
+    /// linear values of the frame that a node inside the handled body
+    /// binds (a clause that a callee runs there binds a value of the site,
+    /// or the handled body gives the value a new value). The chain
+    /// acquires them after the call of the handled body. A value that the
+    /// `handle` moves into the handled body stays here only if the site
+    /// gets it back: it is live at a stop of an abort inside the handled
+    /// body, or at the end of the handled body ([`prune_lifts`]).
     lifts: BTreeMap<usize, Vec<usize>>,
 }
 
@@ -1242,21 +1246,23 @@ fn one_body(
             match home.get(&v) {
                 Some(&h) if h != fi && made_here.contains(&v) && fs.inside(fi, h) => {
                     // A value of a frame around that a node of this handled
-                    // body only binds (no move, no end): the frame around
-                    // gets the value at the `handle` of the handled body
-                    // inside it. If the check fails on the mirror, the body
-                    // is out with the reason of before.
+                    // body binds: the frame around gets the value at the
+                    // `handle` of the handled body inside it. The value is
+                    // a variable of the frame around, so an abort that a
+                    // clause stops does not unwind it, and it can be live
+                    // after the `handle`. A node of the handled body can
+                    // also end the value (a clause that the node runs moves
+                    // it, or an abort past the function unwinds it): the
+                    // value has no slot in the handled body, so the
+                    // validation (`eff_refines`) needs that no rule of the
+                    // facts holds for it at that node (`spec_direct`). If
+                    // the check or the validation fails on the mirror, the
+                    // body is out with the reason of before.
                     // Only empty values: the frame around needs no value at
                     // the `handle`.
                     if !live_here.contains(&v) {
                         relaxed.get_or_insert(HANDLED);
                         continue;
-                    }
-                    let ends = f.moved_at.iter().chain(&f.unwound_at).any(|&(x, n)| {
-                        x.index() == v && fs.at(n.index()).is_some_and(|g| fs.inside(g, fi))
-                    });
-                    if ends {
-                        return Err(HANDLED);
                     }
                     let mut g = fi;
                     while let Some(fr) = fs.list.get(g) {
@@ -1497,10 +1503,11 @@ fn one_body(
         }
         // A linear value that ends at a node of the body with no move
         // (`unwound_at`): the runs of the clauses at the node move it and
-        // give the variable an empty value (`factgen::handlers`, `Settle`).
-        // The chain consumes the value after the abort point of the node.
-        // If the check fails on the mirror, the body is out with the reason
-        // of before. On an abort path, the body stays out.
+        // give the variable an empty value (`factgen::handlers`, `Settle`)
+        // before each abort there. The call at the abort point of the node
+        // takes the live value, and its callee consumes it before it
+        // aborts. If the check fails on the mirror, the body is out with
+        // the reason of before. On an abort path, the body stays out.
         if at(&ix.unwound, n).iter().any(|v| slot_of.contains_key(v)) {
             if flag(&cfg.abort, n) {
                 return Err(UNWOUND);
@@ -1641,12 +1648,46 @@ fn one_body(
             fr.env = env;
         }
     }
-    let (lives, extras): (Vec<_>, Vec<_>) = (0..nf).map(|fi| frame_flow(ix, &fs, fi, cfg)).unzip();
+    let lives: Vec<FrameLive> = (0..nf).map(|fi| frame_flow(ix, &fs, fi, cfg).0).collect();
     // A value of the site that the handled body takes stays in the frame of
     // the site until the move: an abort that a clause stops before the move
     // leaves it live after the `handle`. The mirror moves it at the
-    // `handle`, so it would unwind it: the body is out.
-    kept_by_stop(ix, &fs, &ups, &lives, cfg)?;
+    // `handle`, so it unwinds it at the stop (the checker also needs `on
+    // abort` for it there). The frame around the handled body of the site
+    // then acquires the value after the call of that handled body
+    // (`Frame::lifts`), as it does for a value that a clause binds. That
+    // frame must have a slot for the value: the frame of the value, or a
+    // handled body between them that takes it. The check of the mirror
+    // decides; if it fails, the body is out with this reason.
+    let kept = kept_by_stop(ix, &fs, &ups, &lives, cfg);
+    for &(_, z, v) in &kept {
+        let (p, main) = lift_at(&fs, cfg, z).ok_or(KEPT)?;
+        let row = fs
+            .list
+            .get_mut(p)
+            .filter(|fr| fr.slot_of.contains_key(&v))
+            .ok_or(KEPT)?
+            .lifts
+            .entry(main)
+            .or_default();
+        if !row.contains(&v) {
+            row.push(v);
+        }
+    }
+    prune_lifts(ix, &mut fs, &kept, &lives, cfg);
+    let (lives, extras): (Vec<_>, Vec<_>) = (0..nf).map(|fi| frame_flow(ix, &fs, fi, cfg)).unzip();
+    for &(_, z, v) in &kept_by_stop(ix, &fs, &ups, &lives, cfg) {
+        let (p, main) = lift_at(&fs, cfg, z).ok_or(KEPT)?;
+        let lifted = fs
+            .list
+            .get(p)
+            .and_then(|fr| fr.lifts.get(&main))
+            .is_some_and(|l| l.contains(&v));
+        if !lifted {
+            return Err(KEPT);
+        }
+        relaxed = Some(KEPT);
+    }
     // The blocks: the body, then a `handle` block and a body block for
     // each handled body.
     let toks = tokens(f, ix, &fs, body, kvar);
@@ -1864,25 +1905,34 @@ const INTO_BLOCK: Out = "a linear value with no on abort that moves where a task
 /// suspension of a node of the mirror reaches.
 const SPARED: Out = "a value that a local handler spares";
 
-/// Checks that no value that a `handle` moves into its handled body
-/// (`params`) is live at a node inside the handled body where the clause
-/// of a [`Site`] around it can stop an abort, before the move. For each
-/// such node, the check looks at each frame from the frame of the node up
-/// to the frame of the site: before the node (or before the `handle` that
-/// leads to it), the values that the frame took from its site and that
-/// the node does not end.
+/// The reason of a body where a value that a `handle` moves into its
+/// handled body is live at a node where a clause of a [`Site`] around it
+/// can stop an abort, before the move, and the site does not get the value
+/// back after the `handle`.
+const KEPT: Out = "a value of the site that a stopped abort keeps";
+
+/// The values that a `handle` moves into its handled body (`params`) and
+/// that are live at a node inside the handled body where the clause of a
+/// [`Site`] around it can stop an abort, before the move: each as the frame
+/// that has the value as a parameter, the frame of the handled body of the
+/// site (the stop gives the value to the frame around it) and the
+/// variable. For each such node, the search looks at each frame from the
+/// frame of the node up to the frame of the site: before the node (or
+/// before the `handle` that leads to it), the values that the frame took
+/// from its site and that the node does not end.
 fn kept_by_stop(
     ix: &Index,
     fs: &Frames,
     ups: &BTreeMap<usize, BTreeSet<Tok>>,
     lives: &[FrameLive],
     cfg: &Cfg,
-) -> Result<(), Out> {
+) -> BTreeSet<(usize, usize, usize)> {
     let pos = |fi: usize, n: usize| {
         fs.list
             .get(fi)
             .and_then(|fr| fr.nodes.iter().position(|&m| m == n))
     };
+    let mut out = BTreeSet::new();
     for (&n, toks) in ups {
         for t in toks {
             let Tok::Local(s) = *t else { continue };
@@ -1891,6 +1941,8 @@ fn kept_by_stop(
             // The frame that the loop comes from: its `handle` moves its
             // `params` at `m`.
             let mut from: Option<usize> = None;
+            // The values that the frames take, until the frame of the site.
+            let mut found: Vec<(usize, usize)> = Vec::new();
             while let Some(fr) = fs.list.get(y) {
                 let taken = from
                     .and_then(|c| fs.list.get(c))
@@ -1905,11 +1957,15 @@ fn kept_by_stop(
                             && (at(&ix.moved, n).contains(v) && !at(&ix.rest, n).contains(v)
                                 || at(&ix.unwound, n).contains(v));
                         if live && !ends && !taken.contains(v) {
-                            return Err("a value of the site that a stopped abort keeps");
+                            found.push((y, *v));
                         }
                     }
                 }
                 if fr.site == Some(s) || y == 0 {
+                    // A stop to a site out of the frames of the body: the
+                    // frame 0 stands for it, and the value is out.
+                    let z = if fr.site == Some(s) { y } else { 0 };
+                    out.extend(found.iter().map(|&(x, v)| (x, z, v)));
                     break;
                 }
                 m = fr.site.and_then(|x| cfg.sites.get(x)).map_or(m, |x| x.main);
@@ -1918,7 +1974,76 @@ fn kept_by_stop(
             }
         }
     }
-    Ok(())
+    out
+}
+
+/// Removes from `Frame::lifts` each value that the handled body has as a
+/// parameter (the `handle` moves it) when the site does not get it back:
+/// no stop to the site of the handled body keeps the value (`kept`), and it
+/// is not live at the end of the handled body.
+fn prune_lifts(
+    ix: &Index,
+    fs: &mut Frames,
+    kept: &BTreeSet<(usize, usize, usize)>,
+    lives: &[FrameLive],
+    cfg: &Cfg,
+) {
+    let mut gone: Vec<(usize, usize, usize)> = Vec::new();
+    for (h, fr) in fs.list.iter().enumerate() {
+        for (&main, vs) in &fr.lifts {
+            // The handled body whose `handle` is at `main`.
+            let Some(g) = (1..fs.list.len()).find(|&g| {
+                fs.list.get(g).is_some_and(|x| {
+                    x.parent == h
+                        && x.site.and_then(|s| cfg.sites.get(s)).map(|s| s.main) == Some(main)
+                })
+            }) else {
+                continue;
+            };
+            let Some(body) = fs.list.get(g) else { continue };
+            for &v in vs {
+                let Some(&slot) = body.slot_of.get(&v).filter(|_| body.params.contains(&v)) else {
+                    continue;
+                };
+                let by_stop = kept.iter().any(|&(_, z, x)| x == v && z == g);
+                let at_end = body.nodes.iter().enumerate().any(|(i, &n)| {
+                    let exit = body.succ.get(i).is_none_or(Vec::is_empty)
+                        && body.returns.get(i).copied().unwrap_or(false);
+                    let live = lives
+                        .get(g)
+                        .and_then(|l| l.get(i))
+                        .and_then(|r| r.get(slot))
+                        .copied()
+                        .unwrap_or(false);
+                    exit && live_after(ix, n, v, live)
+                });
+                if !by_stop && !at_end {
+                    gone.push((h, main, v));
+                }
+            }
+        }
+    }
+    for &(h, main, v) in &gone {
+        if let Some(l) = fs.list.get_mut(h).and_then(|fr| fr.lifts.get_mut(&main)) {
+            l.retain(|&x| x != v);
+        }
+    }
+}
+
+/// The frame around the handled body of frame `z` and the node of its
+/// `handle`: where the site acquires a value that it gets back.
+fn lift_at(fs: &Frames, cfg: &Cfg, z: usize) -> Option<(usize, usize)> {
+    let fr = fs.list.get(z).filter(|_| z != 0)?;
+    Some((fr.parent, cfg.sites.get(fr.site?)?.main))
+}
+
+/// Variable `v` is live after node `p`: `p` makes it live, or it is live
+/// before `p` (`live`) and `p` does not end it.
+fn live_after(ix: &Index, p: usize, v: usize, live: bool) -> bool {
+    let made = (at(&ix.rebound, p).contains(&v) && !at(&ix.empty, p).contains(&v))
+        || at(&ix.overwrites, p).contains(&v);
+    let ends = at(&ix.moved, p).contains(&v) && !at(&ix.rest, p).contains(&v);
+    made || (live && !ends && !at(&ix.unwound, p).contains(&v))
 }
 
 /// The live slots before each node of frame `fi` of `fs`
@@ -1968,10 +2093,15 @@ fn frame_flow(ix: &Index, fs: &Frames, fi: usize, cfg: &Cfg) -> (FrameLive, Fram
         }
     }
     // The values that the frame gets at the `handle` of a handled body.
+    // The frame gets such a value after the call of the handled body, so
+    // the value is live after the node also if the `handle` moves it.
     let mut made = extra.clone();
     for (i, &n) in fr.nodes.iter().enumerate() {
         if let (Some(x), Some(l)) = (made.get_mut(i), fr.lifts.get(&n)) {
             x.extend(l.iter().copied());
+            if let Some(g) = gone.get_mut(i) {
+                g.retain(|s| !l.iter().any(|v| fr.slot_of.get(v) == Some(s)));
+            }
         }
     }
     (live_frame(ix, fr, fi != 0, &gone, &made), extra)
@@ -2145,6 +2275,9 @@ fn build_frame(
             return Err("a resume that starts a task");
         }
         let pre = extra.get(i).map_or(&[][..], Vec::as_slice);
+        // The slots that the call of the node takes with no move of the
+        // facts (`unwound_at`).
+        let mut taken: BTreeSet<usize> = BTreeSet::new();
         // A linear `once` value that the frame holds across a `multi` node
         // (`live_across_multi` of the checker) is live at a suspension
         // point that can copy the frame (`spec_lin_copy_ok`). The multi
@@ -2228,7 +2361,24 @@ fn build_frame(
             }
             resume_ups.extend(caps_up.iter().filter_map(|&t| cap_of(t)));
         } else if !caps_up.is_empty() || !ev.ends.is_empty() {
-            let call = b.call_stub(&caps_up, &ev.ends, &on_abort, &cap_of, cancel)?;
+            // A live value that the node ends with no move (`unwound_at`):
+            // the runs at the node end it before each abort there, so the
+            // call takes it (`abort_unhandled` does not hold for it).
+            let mut moves = ev.ends.clone();
+            if !caps_up.is_empty() {
+                let here = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+                for (&v, &s) in &fr.slot_of {
+                    if at(&ix.unwound, n).contains(&v)
+                        && !pre.contains(&v)
+                        && !moves.contains(&s)
+                        && here.lin.get(s).copied().flatten().is_some()
+                    {
+                        moves.push(s);
+                        taken.insert(s);
+                    }
+                }
+            }
+            let call = b.call_stub(&caps_up, &moves, &on_abort, &cap_of, cancel)?;
             copy(
                 &mut chain,
                 call,
@@ -2239,13 +2389,14 @@ fn build_frame(
         // consumed and acquired again (a value that is not live: consumed
         // only). The model then needs a live value for the use
         // (`weft_verified::eff_refine::spec_lin_use_ok`).
-        // A live value that the node ends with no move (`unwound_at`) is
-        // consumed after the abort point of the node, and not acquired
-        // again.
+        // A live value that the node ends with no move (`unwound_at`) and
+        // that the call of the node does not take is consumed, and not
+        // acquired again.
         for (&v, &s) in &fr.slot_of {
             let unwound = at(&ix.unwound, n).contains(&v);
             let used = at(&ix.uses, n).contains(&v);
-            if !(used || unwound) || pre.contains(&v) || ev.ends.contains(&s) {
+            if !(used || unwound) || pre.contains(&v) || ev.ends.contains(&s) || taken.contains(&s)
+            {
                 continue;
             }
             let live = ann.lin.get(s).copied().flatten();
@@ -2263,6 +2414,15 @@ fn build_frame(
         }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
+            // A value that the `handle` moves into the handled body with no
+            // value (the site acquires it first, so the handled body needs
+            // its end): a new value of the handled body ends it first.
+            if fi != 0 && s < fr.params.len() {
+                let here = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+                if here.lin.get(s).copied().flatten().is_some() {
+                    chain.push(EffInstr::Consume { slot: s });
+                }
+            }
             chain.push(EffInstr::Acquire {
                 slot: s,
                 on_abort: oa,
@@ -2348,6 +2508,24 @@ fn build_frame(
                 for (&v, &s) in &fr.slot_of {
                     let live = end.lin.get(s).copied().flatten().is_some();
                     if live && back.contains(&v) {
+                        chain.push(EffInstr::Consume { slot: s });
+                    }
+                }
+            } else {
+                // A value that the `handle` moved into the handled body and
+                // that the site gets back after the `handle`
+                // (`Frame::lifts`): the value goes back to the site at the
+                // end. The site acquires it after the call.
+                let main = fr.site.and_then(|x| cfg.sites.get(x)).map(|x| x.main);
+                let lifted = main
+                    .and_then(|m| fs.list.get(fr.parent).and_then(|p| p.lifts.get(&m)))
+                    .map_or(&[][..], Vec::as_slice);
+                let end = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+                for v in &fr.params {
+                    let Some(&s) = fr.slot_of.get(v) else {
+                        continue;
+                    };
+                    if lifted.contains(v) && end.lin.get(s).copied().flatten().is_some() {
                         chain.push(EffInstr::Consume { slot: s });
                     }
                 }

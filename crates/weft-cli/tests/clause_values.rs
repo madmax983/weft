@@ -7,7 +7,10 @@
 //! one branch, a new value with no move, no change, a read), how the
 //! callee runs the clauses (one clause once, zero times or once, two times
 //! in a row, in a loop; two clauses on two branches, or one after the
-//! other; a callee that performs and then fails or stops; a callee that
+//! other; a callee that performs and then fails or stops, that performs
+//! on one branch and then fails, or that fails
+//! between two performs, also where a call of one or two levels makes the
+//! first perform; a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -21,6 +24,10 @@
 //! have a checker error (soundness). The test prints the count of programs
 //! that the checker rejects and that the oracle runs with no fault (false
 //! positives): that count need not be 0.
+//!
+//! The test also makes the cases of `KEPT_BODIES`: the handled body itself
+//! gives `t` a new value and moves it, with an abort point that a clause
+//! stops (`kept_cases`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
@@ -55,8 +62,16 @@ effect Stop { fn stop() }
 fn once_fail() / One, fail { solo(); fail(\"x\") }
 fn twice_fail() / One, fail { solo(); solo(); fail(\"x\") }
 fn maybe_fail(c: bool) / One, fail { solo(); if c { fail(\"x\") } }
+fn skip_fail(c: bool) / One, fail { if c { solo() }; fail(\"x\") }
 fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
 fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
+fn mid_fail(c: bool) / Ops, fail { one(); if c { fail(\"x\") }; two() }
+fn seq2_fail() / Ops, fail { one(); two(); two(); fail(\"x\") }
+fn first_op() / Ops { one() }
+fn first_op2() / Ops { first_op() }
+fn call_mid(c: bool) / Ops, fail { first_op(); if c { fail(\"x\") }; two() }
+fn call_mid2(c: bool) / Ops, fail { first_op2(); if c { fail(\"x\") }; two() }
+fn both_call_fail() / Ops, fail { both(); fail(\"x\") }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -77,6 +92,8 @@ linear struct Raw { id: u64 }
 fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
 fn raw(n: u64) -> Raw { Raw { id: n } }
 fn peek_raw(o: &Option<Raw>) -> bool { match o { Some(x) => true, None => false } }
+fn fail_if(c: bool) / fail { if c { fail(\"x\") } }
+fn stop_if(c: bool) / Stop { if c { stop() } }
 ";
 
 /// The value of `t` before the `handle`.
@@ -113,10 +130,11 @@ const BODIES: [(&str, &str); 7] = [
 /// fails, or an outer clause does not resume), or perform in a body in its
 /// body (a handled body, a clause, a scope), or perform one operation and
 /// run a function value that performs the other. The last field is the frame of
-/// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it, a
+/// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it (its
+/// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 27] = [
+const CALLEES: [(&str, usize, &str, Wrap); 40] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -126,10 +144,23 @@ const CALLEES: [(&str, usize, &str, Wrap); 27] = [
     ("oncefail", 1, "once_fail()", Wrap::FailIn),
     ("twicefail", 1, "twice_fail()", Wrap::FailIn),
     ("maybefail", 1, "maybe_fail(c)", Wrap::FailIn),
+    ("maybefailout", 1, "maybe_fail(c)", Wrap::FailOut),
+    ("skipfailout", 1, "skip_fail(c)", Wrap::FailOut),
     ("seqfail", 2, "both_fail()", Wrap::FailIn),
     ("oncefailout", 1, "once_fail()", Wrap::FailOut),
     ("twicefailout", 1, "twice_fail()", Wrap::FailOut),
     ("seqfailout", 2, "both_fail()", Wrap::FailOut),
+    ("seqfailpeek", 2, "both_fail()", Wrap::FailPeek),
+    ("midfail", 2, "mid_fail(c)", Wrap::FailIn),
+    ("midfailout", 2, "mid_fail(c)", Wrap::FailOut),
+    ("seq2fail", 2, "seq2_fail()", Wrap::FailIn),
+    ("seq2failout", 2, "seq2_fail()", Wrap::FailOut),
+    ("callmid", 2, "call_mid(c)", Wrap::FailIn),
+    ("callmidout", 2, "call_mid(c)", Wrap::FailOut),
+    ("callmid2", 2, "call_mid2(c)", Wrap::FailIn),
+    ("callmid2out", 2, "call_mid2(c)", Wrap::FailOut),
+    ("seqcallfail", 2, "both_call_fail()", Wrap::FailIn),
+    ("seqcallfailout", 2, "both_call_fail()", Wrap::FailOut),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),
@@ -159,6 +190,9 @@ enum Wrap {
     Plain,
     /// A handler of `Fail` in `case`, around the `handle`.
     FailIn,
+    /// A handler of `Fail` in `case`, around the `handle`, whose clause
+    /// reads `t`.
+    FailPeek,
     /// `case` can fail: `main` handles `Fail`.
     FailOut,
     /// A handler of `Stop` with no resume, around the `handle`.
@@ -210,6 +244,12 @@ fn case(
         Wrap::FailIn => (
             "",
             format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{\n    {inner}\n    }}"),
+        ),
+        Wrap::FailPeek => (
+            "",
+            format!(
+                "handle Fail {{ fn fail(m) {{ print(peek(&t)) }} }} in {{\n    {inner}\n    }}"
+            ),
         ),
         Wrap::FailOut => (" / fail", inner),
         Wrap::Stop => (
@@ -286,6 +326,99 @@ fn cases() -> Vec<Case> {
                             runs: runs.clone(),
                         });
                     }
+                }
+            }
+        }
+    }
+    out.extend(kept_cases());
+    out
+}
+
+/// The cases where the handled body itself (not a clause) gives `t` a new
+/// value and moves it, with an abort point that a clause can stop: the
+/// name, the value of `t` before the `handle` and the code of the handled
+/// body. `STOP` is the abort point that a clause stops, and `PAST` an abort
+/// point that leaves the function (only in the cases with a `Stop` handler).
+const KEPT_BODIES: [(&str, &str, &str); 5] = [
+    // `t` is live at the stop.
+    (
+        "live",
+        "none",
+        "t = Some(begin(2)); STOP; PAST; eat(t); t = None",
+    ),
+    // `t` is empty again before the stop.
+    (
+        "gone",
+        "none",
+        "t = Some(begin(2)); eat(t); t = None; STOP; PAST",
+    ),
+    // `t` is moved before the stop.
+    (
+        "moved",
+        "none",
+        "t = Some(begin(2)); eat(t); STOP; PAST; t = None",
+    ),
+    // `t` is live before the `handle`, and live at the stop and at the end.
+    ("renew", "live", "eat(t); t = Some(begin(2)); STOP; PAST"),
+    // `t` is live before the `handle` and at the stop, and the handled body
+    // moves it after the stop.
+    ("pre", "live", "STOP; PAST; eat(t); t = None"),
+];
+
+/// The cases of [`KEPT_BODIES`]: a handler of `Fail` that stops the abort
+/// of `fail_if(c)` (`in`), or a handler of `Stop` that stops the abort of
+/// `stop_if(c)`, with an abort of `fail_if(d)` past the function (`past`:
+/// `main` handles it). The site consumes `t` after the `handle`, or leaves
+/// it. Each case also runs with `Raw`, a type with no `on abort`.
+fn kept_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (bname, init, body) in KEPT_BODIES {
+        for past in [false, true] {
+            for (aname, after) in [("consume", "eat(t)"), ("leave", "")] {
+                for raw in [false, true] {
+                    let (wrap, row, handled) = if past {
+                        let b = body
+                            .replace("STOP", "stop_if(c)")
+                            .replace("PAST", "fail_if(d)");
+                        (
+                            Wrap::FailOut,
+                            " / fail",
+                            format!("handle Stop {{ fn stop() {{ print(1) }} }} in {{ {b} }}"),
+                        )
+                    } else {
+                        let b = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
+                        (
+                            Wrap::Plain,
+                            "",
+                            format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ {b} }}"),
+                        )
+                    };
+                    let init = if init == "live" {
+                        "let t = Some(begin(1))"
+                    } else {
+                        "let t: Option<Tx> = None"
+                    };
+                    let code = format!(
+                        "fn case(c: bool, d: bool){row} {{\n    {init}\n    {handled}\n    {after}\n}}\n"
+                    );
+                    let mut runs = Vec::new();
+                    for c in [true, false] {
+                        for d in [true, false] {
+                            if past || d {
+                                runs.push((c, d));
+                            }
+                        }
+                    }
+                    out.push(Case {
+                        name: format!(
+                            "kept{}_{bname}_{}_{aname}",
+                            if raw { "raw" } else { "" },
+                            if past { "past" } else { "in" }
+                        ),
+                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        wrap,
+                        runs,
+                    });
                 }
             }
         }
@@ -417,7 +550,10 @@ fn each_fault_of_a_clause_value_is_an_error() {
 /// `seqfail` cases where the clause of `one` gives `t` a new value and the
 /// clause of `two` gives it an empty value, in a handled body that a
 /// clause of `Fail` stops (a linear value of a handled body and its site).
-const GAP_BODIES: usize = 2;
+/// The glue then let the site acquire such a value after the `handle` also
+/// when a node of the handled body ends it. The validation checks each
+/// node of the handled body, and the count is 0.
+const GAP_BODIES: usize = 0;
 
 /// The proof coverage of the cases: each body with no proof whose function
 /// the checker accepts is in the gap. The count must not grow.
@@ -486,8 +622,9 @@ fn the_proof_gap_of_the_clause_values_does_not_grow() {
     for (r, n) in &top {
         eprintln!("  {n:5} {r}");
     }
-    assert!(
-        gap <= GAP_BODIES,
+    // The gap is empty. (`<=` with a floor of 0 is `==`.)
+    assert_eq!(
+        gap, GAP_BODIES,
         "the soundness gap of the clause values grows: {gap}, at most {GAP_BODIES}"
     );
 }

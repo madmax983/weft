@@ -78,6 +78,9 @@ pub struct SiteCount {
     /// The node performs the effect on each path before it can abort
     /// (`Summary::perform_early`).
     pub early: bool,
+    /// The node performs the effect two times or more on each path before
+    /// it can abort (`Summary::perform_twice_early`).
+    pub twice_early: bool,
     /// The order of the operations. `None`: each operation can lead and
     /// follow.
     pub order: Option<super::summary::OpOrder>,
@@ -97,6 +100,7 @@ impl SiteCount {
             sure: true,
             twice: false,
             early: true,
+            twice_early: false,
             order: Some(super::summary::OpOrder {
                 first: [op].into(),
                 lead: BTreeSet::new(),
@@ -115,6 +119,7 @@ impl SiteCount {
         self.sure = self.sure && other.sure;
         self.twice = false;
         self.early = false;
+        self.twice_early = false;
         self.order = match (&self.order, &other.order) {
             (Some(a), Some(b)) => Some(a.both(b)),
             _ => None,
@@ -288,6 +293,17 @@ pub struct Handlers {
     /// abort no clause of the handler ran: a value of the site that a
     /// clause moves is still live there (`project`).
     pub early_aborts: BTreeSet<(weft_facts::NodeId, HandlerId)>,
+    /// The `Main` nodes of calls whose aborts each come after the runs at
+    /// their `Ret` node (`factgen::handlers::ret_aborts`,
+    /// `Summary::perform_twice_early`). The `Main` node cannot abort: a run
+    /// there gives it no `may_abort` (`project`).
+    pub ret_aborts: BTreeSet<weft_facts::NodeId>,
+    /// For a call node and a handler with a clause that can end with no
+    /// resume: the `AbortValue` node of the abort to the handler. The clause
+    /// runs at the call node, but it runs after the other runs there, so
+    /// its uses of the values of the site are uses at that node too
+    /// (`project`).
+    pub land_uses: BTreeMap<(weft_facts::NodeId, HandlerId), weft_facts::NodeId>,
     /// The nodes of [`Self::cap_performs`] whose capture is a capture of a
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].

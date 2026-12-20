@@ -152,8 +152,12 @@ use weft_sema::Options;
 /// return brought in 28 more. Its cases of new values at a run node and of
 /// code of a clause after its `resume` brought in 20 more. Its cases of a
 /// clause that gives `t` an empty value or a new value of a value that was
-/// `None` or moved brought in 8 more.
-const BORROWING_BODIES: usize = 5172;
+/// `None` or moved brought in 8 more. The abort from `Ret` of a call whose
+/// callee fails after the runs, and its cases of program 273, brought in
+/// 12 more, and the callees of its case of a perform in a call 6 more.
+/// The abort rule that reads `unwound_at` (W0602), and its cases of
+/// program 273, brought in 9 more.
+const BORROWING_BODIES: usize = 5199;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -200,8 +204,12 @@ const BORROWING_BODIES: usize = 5172;
 /// frame around that a handled body only binds, and an edge that acquires
 /// a value that is live at the join on another path brought in 4 more, and
 /// the cases of program 273 of a clause that gives `t` an empty value or a
-/// new value of a value that was `None` or moved 8 more.
-const EFFECTS_BODIES: usize = 5372;
+/// new value of a value that was `None` or moved 8 more. The abort from
+/// `Ret` of a call whose callee fails after the runs, and its cases of
+/// program 273, brought in 9 more, and the callees of its case of a
+/// perform in a call 5 more. The abort rule that reads `unwound_at`
+/// (W0602), and its cases of program 273, brought in 8 more.
+const EFFECTS_BODIES: usize = 5394;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -302,8 +310,12 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The end of a value with no move at a node of the normal path and the
 /// other changes of the effects mirror brought in 4 more, and the cases of
 /// program 273 of a clause that gives `t` an empty value or a new value of
-/// a value that was `None` or moved 8 more (as for `EFFECTS_BODIES`).
-const PROVED_BODIES: usize = 4893;
+/// a value that was `None` or moved 8 more (as for `EFFECTS_BODIES`). The
+/// abort from `Ret` of a call whose callee fails after the runs, and its
+/// cases of program 273, brought in 9 more, and the callees of its case of
+/// a perform in a call 5 more. The abort rule that reads `unwound_at`
+/// (W0602), and its cases of program 273, brought in 8 more.
+const PROVED_BODIES: usize = 4915;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -362,8 +374,11 @@ const PROVED_BODIES: usize = 4893;
 /// return, and four more of its cases of new values at a run node and of
 /// code of a clause after its `resume`, and four more of its cases of a
 /// clause that gives `t` an empty value or a new value of a value that was
-/// `None` or moved).
-const PROVED_FUNCTIONS: usize = 2419;
+/// `None` or moved), and two more of the clean cases of program 273 of an
+/// abort from `Ret` of a call whose callee fails after the runs, and the
+/// two callees of its case of a perform in a call, and the two clean cases
+/// of program 273 of the abort rule that reads `unwound_at` (W0602).
+const PROVED_FUNCTIONS: usize = 2425;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

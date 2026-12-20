@@ -1470,25 +1470,27 @@ fn run() {
 }
 ";
 
-/// The clause of `one` gives `t` a new value, and the clause of `two`
-/// gives it an empty value, in a handled body that a clause of `Fail`
-/// stops. The value is live and ends in the handled body, and the abort to
-/// the clause of `Fail` can keep it live after the `handle`: the body is
-/// out of the effects fragment.
+/// `t` has no value before the two `handle`s. The handled body of each
+/// `handle` gives it a new value, and a clause of `Fail` can stop each
+/// body. The value is a value of two handled bodies side by side, and the
+/// abort to a clause of `Fail` can keep it live after each `handle`: the
+/// body is out of the effects fragment.
 const SHARE: &str = "linear struct Tx { id: u64 }
     on abort = rollback
 fn rollback(tx: Tx) { let Tx(i) = tx }
 fn begin() -> Tx { Tx { id: 1 } }
 fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
-effect Ops { fn one(), fn two() }
-fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
-fn run() {
-    let t: Option<Tx> = None
+fn maybe(c: bool) / fail { if c { fail(\"x\") } }
+fn run(c: bool) {
+    let t: Option<Tx>
     handle Fail { fn fail(m) { print(m) } } in {
-        handle Ops {
-            fn one() { eat(t); t = Some(begin()); resume(()) }
-            fn two() { eat(t); t = None; resume(()) }
-        } in { both_fail() }
+        t = Some(begin())
+        maybe(c)
+    }
+    handle Fail { fn fail(m) { print(m) } } in {
+        eat(t)
+        t = Some(begin())
+        maybe(c)
     }
     eat(t)
 }
@@ -1681,7 +1683,7 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `run`: unproved: 3 of 4 bodies (borrowing 4, effects 3); body 0: effects: a linear value of a handled body and its site"
+            "proof: `run`: unproved: 2 of 3 bodies (borrowing 3, effects 2); body 0: effects: a linear value of a handled body and its site"
         ),
         "{}",
         out.text

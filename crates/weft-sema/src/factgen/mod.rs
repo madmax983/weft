@@ -3216,6 +3216,8 @@ fn merge_handlers(
     into.repeat_runs.append(&mut from.repeat_runs);
     into.certain_runs.append(&mut from.certain_runs);
     into.early_aborts.append(&mut from.early_aborts);
+    into.ret_aborts.append(&mut from.ret_aborts);
+    into.land_uses.append(&mut from.land_uses);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);

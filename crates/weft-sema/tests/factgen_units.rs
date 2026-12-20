@@ -1472,6 +1472,10 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 "releases_at",
                 "performs_at",
                 "may_abort",
+                // A clause that runs at `Ret` (an operation that follows)
+                // ends a value of the site and gives it an empty value
+                // (`factgen::handlers::Settle`, track P), as at `Main`.
+                "unwound_at",
             ],
             &[],
         ),
