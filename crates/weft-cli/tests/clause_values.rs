@@ -10,7 +10,11 @@
 //! other; a callee that performs and then fails or stops, that performs
 //! on one branch and then fails, or that fails
 //! between two performs, also where a call of one or two levels makes the
-//! first perform; a callee that
+//! first perform; a callee that performs three times in a row and then
+//! fails or can fail before the third perform, also where a call of one or
+//! two levels makes the first performs; the same where the first perform
+//! can be of an operation that a handler outside the handler of the case
+//! serves (`Tri`, `tres`); a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -67,11 +71,26 @@ fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
 fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
 fn mid_fail(c: bool) / Ops, fail { one(); if c { fail(\"x\") }; two() }
 fn seq2_fail() / Ops, fail { one(); two(); two(); fail(\"x\") }
+fn seq2() / Ops { one(); two(); two() }
+fn seq3_fail() / Ops, fail { one(); two(); one(); fail(\"x\") }
+fn seq2_mid_fail(c: bool) / Ops, fail { one(); two(); if c { fail(\"x\") }; two() }
 fn first_op() / Ops { one() }
 fn first_op2() / Ops { first_op() }
 fn call_mid(c: bool) / Ops, fail { first_op(); if c { fail(\"x\") }; two() }
 fn call_mid2(c: bool) / Ops, fail { first_op2(); if c { fail(\"x\") }; two() }
 fn both_call_fail() / Ops, fail { both(); fail(\"x\") }
+fn seq2_call_fail() / Ops, fail { both(); two(); fail(\"x\") }
+fn seq2_call2_fail() / Ops, fail { first_op2(); two(); two(); fail(\"x\") }
+effect Tri { fn uno(), fn duo(), fn tres() }
+fn tri2(c: bool) / Tri { if c { uno() } else { tres() }; duo(); duo() }
+fn tri_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; duo(); duo(); fail(\"x\") }
+fn tri_first(c: bool) / Tri { if c { uno() } else { tres() } }
+fn tri_first2(c: bool) / Tri { tri_first(c) }
+fn tri_call_fail(c: bool) / Tri, fail { tri_first(c); duo(); duo(); fail(\"x\") }
+fn tri_call2_fail(c: bool) / Tri, fail { tri_first2(c); duo(); duo(); fail(\"x\") }
+fn tri_one_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; fail(\"x\") }
+fn tri_split(c: bool) / Tri { if c { uno(); tres() } else { uno(); duo() } }
+fn tri_split_fail(c: bool) / Tri, fail { tri_split(c); fail(\"x\") }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -134,7 +153,7 @@ const BODIES: [(&str, &str); 7] = [
 /// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 40] = [
+const CALLEES: [(&str, usize, &str, Wrap); 60] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -155,12 +174,32 @@ const CALLEES: [(&str, usize, &str, Wrap); 40] = [
     ("midfailout", 2, "mid_fail(c)", Wrap::FailOut),
     ("seq2fail", 2, "seq2_fail()", Wrap::FailIn),
     ("seq2failout", 2, "seq2_fail()", Wrap::FailOut),
+    ("seq2failpeek", 2, "seq2_fail()", Wrap::FailPeek),
+    ("seq2", 2, "seq2()", Wrap::Plain),
+    ("seq3fail", 2, "seq3_fail()", Wrap::FailIn),
+    ("seq3failout", 2, "seq3_fail()", Wrap::FailOut),
+    ("seq2midfailout", 2, "seq2_mid_fail(c)", Wrap::FailOut),
     ("callmid", 2, "call_mid(c)", Wrap::FailIn),
     ("callmidout", 2, "call_mid(c)", Wrap::FailOut),
     ("callmid2", 2, "call_mid2(c)", Wrap::FailIn),
     ("callmid2out", 2, "call_mid2(c)", Wrap::FailOut),
     ("seqcallfail", 2, "both_call_fail()", Wrap::FailIn),
     ("seqcallfailout", 2, "both_call_fail()", Wrap::FailOut),
+    ("seq2callfail", 2, "seq2_call_fail()", Wrap::FailIn),
+    ("seq2callfailout", 2, "seq2_call_fail()", Wrap::FailOut),
+    ("seq2call2failout", 2, "seq2_call2_fail()", Wrap::FailOut),
+    ("tri2", 2, "tri2(c)", Wrap::Plain),
+    ("trifail", 2, "tri_fail(c)", Wrap::FailIn),
+    ("trifailout", 2, "tri_fail(c)", Wrap::FailOut),
+    ("tricallfail", 2, "tri_call_fail(c)", Wrap::FailIn),
+    ("tricallfailout", 2, "tri_call_fail(c)", Wrap::FailOut),
+    ("tricall2fail", 2, "tri_call2_fail(c)", Wrap::FailIn),
+    ("tricall2failout", 2, "tri_call2_fail(c)", Wrap::FailOut),
+    ("trifailpeek", 2, "tri_fail(c)", Wrap::FailPeek),
+    ("trionefail", 2, "tri_one_fail(c)", Wrap::FailIn),
+    ("trionefailout", 2, "tri_one_fail(c)", Wrap::FailOut),
+    ("trisplit", 2, "tri_split(c)", Wrap::Plain),
+    ("trisplitfailout", 2, "tri_split_fail(c)", Wrap::FailOut),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),
@@ -215,6 +254,9 @@ const AFTERS: [(&str, &str, &str); 3] = [
 
 struct Case {
     name: String,
+    /// The shape of the case for the histogram of the false positives: the
+    /// callee (or `kept`), with `raw` for a value of `Raw`.
+    shape: String,
     src: String,
     wrap: Wrap,
     /// The values of `(c, d)` for each run of the oracle.
@@ -237,8 +279,30 @@ fn case(
         ),
         _ => unreachable!(),
     };
-    let eff = if bodies.len() == 1 { "One" } else { "Ops" };
+    let eff = if bodies.len() == 1 {
+        "One"
+    } else if run.starts_with("tri") {
+        "Tri"
+    } else {
+        "Ops"
+    };
+    // The handler of `Tri` in the case has the clauses `uno` and `duo` (the
+    // bodies of `one` and `two`), and no clause of `tres`: a handler
+    // outside it runs `tres` (a first operation that the inner handler does
+    // not serve).
+    let clauses = if eff == "Tri" {
+        clauses
+            .replace("fn one()", "fn uno()")
+            .replace("fn two()", "fn duo()")
+    } else {
+        clauses
+    };
     let inner = format!("handle {eff} {{\n{clauses}    }} in {{ {run} }}");
+    let inner = if eff == "Tri" {
+        format!("handle Tri {{ fn tres() {{ print(3); resume(()) }} }} in {{\n    {inner}\n    }}")
+    } else {
+        inner
+    };
     let (row, handled) = match wrap {
         Wrap::Plain => ("", inner),
         Wrap::FailIn => (
@@ -321,6 +385,11 @@ fn cases() -> Vec<Case> {
                         };
                         out.push(Case {
                             name: format!("{kind}{iname}_{callee}{}_{aname}", names.join("_")),
+                            shape: format!(
+                                "{kind}{}{}",
+                                if kind.is_empty() { "" } else { " " },
+                                if cname.is_empty() { run } else { cname }
+                            ),
                             src: case(init, &bodies, (run, wrap), (pre, post), (raw, after_resume)),
                             wrap,
                             runs: runs.clone(),
@@ -416,6 +485,7 @@ fn kept_cases() -> Vec<Case> {
                             if past { "past" } else { "in" }
                         ),
                         src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        shape: format!("{}kept_{bname}", if raw { "raw " } else { "" }),
                         wrap,
                         runs,
                     });
@@ -509,6 +579,7 @@ fn each_fault_of_a_clause_value_is_an_error() {
     });
     let mut holes = Vec::new();
     let mut fps = Vec::new();
+    let mut hist: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for (name, rejected, fault, text) in &results {
         // A program that does not type-check, or with an effect that no
         // handler handles, is a bug of the test.
@@ -523,6 +594,13 @@ fn each_fault_of_a_clause_value_is_an_error() {
         }
         if *rejected && !fault {
             fps.push(name.clone());
+            let c = all.iter().find(|c| &c.name == name);
+            let key = format!(
+                "{} {}",
+                c.map_or("?", |c| c.shape.as_str()),
+                c.map_or_else(String::new, |c| fp_kind(&c.src, text))
+            );
+            *hist.entry(key).or_default() += 1;
         }
     }
     eprintln!(
@@ -530,10 +608,46 @@ fn each_fault_of_a_clause_value_is_an_error() {
         results.len(),
         fps.len()
     );
+    let mut top: Vec<_> = hist.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    eprintln!("false positives by shape and error:");
+    for (k, n) in &top {
+        eprintln!("  {n:5} {k}");
+    }
     assert!(
         holes.is_empty(),
         "the oracle faults, the checker accepts: {holes:?}"
     );
+}
+
+/// The kind of a false positive: the codes of its errors, each with `@resume`
+/// if its line has a `resume` (W0602 there is by design, ADR 0005), with
+/// `ref` if the site takes a reference before the `handle`.
+fn fp_kind(src: &str, text: &str) -> String {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut codes = std::collections::BTreeSet::new();
+    let mut it = text.lines().peekable();
+    while let Some(l) = it.next() {
+        let Some(rest) = l.strip_prefix("error[") else {
+            continue;
+        };
+        let code = rest.split(']').next().unwrap_or("?");
+        let line = it
+            .peek()
+            .and_then(|at| at.rsplit(".wf:").next())
+            .and_then(|lc| lc.split(':').next())
+            .and_then(|n| n.parse::<usize>().ok());
+        let at = line
+            .and_then(|n| lines.get(n.wrapping_sub(1)))
+            .is_some_and(|x| x.contains("resume("));
+        codes.insert(format!("{code}{}", if at { "@resume" } else { "" }));
+    }
+    let refs = if src.contains("let r = &t") {
+        " ref"
+    } else {
+        ""
+    };
+    format!("{}{refs}", codes.into_iter().collect::<Vec<_>>().join(","))
 }
 
 /// The most bodies of the cases that have no proof while the checker
