@@ -365,33 +365,63 @@ const KEPT_BODIES: [(&str, &str, &str); 5] = [
     ("pre", "live", "STOP; PAST; eat(t); t = None"),
 ];
 
-/// The cases of [`KEPT_BODIES`]: a handler of `Fail` that stops the abort
-/// of `fail_if(c)` (`in`), or a handler of `Stop` that stops the abort of
-/// `stop_if(c)`, with an abort of `fail_if(d)` past the function (`past`:
-/// `main` handles it). The site consumes `t` after the `handle`, or leaves
-/// it. Each case also runs with `Raw`, a type with no `on abort`.
+/// The handlers of [`kept_cases`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// A handler of `Fail` stops the abort of `fail_if(c)`.
+    In,
+    /// A handler of `Stop` stops the abort of `stop_if(c)`, and the abort of
+    /// `fail_if(d)` goes past the function (`main` handles it).
+    Past,
+    /// As `Past`, in a handled body of a handler of `Fail` that stops the
+    /// abort of `fail_if(d)`.
+    Nest,
+    /// A handler of `Fail` stops the abort of `fail_if(c)` in a handled body
+    /// of a handler of `Stop` inside its handled body.
+    Outer,
+}
+
+/// The cases of [`KEPT_BODIES`], for each [`Keep`]. The site consumes `t`
+/// after the `handle`, or leaves it. Each case also runs with `Raw`, a type
+/// with no `on abort`.
 fn kept_cases() -> Vec<Case> {
+    const STOP: &str = "fn stop() { print(1) }";
+    const FAIL: &str = "fn fail(m) { print(m) }";
     let mut out = Vec::new();
     for (bname, init, body) in KEPT_BODIES {
-        for past in [false, true] {
+        for keep in [Keep::In, Keep::Past, Keep::Nest, Keep::Outer] {
+            let past = keep == Keep::Past;
             for (aname, after) in [("consume", "eat(t)"), ("leave", "")] {
                 for raw in [false, true] {
-                    let (wrap, row, handled) = if past {
-                        let b = body
-                            .replace("STOP", "stop_if(c)")
-                            .replace("PAST", "fail_if(d)");
-                        (
+                    let two = body
+                        .replace("STOP", "stop_if(c)")
+                        .replace("PAST", "fail_if(d)");
+                    let one = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
+                    let (wrap, row, handled) = match keep {
+                        Keep::Past => (
                             Wrap::FailOut,
                             " / fail",
-                            format!("handle Stop {{ fn stop() {{ print(1) }} }} in {{ {b} }}"),
-                        )
-                    } else {
-                        let b = body.replace("STOP", "fail_if(c)").replace("; PAST", "");
-                        (
+                            format!("handle Stop {{ {STOP} }} in {{ {two} }}"),
+                        ),
+                        Keep::In => (
                             Wrap::Plain,
                             "",
-                            format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ {b} }}"),
-                        )
+                            format!("handle Fail {{ {FAIL} }} in {{ {one} }}"),
+                        ),
+                        Keep::Nest => (
+                            Wrap::Plain,
+                            "",
+                            format!(
+                                "handle Fail {{ {FAIL} }} in {{ handle Stop {{ {STOP} }} in {{ {two} }} }}"
+                            ),
+                        ),
+                        Keep::Outer => (
+                            Wrap::Plain,
+                            "",
+                            format!(
+                                "handle Fail {{ {FAIL} }} in {{ handle Stop {{ {STOP} }} in {{ {one} }} }}"
+                            ),
+                        ),
                     };
                     let init = if init == "live" {
                         "let t = Some(begin(1))"
@@ -404,16 +434,21 @@ fn kept_cases() -> Vec<Case> {
                     let mut runs = Vec::new();
                     for c in [true, false] {
                         for d in [true, false] {
-                            if past || d {
+                            if past || keep == Keep::Nest || d {
                                 runs.push((c, d));
                             }
                         }
                     }
+                    let kname = match keep {
+                        Keep::In => "in",
+                        Keep::Past => "past",
+                        Keep::Nest => "nest",
+                        Keep::Outer => "outer",
+                    };
                     out.push(Case {
                         name: format!(
-                            "kept{}_{bname}_{}_{aname}",
-                            if raw { "raw" } else { "" },
-                            if past { "past" } else { "in" }
+                            "kept{}_{bname}_{kname}_{aname}",
+                            if raw { "raw" } else { "" }
                         ),
                         src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
                         wrap,

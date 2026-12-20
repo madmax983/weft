@@ -825,6 +825,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     }
     row_only_handled(em, nodes, t);
     let hs = clause::run_handlers(&em.cx(), body, block, t);
+    // Each abort of the call goes to a local handler: the abort does not
+    // reach a value outside the handled bodies of these handlers, as for
+    // a perform (ADR 0005). A call with no clause to run has no spare.
+    let spared = if hs.is_empty() {
+        None
+    } else {
+        spares(em, body, t)
+    };
     // A node that a `multi` resume runs again (its `Copy` node goes on at
     // `Ret`): the callee runs again from the operation that resumed, and
     // the clauses of the other handlers that it reaches after that
@@ -1032,7 +1040,9 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                     args: args.clone(),
                     deps: deps.clone(),
                     at: body,
-                    spares: None,
+                    // Only at the call node: the abort edges of a later node
+                    // that runs the clause again are not in `spares`.
+                    spares: spared.clone().filter(|_| at_node == n),
                     ins: Vec::new(),
                     given: Some(gv.roots.clone()),
                     maker: false,

@@ -215,7 +215,11 @@ pub proof fn lemma_a_cancel(prog: Prog, s: State, s2: State)
 pub proof fn lemma_a_unwind(prog: Prog, s: State, s2: State)
     requires
         inv_a(prog, s),
-        step_unwind_pop(s, s2) || step_unwind_drop(s, s2) || step_unwind_abort(s, s2),
+        step_unwind_pop(s, s2) || step_unwind_drop(s, s2) || step_unwind_abort(s, s2) || step_unwind_keep(
+            prog,
+            s,
+            s2,
+        ),
     ensures
         inv_a(prog, s2),
 {
@@ -225,6 +229,15 @@ pub proof fn lemma_a_unwind(prog: Prog, s: State, s2: State)
         lemma_a_prefix(prog, s, s2, s.stack.len() as int);
     } else if step_unwind_pop(s, s2) {
         lemma_a_prefix(prog, s, s2, s.stack.len() as int);
+    } else if step_unwind_keep(prog, s, s2) {
+        let sl = choose|sl: Slot|
+            #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl) && releasable(prog, s, pf(s), sl)
+                && s2 == do_release(s, sl);
+        let s1 = State { res: s.res, ..s2 };
+        lemma_a_prefix(prog, s, s1, s.stack.len() as int);
+        assert(s2.res.dom() =~= s.res.dom());
+        lemma_stack_seq_agree(prog, s1, s2, s2.stack);
+        lemma_rest_agree(prog, s1, s2);
     } else {
         let sl = choose|sl: Slot|
             #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl)

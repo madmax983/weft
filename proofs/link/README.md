@@ -19,11 +19,11 @@ cargo xtask verify-crate link   # runs `cargo xtask check-copies` first, then Ve
 The results must be:
 
 ```text
-check-copies: 61 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1862 verified, 0 errors
+check-copies: 62 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1889 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -1561,8 +1561,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 339 mutations make
-the link fail. For 148 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 346 mutations make
+the link fail. For 154 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1917,6 +1917,13 @@ that postcondition.
 | ru3 | Track P `rups`: the `Resume` rule of `v_instr_ok` does not need the indexes of `rups` in the environment (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Resume`) |
 | ru4 | Track P `rups`: at a `resume`, `spec_abort_point` counts the whole environment, not only the effects that the `resume` passes up (spec and exec). | yes | `eff_refine_link.rs` (W0602) |
 | ru5 | Track P `rups`: at a `resume`, `spec_copy_point` counts the whole environment (spec and exec). | yes | `affine_link.rs` (`lemma_no_live_copy`) |
+| ks1 | Track P kept slots: `v_perform_ok` spares a value in a kept slot at a perform through any capability (spec only). | yes | `eff_link.rs` (`lemma_instr`), `eff_refine_link.rs` |
+| ks2 | Track P kept slots: `v_call_ok` does not need a stop capability of the callee to be one of the caller (spec only). | yes | `eff_link.rs` (`lemma_instr`) |
+| ks3 | Track P kept slots: `v_handle_ok` does not need inert clauses for the handler of a stop capability (spec only). | yes | `eff_link.rs` (`lemma_instr`) |
+| ks4 | Track P kept slots: `spec_abort_point` counts a call that passes up only stop capabilities also for a kept slot (spec and exec). | yes | `eff_refine_link.rs` (W0602) |
+| ks5 | Track P kept slots: the first perform of a cancel can be through a stop capability (`spec_aborts_first`, spec and exec). | yes | `eff_refine_link.rs` (task loss) |
+| ks6 | Track P kept slots: `kept_abortable` accepts a value with no `on abort` in a slot that is not kept (exec only). | no | `weft-verified eff_embed.rs` |
+| ks7 | Track P kept slots: `v_clause_ok` allows stop capabilities in a clause (spec only). | yes | `eff_link.rs` (`lemma_instr`) |
 
 ## What stays only tested
 

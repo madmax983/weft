@@ -65,7 +65,7 @@ pub open spec fn e_kmode(k: Option<OpMode>) -> Option<Mode> {
 
 /// The signature of a block of the mirror.
 pub open spec fn e_sig(s: VSig) -> Sig {
-    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins, rups: s.rups }
+    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins, rups: s.rups, kept: s.kept, stops: s.stops }
 }
 
 /// The model instruction of a node.
@@ -201,25 +201,70 @@ pub proof fn lemma_any_mode(p: VProg, es: Seq<nat>, m: OpMode)
 }
 
 /// The suspension rules of the mirror give the rules of the model.
-pub proof fn lemma_susp(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>)
+pub proof fn lemma_susp(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>, own: bool)
     requires
-        v_susp_ok(p, sig, after, ups),
+        v_susp_ok(p, sig, after, ups, own),
     ensures
-        susp_ok(embed_eff(p), e_sig(sig), e_ss(after), ups),
+        susp_ok(embed_eff(p), e_sig(sig), e_ss(after), ups, own),
 {
     lemma_any_mode(p, ups, OpMode::Once);
     lemma_any_mode(p, ups, OpMode::Fail);
     lemma_any_mode(p, ups, OpMode::Multi);
     let ss = e_ss(after);
     if v_any_mode(p, ups, OpMode::Once) || v_any_mode(p, ups, OpMode::Fail) {
-        assert forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) implies ss.lin[sl] by {
-            assert(after.lin[sl as int] != Some(false));
-        }
+        lemma_abort_rule(sig, after, own);
     }
     if v_any_mode(p, ups, OpMode::Multi) {
         assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
             if sl < after.lin.len() {
                 assert(after.lin[sl as int] is None);
+            }
+        }
+    }
+}
+
+/// The abort rule of the mirror gives the abort rule of the model.
+pub proof fn lemma_abort_rule(sig: VSig, a: VAnn, own: bool)
+    requires
+        v_abort_rule(sig, a.lin, own),
+    ensures
+        abort_rule(e_sig(sig), e_ss(a), own),
+{
+    let lin = a.lin;
+    let m = e_lin(lin);
+    if own {
+        assert forall|sl: Slot| #[trigger] m.contains_key(sl) implies m[sl] || is_kept(e_sig(sig), sl) by {
+            assert(lin[sl as int] != Some(false) || v_is_kept(sig, sl as int));
+        }
+    } else {
+        assert forall|sl: Slot| #[trigger] m.contains_key(sl) implies m[sl] by {
+            assert(lin[sl as int] != Some(false));
+        }
+    }
+}
+
+/// An inert block of the mirror is an inert block of the model.
+pub proof fn lemma_inert(p: VProg, b: nat)
+    requires
+        v_inert(p, b),
+    ensures
+        inert(embed_eff(p), b),
+{
+    let pr = embed_eff(p);
+    let vb = p.blocks[b as int];
+    let code = pr.blocks[b].code;
+    let nn = vb.nodes.len() as int;
+    assert(pr.blocks[b] == e_block(vb));
+    assert forall|pc: int| 0 <= pc < code.len() implies !(#[trigger] code[pc] is Perform) && !(code[pc] is Handle)
+        && !(code[pc] is Resume) && (code[pc] is Call ==> code[pc]->Call_caps.len() == 0) by {
+        if pc == 0 {
+        } else if pc == 2 * nn + 1 {
+        } else {
+            lemma_pc(nn, pc);
+            if pc % 2 == 1 {
+                lemma_code_at(vb, (pc - 1) / 2);
+            } else {
+                lemma_code_at(vb, (pc - 2) / 2);
             }
         }
     }
@@ -339,7 +384,12 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
         VInstr::Call { block, caps, moves } => {
             let cs = p.blocks[block as int].sig;
             assert(pr.blocks[block].sig == e_sig(cs));
-            lemma_susp(p, sig, v_post(p, sig, a, i), cs.caps);
+            lemma_susp(p, sig, v_post(p, sig, a, i), cs.caps, v_stops_only(sig, caps));
+            assert(crate::effects::checker::stops_only(e_sig(sig), caps) == v_stops_only(sig, caps));
+            assert forall|j: int| 0 <= j < caps.len() && #[trigger] crate::effects::model::is_stop(pr.blocks[block].sig, j)
+                implies crate::effects::model::is_stop(e_sig(sig), caps[j] as int) by {
+                assert(v_is_stop(cs, j));
+            }
             assert forall|j: int| 0 <= j < moves.len() implies ss.lin.contains_key(#[trigger] moves[j])
                 && ss.lin[moves[j]] == pr.blocks[block].sig.lins[j] by {
                 assert(v_live(a.lin, moves[j]));
@@ -348,7 +398,17 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
         VInstr::Handle { eff, clauses, body, moves } => {
             let bs = p.blocks[body as int].sig;
             assert(pr.blocks[body].sig == e_sig(bs));
-            lemma_susp(p, sig, v_post(p, sig, a, i), a.env);
+            lemma_susp(p, sig, v_post(p, sig, a, i), a.env, false);
+            assert forall|j: int| 0 <= j < ss.env.len() && #[trigger] crate::effects::model::is_stop(pr.blocks[body].sig, j)
+                implies crate::effects::model::is_stop(e_sig(sig), j) by {
+                assert(v_is_stop(bs, j));
+            }
+            if crate::effects::model::is_stop(e_sig(bs), ss.env.len() as int) {
+                assert(v_is_stop(bs, a.env.len() as int));
+                assert forall|o: int| 0 <= o < clauses.len() implies #[trigger] inert(pr, clauses[o]) by {
+                    lemma_inert(p, clauses[o]);
+                }
+            }
             assert forall|j: int| 0 <= j < moves.len() implies ss.lin.contains_key(#[trigger] moves[j])
                 && ss.lin[moves[j]] == pr.blocks[body].sig.lins[j] by {
                 assert(v_live(a.lin, moves[j]));
@@ -359,11 +419,13 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
                 &&& sg.rets == Seq::<nat>::empty()
                 &&& sg.kmode == Some(pr.effs[eff][o])
                 &&& sg.lins == Seq::<bool>::empty()
+                &&& sg.stops == Seq::<bool>::empty()
             } by {
                 assert(v_clause_ok(p, a.env, eff, clauses[o], o));
                 let cs = p.blocks[clauses[o] as int].sig;
                 assert(cs.rets =~= Seq::<nat>::empty());
                 assert(cs.lins =~= Seq::<bool>::empty());
+                assert(cs.stops =~= Seq::<bool>::empty());
                 assert(pr.effs[eff][o] == mode_of(p.effs[eff as int][o]));
             }
             assert(rups_quiet(pr, clauses, body)) by {
@@ -385,14 +447,12 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
                     }
                 }
             } else {
-                assert forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) implies ss.lin[sl] by {
-                    assert(a.lin[sl as int] != Some(false));
-                }
+                lemma_abort_rule(sig, a, v_is_stop(sig, cap as int));
             }
         },
         VInstr::Resume => {
             assert(v_resume_ups(sig, a.env) =~= resume_ups(e_sig(sig), ss.env));
-            lemma_susp(p, sig, v_post(p, sig, a, i), v_resume_ups(sig, a.env));
+            lemma_susp(p, sig, v_post(p, sig, a, i), v_resume_ups(sig, a.env), false);
         },
         VInstr::Capture => {},
         VInstr::Return => {
@@ -575,6 +635,8 @@ pub proof fn lemma_eff_check(p: VProg)
     let ms = p.blocks[p.main as int].sig;
     assert(ms.caps =~= Seq::<nat>::empty());
     assert(ms.rets =~= Seq::<nat>::empty());
+    assert(ms.kept =~= Seq::<bool>::empty());
+    assert(ms.stops =~= Seq::<bool>::empty());
     assert(ms.lins =~= Seq::<bool>::empty());
     assert forall|b: BlockId| pr.blocks.contains_key(b) implies #[trigger] block_ok(pr, b) by {
         let vb = p.blocks[b as int];

@@ -102,23 +102,23 @@ pub open spec fn p_rups(rups: Option<Seq<nat>>, body: Seq<Instr>) -> Prog {
         effs: map![RC() => seq![Mode::Multi], RL() => seq![Mode::Once]],
         blocks: map![
             RM() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Handle { eff: RC(), clauses: seq![RCC()], body: RB1(), moves: seq![] }, Instr::Return],
             },
             RB1() => Block {
-                sig: Sig { caps: seq![RC()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![RC()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Handle { eff: RL(), clauses: seq![RCL()], body: RB2(), moves: seq![] }, Instr::Return],
             },
             RB2() => Block {
-                sig: Sig { caps: seq![RC(), RL()], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: Sig { caps: seq![RC(), RL()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: body,
             },
             RCL() => Block {
-                sig: Sig { caps: seq![RC()], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups },
+                sig: Sig { caps: seq![RC()], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups, kept: seq![], stops: seq![] },
                 code: cl_code(),
             },
             RCC() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 code: seq![Instr::Resume, Instr::Resume, Instr::Return],
             }
         ],

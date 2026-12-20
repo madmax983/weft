@@ -17676,6 +17676,105 @@ The corpus: borrowing 5199, effects 5394, both 4915, functions 2425, the
 soundness gap 0; the effects model rejects 215 bodies. The floors of
 `crates/weft-check/tests/proof_coverage.rs` are these exact counts.
 
+### Kept slots and stop capabilities (track P, as built)
+
+This closes the three bodies that stayed out above:
+`keptraw_live_in_consume`, `keptraw_renew_in_consume` and
+`keptraw_pre_in_consume` of `crates/weft-cli/tests/clause_values.rs`. A
+handled body gives `t` (a value of the site, a type with no `on abort`) a
+new value, a call aborts, and a clause of a local handler stops the abort.
+The value stays a variable of the site, so the stop does not end it.
+
+The checker (`crates/weft-sema/src/factgen/handlers.rs`, `call_clauses`):
+a call whose aborts each go to a local handler gives `spared_at`, as a
+`perform` does (ADR 0005, `spares`). It gives it only at the call node,
+not at a later node that runs a clause again (the glue knows no local
+destination of the aborts there). No rule of `spec/weft.dl` changes. The
+3 programs then have no W0602 (they were false positives: the oracle finds
+no fault). No program that an ADR must reject becomes legal: the value is
+spared only where each abort stops at a local handler.
+
+The model (`proofs/effects`). The design of "A value of the site that a
+stopped handled body ends" moved each kept value back into the frame of the
+site. The proof shows a simpler design: the unwinder releases the value,
+and the site acquires it again after the `handle` (the glue already does
+this, `Frame::lifts`). A design with "the capability of the own handler"
+only does not cover a stop at the handler of a `handle` around the handle
+site (`keptraw_*_nest_*`: the abort of `fail_if(d)` in a handled body of
+`Stop` goes to the handler of `Fail` around it). So the model has two new
+fields of `Sig`:
+
+- `kept`: the kept slots of the block.
+- `stops`: the stop capabilities. The handler of a stop capability has
+  inert clauses (`inert`: no `perform`, no `handle`, no `resume`, no call
+  that passes a capability). A stop capability of a handled body is a stop
+  capability of its site, or its own capability; a stop capability of a
+  callee is a stop capability of the caller; a clause and `main` have none.
+- The abort rule at a suspension point that passes up only stop
+  capabilities (`stops_only`, or a `perform` through a stop capability)
+  needs `on abort` only for a value that is not in a kept slot
+  (`kept_abortable`).
+- The step `step_unwind_keep`: the unwinder releases a live value in a kept
+  slot (`RState::Released`) when the base of the pending list is the
+  handler frame of a stop capability of the frame (`releasable`).
+  `err_no_on_abort` excludes such a value.
+- The invariant `inv_c` (`src/kept.rs`): each frame that waits for an abort
+  (pending, or in a fresh continuation) is not inert; with a live value
+  that has no `on abort`, the base of its sequence is the handler frame of
+  a stop capability (`stop_base`); a fresh continuation that it holds has
+  `on abort` for each live value. `kept_link` of `inv_a`: the handler of
+  each stop capability exists and has inert clauses. E3 now says that a
+  value with no `on abort` leaves only by a release.
+- The vacuity guard `src/keep.rs`: a body with a kept value, stopped by
+  an inert clause, releases the value with no error.
+
+The mirror (`crates/weft-verified/src/eff_embed.rs`): `EffSig::kept`,
+`EffSig::stops`, and the same rules (`v_kept_abortable`, `v_stops_only`,
+`v_inert`). The validation (`eff_refine.rs`): a call that passes up only
+stop capabilities is no abort point for a kept slot
+(`spec_abort_point`); the first `perform` of a cancel stub is not through
+a stop capability (`spec_aborts_first`). `proofs/link/src/eff_link.rs`
+links them (`lemma_abort_rule`, `lemma_inert`).
+
+The glue (`crates/weft-sema/src/factgen/eff_embed.rs`, `stop_caps`): for
+each value with no `on abort` that a stop keeps (`kept_by_stop`: the frame
+of the value, the frame of the site of the stop), the value is in a kept
+slot of its frame,
+and the capability of the handler of the stop is a stop capability of each
+frame from the frame of the value up to the frame of the site. A handled
+body whose own capability is a stop capability gets the inert clause stub
+(it returns, so it stops each abort; the body is checked as before). The
+verified check decides, as before.
+
+Counts: the effects model 210 to 228 verified, `proofs/link` 1862 to 1889
+(62 included files), `crates/weft-verified` 1077 to 1088. New mutations:
+`ks1` to `ks8` of `proofs/effects` and `ks1` to `ks7` of `proofs/link`;
+the tests `crates/weft-check/tests/eff_embed.rs` have three new mutations
+(`drop a kept slot`, `drop a stop capability`, `resume in a stop clause`)
+and the bodies `raw_live`, `raw_renew`, `raw_pre`, `raw_nested`,
+`raw_outer` and `raw_nest` (in) and `raw_past` (rejected).
+
+The cases of `kept_cases` have two more kinds: `nest` (a handled body of
+`Stop` in a handled body of `Fail`; the abort of `fail_if(d)` goes to the
+handler of `Fail`) and `outer` (the abort of `fail_if(c)` in a handled body
+of `Stop` goes to the handler of `Fail` around it): 80 programs, 0 false
+positives, 0 holes, a gap of 0 bodies.
+
+Limit. A stop capability needs inert clauses (the proof of `inv_c` uses
+this: a clause of such a handler never waits for an abort while it holds
+the fresh continuation of the body). So the mirror of a handled body with
+a stop capability of its own has the clause stub that returns, not the
+stub that resumes: the model runs the stop path of each abort to that
+handler, not the path where the clause resumes. The code of the body after
+such a point is still in the static check of the body block (`block_ok`)
+and in the validation (`eff_refines`), as for the clause stub of a `multi`
+handler whose clauses only resume. A value with `on abort` gets no kept
+slot, so the mirrors of the bodies that were proved before do not change.
+A follow-up can let an inert clause `resume` (after a `resume` its
+continuation is used, so the clause holds no fresh continuation while it
+waits); that needs one more invariant: a frame suspended at a `resume`
+holds a used continuation.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

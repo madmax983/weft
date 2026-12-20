@@ -11490,3 +11490,12 @@ files = [
 codes = ["W0313", "W0502", "W0708"]
 reason = "track P (a clause that calls a `once` closure of the site and binds a new one, `docs/plan/core-ir.md`): the false W0502 of `overwritten` goes away, because the clause gives `k` a new value after the call. With no error of the facts left, the program gets W0708 for the `resume` of a captured continuation (stage F16) of `timeout_block`, as each program with a construct that the facts do not model. The program stays rejected"
 stage = "track P"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/f15/twice/d02_post_moves_two_calls.wf",
+]
+codes = ["W0602"]
+reason = "track P (kept slots and stop capabilities, `docs/plan/core-ir.md`): a call whose aborts each go to a local handler gives `spared_at` at the call node, as a `perform` does (ADR 0005, `factgen::handlers::call_clauses`). `t` lives outside the handled body of the local handler of `Tick`, so an abort of `work()` does not reach it, and the false W0602 at the calls of `work` goes away. The program stays rejected with the W0302 of claim F15-TWICE (the second run of the clause moves `t` again)"
+stage = "track P"

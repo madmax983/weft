@@ -57,7 +57,7 @@ use crate::effects::model::{
     do_perform, resume_ok_dyn, do_resume, step_resume, err_resume_used, do_return, step_return,
     holds_fresh, nonempty, unwinding, do_drop, step_unwind_drop, do_acquire, step_acquire,
     do_consume, step_consume, slot_live, err_consumed_twice, do_abort, step_unwind_abort, max_slot,
-    err_unwind_dead, err_no_on_abort, BlockId, do_call, step_call, moved_vals, seq_map,
+    err_unwind_dead, err_no_on_abort, releasable, BlockId, do_call, step_call, moved_vals, seq_map,
 };
 
 verus! {
@@ -423,9 +423,13 @@ pub proof fn move_linked(
 /// `on abort`, the exec unwind fails, and the model state is the error
 /// `err_no_on_abort`. For a value that is not live, the exec unwind does not
 /// run `on abort`, and the model state is the error `err_unwind_dead`. A
-/// result other than `Ok(true)` does not change the exec record.
-pub fn unwind_linked(l: &mut Linear, Ghost(s): Ghost<State>, Ghost(sl): Ghost<Slot>) -> (r: Result<bool, LinError>)
+/// result other than `Ok(true)` does not change the exec record. A value
+/// in a kept slot that the unwinder gives back to its handle site
+/// (`releasable`, the model step `step_unwind_keep`) does not come here:
+/// the interpreter does not unwind it, and its record stays live.
+pub fn unwind_linked(l: &mut Linear, Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<State>, Ghost(sl): Ghost<Slot>) -> (r: Result<bool, LinError>)
     requires
+        !releasable(prog, s, pf(s), sl),
         unwinding(s),
         s.pending.last() is Code,
         !holds_fresh(s, pf(s)),
@@ -440,7 +444,7 @@ pub fn unwind_linked(l: &mut Linear, Ghost(s): Ghost<State>, Ghost(sl): Ghost<Sl
             do_abort(s, sl).res[pf(s).slots[sl]],
         ),
         r is Err <==> slot_live(s, pf(s), sl) && !s.res[pf(s).slots[sl]].on_abort,
-        r is Err ==> err_no_on_abort(s) && *final(l) == *old(l),
+        r is Err ==> err_no_on_abort(prog, s) && *final(l) == *old(l),
         r == Ok::<bool, LinError>(false) <==> !slot_live(s, pf(s), sl),
         r == Ok::<bool, LinError>(false) ==> err_unwind_dead(s) && *final(l) == *old(l),
 {

@@ -493,7 +493,7 @@ pub open spec fn ex_lin_mirror(tail: bool) -> VProg {
         effs: seq![],
         blocks: seq![
             VBlock {
-                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None },
+                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
                 nslots: 1,
                 nodes: if tail {
                     seq![
@@ -715,7 +715,7 @@ pub fn ex_lin_use_not_vacuous() {
 pub open spec fn ex_held_mirror(hold: bool) -> VProg {
     let a = |l: Option<bool>| VAnn { env: seq![0nat], lin: seq![l], k: false };
     let call = VNode { instr: VInstr::Call { block: 1, caps: seq![0nat], moves: seq![] }, succ: seq![], ann: a(if hold { Some(true) } else { None }) };
-    let sig = VSig { caps: seq![0nat], rets: seq![], kmode: None, lins: seq![], rups: None };
+    let sig = VSig { caps: seq![0nat], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] };
     VProg {
         effs: seq![seq![OpMode::Multi]],
         blocks: seq![

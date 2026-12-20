@@ -72,6 +72,16 @@ pub struct EffSig {
     /// only. A clause with `Some` needs a handled body that is quiet after
     /// each perform (`v_quiet_body`).
     pub rups: Option<Vec<usize>>,
+    /// The kept slots: slot `j` is kept if `j < kept.len()` and
+    /// `kept[j]`. At a suspension point that passes up only stop
+    /// capabilities, a value in a kept slot needs no `on abort`: an abort
+    /// there stops at the handler of a stop capability, and the value goes
+    /// back to its handle site.
+    pub kept: Vec<bool>,
+    /// The stop capabilities: capability parameter `j` is one if `j <
+    /// stops.len()` and `stops[j]`. The clauses of its handler are inert
+    /// (`v_inert`).
+    pub stops: Vec<bool>,
 }
 
 /// One instruction of the effects fragment.
@@ -210,6 +220,10 @@ pub struct VSig {
     pub lins: Seq<bool>,
     /// What a `resume` passes up.
     pub rups: Option<Seq<nat>>,
+    /// The kept slots.
+    pub kept: Seq<bool>,
+    /// The stop capabilities.
+    pub stops: Seq<bool>,
 }
 
 /// The view of an [`EffInstr`].
@@ -319,6 +333,8 @@ impl View for EffSig {
                 Some(r) => Some(nats(r@)),
                 None => None,
             },
+            kept: self.kept@,
+            stops: self.stops@,
         }
     }
 }
@@ -420,6 +436,52 @@ pub open spec fn v_all_abortable(lin: Seq<Option<bool>>) -> bool {
     forall|s: int| 0 <= s < lin.len() ==> #[trigger] lin[s] != Some(false)
 }
 
+/// Slot `s` is a kept slot of a block with signature `sig`.
+pub open spec fn v_is_kept(sig: VSig, s: int) -> bool {
+    0 <= s < sig.kept.len() && sig.kept[s]
+}
+
+/// Capability parameter `j` of a block with signature `sig` is a stop
+/// capability.
+pub open spec fn v_is_stop(sig: VSig, j: int) -> bool {
+    0 <= j < sig.stops.len() && sig.stops[j]
+}
+
+/// Abort rule at a point that passes up only stop capabilities: each live
+/// linear value declares `on abort`, or is in a kept slot.
+pub open spec fn v_kept_abortable(sig: VSig, lin: Seq<Option<bool>>) -> bool {
+    forall|s: int| 0 <= s < lin.len() ==> #[trigger] lin[s] != Some(false) || v_is_kept(sig, s)
+}
+
+/// Each index of `caps` is a stop capability of `sig`.
+pub open spec fn v_stops_only(sig: VSig, caps: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < caps.len() ==> v_is_stop(sig, #[trigger] caps[j] as int)
+}
+
+/// The abort rule: with `own`, [`v_kept_abortable`], else
+/// [`v_all_abortable`].
+pub open spec fn v_abort_rule(sig: VSig, lin: Seq<Option<bool>>, own: bool) -> bool {
+    if own {
+        v_kept_abortable(sig, lin)
+    } else {
+        v_all_abortable(lin)
+    }
+}
+
+/// Block `b` cannot be captured: no `perform`, no `handle`, no `resume`,
+/// and only calls that pass no capability. The clauses of the handler of a
+/// stop capability must be inert.
+pub open spec fn v_inert(p: VProg, b: nat) -> bool {
+    &&& b < p.blocks.len()
+    &&& forall|n: int| 0 <= n < p.blocks[b as int].nodes.len() ==> {
+        let i = (#[trigger] p.blocks[b as int].nodes[n]).instr;
+        &&& !(i is Perform)
+        &&& !(i is Handle)
+        &&& !(i is Resume)
+        &&& i is Call ==> i->Call_caps.len() == 0
+    }
+}
+
 /// No linear value is live.
 pub open spec fn v_no_lin(lin: Seq<Option<bool>>) -> bool {
     forall|s: int| 0 <= s < lin.len() ==> #[trigger] lin[s] is None
@@ -433,9 +495,10 @@ pub open spec fn v_all_many(sig: VSig, a: VAnn) -> bool {
 }
 
 /// The rules at a suspension point that passes up the effects `ups`.
-pub open spec fn v_susp_ok(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>) -> bool {
-    &&& v_any_mode(p, ups, OpMode::Once) ==> v_all_abortable(after.lin)
-    &&& v_any_mode(p, ups, OpMode::Fail) ==> v_all_abortable(after.lin)
+/// `own`: the point passes up only stop capabilities.
+pub open spec fn v_susp_ok(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>, own: bool) -> bool {
+    &&& v_any_mode(p, ups, OpMode::Once) ==> v_abort_rule(sig, after.lin, own)
+    &&& v_any_mode(p, ups, OpMode::Fail) ==> v_abort_rule(sig, after.lin, own)
     &&& v_any_mode(p, ups, OpMode::Multi) ==> v_all_many(sig, after)
 }
 
@@ -492,6 +555,7 @@ pub open spec fn v_clause_ok(p: VProg, env: Seq<nat>, eff: nat, c: nat, o: int) 
     &&& p.blocks[c as int].sig.rets.len() == 0
     &&& p.blocks[c as int].sig.kmode == Some(p.effs[eff as int][o])
     &&& p.blocks[c as int].sig.lins.len() == 0
+    &&& p.blocks[c as int].sig.stops.len() == 0
 }
 
 /// The effects that a `resume` passes up: each effect of `env`, or
@@ -541,12 +605,14 @@ pub open spec fn v_call_ok(p: VProg, sig: VSig, a: VAnn, block: nat, caps: Seq<n
     let cs = p.blocks[block as int].sig;
     &&& block < p.blocks.len()
     &&& cs.kmode is None
+    &&& cs.stops.len() <= cs.caps.len()
     &&& caps.len() == cs.caps.len()
+    &&& forall|j: int| 0 <= j < caps.len() && #[trigger] v_is_stop(cs, j) ==> v_is_stop(sig, caps[j] as int)
     &&& forall|j: int| 0 <= j < caps.len() ==> #[trigger] caps[j] < a.env.len() && a.env[caps[j] as int] == cs.caps[j]
     &&& moves.len() == cs.lins.len()
     &&& moves.no_duplicates()
     &&& forall|j: int| 0 <= j < moves.len() ==> v_live(a.lin, #[trigger] moves[j]) && a.lin[moves[j] as int] == Some(cs.lins[j])
-    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Call { block, caps, moves }), cs.caps)
+    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Call { block, caps, moves }), cs.caps, v_stops_only(sig, caps))
 }
 
 /// The rules of a handle.
@@ -565,13 +631,16 @@ pub open spec fn v_handle_ok(
     &&& forall|o: int| 0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p, a.env, eff, clauses[o], o)
     &&& body < p.blocks.len()
     &&& v_rups_quiet(p, clauses, body)
+    &&& bs.stops.len() <= bs.caps.len()
+    &&& forall|j: int| 0 <= j < a.env.len() && #[trigger] v_is_stop(bs, j) ==> v_is_stop(sig, j)
+    &&& v_is_stop(bs, a.env.len() as int) ==> forall|o: int| 0 <= o < clauses.len() ==> #[trigger] v_inert(p, clauses[o])
     &&& bs.caps == a.env.push(eff)
     &&& bs.kmode is None
     &&& moves.len() == bs.lins.len()
     &&& moves.no_duplicates()
     &&& forall|j: int| 0 <= j < moves.len() ==> v_live(a.lin, #[trigger] moves[j]) && a.lin[moves[j] as int] == Some(bs.lins[j])
     &&& forall|j: int| 0 <= j < bs.rets.len() ==> #[trigger] bs.rets[j] < a.env.len()
-    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Handle { eff, clauses, body, moves }), a.env)
+    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Handle { eff, clauses, body, moves }), a.env, false)
 }
 
 /// The rules of a perform.
@@ -580,8 +649,8 @@ pub open spec fn v_perform_ok(p: VProg, sig: VSig, a: VAnn, cap: nat, op: nat) -
     &&& cap < a.env.len()
     &&& e < p.effs.len()
     &&& op < p.effs[e as int].len()
-    &&& p.effs[e as int][op as int] == OpMode::Once ==> v_all_abortable(a.lin)
-    &&& p.effs[e as int][op as int] == OpMode::Fail ==> v_all_abortable(a.lin)
+    &&& p.effs[e as int][op as int] == OpMode::Once ==> v_abort_rule(sig, a.lin, v_is_stop(sig, cap as int))
+    &&& p.effs[e as int][op as int] == OpMode::Fail ==> v_abort_rule(sig, a.lin, v_is_stop(sig, cap as int))
     &&& p.effs[e as int][op as int] == OpMode::Multi ==> v_all_many(sig, a)
 }
 
@@ -597,7 +666,7 @@ pub open spec fn v_instr_ok(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> bool {
             &&& a.k
             &&& v_resume_allowed(sig.kmode)
             &&& v_rups_in(sig, a.env)
-            &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), v_resume_ups(sig, a.env))
+            &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), v_resume_ups(sig, a.env), false)
         },
         VInstr::Capture => a.k && v_resume_allowed(sig.kmode),
         VInstr::Return => v_no_lin(a.lin),
@@ -645,6 +714,8 @@ pub open spec fn spec_eff_ok(p: VProg) -> bool {
     &&& p.blocks[p.main as int].sig.kmode is None
     &&& p.blocks[p.main as int].sig.lins.len() == 0
     &&& p.blocks[p.main as int].sig.rups is None
+    &&& p.blocks[p.main as int].sig.kept.len() == 0
+    &&& p.blocks[p.main as int].sig.stops.len() == 0
     &&& forall|b: int| 0 <= b < p.blocks.len() ==> #[trigger] v_block_ok(p, p.blocks[b])
 }
 
@@ -900,13 +971,116 @@ fn all_many(sig: &EffSig, a: &EffAnn) -> (r: bool)
     no_lin(a.lin.as_slice()) && !(a.k && sig.kmode.is_some() && !eq_kmode(sig.kmode, Some(OpMode::Multi)))
 }
 
-/// `v_susp_ok`.
-fn susp_ok(p: &EffProg, sig: &EffSig, after: &EffAnn, ups: &[usize]) -> (r: bool)
+/// `v_kept_abortable`.
+fn kept_abortable(sig: &EffSig, lin: &[Option<bool>]) -> (r: bool)
     ensures
-        r == v_susp_ok(p@, sig@, after@, nats(ups@)),
+        r == v_kept_abortable(sig@, lin@),
 {
-    let once_ok = !any_mode(p, ups, OpMode::Once) || all_abortable(after.lin.as_slice());
-    let fail_ok = !any_mode(p, ups, OpMode::Fail) || all_abortable(after.lin.as_slice());
+    let mut s: usize = 0;
+    while s < lin.len()
+        invariant
+            s <= lin.len(),
+            forall|s2: int| 0 <= s2 < s ==> #[trigger] lin@[s2] != Some(false) || v_is_kept(sig@, s2),
+        decreases lin.len() - s,
+    {
+        let kept = s < sig.kept.len() && sig.kept[s];
+        if eq_opt(lin[s], Some(false)) && !kept {
+            assert(lin@[s as int] == Some(false) && !v_is_kept(sig@, s as int));
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
+/// `v_abort_rule`.
+fn abort_rule(sig: &EffSig, lin: &[Option<bool>], own: bool) -> (r: bool)
+    ensures
+        r == v_abort_rule(sig@, lin@, own),
+{
+    if own {
+        kept_abortable(sig, lin)
+    } else {
+        all_abortable(lin)
+    }
+}
+
+/// `v_is_stop`.
+pub fn is_stop(sig: &EffSig, j: usize) -> (r: bool)
+    ensures
+        r == v_is_stop(sig@, j as int),
+{
+    j < sig.stops.len() && sig.stops[j]
+}
+
+/// Each index of `caps` is a stop capability of `sig` (`v_stops_only`).
+pub fn stops_only(sig: &EffSig, caps: &[usize]) -> (r: bool)
+    ensures
+        r == v_stops_only(sig@, nats(caps@)),
+{
+    let mut j: usize = 0;
+    while j < caps.len()
+        invariant
+            j <= caps.len(),
+            forall|j2: int| 0 <= j2 < j ==> v_is_stop(sig@, #[trigger] nats(caps@)[j2] as int),
+        decreases caps.len() - j,
+    {
+        if !is_stop(sig, caps[j]) {
+            assert(!v_is_stop(sig@, nats(caps@)[j as int] as int));
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// `v_inert`.
+fn inert(p: &EffProg, b: usize) -> (r: bool)
+    ensures
+        r == v_inert(p@, b as nat),
+{
+    if b >= p.blocks.len() {
+        return false;
+    }
+    let nodes = &p.blocks[b].nodes;
+    assert(p@.blocks[b as int].nodes =~= nodes@.map_values(|n: EffNode| n@));
+    let mut n: usize = 0;
+    while n < nodes.len()
+        invariant
+            n <= nodes.len(),
+            b < p.blocks.len(),
+            nodes@.map_values(|x: EffNode| x@) == p@.blocks[b as int].nodes,
+            forall|n2: int| 0 <= n2 < n ==> {
+                let i = (#[trigger] p@.blocks[b as int].nodes[n2]).instr;
+                &&& !(i is Perform)
+                &&& !(i is Handle)
+                &&& !(i is Resume)
+                &&& i is Call ==> i->Call_caps.len() == 0
+            },
+        decreases nodes.len() - n,
+    {
+        let nd = &nodes[n];
+        assert(p@.blocks[b as int].nodes[n as int] == nd@);
+        let passes = match &nd.instr {
+            EffInstr::Perform { .. } | EffInstr::Handle { .. } | EffInstr::Resume => true,
+            EffInstr::Call { caps, .. } => !caps.is_empty(),
+            _ => false,
+        };
+        if passes {
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
+/// `v_susp_ok`.
+fn susp_ok(p: &EffProg, sig: &EffSig, after: &EffAnn, ups: &[usize], own: bool) -> (r: bool)
+    ensures
+        r == v_susp_ok(p@, sig@, after@, nats(ups@), own),
+{
+    let once_ok = !any_mode(p, ups, OpMode::Once) || abort_rule(sig, after.lin.as_slice(), own);
+    let fail_ok = !any_mode(p, ups, OpMode::Fail) || abort_rule(sig, after.lin.as_slice(), own);
     let many_ok = !any_mode(p, ups, OpMode::Multi) || all_many(sig, after);
     once_ok && fail_ok && many_ok
 }
@@ -1243,7 +1417,7 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
         proof {
             lemma_nats_eq(cs.caps@, env@);
         }
-        if !same || !cs.rets.is_empty() || !eq_kmode(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() {
+        if !same || !cs.rets.is_empty() || !eq_kmode(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() || !cs.stops.is_empty() {
             return false;
         }
         assert(v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
@@ -1408,11 +1582,25 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             }
             let cs = &p.blocks[*block].sig;
             assert(cs@ == p@.blocks[*block as int].sig);
-            if cs.kmode.is_some() || !caps_ok(a, caps.as_slice(), cs.caps.as_slice()) || !moves_ok(a, moves.as_slice(), cs.lins.as_slice()) {
+            if cs.kmode.is_some() || cs.stops.len() > cs.caps.len() || !caps_ok(a, caps.as_slice(), cs.caps.as_slice()) || !moves_ok(a, moves.as_slice(), cs.lins.as_slice()) {
                 return false;
             }
+            let mut j: usize = 0;
+            while j < caps.len()
+                invariant
+                    j <= caps.len(),
+                    cs@ == p@.blocks[*block as int].sig,
+                    forall|j2: int| 0 <= j2 < j && #[trigger] v_is_stop(cs@, j2) ==> v_is_stop(sig@, nats(caps@)[j2] as int),
+                decreases caps.len() - j,
+            {
+                if is_stop(cs, j) && !is_stop(sig, caps[j]) {
+                    return false;
+                }
+                j += 1;
+            }
+            let own = stops_only(sig, caps.as_slice());
             match post(p, sig, a, i) {
-                Some(after) => susp_ok(p, sig, &after, cs.caps.as_slice()),
+                Some(after) => susp_ok(p, sig, &after, cs.caps.as_slice(), own),
                 None => false,
             }
         },
@@ -1425,6 +1613,36 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             }
             let bs = &p.blocks[*body].sig;
             assert(bs@ == p@.blocks[*body as int].sig);
+            if bs.stops.len() > bs.caps.len() {
+                return false;
+            }
+            let mut j: usize = 0;
+            while j < a.env.len()
+                invariant
+                    j <= a.env.len(),
+                    bs@ == p@.blocks[*body as int].sig,
+                    forall|j2: int| 0 <= j2 < j && #[trigger] v_is_stop(bs@, j2) ==> v_is_stop(sig@, j2),
+                decreases a.env.len() - j,
+            {
+                if is_stop(bs, j) && !is_stop(sig, j) {
+                    return false;
+                }
+                j += 1;
+            }
+            if is_stop(bs, a.env.len()) {
+                let mut o: usize = 0;
+                while o < clauses.len()
+                    invariant
+                        o <= clauses.len(),
+                        forall|o2: int| 0 <= o2 < o ==> #[trigger] v_inert(p@, nats(clauses@)[o2]),
+                    decreases clauses.len() - o,
+                {
+                    if !inert(p, clauses[o]) {
+                        return false;
+                    }
+                    o += 1;
+                }
+            }
             let mut want = copy_vec(a.env.as_slice());
             want.push(*eff);
             let same = eq_usizes(bs.caps.as_slice(), want.as_slice());
@@ -1448,7 +1666,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 j += 1;
             }
             match post(p, sig, a, i) {
-                Some(after) => susp_ok(p, sig, &after, a.env.as_slice()),
+                Some(after) => susp_ok(p, sig, &after, a.env.as_slice(), false),
                 None => false,
             }
         },
@@ -1463,7 +1681,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             assert(p.effs@[e as int]@ == p@.effs[e as int]);
             match p.effs[e][*op] {
                 OpMode::Multi => all_many(sig, a),
-                OpMode::Once | OpMode::Fail => all_abortable(a.lin.as_slice()),
+                OpMode::Once | OpMode::Fail => abort_rule(sig, a.lin.as_slice(), is_stop(sig, *cap)),
             }
         },
         EffInstr::Resume => {
@@ -1474,7 +1692,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 return false;
             };
             match post(p, sig, a, i) {
-                Some(after) => susp_ok(p, sig, &after, ups.as_slice()),
+                Some(after) => susp_ok(p, sig, &after, ups.as_slice(), false),
                 None => false,
             }
         },
@@ -1626,7 +1844,7 @@ pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
     }
     let ms = &p.blocks[p.main].sig;
     assert(ms@ == p@.blocks[p.main as int].sig);
-    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() || ms.rups.is_some() {
+    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() || ms.rups.is_some() || !ms.kept.is_empty() || !ms.stops.is_empty() {
         return Err(EffError::Main);
     }
     let mut b: usize = 0;
@@ -1655,6 +1873,8 @@ mod tests {
             kmode,
             lins: Vec::new(),
             rups: None,
+            kept: vec![],
+            stops: vec![],
         }
     }
 

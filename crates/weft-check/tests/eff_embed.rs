@@ -98,6 +98,8 @@ fn add_stub(p: &mut EffProg, caps: &[usize], lins: &[bool]) -> usize {
             kmode: None,
             lins: lins.to_vec(),
             rups: None,
+            kept: Vec::new(),
+            stops: Vec::new(),
         },
         nslots: n,
         nodes,
@@ -199,6 +201,101 @@ fn drop_an_on_abort_in_a_handled_body(m: &mut EffMirror) -> bool {
         }
     }
     false
+}
+
+/// A handled body loses its kept slots, where a value with no `on abort`
+/// is live in a kept slot at a call that passes up a capability and does
+/// not take the value: the call then needs `on abort` for the value.
+fn drop_a_kept_slot(m: &mut EffMirror) -> bool {
+    drop_kept_or_stops(m, false)
+}
+
+/// As [`drop_a_kept_slot`], but the handled body loses its stop
+/// capabilities: the call then passes up a capability that is not a stop
+/// capability.
+fn drop_a_stop_capability(m: &mut EffMirror) -> bool {
+    drop_kept_or_stops(m, true)
+}
+
+/// The change of [`drop_a_kept_slot`] (or of [`drop_a_stop_capability`],
+/// with `stops`).
+fn drop_kept_or_stops(m: &mut EffMirror, stops: bool) -> bool {
+    for hb in m.handled.clone() {
+        let blk = &m.prog.blocks[hb];
+        let kept = |s: usize| blk.sig.kept.get(s).copied().unwrap_or(false);
+        let hit = blk.nodes.iter().any(|nd| {
+            let EffInstr::Call { caps, moves, .. } = &nd.instr else {
+                return false;
+            };
+            !caps.is_empty()
+                && (0..nd.ann.lin.len())
+                    .any(|s| kept(s) && nd.ann.lin[s] == Some(false) && !moves.contains(&s))
+        });
+        if hit {
+            let sig = &mut m.prog.blocks[hb].sig;
+            if stops {
+                sig.stops.clear();
+            } else {
+                sig.kept.clear();
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// The handler of a stop capability gets a clause that resumes: the
+/// clause is not inert.
+fn resume_in_a_stop_clause(m: &mut EffMirror) -> bool {
+    let at = m.prog.blocks.iter().enumerate().find_map(|(b, blk)| {
+        blk.nodes.iter().enumerate().find_map(|(n, nd)| {
+            let EffInstr::Handle { body, clauses, .. } = &nd.instr else {
+                return None;
+            };
+            let bs = &m.prog.blocks.get(*body)?.sig;
+            let own = bs.caps.len().checked_sub(1)?;
+            (bs.stops.get(own) == Some(&true) && !clauses.is_empty()).then_some((b, n, clauses[0]))
+        })
+    });
+    let Some((b, n, c)) = at else {
+        return false;
+    };
+    let cs = &m.prog.blocks[c].sig;
+    let ann = |k: bool| EffAnn {
+        env: cs.caps.clone(),
+        lin: Vec::new(),
+        k,
+    };
+    let resumes = EffBlock {
+        sig: EffSig {
+            caps: cs.caps.clone(),
+            rets: Vec::new(),
+            kmode: cs.kmode,
+            lins: Vec::new(),
+            rups: None,
+            kept: Vec::new(),
+            stops: Vec::new(),
+        },
+        nslots: 0,
+        nodes: vec![
+            EffNode {
+                instr: EffInstr::Resume,
+                succ: vec![1],
+                ann: ann(true),
+            },
+            EffNode {
+                instr: EffInstr::Return,
+                succ: Vec::new(),
+                ann: ann(false),
+            },
+        ],
+    };
+    m.prog.blocks.push(resumes);
+    let new = m.prog.blocks.len() - 1;
+    if let EffInstr::Handle { clauses, .. } = &mut m.prog.blocks[b].nodes[n].instr {
+        clauses[0] = new;
+    }
+    true
 }
 
 /// The change of [`drop_an_on_abort`] in block `b`, at a call that passes
@@ -621,7 +718,7 @@ const LOSSES: [(&str, Mutation); 7] = [
 
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
-const MUTATIONS: [(&str, Mutation); 8] = [
+const MUTATIONS: [(&str, Mutation); 11] = [
     ("drop a consume", drop_a_consume),
     ("add a false resume", add_a_false_resume),
     ("forget a live value", forget_a_live_value),
@@ -633,6 +730,9 @@ const MUTATIONS: [(&str, Mutation); 8] = [
         drop_an_on_abort_in_a_handled_body,
     ),
     ("add a resume in a clause of fail", add_a_resume_of_fail),
+    ("drop a kept slot", drop_a_kept_slot),
+    ("drop a stop capability", drop_a_stop_capability),
+    ("resume in a stop clause", resume_in_a_stop_clause),
 ];
 
 /// The corpus programs in scope of the `ir` pipeline.
@@ -810,7 +910,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 15]>,
+    mut mutate: Option<&mut [(usize, usize); 18]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -977,8 +1077,8 @@ fn verdicts(
                             if held && std::env::var("EFF_DUMP").is_ok_and(|d| d == "loss") {
                                 eprintln!("{name} `{fname}` body {k}: loss {i} not found");
                             }
-                            counts[8 + i].0 += 1;
-                            counts[8 + i].1 += usize::from(!held);
+                            counts[11 + i].0 += 1;
+                            counts[11 + i].1 += usize::from(!held);
                         }
                     }
                 }
@@ -997,7 +1097,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
     let mut facts_only = Vec::new();
-    let mut counts = [(0usize, 0usize); 15];
+    let mut counts = [(0usize, 0usize); 18];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -1069,7 +1169,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         LIN_HELD.load(Ordering::Relaxed),
         LIN_DIRECT.load(Ordering::Relaxed)
     );
-    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[8..]) {
+    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[11..]) {
         eprintln!("  loss `{what}`: {caught} of {made} found by the translation validation");
     }
     assert!(
@@ -1087,7 +1187,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
         assert_eq!(made, caught, "the check misses the mutation `{what}`");
     }
-    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[8..]) {
+    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[11..]) {
         assert_eq!(
             made, caught,
             "the translation validation misses the loss `{what}`"
@@ -1130,13 +1230,13 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             on_facts == 0,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
-        let floors = [400, 5238, 930, 155, 36, 13, 1, 17];
+        let floors = [400, 5238, 930, 155, 36, 13, 1, 17, 0, 0, 0];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
         // The losses of the translation validation (`eff_refine`).
         let floors = [930, 567, 103, 733, 566, 209, 197];
-        for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[8..]).zip(floors) {
+        for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[11..]).zip(floors) {
             assert!(*made >= floor, "fewer losses `{what}`: {made}");
         }
         assert!(
@@ -1405,7 +1505,7 @@ fn main() {
     handle Fail { fn fail(m) { print(m) } } in { raw_out() }
 }
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let entry = |f: &str| {
         vs.iter()
@@ -1454,10 +1554,23 @@ fn main() {
 /// - `nested`: the stop is to a site inside the handled body that gives
 ///   `t` its value. That handled body gets `t` back after the inner
 ///   `handle`, and gives it back to the site at its end: the body is in.
-/// - The guards: in `raw_live` the value has no `on abort` (W0602, a false
-///   positive of the checker: the stop does not end the value); in `left`
-///   the site does not consume `t` after the `handle` (W0601). The checker
-///   and the check reject both.
+/// - `raw_live`, `raw_renew`, `raw_pre`: as `live`, `renew` and `pre`,
+///   with a value with no `on abort`. Each abort of the call goes to a
+///   local handler, so the checker spares `t` there (`spared_at`). The
+///   value is in a kept slot of the handled body (`EffSig::kept`): at a
+///   call that passes up only the capability of the handler of the body,
+///   it needs no `on abort`, and the stop gives it back to the site. The
+///   body is in.
+/// - `raw_nested`: as `nested`, with a value with no `on abort`: the body
+///   is in. `raw_outer`: the abort in the inner handled body goes to the
+///   outer handler: the body is in. `raw_nest`: the inner handled body
+///   takes `t`, and the abort of `fail_if(d)` goes to the outer handler.
+///   The capability of the outer handler is a stop capability of the inner
+///   handled body (`EffSig::stops`): the body is in.
+/// - The guards: in `raw_past` the value has no `on abort` and an abort
+///   goes past the function while it is live (W0602); in `left` the site
+///   does not consume `t` after the `handle` (W0601). The checker and the
+///   check reject both.
 #[test]
 fn a_value_that_a_handled_body_makes_live_and_moves_across_a_stop_is_in_the_fragment() {
     let src = "linear struct Tx { id: u64 }
@@ -1541,6 +1654,72 @@ fn raw_live(c: bool) {
     }
     eat_raw(t)
 }
+fn raw_renew(c: bool) {
+    let t = Some(raw(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        eat_raw(t)
+        t = Some(raw(2))
+        fail_if(c)
+    }
+    eat_raw(t)
+}
+fn raw_pre(c: bool) {
+    let t = Some(raw(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        fail_if(c)
+        eat_raw(t)
+        t = None
+    }
+    eat_raw(t)
+}
+fn raw_nested(c: bool) {
+    let t: Option<Raw> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(raw(2))
+        handle Stop { fn stop() { print(1) } } in {
+            stop_if(c)
+            eat_raw(t)
+            t = None
+        }
+    }
+    eat_raw(t)
+}
+fn raw_outer(c: bool) {
+    let t: Option<Raw> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        t = Some(raw(2))
+        handle Stop { fn stop() { print(1) } } in {
+            fail_if(c)
+            eat_raw(t)
+            t = None
+        }
+    }
+    eat_raw(t)
+}
+fn raw_nest(c: bool, d: bool) {
+    let t: Option<Raw> = None
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Stop { fn stop() { print(1) } } in {
+            t = Some(raw(2))
+            stop_if(c)
+            fail_if(d)
+            eat_raw(t)
+            t = None
+        }
+    }
+    eat_raw(t)
+}
+fn raw_past(c: bool, d: bool) / fail {
+    let t: Option<Raw> = None
+    handle Stop { fn stop() { print(1) } } in {
+        t = Some(raw(2))
+        stop_if(c)
+        fail_if(d)
+        eat_raw(t)
+        t = None
+    }
+    eat_raw(t)
+}
 fn left(c: bool) {
     let t: Option<Tx> = None
     handle Fail { fn fail(m) { print(m) } } in {
@@ -1560,7 +1739,7 @@ fn main() {
     // The mutations run on each body but `gone`: in `gone` the value is
     // never live in the frame of the site (the site acquires it for the
     // `handle` only), so a loss of its slot there loses no fact.
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let (a, b) = (
         src.find("fn gone(").expect("`gone` is in the source"),
         src.find("fn past(").expect("`past` is in the source"),
@@ -1574,11 +1753,24 @@ fn main() {
             .map(|(_, v)| v)
             .expect("the function has a body")
     };
-    for f in ["live", "renew", "gone", "past", "pre", "nested"] {
+    for f in [
+        "live",
+        "renew",
+        "gone",
+        "past",
+        "pre",
+        "nested",
+        "raw_live",
+        "raw_renew",
+        "raw_pre",
+        "raw_nested",
+        "raw_outer",
+        "raw_nest",
+    ] {
         assert_eq!(entry(f), &Verdict::Accepted, "`{f}`");
     }
     assert!(vs.iter().all(|(n, _)| n != "gone"));
-    for f in ["raw_live", "left"] {
+    for f in ["raw_past", "left"] {
         assert!(
             matches!(entry(f), Verdict::Rejected | Verdict::Out(_)),
             "`{f}`: {:?}",
@@ -1586,6 +1778,11 @@ fn main() {
         );
     }
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    // The kept slots of `raw_live`, `raw_renew`, `raw_pre`, `raw_nested` and
+    // `raw_nest`.
+    for m in &mu[8..11] {
+        assert!(m.0 >= 5, "few kept slots and stop capabilities: {mu:?}");
+    }
     assert!(
         mu.iter().all(|m| m.0 == m.1),
         "a mutation that the check does not see: {mu:?}"
@@ -1666,7 +1863,7 @@ fn inline_multi() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -1740,7 +1937,7 @@ fn at_resume_clause() / Choice {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -1815,7 +2012,7 @@ fn clause_moves() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -1888,7 +2085,7 @@ fn clause_then_task() / async {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -1954,7 +2151,7 @@ fn twice() / Choice {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2016,7 +2213,7 @@ fn some_paths(c: bool) {
 }   //~ W0601
 fn main() {}
 ";
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2112,7 +2309,7 @@ fn main() {}
     let mut got: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
     got.sort();
     assert_eq!(got, ["W0302", "W0601", "W0601", "W0601"], "{got:?}");
-    let mut mu = [(0, 0); 15];
+    let mut mu = [(0, 0); 18];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };

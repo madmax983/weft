@@ -93,13 +93,14 @@ pub open spec fn k_known(s: State, f: CFrame) -> bool {
 }
 
 /// The conditions on an owning code frame. `full`: every live checker slot
-/// holds a resource. `abort`: every live slot declares `on abort`.
+/// holds a resource. `abort`: every live slot declares `on abort` or is a
+/// kept slot (`kept_abortable`; `inv_c` says where such a frame can be).
 pub open spec fn frame_good(prog: Prog, s: State, f: CFrame, full: bool, abort: bool) -> bool {
     &&& slots_typed(prog, s, f, full)
     &&& injective(f.slots)
     &&& k_sync(prog, s, f)
     &&& k_known(s, f)
-    &&& abort ==> all_abortable(ss_of(prog, f))
+    &&& abort ==> kept_abortable(sig_of(prog, f), ss_of(prog, f))
 }
 
 /// The conditions on the code frame at owning position `p`. Pending frames

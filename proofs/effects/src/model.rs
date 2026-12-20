@@ -26,6 +26,11 @@
 //!   `multi` one only if it never resumed).
 //!   The captured frames go to the unwinder (`pending`). The unwinder runs
 //!   `on abort` for each live linear value, top frame first, highest slot first.
+//!   For a value in a kept slot (`Sig::kept`) whose abort stops at the
+//!   handler of a stop capability of its frame (`Sig::stops`, the handler
+//!   frame is the base of the pending list), the unwinder releases the value
+//!   with no `on abort` (`step_unwind_keep`): it goes back to the handle site
+//!   of that handler, and the site acquires it again after the `handle`.
 //! * An operation of mode `Fail` has no continuation for its clause (a
 //!   `fail`-like operation, W0504). The perform captures the frames as for a
 //!   `once` operation, but the clause cannot resume them: a `resume` in the
@@ -88,12 +93,25 @@ pub enum Mode {
 ///   The handle site permits `Some` only if its handled body is quiet after
 ///   each perform (`checker.rs`, `quiet_body`): then only the handled body
 ///   runs above the clause frame, and it can only return.
+/// * `kept`: the kept slots (track P, "kept slots"). Slot `j` is kept if
+///   `j < kept.len()` and `kept[j]`. A kept slot holds a value of a handle
+///   site. When a clause of a handler of a stop capability stops an abort,
+///   the value goes back to the site: the unwinder releases it with no `on
+///   abort` (`step_unwind_keep`), and the site acquires it again after the
+///   `handle`.
+/// * `stops`: the stop capabilities. Capability parameter `j` is a stop
+///   capability if `j < stops.len()` and `stops[j]`. The clauses of the
+///   handler of a stop capability are inert (`checker.rs`, `inert`). At a
+///   suspension point that passes up only stop capabilities, a value in a
+///   kept slot needs no `on abort`.
 pub struct Sig {
     pub caps: Seq<EffId>,
     pub rets: Seq<nat>,
     pub kmode: Option<Mode>,
     pub lins: Seq<bool>,
     pub rups: Option<Seq<nat>>,
+    pub kept: Seq<bool>,
+    pub stops: Seq<bool>,
 }
 
 pub enum Instr {
@@ -144,10 +162,13 @@ pub struct Prog {
 // States
 // ---------------------------------------------------------------------------
 
+/// The state of a resource. `Released`: the unwinder gave the value back
+/// to a handle site (a kept slot, `step_unwind_keep`).
 pub enum RState {
     Live,
     Consumed,
     Aborted,
+    Released,
 }
 
 /// A linear resource.
@@ -360,6 +381,39 @@ pub open spec fn moves_held(f: CFrame, moves: Seq<Slot>) -> bool {
 /// The top pending frame, when it is a code frame.
 pub open spec fn pf(s: State) -> CFrame {
     s.pending.last()->Code_0
+}
+
+/// Slot `sl` is a kept slot of a block with signature `sig`.
+pub open spec fn is_kept(sig: Sig, sl: Slot) -> bool {
+    sl < sig.kept.len() && sig.kept[sl as int]
+}
+
+/// Capability parameter `j` of a block with signature `sig` is a stop
+/// capability.
+pub open spec fn is_stop(sig: Sig, j: int) -> bool {
+    0 <= j < sig.stops.len() && sig.stops[j]
+}
+
+/// `h` is the handler of a stop capability of the code frame `f`.
+pub open spec fn stop_h(prog: Prog, f: CFrame, h: HId) -> bool {
+    exists|j: int| #[trigger] is_stop(prog.blocks[f.block].sig, j) && j < f.env.len() && f.env[j] == h
+}
+
+/// Frame `fr` is the handler frame of a stop capability of the code frame
+/// `f`.
+pub open spec fn stop_base(prog: Prog, f: CFrame, fr: Frame) -> bool {
+    fr is Handler && stop_h(prog, f, fr->Handler_0)
+}
+
+/// The unwinder can give the value in slot `sl` of the code frame `f` back
+/// to its handle site: the slot is kept, and the abort stops at the handler
+/// of a stop capability of `f` (its handler frame is the base of the
+/// pending list). So the site of that `handle` is not in the pending list,
+/// and it acquires the value again after the `handle`.
+pub open spec fn releasable(prog: Prog, s: State, f: CFrame, sl: Slot) -> bool {
+    &&& is_kept(prog.blocks[f.block].sig, sl)
+    &&& s.pending.len() > 0
+    &&& stop_base(prog, f, s.pending[0])
 }
 
 // ---------------------------------------------------------------------------
@@ -730,6 +784,33 @@ pub open spec fn step_unwind_abort(s: State, s2: State) -> bool {
             && s.res[pf(s).slots[sl]].on_abort && s2 == do_abort(s, sl)
 }
 
+/// The state after the unwinder gives the value in slot `sl` back to the
+/// handle site. The value leaves the model: the site acquires it again
+/// after the `handle`.
+pub open spec fn do_release(s: State, sl: Slot) -> State {
+    let f = pf(s);
+    let r = f.slots[sl];
+    State {
+        pending: s.pending.update(
+            s.pending.len() - 1,
+            Frame::Code(CFrame { slots: f.slots.remove(sl), ..f }),
+        ),
+        res: s.res.insert(r, Res { st: RState::Released, ..s.res[r] }),
+        ..s
+    }
+}
+
+/// Unwinder: give the value in the highest slot of the top pending frame
+/// back to the handle site (a kept slot, `releasable`). No `on abort` runs.
+pub open spec fn step_unwind_keep(prog: Prog, s: State, s2: State) -> bool {
+    &&& unwinding(s)
+    &&& s.pending.last() is Code
+    &&& !holds_fresh(s, pf(s))
+    &&& exists|sl: Slot|
+        #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl) && releasable(prog, s, pf(s), sl)
+            && s2 == do_release(s, sl)
+}
+
 /// The state after a jump of the top frame to instruction `pc`.
 pub open spec fn do_goto(s: State, pc: nat) -> State {
     State { stack: upd_top(s, CFrame { pc, ..tf(s) }), ..s }
@@ -759,6 +840,7 @@ pub open spec fn step(prog: Prog, s: State, s2: State) -> bool {
     ||| step_unwind_pop(s, s2)
     ||| step_unwind_drop(s, s2)
     ||| step_unwind_abort(s, s2)
+    ||| step_unwind_keep(prog, s, s2)
     ||| step_goto(prog, s, s2)
 }
 
@@ -871,14 +953,16 @@ pub open spec fn err_unwind_dead(s: State) -> bool {
     &&& exists|sl: Slot| #[trigger] max_slot(pf(s).slots, sl) && !slot_live(s, pf(s), sl)
 }
 
-/// E3. The unwinder must abort a live linear value whose type has no `on abort`.
-pub open spec fn err_no_on_abort(s: State) -> bool {
+/// E3. The unwinder must abort a live linear value whose type has no `on
+/// abort`, and it cannot give the value back to a handle site
+/// (`releasable`).
+pub open spec fn err_no_on_abort(prog: Prog, s: State) -> bool {
     &&& unwinding(s)
     &&& s.pending.last() is Code
     &&& !holds_fresh(s, pf(s))
     &&& exists|sl: Slot|
         #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl)
-            && !s.res[pf(s).slots[sl]].on_abort
+            && !s.res[pf(s).slots[sl]].on_abort && !releasable(prog, s, pf(s), sl)
 }
 
 // ---------------------------------------------------------------------------
@@ -948,7 +1032,7 @@ pub open spec fn error(prog: Prog, s: State) -> bool {
     ||| err_consumed_twice(prog, s)
     ||| err_leak(prog, s)
     ||| err_unwind_dead(s)
-    ||| err_no_on_abort(s)
+    ||| err_no_on_abort(prog, s)
     ||| err_dup(s)
 }
 

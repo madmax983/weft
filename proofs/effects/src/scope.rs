@@ -203,6 +203,23 @@ pub open spec fn k_link(prog: Prog, s: State, f: CFrame) -> bool {
     &&& s.hinfo.contains_key(s.konts[kid].frames[0]->Handler_0)
     &&& same_set(f.env, s.hinfo[s.konts[kid].frames[0]->Handler_0].env)
     &&& sig_of(prog, f).rups is Some ==> restricted(prog, s.hinfo[s.konts[kid].frames[0]->Handler_0])
+    &&& clause_of(s.hinfo[s.konts[kid].frames[0]->Handler_0], f.block)
+}
+
+/// Block `b` is a clause of handler instance `hi`.
+pub open spec fn clause_of(hi: HInfo, b: BlockId) -> bool {
+    exists|o: int| 0 <= o < hi.clauses.len() && #[trigger] hi.clauses[o] == b
+}
+
+/// The handler of each stop capability of frame `f` exists, and its
+/// clauses are inert.
+pub open spec fn kept_link(prog: Prog, s: State, f: CFrame) -> bool {
+    forall|j: int| #[trigger] is_stop(sig_of(prog, f), j) ==> {
+        &&& j < f.env.len()
+        &&& s.hinfo.contains_key(f.env[j])
+        &&& forall|o: int|
+            0 <= o < s.hinfo[f.env[j]].clauses.len() ==> #[trigger] inert(prog, s.hinfo[f.env[j]].clauses[o])
+    }
 }
 
 /// A well-formed code frame.
@@ -211,6 +228,7 @@ pub open spec fn cf_ok(prog: Prog, s: State, f: CFrame) -> bool {
     &&& env_typed(s, f.env, ss_of(prog, f).env)
     &&& (f.k is Some <==> sig_of(prog, f).kmode is Some)
     &&& (f.k is Some ==> k_link(prog, s, f))
+    &&& kept_link(prog, s, f)
 }
 
 /// A well-formed frame.
@@ -259,6 +277,7 @@ pub open spec fn clause_ok(prog: Prog, s: State, hi: HInfo, o: int) -> bool {
     &&& prog.blocks[b].sig.rets.len() == 0
     &&& prog.blocks[b].sig.kmode == Some(prog.effs[hi.eff][o])
     &&& prog.blocks[b].sig.lins.len() == 0
+    &&& prog.blocks[b].sig.stops.len() == 0
 }
 
 /// A well-formed handler instance.
