@@ -33,7 +33,8 @@
 //! gives `t` a new value and moves it, with an abort point that a clause
 //! stops (`kept_cases`). The cases of `MIXED` have two clauses of one
 //! handler at one call node: one can end the call while the other aborts
-//! past the function (`mixed_cases`).
+//! past the function (`mixed_cases`), also next to a clause of a `multi`
+//! operation that resumes two times (`multi_cases`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
@@ -403,6 +404,7 @@ fn cases() -> Vec<Case> {
     }
     out.extend(kept_cases());
     out.extend(mixed_cases());
+    out.extend(multi_cases());
     out
 }
 
@@ -570,11 +572,61 @@ fn mixed_cases() -> Vec<Case> {
                     );
                     out.push(Case {
                         name: format!("mixed{}_{an}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                        shape: format!("{}mixed_{lname}", if raw { "raw " } else { "" }),
                         src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
                         wrap,
                         runs: vec![(true, true), (false, true)],
                     });
                 }
+            }
+        }
+    }
+    out
+}
+
+/// The callees of [`multi_cases`]: `mone` or `mtwo` (`c`), and `mone`
+/// and then `mtwo` after each resume, directly or through one more call.
+const MULTI_CALLEES: [(&str, &str); 4] = [
+    ("either", "workm(c)"),
+    ("either2", "workm2(c)"),
+    ("after", "workma()"),
+    ("after2", "workma2()"),
+];
+
+/// The functions of [`multi_cases`]: an effect with a `multi` operation.
+const MULTI_HEAD: &str = "effect M { multi fn mone() -> bool, fn mtwo() }
+fn workm(c: bool) / M { if c { if mone() { print(1) } } else { mtwo() } }
+fn workm2(c: bool) / M { workm(c) }
+fn workma() / M { if mone() { mtwo() } }
+fn workma2() / M { workma() }
+";
+
+/// The cases of a clause that resumes two times (a `multi` handler whose
+/// rest of the handled body runs again at `Post`) next to a clause of the
+/// same handler at the same call node ([`MIXED`]). A spare at `Post`
+/// (`quiet_reruns`) must not hold if the other clause aborts past the
+/// function. Only the clauses that abort: with a clause that returns, the
+/// spare at `Post` holds, and the effects mirror has no such spare (the
+/// body is outside: "a value that a local handler spares").
+fn multi_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (bn, b) in MIXED.into_iter().filter(|(n, _)| *n != "ret") {
+        for (lname, run) in MULTI_CALLEES {
+            for raw in [false, true] {
+                let (wrap, row) = (Wrap::FailOut, " / fail");
+                let code = format!(
+                    "{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    \
+                     let t = Some(begin(1))\n    \
+                     handle M {{ fn mone() {{ resume(true); resume(false) }} fn mtwo() {{ {b} }} }} in {{ {run} }}\n    \
+                     eat(t)\n}}\n"
+                );
+                out.push(Case {
+                    name: format!("multi{}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                    shape: format!("{}multi_{lname}", if raw { "raw " } else { "" }),
+                    src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                    wrap,
+                    runs: vec![(true, true), (false, true)],
+                });
             }
         }
     }

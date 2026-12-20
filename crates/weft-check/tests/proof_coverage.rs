@@ -227,8 +227,9 @@ const EFFECTS_BODIES: usize = 5411;
 /// third rules of W0503. The capture of a continuation (plan stage F16)
 /// moved one clause with W0502 here. The bad cases of
 /// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one. The bad
-/// cases of program 273 of the order of the operations at a call add two.
-const EFFECTS_BY_MODEL: usize = 215;
+/// cases of program 273 of the order of the operations at a call add two
+/// (216 is the exact count; the floor was 215 before).
+const EFFECTS_BY_MODEL: usize = 216;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.

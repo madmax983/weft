@@ -17768,7 +17768,16 @@ performs `one` or `two`, directly or through one more call), each clause
 returns, fails, or fails through a call, with `Tx` and `Raw`: 0 false
 positives, 0 holes, a gap of 0 bodies. With a spare from a clause that
 returns next to a clause that aborts past the function, 8 `Raw` cases were
-holes (and 16 bodies were in the gap).
+holes (and 16 bodies were in the gap). The spare at `Post` of a `multi`
+clause that resumes two times (`quiet_reruns`) has no such hole: a handler
+is quiet only if no node of its handled body can abort, and a call node
+that runs a clause that aborts past the function can abort. The cases of
+`multi_cases` (16 programs: a clause that resumes two times next to a
+clause that fails, or fails through a call, of the same handler; the
+callee performs either operation, or the second after the resume; one and
+two call levels; `Tx` and `Raw`) have 0 holes and a gap of 0 bodies. (The
+8 `Tx` cases are false positives: W0503, a value that is not `many` live
+across a call that can resume more than once.)
 
 Limit. A stop capability needs inert clauses (the proof of `inv_c` uses
 this: a clause of such a handler never waits for an abort while it holds

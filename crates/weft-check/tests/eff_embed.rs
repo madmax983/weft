@@ -1230,12 +1230,12 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             on_facts == 0,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
-        let floors = [454, 5398, 997, 160, 37, 20, 1, 27, 0, 0, 0];
+        let floors = [456, 5415, 999, 160, 37, 22, 1, 29, 0, 0, 0];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
         // The losses of the translation validation (`eff_refine`).
-        let floors = [997, 642, 105, 786, 575, 212, 207];
+        let floors = [999, 652, 105, 786, 575, 212, 207];
         for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[11..]).zip(floors) {
             assert!(*made >= floor, "fewer losses `{what}`: {made}");
         }
