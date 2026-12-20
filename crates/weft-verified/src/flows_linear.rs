@@ -10,8 +10,8 @@
 //! unconsumed(V, P)      :- live_linear(V, P), scope_end(V, P).
 //! overwritten(V, P)     :- live_linear(V, P), rebound_at(V, P).
 //! overwritten(V, P)     :- live_linear(V, P), overwrites(V, P).
-//! abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !has_on_abort(V),
-//!                          !spared_at(V, P).
+//! abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P),
+//!                          !has_on_abort(V), !spared_at(V, P).
 //! abort_unhandled(V, P) :- spawned_at(T, P), moved_at(V, P), linear(V), !has_on_abort(V),
 //!                          captures(T, X), linear(X), !has_on_abort(X).
 //! ```
@@ -78,6 +78,7 @@ pub open spec fn spec_abort_live(f: &FlowFacts, v: int, p: int) -> bool {
     &&& spec_live_linear(f, v, p)
     &&& crate::flows::spec_flag(f.may_abort@, p)
     &&& !spec_ends_linear(f, v, p)
+    &&& !crate::flows::spec_has(f.unwound_at@, v, p)
     &&& !spec_has_on_abort(f, v)
     &&& !crate::flows::spec_spared_at(f, v, p)
 }
@@ -397,16 +398,18 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
                         i <= n,
                         hit@.len() == n,
                         live@.len() == n,
-                        ends@.len() == n,
+                        kill@.len() == n,
                         spared@.len() == n,
                         n == f.nodes,
                         f.may_abort@.len() == n,
                         forall|k: int|
                             0 <= k < i ==> #[trigger] hit@[k] == (live@[k] && f.may_abort@[k]
-                                && !ends@[k] && !spared@[k]),
+                                && !kill@[k] && !spared@[k]),
                     decreases n - i,
                 {
-                    hit.set(i, live[i] && f.may_abort[i] && !ends[i] && !spared[i]);
+                    // A value that the node ends with no move is not live
+                    // across its abort (`unwound_at`).
+                    hit.set(i, live[i] && f.may_abort[i] && !kill[i] && !spared[i]);
                     i += 1;
                 }
                 push_mask(&mut abt, v, &hit);

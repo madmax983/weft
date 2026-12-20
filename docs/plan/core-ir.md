@@ -17578,6 +17578,104 @@ at `Main`, as before). A separate test checks that `left_empty` (the old
 
 No rule of `spec/weft.dl` changes. No new theorem. No Verus change.
 
+### The abort rule reads `unwound_at` (track P, as built)
+
+This closes the bullet "`seqfailout` with `Raw`" above, for the W0602
+errors at the call. A value of the site that the clause runs at a call
+end with no move (each run moves it and gives the variable an empty
+value: `Settle::unwinds` of `factgen::handlers`, the fact `unwound_at` at
+the run node) is not live across an abort at that node. The runs are each
+run of a certain handler at the node, so they come before each abort
+there. Before, `abort_unhandled` read `ends_linear` but not `unwound_at`,
+so such a value with no `on abort` got W0602 at the call. For example
+`rawlive_seqfailout_none_empty_consume`: `one` prints, `two` moves `t` and
+gives it `None`, and then the callee fails past the function. The oracle
+finds no fault.
+
+The change of the rule (ADR 0002):
+
+```text
+abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P),
+                         !has_on_abort(V), !spared_at(V, P).
+```
+
+`live_linear` already stops at `unwound_at`, so this is the same premise
+at the node itself. ADR 0005 says that a linear value live across a node
+that can abort needs `on abort`. A value that the node ends before each
+abort is not live across the abort, so the ADR does not change. On an
+abort path, `unwound_at` is the end of the value by the unwinder. The
+check of W0602 for that value is at the node that starts the abort path,
+where the value is live and `unwound_at` does not hold. No `//~ W0602`
+marker of the corpus goes away.
+
+- `spec/weft.dl`, `proofs/lean/Weft/Spec/Gen.lean` (generated).
+- `weft_verified::flows_linear`: `spec_abort_live` has
+  `!spec_has(f.unwound_at@, v, p)`, and `linear_violations` uses the kill
+  set of `live_linear` (`ends_linear` or `unwound_at`) for the abort hits.
+- `weft_verified::eff_refine`: the validation needs no abort point that
+  keeps the slot of a value that the node ends with no move
+  (`spec_live_ok`, `spec_direct`, exec `live_ok`).
+  `thm_eff_refines_sound` (`proofs/link`) proves the same theorem with no
+  change of its proof: the new premise of `spec_abort_live` is the new
+  premise of the validation.
+- The effects mirror (`factgen::eff_embed`): at a node with an abort
+  point, the call of the chain takes each live slot of a value that the
+  node ends with no move (`moves`), and the stub consumes it before it
+  aborts. Before, the chain consumed it after the abort point, so the
+  model needed `on abort` for it.
+- `weft explain W0602` says it.
+
+The Verus counts do not change: `proofs/link` 1862, `proofs/effects` 210,
+`crates/weft-verified` 1077. New mutations (`proofs/link/mutations`):
+`uw1` (exec: the abort hits use only `ends_linear`), `uw2` (spec:
+`spec_abort_live` without the premise) and `uw3` (the rule of before in
+spec and exec, with the validation of now: `weft-verified` verifies, and
+`eff_refine_link.rs` fails). Each is caught.
+
+Program 273 has new cases: `call_seq_fails_raw_empties` and
+`call_fail_raw_empties` (clean: the runs end `r` before the failure), and
+`call_fail_first_raw_empties` (W0602: the callee can fail before the run).
+The clause values test has new shapes `maybefailout` (`solo(); if c {
+fail("x") }`) and `skipfailout` (`if c { solo() }; fail("x")`, the abort
+can come before the run), each with `Raw`: 0 holes, 0 bodies in the gap.
+
+The clause values (12199 programs of before): 0 holes, 0 bodies in the
+gap, 980 false positives (1022 before). With the new shapes (12451
+programs): 0 holes, 0 bodies in the gap, 990 false positives. The false
+positives with `Raw`:
+
+| shape | before | after |
+|---|---|---|
+| `midfailout`, `callmidout`, `callmid2out` | 37 each | 30 each |
+| `seqfailout`, `seqcallfailout` | 31 each | 25 each |
+| `seq2failout` | 28 | 22 |
+| `oncefailout` | 4 | 1 |
+| `failfirstout` | 7 | 7 |
+| `twicefailout` | 1 | 1 |
+| `keptraw_*_in_consume` | 3 | 3 |
+| all with `Raw` | 216 | 174 |
+
+What stays with `Raw`:
+
+- W0602 at a `resume` (132 programs): a clause holds a value with no
+  `on abort` across its `resume`, and a `resume` can abort (ADR 0005, by
+  design).
+- W0301 or W0302 of the `ref` and `moved` cases (by design, as with no
+  handler).
+- `seq2failout` (9): `one(); two(); two(); fail("x")`. The facts give the
+  run of `one` at `Main` no fact of `t` (a use only), so `t` is live at
+  `Ret`, where the abort is. A change of the facts at `Main`, not of the
+  rule.
+- `keptraw_live_in_consume`, `keptraw_renew_in_consume`,
+  `keptraw_pre_in_consume`: they need `spared_at` at a call whose aborts
+  each go to a local handler, and the change of the effects model of
+  "A value of the site that a stopped handled body ends" (kept slots in
+  `Handle`). Not done here.
+
+The corpus: borrowing 5199, effects 5394, both 4915, functions 2425, the
+soundness gap 0; the effects model rejects 215 bodies. The floors of
+`crates/weft-check/tests/proof_coverage.rs` are these exact counts.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

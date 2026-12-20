@@ -7,7 +7,8 @@
 //! one branch, a new value with no move, no change, a read), how the
 //! callee runs the clauses (one clause once, zero times or once, two times
 //! in a row, in a loop; two clauses on two branches, or one after the
-//! other; a callee that performs and then fails or stops, or that fails
+//! other; a callee that performs and then fails or stops, that performs
+//! on one branch and then fails, or that fails
 //! between two performs, also where a call of one or two levels makes the
 //! first perform; a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
@@ -61,6 +62,7 @@ effect Stop { fn stop() }
 fn once_fail() / One, fail { solo(); fail(\"x\") }
 fn twice_fail() / One, fail { solo(); solo(); fail(\"x\") }
 fn maybe_fail(c: bool) / One, fail { solo(); if c { fail(\"x\") } }
+fn skip_fail(c: bool) / One, fail { if c { solo() }; fail(\"x\") }
 fn both_fail() / Ops, fail { one(); two(); fail(\"x\") }
 fn fail_first(c: bool) / One, fail { if c { fail(\"x\") }; solo() }
 fn mid_fail(c: bool) / Ops, fail { one(); if c { fail(\"x\") }; two() }
@@ -132,7 +134,7 @@ const BODIES: [(&str, &str); 7] = [
 /// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 38] = [
+const CALLEES: [(&str, usize, &str, Wrap); 40] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -142,6 +144,8 @@ const CALLEES: [(&str, usize, &str, Wrap); 38] = [
     ("oncefail", 1, "once_fail()", Wrap::FailIn),
     ("twicefail", 1, "twice_fail()", Wrap::FailIn),
     ("maybefail", 1, "maybe_fail(c)", Wrap::FailIn),
+    ("maybefailout", 1, "maybe_fail(c)", Wrap::FailOut),
+    ("skipfailout", 1, "skip_fail(c)", Wrap::FailOut),
     ("seqfail", 2, "both_fail()", Wrap::FailIn),
     ("oncefailout", 1, "once_fail()", Wrap::FailOut),
     ("twicefailout", 1, "twice_fail()", Wrap::FailOut),

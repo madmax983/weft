@@ -1503,10 +1503,11 @@ fn one_body(
         }
         // A linear value that ends at a node of the body with no move
         // (`unwound_at`): the runs of the clauses at the node move it and
-        // give the variable an empty value (`factgen::handlers`, `Settle`).
-        // The chain consumes the value after the abort point of the node.
-        // If the check fails on the mirror, the body is out with the reason
-        // of before. On an abort path, the body stays out.
+        // give the variable an empty value (`factgen::handlers`, `Settle`)
+        // before each abort there. The call at the abort point of the node
+        // takes the live value, and its callee consumes it before it
+        // aborts. If the check fails on the mirror, the body is out with
+        // the reason of before. On an abort path, the body stays out.
         if at(&ix.unwound, n).iter().any(|v| slot_of.contains_key(v)) {
             if flag(&cfg.abort, n) {
                 return Err(UNWOUND);
@@ -2274,6 +2275,9 @@ fn build_frame(
             return Err("a resume that starts a task");
         }
         let pre = extra.get(i).map_or(&[][..], Vec::as_slice);
+        // The slots that the call of the node takes with no move of the
+        // facts (`unwound_at`).
+        let mut taken: BTreeSet<usize> = BTreeSet::new();
         // A linear `once` value that the frame holds across a `multi` node
         // (`live_across_multi` of the checker) is live at a suspension
         // point that can copy the frame (`spec_lin_copy_ok`). The multi
@@ -2357,7 +2361,24 @@ fn build_frame(
             }
             resume_ups.extend(caps_up.iter().filter_map(|&t| cap_of(t)));
         } else if !caps_up.is_empty() || !ev.ends.is_empty() {
-            let call = b.call_stub(&caps_up, &ev.ends, &on_abort, &cap_of, cancel)?;
+            // A live value that the node ends with no move (`unwound_at`):
+            // the runs at the node end it before each abort there, so the
+            // call takes it (`abort_unhandled` does not hold for it).
+            let mut moves = ev.ends.clone();
+            if !caps_up.is_empty() {
+                let here = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
+                for (&v, &s) in &fr.slot_of {
+                    if at(&ix.unwound, n).contains(&v)
+                        && !pre.contains(&v)
+                        && !moves.contains(&s)
+                        && here.lin.get(s).copied().flatten().is_some()
+                    {
+                        moves.push(s);
+                        taken.insert(s);
+                    }
+                }
+            }
+            let call = b.call_stub(&caps_up, &moves, &on_abort, &cap_of, cancel)?;
             copy(
                 &mut chain,
                 call,
@@ -2368,13 +2389,14 @@ fn build_frame(
         // consumed and acquired again (a value that is not live: consumed
         // only). The model then needs a live value for the use
         // (`weft_verified::eff_refine::spec_lin_use_ok`).
-        // A live value that the node ends with no move (`unwound_at`) is
-        // consumed after the abort point of the node, and not acquired
-        // again.
+        // A live value that the node ends with no move (`unwound_at`) and
+        // that the call of the node does not take is consumed, and not
+        // acquired again.
         for (&v, &s) in &fr.slot_of {
             let unwound = at(&ix.unwound, n).contains(&v);
             let used = at(&ix.uses, n).contains(&v);
-            if !(used || unwound) || pre.contains(&v) || ev.ends.contains(&s) {
+            if !(used || unwound) || pre.contains(&v) || ev.ends.contains(&s) || taken.contains(&s)
+            {
                 continue;
             }
             let live = ann.lin.get(s).copied().flatten();
