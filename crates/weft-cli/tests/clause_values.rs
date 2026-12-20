@@ -12,7 +12,9 @@
 //! between two performs, also where a call of one or two levels makes the
 //! first perform; a callee that performs three times in a row and then
 //! fails or can fail before the third perform, also where a call of one or
-//! two levels makes the first performs; a callee that
+//! two levels makes the first performs; the same where the first perform
+//! can be of an operation that a handler outside the handler of the case
+//! serves (`Tri`, `tres`); a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -79,6 +81,16 @@ fn call_mid2(c: bool) / Ops, fail { first_op2(); if c { fail(\"x\") }; two() }
 fn both_call_fail() / Ops, fail { both(); fail(\"x\") }
 fn seq2_call_fail() / Ops, fail { both(); two(); fail(\"x\") }
 fn seq2_call2_fail() / Ops, fail { first_op2(); two(); two(); fail(\"x\") }
+effect Tri { fn uno(), fn duo(), fn tres() }
+fn tri2(c: bool) / Tri { if c { uno() } else { tres() }; duo(); duo() }
+fn tri_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; duo(); duo(); fail(\"x\") }
+fn tri_first(c: bool) / Tri { if c { uno() } else { tres() } }
+fn tri_first2(c: bool) / Tri { tri_first(c) }
+fn tri_call_fail(c: bool) / Tri, fail { tri_first(c); duo(); duo(); fail(\"x\") }
+fn tri_call2_fail(c: bool) / Tri, fail { tri_first2(c); duo(); duo(); fail(\"x\") }
+fn tri_one_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; fail(\"x\") }
+fn tri_split(c: bool) / Tri { if c { uno(); tres() } else { uno(); duo() } }
+fn tri_split_fail(c: bool) / Tri, fail { tri_split(c); fail(\"x\") }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -141,7 +153,7 @@ const BODIES: [(&str, &str); 7] = [
 /// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
 /// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 48] = [
+const CALLEES: [(&str, usize, &str, Wrap); 60] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -176,6 +188,18 @@ const CALLEES: [(&str, usize, &str, Wrap); 48] = [
     ("seq2callfail", 2, "seq2_call_fail()", Wrap::FailIn),
     ("seq2callfailout", 2, "seq2_call_fail()", Wrap::FailOut),
     ("seq2call2failout", 2, "seq2_call2_fail()", Wrap::FailOut),
+    ("tri2", 2, "tri2(c)", Wrap::Plain),
+    ("trifail", 2, "tri_fail(c)", Wrap::FailIn),
+    ("trifailout", 2, "tri_fail(c)", Wrap::FailOut),
+    ("tricallfail", 2, "tri_call_fail(c)", Wrap::FailIn),
+    ("tricallfailout", 2, "tri_call_fail(c)", Wrap::FailOut),
+    ("tricall2fail", 2, "tri_call2_fail(c)", Wrap::FailIn),
+    ("tricall2failout", 2, "tri_call2_fail(c)", Wrap::FailOut),
+    ("trifailpeek", 2, "tri_fail(c)", Wrap::FailPeek),
+    ("trionefail", 2, "tri_one_fail(c)", Wrap::FailIn),
+    ("trionefailout", 2, "tri_one_fail(c)", Wrap::FailOut),
+    ("trisplit", 2, "tri_split(c)", Wrap::Plain),
+    ("trisplitfailout", 2, "tri_split_fail(c)", Wrap::FailOut),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),
@@ -255,8 +279,30 @@ fn case(
         ),
         _ => unreachable!(),
     };
-    let eff = if bodies.len() == 1 { "One" } else { "Ops" };
+    let eff = if bodies.len() == 1 {
+        "One"
+    } else if run.starts_with("tri") {
+        "Tri"
+    } else {
+        "Ops"
+    };
+    // The handler of `Tri` in the case has the clauses `uno` and `duo` (the
+    // bodies of `one` and `two`), and no clause of `tres`: a handler
+    // outside it runs `tres` (a first operation that the inner handler does
+    // not serve).
+    let clauses = if eff == "Tri" {
+        clauses
+            .replace("fn one()", "fn uno()")
+            .replace("fn two()", "fn duo()")
+    } else {
+        clauses
+    };
     let inner = format!("handle {eff} {{\n{clauses}    }} in {{ {run} }}");
+    let inner = if eff == "Tri" {
+        format!("handle Tri {{ fn tres() {{ print(3); resume(()) }} }} in {{\n    {inner}\n    }}")
+    } else {
+        inner
+    };
     let (row, handled) = match wrap {
         Wrap::Plain => ("", inner),
         Wrap::FailIn => (

@@ -910,6 +910,28 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // Only the clauses of the operations that the call can perform to
         // the handler run there (plan stage R0z P-OP).
         let clauses = clause::call_op_clauses(em.p, em.tys, h, ops.as_ref());
+        // The counts are for the effect, not for the handler. An operation
+        // with no clause here goes to a handler outside it: a perform of it
+        // runs no clause of this handler. If the call can perform such an
+        // operation, a count of performs is no count of runs here: the runs
+        // are not sure, not early and not two.
+        let served = |k: u32| clauses.iter().any(|&(op, _)| op.0 == k);
+        let serves_all = match count.order.as_ref() {
+            Some(o) => o.all().all(served),
+            None => {
+                em.p.handlers
+                    .get(h.index())
+                    .and_then(|d| em.tys.effects().get(d.effect.index()))
+                    .and_then(|e| u32::try_from(e.ops.len()).ok())
+                    .is_some_and(|k| (0..k).all(served))
+            }
+        };
+        if !serves_all {
+            count.sure = false;
+            count.early = false;
+            count.twice = false;
+            count.twice_early = false;
+        }
         // A clause that can end with no resume ends the call: the abort to
         // the handler comes after the other runs at the node.
         if clauses.iter().any(|&(_, c)| clause::lands(em.p, c)) {
@@ -1019,7 +1041,8 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         };
         // A run at `Main` of an operation that cannot be first, and that
         // runs at `Ret` too, comes after a run of an operation of `first`
-        // (`Handlers::later_runs`).
+        // (`Handlers::later_runs`). `project` reads it only for a certain
+        // handler, which serves each operation of the call.
         let later = |op: weft_ir::OpIdx| {
             again.is_some()
                 && order.is_some_and(|o| !o.first.contains(&op.0) && o.follow.contains(&op.0))

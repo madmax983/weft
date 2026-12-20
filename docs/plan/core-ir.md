@@ -17757,14 +17757,49 @@ What stays (not by design):
   limit of the mirror (`follow_binds`, `seqfail`, `seqfailpeek`).
 - `keptraw_*_in_consume` (3): a change of the effects model, not here.
 
+A review (PR #346) found a hole. The counts of a call (`SiteCount`) are
+for the effect, not for the handler. A handler with no clause for an
+operation passes it to a handler outside it. For the callee
+`if c { uno() } else { tres() }; duo(); duo(); fail("x")` with an inner
+handler of `uno` and `duo` and an outer handler of `tres`, the first
+perform is of `tres` on one path: no clause of the inner handler runs
+first there. But the counts said that the inner handler was certain
+(`certain_runs`), so `uno` (the only first run of the handler) ended `t`
+on each path. The same was a hole on main with no later run:
+`if c { uno() } else { tres() }; fail("x")` had `certain_runs` and a move
+of all of `t` at `Main`, but on the path of `tres` the abort finds `t`
+live (W0602 with `Raw`).
+
+Now `call_clauses` treats the count as a count of the runs of the handler
+only if the handler serves each operation that the call can perform (each
+operation of the order, or each operation of the effect if the call has no
+order). If not, the runs are not sure, not early and not two
+(`count.sure`, `early`, `twice` and `twice_early` are false): the node is
+in `maybe_runs` and `early_aborts`, and not in `certain_runs`.
+
+New shapes of the test (7497 programs): `tri2`, `trifail`, `trifailout`,
+`trifailpeek` (`if c { uno() } else { tres() }; duo(); duo()`, and then
+`fail("x")`), `tricallfail`, `tricallfailout`, `tricall2fail`,
+`tricall2failout` (the first perform in a call of one or two levels),
+`trionefail`, `trionefailout` (`if c { uno() } else { tres() };
+fail("x")`), `trisplit`, `trisplitfailout` (`if c { uno(); tres() } else
+{ uno(); duo() }`). The handler of the case serves `uno` and `duo`, and a
+handler outside it serves `tres`. Before the fix: 45 holes in the first 8
+shapes. After: 0 holes in 25240 programs, 1811 false positives (1350 of
+the 17743 programs of before, the same as before the fix, and 461 of the
+new shapes), and 0 bodies in the proof gap.
+
 Program 273 has new cases: `call_seq2_fails_raw_moves` and
 `call_seq2_fails_raw_empties` (clean), `call_seq2_fails_raw_late_moves`
-(W0302: only `finish` consumes `r`, two times) and
-`call_seq2_fails_raw_kept` (W0602).
+(W0302: only `finish` consumes `r`, two times), `call_seq2_fails_raw_kept`
+(W0602) and `call_forwarded_first_raw` (W0602: the outer handler runs
+`pb`, and the inner handler only consumes `r` in `pa`).
 
-The corpus counts do not change: borrowing 5199, effects 5394, both 4915,
-functions 2425, the soundness gap 0. No rule of `spec/weft.dl` changes. No
-Verus change.
+The corpus counts: borrowing 5219, effects 5411, both 4932, functions
+2430 (the cases of program 273), the soundness gap 0; the effects model
+rejects 215 bodies. The floors of
+`crates/weft-check/tests/proof_coverage.rs` are these exact counts. No
+rule of `spec/weft.dl` changes. No Verus change.
 
 ## 7. Estimates and risks
 

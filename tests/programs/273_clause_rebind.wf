@@ -29,6 +29,8 @@ fn note_fail() / Note, fail { note(1); fail("x") }
 fn fail_note(c: bool) / Note, fail { if c { fail("x") }; note(1) }
 fn swap_finish_fail() / Ops, fail { swap(); finish(); fail("x") }
 fn swap_finish2_fail() / Ops, fail { swap(); finish(); finish(); fail("x") }
+effect Pick { fn pa(), fn pb() }
+fn pick_fail(c: bool) / Pick, fail { if c { pa() } else { pb() }; fail("x") }
 fn swap_then_run(f: fn()) / Ops { swap(); f() }
 fn do_finish() / Ops { finish() }
 fn do_swap() / Ops { swap() }
@@ -342,6 +344,16 @@ fn call_seq2_fails_raw_kept() / fail {
         fn finish() { print(1); resume(()) }
     } in { swap_finish2_fail() }   //~ W0602
     drop_raw(r)
+}
+
+// The inner handler has no clause of `pb`: the outer handler runs it. On
+// that path no clause of the inner handler runs before the abort, so `r`
+// is still live there, and its type has no `on abort` (W0602).
+fn call_forwarded_first_raw(c: bool) / fail {
+    let r = Some(Raw { id: 1 })
+    handle Pick { fn pb() { print(2); resume(()) } } in {
+        handle Pick { fn pa() { drop_raw(r); resume(()) } } in { pick_fail(c) }   //~ W0602
+    }
 }
 
 // Clean: the callee performs `swap`, then `finish`, and then fails to a
