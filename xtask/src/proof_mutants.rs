@@ -445,6 +445,26 @@ pub fn lean_sites(file: &str, src: &str) -> Vec<Site> {
                 cur = body.then_some(name);
                 in_body =
                     code(t, Lang::Lean).contains(":=") || code(t, Lang::Lean).ends_with("where");
+                // A body on the line of the declaration: change only the
+                // text after `:=`, never the signature.
+                let c = code(line, Lang::Lean);
+                if let (Some(name), Some(at)) = (cur.as_ref(), c.find(":=")) {
+                    let (head, tail) = line.split_at(at + 2);
+                    if !tail.contains(" by ") && !tail.trim_start().starts_with("by") {
+                        for (op, new) in line_changes(tail, FnKind::Spec, Lang::Lean) {
+                            if !new.is_empty() {
+                                raw.push((
+                                    i + 1,
+                                    name.clone(),
+                                    FnKind::Spec,
+                                    op,
+                                    format!("{head}{new}"),
+                                    line.trim().to_owned(),
+                                ));
+                            }
+                        }
+                    }
+                }
                 continue;
             }
         }
@@ -728,13 +748,16 @@ impl Checker<'_> {
                 return Ok(End::Survived);
             }
             let log = format!("{}{}", got.stdout(), got.stderr());
-            // Lean gives no count: any error kills. A change that does not
-            // type-check (an error in the changed def) is the same for Lean.
-            return Ok(if log.contains("error") {
-                End::Killed("lean".to_owned())
-            } else {
-                End::Invalid
-            });
+            // Lean gives no count: an error at a line of a Lean file kills.
+            // A change that does not type-check (an error in the changed def)
+            // is the same for Lean. A failure with no such error (no `lake`,
+            // a failed build of the tool) is not a result: it stops the run.
+            ensure!(
+                log.contains(".lean:"),
+                "lean-verify failed with no Lean error:\n{}",
+                crate::text::tail(&log, 20)
+            );
+            return Ok(End::Killed("lean".to_owned()));
         }
         let (name, crate_dir, lib) = match t {
             Target::Verified => ("core", d.to_path_buf(), "crates/weft-verified/src/lib.rs"),
@@ -823,6 +846,17 @@ pub fn run(root: &Path, check: &Checker<'_>, o: &RunOpts) -> Result<()> {
         };
         println!("== {} ({} mutants)", t.dir(), picked.len());
         let d = work.path().join("copy");
+        // The base must verify: else each mutant would look killed.
+        if !picked.is_empty() {
+            copy_for(root, t, &d)?;
+            let base = picked.first().map_or("", |(f, _)| f.as_str());
+            ensure!(
+                check.check(root, t, base, FnKind::Spec, &d)? == End::Survived,
+                "the sources of {} do not verify with no change: fix that first",
+                t.dir()
+            );
+            std::fs::remove_dir_all(&d)?;
+        }
         for (file, site) in picked {
             if d.exists() {
                 std::fs::remove_dir_all(&d)?;
@@ -1080,12 +1114,22 @@ theorem ok_lt (h : ok a b = true) : a < b := by
   simp [ok] at h
   exact h.1
 
+def lt (a b : Nat) : Bool := a < b
+def lt2 (a b : Nat) : a < b + 1 := by omega
+
 end Weft
 ";
 
     #[test]
     fn lean_mutants_are_only_in_defs() {
         let s = lean_sites("W.lean", LEAN);
+        // A body on the line of the declaration; the signature stays.
+        assert_eq!(ops_at(&s, 16), ["rel"]);
+        assert!(s
+            .iter()
+            .filter(|x| x.line == 16)
+            .all(|x| x.new.starts_with("def lt (a b : Nat) : Bool :=")));
+        assert!(ops_at(&s, 17).is_empty(), "a proof on the line");
         assert_eq!(ops_at(&s, 6), ["rel", "eq", "and"]);
         assert_eq!(ops_at(&s, 9), ["bool"]);
         assert_eq!(ops_at(&s, 10), ["bool"]);

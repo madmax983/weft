@@ -1,0 +1,174 @@
+// A `!Move` value is not `many` (W0503, ADR 0005 and ADR 0007). Its rules
+// read the reference or the argument that points into it: an unrelated live
+// value, a value outside the handled body of a local handler, or an argument
+// of a call that cannot resume more than once does not count. The mutation
+// test of the spec (ADR 0020) found that no program had these cases.
+effect Choice { multi fn choose() -> bool }
+struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }
+
+fn mk_v() -> Vec<u64> {
+    let v = Vec.new()
+    v.push(1)
+    v
+}
+
+fn hold_ref(x: &u64) -> u64 / Choice {
+    let b = choose()
+    x + 0
+}
+
+fn peek(x: &Frame) -> u8 { x.buf[0] }
+
+// A reference into a `!Move` value is live across the operation.
+fn ref_into_immovable() -> u8 / Choice {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    f.cur = &f.buf[2]
+    let r = &f.buf[1]
+    let b = choose()   //~ W0503
+    r + 0
+}
+
+// Clean: the `!Move` value is dead before the operation. A `Vec` and a
+// reference into it are live across it: they are `many`.
+fn immovable_dead() -> usize / Choice {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    f.cur = &f.buf[2]
+    let k = f.buf[1]
+    let v = mk_v()
+    let r = &v[0]
+    let b = choose()
+    print(r)
+    v.len()
+}
+
+// Clean: the argument of the operation does not point into the `!Move` value.
+fn argument_beside_immovable() -> u64 / Choice {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    f.cur = &f.buf[2]
+    let n = 5
+    hold_ref(&n)
+}
+
+// Clean: a call that cannot resume more than once gets a reference into the
+// `!Move` value, and the operation comes after its last use.
+fn plain_call_then_multi() -> u8 / Choice {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    f.cur = &f.buf[2]
+    let k = peek(&f)
+    let b = choose()
+    k
+}
+
+// Clean: the `!Move` value is outside the handled body of a local `multi`
+// handler. The resume copies only the values of the handled body.
+fn spared_immovable() -> u8 {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    f.cur = &f.buf[2]
+    let r = &f.buf[1]
+    handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        let b = choose()
+        print(r)
+    }
+    peek(&f)
+}
+
+fn hold_frame(x: &Frame) -> u8 / Choice {
+    let b = choose()
+    x.buf[0]
+}
+
+// Clean: a call in the handled body gives the operation a reference into a
+// `!Move` value outside the handled body.
+fn spared_argument() -> u8 {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    f.cur = &f.buf[2]
+    let k = handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        hold_frame(&f)
+    }
+    k
+}
+
+// The `!Move` value is inside the handled body, and a value outside it is
+// spared: the resume copies the inner one.
+fn immovable_in_body() -> u8 {
+    let g = Frame { buf: [5, 6, 7, 8] }
+    g.cur = &g.buf[0]
+    let k = handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        let f = Frame { buf: [1, 2, 3, 4] }
+        f.cur = &f.buf[2]
+        let r = &f.buf[1]
+        let b = choose()   //~ W0503
+        r + 0
+    }
+    k + peek(&g)
+}
+
+// The `!Move` value itself is live across the operation in the handled body.
+fn immovable_used_in_body() -> u8 {
+    let g = Frame { buf: [5, 6, 7, 8] }
+    g.cur = &g.buf[0]
+    let k = handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        let f = Frame { buf: [1, 2, 3, 4] }
+        f.cur = &f.buf[2]
+        let b = choose()   //~ W0503
+        f.buf[1]
+    }
+    k + peek(&g)
+}
+
+// A call in the handled body gives the operation a reference into a `!Move`
+// value of the handled body.
+fn immovable_arg_in_body() -> u8 {
+    let g = Frame { buf: [5, 6, 7, 8] }
+    g.cur = &g.buf[0]
+    let k = handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        let f = Frame { buf: [1, 2, 3, 4] }
+        f.cur = &f.buf[2]
+        hold_frame(&f)   //~ W0503
+    }
+    k + peek(&g)
+}
+
+// The `!Move` value is spared at the operation of the local handler, but not
+// at the operations after it: the handler of the caller copies it.
+fn spared_then_copied() -> u8 / Choice {
+    let g = Frame { buf: [5, 6, 7, 8] }
+    g.cur = &g.buf[0]
+    let k = handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        let b = choose()
+        1
+    }
+    let m = hold_frame(&g)   //~ W0503
+    k + m
+}
+
+// The same with a reference into the `!Move` value after the handler.
+fn spared_then_ref() -> u8 / Choice {
+    let g = Frame { buf: [5, 6, 7, 8] }
+    g.cur = &g.buf[0]
+    let k = handle Choice { fn choose() { resume(true)
+        resume(false) } } in {
+        let b = choose()
+        1
+    }
+    let r = &g.buf[1]
+    let b = choose()   //~ W0503
+    k + r
+}
+
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let a = immovable_dead()
+        let c = argument_beside_immovable()
+        let d = plain_call_then_multi()
+    }
+    let e = spared_immovable()
+    let g = spared_argument()
+    let h = immovable_in_body()
+}
