@@ -275,6 +275,8 @@ struct InFn {
     kind: Option<FnKind>,
     /// The body has started.
     body: bool,
+    /// A clause (`requires`, `ensures`, ...) of the signature has started.
+    clauses: bool,
     /// The brace depth inside the function.
     depth: i64,
     /// The ghost region of the line, if any.
@@ -307,17 +309,40 @@ pub fn verus_sites(file: &str, src: &str) -> Vec<Site> {
                     kind,
                     // With no clauses the line ends with the `{` of the body.
                     body: depth > 0 && t.ends_with('{'),
+                    clauses: false,
                     depth,
                     ghost: None,
                 });
             }
             continue;
         };
+        if !f.body {
+            // A new declaration before the body: the earlier one had no body
+            // that the scanner found. Start again at the new declaration, so
+            // that the earlier one cannot take its body.
+            if let Some((name, kind)) = verus_fn(t) {
+                let depth = depth_delta(c);
+                cur = (depth > 0 || !t.ends_with('}')).then(|| InFn {
+                    name,
+                    kind,
+                    body: depth > 0 && t.ends_with('{'),
+                    clauses: false,
+                    depth,
+                    ghost: None,
+                });
+                continue;
+            }
+        }
         let before = f.depth;
         f.depth += depth_delta(c);
         if !f.body {
-            // The signature and the clauses: the body starts at a `{` alone.
-            if t == "{" && f.depth == 1 {
+            // The signature and the clauses. In the clauses the body starts
+            // at a `{` alone. Before the clauses, the last line of a
+            // signature on more than one line (`) -> bool {`) can open it.
+            if is_clause(t) {
+                f.clauses = true;
+            }
+            if f.depth == 1 && (t == "{" || (!f.clauses && t.ends_with('{'))) {
                 f.body = true;
             } else if f.depth < 0 {
                 cur = None;
@@ -1074,6 +1099,36 @@ mod tests {
         let b: Vec<&str> = moved.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(a, b);
         assert!(s[0].id.starts_with("f.rs:spec_ok:rel@"));
+    }
+
+    /// A signature on more than one line opens its body on its last line
+    /// (`) -> bool {`). The body is the spec, and the proof after it gets no
+    /// mutants under the name of the spec.
+    #[test]
+    fn a_body_after_a_signature_on_more_than_one_line() {
+        let src = "\
+pub open spec fn closed(
+    a: int,
+    b: int,
+) -> bool {
+    &&& a < b
+    &&& b < 9
+}
+
+pub proof fn lemma_closed(a: int)
+    requires
+        a < 3,
+{
+    assert(a < 4);
+    let x = a < 2;
+}
+";
+        let s = verus_sites("f.rs", src);
+        assert!(!s.is_empty());
+        for m in &s {
+            assert_eq!(m.func, "closed", "{m:?}");
+            assert!(m.line == 5 || m.line == 6, "{m:?}");
+        }
     }
 
     #[test]
