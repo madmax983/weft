@@ -41,11 +41,23 @@
 //! A body with no proof whose function the checker accepts is in the
 //! soundness gap. The count of these bodies must not grow (`GAP_BODIES`).
 //! `CLAUSE_VALUES_GAP=1` prints each body of the gap with its reason.
+//!
+//! The two tests use the same outcomes (`outcomes`). The test checks each
+//! program one time, with the library calls of `weft check` and `weft run`.
+//! The run of `case(true, true)` and the proof coverage use that check.
+//! The threads of the test take the cases one at a time, one thread for
+//! each available core. The workspace builds the crates of the checker
+//! and of the interpreter with optimization in the test profile
+//! (`Cargo.toml`), else this test is too slow for CI.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+use weft_check::Checked;
+use weft_cli::package::{Package, Profile};
 
 const HEAD: &str = "linear struct Tx { id: u64 }
     on abort = rollback
@@ -639,11 +651,6 @@ fn dir() -> PathBuf {
     d
 }
 
-fn weft(args: &[&str]) -> weft_cli::Output {
-    let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
-    weft_cli::run(&args).expect("command runs")
-}
-
 /// The `main` of a case that calls `case(c, d)` (`call`).
 fn main_of(c: &Case, call: &str) -> String {
     match c.wrap {
@@ -655,69 +662,173 @@ fn main_of(c: &Case, call: &str) -> String {
     }
 }
 
-/// The result of one case: the checker rejects it, the oracle finds a fault
-/// in a run, and the text of the check.
-fn verdict(c: &Case, d: &Path) -> (bool, bool, String) {
-    let base = d.join(format!("{}.wf", c.name));
+/// Writes the program of a case whose `main` calls `case(x, y)` to a file
+/// in `d`, and returns its path.
+fn program(c: &Case, d: &Path, (x, y): (bool, bool)) -> PathBuf {
+    let p = d.join(format!("{}_{x}_{y}.wf", c.name));
     std::fs::write(
-        &base,
-        format!("{}{}", c.src, main_of(c, "case(true, true)")),
+        &p,
+        format!("{}{}", c.src, main_of(c, &format!("case({x}, {y})"))),
     )
     .unwrap();
-    let checked = weft(&["check", &base.display().to_string()]);
-    let rejected = checked.code != 0;
-    let mut fault = false;
-    for &(x, y) in &c.runs {
-        let p = d.join(format!("{}_{x}_{y}.wf", c.name));
-        std::fs::write(
-            &p,
-            format!("{}{}", c.src, main_of(c, &format!("case({x}, {y})"))),
-        )
-        .unwrap();
-        let out = weft(&[
-            "run",
-            &p.display().to_string(),
-            "--unchecked",
-            "--oracle",
-            "--seed",
-            "1",
-        ]);
-        if out.code != 0 {
-            fault = true;
+    p
+}
+
+/// Checks a program as `weft check` and `weft run` do.
+fn check(p: &Path) -> (Package, Checked) {
+    weft_cli::check_path(p, Profile::default()).expect("the program loads")
+}
+
+/// The text of `weft check` that the test reads: each diagnostic, and the
+/// note of a refusal of the program (W0708).
+fn check_text(pkg: &Package, c: &Checked) -> String {
+    let mut text = String::new();
+    for d in &c.diags {
+        match pkg.files.get(d.unit) {
+            Some(f) => text.push_str(&d.render(f)),
+            None => {
+                let _ = writeln!(text, "error[{}]: {}", d.code, d.message);
+            }
         }
     }
-    (rejected, fault, checked.text + &checked.stderr)
+    if let Some(why) = c
+        .analysis
+        .ir_scope
+        .as_ref()
+        .and_then(|s| s.fallback.as_ref())
+        .filter(|_| c.refused())
+    {
+        let _ = writeln!(text, "note: the checker refuses the program (W0708): {why}");
+    }
+    text
+}
+
+/// Runs `main` of a checked program as `weft run --unchecked --oracle
+/// --seed 1` does. Returns true if the run stops with an error (the oracle
+/// finds a fault).
+fn faults(pkg: &Package, c: &Checked) -> bool {
+    let opts = weft_interp::RunOptions {
+        seed: 1,
+        capture_output: true,
+        no_runtime: pkg.options(Profile::default()).no_runtime,
+        oracle: true,
+        ..weft_interp::RunOptions::default()
+    };
+    weft_interp::run_main(c, &opts).is_err()
+}
+
+/// The bodies of a checked program that are in the soundness gap, as
+/// `function body [class] reasons` (`weft_check::proof::coverage`, as
+/// `weft check --proof-coverage` does).
+fn gap_of(checked: &Checked) -> Vec<String> {
+    let cov = weft_check::proof::coverage(checked);
+    let mut gap = Vec::new();
+    for (j, k, class) in cov.classes(checked) {
+        if !class.is_gap() {
+            continue;
+        }
+        let f = &cov.functions[j];
+        let why = f.bodies[k]
+            .unproved()
+            .map(|(cert, u)| format!("{} {}: {}", cert.name(), u.kind(), u.reason()))
+            .collect::<Vec<_>>()
+            .join("; ");
+        gap.push(format!("{} {k} [{}] {why}", f.name, class_tag(class)));
+    }
+    gap
+}
+
+/// The result of one case.
+struct Outcome {
+    /// The checker rejects the program.
+    rejected: bool,
+    /// The oracle finds a fault in a run.
+    fault: bool,
+    /// The text of the check.
+    text: String,
+    /// The bodies of the soundness gap ([`gap_of`]).
+    gap: Vec<String>,
+}
+
+/// Checks a case, runs it with each value of `runs`, and gets its proof
+/// coverage. The program of `case(true, true)` is the program that the
+/// test checks, and each case runs it: the check, that run and the proof
+/// coverage use one check. Each other run checks its own program, as
+/// `weft run` does.
+fn outcome(c: &Case, d: &Path) -> Outcome {
+    let p = program(c, d, (true, true));
+    let (pkg, checked) = check(&p);
+    let mut fault = false;
+    for &run in &c.runs {
+        let f = if run == (true, true) {
+            faults(&pkg, &checked)
+        } else {
+            let (pkg, checked) = check(&program(c, d, run));
+            faults(&pkg, &checked)
+        };
+        fault |= f;
+    }
+    Outcome {
+        rejected: !checked.ok(),
+        fault,
+        text: check_text(&pkg, &checked),
+        gap: gap_of(&checked),
+    }
+}
+
+/// The cases and their outcomes. `CLAUSE_VALUES_ONLY=text` keeps only the
+/// cases whose name has `text`. The two tests use the same outcomes: the
+/// first test that asks for them computes them one time, with one thread
+/// for each available core. Each thread takes the next case that no
+/// thread took.
+fn outcomes() -> &'static [(Case, Outcome)] {
+    static ALL: OnceLock<Vec<(Case, Outcome)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
+        let all: Vec<Case> = cases()
+            .into_iter()
+            .filter(|c| c.name.contains(&only))
+            .collect();
+        let d = dir();
+        let next = AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        let mut done: Vec<(usize, Outcome)> = std::thread::scope(|s| {
+            let work = || {
+                // One large stack for each thread, for all of its cases.
+                weft_sema::on_large_stack(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(c) = all.get(i) else {
+                            break out;
+                        };
+                        out.push((i, outcome(c, &d)));
+                    }
+                })
+            };
+            // Start each thread before the first join.
+            let mut hs = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                hs.push(s.spawn(work));
+            }
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        done.sort_by_key(|(i, _)| *i);
+        assert_eq!(done.len(), all.len(), "each case has an outcome");
+        all.into_iter()
+            .zip(done.into_iter().map(|(_, o)| o))
+            .collect()
+    })
 }
 
 #[test]
 fn each_fault_of_a_clause_value_is_an_error() {
-    // `CLAUSE_VALUES_ONLY=text` runs only the cases whose name has `text`.
-    let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
-    let all: Vec<Case> = cases()
-        .into_iter()
-        .filter(|c| c.name.contains(&only))
-        .collect();
-    let d = dir();
-    let results: Vec<(String, bool, bool, String)> = std::thread::scope(|s| {
-        // Four threads, each with a part of the cases.
-        let mut hs = Vec::new();
-        for ch in all.chunks(all.len().div_ceil(4)) {
-            let d = &d;
-            hs.push(s.spawn(move || {
-                ch.iter()
-                    .map(|c| {
-                        let (r, f, text) = verdict(c, d);
-                        (c.name.clone(), r, f, text)
-                    })
-                    .collect::<Vec<_>>()
-            }));
-        }
-        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+    let results = outcomes();
     let mut holes = Vec::new();
     let mut fps = Vec::new();
     let mut hist: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    for (name, rejected, fault, text) in &results {
+    for (c, o) in results {
+        let (name, text) = (&c.name, &o.text);
         // A program that does not type-check, or with an effect that no
         // handler handles, is a bug of the test.
         assert!(
@@ -726,17 +837,12 @@ fn each_fault_of_a_clause_value_is_an_error() {
                 .any(|c| text.contains(c)),
             "{name} does not type-check:\n{text}"
         );
-        if *fault && !rejected {
+        if o.fault && !o.rejected {
             holes.push(name.clone());
         }
-        if *rejected && !fault {
+        if o.rejected && !o.fault {
             fps.push(name.clone());
-            let c = all.iter().find(|c| &c.name == name);
-            let key = format!(
-                "{} {}",
-                c.map_or("?", |c| c.shape.as_str()),
-                c.map_or_else(String::new, |c| fp_kind(&c.src, text))
-            );
+            let key = format!("{} {}", c.shape, fp_kind(&c.src, text));
             *hist.entry(key).or_default() += 1;
         }
     }
@@ -810,57 +916,16 @@ const GAP_BODIES: usize = 0;
 /// the checker accepts is in the gap. The count must not grow.
 #[test]
 fn the_proof_gap_of_the_clause_values_does_not_grow() {
-    use weft_check::proof::coverage;
-    let only = std::env::var("CLAUSE_VALUES_ONLY").unwrap_or_default();
-    let all: Vec<Case> = cases()
-        .into_iter()
-        .filter(|c| c.name.contains(&only))
-        .collect();
-    // For each case: the gap bodies, as (function, body, reason).
-    let results: Vec<(String, Vec<String>)> = std::thread::scope(|s| {
-        let mut hs = Vec::new();
-        for ch in all.chunks(all.len().div_ceil(4)) {
-            hs.push(s.spawn(move || {
-                ch.iter()
-                    .map(|c| {
-                        let src = format!("{}{}", c.src, main_of(c, "case(true, true)"));
-                        let checked = weft_check::check_source(
-                            "case.wf",
-                            &src,
-                            weft_sema::Options::from_markers(&src),
-                        );
-                        let cov = coverage(&checked);
-                        let mut gap = Vec::new();
-                        for (j, k, class) in cov.classes(&checked) {
-                            if !class.is_gap() {
-                                continue;
-                            }
-                            let f = &cov.functions[j];
-                            let why = f.bodies[k]
-                                .unproved()
-                                .map(|(cert, u)| {
-                                    format!("{} {}: {}", cert.name(), u.kind(), u.reason())
-                                })
-                                .collect::<Vec<_>>()
-                                .join("; ");
-                            gap.push(format!("{} {k} [{}] {why}", f.name, class_tag(class)));
-                        }
-                        (c.name.clone(), gap)
-                    })
-                    .collect::<Vec<_>>()
-            }));
-        }
-        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+    let results = outcomes();
     let mut reasons: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut gap = 0;
-    for (name, bodies) in &results {
-        for b in bodies {
+    for (c, o) in results {
+        for b in &o.gap {
             gap += 1;
             let why = b.split_once("] ").map_or(b.as_str(), |(_, w)| w);
             *reasons.entry(why.to_string()).or_default() += 1;
             if std::env::var_os("CLAUSE_VALUES_GAP").is_some() {
-                eprintln!("gap: {name}: {b}");
+                eprintln!("gap: {}: {b}", c.name);
             }
         }
     }
