@@ -73,3 +73,28 @@ missing_panics_doc = "allow"
 # very slow without optimization, also in a debug build.
 [profile.dev.package.zstd-sys]
 opt-level = 3
+
+# The tests run many programs through the checker, the proof certificates and
+# the interpreter (for example `crates/weft-cli/tests/clause_values.rs`: about
+# 25000 programs). Without optimization these crates make the CI test job take
+# hours. `cargo test` and `cargo llvm-cov` use the test profile. `cargo build`
+# and `cargo run` use the dev profile, which stays as it is. The tests keep the
+# debug assertions and the overflow checks.
+[profile.test.package.weft-syntax]
+opt-level = 3
+[profile.test.package.weft-facts]
+opt-level = 3
+[profile.test.package.weft-datalog]
+opt-level = 3
+[profile.test.package.weft-verified]
+opt-level = 3
+[profile.test.package.weft-check]
+opt-level = 3
+[profile.test.package.weft-sema]
+opt-level = 3
+[profile.test.package.weft-interp]
+opt-level = 3
+[profile.test.package.weft-ir]
+opt-level = 3
+[profile.test.package.weft-cli]
+opt-level = 3
