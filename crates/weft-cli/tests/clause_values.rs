@@ -27,7 +27,9 @@
 //!
 //! The test also makes the cases of `KEPT_BODIES`: the handled body itself
 //! gives `t` a new value and moves it, with an abort point that a clause
-//! stops (`kept_cases`).
+//! stops (`kept_cases`). The cases of `MIXED` have two clauses of one
+//! handler at one call node: one can end the call while the other aborts
+//! past the function (`mixed_cases`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
@@ -331,6 +333,7 @@ fn cases() -> Vec<Case> {
         }
     }
     out.extend(kept_cases());
+    out.extend(mixed_cases());
     out
 }
 
@@ -453,6 +456,53 @@ fn kept_cases() -> Vec<Case> {
                         src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
                         wrap,
                         runs,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The clauses of [`mixed_cases`]: a clause that ends the call and
+/// returns, a clause that fails past the function, and a clause that
+/// fails past the function through a call. (A failed assertion aborts
+/// too, but the oracle cannot tell its fault from a fault of `t`.)
+const MIXED: [(&str, &str); 3] = [
+    ("ret", "print(1)"),
+    ("fail", "fail(\"x\")"),
+    ("failcall", "fail_if(true)"),
+];
+
+/// The cases of two clauses of one handler at one call node: the callee
+/// performs `one` or `two` (`c`), directly or through one more call. Each
+/// clause ends the call or aborts past the function. A clause that ends
+/// the call must not spare `t` at the node if the other clause aborts past
+/// the function: the abort unwinds `t` (W0602 for `Raw`).
+fn mixed_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (an, a) in MIXED {
+        for (bn, b) in MIXED {
+            for (lname, run) in [("call", "work(c)"), ("call2", "work2(c)")] {
+                for raw in [false, true] {
+                    let fails = an != "ret" || bn != "ret";
+                    let (wrap, row) = if fails {
+                        (Wrap::FailOut, " / fail")
+                    } else {
+                        (Wrap::Plain, "")
+                    };
+                    let code = format!(
+                        "fn work2(c: bool) / Ops {{ work(c) }}\n\
+                         fn case(c: bool, d: bool){row} {{\n    \
+                         let t = Some(begin(1))\n    \
+                         handle Ops {{ fn one() {{ {a} }} fn two() {{ {b} }} }} in {{ {run} }}\n    \
+                         eat(t)\n}}\n"
+                    );
+                    out.push(Case {
+                        name: format!("mixed{}_{an}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        wrap,
+                        runs: vec![(true, true), (false, true)],
                     });
                 }
             }

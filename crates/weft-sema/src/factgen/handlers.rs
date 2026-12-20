@@ -4066,8 +4066,15 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The body and the block of each node, made at the first run node that
     // needs it ([`slot_drops`]).
     let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
+    // The spares of the runs whose clause does not abort, and the nodes
+    // with a run whose clause can abort past the function (or with no
+    // clause part). A call node can run more than one clause: a spare
+    // holds only if no run at the node aborts (W0602).
+    let mut spare_runs: Vec<(NodeId, &[BodyId])> = Vec::new();
+    let mut abort_at: HashSet<NodeId> = HashSet::new();
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
+            abort_at.insert(r.node);
             continue;
         };
         let nodes = if r.post { post } else { pre };
@@ -4369,12 +4376,20 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if let Some(c) = clause_of.get(&r.node) {
             add_rows(parts.entry(*c).or_default(), &new);
         }
+        if abort {
+            abort_at.insert(r.node);
+        }
         if let (Some(hs), false) = (&r.spares, abort) {
-            spare(p, facts, &cands, (r.node, hs));
+            spare_runs.push((r.node, hs));
         } else if r.post && !abort && quiet.contains(&r.handler) {
             if let Some(hb) = p.handlers.get(r.handler.index()).map(|d| d.handled) {
                 spare(p, facts, &cands, (r.node, &[hb]));
             }
+        }
+    }
+    for (n, hs) in spare_runs {
+        if !abort_at.contains(&n) {
+            spare(p, facts, &cands, (n, hs));
         }
     }
     // A use of a clause that ends the call with no resume, of a value that

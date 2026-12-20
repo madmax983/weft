@@ -17689,7 +17689,11 @@ The checker (`crates/weft-sema/src/factgen/handlers.rs`, `call_clauses`):
 a call whose aborts each go to a local handler gives `spared_at`, as a
 `perform` does (ADR 0005, `spares`). It gives it only at the call node,
 not at a later node that runs a clause again (the glue knows no local
-destination of the aborts there). No rule of `spec/weft.dl` changes. The
+destination of the aborts there). A call node can run more than one
+clause: `project` gives the spare only if no clause run at the node can
+abort past the function (review of PR #347: a clause that returns must not
+spare a value that the abort of another clause unwinds; the cases
+`mixed*` of `clause_values`). No rule of `spec/weft.dl` changes. The
 3 programs then have no W0602 (they were false positives: the oracle finds
 no fault). No program that an ADR must reject becomes legal: the value is
 spared only where each abort stops at a local handler.
@@ -17758,7 +17762,13 @@ The cases of `kept_cases` have two more kinds: `nest` (a handled body of
 `Stop` in a handled body of `Fail`; the abort of `fail_if(d)` goes to the
 handler of `Fail`) and `outer` (the abort of `fail_if(c)` in a handled body
 of `Stop` goes to the handler of `Fail` around it): 80 programs, 0 false
-positives, 0 holes, a gap of 0 bodies.
+positives, 0 holes, a gap of 0 bodies. The cases of `mixed_cases` (36
+programs) have two clauses of one handler at one call node (the callee
+performs `one` or `two`, directly or through one more call), each clause
+returns, fails, or fails through a call, with `Tx` and `Raw`: 0 false
+positives, 0 holes, a gap of 0 bodies. With a spare from a clause that
+returns next to a clause that aborts past the function, 8 `Raw` cases were
+holes (and 16 bodies were in the gap).
 
 Limit. A stop capability needs inert clauses (the proof of `inv_c` uses
 this: a clause of such a handler never waits for an abort while it holds
