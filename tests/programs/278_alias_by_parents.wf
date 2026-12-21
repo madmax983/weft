@@ -1,0 +1,24 @@
+// Two places of one depth alias when each step aliases and their parents
+// alias (`alias(P, Q) :- parent(P, P1), parent(Q, Q1), alias(P1, Q1),
+// step_alias(P, Q)`). Two elements of one vector can be the same element, but
+// elements of two different fields are apart, also when their last steps
+// alias.
+
+struct Row { v: Vec<u64> }
+struct Two { x: Vec<Row>, y: Vec<Row> }
+
+// `s.x[1]` can be `s.x[0]`: the push can move the buffer that `r` points into.
+fn same_field(s: &Two) / mut(s.x[].v) {
+    let r = &s.x[0].v[0]
+    s.x[1].v.push(5)
+    print(r)   //~ W0301
+}
+
+// Clean: `s.y[1]` is never `s.x[0]`, so `r` stays valid.
+fn other_field(s: &Two) / mut(s.y[].v) {
+    let r = &s.x[0].v[0]
+    s.y[1].v.push(5)
+    print(r)
+}
+
+fn main() {}

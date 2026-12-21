@@ -17,15 +17,6 @@
 #
 # `--random N` looks for small input facts that tell a survivor apart from
 # the spec; `--write-ledger` adds new survivors with such a first reason.
-alias@b72826e3:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:del2  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:free2.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-alias@b72826e3:free2.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 crosses_unstable@b5cb791b:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 crosses_unstable@b5cb791b:neg0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 crosses_unstable@b5cb791b:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
@@ -34,11 +25,7 @@ crosses_unstable@b5cb791b:free1.1  UNTRIAGED: no random facts tell it apart in 2
 in_one@923f3ac3:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 in_one@923f3ac3:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 in_one@923f3ac3:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-overlaps@9bad1a13:drop  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 overlaps@9bad1a13:free2.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-overlaps@9bad1a13:free2.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-overlaps@c6df0351:drop  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-overlaps@c6df0351:free2.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 overlaps@c6df0351:free2.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 mutates_at@77c4700b:drop  facts: the ir pipeline makes no footprint facts (factgen reads footprint but never writes it); a perform puts its changes in mutates_at itself, so this rule never fires
 mutates_at@77c4700b:free0.1  facts: the ir pipeline makes no footprint facts (factgen reads footprint but never writes it); a perform puts its changes in mutates_at itself, so this rule never fires
@@ -69,9 +56,7 @@ invalidated_at@9dd6cb66:del2  UNTRIAGED: no random facts tell it apart in 2000 t
 invalidated_at@9dd6cb66:free2.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@9dd6cb66:free2.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@9dd6cb66:free3.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-invalidated_at@85ff5bd6:drop  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@85ff5bd6:del4  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-invalidated_at@85ff5bd6:neg4  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 invalidated_at@85ff5bd6:free4.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@85ff5bd6:free4.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@90177820:del4  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
@@ -105,16 +90,14 @@ flow_effect_outside@7556e1ff:del1  UNTRIAGED: random facts tell it apart; no cor
 flow_effect_outside@7556e1ff:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 flow_effect_outside@7556e1ff:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 inside_stated@aae7dd3e:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-arg_inside@2679b1da:del0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-arg_inside@2679b1da:free0.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-arg_inside@2679b1da:free0.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-arg_inside@2679b1da:free0.2  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-arg_inside@2679b1da:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-arg_outside@356b530f:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
+arg_inside@2679b1da:del0  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
+arg_inside@2679b1da:free0.0  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
+arg_inside@2679b1da:free0.1  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
+arg_inside@2679b1da:free0.2  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
 arg_outside@356b530f:free1.2  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-ref_inside@27f2b0c5:del0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-ref_inside@27f2b0c5:free0.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-ref_inside@27f2b0c5:free0.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
+ref_inside@27f2b0c5:del0  equivalent: ref_inside is read only in ref_outside, as !ref_inside(P, A) beside ref_at(P, A), so its own ref_at premise holds wherever it matters
+ref_inside@27f2b0c5:free0.0  equivalent: ref_inside is read only in ref_outside, as !ref_inside(P, A) beside ref_at(P, A), so its own ref_at premise holds wherever it matters
+ref_inside@27f2b0c5:free0.1  equivalent: ref_inside is read only in ref_outside, as !ref_inside(P, A) beside ref_at(P, A), so its own ref_at premise holds wherever it matters
 ref_inside@27f2b0c5:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 ref_outside@b074d4d9:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 not_uniq@7aa28c84:del0  facts: apply.rs pushes arg_aliased(P, I) only together with uniq_param(P, I), so the uniq_param premise always holds
@@ -122,21 +105,15 @@ not_uniq@7aa28c84:free0.0  facts: apply.rs pushes arg_aliased(P, I) only togethe
 not_uniq@7aa28c84:free0.1  facts: apply.rs pushes arg_aliased(P, I) only together with uniq_param(P, I), so the uniq_param premise always holds
 task_accesses@da170d40:drop  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 task_conflict@49f1e66b:free4.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-nonportable_capture@fb75bf4a:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-shared_mut_capture@cdeac013:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-shared_mut_capture@cdeac013:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-shared_mut_capture@cdeac013:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-shared_mut_capture@cdeac013:free3.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-pinned@e7029d27:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-pinned@e7029d27:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-pinned@e7029d27:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-pinned@e7029d27:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-pinned@e7029d27:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-pinned@e7029d27:free2.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
+shared_mut_capture@cdeac013:del1  facts: templates.rs pushes mut_through(T, V) only right after captures(T, V) for the same capture, so the captures premise always holds
+shared_mut_capture@cdeac013:free1.0  facts: templates.rs pushes mut_through(T, V) only right after captures(T, V) for the same capture, so the captures premise always holds
+shared_mut_capture@cdeac013:free1.1  facts: templates.rs pushes mut_through(T, V) only right after captures(T, V) for the same capture, so the captures premise always holds
+pinned@e7029d27:del0  facts: templates.rs pushes mut_through(T, V) only right after captures(T, V) for the same capture, so the captures premise always holds
+pinned@e7029d27:free0.0  facts: templates.rs pushes mut_through(T, V) only right after captures(T, V) for the same capture, so the captures premise always holds
+pinned@e7029d27:free0.1  facts: templates.rs pushes mut_through(T, V) only right after captures(T, V) for the same capture, so the captures premise always holds
 pinned@da2f2525:drop  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 pinned@da2f2525:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 pinned@da2f2525:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-stealable@497b2c1e:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 forwards@65f9fdb5:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 forwards@65f9fdb5:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 forwards@65f9fdb5:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)

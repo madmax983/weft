@@ -1,0 +1,55 @@
+// A task is pinned when it writes through a captured reference that is not
+// `@ uniq` (`pinned(T) :- captures(T, V), mut_through(T, V), !uniq(V)`). The
+// rule looks at one task and one variable: a write by another task, a write
+// through another variable, or a `@ uniq` variable beside it does not change
+// the result. A `fork` branch with such a write is an error (W0403).
+
+struct Stats { count: u64 }
+
+// The task writes through a `@ uniq` reference and reads a shared one.
+fn writes_uniq_reads_shared(st: &Stats @ uniq, other: &Stats) / mut(st.count), async {
+    scope { s =>
+        let a = s.spawn(|| st.count += other.count)   //~ stealable
+        a.join()
+    }
+}
+
+// The first task writes through `st`; the second only reads it.
+fn writer_then_reader(st: &Stats) / mut(st.count), async {
+    scope { s =>
+        let a = s.spawn(|| st.count += 1)   //~ pinned
+        a.join()
+    }
+    scope { s =>
+        let b = s.spawn(|| st.count + 1)   //~ stealable
+        b.join()
+    }
+}
+
+fn main() {}
+
+// A `@ uniq` parameter beside it does not make the write through `st` safe.
+fn writes_shared_beside_uniq(st: &Stats, u: &Stats @ uniq) / mut(st.count, u.count), async {
+    u.count += 1
+    scope { s =>
+        let a = s.spawn(|| st.count += 1)   //~ pinned
+        a.join()
+    }
+}
+
+fn fork_writes_shared_beside_uniq(st: &Stats, u: &Stats @ uniq) / mut(st.count, u.count), par {
+    u.count += 1
+    fork(|| st.count += 1, || 2)   //~ W0403 pinned stealable
+}
+
+// A task that captures an `rc` value is pinned. It is no fork branch, so a
+// `fork` in the same body does not make the capture an error (W0401).
+struct Node { v: u64 }
+fn rc_task_beside_fork() -> u64 / async, par {
+    let n = Rc.new(Node { v: 1 })
+    let (x, y) = fork(|| 1, || 2)   //~ stealable
+    scope { s =>
+        let a = s.spawn(|| n.v + x)   //~ pinned
+        a.join()
+    }
+}
