@@ -52,12 +52,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod differential;
+
+use differential::{check, check_text, faults, gap_of};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
-use weft_check::Checked;
-use weft_cli::package::{Package, Profile};
 
 const HEAD: &str = "linear struct Tx { id: u64 }
     on abort = rollback
@@ -645,12 +645,6 @@ fn multi_cases() -> Vec<Case> {
     out
 }
 
-fn dir() -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("clause_values");
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
 /// The `main` of a case that calls `case(c, d)` (`call`).
 fn main_of(c: &Case, call: &str) -> String {
     match c.wrap {
@@ -672,70 +666,6 @@ fn program(c: &Case, d: &Path, (x, y): (bool, bool)) -> PathBuf {
     )
     .unwrap();
     p
-}
-
-/// Checks a program as `weft check` and `weft run` do.
-fn check(p: &Path) -> (Package, Checked) {
-    weft_cli::check_path(p, Profile::default()).expect("the program loads")
-}
-
-/// The text of `weft check` that the test reads: each diagnostic, and the
-/// note of a refusal of the program (W0708).
-fn check_text(pkg: &Package, c: &Checked) -> String {
-    let mut text = String::new();
-    for d in &c.diags {
-        match pkg.files.get(d.unit) {
-            Some(f) => text.push_str(&d.render(f)),
-            None => {
-                let _ = writeln!(text, "error[{}]: {}", d.code, d.message);
-            }
-        }
-    }
-    if let Some(why) = c
-        .analysis
-        .ir_scope
-        .as_ref()
-        .and_then(|s| s.fallback.as_ref())
-        .filter(|_| c.refused())
-    {
-        let _ = writeln!(text, "note: the checker refuses the program (W0708): {why}");
-    }
-    text
-}
-
-/// Runs `main` of a checked program as `weft run --unchecked --oracle
-/// --seed 1` does. Returns true if the run stops with an error (the oracle
-/// finds a fault).
-fn faults(pkg: &Package, c: &Checked) -> bool {
-    let opts = weft_interp::RunOptions {
-        seed: 1,
-        capture_output: true,
-        no_runtime: pkg.options(Profile::default()).no_runtime,
-        oracle: true,
-        ..weft_interp::RunOptions::default()
-    };
-    weft_interp::run_main(c, &opts).is_err()
-}
-
-/// The bodies of a checked program that are in the soundness gap, as
-/// `function body [class] reasons` (`weft_check::proof::coverage`, as
-/// `weft check --proof-coverage` does).
-fn gap_of(checked: &Checked) -> Vec<String> {
-    let cov = weft_check::proof::coverage(checked);
-    let mut gap = Vec::new();
-    for (j, k, class) in cov.classes(checked) {
-        if !class.is_gap() {
-            continue;
-        }
-        let f = &cov.functions[j];
-        let why = f.bodies[k]
-            .unproved()
-            .map(|(cert, u)| format!("{} {}: {}", cert.name(), u.kind(), u.reason()))
-            .collect::<Vec<_>>()
-            .join("; ");
-        gap.push(format!("{} {k} [{}] {why}", f.name, class_tag(class)));
-    }
-    gap
 }
 
 /// The result of one case.
@@ -789,35 +719,9 @@ fn outcomes() -> &'static [(Case, Outcome)] {
             .into_iter()
             .filter(|c| c.name.contains(&only))
             .collect();
-        let d = dir();
-        let next = AtomicUsize::new(0);
-        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-        let mut done: Vec<(usize, Outcome)> = std::thread::scope(|s| {
-            let work = || {
-                // One large stack for each thread, for all of its cases.
-                weft_sema::on_large_stack(|| {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(c) = all.get(i) else {
-                            break out;
-                        };
-                        out.push((i, outcome(c, &d)));
-                    }
-                })
-            };
-            // Start each thread before the first join.
-            let mut hs = Vec::with_capacity(threads);
-            for _ in 0..threads {
-                hs.push(s.spawn(work));
-            }
-            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
-        });
-        done.sort_by_key(|(i, _)| *i);
-        assert_eq!(done.len(), all.len(), "each case has an outcome");
-        all.into_iter()
-            .zip(done.into_iter().map(|(_, o)| o))
-            .collect()
+        let d = differential::dir("clause_values");
+        let done = differential::in_parallel(&all, |c| outcome(c, &d));
+        all.into_iter().zip(done).collect()
     })
 }
 
@@ -943,12 +847,4 @@ fn the_proof_gap_of_the_clause_values_does_not_grow() {
         gap, GAP_BODIES,
         "the soundness gap of the clause values grows: {gap}, at most {GAP_BODIES}"
     );
-}
-
-/// A short name of a gap class.
-const fn class_tag(class: weft_check::proof::GapClass) -> &'static str {
-    match class {
-        weft_check::proof::GapClass::ProgramClean => "clean",
-        _ => "fn clean",
-    }
 }

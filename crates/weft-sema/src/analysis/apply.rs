@@ -1572,9 +1572,16 @@ pub fn copied_alias(
             args
         };
         let held = s.helds.get(i).cloned().unwrap_or_default();
-        cx.facts
-            .call_arg
-            .extend(given.into_iter().chain(held).map(|p| (n, p, pi.root)));
+        // A reference through an `Rc` handle depends on the handle: a
+        // change of the handle can free the object (W0312).
+        let deps = s.deps.get(i).cloned().unwrap_or_default();
+        cx.facts.call_arg.extend(
+            given
+                .into_iter()
+                .chain(held)
+                .chain(deps)
+                .map(|p| (n, p, pi.root)),
+        );
     }
     for (p, idx) in muts(cx, sum, s)? {
         cx.facts.call_mut.push((n, p, idx));
@@ -1664,9 +1671,16 @@ pub fn main(
         // An argument reaches the places that the references behind it
         // point into too (R3RT3).
         let held = s.helds.get(i).cloned().unwrap_or_default();
-        cx.facts
-            .call_arg
-            .extend(given.into_iter().chain(held).map(|p| (n, p, pi.root)));
+        // A reference through an `Rc` handle depends on the handle: a
+        // change of the handle can free the object (W0312).
+        let deps = s.deps.get(i).cloned().unwrap_or_default();
+        cx.facts.call_arg.extend(
+            given
+                .into_iter()
+                .chain(held)
+                .chain(deps)
+                .map(|p| (n, p, pi.root)),
+        );
     }
     // A run that a callee does gives the value places that its arguments
     // reach; the value must not change a place that its environment points

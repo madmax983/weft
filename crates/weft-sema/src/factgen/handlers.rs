@@ -581,6 +581,12 @@ pub fn perform_local(
             em.facts.reads_at.push((n, q));
             em.facts.call_arg.push((n, q, root));
         }
+        // A reference through an `Rc` handle depends on the handle: the
+        // clause can move the handle of the site or give it a new value,
+        // and that can free the object (W0312).
+        for &q in s.deps.get(i).into_iter().flatten() {
+            em.facts.call_arg.push((n, q, root));
+        }
     }
     check_in_places(em, (n, out.clause), &s, args, &places)?;
     // A function value that the perform gives to the clause: the places of
@@ -2642,6 +2648,7 @@ fn reentry_args(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, m: &MapCx<'_
                     roots: t.roots,
                     clause: b,
                     param_runs: m.param_runs,
+                    owned: &HashMap::new(),
                 };
                 for r in hx.runs.iter().filter(|r| r.clause == b && !r.post) {
                     // The callee frame of a call that runs the clause waits
@@ -3615,6 +3622,10 @@ struct Mapper<'a> {
     /// a change there is a change of the run of that argument of the
     /// perform, with its root.
     param_runs: &'a HashMap<NodeId, u32>,
+    /// The root places that each variable of a local of the component owns
+    /// (`owner`): a move or a new value of the variable in a clause changes
+    /// them.
+    owned: &'a HashMap<VarId, Vec<PlaceId>>,
 }
 
 impl Mapper<'_> {
@@ -3897,6 +3908,12 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .filter(|k| matches!(k, VarKey::S(..)))
         .filter_map(|k| t.vars.get(k))
         .collect();
+    let mut owned_roots: HashMap<VarId, Vec<PlaceId>> = HashMap::new();
+    for (k, r) in t.roots.local_roots() {
+        if let Some(v) = t.vars.get(&VarKey::S(k.0, k.1)) {
+            owned_roots.entry(v).or_default().push(r);
+        }
+    }
     let by_body = vars_by_body(t.vars);
     let mut regions: HashMap<BodyId, (HashSet<NodeId>, HashSet<NodeId>)> = HashMap::new();
     for r in &hx.runs {
@@ -4141,6 +4158,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             roots: t.roots,
             clause: r.clause,
             param_runs: &param_runs,
+            owned: &owned_roots,
         };
         let empty = FnFacts::default();
         let part = parts.get(&r.clause).unwrap_or(&empty);
@@ -4548,6 +4566,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             roots: t.roots,
             clause: c,
             param_runs: &param_runs,
+            owned: &owned_roots,
         };
         let rows: Vec<(VarId, PlaceId)> = rows_of
             .get(&c)
@@ -5729,6 +5748,58 @@ fn copy_part(
             }
         }
     }
+    // A move of a variable of the site, or a new value of it, in the clause
+    // is a change of its root place at the run node. A reference argument
+    // of the operation that points into that place is invalid in the
+    // clause after the change (W0312), as after a write. The change is a
+    // `lends_mut`, not a `mutates_at`: a move or a new value after a move
+    // needs no `mut` in the signature (W0703), as outside a clause.
+    let changed: Vec<(VarId, NodeId)> = part
+        .moved_at
+        .iter()
+        .filter(|(v, x)| at(x) && !own.contains(v))
+        .chain(
+            part.rebound_at
+                .iter()
+                .filter(|(v, x)| at(x) && !own.contains(v) && m.locals.contains(v)),
+        )
+        .copied()
+        .collect();
+    for (v, x) in changed {
+        let root = m
+            .param_runs
+            .get(&x)
+            .map_or(clause_root, |&i| crate::roots::fn_arg(i as usize));
+        let roots = m.owned.get(&v).map_or(&[][..], Vec::as_slice);
+        // A move of a part (`give(s.a)`, `match w.s { A(xs) => .. }`)
+        // changes only the part. It is a change for an argument that points
+        // into the part, not for an argument that points to the whole value
+        // (the callee can write the part again).
+        let parts: Vec<PlaceId> = part
+            .moved_part
+            .iter()
+            .filter(|&&(q, y)| y == x && roots.iter().any(|&r| q != r && at_or_below(facts, q, r)))
+            .map(|&(q, _)| q)
+            .collect();
+        let hit: Vec<PlaceId> = if parts.is_empty() {
+            roots.to_vec()
+        } else {
+            parts
+                .into_iter()
+                .filter(|&q| {
+                    s.args
+                        .iter()
+                        .chain(&s.helds)
+                        .flatten()
+                        .any(|&a| at_or_below(facts, a, q))
+                })
+                .collect()
+        };
+        for q in hit {
+            new.lends_mut.push((n, q));
+            new.call_mut.push((n, q, root));
+        }
+    }
     for q in places(&part.reads_at) {
         let ps = m.places(facts, s, q);
         new.reads_at.extend(ps.into_iter().map(|x| (n, x)));
@@ -6064,6 +6135,7 @@ pub fn map_stored(
             roots: t.roots,
             clause: c,
             param_runs: &HashMap::new(),
+            owned: &HashMap::new(),
         };
         let mut refs = Vec::new();
         for &r in &st.refs {

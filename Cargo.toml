@@ -76,8 +76,8 @@ opt-level = 3
 
 # The tests run many programs through the checker, the proof certificates and
 # the interpreter (for example `crates/weft-cli/tests/clause_values.rs`: about
-# 25000 programs). Without optimization these crates make the CI test job take
-# hours. `cargo test` and `cargo llvm-cov` use the test profile. `cargo build`
+# 25000 programs, and `ref_values.rs`: about 41000). Without optimization
+# these crates make the CI test job take hours. `cargo test` and `cargo llvm-cov` use the test profile. `cargo build`
 # and `cargo run` use the dev profile, which stays as it is. The tests keep the
 # debug assertions and the overflow checks.
 [profile.test.package.weft-syntax]
