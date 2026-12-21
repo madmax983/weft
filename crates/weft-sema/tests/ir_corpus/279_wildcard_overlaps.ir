@@ -2,9 +2,10 @@ fn f0 bump(&u64, &Vec<Entity>) -> () / (): b0
 fn f1 grow(&Vec<Entity>, &u64) -> () / (): b1
 fn f2 wild_mutated(&World, fn(&World) -> &u64) -> () / (): b2
 fn f3 wild_read(&World, fn(&World) -> &u64) -> () / (): b3
-fn f4 wild_other_root(&World, &World, fn(&World) -> &u64) -> () / (): b4
-fn f5 main() -> (): b5
-fn f6 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f4 wild_mutated_other_root(&World, &World, fn(&World) -> &u64) -> () / (): b4
+fn f5 wild_read_other_root(&World, &World, fn(&World) -> &u64) -> () / (): b5
+fn f6 main() -> (): b6
+fn f7 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
 cap_env e0
 
 body b0: fn bump; cap_env e0; unwind_exit bb1
@@ -118,65 +119,86 @@ body b3: fn wild_read; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b4: fn wild_other_root; cap_env e0; unwind_exit bb10
+body b4: fn wild_mutated_other_root; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: &World (Param(0) `world`)
   _2: &World (Param(1) `other`)
   _3: fn(&World) -> &u64 (Param(2) `h`)
   _4: &u64 (User `n`)
-  _5: () (Temp(Discarded))
-  _6: &u64 (Temp(Operand))
-  _7: &Vec<Entity> (Temp(Operand))
-  _8: &Vec<Entity> (Temp(Operand))
+  _5: &u64 (Temp(Operand))
+  _6: &Vec<Entity> (Temp(Operand))
   bb0:
     Live(_4)
-    _4 = call (copy _3)(copy _1) / e0 -> [bb1, unwind: bb8]
+    _4 = call (copy _3)(copy _1) / e0 -> [bb1, unwind: bb5]
   bb1:
     Live(_5)
+    _5 = copy _4
     Live(_6)
-    _6 = copy _4
-    Live(_7)
-    _7 = &(*_2).0
-    _5 = call bump(move _6, move _7) / e0 -> [bb2, unwind: bb5]
+    _6 = &(*_2).0
+    _0 = call bump(move _5, move _6) / e0 -> [bb2, unwind: bb3]
   bb2:
-    Dead(_7)
+    Dead(_4)
     Dead(_6)
     Dead(_5)
-    Live(_8)
-    _8 = &(*_2).0
-    _0 = call grow(move _8, copy _4) / e0 -> [bb3, unwind: bb4]
-  bb3:
-    Dead(_4)
-    Dead(_8)
     Dead(_3)
     Dead(_2)
     Dead(_1)
     Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
   bb4 (cleanup):
-    Dead(_8)
-    Goto(bb8)
+    Dead(_5)
+    Goto(bb5)
   bb5 (cleanup):
-    Dead(_7)
+    Dead(_4)
     Goto(bb6)
   bb6 (cleanup):
-    Dead(_6)
-    Goto(bb7)
-  bb7 (cleanup):
-    Dead(_5)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_4)
-    Goto(bb9)
-  bb9 (cleanup):
     Dead(_0)
     Dead(_3)
     Dead(_2)
     Dead(_1)
-    Goto(bb10)
-  bb10 (cleanup):
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
-body b5: fn main; cap_env e0; unwind_exit bb1
+body b5: fn wild_read_other_root; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: &World (Param(0) `world`)
+  _2: &World (Param(1) `other`)
+  _3: fn(&World) -> &u64 (Param(2) `h`)
+  _4: &u64 (User `n`)
+  _5: &Vec<Entity> (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = call (copy _3)(copy _1) / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Live(_5)
+    _5 = &(*_2).0
+    _0 = call grow(move _5, copy _4) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_4)
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b6: fn main; cap_env e0; unwind_exit bb1
   _0: () (Return)
   bb0:
     _0 = const ()

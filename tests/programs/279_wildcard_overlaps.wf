@@ -22,10 +22,14 @@ fn wild_read(world: &World, h: fn(&World) -> &u64) / mut(world..) {
     grow(&world.entities, n)   //~ W0312
 }
 
-// Clean: the wildcard place is inside another root.
-fn wild_other_root(world: &World, other: &World, h: fn(&World) -> &u64) / mut(world.., other..) {
+// Clean: the other argument is in another root.
+fn wild_mutated_other_root(world: &World, other: &World, h: fn(&World) -> &u64) / mut(world..) {
     let n = h(world)
     bump(n, &other.entities)
+}
+
+fn wild_read_other_root(world: &World, other: &World, h: fn(&World) -> &u64) / mut(world.., other.entities) {
+    let n = h(world)
     grow(&other.entities, n)
 }
 
