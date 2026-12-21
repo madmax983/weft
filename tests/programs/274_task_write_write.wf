@@ -1,0 +1,43 @@
+// A task and its parent that both write one place at one time conflict
+// (W0405, ADR 0006), also when neither of them reads it. The rule is
+// `task_conflict(T, P) :- active(T, P), task_writes(T, M), accesses(P, A),
+// overlaps(M, A)` with `accesses(P, A) :- mutates_at(P, A)`. The mutation
+// test of the spec (ADR 0020) found that no program had this case.
+
+struct C { k: u64, j: u64 }
+
+// The task and the parent both give `count` a new value.
+fn both_write() / async {
+    let count = 0
+    scope { s =>
+        s.spawn(|| count = 1)
+        count = 7   //~ W0405
+    }
+}
+
+// The task writes one field and the parent writes the whole struct.
+fn field_and_whole() / async {
+    let c = C { k: 0, j: 0 }
+    scope { s =>
+        s.spawn(|| c.k = 1)
+        c = C { k: 2, j: 2 }   //~ W0405
+    }
+}
+
+// Clean: the parent writes `count` after the scope joins the task.
+fn write_after_join() / async {
+    let count = 0
+    scope { s =>
+        s.spawn(|| count = 1)
+    }
+    count = 7
+}
+
+// Clean: the task and the parent write two other fields.
+fn two_fields() / async {
+    let c = C { k: 0, j: 0 }
+    scope { s =>
+        s.spawn(|| c.k = 1)
+        c.j = 2
+    }
+}

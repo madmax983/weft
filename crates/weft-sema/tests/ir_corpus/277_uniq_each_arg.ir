@@ -1,0 +1,180 @@
+fn f0 needs_uniq(&[u64]) -> () / (): b0
+fn f1 needs_two(&[u64], &[u64]) -> () / (): b1
+fn f2 one_aliased_call(&Vec<u64>, &Vec<u64>) -> () / (): b2
+fn f3 one_aliased_arg(&Vec<u64>, &Vec<u64>) -> () / (): b3
+fn f4 both_uniq(&Vec<u64>) -> () / (): b4
+fn f5 main() -> (): b5
+fn f6 Vec.split_mut<T0>(&Vec<T0>, usize) -> (&[T0], &[T0]) / (): extern
+cap_env e0
+
+body b0: fn needs_uniq; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &[u64] (Param(0) `es`)
+  bb0:
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn needs_two; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &[u64] (Param(0) `a`)
+  _2: &[u64] (Param(1) `b`)
+  bb0:
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn one_aliased_call; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &Vec<u64> (Param(1) `w`)
+  _3: (&[u64], &[u64]) (Temp(Scrutinee))
+  _4: &Vec<u64> (Temp(Receiver))
+  _5: &[u64] (User `l`)
+  _6: &[u64] (User `r`)
+  _7: () (Temp(Discarded))
+  _8: &[u64] (Temp(Operand))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1)
+    _3 = call Vec.split_mut<u64>(move _4, const 1usize) / e0 -> [bb1]
+  bb1:
+    Live(_5)
+    _5 = copy _3.0
+    Live(_6)
+    _6 = copy _3.1
+    Dead(_4)
+    Dead(_3)
+    Live(_7)
+    _7 = call needs_uniq(copy _5) / e0 -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_7)
+    Live(_8)
+    _8 = &(*_2)[]
+    _0 = call needs_uniq(move _8) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_6)
+    Dead(_5)
+    Dead(_8)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_8)
+    Goto(bb6)
+  bb5 (cleanup):
+    Dead(_7)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_6)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_5)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b3: fn one_aliased_arg; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &Vec<u64> (Param(1) `w`)
+  _3: (&[u64], &[u64]) (Temp(Scrutinee))
+  _4: &Vec<u64> (Temp(Receiver))
+  _5: &[u64] (User `l`)
+  _6: &[u64] (User `r`)
+  _7: &[u64] (Temp(Operand))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1)
+    _3 = call Vec.split_mut<u64>(move _4, const 1usize) / e0 -> [bb1]
+  bb1:
+    Live(_5)
+    _5 = copy _3.0
+    Live(_6)
+    _6 = copy _3.1
+    Dead(_4)
+    Dead(_3)
+    Live(_7)
+    _7 = &(*_2)[]
+    _0 = call needs_two(move _7, copy _5) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    Dead(_5)
+    Dead(_7)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_7)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b4: fn both_uniq; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: (&[u64], &[u64]) (Temp(Scrutinee))
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: &[u64] (User `l`)
+  _5: &[u64] (User `r`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.split_mut<u64>(move _3, const 1usize) / e0 -> [bb1]
+  bb1:
+    Live(_4)
+    _4 = copy _2.0
+    Live(_5)
+    _5 = copy _2.1
+    Dead(_3)
+    Dead(_2)
+    _0 = call needs_two(copy _4, copy _5) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_5)
+    Dead(_4)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b5: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit

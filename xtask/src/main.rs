@@ -9,6 +9,7 @@ mod corpus;
 mod diff_run;
 mod lean;
 mod mutations;
+mod proof_mutants;
 mod rust;
 mod syntax;
 #[cfg(all(test, unix))]
@@ -95,6 +96,16 @@ enum Task {
     /// Check that each mutation of the Verus proof crates applies to the
     /// sources and changes them (no Verus).
     MutationPatches,
+    /// The mutation test of the Datalog spec on the corpus (ADR 0020).
+    SpecMutants {
+        /// Only these mutants (the ledger is not compared then).
+        names: Vec<String>,
+    },
+    /// Generated mutants of the proofs (ADR 0020).
+    ProofMutants {
+        #[command(subcommand)]
+        cmd: ProofMutantsCmd,
+    },
     /// Install elan (the Lean toolchain manager) if it is not installed.
     InstallElan,
     /// Check that the Lean IR types copy the types of `crates/weft-ir`.
@@ -128,6 +139,41 @@ enum Task {
         /// Show each program.
         #[arg(short, long)]
         verbose: bool,
+    },
+}
+
+/// A command of `proof-mutants`.
+#[derive(Subcommand)]
+enum ProofMutantsCmd {
+    /// Print the count of the mutants of each target (and each mutant with
+    /// `-v`).
+    List {
+        /// The targets (all if none).
+        #[arg(long, value_enum)]
+        target: Vec<proof_mutants::Target>,
+        /// Print each mutant.
+        #[arg(short, long)]
+        verbose: bool,
+    },
+    /// Check with no prover that each mutant applies and that the ledger
+    /// names only mutants that exist.
+    Check,
+    /// Run mutants with the provers and print the kill rate.
+    Run {
+        /// The targets (all if none).
+        #[arg(long, value_enum)]
+        target: Vec<proof_mutants::Target>,
+        /// At most this many mutants of each target.
+        #[arg(long)]
+        sample: Option<usize>,
+        /// The seed of the sample (default: the number of the week since
+        /// 1970, so that each week samples other mutants).
+        #[arg(long)]
+        seed: Option<u64>,
+        #[command(flatten)]
+        verus: VerusArgs,
+        /// Only these mutants.
+        names: Vec<String>,
     },
 }
 
@@ -199,6 +245,8 @@ fn run(task: Task) -> Result<()> {
             mutations::verus(root, &verus.tool(root), name, &names)
         }
         Task::MutationPatches => mutations::patches(root),
+        Task::SpecMutants { names } => rust::spec_mutants(root, &names),
+        Task::ProofMutants { cmd } => proof_mutants_cmd(root, cmd),
         Task::InstallElan => lean::install_elan(),
         Task::LeanSyntax => syntax::run(root),
         Task::LeanVerify { dir } => {
@@ -213,6 +261,43 @@ fn run(task: Task) -> Result<()> {
     }
 }
 
+/// Runs a command of `proof-mutants`.
+fn proof_mutants_cmd(root: &Path, cmd: ProofMutantsCmd) -> Result<()> {
+    let all = |t: Vec<proof_mutants::Target>| {
+        if t.is_empty() {
+            proof_mutants::Target::ALL.to_vec()
+        } else {
+            t
+        }
+    };
+    match cmd {
+        ProofMutantsCmd::List { target, verbose } => {
+            proof_mutants::list(root, &all(target), verbose)
+        }
+        ProofMutantsCmd::Check => proof_mutants::check_static(root),
+        ProofMutantsCmd::Run {
+            target,
+            sample,
+            seed,
+            verus,
+            names,
+        } => {
+            let tool = verus.tool(root);
+            let check = proof_mutants::Checker {
+                verus: &tool,
+                exe: std::env::current_exe()?,
+            };
+            let opts = proof_mutants::RunOpts {
+                targets: all(target),
+                sample,
+                seed: seed.unwrap_or_else(proof_mutants::week),
+                only: names,
+            };
+            proof_mutants::run(root, &check, &opts)
+        }
+    }
+}
+
 /// Runs the steps of a CI job in the order of the workflow.
 fn ci(root: &Path, job: Job, verus_dir: &Path) -> Result<()> {
     match job {
@@ -222,6 +307,8 @@ fn ci(root: &Path, job: Job, verus_dir: &Path) -> Result<()> {
             rust::test(root)?;
             rust::doc(root)?;
             mutations::patches(root)?;
+            proof_mutants::check_static(root)?;
+            rust::spec_mutants(root, &[])?;
             rust::agreement(root)?;
             rust::scale(root)
         }
@@ -272,7 +359,7 @@ mod tests {
 
     #[test]
     fn each_task_parses() {
-        let lines: [&[&str]; 23] = [
+        let lines: [&[&str]; 28] = [
             &["ci", "rust"],
             &["ci", "verus", "--verus-dir", "v"],
             &["fmt"],
@@ -295,6 +382,22 @@ mod tests {
             &["check-copies"],
             &["verus-mutations", "effects", "call", "--verus-dir", "v"],
             &["mutation-patches"],
+            &["spec-mutants"],
+            &["spec-mutants", "error@0a:drop"],
+            &["proof-mutants", "list", "--target", "lean", "-v"],
+            &["proof-mutants", "check"],
+            &[
+                "proof-mutants",
+                "run",
+                "--target",
+                "verified",
+                "--sample",
+                "5",
+                "--seed",
+                "3",
+                "--verus-dir",
+                "v",
+            ],
             &["install-elan"],
             &["lean-syntax"],
             &["lean-verify", "--dir", "d"],

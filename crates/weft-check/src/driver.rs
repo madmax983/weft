@@ -9,7 +9,7 @@ use weft_facts::{FnFacts, Violations};
 use crate::bridge::{self, SpecError};
 use crate::diagnose::{diagnose_marked, resolve_lines};
 use crate::evidence;
-use crate::rules::{try_check, Report};
+use crate::rules::{try_check, IllFormedFacts, Report};
 
 /// The result of checking a program.
 #[derive(Clone, Debug)]
@@ -52,17 +52,33 @@ impl Checked {
 /// `files[u]` is the source of unit `u`; it resolves line numbers in notes.
 /// Each fact that a diagnostic reports gets the index of its body
 /// ([`bridge::body_key`]), so two bodies with one name keep apart.
-pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
+pub fn check_analysis(analysis: Analysis, files: &[SourceFile]) -> Checked {
+    check_analysis_with(analysis, files, &try_check)
+}
+
+/// The check of one body: the production checker ([`try_check`]), or another
+/// checker with the same result type, such as a mutant of the spec
+/// ([`crate::spec_mutants`]).
+pub type BodyCheck<'a> = &'a (dyn Fn(&FnFacts) -> Result<Report, IllFormedFacts> + Sync);
+
+/// [`check_analysis`] with the check `check` of each body in place of the
+/// production checker. The rest of the pipeline (the views, the refusals and
+/// the diagnostics) does not change.
+pub fn check_analysis_with(
+    mut analysis: Analysis,
+    files: &[SourceFile],
+    check: BodyCheck<'_>,
+) -> Checked {
     if let Some(p) = analysis.ir_scope.as_mut().and_then(|s| s.pending.take()) {
-        return check_pending(analysis, files, p);
+        return check_pending(analysis, files, p, check);
     }
     if let Some(why) = analysis.ir_scope.as_ref().and_then(|s| s.fallback.clone()) {
         // The `ir` pipeline does not check the program: it refuses it
         // (W0708). The old pipeline does not decide.
         let kept = weft_sema::kept_diags(&analysis.diags);
-        return refuse(&analysis, files, kept, &why);
+        return refuse(&analysis, files, kept, &why, check);
     }
-    check_bodies(analysis.ir_view(), files)
+    check_bodies(analysis.ir_view(), files, check)
 }
 
 /// The check of a program that the `ir` pipeline refuses: the facts of the
@@ -73,7 +89,13 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// generator) and the error W0708 with the reason. The checker does not run
 /// on facts that are not full (no report), and the old pipeline does not
 /// decide.
-fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why: &str) -> Checked {
+fn refuse(
+    analysis: &Analysis,
+    files: &[SourceFile],
+    kept: Vec<Diagnostic>,
+    why: &str,
+    check: BodyCheck<'_>,
+) -> Checked {
     let mut view = analysis.clone();
     view.bodies = Vec::new();
     view.diags = kept;
@@ -84,7 +106,7 @@ fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why:
     );
     d.unit = weft_sema::ROOT_UNIT;
     view.diags.push(d);
-    let mut c = check_bodies(view, files);
+    let mut c = check_bodies(view, files, check);
     c.analysis = analysis.clone();
     c
 }
@@ -235,6 +257,7 @@ fn check_pending(
     mut analysis: Analysis,
     files: &[SourceFile],
     mut p: weft_sema::factgen::Pending,
+    check: BodyCheck<'_>,
 ) -> Checked {
     let z1_on = weft_sema::analysis::clause::z1_on();
     let weak = p.weak.take();
@@ -255,14 +278,14 @@ fn check_pending(
         view.sigs = facts.sigs;
         if p.rule_g {
             // Without Z1 the program is refused (W0708).
-            let mut ir = check_bodies(view, files);
+            let mut ir = check_bodies(view, files, check);
             add_z1(&mut ir, z1);
             if !ir.ok() && z1_on {
                 hidden_refusals(&analysis, &mut ir, Read::First);
                 return in_scope(ir);
             }
         } else {
-            let mut ir = check_bodies(view, files);
+            let mut ir = check_bodies(view, files, check);
             // The facts of the copies of stage R0k-c1 (`Pending::copy_part`)
             // make more facts full. If the facts without the copies find an
             // error, the copy facts give the result when they find each of
@@ -275,7 +298,7 @@ fn check_pending(
                 pv.bodies = part.bodies;
                 pv.diags = part.diags;
                 pv.sigs = part.sigs;
-                let mut c = check_bodies(pv, files);
+                let mut c = check_bodies(pv, files, check);
                 if !c.ok() && covers_errors(&c, &ir) {
                     add_z1(&mut c, z1);
                     hidden_refusals(&analysis, &mut c, Read::Kont);
@@ -314,7 +337,7 @@ fn check_pending(
                 view.bodies = copy.bodies;
                 view.diags = copy.diags;
                 view.sigs = copy.sigs;
-                let ir = check_bodies(view, files);
+                let ir = check_bodies(view, files, check);
                 return ir;
             }
             // Without Z1 the program is refused (W0708) here. With Z1 the
@@ -330,7 +353,7 @@ fn check_pending(
                     pv.bodies = part.bodies;
                     pv.diags = part.diags;
                     pv.sigs = part.sigs;
-                    let c = check_bodies(pv, files);
+                    let c = check_bodies(pv, files, check);
                     if covers_errors(&c, &ir) {
                         ir = c;
                         read = Read::Kont;
@@ -356,7 +379,7 @@ fn check_pending(
         view.bodies = w.bodies;
         view.diags = w.diags;
         view.sigs = w.sigs;
-        let ir = check_bodies(view, files);
+        let ir = check_bodies(view, files, check);
         return in_scope(ir);
     }
     // The facts are not full, so the `ir` pipeline refuses the program
@@ -364,7 +387,7 @@ fn check_pending(
     if let Some(s) = analysis.ir_scope.as_mut() {
         s.fallback = Some(p.reason.clone());
     }
-    refuse(&analysis, files, kept, &p.reason)
+    refuse(&analysis, files, kept, &p.reason, check)
 }
 
 /// True if each error of `b` is an error of `a`, with the same code, unit
@@ -463,13 +486,13 @@ fn add_z1(ir: &mut Checked, z1: Vec<Diagnostic>) {
     dedup_diags(&mut ir.diags);
 }
 
-/// Runs the production checker on every body of `analysis`, with no `ir`
-/// side.
-fn check_bodies(analysis: Analysis, files: &[SourceFile]) -> Checked {
+/// Runs the check `check` (the production checker) on every body of
+/// `analysis`, with no `ir` side.
+fn check_bodies(analysis: Analysis, files: &[SourceFile], check: BodyCheck<'_>) -> Checked {
     let mut diags = analysis.diags.clone();
     let mut reports = Vec::new();
     for (i, b) in analysis.bodies.iter().enumerate() {
-        let r = match try_check(&b.facts) {
+        let r = match check(&b.facts) {
             Ok(r) => r,
             Err(e) => {
                 // The checker cannot run on these facts, so it cannot accept

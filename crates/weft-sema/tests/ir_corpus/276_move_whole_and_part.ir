@@ -1,0 +1,190 @@
+fn f0 take(Vec<i32>, Vec<i32>) -> (): b0
+fn f1 whole_and_part(Vec<i32>, Two) -> (): b1
+fn f2 part_on_other_branch(Two, bool) -> (): b2
+fn f3 part_then_other_part(Two, bool) -> (): b3
+fn f4 main() -> (): b4
+fn f5 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
+cap_env e0
+
+body b0: fn take; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Vec<i32> (Param(0) `p`)
+  _2: Vec<i32> (Param(1) `q`)
+  bb0:
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn whole_and_part; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: Vec<i32> (Param(0) `a0`)
+  _2: Two (Param(1) `b0`)
+  _3: Vec<i32> (User `a`)
+  _4: Two (User `b`)
+  _5: &Vec<i32> (User `r`)
+  _6: &Vec<i32> (User `q`)
+  _7: () (Temp(Discarded))
+  _8: () (Temp(Discarded))
+  _9: usize (Temp(Operand))
+  _10: &Vec<i32> (Temp(Receiver))
+  _11: usize (Temp(Operand))
+  _12: &Vec<i32> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = move _1
+    Live(_4)
+    _4 = move _2
+    Live(_5)
+    _5 = &_3
+    Live(_6)
+    _6 = &_4.1
+    Live(_7)
+    _7 = call take(move _3, move _4.0) / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_7)
+    Live(_8)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_6)
+    _9 = call Vec.len<i32>(move _10) / e0 -> [bb2]
+  bb2:
+    Print(copy _9)
+    _8 = const ()
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Live(_11)
+    Live(_12)
+    _12 = &(*_5)
+    _11 = call Vec.len<i32>(move _12) / e0 -> [bb3]
+  bb3:
+    Print(copy _11)
+    _0 = const ()
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_12)
+    Dead(_11)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b2: fn part_on_other_branch; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Two (Param(0) `a`)
+  _2: bool (Param(1) `c`)
+  _3: &Two (User `r`)
+  _4: Vec<i32> (User `t`)
+  _5: Two (User `u`)
+  _6: usize (Temp(Operand))
+  _7: &Vec<i32> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = &_1
+    switch copy _2 -> [1: bb1, otherwise: bb2]
+  bb1:
+    Live(_4)
+    _4 = move _1.0
+    _0 = const ()
+    Dead(_4)
+    Goto(bb4)
+  bb2:
+    Live(_5)
+    _5 = move _1
+    Live(_6)
+    Live(_7)
+    _7 = &(*_3).1
+    _6 = call Vec.len<i32>(move _7) / e0 -> [bb3]
+  bb3:
+    Print(copy _6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_7)
+    Dead(_6)
+    Goto(bb4)
+  bb4:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    UnwindExit
+
+body b3: fn part_then_other_part; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Two (Param(0) `a`)
+  _2: bool (Param(1) `c`)
+  _3: &Vec<i32> (User `ry`)
+  _4: Vec<i32> (User `t`)
+  _5: () (Temp(Discarded))
+  _6: usize (Temp(Operand))
+  _7: &Vec<i32> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = &_1.1
+    switch copy _2 -> [1: bb1, otherwise: bb3]
+  bb1:
+    Live(_4)
+    _4 = move _1.0
+    Live(_5)
+    Live(_6)
+    Live(_7)
+    _7 = &(*_3)
+    _6 = call Vec.len<i32>(move _7) / e0 -> [bb2]
+  bb2:
+    Print(copy _6)
+    _5 = const ()
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    _0 = const ()
+    Dead(_4)
+    Goto(bb4)
+  bb3:
+    _0 = const ()
+    Goto(bb4)
+  bb4:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    UnwindExit
+
+body b4: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit

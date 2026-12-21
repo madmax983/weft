@@ -40,6 +40,16 @@ pub const SCALE: &[&str] = &[
     "--",
     "--nocapture",
 ];
+/// The mutation test of the spec (ADR 0020), in release.
+pub const SPEC_MUTANTS: &[&str] = &[
+    "run",
+    "--release",
+    "-p",
+    "weft-check",
+    "--bin",
+    "spec_mutants",
+    "--",
+];
 /// The line coverage of the workspace must be at least 85 %.
 pub const COVERAGE: &[&str] = &[
     "llvm-cov",
@@ -81,6 +91,13 @@ pub fn agreement(root: &Path) -> Result<()> {
 /// The scale tests with their time bounds.
 pub fn scale(root: &Path) -> Result<()> {
     cargo(root, SCALE).run()
+}
+
+/// The mutation test of the spec on the corpus: each mutant of
+/// `spec/weft.dl` must change the markers of a program, or be in the ledger
+/// `spec/mutants.txt`. With `names`, only these mutants run.
+pub fn spec_mutants(root: &Path, names: &[String]) -> Result<()> {
+    cargo(root, SPEC_MUTANTS).args(names).run()
 }
 
 /// The line coverage (needs `cargo-llvm-cov`).

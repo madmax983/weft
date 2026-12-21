@@ -1,0 +1,82 @@
+name: proof mutants
+
+# The generated mutants of the proofs (ADR 0020). They take hours, so they run
+# once a week on a sample, not on each pull request. The seed of the sample is
+# the number of the week: each week checks other mutants. A mutant that
+# survives and is not in `proofs/mutants/survivors.txt` fails the job. Run one
+# target by hand with "Run workflow".
+
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: "mutants of each target"
+        default: "40"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verus:
+    name: verus mutants (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [verified, borrowing, effects, link]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: read pinned Verus revision
+        id: pin
+        run: echo "rev=$(cat proofs/VERUS_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: verus-lang/verus
+          ref: ${{ steps.pin.outputs.rev }}
+          path: verus
+      - name: cache Verus build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            verus/source/target-verus
+            verus/source/z3
+            ~/.rustup/toolchains
+          key: verus-${{ runner.os }}-${{ steps.pin.outputs.rev }}
+      - name: build Verus
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo xtask verus-build --dir verus
+      - name: mutants
+        run: cargo xtask proof-mutants run --target ${{ matrix.target }} --sample ${{ inputs.sample || '40' }} --verus-dir verus
+
+  lean:
+    name: lean mutants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: cache elan, the toolchain and the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('proofs/lean/lean-toolchain', 'proofs/lean/lakefile.toml', 'proofs/lean/lake-manifest.json') }}
+      - name: install elan
+        run: cargo xtask install-elan
+      # The mutants copy the build, so each one rebuilds only what it changes.
+      - name: build the proofs once
+        run: cargo xtask lean-verify
+      - name: mutants
+        run: cargo xtask proof-mutants run --target lean --sample ${{ inputs.sample || '40' }}

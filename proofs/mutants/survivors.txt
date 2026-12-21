@@ -1,0 +1,4 @@
+# The generated proof mutants that survive, with the reason (ADR 0020).
+# One line for each mutant: NAME REASON. `cargo xtask proof-mutants check`
+# fails if a name is not a mutant now (its line changed).
+crates/weft-verified/src/window.rs:spec_slot:rel@26372b8c  premise only: `spec_slot` is a `requires` of the window lemmas. No proof shows that the fact generator builds such a slot (the module doc of window.rs says so), so a stronger premise still verifies. Closing it needs a proof of `NodeTable::late_slot_nodes`.
