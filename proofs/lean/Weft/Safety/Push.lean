@@ -56,7 +56,9 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
     (hcell : ∀ a, IsCell s a → s'.heap[a]? = s.heap[a]?)
     (htree : ∀ a, IsCell s a → ∀ w, s.heap[a]? = some (some w) →
       treeBufs s'.heap treeDepth w = treeBufs s.heap treeDepth w)
-    (hlz : s.lins.size ≤ s'.lins.size := by lins_le) :
+    (hflat : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a → ∀ xs,
+      s'.heap[b]? = some (some (.list xs)) → ∀ x ∈ xs, NoLin x)
+    (hlz : LinsUp s s' := by lins_le) (hcz : s.conts.size ≤ s'.conts.size := by own_cz) :
     OwnInv s' ∧ ∀ a, IsCell s a → bufsAt s'.heap a = bufsAt s.heap a := by
   have hB : ∀ a, IsCell s a → bufsAt s'.heap a = bufsAt s.heap a := by
     intro a ha
@@ -69,10 +71,18 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
     fun a b ha hb => ?_, fun a ha => by rw [hcp]; exact h.capC a ((hc a).mp ha),
     fun a b ha hb => by
       rw [hB a ((hc a).mp ha)] at hb; rw [hcp]; exact h.capB a b ((hc a).mp ha) hb,
-    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_⟩, hB⟩
+    by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a n ha hn => ?_,
+    fun a b n ha hb hna hnb => ?_,
+    fun a b ha hb => hflat a b ((hc a).mp ha) (by rw [hB a ((hc a).mp ha)] at hb; exact hb),
+    fun a k ha hv => by
+      rw [hcell a ((hc a).mp ha)] at hv
+      exact Nat.lt_of_lt_of_le (h.kont a k ((hc a).mp ha) hv) hcz⟩, hB⟩
   rotate_left 4
   · rw [cellId_congr (hcell a ((hc a).mp ha))] at hn
-    exact Nat.lt_of_lt_of_le (h.lid a n ((hc a).mp ha) hn) hlz
+    exact Nat.lt_of_lt_of_le (h.lid a n ((hc a).mp ha) hn) hlz.size
+  · rw [cellId_congr (hcell a ((hc a).mp ha))] at hn
+    obtain ⟨st, e⟩ := h.lflag a n ((hc a).mp ha) hn
+    exact hlz.flag e
   · rw [cellId_congr (hcell a ((hc a).mp ha))] at hna
     rw [cellId_congr (hcell b ((hc b).mp hb))] at hnb
     exact h.luniq a b n ((hc a).mp ha) ((hc b).mp hb) hna hnb
@@ -90,64 +100,84 @@ theorem own_same_trees {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a �
 of the elements. -/
 theorem bufs_vec {s : State} {b a : Addr} {vs : List Val} (h : OwnInv s) (hb : IsCell s b)
     (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
-    ∃ L, treeBufsL s.heap flatDepth vs = some L ∧ bufsAt s.heap b = a :: L := by
+    ∃ L, treeBufsL s.heap (2 * flatDepth + 1) vs = some L ∧ bufsAt s.heap b = a :: L := by
   rcases h.treeC b hb _ hv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
   rotate_left
   · cases htk
-  have e : treeBufs s.heap treeDepth (.vec a) = (treeBufsL s.heap flatDepth vs).map (a :: ·) := by
+  have e : treeBufs s.heap treeDepth (.vec a) = (treeBufsL s.heap (2 * flatDepth + 1) vs).map (a :: ·) := by
     simp only [treeDepth, treeBufs, ha]
   rw [e] at hbs
-  cases hL : treeBufsL s.heap flatDepth vs with
+  cases hL : treeBufsL s.heap (2 * flatDepth + 1) vs with
   | none => rw [hL] at hbs; cases hbs
   | some L =>
     rw [hL] at hbs
     simp only [Option.map_some, Option.some.injEq] at hbs
     exact ⟨L, rfl, by rw [bufsAt_some hv (by rw [e, hL]; rfl)]⟩
 
-/-- The store of the list `vs ++ [x]` to the buffer `a` of the `Vec` in cell `b`, where
-`x` has no buffers, keeps the invariant and the buffers of each cell. -/
-theorem own_bufStore {s : State} {b a : Addr} {vs : List Val} {x : Val} (h : OwnInv s)
-    (hb : IsCell s b) (hv : s.heap[b]? = some (some (.vec a)))
-    (ha : s.heap[a]? = some (some (.list vs))) (hx : treeBufs s.heap flatDepth x = some []) :
+/-- The `Vec` in cell `b` owns only its buffer `a` (stage O1): its elements are flat. -/
+theorem bufs_vec_flat {s : State} {b a : Addr} {vs : List Val} (h : OwnInv s) (hb : IsCell s b)
+    (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
+    bufsAt s.heap b = [a] := by
+  obtain ⟨L, hL, hB⟩ := bufs_vec h hb hv ha
+  have hab : a ∈ bufsAt s.heap b := by rw [hB]; exact List.mem_cons_self ..
+  rw [flatL_tree s.heap (by omega) vs (h.flat b a hb hab vs ha)] at hL
+  cases hL
+  exact hB
+
+/-- The store of the list `vs ++ [x]` to a buffer `a` of cell `b`, where the value of
+`b` has its parts to `flatDepth` (`OwnD`: a `Vec`, or a value of an owning shape with
+`Vec` parts, stage O5) and `x` has no linear id, keeps the invariant and the buffers of each
+cell. -/
+theorem own_bufStore {s : State} {b a : Addr} {w : Val} {vs : List Val} {x : Val} (h : OwnInv s)
+    (hb : IsCell s b) (hw : s.heap[b]? = some (some w)) (hd : OwnD flatDepth w)
+    (hab : a ∈ bufsAt s.heap b) (ha : s.heap[a]? = some (some (.list vs))) (hfx : NoLin x) :
     OwnInv (storeCell s a (.list (vs ++ [x]))) ∧
       ∀ c, IsCell s c → bufsAt (storeCell s a (.list (vs ++ [x]))).heap c = bufsAt s.heap c := by
-  obtain ⟨L, hL, hBb⟩ := bufs_vec h hb hv ha
-  have hab : a ∈ bufsAt s.heap b := by rw [hBb]; exact List.mem_cons_self ..
   obtain ⟨hna, hasz, -⟩ := h.out b a hb hab
-  have hnd : (a :: L).Nodup := hBb ▸ h.nodup b hb
-  have haL : a ∉ L := (List.nodup_cons.mp hnd).1
   have hS : ∀ y, y ≠ a → (storeCell s a (.list (vs ++ [x]))).heap[y]? = s.heap[y]? := by
     intro y hy; rw [storeCell_heap]; simp [Ne.symm hy]
+  have hsa : (storeCell s a (.list (vs ++ [x]))).heap[a]? = some (some (.list (vs ++ [x]))) := by
+    rw [storeCell_heap]; simp [hasz]
+  have hfl : ∀ z ∈ vs ++ [x], NoLin z := by
+    intro z hz
+    rcases List.mem_append.mp hz with hz | hz
+    · exact h.nolin b a hb hab vs ha z hz
+    · simp only [List.mem_singleton] at hz; subst hz; exact hfx
   refine own_same_trees h (fun _ => Iff.rfl) rfl rfl (by simp [storeCell])
-    (fun c hc => hS c fun e => hna (e ▸ hc)) fun c hc w hw => ?_
+    (fun c hc => hS c fun e => hna (e ▸ hc)) (fun c hc w' hw' => ?_) ?_
+  rotate_left
+  · intro c y hc hy xs hxs z hz
+    by_cases ey : y = a
+    · subst ey
+      rw [hsa] at hxs
+      simp only [Option.some.injEq, Val.list.injEq] at hxs
+      subst hxs; exact hfl z hz
+    · rw [hS y ey] at hxs; exact h.nolin c y hc hy xs hxs z hz
+  rcases h.treeC c hc w' hw' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+  rotate_left
+  · subst htk; simp [treeBufs, treeDepth]
+  rw [hbs]
+  have hB0 := bufsAt_some hw' hbs
   by_cases ec : c = b
   · subst ec
-    rw [hv] at hw; cases hw
-    have hL' : treeBufsL (storeCell s a (.list (vs ++ [x]))).heap flatDepth vs = some L :=
-      treeBufsL_congr _ _ _ _ _ hL fun y hy => hS y fun e => haL (e ▸ hy)
-    have hx' : treeBufs (storeCell s a (.list (vs ++ [x]))).heap flatDepth x = some [] :=
-      treeBufs_congr _ _ _ _ _ hx fun _ hy => by cases hy
-    have hsa : (storeCell s a (.list (vs ++ [x]))).heap[a]? = some (some (.list (vs ++ [x]))) := by
-      rw [storeCell_heap]; simp [hasz]
-    simp only [treeDepth, treeBufs, hsa, ha, treeBufsL_snoc _ _ vs x L hL' hx', hL]
-  · rcases h.treeC c hc w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
-    rotate_left
-    · subst htk; simp [treeBufs, treeDepth]
-    rw [hbs]
-    have hB0 := bufsAt_some hw hbs
-    refine treeBufs_congr _ _ _ _ _ hbs fun y hy => hS y fun e => ?_
+    rw [hw] at hw'; cases hw'
+    refine ownD_tree_swap _ _ treeDepth flatDepth treeDepth w bs hd hbs
+      (fun y hy xs hxs z hz => h.flat c y hc (hB0 ▸ hy) xs hxs z hz)
+      (by simp only [treeDepth]; omega) fun y _ => ?_
+    by_cases ey : y = a
+    · subst ey; exact .inr ⟨_, hsa, fun z hz => noLinD_data _ _ (hfl z hz)⟩
+    · exact .inl (hS y ey)
+  · refine treeBufs_congr _ _ _ _ _ hbs fun y hy => hS y fun e => ?_
     subst e
     exact h.disj b c hb hc (Ne.symm ec) y hab (hB0 ▸ hy)
 
-/-- The store of `vs ++ [x]` to the buffer of a `Vec` of a cell of `f` keeps the frame
+/-- The store of `vs ++ [x]` to a buffer of a cell (`own_bufStore`) keeps the frame
 invariant. -/
 theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    {b a : Addr} {vs : List Val} {x : Val} (h : FrameInv tys bd s f c i) (hb : IsCell s b)
-    (hv : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs)))
-    (hx : treeBufs s.heap flatDepth x = some []) :
+    {b a : Addr} {w : Val} {vs : List Val} {x : Val} (h : FrameInv tys bd s f c i)
+    (hb : IsCell s b) (hw : s.heap[b]? = some (some w)) (hd : OwnD flatDepth w)
+    (hab : a ∈ bufsAt s.heap b) (ha : s.heap[a]? = some (some (.list vs))) (hfx : NoLin x) :
     FrameInv tys bd (storeCell s a (.list (vs ++ [x]))) f c i := by
-  obtain ⟨L, -, hBb⟩ := bufs_vec h.own hb hv ha
-  have hab : a ∈ bufsAt s.heap b := by rw [hBb]; exact List.mem_cons_self ..
   obtain ⟨hna, -, -⟩ := h.own.out b a hb hab
   have hS : ∀ y, IsCell s y → (storeCell s a (.list (vs ++ [x]))).heap[y]? = s.heap[y]? := by
     intro y hy
@@ -157,9 +187,56 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (fun l c' hc' => ⟨keeps_of_eq (hS c' (isCell_top h.top hc')), rfl⟩)
     (by simpa [storeCell] using h.ksz) rfl
     (fun w hw l c' hc' => keeps_of_eq (hS c' (.inl ⟨w, List.mem_of_mem_tail hw, l, hc'⟩)))
-    (own_bufStore h.own hb hv ha hx).1 fun y hy => by
+    (own_bufStore h.own hb hw hd hab ha hfx).1 fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
       exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
+
+/-- A part of a list of values with buffers has buffers among them. -/
+theorem treeBufsL_part (h : Array (Option Val)) (n : Nat) : ∀ (vs : List Val) (j : Nat)
+    (bs : List Addr) (x : Val), treeBufsL h n vs = some bs → vs[j]? = some x →
+    ∃ bx, treeBufs h n x = some bx ∧ ∀ y ∈ bx, y ∈ bs
+  | [], _, _, _, _, hx => by simp at hx
+  | v :: vs, j, bs, x, hb, hx => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n v vs bs hb
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
+      subst hx; exact ⟨a, ha, fun y hy => List.mem_append_left _ hy⟩
+    | succ j =>
+      simp only [List.getElem?_cons_succ] at hx
+      obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n vs j b x hb' hx
+      exact ⟨bx, hbx, fun y hy => List.mem_append_right _ (hsub y hy)⟩
+
+/-- A `Vec` at a path of a value with buffers `bs`: its buffer is in `bs` and holds a
+list (stage O5). -/
+theorem get_vec_tree (h : Array (Option Val)) : ∀ (ps : List Nat) (n : Nat) (w : Val)
+    (bs : List Addr) (a : Addr), treeBufs h n w = some bs → w.get? ps = some (.vec a) →
+    a ∈ bs ∧ ∃ vs, h[a]? = some (some (.list vs))
+  | [], n, w, bs, a, hb, hg => by
+    simp only [Val.get?, Option.some.injEq] at hg
+    subst hg
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+      simp only [treeBufs] at hb
+      split at hb
+      · rename_i xs hx
+        obtain ⟨L, -, rfl⟩ := Option.map_eq_some_iff.mp hb
+        exact ⟨List.mem_cons_self .., xs, hx⟩
+      · cases hb
+  | j :: ps, n, w, bs, a, hb, hg => by
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+      simp only [Val.get?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hg
+      obtain ⟨x, hx, hg⟩ := hg
+      cases w <;> simp only [Val.part?] at hx <;> (try (cases hx; done))
+      all_goals first
+        | (simp [treeBufs] at hb; done)
+        | (simp only [treeBufs] at hb
+           obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n _ j bs x hb hx
+           obtain ⟨h1, h2⟩ := get_vec_tree h ps n x bx a hbx hg
+           exact ⟨hsub a h1, h2⟩)
 
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :
@@ -183,30 +260,33 @@ theorem run_callFn_native (env : Env) (fn : FnId) (d : FnDecl) (args : List Val)
     all_goals (try (rename_i h; simp at h; done))
   all_goals simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, hx, run_bind]
 
-/-- `derefVal` of a reference to a cell that holds a `Vec`. -/
-theorem run_derefVal_vec (s : State) (b a : Addr) (hb : s.heap[b]? = some (some (.vec a))) :
-    StateT.run (ExceptT.run (derefVal (.ref ⟨b, []⟩))) s = (.ok (.vec a), s) := by
+/-- `derefVal` of a reference to a `Vec` at a path of the value of a cell. -/
+theorem run_derefVal_vec (s : State) (b a : Addr) (w : Val) (ps : List Nat)
+    (hb : s.heap[b]? = some (some w)) (hg : w.get? ps = some (.vec a)) :
+    StateT.run (ExceptT.run (derefVal (.ref ⟨b, ps⟩))) s = (.ok (.vec a), s) := by
   unfold derefVal
   rw [deepFuel_succ]
   unfold derefVal.go
-  simp only [run_bind, run_load s b _ hb]
+  simp only [run_bind, run_load_path s b w _ ps hb hg]
   rfl
 
-theorem run_native_push (env : Env) (s : State) (b a : Addr) (vs : List Val) (x : Val)
-    (hb : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
-    StateT.run (ExceptT.run (native env "Vec.push" [.ref ⟨b, []⟩, x])) s =
+theorem run_native_push (env : Env) (s : State) (b a : Addr) (w : Val) (ps : List Nat)
+    (vs : List Val) (x : Val) (hb : s.heap[b]? = some (some w)) (hg : w.get? ps = some (.vec a))
+    (ha : s.heap[a]? = some (some (.list vs))) :
+    StateT.run (ExceptT.run (native env "Vec.push" [.ref ⟨b, ps⟩, x])) s =
       (.ok .unit, storeCell s a (.list (vs ++ [x]))) := by
   unfold native
-  simp only [run_bind, List.getD_cons_zero, List.getD_cons_succ, run_derefVal_vec s b a hb,
+  simp only [run_bind, List.getD_cons_zero, List.getD_cons_succ, run_derefVal_vec s b a w ps hb hg,
     run_load s a _ ha, run_store_cell s a _ _ ha]
   rfl
 
-theorem run_native_len (env : Env) (s : State) (b a : Addr) (vs : List Val)
-    (hb : s.heap[b]? = some (some (.vec a))) (ha : s.heap[a]? = some (some (.list vs))) :
-    ∃ n : Int, StateT.run (ExceptT.run (native env "Vec.len" [.ref ⟨b, []⟩])) s = (.ok (.int n), s) := by
+theorem run_native_len (env : Env) (s : State) (b a : Addr) (w : Val) (ps : List Nat)
+    (vs : List Val) (hb : s.heap[b]? = some (some w)) (hg : w.get? ps = some (.vec a))
+    (ha : s.heap[a]? = some (some (.list vs))) :
+    ∃ n : Int, StateT.run (ExceptT.run (native env "Vec.len" [.ref ⟨b, ps⟩])) s = (.ok (.int n), s) := by
   refine ⟨(vs.length - 0 : Nat), ?_⟩
   unfold native elemsOf
-  simp only [run_bind, List.getD_cons_zero, run_derefVal_vec s b a hb, run_load s a _ ha]
+  simp only [run_bind, List.getD_cons_zero, run_derefVal_vec s b a w ps hb hg, run_load s a _ ha]
   rfl
 
 /-- The end of a step of a frame at a terminator with a destination local `l` and a
@@ -222,7 +302,7 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
     (hug : UsesOnly blk.term.kind.useOps) (hmu : CellOp.use l ∈ blk.term.kind.useOps)
     (henv : isEnvL bd l = false) (hn : n ∈ blk.term.kind.normalSuccs)
     (hed : blk.term.kind.edgeOps n = Place.writeOps ⟨l, #[]⟩)
-    (hfr : s.frames = .code f :: fs) (hch : f.chain = false)
+    (hfr : s.frames = .code f :: fs) (hch : f.chain = false) (hup : upvarL bd l = false)
     (hinv : FrameInv tys bd s f (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)))
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
@@ -264,7 +344,7 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
     unfold await
     simp only [run_bind, run_top s f ⟨fs, hfr⟩]
     rw [run_setTop s f g1 ⟨fs, hfr⟩]
-  have hd2 := deliver_drop env W g1 fs v l b old n hfrW hch rfl
+  have hd2 := deliver_dropN env W g1 fs v l b old n hfrW hch rfl
     (plain_of_inv hinvW hbc) ho hinvW.own hr hold.notTask
   rw [hdrop] at hd2
   suffices hW : Safe (deliver env v) W fun _ s' =>
@@ -272,7 +352,7 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
         g.chain = f.chain ∧ Moved bd f g) ∧ FootP f O s s' by
     unfold Safe at hW ⊢; rw [e]; exact hW
   refine safe_mono _ _ _ _ hd2 ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   have h3 := inv_move (s' := s')
     (g := { g1 with pending := none, chain := false, block := n, stmt := 0 })
     hst htop rfl rfl rfl hheap (by rw [hkept]; rfl) (by rw [hcapt]; rfl)
@@ -296,14 +376,14 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hns⟩⟩⟩, ?_⟩
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hns⟩, rfl⟩⟩, ?_⟩
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = s.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]; exact congrArg Array.size (heap_withTop _ _)
   refine ⟨by rw [hSz]; exact Nat.le_refl _, fun x hx hnf _ => ⟨keeps_of_eq ?_, ?_⟩,
     by rw [htl, hfr]; rfl, hcm.trans (calm_withTop s g1),
     linFoot_of_eq (by rw [hli]; exact lins_withTop _ _)⟩
-  · have hxb : x ≠ b := fun e' => hnf l (e' ▸ hbc)
+  · have hxb : x ≠ b := fun e' => hnf l (hinv.notLent hup) (e' ▸ hbc)
     rw [hheap, storeCell_heap]
     simp only [Ne.symm hxb, false_and, ↓reduceIte]
     exact congrArg (·[x]?) (heap_withTop _ _)
@@ -333,7 +413,8 @@ theorem native_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : S
         (usesOnly_place _))
     (by rw [hk]; simp [TermKind.useOps, Place.useOps]) (hfrag.dests _ _ hblk _ _ _ _ _ _ hk)
     (by rw [hk]; simp [TermKind.normalSuccs]) (by rw [hk]; simp [TermKind.edgeOps])
-    hfr hch (by rw [hk]; simpa [TermKind.initOps] using hinv) k hkl v hv
+    hfr hch (hfrag.udests _ _ hblk _ (by rw [hk]; rfl))
+    (by rw [hk]; simpa [TermKind.initOps] using hinv) k hkl v hv
 
 /-- The buffer of a `Vec` whose buffers are known holds a list. -/
 theorem vec_list {h : Array (Option Val)} {a : Addr} {n : Nat}
@@ -358,12 +439,12 @@ theorem opKindM_keep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩ := hc
+      obtain ⟨⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩, hup⟩ := hc
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', -, -, -⟩ :=
         move_inv (O := fun _ => True) hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h)
-          (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) (kontOf_of_kind h) (scpOf_of_kind h) (tskOf_of_kind h) hfree (by simpa using hkp)
+          (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) (kontOf_of_kind h) (scpOf_of_kind h) (tskOf_of_kind h) hfree (by simpa using hkp) (by simpa using hup)
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv]
       intro y hy
@@ -377,33 +458,53 @@ theorem opKindM_keep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     have h' : opKind tys bd i (.Const cst) = some k := h
     exact safe_mono _ s _ _ (opKind_safe hinv _ k h') fun _ _ ⟨hs, _⟩ => by subst hs; exact fun _ _ => rfl
 
-/-- The target of a receiver with a value: a cell that holds a `Vec`, a cell of the frame
-of a `Vec` local (`VRefAt`, each target has a value) or a cell of a frame below
-(`VRefBelow`, M7 part 3). -/
+/-- The target of a receiver with a value: a cell `b` of the frame (`VRefAt`, each
+target has a value) or of a frame below (`VRefBelow`, M7 part 3), whose value `w` has
+its parts to `flatDepth` and a `Vec` at the path of the reference (a `Vec` local or a
+`Vec` field of an owning local, stage O5). -/
 theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {r : LocalId} {e : VTy} {ar : Addr} {v : Val} (hinv : FrameInv tys bd s f c i)
     (hre : vrefOf tys bd r = some e) (har : f.cells[r]? = some (some ar))
     (hra : VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
     (htg : ∀ x ∈ (targets tys bd).getD r [], i.has x = true) :
-    ∃ b a, v = .ref ⟨b, []⟩ ∧ s.heap[b]? = some (some (.vec a)) ∧ IsCell s b ∧ ar ≠ b ∧
-      ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
-  rcases hra with ⟨e', x, b, hre', hxt, hxe, rfl, hxc⟩ | ⟨e', b, a, hre', rfl, hbv, hnf, w, hw, y, hy⟩
+    ∃ (b : Addr) (ps : List Nat) (w : Val) (a : Addr), v = .ref ⟨b, ps⟩ ∧
+      s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a) ∧ OwnD flatDepth w ∧
+      IsCell s b ∧ ar ≠ b ∧ ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
+  rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, rfl, -, hxc⟩ | ⟨e', b, a, hre', rfl, hbv, hnf, w, hw, y, hy⟩
   · rw [hre] at hre'; cases hre'
-    obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x (htg x hxt) (by simp [hxe])
-    have hxb : f.cells[x]? = some (some b) := by
-      rcases hxc with hc | ⟨hc, -⟩
-      · rw [hxb'] at hc; cases hc
-      · exact hc
-    rw [hxb] at hxb'; cases hxb'
-    refine ⟨b, a, rfl, hbv, isCell_top hinv.top hxb, fun e1 => ?_, fun l' hl' => ?_⟩
+    have hxi := htg x hxt
+    -- The cell of `x`, its value and the `Vec` at the path.
+    have hT : ∃ w a, f.cells[x]? = some (some b) ∧ s.heap[b]? = some (some w) ∧
+        w.get? ps = some (.vec a) ∧ OwnD flatDepth w := by
+      rcases hxe with ⟨rfl, hxe⟩ | ⟨k, j, rfl, hk, hpk⟩
+      · obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x hxi (by simp [hxe])
+        have hxb : f.cells[x]? = some (some b) := by
+          rcases hxc with hc | ⟨hc, -⟩
+          · rw [hxb'] at hc; cases hc
+          · exact hc
+        rw [hxb] at hxb'; cases hxb'
+        exact ⟨_, a, hxb, hbv, rfl, by simp [OwnD, flatDepth]⟩
+      · obtain ⟨b', w, hxb', hw, hwk, -⟩ := hinv.owns x k hxi hk
+        have hxb : f.cells[x]? = some (some b) := by
+          rcases hxc with hc | ⟨hc, -⟩
+          · rw [hxb'] at hc; cases hc
+          · exact hc
+        rw [hxb] at hxb'; cases hxb'
+        obtain ⟨a, ha⟩ := valOk_vecPath hk hwk (.inr ⟨k, j, rfl, hk, hpk⟩)
+        have hks := ownOf_spec hk
+        exact ⟨w, a, hxb, hw, ha,
+          ownD_mono _ _ w (ownD_of_valOk k w hks.2.2.2 hwk) hks.2.2.1⟩
+    obtain ⟨w, a, hxb, hw, hg, hd⟩ := hT
+    refine ⟨b, ps, w, a, rfl, hw, hg, hd, isCell_top hinv.top hxb, fun e1 => ?_, fun l' hl' => ?_⟩
     · have := hinv.distinct r x b (e1 ▸ har) hxb
-      subst this; rw [vecOf_of_vref hre] at hxe; cases hxe
+      subst this; exact vecPath_none (vecOf_of_vref hre) (ownOf_of_vref hre) hxe
     · have := hinv.distinct l' x b hl' hxb
       subst this
       cases hk' : kindOf tys bd l' with
       | none => rfl
-      | some k' => rw [vecOf_of_kind hk'] at hxe; cases hxe
-  · exact ⟨b, a, rfl, hbv, .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
+      | some k' => exact (vecPath_none (vecOf_of_kind hk') (ownOf_of_kind hk') hxe).elim
+  · exact ⟨b, [], _, a, rfl, hbv, rfl, by simp [OwnD, flatDepth],
+      .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
       fun l' hl' => absurd hl' (hnf l')⟩
 
 /-- A call `Vec.push(move r, o)` whose result goes to a whole local of kind `unit`. -/
@@ -411,7 +512,7 @@ def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : Local
   ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
     freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
     kindOf tys bd l = some .unit ∧ (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
-    keptL bd r = false
+    keptL bd r = false ∧ upvarL bd r = false
 
 /-- A step of a frame of the fragment at a call of `Vec.push` has no UB: the element
 goes to the end of the buffer of the `Vec`, and the frame goes on at the next block. -/
@@ -434,20 +535,22 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg, hkr⟩ := hok i0 hi0
+  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg, hkr, hur⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
-  obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
-  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
-  have hab : a ∈ bufsAt s.heap b := by
-    obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
+  obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
+  have hab : a ∈ bufsAt s.heap b ∧ ∃ vs, s.heap[a]? = some (some (.list vs)) := by
+    rcases hinv.own.treeC b hcb w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    · rw [bufsAt_some hbv hbs]; exact get_vec_tree _ ps _ w bs a hbs hga
+    · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
+  obtain ⟨hab, vs, hav⟩ := hab
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inr hkr)
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inr hkr) hur
   have harz : ar < s.heap.size := addr_lt hinv har
-  have h1b : s1.heap[b]? = some (some (.vec a)) := by
+  have h1b : s1.heap[b]? = some (some w) := by
     show (storeCell s ar .moved).heap[b]? = _
     rw [heap_storeCell s ar b _ harz]; simp [hrb, hbv]
   have h1a : s1.heap[a]? = some (some (.list vs)) := by
@@ -461,7 +564,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   show Safe ((#[.Move ⟨r, #[]⟩, o] : Array Operand).toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some n)) s _
   simp only [List.mapM_cons, List.mapM_nil, bind_assoc, pure_bind]
-  refine safe_bind _ _ s _ (fun v s' => v = .ref ⟨b, []⟩ ∧ s' = s1) ?_ ?_
+  refine safe_bind _ _ s _ (fun v s' => v = .ref ⟨b, ps⟩ ∧ s' = s1) ?_ ?_
   · unfold Safe
     rw [run_readOperand_move s f r ar _ hinv.top (plain_of_inv hinv har) hvr]
     exact ⟨rfl, rfl⟩
@@ -470,21 +573,23 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   refine safe_bind _ _ s1 _ _ (safe_and _ _ _ _ (opKindM_step (O := O) hinv1 o e ho)
     (opKindM_keep hinv1 o e ho)) ?_
   rintro xv s2 ⟨⟨hxv, hinv2, hf2⟩, hkeep⟩
-  have h2b : s2.heap[b]? = some (some (.vec a)) := by rw [hkeep b hxk]; exact h1b
+  have h2b : s2.heap[b]? = some (some w) := by rw [hkeep b hxk]; exact h1b
   have h2a : s2.heap[a]? = some (some (.list vs)) := by rw [hkeep a hak]; exact h1a
   have hfr2 : s2.frames = .code f :: fs := by
     obtain ⟨fs2, hfs2⟩ := hinv2.top
     have : s2.frames.tail = s.frames.tail := by rw [hf2.2.2.1, hf1.2.2.1]
     rw [hfs2] at this ⊢; rw [hfr] at this; simp only [List.tail_cons] at this; rw [this]
   have hdepth := vrefOf_depth hre
-  have hxt' : treeBufs s2.heap flatDepth xv = some [] :=
-    data_tree s2.heap e.depth flatDepth xv (data_of_valOk e xv hdepth.1.2 hxv) hdepth.2
   have hcb2 : IsCell s2 b := by
     rcases hcb with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
       rw [hfr2]; rw [hfr] at hw; exact hw
     · exact .inr (by rw [(hf1.2.2.2.1.conts.trans hf2.2.2.2.1.conts).park]; exact hk)
-  have hinv3 := inv_bufStore hinv2 hcb2 h2b h2a hxt'
+  have hab2 : a ∈ bufsAt s2.heap b := by
+    rcases hinv2.own.treeC b hcb2 w h2b with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    · rw [bufsAt_some h2b hbs]; exact (get_vec_tree _ ps _ w bs a hbs hga).1
+    · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
+  have hinv3 := inv_bufStore hinv2 hcb2 h2b hdw hab2 h2a (noLin_of_valOk' hxv hdepth.1)
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]
   have hi3 : ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill r]).run o.initOps =
@@ -493,15 +598,16 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hi3] at hinv3
   have ht := native_tail (O := O) env tys bd ca ia _ f fs hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl
     fn ty _ l caps n u hk (by simp only [storeCell]; exact hfr2) hch hinv3 .unit hkl .unit trivial
-  have e2 : StateT.run (ExceptT.run (callFn env fn [.ref ⟨b, []⟩, xv] ⟨l, #[]⟩ (some n))) s2 =
+  have e2 : StateT.run (ExceptT.run (callFn env fn [.ref ⟨b, ps⟩, xv] ⟨l, #[]⟩ (some n))) s2 =
       StateT.run (ExceptT.run (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env .unit))
         (storeCell s2 a (.list (vs ++ [xv]))) := by
     rw [run_callFn_native env fn d _ _ _ s2 f ⟨fs, hfr2⟩ hd hdb hi hx (.inl hn), hn, run_bind,
-      run_native_push env s2 b a vs xv h2b h2a]
+      run_native_push env s2 b a w ps vs xv h2b hga h2a]
   have ht' := safe_mono _ _ _ (fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s') ht fun _ s' ⟨⟨g, hg, hgc, hgb, hgch⟩, hf4⟩ =>
-      ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h⟩, hgb, hgch⟩,
+      ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h, fun hm => hgch.2.2.2.2.2 ▸ hm⟩,
+        hgb, hgch⟩,
         footP_trans hf1 (footP_trans hf2 (footP_trans
           (foot_bufStore f s2 a _ (hO b hcb a hab)) hf4))⟩
   unfold Safe at ht' ⊢
@@ -511,7 +617,8 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
 def LenOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
     freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .int ∧
-    (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false
+    (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false ∧
+    upvarL bd r = false
 
 /-- A step of a frame of the fragment at a call of `Vec.len` has no UB: the length of
 the `Vec` goes to the destination, and the frame goes on at the next block. -/
@@ -533,20 +640,22 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr⟩ := hok i0 hi0
+  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr, hur⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
-  obtain ⟨b, a, rfl, hbv, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
-  obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.treeS hcb hbv (fun _ e => by cases e))
-  have hab : a ∈ bufsAt s.heap b := by
-    obtain ⟨L, -, hB⟩ := bufs_vec hinv.own hcb hbv hav; rw [hB]; exact List.mem_cons_self ..
+  obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
+  have hab : a ∈ bufsAt s.heap b ∧ ∃ vs, s.heap[a]? = some (some (.list vs)) := by
+    rcases hinv.own.treeC b hcb w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    · rw [bufsAt_some hbv hbs]; exact get_vec_tree _ ps _ w bs a hbs hga
+    · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
+  obtain ⟨hab, vs, hav⟩ := hab
   have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
-  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inr hkr)
+  obtain ⟨hinv1, hf1⟩ := kill_inv (O := O) hinv r hir ar har hfree (.inr hkr) hur
   have harz : ar < s.heap.size := addr_lt hinv har
-  have h1b : s1.heap[b]? = some (some (.vec a)) := by
+  have h1b : s1.heap[b]? = some (some w) := by
     show (storeCell s ar .moved).heap[b]? = _
     rw [heap_storeCell s ar b _ harz]; simp [hrb, hbv]
   have h1a : s1.heap[a]? = some (some (.list vs)) := by
@@ -558,7 +667,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   show Safe ((#[.Move ⟨r, #[]⟩] : Array Operand).toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some n)) s _
   simp only [List.mapM_cons, List.mapM_nil, bind_assoc, pure_bind]
-  refine safe_bind _ _ s _ (fun v s' => v = .ref ⟨b, []⟩ ∧ s' = s1) ?_ ?_
+  refine safe_bind _ _ s _ (fun v s' => v = .ref ⟨b, ps⟩ ∧ s' = s1) ?_ ?_
   · unfold Safe
     rw [run_readOperand_move s f r ar _ hinv.top (plain_of_inv hinv har) hvr]
     exact ⟨rfl, rfl⟩
@@ -571,16 +680,17 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
       (i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit #[.Move ⟨r, #[]⟩]) := by
     rw [hops, run_kill_use]
   rw [hi1] at hinv1
-  obtain ⟨m, hm⟩ := run_native_len env s1 b a vs h1b h1a
+  obtain ⟨m, hm⟩ := run_native_len env s1 b a w ps vs h1b hga h1a
   have ht := native_tail (O := O) env tys bd ca ia _ f fs hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl
     fn ty _ l caps n u hk hfr1 hch hinv1 .int hkl (.int m) trivial
-  have e2 : StateT.run (ExceptT.run (callFn env fn [.ref ⟨b, []⟩] ⟨l, #[]⟩ (some n))) s1 =
+  have e2 : StateT.run (ExceptT.run (callFn env fn [.ref ⟨b, ps⟩] ⟨l, #[]⟩ (some n))) s1 =
       StateT.run (ExceptT.run (await ⟨l, #[]⟩ (some n) >>= fun _ => deliver env (.int m))) s1 := by
     rw [run_callFn_native env fn d _ _ _ s1 f ⟨fs, hfr1⟩ hd hdb hi hx (.inr hn), hn, run_bind, hm]
   have ht' := safe_mono _ _ _ (fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s') ht fun _ s' ⟨⟨g, hg, hgc, hgb, hgch⟩, hf4⟩ =>
-      ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h⟩, hgb, hgch⟩,
+      ⟨⟨g, hg, fun l' a' h => Or.inl ⟨l', by rw [← hgc]; exact h, fun hm => hgch.2.2.2.2.2 ▸ hm⟩,
+        hgb, hgch⟩,
         footP_trans hf1 hf4⟩
   unfold Safe at ht' ⊢
   rw [e2]; exact ht'

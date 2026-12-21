@@ -284,6 +284,22 @@ def LocalFits (tys : Tys) (bd : Body) (x : LocalId) : EnvF → Prop
   | .vref e => vrefOf tys bd x = some e
   | .vec _ => False
 
+/-- A field that holds a capability (a `Cap` capture, step K3). -/
+def fieldCap : Option EnvF → Bool
+  | some (.val (.cap _)) => true
+  | _ => false
+
+theorem fieldCap_iff (o : Option EnvF) : fieldCap o = true ↔ ∃ e, o = some (.val (.cap e)) := by
+  rcases o with _ | (k | k | k | k) <;> (try cases k) <;> simp [fieldCap]
+
+/-- The `Cap` capture mode (step K3). -/
+def capCap : CaptureMode → Bool
+  | .Cap => true
+  | _ => false
+
+theorem capCap_iff (m : CaptureMode) : capCap m = true ↔ m = .Cap := by
+  cases m <;> simp [capCap]
+
 /-- Closure `c` has a `Vec` field in its environment (a `ByMove` capture, M7 part 5). -/
 def vecEnv (tys : Tys) (c : ClosureId) : Bool :=
   (List.range (envSize tys c)).any fun j => match envField tys c j with
@@ -308,6 +324,9 @@ theorem noVecSrcs_clo {tys : Tys} {S : List FnSrc} {c : ClosureId} (h : noVecSrc
 
 /-- Proves that two frames have the same handler list. -/
 macro "henv_eq" : tactic => `(tactic| first | rfl | assumption | (simp_all; done))
+
+/-- Proves that a frame keeps its lent locals (`Frame.lent`). -/
+macro "lent_eq" : tactic => `(tactic| first | rfl | assumption | (simp_all; done))
 
 /-- The cells of a closure value in frame `f` with init state `i` (M7 parts 2 and 3): one
 cell for each field of the environment. Cell `j` is the cell of a local `x` with a value

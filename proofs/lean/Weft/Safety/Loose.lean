@@ -9,7 +9,7 @@ A read of an argument keeps this for the values so far (`loose_moveOut`). At the
 entry of the callee, the new cells own the buffers of the values
 (`own_extend_loose`).
 -/
-import Weft.Safety.Return
+import Weft.Safety.Linear
 
 namespace Weft.Safety
 
@@ -34,7 +34,8 @@ def linIds (vs : List Val) : List Nat := vs.filterMap linIdOf
 /-- The linear ids of the values `vs` are all different, have a record, and no cell
 holds them (M8). -/
 def LooseIds (s : State) (vs : List Val) : Prop :=
-  (linIds vs).Nodup ∧ ∀ n ∈ linIds vs, n < s.lins.size ∧ ∀ a, IsCell s a → cellId s.heap a ≠ some n
+  (linIds vs).Nodup ∧ ∀ n ∈ linIds vs, n < s.lins.size ∧ (∀ a, IsCell s a → cellId s.heap a ≠ some n) ∧
+    ∃ st, s.lins[n]? = some (st, true)
 
 /-- The buffers of the values `vs` are all different and no cell owns them; their linear
 ids are in no cell. -/
@@ -42,10 +43,11 @@ def Loose (s : State) (vs : List Val) : Prop :=
   ∃ bx, treeBufsL s.heap treeDepth vs = some bx ∧ bx.Nodup ∧
     (∀ a, IsCell s a → ∀ y ∈ bx, y ∉ bufsAt s.heap a) ∧
     (∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) ∧
-    (∀ y ∈ bx, s.capture.getD y false = false) ∧ LooseIds s vs
+    (∀ y ∈ bx, s.capture.getD y false = false) ∧ LooseIds s vs ∧ BufsFlat s bx
 
 theorem loose_nil (s : State) : Loose s [] := by
-  refine ⟨[], by simp [treeBufsL], List.nodup_nil, ?_, ?_, ?_, ?_⟩ <;> simp [LooseIds, linIds]
+  refine ⟨[], by simp [treeBufsL], List.nodup_nil, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [LooseIds, linIds, BufsFlat]
 
 /-- A list with no linear id has loose ids. -/
 theorem looseIds_nil_ids {s : State} {vs : List Val} (h : linIds vs = []) : LooseIds s vs :=
@@ -118,12 +120,13 @@ theorem lins_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.lins = s
 /-- A read keeps the values so far loose, with the new value at the end. -/
 theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
     (hL : Loose s pre) (hm : MoveOut s v s') : Loose s' (pre ++ [v]) := by
-  obtain ⟨bx, hbx, hn, hd, ho, hcp, hids, hidc⟩ := hL
+  obtain ⟨bx, hbx, hn, hd, ho, hcp, ⟨hids, hidc⟩, hfl⟩ := hL
   rcases hm with ⟨rfl, hv, hvl⟩ | ⟨c, hc, hcz, hv, hnt, rfl⟩
   · exact ⟨bx ++ [], treeBufsL_snoc' _ _ _ _ _ _ hbx hv, by simpa using hn,
       fun a ha y hy => hd a ha y (by simpa using hy), fun y hy => ho y (by simpa using hy),
-      fun y hy => hcp y (by simpa using hy), by rw [linIds_snoc, hvl]; simpa using hids,
-      fun n hn' => hidc n (by rw [linIds_snoc, hvl] at hn'; simpa using hn')⟩
+      fun y hy => hcp y (by simpa using hy), ⟨by rw [linIds_snoc, hvl]; simpa using hids,
+      fun n hn' => hidc n (by rw [linIds_snoc, hvl] at hn'; simpa using hn')⟩,
+      fun y hy => hfl y (by simpa using hy)⟩
   · rcases h.treeC c hc v hv with ⟨bc, hbc⟩ | ⟨tk, htk⟩
     rotate_left
     · exact absurd htk (hnt tk)
@@ -150,7 +153,13 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
       by_cases e : a = c
       · simp [e, linIdOf] at hn
       · simp only [e, ↓reduceIte] at hn; exact ⟨hn, e⟩
-    refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    have hfl' : BufsFlat (storeCell s c .moved) (bx ++ bc) := by
+      intro y hy xs hxs
+      rw [hs1 y fun e => hnc y hy (e ▸ hc)] at hxs
+      rcases List.mem_append.mp hy with hy | hy
+      · exact hfl y hy xs hxs
+      · exact h.nolin c y hc (hB ▸ hy) xs hxs
+    refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_⟩, hfl'⟩
     rotate_left 5
     · rw [linIds_snoc]
       cases e : linIdOf v with
@@ -160,12 +169,12 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
         intro x hx y hy exy
         simp only [List.mem_singleton] at hy
         subst hy; subst exy
-        exact hidc x hx |>.2 c hc (by rw [cellId_some hv]; exact e)
+        exact (hidc x hx).2.1 c hc (by rw [cellId_some hv]; exact e)
     · intro n hn'
       rw [linIds_snoc] at hn'
       rcases List.mem_append.mp hn' with hn' | hn'
-      · obtain ⟨h1, h2⟩ := hidc n hn'
-        exact ⟨h1, fun a ha ha' => h2 a ha (hcid a n ha ha').1⟩
+      · obtain ⟨h1, h2, h3⟩ := hidc n hn'
+        exact ⟨h1, fun a ha ha' => h2 a ha (hcid a n ha ha').1, h3⟩
       · cases e : linIdOf v with
         | none => rw [e] at hn'; cases hn'
         | some m =>
@@ -173,7 +182,7 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
           simp only [List.mem_singleton] at hn'
           subst hn'
           have hcm : cellId s.heap c = some n := by rw [cellId_some hv]; exact e
-          refine ⟨h.lid c n hc hcm, fun a ha ha' => ?_⟩
+          refine ⟨h.lid c n hc hcm, fun a ha ha' => ?_, h.lflag c n hc hcm⟩
           obtain ⟨h1, h2⟩ := hcid a n ha ha'
           exact h2 (h.luniq a c n ha hc h1 hcm)
     · have hbx' : treeBufsL (storeCell s c .moved).heap treeDepth pre = some bx :=
@@ -268,8 +277,10 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
     (hlt : ∀ a, IsCell s a → a < s.heap.size)
     (hcO : ∀ a : Addr, a < s.heap.size → S.capture.getD a false = s.capture.getD a false)
     (hcN : ∀ a : Addr, s.heap.size ≤ a → S.capture.getD a false = false)
-    (hcsz : S.capture.size = S.heap.size) (hlz : s.lins.size ≤ S.lins.size) : OwnInv S := by
-  obtain ⟨bx, hbx, hn, hd, ho, hcp, hids, hidc⟩ := hL
+    (hcsz : S.capture.size = S.heap.size) (hlz : LinsUp s S)
+    (hkL : ∀ (j : Nat) (hj : j < L.length), KontV S L[j])
+    (hcz : s.conts.size ≤ S.conts.size := by own_cz) : OwnInv S := by
+  obtain ⟨bx, hbx, hn, hd, ho, hcp, ⟨hids, hidc⟩, hfl⟩ := hL
   -- The buffers of the loose values are old addresses: they keep their values.
   have hsame : ∀ y ∈ bx, S.heap[y]? = s.heap[y]? := fun y hy => (hold y (ho y hy).2.1).1
   -- The buffers of a new allocation: those of its value.
@@ -330,17 +341,33 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
       · simp [cellId, Array.getElem?_eq_none h3] at hn
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne y hy hy' => ?_,
     fun a y ha hy => ?_, fun a ha => ?_, fun a y ha hy => ?_, hcsz, fun a n ha hn => ?_,
-    fun a b n ha hb hna hnb => ?_⟩
+    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a y ha hy xs hxs => ?_,
+    fun a k ha hv => ?_⟩
   rotate_left 6
   · rcases idC a n ha hn with ⟨h1, h2⟩ | ⟨j, hj, -, h2⟩
-    · exact Nat.lt_of_lt_of_le (h.lid a n h1 h2) hlz
-    · exact Nat.lt_of_lt_of_le (hidc n (mem_linIds L j hj n h2)).1 hlz
+    · exact Nat.lt_of_lt_of_le (h.lid a n h1 h2) hlz.size
+    · exact Nat.lt_of_lt_of_le (hidc n (mem_linIds L j hj n h2)).1 hlz.size
+  · rcases idC a n ha hn with ⟨h1, h2⟩ | ⟨j, hj, -, h2⟩
+    · obtain ⟨st, e⟩ := h.lflag a n h1 h2; exact hlz.flag e
+    · obtain ⟨st, e⟩ := (hidc n (mem_linIds L j hj n h2)).2.2; exact hlz.flag e
   · rcases idC a n ha hna with ⟨h1, h2⟩ | ⟨j, hj, ea, h2⟩ <;>
       rcases idC b n hb hnb with ⟨h1', h2'⟩ | ⟨j', hj', eb, h2'⟩
     · exact h.luniq a b n h1 h1' h2 h2'
-    · exact absurd h2 ((hidc n (mem_linIds L j' hj' n h2')).2 a h1)
-    · exact absurd h2' ((hidc n (mem_linIds L j hj n h2)).2 b h1')
+    · exact absurd h2 ((hidc n (mem_linIds L j' hj' n h2')).2.1 a h1)
+    · exact absurd h2' ((hidc n (mem_linIds L j hj n h2)).2.1 b h1')
     · rw [ea, eb, linIds_inj L hids j j' hj hj' n h2 h2']
+  · rcases memB a ha y hy with ⟨h1, hy1⟩ | ⟨j, hj, -, bs, -, hyb, hsub⟩
+    · rw [(hold y (h.out a y h1 hy1).2.1).1] at hxs; exact h.nolin a y h1 hy1 xs hxs
+    · have hyb' := hsub.subset hyb
+      rw [hsame y hyb'] at hxs; exact hfl y hyb' xs hxs
+  · rcases hc a ha with h1 | h2
+    · rw [(hold a (hlt a h1)).1] at hv
+      exact Nat.lt_of_lt_of_le (h.kont a k h1 hv) hcz
+    · have h3 : a < S.heap.size := lt_of_getElem? hv
+      obtain ⟨hj, ea⟩ := arith a h2 h3
+      rw [ea, hnew _ hj] at hv
+      simp only [Option.some.injEq] at hv
+      exact hkL _ hj k hv
   · rcases hc a ha with h1 | h2
     · have hla := hlt a h1
       rw [(hold a hla).1] at hv

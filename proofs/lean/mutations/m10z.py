@@ -3,7 +3,7 @@
 import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
-    ('Weft/Safety/Stack.lean',
+    ('Weft/Safety/Inv.lean',
      '  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l && !tskOf tys bd l\n',
      '  (vecOf tys bd l).isNone && (ownOf tys bd l).isNone && !fnOf tys bd l\n'),
     ('Weft/Safety/Fail.lean',

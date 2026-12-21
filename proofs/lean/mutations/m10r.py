@@ -4,14 +4,14 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
     ("Weft/Safety/ProgCheck.lean",
-     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&\n      freeOf (targets tys bd) i x\n",
-     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs))\n"),
+     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&\n      freeOf (targets tys bd) i x && !upvarL bd x\n",
+     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&\n      !upvarL bd x\n"),
     ("Weft/Safety/ProgCheck.lean",
-     "    obtain ⟨⟨-, hall⟩, hfree⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree⟩\n",
-     "    obtain ⟨-, hall⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), trivial⟩\n"),
+     "    obtain ⟨⟨⟨-, hall⟩, hfree⟩, hux⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree, by simpa using hux⟩\n",
+     "    obtain ⟨⟨-, hall⟩, hux⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), trivial, by simpa using hux⟩\n"),
     ("Weft/Safety/Stack.lean",
-     "    freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true\n  /-- The annotations",
-     "    True\n  /-- The annotations"),
+     "    freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧ upvarL bd x = false\n  /-- The annotations",
+     "    True ∧ upvarL bd x = false\n  /-- The annotations"),
 ]:
     p = root / rel
     s = p.read_text()

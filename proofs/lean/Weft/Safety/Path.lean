@@ -110,6 +110,19 @@ theorem valOk_path : ∀ (ps : List Nat) (k0 k : VTy) (w : Val), ValOk k0 w →
       | _ => exact hw.elim
     | _ => simp [pathKind] at hk
 
+
+/-- A value of the shape of an owning local has a `Vec` at each `Vec` path of the local
+(stage O5). -/
+theorem valOk_vecPath {tys : Tys} {bd : Body} {l : LocalId} {ps : List Nat} {e k : VTy}
+    {w : Val} (hk : ownOf tys bd l = some k) (hw : ValOk k w) (hp : VecPath tys bd l ps e) :
+    ∃ a, w.get? ps = some (.vec a) := by
+  rcases hp with ⟨-, hv⟩ | ⟨k', j, rfl, hk', hpk⟩
+  · rw [vecOf_of_own hk] at hv; cases hv
+  · rw [hk] at hk'; cases hk'
+    obtain ⟨x, hx, hxv⟩ := valOk_path [j] k (.vec e) w hw hpk
+    cases x <;> simp [ValOk] at hxv
+    exact ⟨_, hx⟩
+
 /-- The loop of `evalPlace` on `Field` and `Variant` steps from a value of shape
 `pk`: no UB, the state stays, and the place has a value of the shape at the end. -/
 theorem path_loop (F : Proj → Ptr → M (ForInStep Ptr)) (s : State) (a : Addr) (v : Val)
@@ -163,7 +176,7 @@ theorem path_loop (F : Proj → Ptr → M (ForInStep Ptr)) (s : State) (a : Addr
           | _ => exact hpk.elim
         | lin a0 ks =>
           cases w with
-          | strct a' ws l => exact hfield ks ws j hpk.2.2 rfl hk
+          | strct a' ws l => exact hfield ks ws j hpk.2 rfl hk
           | _ => exact hpk.elim
         | _ => simp [projKind] at hk
       | var ks =>

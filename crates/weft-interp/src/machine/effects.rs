@@ -515,16 +515,13 @@ impl super::Machine<'_, '_> {
         Flow::Continue
     }
 
-    /// Aborts the block of a `with_timeout` whose deadline passed.
-    pub(crate) fn timeout_unwind(&mut self, id: u64) -> Option<Flow> {
+    /// Aborts the block of a `with_timeout` whose deadline passed: the timeout mark at
+    /// index `idx` of the frames of the current task.
+    pub(crate) fn timeout_unwind(&mut self, idx: usize) -> Option<Flow> {
         let cur = self.cur;
-        let idx = self.tasks[cur]
-            .frames
-            .iter()
-            .rposition(|f| matches!(f, Frame::Timeout { id: x, .. } if *x == id))?;
-        let henv = match &self.tasks[cur].frames[idx] {
+        let henv = match self.tasks[cur].frames.get(idx)? {
             Frame::Timeout { henv, .. } => henv.clone(),
-            _ => HEnv::default(),
+            _ => return None,
         };
         let frames = self.tasks[cur].frames.split_off(idx);
         self.trace.push(TraceEvent::Timeout { task: cur });
