@@ -264,9 +264,15 @@ enum Ghost {
     /// The clauses of a loop, until the `{` of its body. The depth is the
     /// depth before the clauses.
     Clauses(i64),
-    /// A block (`proof { }`, `assert ... by { }`) that ends when the depth
-    /// is back at this depth.
+    /// A ghost statement (`proof { }`, `assert(...)`, `assert ... by { }`),
+    /// also on more than one line. It ends at a line that ends with `;` or
+    /// `}` when the depth is back at this depth.
     Block(i64),
+}
+
+/// The line ends a statement (`;`) or a block (`}`, `};`, `},`).
+fn ends_stmt(t: &str) -> bool {
+    t.ends_with(';') || t.ends_with('}') || t.ends_with("},")
 }
 
 /// The state of the Verus scanner inside a function.
@@ -364,7 +370,7 @@ pub fn verus_sites(file: &str, src: &str) -> Vec<Site> {
                 continue;
             }
             Some(Ghost::Block(d)) => {
-                if f.depth <= d {
+                if f.depth <= d && ends_stmt(t) {
                     f.ghost = None;
                 }
                 continue;
@@ -384,7 +390,7 @@ pub fn verus_sites(file: &str, src: &str) -> Vec<Site> {
             || t.contains("Ghost(")
             || t.contains("Tracked(");
         if ghost {
-            if f.depth > before {
+            if f.depth > before || !ends_stmt(t) {
                 f.ghost = Some(Ghost::Block(before));
             }
             continue;
@@ -1128,6 +1134,32 @@ pub proof fn lemma_closed(a: int)
         for m in &s {
             assert_eq!(m.func, "closed", "{m:?}");
             assert!(m.line == 5 || m.line == 6, "{m:?}");
+        }
+    }
+
+    /// An assertion on more than one line is ghost until its end, also with
+    /// a `by` block that opens on a later line.
+    #[test]
+    fn an_assertion_on_more_than_one_line_has_no_mutants() {
+        let src = "\
+fn run(a: u64) -> u64
+{
+    assert(forall|w: int| w < 3 ==> (w
+        < 4 || a == 1));
+    proof {
+        assert forall|k: int| 0 <= k < 2 implies k
+            < 3 by {
+            assert(k < 4);
+        }
+    };
+    let b = a + 1;
+    b
+}
+";
+        let s = verus_sites("f.rs", src);
+        assert!(!s.is_empty());
+        for m in &s {
+            assert_eq!(m.line, 11, "{m:?}");
         }
     }
 
