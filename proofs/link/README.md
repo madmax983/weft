@@ -1562,7 +1562,7 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
 `python3` and `verus`. It takes about three hours. All 346 mutations make
-the link fail. For 154 of them, `crates/weft-verified` still verifies
+the link fail. For 153 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1791,16 +1791,16 @@ that postcondition.
 | h7 | The changers of a root do not have the nodes that lend a place of it (exec only). | no | `weft-verified w0301.rs` |
 | h8 | Spec only: `s_invalidated_at` drops rule 3 (a moved part invalidates each overlapping reference). | no | `weft-verified w0301.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
-| l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
+| l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `factgen_link.rs` |
 | p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
-| p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `embed_link.rs` |
+| p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `dataflow_link.rs` |
 | r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
 | r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
-| r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
+| r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `borrowing modular.rs` |
 | v1 | `gen_missing` does not check the closure values whose captured groups a node invalidates (exec only). | no | `weft-verified ir_embed.rs` |
 | v2 | `spec_eff_args` drops the captured references of an invoked closure value (spec and exec). | yes | `embed_link.rs` |
-| v3 | L2-clo: an `Invoke` passes no captured groups (`call_sgroups`). | yes | `clo_link.rs`, `embed_link.rs` |
-| v4 | L2-clo: a `Free` does not invalidate a closure value with a captured group of its root. | yes | `clo_link.rs`, `embed_link.rs` |
+| v3 | L2-clo: an `Invoke` passes no captured groups (`call_sgroups`). | yes | `clo_link.rs` |
+| v4 | L2-clo: a `Free` does not invalidate a closure value with a captured group of its root. | yes | `clo_link.rs` |
 | a1 | `accepts` does not check the uses in the fixpoint (exec only). | no | `weft-verified ir_embed.rs` |
 | a2 | `spec_kill_of` and `accepts` kill each variable at each node (spec and exec). | yes | `embed_link.rs` (`lemma_accepts`) |
 | v5 | `spec_kinds_ok` drops the rule that a `MkClosure` gives the captured references of its closure value (spec and exec). | yes | `embed_link.rs` |
@@ -1835,7 +1835,7 @@ that postcondition.
 | q7 | L4 spec: a perform does not need its capability in scope. | yes | `eff_link.rs` (`lemma_instr`), `rows_link.rs` |
 | o1 | `overlaps` checks only that `p` can be a prefix of `q` (spec and exec). | no | `weft-verified w0301.rs`, `footprint_link.rs`, `tasks_link.rs` |
 | o2 | `within` takes the elements step as within a split side (spec and exec), and the lemmas of `places.rs` that then fail are dropped. | yes | `footprint_link.rs` |
-| o3 | `inside_stated` does not check that only stable steps follow a plain stated place (spec and exec). | yes | `footprint_link.rs` |
+| o3 | `inside_stated` does not check that only stable steps follow a plain stated place (spec and exec). | no | `weft-verified sig_rules.rs`, `footprint_link.rs` |
 | o4 | `inside_stated` holds for a wildcard place with no base (spec and exec). | yes | `footprint_link.rs` |
 | s1 | `spec_place_within` and `row_covered` drop the root check (spec and exec). | yes | `summary_link.rs` |
 | s2 | `row_covered` reports a row with no effect as covered when no place holds it (exec only). | no | `weft-verified summary_check.rs` |
@@ -1866,9 +1866,9 @@ that postcondition.
 | cr2 | Lifecycle exec: `exit_clause` does not end a record that it does not drop. | no | `weft-verified lifecycle.rs` |
 | cr3 | R-LATE spec: `spec_reach` has no step along an edge, so `spec_late_ok` asks only for the start block. | yes | `late_link.rs` |
 | cr4 | R-LATE exec: `late_quiet` does not check that the seen blocks are closed under the successors. | no | `weft-verified kont_late.rs` |
-| nv1 | B2+: `instr_groups_ok_m` does not check that the groups of a `JoinClo` value are the groups of its parts. | yes | `multi_link.rs`, `embed_link.rs` |
+| nv1 | B2+: `instr_groups_ok_m` does not check that the groups of a `JoinClo` value are the groups of its parts. | yes | `multi_link.rs` |
 | nv2 | B2+: the validator does not check that the captures of a `JoinClo` value are the captures of its parts (`spec_kinds_ok`, `kinds_ok`; spec and exec). | yes | `embed_link.rs` |
-| nv3 | B2+: `cuses` says that a `JoinClo` uses no closure value. | yes | `multi_link.rs`, `embed_link.rs` |
+| nv3 | B2+: `cuses` says that a `JoinClo` uses no closure value. | yes | `multi_link.rs` |
 | nv4 | B2+: the validator says that a `JoinClo` reads no variable (`spec_uses`, `used`; spec and exec). | yes | `embed_link.rs` |
 | ld1 | Load: the validator says that a `Load` does not read `held` (`spec_uses`, `used`; spec and exec). | yes | `embed_link.rs` (`lemma_uses_c`) |
 | ld2 | Load: the validator checks the groups of the destination of a `Load` against the groups of `src`, not of `held` (`spec_group_ok`, `group_ok`; spec and exec). | yes | `embed_link.rs` (`lemma_node_groups`) |
