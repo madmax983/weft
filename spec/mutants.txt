@@ -17,14 +17,9 @@
 #
 # `--random N` looks for small input facts that tell a survivor apart from
 # the spec; `--write-ledger` adds new survivors with such a first reason.
-crosses_unstable@b5cb791b:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-crosses_unstable@b5cb791b:neg0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-crosses_unstable@b5cb791b:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-crosses_unstable@b5cb791b:free0.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-crosses_unstable@b5cb791b:free1.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 in_one@923f3ac3:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-in_one@923f3ac3:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-in_one@923f3ac3:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
+in_one@923f3ac3:del1  facts: the verified place_facts (input_facts.rs) sets one_place only for a spec_one_step last step, and spec_one_step implies spec_wild_step, so one_place(W) implies wildcard(W)
+in_one@923f3ac3:free1.0  facts: the verified place_facts (input_facts.rs) sets one_place only for a spec_one_step last step, and spec_one_step implies spec_wild_step, so one_place(W) implies wildcard(W)
 overlaps@9bad1a13:free2.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 overlaps@c6df0351:free2.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 mutates_at@77c4700b:drop  facts: the ir pipeline makes no footprint facts (factgen reads footprint but never writes it); a perform puts its changes in mutates_at itself, so this rule never fires
@@ -33,7 +28,6 @@ mutates_at@77c4700b:free1.0  facts: the ir pipeline makes no footprint facts (fa
 invalidated_at@bdcbd41b:del2  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@bdcbd41b:free2.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@bdcbd41b:free2.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-invalidated_at@bdcbd41b:free3.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@bdcbd41b:free4.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@46e74745:del1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
 invalidated_at@46e74745:free1.0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
@@ -77,29 +71,19 @@ abort_unhandled@6761fd46:free4.1  UNTRIAGED: random facts tell it apart; no corp
 abort_unhandled@6761fd46:del5  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 abort_unhandled@6761fd46:free5.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 abort_unhandled@6761fd46:del6  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-multi_at@ccc64037:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-multi_at@ccc64037:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-multi_at@15c15419:drop  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 once_var@7f4d3011:drop  facts: every variable with immovable also has once: ir_props gives Resource (so once) to each `!Move` type, and vars.rs sets immovable only beside once from those props
-covered@34294c06:del0  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-covered@34294c06:free0.1  UNTRIAGED: no random facts tell it apart in 2000 tries (the premise may be redundant, or the facts that tell it apart are rare)
-arg_effect_outside@2d954800:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-arg_effect_outside@2d954800:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-arg_effect_outside@2d954800:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-flow_effect_outside@7556e1ff:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-flow_effect_outside@7556e1ff:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-flow_effect_outside@7556e1ff:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-inside_stated@aae7dd3e:del1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
+covered@34294c06:del0  equivalent: covered is read only in unauthorized_mut, as !covered(M) beside needs_decl(P, M), so its own needs_decl premise holds wherever it matters
+covered@34294c06:free0.1  equivalent: covered is read only in unauthorized_mut, as !covered(M) beside needs_decl(P, M), so its own needs_decl premise holds wherever it matters
+arg_effect_outside@2d954800:del1  facts: flows.rs writes fn_arg_effect(P, I, _) only for an argument that performs an effect outside its row (a Found), and W0705 is one error for each argument, so the extra rows at that argument change no marker
+flow_effect_outside@7556e1ff:del1  facts: flows.rs writes fn_flow_effect(P, K, _) only for a position whose value performs an effect outside its row (a Found), and W0705 is one error for each position, so the extra rows at that position change no marker
+inside_stated@aae7dd3e:del1  equivalent: for a wildcard D with parent B, pointwise(A, D) gives within(A, B) (A = D, or the parent of A is pointwise to B), so the third inside_stated rule derives the same fact
 arg_inside@2679b1da:del0  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
 arg_inside@2679b1da:free0.0  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
 arg_inside@2679b1da:free0.1  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
 arg_inside@2679b1da:free0.2  equivalent: arg_inside is read only in arg_outside, as !arg_inside(P, I, A) beside arg_at(P, I, A), so its own arg_at premise holds wherever it matters
-arg_outside@356b530f:free1.2  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 ref_inside@27f2b0c5:del0  equivalent: ref_inside is read only in ref_outside, as !ref_inside(P, A) beside ref_at(P, A), so its own ref_at premise holds wherever it matters
 ref_inside@27f2b0c5:free0.0  equivalent: ref_inside is read only in ref_outside, as !ref_inside(P, A) beside ref_at(P, A), so its own ref_at premise holds wherever it matters
 ref_inside@27f2b0c5:free0.1  equivalent: ref_inside is read only in ref_outside, as !ref_inside(P, A) beside ref_at(P, A), so its own ref_at premise holds wherever it matters
-ref_inside@27f2b0c5:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-ref_outside@b074d4d9:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 not_uniq@7aa28c84:del0  facts: apply.rs pushes arg_aliased(P, I) only together with uniq_param(P, I), so the uniq_param premise always holds
 not_uniq@7aa28c84:free0.0  facts: apply.rs pushes arg_aliased(P, I) only together with uniq_param(P, I), so the uniq_param premise always holds
 not_uniq@7aa28c84:free0.1  facts: apply.rs pushes arg_aliased(P, I) only together with uniq_param(P, I), so the uniq_param premise always holds
@@ -114,11 +98,4 @@ pinned@e7029d27:free0.1  facts: templates.rs pushes mut_through(T, V) only right
 pinned@da2f2525:drop  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 pinned@da2f2525:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
 pinned@da2f2525:free1.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-forwards@65f9fdb5:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-forwards@65f9fdb5:free0.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-forwards@65f9fdb5:free0.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-forwards@65f9fdb5:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-root_handler_in_lib@97bf8d3d:free1.1  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-root_handler_in_lib@97bf8d3d:del2  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-root_handler_in_lib@97bf8d3d:free2.0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
-embedded_effect@a79f6094:del0  UNTRIAGED: random facts tell it apart; no corpus program does (add a program, or name the fact invariant)
+embedded_effect@a79f6094:del0  facts: lib.rs sets no_runtime only as `started && opts.no_runtime`, so no_runtime() implies started()
