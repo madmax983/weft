@@ -1,0 +1,36 @@
+// A place below a wildcard place can be any place below the base of the
+// wildcard: it overlaps each place that overlaps the base (`overlaps(P, Q) :-
+// wild_at(P, B), overlaps(B, Q), ...` and the same rule for Q). A step of a
+// wildcard does not alias a field step, so only these rules find the overlap.
+
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity>, score: u64 }
+
+fn bump(n: &u64, es: &Vec<Entity>) / mut(n) { n += 1 }
+fn grow(es: &Vec<Entity>, n: &u64) / mut(es) { es.push(Entity { hp: 1 }) }
+
+// The mutated place `world..` (the result of `h`) can be inside `world.entities`.
+fn wild_mutated(world: &World, h: fn(&World) -> &u64) / mut(world..) {
+    let n = h(world)
+    bump(n, &world.entities)   //~ W0312
+}
+
+// The mutated place `world.entities` can hold the place `world..` that `n`
+// points into.
+fn wild_read(world: &World, h: fn(&World) -> &u64) / mut(world..) {
+    let n = h(world)
+    grow(&world.entities, n)   //~ W0312
+}
+
+// Clean: the other argument is in another root.
+fn wild_mutated_other_root(world: &World, other: &World, h: fn(&World) -> &u64) / mut(world..) {
+    let n = h(world)
+    bump(n, &other.entities)
+}
+
+fn wild_read_other_root(world: &World, other: &World, h: fn(&World) -> &u64) / mut(world.., other.entities) {
+    let n = h(world)
+    grow(&other.entities, n)
+}
+
+fn main() {}

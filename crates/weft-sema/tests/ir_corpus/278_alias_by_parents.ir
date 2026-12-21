@@ -1,0 +1,91 @@
+fn f0 same_field(&Two) -> () / (): b0
+fn f1 other_field(&Two) -> () / (): b1
+fn f2 main() -> (): b2
+fn f3 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+cap_env e0
+
+body b0: fn same_field; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &Two (Param(0) `s`)
+  _2: &u64 (User `r`)
+  _3: usize (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: usize (Temp(Operand))
+  _7: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1).0, copy _3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1).0[_3].0, copy _4)
+    _2 = &(*_1).0[_3].0[_4]
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    Live(_6)
+    _6 = const 1usize
+    Bounds((*_1).0, copy _6)
+    Live(_7)
+    _7 = &(*_1).0[_6].0
+    _5 = call Vec.push<u64>(move _7, const 5u64) / e0 -> [bb1]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b1: fn other_field; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &Two (Param(0) `s`)
+  _2: &u64 (User `r`)
+  _3: usize (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: usize (Temp(Operand))
+  _7: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1).0, copy _3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1).0[_3].0, copy _4)
+    _2 = &(*_1).0[_3].0[_4]
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    Live(_6)
+    _6 = const 1usize
+    Bounds((*_1).1, copy _6)
+    Live(_7)
+    _7 = &(*_1).1[_6].0
+    _5 = call Vec.push<u64>(move _7, const 5u64) / e0 -> [bb1]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b2: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
