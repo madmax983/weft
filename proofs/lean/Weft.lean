@@ -49,6 +49,7 @@ import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return
 import Weft.Safety.Copy
+import Weft.Safety.DropTempl
 import Weft.Safety.UnwindVal
 import Weft.Safety.Unwind
 import Weft.Safety.UnwindLin
