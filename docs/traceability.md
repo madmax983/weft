@@ -157,7 +157,7 @@ The interpreter runs the IR (`crates/weft-interp/src/compile_ir.rs`, ADR 0010).
 | Preemption at back-edges | none | none | `Op::BackEdge` | `preempt` | none | yes |
 | Work stealing follows the modes | `stealable` | the mode marks | `is_stealable` | 54, 134; `steal` | `modes::{submode, join}` (verified) | yes |
 | Foreign calls are `blocking` | the effect rows | the extern default `Blocking` | the blocking pool | 09; `blocking` | none | yes |
-| The simulation replaces the root handlers | none | `sim.run` (`body/call.rs`) | `machine/` simulation, lexical, with its own scheduler | 10, 135; `sim`, `sim_lexical`, `sim_tasks`, `sim_workers` | none | the network is not simulated (ADR 0010) |
+| The simulation replaces the root handlers | none | `sim.run` (`body/call.rs`) | `machine/` simulation, lexical, with its own scheduler and its own clock | 10, 135; `sim`, `sim_clocks`, `sim_lexical`, `sim_tasks`, `sim_workers`, `schedules.rs` | none | the network is not simulated (ADR 0010) |
 | `main` gets the root capabilities through `env` | none | `Env { fs, net, stdout }` | `env_value` | 06 | none | the clock and the randomness come through the row (ADR 0005) |
 | The result of arithmetic fits in its integer type | none | W0102 for a literal; `FnFacts::int_ops` | `Op::CheckInt` | 24; `int_width` | none | yes (round 2, RR14) |
 
