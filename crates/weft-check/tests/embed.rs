@@ -5522,3 +5522,51 @@ fn main() { two() }
         );
     }
 }
+
+/// A closure body that gives a captured closure value a new value
+/// (`x3 = x1` in the closure of `twice`): the facts rebind `x3` at the
+/// `Ret` node of the call, and they use the old value there. Nothing runs at
+/// the `Ret` node, so its instruction does not read the old value: the
+/// mirror ends `x3` there, and the check of the embedding holds. Mutation:
+/// with a read of `x3` at that node, the mirror reads a variable that the
+/// node ends (`Unbound`).
+#[test]
+fn a_closure_value_that_a_closure_body_rebinds_ends_at_the_ret_node() {
+    let src = "fn twice(f: fn()) { f(); f() }
+fn main() {
+    let v = [1, 2]
+    let x1 = || print(v[0])
+    let x3: fn() = || print(0)
+    twice(|| { x3 = x1 })
+    x1()
+}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert!(codes.is_empty(), "{codes:?}");
+    let (_, bodies) = comps
+        .into_iter()
+        .find(|c| c.0 == "main")
+        .expect("the component `main`");
+    let m = bodies
+        .into_iter()
+        .next()
+        .and_then(|b| b.1.ok())
+        .expect("a mirror of `main`");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let (n, c) = (0..m.nodes.len())
+        .find_map(|n| {
+            let d = &m.nodes[n];
+            d.kill
+                .iter()
+                .find(|&&c| m.clos[c].is_some() && d.uses.contains(&c))
+                .map(|&c| (n, c))
+        })
+        .expect("a node that uses and ends a closure value");
+    let mut bad = m;
+    bad.nodes[n].instr = EmbedInstr::CallClo {
+        args: Vec::new(),
+        clos: vec![c],
+    };
+    assert!(!embed_errors(&bad).is_empty());
+}
