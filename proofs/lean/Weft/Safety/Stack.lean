@@ -282,6 +282,27 @@ def TimeoutCall (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) (i : C
       RetOk tys cb bd l ∧ cb.kind = .Closure c) ∧
     TmOk env tys B
 
+/-- A call of `sim.run` (stage S) in init state `i`: the seed and the number of workers
+are integers, the body is a closure local with no parameter that it moves, and each
+closure that the local can hold has a body of `B` whose result fits the destination. -/
+def SimCall (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) (i : Cells) (fn : FnId)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d sv wv x l nn, args = #[sv, wv, .Move ⟨x, #[]⟩] ∧ dest = ⟨l, #[]⟩ ∧ n = some nn ∧
+    env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = some .SimRun ∧
+    opKindM tys bd i sv = some .int ∧ opKindM tys bd (i.run sv.initOps) wv = some .int ∧
+    ((i.run sv.initOps).run wv.initOps).has x = true ∧
+    x ∉ fnProt tys bd ((i.run sv.initOps).run wv.initOps) x ∧
+    fnOf tys bd x = true ∧ freeOf (targets tys bd) ((i.run sv.initOps).run wv.initOps) x = true ∧
+    upvarL bd x = false ∧
+    (∀ z ∈ (targets tys bd).getD x [], ((i.run sv.initOps).run wv.initOps).has z = true) ∧
+    (∀ y : LocalId, keptL bd y = true → (vrefOf tys bd y).isSome = true →
+      y < ((i.run sv.initOps).run wv.initOps).size → ∀ z ∈ (targets tys bd).getD y [],
+        ((i.run sv.initOps).run wv.initOps).has z = true) ∧
+    noVecSrcs tys ((fnSrcs tys bd).getD x []) = true ∧
+    (∀ src ∈ (fnSrcs tys bd).getD x [], ∃ c cd cb, src = .clo c ∧
+      env.prog.closures[c]? = some cd ∧ B cd.body ∧ EntryOk env cd.body cb ∧ parsOf cb = [] ∧
+      RetOk tys cb bd l ∧ cb.kind = .Closure c)
+
 /-- The value that a root handler gives back for an operation of `Log` or of `Clock.now`
 (M9): a unit or a `Duration`. -/
 def RootKind (d : EffectDecl) (op : OpIdx) (k : VTy) : Prop :=
@@ -5782,6 +5803,15 @@ def AtTimeoutC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → C
     (ann f.body).2[f.block]? = some (some i0) ∧
     TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
 
+/-- The top frame is at a call of `sim.run` (stage S). -/
+def AtSimC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  ∃ f ws bd blk fn ty args dest caps n u i0, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps n u ∧
+    (ann f.body).2[f.block]? = some (some i0) ∧
+    SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+
 /-- The top frame is at the `perform` that ends its block (M9 step B.2). -/
 def AtPerform (env : Env) (s : State) : Prop :=
   ∃ f ws bd blk cap op args dest n u, s.frames = .code f :: ws ∧
@@ -5831,7 +5861,7 @@ def NoSpawn (env : Env) (B : BodyId → Prop) : Prop :=
     bd.blocks[k]? = some blk → (∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n) ∧
       (∀ task dest n u, blk.term.kind ≠ .Join task dest n u) ∧
       ∀ fn ty args dest caps n u d, blk.term.kind = .Call (.Fn fn ty) args dest caps n u →
-        env.prog.fns[fn]? = some d → d.intrinsic ≠ some .WithTimeout
+        env.prog.fns[fn]? = some d → d.intrinsic ≠ some .WithTimeout ∧ d.intrinsic ≠ some .SimRun
 
 theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
@@ -5852,7 +5882,16 @@ theorem NoSpawn.not_timeout {env : Env} {tys : Tys} {B : BodyId → Prop}
     ⟨d, _, _, _, _, _, -, -, -, hd, -, hi, -⟩⟩
   obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
   rw [hfr] at hfr'; cases hfr'
-  exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd hi
+  exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd |>.1 hi
+
+theorem NoSpawn.not_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
+    (h0 : StackInv0 env tys B ann s) : ¬ AtSimC env tys B ann s := by
+  rintro ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0, hfr, hb, hblk, -, hk, -,
+    ⟨d, _, _, _, _, _, -, -, -, hd, -, hi, -⟩⟩
+  obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+  rw [hfr] at hfr'; cases hfr'
+  exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd |>.2 hi
 
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
 a `perform` not at a `Scope` and not at a `spawn`. -/

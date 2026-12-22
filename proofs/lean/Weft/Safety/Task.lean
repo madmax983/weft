@@ -7,7 +7,7 @@ frame and stops the task with its result.
 -/
 import Weft.Safety.Sched
 import Weft.Safety.Wait
-import Weft.Safety.Timeout
+import Weft.Safety.Sim
 
 namespace Weft.Safety
 
@@ -846,12 +846,20 @@ def Timed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
   (StackInv0 env tys B ann s ∧ AtTimeoutC env tys B ann s) ∧
     (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ TimerAdd s s') ∧ OthersStep s s'
 
+/-- A step at a call of `sim.run` (stage S): the stack after it is of the fragment, and
+the step adds a simulation (`SimAdd`). -/
+def Simmed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s s' : State) : Prop :=
+  (StackInv0 env tys B ann s ∧ AtSimC env tys B ann s) ∧
+    (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ SimAdd s s') ∧ OthersStep s s'
+
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
 of the fragment again, the task has ended with no frame, or the task sleeps. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
+    (hsw : t.simWorker = 0)
     (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk s)
     (hnb : NoBlocked s) (hO : Others s)
@@ -863,11 +871,16 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s' ∨
             UnwTH env tys B ann s')) ∨
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
-        Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' := by
+        Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' ∨
+          Simmed env tys B ann s s' := by
+  by_cases hsm : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSimC env tys B ann s
+  · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsm
+    exact safe_mono _ s _ _ (sim_step env tys B ann hP s h0 hnf hat t ht hsw hO) fun _ _ h =>
+      .inr (.inr (.inr (.inr (.inr ⟨⟨h0, hat⟩, h⟩))))
   by_cases htc : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTimeoutC env tys B ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := htc
     exact safe_mono _ s _ _ (timeout_step env tys B ann hP s h0 hnf hat hO) fun _ _ h =>
-      .inr (.inr (.inr (.inr ⟨⟨h0, hat⟩, h⟩)))
+      .inr (.inr (.inr (.inr (.inl ⟨⟨h0, hat⟩, h⟩))))
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
     refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hso hO) ?_

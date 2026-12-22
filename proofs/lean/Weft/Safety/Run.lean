@@ -514,7 +514,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s1 rfl
       have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl rfl
       refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
-        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) (.inl hO.ok.2.2.2.2)
+        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.1.2 (.inl hO.ok.2.2.2.2)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
@@ -527,7 +527,9 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simp at hx
         rw [hx', hst]; intro e; cases e
       · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hEn, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩ |
-          ⟨sid, sc, -, -, -, -, hsc, -, hnd, -⟩ | ⟨⟨h0, hat⟩, -⟩)
+          ⟨sid, sc, -, -, -, -, hsc, -, hnd, -⟩ | ⟨⟨h0, hat⟩, -⟩ | ⟨⟨h0, hat⟩, -⟩)
+        rotate_right
+        · exact absurd hat (hNS.not_sim h0)
         rotate_right
         · exact absurd hat (hNS.not_timeout h0)
         rotate_right

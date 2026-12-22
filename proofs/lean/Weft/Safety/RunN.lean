@@ -298,6 +298,27 @@ def SimsOk (ss : Array SimSt) : Prop := ∀ sm ∈ ss, 0 < sm.queues.size
 
 theorem simsOk_nil : SimsOk #[] := fun _ hm => by cases hm; contradiction
 
+/-- The simulations stay the same, or a step adds one simulation with run queues that are
+all empty (`sim.run`, stage S). -/
+def SimsGrow (ss ss' : Array SimSt) : Prop :=
+  ss' = ss ∨ ∃ sm : SimSt, ss' = ss.push sm ∧ 0 < sm.queues.size ∧ ∀ q ∈ sm.queues.toList, q = []
+
+theorem SimsGrow.ok {ss ss' : Array SimSt} (h : SimsGrow ss ss') (ho : SimsOk ss) : SimsOk ss' := by
+  rcases h with rfl | ⟨sm, rfl, hz, -⟩
+  · exact ho
+  · intro x hx
+    rcases Array.mem_push.mp hx with hx | rfl
+    · exact ho x hx
+    · exact hz
+
+theorem SimsGrow.simQ_eq {ss ss' : Array SimSt} (h : SimsGrow ss ss') : simQ ss' = simQ ss := by
+  rcases h with rfl | ⟨sm, rfl, -, he⟩
+  · rfl
+  · have hf : sm.queues.toList.flatten = [] := List.flatten_eq_nil_iff.mpr he
+    unfold simQ
+    rw [Array.toList_push, List.map_append, List.flatten_append]
+    simp [hf]
+
 /-- The state of the simulations after a pick: one record changes (stage S). -/
 theorem pick_sims_eq (ss : Array SimSt) (si : Nat) (sm : SimSt) (w : Nat) (r2 : UInt64) :
     ((ss.set! si { sm with sched := r2 }).modify si fun sm =>
@@ -1295,6 +1316,12 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
     · rw [hT] at hk; simp only [ejk, ↓reduceIte] at hk
       exact List.mem_append_left _ (hR.q.cover k t' hk ht')
 
+theorem QInv.congrQ {s s' : State} (h : QInv s) (ht : s'.tasks = s.tasks)
+    (hq : s'.queues = s.queues) (hsm : simQ s'.sims = simQ s.sims) : QInv s' := by
+  have hqa : qAll s' = qAll s := by unfold qAll; rw [hq, hsm]
+  exact ⟨fun x hx => by rw [ht]; exact h.ready x (hqa ▸ hx), hqa ▸ h.nodup,
+    fun k t hk hr => hqa ▸ h.cover k t (ht ▸ hk) hr⟩
+
 theorem QInv.congr {s s' : State} (h : QInv s) (ht : s'.tasks = s.tasks)
     (hq : s'.queues = s.queues) (hsm : s'.sims = s.sims) : QInv s' := by
   have hqa : qAll s' = qAll s := qAll_congr hq (by rw [hsm])
@@ -1330,7 +1357,7 @@ structure VStep (s s' : State) : Prop where
   tasks : s'.tasks = s.tasks
   cur : s'.cur = s.cur
   queues : s'.queues = s.queues
-  sims : s'.sims = s.sims
+  sims : SimsGrow s.sims s'.sims
   tm : TmInv s → TmInv s'
   scopes : ScopesUp s.scopes s'.scopes
   flow : s'.flow = s.flow ∨ s'.flow = .preempt
@@ -1339,7 +1366,7 @@ structure VStep (s s' : State) : Prop where
 
 theorem Steady.vstep {s s' : State} (h : Steady s s') : VStep s s' := by
   obtain ⟨htk, hcur, hq, hsm, htm, -, -, -, hsc⟩ := h.view
-  exact ⟨htk, hcur, hq, hsm, fun hT => hT.dels htk htm, hsc, h.2, htm.sub⟩
+  exact ⟨htk, hcur, hq, .inl hsm, fun hT => hT.dels htk htm, hsc, h.2, htm.sub⟩
 
 /-- A step that adds a timeout timer (U5d) keeps `TmInv`: the new timer is not a wake
 timer. -/
@@ -1358,7 +1385,7 @@ theorem TimerAdd.vstep {s s' : State} (h : TimerAdd s s') : VStep s s' := by
   have hsub : ∀ e, e ∈ s.timers → e ∈ s'.timers := fun e he => by
     rw [htm]; exact mem_insTimer.mpr (.inr (b5.symm ▸ he))
   have htk : s'.tasks = s.tasks := a1.trans b1
-  refine ⟨htk, a2.trans b2, a3.trans b3, a4.trans b4, fun hT => ⟨fun e he => ?_,
+  refine ⟨htk, a2.trans b2, a3.trans b3, .inl (a4.trans b4), fun hT => ⟨fun e he => ?_,
     fun k t hk hb hsl => ?_, fun k0 j seq v hm => ?_⟩, ?_, .inl (hfl.trans hW.2.1), ?_⟩
   · rcases hmem e he with he | he
     · exact hT.wake e he
@@ -1368,6 +1395,21 @@ theorem TimerAdd.vstep {s s' : State} (h : TimerAdd s s') : VStep s s' := by
   · rcases hmem _ hm with hm | ⟨_, _, e⟩
     · rw [htk]; exact hT.fresh k0 j seq v hm
     · cases e
+  · rw [a6, b6]; exact .refl _
+  · intro z hz; rw [a9, b9] at hz; exact hz
+
+/-- A step that adds a simulation (`sim.run`, stage S) keeps the tasks, the queues and the
+timers. -/
+theorem SimAdd.vstep {s s' : State} (h : SimAdd s s') : VStep s s' := by
+  obtain ⟨W, seed, w, hW, hsm, hv, -, -, hfl, -, -⟩ := h
+  have e1 := hW.1
+  simp only [schedView, Prod.mk.injEq] at hv e1
+  obtain ⟨a1, a2, a3, -, a5, a6, -, -, a9⟩ := hv
+  obtain ⟨b1, b2, b3, b4, b5, b6, -, -, b9⟩ := e1
+  have htk : s'.tasks = s.tasks := a1.trans b1
+  refine ⟨htk, a2.trans b2, a3.trans b3, .inr ⟨simNew W.now seed w, by rw [hsm, b4],
+    (simNew_ok W.now seed w).1, (simNew_ok W.now seed w).2⟩,
+    fun hT => hT.congr htk (a5.trans b5), ?_, .inl (hfl.trans hW.2.1), ?_⟩
   · rw [a6, b6]; exact .refl _
   · intro z hz; rw [a9, b9] at hz; exact hz
 
@@ -1383,12 +1425,12 @@ theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hsm := hsd.sims
   obtain ⟨t, ht, hok, hsus, hwk, hst⟩ := h.run
   have hc' : s'.cur < s'.tasks.size := by rw [htk, hcur]; exact h.cur
-  exact ⟨hc', hsm ▸ h.sims, hq ▸ h.qsize,
+  exact ⟨hc', hsm.ok h.sims, hq ▸ h.qsize,
     Sep.step h.sep hOF hcur (fun j hj => by rw [stackOf_ne (hcur ▸ hj), stackOf_ne hj, htk]) hmf
       hbg.2.2.1, hO',
     fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
       (by rw [htk]) hOK hbg hmf h.sep.2.2 hown hks,
-    h.q.congr htk hq hsm, hsd.tm h.tm, ScopesUp.ok hsd.scopes (Nat.le_of_eq (by rw [htk])) h.scopes,
+    h.q.congrQ htk hq hsm.simQ_eq, hsd.tm h.tm, ScopesUp.ok hsd.scopes (Nat.le_of_eq (by rw [htk])) h.scopes,
     WaitHeld.mono h.held (fun x sc e => scopesUp_get hsd.scopes e)
       (fun _ t' _ hi hb hw _ => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
     t, by rw [htk, hcur]; exact ht, hok, hsus, hwk, hst⟩
@@ -2640,7 +2682,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       · obtain ⟨hS2, hfl2⟩ := sched_after_jwait hR1 hjw
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP (tick s) (stackInv_congr hS rfl rfl rfl rfl) t ht
-      (linSt_bne hok.1) hok.2.2.2.1 (fun h => by rw [hok.2.1] at h; cases h) hR1.scopes
+      (linSt_bne hok.1) hok.2.2.1.2 hok.2.2.2.1 (fun h => by rw [hok.2.1] at h; cases h) hR1.scopes
       (hR1.noBlocked hP) hR1.oth
       (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩)) (fun _ => hok.2.1)) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg, hmf⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
@@ -2659,9 +2701,18 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rcases hsl with hsl | hwd
       · obtain ⟨hS2, hfl2⟩ := sched_after_sleep hR1 hsl
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
-      · rcases hwd with hwd | ⟨-, ⟨h0', hnf', hta⟩, hOS⟩
+      · rcases hwd with hwd | ⟨-, ⟨h0', hnf', hta⟩, hOS⟩ | ⟨-, ⟨h0', hnf', hsa⟩, hOS⟩
         · obtain ⟨hS2, hfl2⟩ := sched_after_wait hR1 hwd
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
+        rotate_right
+        · -- A call of `sim.run` adds a simulation (stage S).
+          have hv := hsa.vstep
+          have hO' := Others.step' hR1.oth hOS.1 hOS.2.1 (taskFrames_congr hv.tasks hv.cur)
+          have hR' := run_after_vstep hR1.toRunBase rfl (.inl ⟨h0', hnf'⟩) hv hOS.1 hO'
+            hOS.2.2.1 hOS.2.2.2 (.inl (hv.flow.resolve_right fun e => by
+              obtain ⟨W, -, -, hW, -, -, -, -, hfl, -, -⟩ := hsa
+              rw [hfl, hW.2.1] at e; cases e))
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hv.cur⟩⟩
         · -- A call of `with_timeout` adds a timer (U5d).
           have hv := hta.vstep
           have hO' := Others.step' hR1.oth hOS.1 hOS.2.1 (taskFrames_congr hv.tasks hv.cur)
