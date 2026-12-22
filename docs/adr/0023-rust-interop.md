@@ -92,7 +92,7 @@ Weft code cannot forget.
 | Define `macro_rules!` for blocks | yes | in a `rust { }` item |
 | Derive on a Weft type: `Serialize`, `clap::Parser` | yes | see below |
 | Attribute macro on a Weft function: `#[tokio::main]` | no | it rewrites a body, and this body is not Rust |
-| A Rust macro that makes Weft code | no | see "Open choices" |
+| A Rust macro that makes Weft code | no | a later project, see "Open choices" |
 
 **Derives on Weft types.** The compiler generates a Rust twin of the Weft type, with the
 same fields and layout. The attributes go to the twin unchanged:
@@ -195,8 +195,8 @@ contract.*
   similar type, and the statics of Rust. Safe Rust can change it through `&`. The machine
   gives it no Weft place, and each Rust call can change it. Weft code reaches it only
   through a block. A result `&T in d..` stays valid until something mutates or frees `d`,
-  because the borrow rules of Rust give this also for types with such state. Two tasks can share such a value only if it is `Sync`. A
-  twin has no such state in its Weft fields.
+  because the borrow rules of Rust give this also for types with such state. Two tasks can
+  share such a value only if it is `Sync`. A twin has no such state in its Weft fields.
 - The rules of section 5 go into `spec/weft.dl`, and the proof shows that they give Rust
   what Rust needs: no write by Weft to a `&` operand, and no other access to a `&mut`
   operand, during the call.
@@ -207,10 +207,11 @@ A program with no Rust has the same theorem as today.
 
 ## Open choices
 
-Each one has a recommendation. The design works with either answer.
+Mark decided the first one. Each other one has a recommendation, and the design works with
+either answer.
 
-1. **What "Rust macros" means.** Recommended: first use the macros of Rust crates, as in
-   section 3. Macros that make Weft code are a second project with its own ADR.
+1. **What "Rust macros" means.** Decided by Mark (2026-12-22): first use the macros of Rust
+   crates, as in section 3. Macros that make Weft code are a later project with its own ADR.
 2. **Operands.** Recommended: a list, `rust!(title, mut counts[])`, as in `asm!`. The other
    option is that a block takes each Weft local that it names. That is shorter, but the
    reader no longer sees what crosses the boundary.
