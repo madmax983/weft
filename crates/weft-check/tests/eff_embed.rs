@@ -50,6 +50,9 @@ use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, 
 const EFF_ONCE: usize = 0;
 /// The effect with one `multi` operation in a mirror.
 const EFF_MULTI: usize = 1;
+/// The effect with a `once` and a `multi` operation in a mirror: the
+/// handler of a local `handle` with a `multi` operation.
+const EFF_MIXED: usize = 3;
 
 /// The nodes where the checker finds W0601, W0602, W0501 (and W0302,
 /// W0502) or W0503 in facts `f`.
@@ -262,6 +265,46 @@ fn clear_a_near_flag(m: &mut EffMirror) -> bool {
     };
     m.prog.blocks[b].sig.near = false;
     true
+}
+
+/// A wrong local copy: a call in a handled body whose own capability has
+/// a `multi` operation (the effect `EFF_MIXED` of the glue) passes up that
+/// capability while the frame holds a linear value. A copy of the frame
+/// then copies the value: the multi rule must reject it.
+fn add_a_local_copy(m: &mut EffMirror) -> bool {
+    for &b in &m.handled.clone() {
+        let caps = m.prog.blocks[b].sig.caps.clone();
+        let Some(own) = caps.len().checked_sub(1) else {
+            continue;
+        };
+        if caps[own] != EFF_MIXED {
+            continue;
+        }
+        for n in 0..m.prog.blocks[b].nodes.len() {
+            let nd = &m.prog.blocks[b].nodes[n];
+            let Some(EffInstr::Call { block, caps, moves }) = call_of(&nd.instr) else {
+                continue;
+            };
+            let kept =
+                (0..nd.ann.lin.len()).any(|s| nd.ann.lin[s].is_some() && !moves.contains(&s));
+            if !kept || caps.contains(&own) {
+                continue;
+            }
+            let callee = &m.prog.blocks[block].sig;
+            let (mut ccaps, clins) = (callee.caps.clone(), callee.lins.clone());
+            ccaps.push(EFF_MIXED);
+            let stub = add_stub(&mut m.prog, &ccaps, &clins);
+            let mut caps = caps;
+            caps.push(own);
+            m.prog.blocks[b].nodes[n].instr = EffInstr::Call {
+                block: stub,
+                caps,
+                moves,
+            };
+            return true;
+        }
+    }
+    false
 }
 
 /// The handler of a stop capability gets a clause that resumes: the
@@ -739,7 +782,7 @@ const LOSSES: [(&str, Mutation); 7] = [
 
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
-const MUTATIONS: [(&str, Mutation); 12] = [
+const MUTATIONS: [(&str, Mutation); 13] = [
     ("drop a consume", drop_a_consume),
     ("add a false resume", add_a_false_resume),
     ("forget a live value", forget_a_live_value),
@@ -755,6 +798,7 @@ const MUTATIONS: [(&str, Mutation); 12] = [
     ("drop a stop capability", drop_a_stop_capability),
     ("resume in a stop clause", resume_in_a_stop_clause),
     ("clear a near flag", clear_a_near_flag),
+    ("add a local copy", add_a_local_copy),
 ];
 
 /// The corpus programs in scope of the `ir` pipeline.
@@ -932,7 +976,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 19]>,
+    mut mutate: Option<&mut [(usize, usize); 20]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -1119,7 +1163,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
     let mut facts_only = Vec::new();
-    let mut counts = [(0usize, 0usize); 19];
+    let mut counts = [(0usize, 0usize); 20];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -1252,7 +1296,8 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             on_facts == 0,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
-        let floors = [456, 5415, 999, 160, 37, 22, 1, 29, 0, 0, 0, 0];
+        // Program 285 (`body_before`) gives the first local copy.
+        let floors = [456, 5415, 999, 160, 37, 22, 1, 29, 0, 0, 0, 0, 1];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
@@ -1529,7 +1574,7 @@ fn main() {
     handle Fail { fn fail(m) { print(m) } } in { raw_out() }
 }
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let entry = |f: &str| {
         vs.iter()
@@ -1763,7 +1808,7 @@ fn main() {
     // The mutations run on each body but `gone`: in `gone` the value is
     // never live in the frame of the site (the site acquires it for the
     // `handle` only), so a loss of its slot there loses no fact.
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let (a, b) = (
         src.find("fn gone(").expect("`gone` is in the source"),
         src.find("fn past(").expect("`past` is in the source"),
@@ -1889,7 +1934,7 @@ fn inline_multi() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -1964,7 +2009,7 @@ fn at_resume_clause() / Choice {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2039,7 +2084,7 @@ fn clause_moves() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2112,7 +2157,7 @@ fn clause_then_task() / async {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2178,7 +2223,7 @@ fn twice() / Choice {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2240,7 +2285,7 @@ fn some_paths(c: bool) {
 }   //~ W0601
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2336,7 +2381,7 @@ fn main() {}
     let mut got: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
     got.sort();
     assert_eq!(got, ["W0302", "W0601", "W0601", "W0601"], "{got:?}");
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2396,4 +2441,92 @@ fn main() { left_empty() }
         .map(|(_, v)| v)
         .expect("the function has a body");
     assert_eq!(v, &Verdict::Accepted);
+}
+
+/// A local handler of an effect with a `multi` operation and a clause that
+/// stops an abort (the effect `EFF_MIXED` of the glue). A copy of the
+/// `multi` operation copies only the frames of the handled body, so the
+/// facts spare the values of the site there (`spared_at`).
+///
+/// - `site`, `site2`, `site_after`: the site holds `t` across the copy and
+///   the stop, directly or through one more call: the body is in.
+/// - `raw_site`: as `site`, with a value with no `on abort`: the body is
+///   in. The `Post` node of the `handle` (the rest of the handled body runs
+///   again) gets no `A`.
+/// - `before`: the handled body holds a linear value only before the copy:
+///   the body is in. The mutation `add a local copy` applies here.
+/// - `inside`: the handled body holds a linear value across the copy
+///   (W0503): the checker rejects it, and the body is not accepted.
+#[test]
+fn a_value_that_a_local_copy_spares_is_in_the_fragment() {
+    let src = "linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+linear struct Raw { id: u64 }
+fn raw(n: u64) -> Raw { Raw { id: n } }
+fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+effect M { multi fn mone() -> bool, fn mtwo() }
+fn workm(c: bool) / M { if c { if mone() { print(1) } } else { mtwo() } }
+fn workm2(c: bool) / M { workm(c) }
+fn workma() / M { if mone() { mtwo() } }
+fn site(c: bool) {
+    let t = Some(begin(1))
+    handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in { workm(c) }
+    eat(t)
+}
+fn site2(c: bool) {
+    let t = Some(begin(1))
+    handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in { workm2(c) }
+    eat(t)
+}
+fn site_after() {
+    let t = Some(begin(1))
+    handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in { workma() }
+    eat(t)
+}
+fn raw_site(c: bool) {
+    let t = Some(raw(1))
+    handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in { workm(c) }
+    eat_raw(t)
+}
+fn before(c: bool) {
+    handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in {
+        let u = Some(begin(2))
+        print(1)
+        eat(u)
+        workm(c)
+    }
+}
+fn inside(c: bool) {
+    handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in {
+        let u = Some(begin(2))
+        workm(c)   //~ W0503
+        eat(u)
+    }
+}
+fn main() { site(true) }
+";
+    let mut mu = [(0, 0); 20];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let entry = |f: &str| {
+        vs.iter()
+            .find(|(n, _)| n == f)
+            .map(|(_, v)| v)
+            .expect("the function has a body")
+    };
+    for f in ["site", "site2", "site_after", "raw_site", "before"] {
+        assert_eq!(entry(f), &Verdict::Accepted, "`{f}`");
+    }
+    assert_ne!(entry("inside"), &Verdict::Accepted, "`inside`");
+    let local = MUTATIONS
+        .iter()
+        .position(|(n, _)| *n == "add a local copy")
+        .expect("the mutation exists");
+    assert!(mu[local].0 > 0, "no local copy: {mu:?}");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
 }

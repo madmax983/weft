@@ -18198,6 +18198,80 @@ Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
 counts of `proof_coverage.rs` do not change (no corpus body had this
 reason).
 
+### A local copy: a `multi` operation of a handler that stops an abort (track P, as built)
+
+The bucket. The checker spares a value of the site at a `multi` operation
+of a local handler (`spared_at`): the copy takes only the frames of the
+handled body. The mirror had this only for a handler whose clauses only
+resume (`Tok::Near(_, true)`). For a handler with a `multi` operation and a
+clause that can stop an abort (a `Site` with `near == None`), each `multi`
+node gave `M`, which reaches the frames of the site: the body was out ("a
+value that a local handler spares"). Census of the corpus
+(`tests/programs` and `crates/weft-interp/tests/programs`, each body with
+no proof by its `GapClass`): 0 bodies of the corpus with no proof whose
+function the checker accepts; the 19 bodies with this reason (programs 72,
+88, 153, 272, 273) are each in a function that the checker rejects. Out
+of the corpus, the probes of this shape (`multi_cases` of
+`clause_values.rs` with a clause that returns: 8 bodies; a handled body
+that gives `t` a new value or consumes it before the copy: 8 more) were
+accepted and out. The probes of a stop clause next to a clause that
+resumes (`once` operations), of a clause that resumes on one path only and
+of code after a `resume` had no accepted body with no proof.
+
+The glue (`crates/weft-sema/src/factgen/eff_embed.rs`):
+
+- `Site::multi`: the effect of the handler has a `multi` operation.
+  `Tok::Local(s, multi)`: with `multi`, the capability of the handler has
+  the new mirror effect `EFF_MIXED` (a `once` and a `multi` operation). The
+  `handle` of the mirror gets two clause stubs: the stub of the `once`
+  operation as before, and a stub of the `multi` operation that returns
+  (it drops the copy; the code after the operation is in the static check
+  of the body block, as for the other clause stubs).
+- `local_multi`: a `multi` node in a frame inside the handled body of such
+  a site, whose capabilities (`performs_at`, through `handler_caps`) are
+  each a capability of such a site around the node, and that resumes no
+  continuation, passes up `Local(s, true)`, not `M`. The copy of a `once`
+  value live across the node and the consume of the tokens that a copy
+  does not share use that capability.
+- The `Post` node of such a site (the rest of the handled body runs again)
+  gets no `A`, as for a handler whose clauses only resume: the `handle`
+  passes up each capability of the site that the handled body uses, and
+  the validation asks for an abort point at the node for each value that
+  the facts do not spare.
+
+The model (`proofs/effects`). No rule changes: an effect of the model can
+have operations of different modes, the clauses of a handler can resume
+or return, and a perform captures only the frames from the handler frame
+up. The vacuity guards
+`src/mixed.rs` show it: `example_mx_checks`, `example_mx_trace` and
+`example_mx_sound` (a value of the site with no `on abort` across a
+`multi` perform of a local handler whose `multi` clause returns), and
+`example_mx_copy_rejected`, `example_mx_call_rejected` (the handled body
+holds a value across the copy, at the perform and at a call). Mutations
+`mx1` (the multi rule at a perform only for an effect with no `once`
+operation: `lemma_capture_rules` fails), `mx2` (the same at a suspension
+point: `lemma_up_rule` fails) and `mx3` (model: such a perform captures a
+`once` continuation: `lemma_a_perform_at` and `lemma_b_perform_at` fail).
+The crate gives 262 verified (255 before). The exec checker
+(`crates/weft-verified/src/eff_embed.rs`) and `proofs/link` do not
+change: they take any effect table.
+
+Tests: program 285 (`tests/programs/285_multi_stop_spare.wf`, 26 of 27
+bodies proved; `body_copy` has W0503); the `multi_cases` of
+`clause_values.rs` with a clause that returns (16 programs more); the test
+`a_value_that_a_local_copy_spares_is_in_the_fragment` and the mutation
+`add a local copy` of `crates/weft-check/tests/eff_embed.rs`.
+
+Left: a handled body that takes a value of the site and holds it across
+the copy (6 probe bodies: it gives `t` a new value before the copy, or
+consumes `t` after it). `t` is a variable of the site, and the copies
+share it; the mirror moves it into a slot of the handled body, and the
+multi rule rejects that. Two bodies of the interpreter programs are
+in the gap for the borrowing certificate: `multi_heap.wf` `explore` ("a
+kill that is not a binding or the end of a version") and `places.wf`
+`main` ("a change of a place with no reference to it"). The test
+`proof_coverage.rs` reads only `tests/programs`, so it does not count them.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

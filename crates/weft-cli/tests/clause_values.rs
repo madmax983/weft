@@ -617,12 +617,13 @@ fn workma2() / M { workma() }
 /// rest of the handled body runs again at `Post`) next to a clause of the
 /// same handler at the same call node ([`MIXED`]). A spare at `Post`
 /// (`quiet_reruns`) must not hold if the other clause aborts past the
-/// function. Only the clauses that abort: with a clause that returns, the
-/// spare at `Post` holds, and the effects mirror has no such spare (the
-/// body is outside: "a value that a local handler spares").
+/// function. With a clause that returns, the spare at `Post` holds: the
+/// effects mirror gives the handler the effect `EFF_MIXED` (a `multi`
+/// operation that copies only the frames of the handled body), so these
+/// bodies are in the proof fragment.
 fn multi_cases() -> Vec<Case> {
     let mut out = Vec::new();
-    for (bn, b) in MIXED.into_iter().filter(|(n, _)| *n != "ret") {
+    for (bn, b) in MIXED {
         for (lname, run) in MULTI_CALLEES {
             for raw in [false, true] {
                 let (wrap, row) = (Wrap::FailOut, " / fail");

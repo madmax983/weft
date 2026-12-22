@@ -162,8 +162,11 @@ use weft_sema::Options;
 /// 274 to 283 is 5318 (program 283, a clause that moves a value of the site
 /// while its parameter points into it, has 28 bodies). The glue of the
 /// writes into a variant payload and of the results through an `Rc` handle
-/// brought in one more: 5319.
-const BORROWING_BODIES: usize = 5319;
+/// brought in one more: 5319. The floor was stale: the exact count after
+/// program 284 is 5343. Program 285 (a local handler with a `multi`
+/// operation and a clause that stops an abort) brings in its 27 bodies:
+/// 5370.
+const BORROWING_BODIES: usize = 5370;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -218,8 +221,12 @@ const BORROWING_BODIES: usize = 5319;
 /// runs at `Main` and the runs of a handler that does not serve each
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5509 (program 283 has
-/// 29 bodies).
-const EFFECTS_BODIES: usize = 5509;
+/// 29 bodies). The floor was stale: the exact count after program 284 is
+/// 5525. A `multi` operation of a local handler whose clause can stop an
+/// abort copies only the frames of its handled body (the effect
+/// `EFF_MIXED` of the mirror, `proofs/effects/src/mixed.rs`): program 285
+/// brings in 26 of its 27 bodies (`body_copy`, W0503, is out): 5551.
+const EFFECTS_BODIES: usize = 5551;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -234,8 +241,9 @@ const EFFECTS_BODIES: usize = 5509;
 /// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one. The bad
 /// cases of program 273 of the order of the operations at a call add two
 /// (216 is the exact count; the floor was 215 before). The exact count
-/// after the programs 274 to 283 is 222.
-const EFFECTS_BY_MODEL: usize = 222;
+/// after the programs 274 to 283 is 222. The exact count after program 285
+/// is 230.
+const EFFECTS_BY_MODEL: usize = 230;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
@@ -330,8 +338,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// runs at `Main` and the runs of a handler that does not serve each
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5025 (program 283 has
-/// 28 bodies).
-const PROVED_BODIES: usize = 5025;
+/// 28 bodies). The floor was stale: the exact count after program 284 is
+/// 5041. Program 285 brings in 26 more (as for `EFFECTS_BODIES`): 5067.
+const PROVED_BODIES: usize = 5067;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -396,8 +405,10 @@ const PROVED_BODIES: usize = 5025;
 /// of program 273 of the abort rule that reads `unwound_at` (W0602), and
 /// the clean cases and callees of program 273 of the later runs at `Main`
 /// (five more). The count after the programs 274 to 283 is 2490 (program
-/// 283 has 16 functions).
-const PROVED_FUNCTIONS: usize = 2490;
+/// 283 has 16 functions). The floor was stale: the exact count after
+/// program 284 is 2501. Program 285 brings in 14 more (all but `body_copy`):
+/// 2515.
+const PROVED_FUNCTIONS: usize = 2515;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1241,4 +1252,53 @@ fn a_linear_value_live_on_one_path_into_a_join_gets_the_effects_proof() {
         fn main() { maybe_new(true) }\n";
     let p = fn_proof(src, "maybe_new");
     assert!(p.proved(), "no proof: {:?}", p.first_unproved());
+}
+
+/// The bodies of the programs of the interpreter tests
+/// (`crates/weft-interp/tests/programs`) with no proof whose function the
+/// checker accepts, at the last count: the soundness gap of these
+/// programs. The test of the corpus above does not read them. Two bodies,
+/// both for the borrowing certificate: `multi_heap.wf` `explore` ("a kill
+/// that is not a binding or the end of a version") and `places.wf` `main`
+/// ("a change of a place with no reference to it"). When a change closes a
+/// part of the gap, remove its entry.
+const INTERP_GAP: [(&str, &str); 2] = [("multi_heap.wf", "explore"), ("places.wf", "main")];
+
+#[test]
+fn the_gap_of_the_interpreter_programs_does_not_grow() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("crates/weft-interp/tests/programs"))
+        .expect("the programs exist")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    let mut gap = Vec::new();
+    for path in paths {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        let cov = coverage(&c);
+        for (j, k, class) in cov.classes(&c) {
+            if class.is_gap() {
+                let f = &cov.functions[j];
+                let why: Vec<String> = f.bodies[k]
+                    .unproved()
+                    .map(|(cert, u)| format!("{} {}: {}", cert.name(), u.kind(), u.reason()))
+                    .collect();
+                eprintln!("gap: {name} `{}` body {k}: {}", f.name, why.join("; "));
+                gap.push((name.clone(), f.name.clone()));
+            }
+        }
+    }
+    let known: Vec<(String, String)> = INTERP_GAP
+        .iter()
+        .map(|&(p, f)| (p.to_string(), f.to_string()))
+        .collect();
+    let new: Vec<_> = gap.iter().filter(|g| !known.contains(g)).collect();
+    assert!(new.is_empty(), "new bodies in the gap: {new:?}");
+    assert_eq!(gap.len(), INTERP_GAP.len(), "the gap: {gap:?}");
 }
