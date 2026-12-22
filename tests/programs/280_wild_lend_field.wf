@@ -1,0 +1,21 @@
+// A call that lends a place to a function value invalidates each reference
+// into a wildcard place whose base overlaps the lent place (`lends_mut(P, M),
+// wild_at(Path, B), overlaps(M, B)`). The lent place here is a field, not a
+// prefix of the wildcard place, so only this rule applies.
+
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity>, score: u64 }
+
+// `e` can point anywhere below `world`, also into `world.score`.
+fn lend_field(world: &World, e: &Entity in world.., g: fn(&u64)) {
+    g(&world.score)
+    print(e.hp)   //~ W0301
+}
+
+// Clean: the lent field is in another root.
+fn lend_other(world: &World, other: &World, e: &Entity in world.., g: fn(&u64)) {
+    g(&other.score)
+    print(e.hp)
+}
+
+fn main() {}

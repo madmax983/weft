@@ -17961,7 +17961,7 @@ on 57 accepted programs. Two causes:
   handle places of each argument are `call_arg` facts too
   (`handlers::perform`, `analysis::apply`): W0312.
 
-Program 278 has the cases. After the fix: 0 holes in 41178 programs, 0
+Program 283 has the cases. After the fix: 0 holes in 41178 programs, 0
 failures of the fact oracle, 3969 false positives (3956 before: the new
 ones are `clauseswap`, a move of the `Vec` and back in a clause while the
 parameter points into it, which the checker rejects as it rejects the

@@ -1,0 +1,101 @@
+fn f0 lend_field(&World, &Entity, fn(&u64) -> ()) -> (): b0
+fn f1 lend_other(&World, &World, &Entity, fn(&u64) -> ()) -> (): b1
+fn f2 main() -> (): b2
+cap_env e0
+
+body b0: fn lend_field; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: &World (Param(0) `world`)
+  _2: &Entity (Param(1) `e`)
+  _3: fn(&u64) -> () (Param(2) `g`)
+  _4: () (Temp(Discarded))
+  _5: fn(&u64) -> () (Temp(Callee))
+  _6: &u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = copy _3
+    Live(_6)
+    _6 = &(*_1).1
+    _4 = call (copy _5)(move _6) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Print(copy (*_2).0)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b1: fn lend_other; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: &World (Param(0) `world`)
+  _2: &World (Param(1) `other`)
+  _3: &Entity (Param(2) `e`)
+  _4: fn(&u64) -> () (Param(3) `g`)
+  _5: () (Temp(Discarded))
+  _6: fn(&u64) -> () (Temp(Callee))
+  _7: &u64 (Temp(Operand))
+  bb0:
+    Live(_5)
+    Live(_6)
+    _6 = copy _4
+    Live(_7)
+    _7 = &(*_2).1
+    _5 = call (copy _6)(move _7) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Print(copy (*_3).0)
+    _0 = const ()
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_7)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b2: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit

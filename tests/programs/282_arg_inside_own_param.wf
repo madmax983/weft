@@ -1,0 +1,22 @@
+// W0203 compares each argument with the place that its own parameter states
+// (`arg_inside(P, I, A) :- arg_at(P, I, A), param_in(P, I, D), ...`). The
+// place of another parameter of the same call does not count.
+struct Entity { hp: u64 }
+struct World { a: Vec<Entity>, b: Vec<Entity> }
+
+fn two(world: &World, e: &Entity in world.a[], f: &Entity in world.b[]) / mut(e, f) {
+    e.hp += 1
+    f.hp += 1
+}
+
+// `&world.b[0]` is inside the place of `f`, but the parameter is `e`.
+fn other_param(world: &World) / mut(world..) {
+    two(world, &world.b[0], &world.b[1])   //~ W0203
+}
+
+// Clean: each argument is inside the place of its own parameter.
+fn own_params(world: &World) / mut(world..) {
+    two(world, &world.a[0], &world.b[1])
+}
+
+fn main() {}
