@@ -163,13 +163,23 @@ theorem stackInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr]
   exact chain_code' f ws hc
 
+/-- No frame of a stack of the fragment is a `sim` mark (stage S, first cut). -/
+theorem stackInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (hP : ProgFrag env tys B ann ∨ s.sims.size = 0) (h : StackInv0 env tys B ann s) :
+    NoSimD s.frames := by
+  obtain ⟨f, ws, _, hfr, -, -, -, -, hc, -⟩ := h
+  rw [hfr]
+  refine noSimD_cons ?_ rfl (chain_noSim hP _ ws _ _ (Nat.le_refl _) hc)
+  intro _ _ e; cases e
+
 /-- The frames of each unwinding of a stack are code frames and marks (U5f.2b). -/
 def UnwFlat (fs : List SFrame) : Prop :=
   ∀ W ab af p k, SFrame.unwind W ab af p k ∈ fs → AllCode W
 
 theorem AllCode.flat {fs : List SFrame} (h : AllCode fs) : UnwFlat fs := by
   intro W ab af p k hw
-  rcases h _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+  rcases h _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
 
 theorem OnAbShape.flat {env : Env} {fs : List SFrame} (h : OnAbShape env fs) : UnwFlat fs := by
   obtain ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩ := h
@@ -179,12 +189,12 @@ theorem OnAbShape.flat {env : Env} {fs : List SFrame} (h : OnAbShape env fs) : U
   rcases List.mem_cons.mp hw with h | hw
   · cases h; exact hW
   rcases hr with hr | ⟨g, W0, ab0, af0, p0, k0, rest0, rfl, hW0, hr0⟩
-  · rcases hr _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+  · rcases hr _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   rcases List.mem_cons.mp hw with h | hw
   · cases h
   rcases List.mem_cons.mp hw with h | hw
   · cases h; exact hW0
-  · rcases hr0 _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+  · rcases hr0 _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
 
 theorem stackInv0_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
@@ -208,7 +218,7 @@ theorem IsCellF.of_flat {s : State} {a : Addr} (h : IsCellF s a) (hn : UnwFlat s
   · rcases mem_flatU.mp hw with hw | ⟨W, ab, af, p, k, hu, hwW⟩
     · exact .inl ⟨w, hw, l, ha⟩
     · rcases hn W ab af p k hu w hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
-        ⟨_, _, rfl⟩
+        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
       · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW ha
         exact .inl ⟨_, hu, l', hl'⟩
       all_goals simp [SFrame.cellOf] at ha
@@ -239,7 +249,7 @@ theorem OwnInvF.of_own' {s : State} (h : OwnInv s) (hn : UnwFlat s.frames) : Own
 /-- Code frames and marks have no unwinding. -/
 theorem allCode_noU {fs : List SFrame} (hc : AllCode fs) : ∀ w ∈ fs, isUnwind w = false := by
   intro x hx
-  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;>
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ <;>
     rfl
 
 /-- The frames of the stack of task `i ≠ s.cur` are frames of the other tasks. -/
@@ -263,7 +273,8 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
-    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
+    (hsz : S.sims.size ≤ S'.sims.size) :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -276,7 +287,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
-      (rootFits_re hC (hfr ▸ hro)),
+      (rootFits_re hC (hfr ▸ hro)) hsz,
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
       hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
@@ -306,8 +317,9 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine stackInv0_keep h hpm hfr
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
-    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
+    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
+    (by simpa [swState] using hbg.2.2.2.2.2)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
@@ -525,7 +537,7 @@ theorem Others.toF' {s : State} (h : Others s) (hn : UnwFlat s.frames) : OthersF
   · rcases mem_flatU.mp hw' with hw' | ⟨W, ab, af, p, k, hu, hwW⟩
     · exact hno w' (List.mem_append_left _ hw') l' hl'
     · rcases hn W ab af p k hu w' hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
-        ⟨_, _, rfl⟩
+        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
       · obtain ⟨l2, hl2⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW hl'
         exact hno _ (List.mem_append_left _ hu) l2 hl2
       all_goals simp [SFrame.cellOf] at hl'
@@ -605,7 +617,7 @@ theorem UnwFlat.cell {fs : List SFrame} (hn : UnwFlat fs) {w : SFrame} {l : Loca
   rcases mem_flatU.mp hw with hw | ⟨W, ab, af, p, k, hu, hwW⟩
   · exact ⟨w, hw, l, ha⟩
   · rcases hn W ab af p k hu w hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
-      ⟨_, _, rfl⟩
+      ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW ha
       exact ⟨_, hu, l', hl'⟩
     all_goals simp [SFrame.cellOf] at ha

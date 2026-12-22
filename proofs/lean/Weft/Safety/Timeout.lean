@@ -292,6 +292,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hTl : T.lins = S.lins := by rw [← hT]; rfl
   have hTn : T.nextId = s1.nextId + 1 := by rw [← hT]; rfl
   have hTsc : ScopesKeep S T := by rw [← hT]; exact ScopesKeep.refl S
+  have hTz : S.sims.size ≤ T.sims.size := by rw [← hT]; exact Nat.le_refl _
   have hcm1 : Calm s s1 := hft.2.2.2.1
   have hcs : Calm s S := hcS.trans hcm1
   have hcT : ContsSame s T := hcs.conts.trans hTeq
@@ -331,7 +332,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
       (by rw [hTl, hlS]), ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
         Nat.le_trans hcm1.nextId (by rw [hTn]; exact Nat.le_succ _), fun _ h => h.keep hcT,
-        hcs.scopesLe.trans hTsc⟩,
+        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz⟩,
       markFrom_mark hfr hTfr hcm1.nextId (by rw [hTn]; exact Nat.lt_succ_self _) (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩
     intro w hw l' a ha
     rw [hTfr, hcT.frames] at hw
@@ -401,6 +402,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hGb ▸ fun t ht => hP.envFree cd.body cb hBc hen.body _ t (.inl ht))
       (hGb ▸ fun t ht => hP.envFree cd.body cb hBc hen.body _ t (.inr ht)) hen.noUp hGT
   have hnid : s.nextId ≤ T.nextId := Nat.le_trans hcm1.nextId (by rw [hTn]; exact Nat.le_succ _)
+  have hsz : s.sims.size ≤ T.sims.size := Nat.le_trans hcs.simsLe hTz
   have hChain : Chain env tys B ann T G.body G.henv
       (.timeout s1.nextId f.henv :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
     refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,

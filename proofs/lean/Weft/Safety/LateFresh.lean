@@ -337,7 +337,7 @@ theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
       (List.mem_append_right _ hw)))
   refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
-      fun j hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl⟩, fun x => ⟨fun hx => ?_,
+      fun j hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _⟩, fun x => ⟨fun hx => ?_,
       fun _ hx hn => absurd hx hn⟩⟩
   have hfr' : s.frames = .unwind ([] ++ .clause k :: W1) [] (.fail "timeout" h) true [] :: rest :=
     hfr
@@ -519,7 +519,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hreal]
   exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hk, hst, hnk, hnw, .inl ⟨rfl, rfl⟩, hpost.1⟩,
     hpost.2.1⟩, hpost.2.2.2.1, ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j hj => hj,
-      ScopesKeep.of_view rfl⟩, hmf⟩
+      ScopesKeep.of_view rfl, Nat.le_refl _⟩, hmf⟩
 
 /-- The frames of the continuations after a push of `rec` on continuations with no frames
 are the frames of `rec`. -/
@@ -884,7 +884,7 @@ theorem clW_unwind {A : List SFrame} {ab : List Val} {af : After} {p : Bool} {ks
     subst hw
     exact cellOf_unwind_mem hl
   · rintro ⟨w, hw, l, hl⟩
-    rcases hac w hw with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩
+    rcases hac w hw with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · obtain ⟨l', h'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := ks) hw hl
       exact ⟨_, List.mem_singleton_self _, l', h'⟩
     all_goals simp [SFrame.cellOf] at hl
@@ -988,19 +988,21 @@ theorem unwTF_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
     ∃ (X W1 rest : List SFrame) (hh : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
       s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" hh) pre [] :: rest ∧
       s.conts[k]? = some r ∧ AllCode (X ++ r.frames ++ W1) ∧ AllCode rest ∧
+      (∀ w ∈ X ++ r.frames ++ W1 ++ rest, ∀ si o, w ≠ .sim si o) ∧
       (∃ after rest0, UnwInvR env after rest0 (vOf s X W1 rest hh pre k r)) ∧
       s.kept.size ≤ s.heap.size := by
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, -, -, -, -, hv⟩ := h
   have hac := (vOf_framesU hv).code
+  have hns := (vOf_framesU hv).noSim
   obtain ⟨h1, h2⟩ := allCode_app.mp hac
   have hks : s.kept.size ≤ s.heap.size := by
     rcases hv with ⟨_, _, _, hks, -⟩ | ⟨_, _, _, _, _, _, _, hks, -⟩ <;> exact hks
-  exact ⟨X, W1, rest, hh, pre, k, r, hfr, hk, h1, h2, unwTX_inv hv, hks⟩
+  exact ⟨X, W1, rest, hh, pre, k, r, hfr, hk, h1, h2, hns, unwTX_inv hv, hks⟩
 
 theorem unwTF_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, ⟨_, _, hU⟩, hks⟩ := unwTF_parts h
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, hks⟩ := unwTF_parts h
   refine ⟨own_cells (unwInvR_own hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK])), hks⟩
   rcases isCell_clW.mp ha with hc | hc
@@ -1009,7 +1011,7 @@ theorem unwTF_own {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_others {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : Others s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
   exact others_of_clW (unwInvR_others hU) rfl rfl fun a hc => ((clW_vOf hfr hk hac hr a).1).mp hc
 
 /-- The frames of a stack of `UnwTF` above its unwinding: none. -/
@@ -1026,7 +1028,8 @@ theorem unwTF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwTF env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s) :
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     UnwTF env tys B ann s' := by
   obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hkr, hst, hnk, hnw, hX, hv⟩ := h
   obtain ⟨r', hr', hrs⟩ := hct.2.1 k r hkr
@@ -1058,7 +1061,7 @@ theorem unwTF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact hall a ha
   · rcases hv with hv | hv
     · exact .inl (unwT_congr hv hh hk hcp rfl hl hcs)
-    · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt)
+    · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt hsz)
 
 /-- A stack of `UnwTF` is not at the end of an unwinding, and not at the last `Return`. -/
 theorem unwTF_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}

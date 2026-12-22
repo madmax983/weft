@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Sched.lean"
 s = p.read_text()
-old = '  t.handle ≠ .aborted ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B) ∧\n'
+old = '  t.handle ≠ .aborted ∧ t.cancel = false ∧ (t.sim = none ∧ t.simWorker = 0) ∧\n    (t.scope = none ∨ ¬ AllAbort env tys B) ∧\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  t.handle ≠ .aborted ∧ t.cancel = false ∧ t.sim = none ∧ True ∧\n'))
+p.write_text(s.replace(old, '  t.handle ≠ .aborted ∧ t.cancel = false ∧ (t.sim = none ∧ t.simWorker = 0) ∧\n    True ∧\n'))

@@ -921,6 +921,25 @@ theorem noSpawnB_sound {bd : Body} (h : noSpawnB bd = true) : NoSpawnTerm bd := 
   have := (Array.all_eq_true.mp h) b hlt
   rw [e] at this; cases this
 
+/-- The terminator is not a call of `sim.run` (stage S). -/
+def notSimB (env : Env) : TermKind → Bool
+  | .Call (.Fn fn _) .. => match env.prog.fns[fn]? with
+    | some d => !(d.body.isNone && d.intrinsic == some .SimRun)
+    | none => true
+  | _ => true
+
+/-- The check of `NoSimTerm`. -/
+def noSimB (env : Env) (bd : Body) : Bool := bd.blocks.all fun blk => notSimB env blk.term.kind
+
+theorem noSimB_sound {env : Env} {bd : Body} (h : noSimB env bd = true) : NoSimTerm env bd := by
+  intro b blk fn ty args dest caps n u d hblk e hd ⟨h1, h2⟩
+  have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+  rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+  have := (Array.all_eq_true.mp h) b hlt
+  rw [e] at this
+  simp [notSimB, hd, h1, h2] at this
+  exact absurd this (by decide)
+
 /-- The Bool check of `LeafT`. -/
 def leafTB : TermKind → Bool
   | .Return | .UnwindExit | .Unreachable | .Goto _ | .Switch .. => true
@@ -1064,15 +1083,16 @@ def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
   | some bd => lightBodyB bd &&
       (List.range bd.locals.size).all (fun l => unwL tys bd l || linAbB env tys bd l) &&
-      noScopeB bd && noSpawnB bd
+      noScopeB bd && noSpawnB bd && noSimB env bd
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
     (h : abortB env tys b = true) (hb : env.prog.bodies[b]? = some bd) : Abortable env tys bd := by
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.or_eq_true] at h
-  refine ⟨lightBodyB_sound h.1.1.1, fun l => ?_, noScopeB_sound h.1.2, noSpawnB_sound h.2⟩
+  refine ⟨lightBodyB_sound h.1.1.1.1, fun l => ?_, noScopeB_sound h.1.1.2, noSpawnB_sound h.1.2,
+    noSimB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact (h.1.1.2 l hl).imp id linAbB_sound
+  · exact (h.1.1.1.2 l hl).imp id linAbB_sound
   · exact .inl (unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))))
 
 /-- The check of the terminator of block `b` for `RetT` (U5g): `Return`, or a `perform`

@@ -24,7 +24,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
-    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
+    (hsz : S.sims.size ≤ S'.sims.size := by sims_le) :
     SleepInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩ := h
@@ -62,6 +63,17 @@ theorem sleepInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr]
   exact chain_code' f ws hc
 
+/-- No frame of a sleeping stack of the fragment is a `sim` mark (stage S, first cut). -/
+theorem sleepInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (hP : ProgFrag env tys B ann ∨ s.sims.size = 0) (h : SleepInv0 env tys B ann s) :
+    NoSimD s.frames := by
+  obtain ⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, -, -, -, -, -, -, -, -, -, -, -, -, -, hc,
+    -⟩ := h
+  rw [hfr]
+  refine noSimD_cons ?_ rfl (chain_noSim hP _ ws _ _ (Nat.le_refl _) hc)
+  intro _ _ e; cases e
+
 theorem sleepInv0_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv0 env tys B ann s) :
     UnwFlat s.frames :=
@@ -82,8 +94,9 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   sleepInv0_keep h hfr
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact sleepInv0_flat h)) hks
-    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
+    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
+    (by simpa [swState] using hbg.2.2.2.2.2)
 
 /-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
 no scope, it has no result (it runs, or a `join` took the result), or its result is a value
@@ -213,7 +226,8 @@ theorem wc_move {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hl : S'.lins = S.lins) (hcs : ContsSame S S') (hn : S.nextId ≤ S'.nextId)
     (hsc : ScopesKeep S S')
     (hrt : RootOf S' = RootOf S ∨ RootOf S' = lastBody (.code g :: fs)) (hown : OwnInv S')
-    (hsub : ∀ w ∈ SFrame.code g :: fs, w ∈ S'.frames ∨ w ∈ contFrames S') :
+    (hsub : ∀ w ∈ SFrame.code g :: fs, w ∈ S'.frames ∨ w ∈ contFrames S')
+    (hsz : S.sims.size ≤ S'.sims.size := by sims_le) :
     Waits env tys B ann S' g fs b ∧ Chain env tys B ann S' g.body g.henv fs := by
   obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hW.pos
   have hks : S'.kept.size ≤ S'.heap.size := by rw [hk, hh]; exact hinv.ksz
@@ -310,14 +324,15 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hOK w (hflat w hw) l a ha).2.2⟩) hbg.2.1,
     waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
-      (hbg.2.2.2.2.sw i),
+      (hbg.2.2.2.2.1.sw i),
     hat, ?_, htm, hty⟩
   exact chain_keep fs g.body g.henv hC
     (fun w hw l a ha => ⟨(hh w (List.mem_cons_of_mem _ hw) l a ha).1,
       (hh w (List.mem_cons_of_mem _ hw) l a ha).2.1⟩) hbg.1 hks hown'
     (fun w hw => .inl (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => (hh w (List.mem_cons_of_mem _ hw) l a ha).2.2) hbg.2.1 hbg.2.2.1
-    hbg.2.2.2.1 (hbg.2.2.2.2.sw i) (fun h => h.of_eq hro)
+    hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i) (fun h => h.of_eq hro)
+    (by simpa [atG, swState] using hbg.2.2.2.2.2)
 
 
 /-- The wake value of a sleeper that is ready (U5b.2c): the unit of its timer, or no value

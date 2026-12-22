@@ -671,6 +671,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hscR1 : ScopesKeep s1 R :=
       (ScopesKeep.of_view hSn.2.1).trans (ScopesKeep.of_view hRS.2.2.1)
     have hscR : ScopesKeep s R := _hcm1.scopesLe.trans hscR1
+    have hszR : s.sims.size ≤ R.sims.size := by
+      rw [sims_of_view hRS.2.2.1, sims_of_view hSn.2.1]; exact _hcm1.simsLe
     have hrtR : RootOf R = RootOf s := by
       rw [rootOf_of_view hRS.2.2.1, rootOf_of_view hSn.2.1, _hcm1.rootOf]
     have hold : ∀ a, a < s1.heap.size → R.heap[a]? = s1.heap[a]? ∧
@@ -799,7 +801,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
-        hcdR, hscR⟩, hmf⟩
+        hcdR, hscR, hszR⟩, hmf⟩
       rw [hRf, hcfR] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -1050,6 +1052,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hRl : R.lins = s.lins := E5.trans hSl
   have hRx : R.expired = s.expired := congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv
   have hscR : ScopesKeep s R := ScopesKeep.of_view hRv
+  have hszR : s.sims.size ≤ R.sims.size := Nat.le_of_eq (by rw [sims_of_view hRv])
   have hrtR : RootOf R = RootOf s := rootOf_of_view hRv
   have hold : ∀ a, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧
       R.kept.getD a false = s.kept.getD a false ∧
@@ -1114,7 +1117,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
-      hcdR, hscR⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
+      hcdR, hscR, hszR⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl⟩
     · rcases hRW w hw with rfl | rfl | hw'

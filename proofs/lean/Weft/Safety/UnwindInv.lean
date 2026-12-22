@@ -1148,7 +1148,7 @@ theorem UnwAt.sub {env : Env} {after : After} {rest fr W : List SFrame}
 
 theorem allCode_notU {W : List SFrame} (hac : AllCode W) {fs : List SFrame} {ab : List Val}
     {af : After} {p : Bool} {k : List Nat} (hw : SFrame.unwind fs ab af p k ∈ W) : False := by
-  rcases hac _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+  rcases hac _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
 
 /-- Each frame of the stack of `UnwAt`, or of an unwinding in it, is a frame of `W`, or
 its cells are cells of frames of `W`. -/
@@ -1448,7 +1448,8 @@ theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s')
     (hst : StillD s s') : BgKeep s s' :=
   ⟨fun a ha => ⟨keeps_of_eq (h.2.1 a ha), by rw [h.2.2.2.1]; exact ha⟩,
     Nat.le_of_eq h.2.2.2.2.2.1.size.symm, Nat.le_of_eq h.2.2.2.2.2.2.1.symm,
-    fun _ hj => hj.keep h.2.2.2.2.2.1, hst.scopesLe⟩
+    fun _ hj => hj.keep h.2.2.2.2.2.1, hst.scopesLe,
+    hst.simsLe⟩
 
 /-- In an unwinding the cells of the other tasks are addresses of the heap and no cells
 of the frames of the stack. -/

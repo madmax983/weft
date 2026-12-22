@@ -319,6 +319,10 @@ theorem tmDelM_nextId (ms : List SFrame) (s : State) : (tmDelM ms s).nextId = s.
   unfold tmDelM
   split <;> rfl
 
+theorem tmDelM_sims (ms : List SFrame) (s : State) : (tmDelM ms s).sims = s.sims := by
+  unfold tmDelM
+  split <;> rfl
+
 /-- `tmDelM` takes ids from `expired` and adds none. -/
 theorem tmDelM_expired (ms : List SFrame) (s : State) :
     ∀ z ∈ (tmDelM ms s).expired, z ∈ s.expired := by

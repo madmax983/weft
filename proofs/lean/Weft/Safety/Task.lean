@@ -484,6 +484,12 @@ theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
   rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1,
     taskFrames_modify_cur]
 
+/-- The end of the task does not change the simulations (stage S). -/
+theorem Ended.sims {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') : s'.sims = s.sims := by
+  obtain ⟨r, D, s3, -, -, hDv, -, hW, rfl⟩ := h
+  simp only [endView, Prod.mk.injEq] at hDv
+  exact hW.eq.sims.trans hDv.2.2.1
+
 /-- With one task, the end of the task wakes no task. -/
 theorem Ended.solo {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') (hs : s.tasks.size = 1)
     (hc : s.cur = 0) :
@@ -525,7 +531,8 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   · rw [hn]; exact hbg.2.2.1
   · obtain ⟨r0, hr0, h1, h2, h3⟩ := hbg.2.2.2.1 j hj
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2, h3⟩
-  · exact hbg.2.2.2.2.trans (ScopesKeep.of_eqT hsco hcur hTK)
+  · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
+      by rw [hE.sims]; exact hbg.2.2.2.2.2⟩
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [hli]; done) | (apply linsUp_of_eq; rw [hli]; rfl) | (rw [hli]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
@@ -735,6 +742,9 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPcur : s2.cur = s.cur := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
     rw [endState_eq]; rfl
+  have hPsm : s2.sims = s.sims := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).sims = _
+    rw [endState_eq]; rfl
   have hncP : contFrames s2 = [] := by
     unfold contFrames at hnc ⊢; rw [hPct]; exact hnc
   have htP : taskFrames s2 = taskFrames s := by
@@ -768,7 +778,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur⟩
+      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm])⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -795,7 +805,8 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
-    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _⟩
+    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _,
+      Nat.le_refl _⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>
