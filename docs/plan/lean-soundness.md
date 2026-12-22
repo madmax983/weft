@@ -3423,6 +3423,33 @@ change of `NoFresh` to `Settled`:
    step. The step gets its own outcome: the template leaves `templFrames`, and the
    other frames of `taskFrames` keep their cells.
 
+The route for gap 1 (chosen after a look at the other routes). A fact on the heap
+(each cell that holds `.kont k` is the cell of the frame above `.clause k`) needs
+proofs at each store and at each change of the frame lists. A field of `FrameInv` needs
+proofs in each statement lemma. The chosen route needs neither:
+
+- `MultiProg env`: the program has a `multi` operation. All the new facts have this
+  guard, so a program with no `multi` operation keeps its proofs as they are.
+- The static rule (`kontRuleB`, a field of `ProgFrag` under the guard): no operand and
+  no place names a local of kind `kont`, except the `resume` terminator, `Dead` and
+  `UnwindKont`. In a clause body, each block that can come to a `resume` (the resume
+  region) has only `Live` and `Dead` statements of other locals, and its terminator is
+  `Goto`, `SwitchInt` or `resume`. So a clause frame waits in its resume region only at
+  a `resume`, below a `handle` mark (a copy runs) or a `clause` mark (a clause of the
+  copied mark runs).
+- `KontIf bd s f k`: if frame `f` of body `bd` is in its resume region, the cell of its
+  continuation local holds `.kont k`.
+- `TopKont`: a conjunct of `StackInv0` and `FreshInv` for the top frame when it is above
+  `.clause k`. `Chain` gets `KontIf` in its `handle` and `clause` cases for the frame
+  below the mark when that frame is above `.clause k`. `chain_keep` keeps it (the cell
+  is a cell of a frame that waits, and `Keeps` keeps a `kont` value as it is).
+- A statement step in the region is `Live` or `Dead`: its run is known, and the cell
+  does not change. A `Goto` or a `SwitchInt` changes no cell. A return into a clause
+  frame in its region comes through a mark, so `Chain` gives `KontIf`.
+
+Then a `resume` of a template by the top frame `f` reads `.kont k` for the `.clause k`
+below `f`: the copy goes on the clause frame of the record.
+
 Order: the static rule and `KontCell` first (no yield, no change of behaviour), then
 `Others` with templates, then the `resume` of a template (copy, MM-b), then the end of
 a clause (drop, MM-c), then the checks.
