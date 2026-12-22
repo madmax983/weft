@@ -550,6 +550,31 @@ pub open spec fn v_post(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> VAnn {
     }
 }
 
+/// The indices that `v_post` reads are in range, so the exec `post` gives
+/// a result: the slot of an `acquire` or a `consume`, the callee or the
+/// handled body, and the returned capabilities of a call or a handle.
+pub open spec fn v_post_some(p: VProg, a: VAnn, i: VInstr) -> bool {
+    match i {
+        VInstr::Acquire { slot, .. } => slot < a.lin.len(),
+        VInstr::Consume { slot } => slot < a.lin.len(),
+        VInstr::Call { block, caps, .. } => block < p.blocks.len() && forall|j: int|
+            0 <= j < p.blocks[block as int].sig.rets.len() ==> #[trigger] p.blocks[block as int].sig.rets[j] < caps.len()
+                && caps[p.blocks[block as int].sig.rets[j] as int] < a.env.len(),
+        VInstr::Handle { body, .. } => body < p.blocks.len() && forall|j: int|
+            0 <= j < p.blocks[body as int].sig.rets.len() ==> #[trigger] p.blocks[body as int].sig.rets[j] <= a.env.len(),
+        _ => true,
+    }
+}
+
+/// Each returned capability of each block is one of its capability
+/// parameters (a part of `v_block_ok`). The completeness of the rules of
+/// a call needs it for the callee.
+pub open spec fn v_rets_wf(p: VProg) -> bool {
+    forall|b: int, j: int|
+        0 <= b < p.blocks.len() && 0 <= j < p.blocks[b].sig.rets.len() ==> #[trigger] p.blocks[b].sig.rets[j]
+            < p.blocks[b].sig.caps.len()
+}
+
 /// The state `a` flows into `b` on a CFG edge.
 pub open spec fn v_flows(a: VAnn, b: VAnn) -> bool {
     &&& b.env == a.env
@@ -606,15 +631,19 @@ pub open spec fn v_rups_in(sig: VSig, env: Seq<nat>) -> bool {
 /// a perform of the block can only return.
 pub open spec fn v_quiet_body(p: VProg, b: nat) -> bool {
     &&& b < p.blocks.len()
-    &&& forall|n: int| 0 <= n < p.blocks[b as int].nodes.len() ==> {
-        let nd = #[trigger] p.blocks[b as int].nodes[n];
-        ||| nd.instr is Return
-        ||| {
-            &&& nd.instr is Perform
-            &&& nd.succ.len() > 0
-            &&& forall|i: int| 0 <= i < nd.succ.len() ==> #[trigger] nd.succ[i] < p.blocks[b as int].nodes.len()
-                && p.blocks[b as int].nodes[nd.succ[i] as int].instr is Return
-        }
+    &&& forall|n: int| 0 <= n < p.blocks[b as int].nodes.len() ==> #[trigger] v_quiet_node(p, b, n)
+}
+
+/// Node `n` of block `b` is a `return`, or a `perform` whose successors
+/// are all `return` nodes (`v_quiet_body`).
+pub open spec fn v_quiet_node(p: VProg, b: nat, n: int) -> bool {
+    let nd = p.blocks[b as int].nodes[n];
+    ||| nd.instr is Return
+    ||| {
+        &&& nd.instr is Perform
+        &&& nd.succ.len() > 0
+        &&& forall|i: int| 0 <= i < nd.succ.len() ==> #[trigger] nd.succ[i] < p.blocks[b as int].nodes.len()
+            && p.blocks[b as int].nodes[nd.succ[i] as int].instr is Return
     }
 }
 
@@ -1182,6 +1211,7 @@ fn remove_moves(lin: &mut Vec<Option<bool>>, moves: &[usize])
 fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAnn>)
     ensures
         r matches Some(x) ==> x@ == v_post(p@, sig@, a@, i@),
+        r is None ==> !v_post_some(p@, a@, i@),
 {
     let mut env = copy_vec(a.env.as_slice());
     let mut lin = copy_vec(a.lin.as_slice());
@@ -1211,6 +1241,8 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
             while j < rets.len()
                 invariant
                     j <= rets.len(),
+                    *block < p.blocks.len(),
+                    i@ == (VInstr::Call { block: *block as nat, caps: nats(caps@), moves: nats(moves@) }),
                     nats(rets@) == p@.blocks[*block as int].sig.rets,
                     env0 == nats(a.env@),
                     want == v_call_rets(p@, env0, *block as nat, nats(caps@)),
@@ -1219,11 +1251,21 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
                 decreases rets.len() - j,
             {
                 let r = rets[j];
+                assert(p@.blocks[*block as int].sig.rets[j as int] == r as nat);
                 if r >= caps.len() {
+                    proof {
+                        assert(i@ == VInstr::Call { block: *block as nat, caps: nats(caps@), moves: nats(moves@) });
+                        assert(!(p@.blocks[*block as int].sig.rets[j as int] < nats(caps@).len()));
+                    }
                     return None;
                 }
                 let c = caps[r];
+                assert(nats(caps@)[r as int] == c as nat);
                 if c >= a.env.len() {
+                    proof {
+                        assert(i@ == VInstr::Call { block: *block as nat, caps: nats(caps@), moves: nats(moves@) });
+                        assert(!(nats(caps@)[p@.blocks[*block as int].sig.rets[j as int] as int] < a@.env.len()));
+                    }
                     return None;
                 }
                 let x = a.env[c];
@@ -1250,6 +1292,8 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
             while j < rets.len()
                 invariant
                     j <= rets.len(),
+                    *body < p.blocks.len(),
+                    i@ is Handle && i@->Handle_body == *body as nat,
                     nats(rets@) == p@.blocks[*body as int].sig.rets,
                     env0 == nats(a.env@),
                     want == v_handle_rets(p@, env0, *eff as nat, *body as nat),
@@ -1258,7 +1302,11 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
                 decreases rets.len() - j,
             {
                 let r = rets[j];
+                assert(p@.blocks[*body as int].sig.rets[j as int] == r as nat);
                 if r > a.env.len() {
+                    proof {
+                        assert(!(p@.blocks[*body as int].sig.rets[j as int] <= a@.env.len()));
+                    }
                     return None;
                 }
                 let x = if r < a.env.len() {
@@ -1322,6 +1370,9 @@ fn moves_ok(a: &EffAnn, moves: &[usize], lins: &[bool]) -> (r: bool)
         r ==> forall|j: int|
             0 <= j < moves.len() ==> v_live(a@.lin, #[trigger] nats(moves@)[j]) && a@.lin[nats(moves@)[j] as int]
                 == Some(lins@[j]),
+        !r ==> !(moves.len() == lins.len() && nats(moves@).no_duplicates() && forall|j: int|
+            0 <= j < moves.len() ==> v_live(a@.lin, #[trigger] nats(moves@)[j]) && a@.lin[nats(moves@)[j] as int]
+                == Some(lins@[j])),
 {
     if moves.len() != lins.len() {
         return false;
@@ -1338,16 +1389,21 @@ fn moves_ok(a: &EffAnn, moves: &[usize], lins: &[bool]) -> (r: bool)
         decreases moves.len() - j,
     {
         let m = moves[j];
+        assert(nats(moves@)[j as int] == m as nat);
         if m >= a.lin.len() {
+            assert(!v_live(a@.lin, nats(moves@)[j as int]));
             return false;
         }
+        assert(a@.lin[m as int] == a.lin@[m as int]);
         match a.lin[m] {
             Some(f) => {
                 if f != lins[j] {
+                    assert(a@.lin[nats(moves@)[j as int] as int] != Some(lins@[j as int]));
                     return false;
                 }
             },
             None => {
+                assert(!v_live(a@.lin, nats(moves@)[j as int]));
                 return false;
             },
         }
@@ -1361,6 +1417,7 @@ fn moves_ok(a: &EffAnn, moves: &[usize], lins: &[bool]) -> (r: bool)
             decreases j - i,
         {
             if moves[i] == m {
+                assert(nats(moves@)[i as int] == nats(moves@)[j as int]);
                 return false;
             }
             i += 1;
@@ -1388,6 +1445,9 @@ fn caps_ok(a: &EffAnn, caps: &[usize], row: &[usize]) -> (r: bool)
         r ==> forall|j: int|
             0 <= j < caps.len() ==> #[trigger] nats(caps@)[j] < a@.env.len() && a@.env[nats(caps@)[j] as int]
                 == nats(row@)[j],
+        !r ==> !(caps.len() == row.len() && forall|j: int|
+            0 <= j < caps.len() ==> #[trigger] nats(caps@)[j] < a@.env.len() && a@.env[nats(caps@)[j] as int]
+                == nats(row@)[j]),
 {
     if caps.len() != row.len() {
         return false;
@@ -1403,7 +1463,14 @@ fn caps_ok(a: &EffAnn, caps: &[usize], row: &[usize]) -> (r: bool)
         decreases caps.len() - j,
     {
         let c = caps[j];
+        assert(nats(caps@)[j as int] == c as nat);
         if c >= a.env.len() || a.env[c] != row[j] {
+            proof {
+                if c < a.env.len() {
+                    assert(a@.env[c as int] == a.env@[c as int] as nat);
+                    assert(nats(row@)[j as int] == row@[j as int] as nat);
+                }
+            }
             return false;
         }
         j += 1;
@@ -1419,6 +1486,8 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
         r ==> clauses.len() == p@.effs[eff as int].len(),
         r ==> forall|o: int|
             0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o], o),
+        !r ==> !(clauses.len() == p@.effs[eff as int].len() && forall|o: int|
+            0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o], o)),
 {
     let ops = &p.effs[eff];
     assert(ops@ == p@.effs[eff as int]);
@@ -1437,7 +1506,9 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
         decreases clauses.len() - o,
     {
         let c = clauses[o];
+        assert(nats(clauses@)[o as int] == c as nat);
         if c >= p.blocks.len() {
+            assert(!v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
             return false;
         }
         let cs = &p.blocks[c].sig;
@@ -1447,6 +1518,7 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
             lemma_nats_eq(cs.caps@, env@);
         }
         if !same || !cs.rets.is_empty() || !eq_kmode(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() || !cs.stops.is_empty() || cs.near {
+            assert(!v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
             return false;
         }
         assert(v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
@@ -1458,7 +1530,7 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
 /// Each clause of a handle starts with `resume` (`v_near_clauses`).
 fn near_clauses(p: &EffProg, clauses: &[usize]) -> (r: bool)
     ensures
-        r ==> v_near_clauses(p@, nats(clauses@)),
+        r == v_near_clauses(p@, nats(clauses@)),
 {
     let mut o: usize = 0;
     while o < clauses.len()
@@ -1471,18 +1543,21 @@ fn near_clauses(p: &EffProg, clauses: &[usize]) -> (r: bool)
         decreases clauses.len() - o,
     {
         let c = clauses[o];
+        assert(nats(clauses@)[o as int] == c as nat);
         if c >= p.blocks.len() {
             return false;
         }
         let b = &p.blocks[c];
         assert(b@ == p@.blocks[c as int]);
         if b.nodes.is_empty() {
+            assert(!v_resume_first(p@.blocks[nats(clauses@)[o as int] as int]));
             return false;
         }
         assert(b.nodes@[0]@ == b@.nodes[0]);
         match &b.nodes[0].instr {
             EffInstr::Resume => {},
             _ => {
+                assert(!v_resume_first(p@.blocks[nats(clauses@)[o as int] as int]));
                 return false;
             },
         }
@@ -1544,7 +1619,7 @@ pub fn rups_effects(sig: &EffSig, env: &[usize]) -> (r: Option<Vec<usize>>)
 /// [`v_quiet_body`].
 fn quiet_body(p: &EffProg, b: usize) -> (r: bool)
     ensures
-        r ==> v_quiet_body(p@, b as nat),
+        r == v_quiet_body(p@, b as nat),
 {
     if b >= p.blocks.len() {
         return false;
@@ -1557,16 +1632,7 @@ fn quiet_body(p: &EffProg, b: usize) -> (r: bool)
             n <= nodes.len(),
             b < p.blocks.len(),
             nodes@.map_values(|x: EffNode| x@) == p@.blocks[b as int].nodes,
-            forall|n2: int| 0 <= n2 < n ==> {
-                let nd = #[trigger] p@.blocks[b as int].nodes[n2];
-                ||| nd.instr is Return
-                ||| {
-                    &&& nd.instr is Perform
-                    &&& nd.succ.len() > 0
-                    &&& forall|i: int| 0 <= i < nd.succ.len() ==> #[trigger] nd.succ[i] < p@.blocks[b as int].nodes.len()
-                        && p@.blocks[b as int].nodes[nd.succ[i] as int].instr is Return
-                }
-            },
+            forall|n2: int| 0 <= n2 < n ==> #[trigger] v_quiet_node(p@, b as nat, n2),
         decreases nodes.len() - n,
     {
         let nd = &nodes[n];
@@ -1575,6 +1641,7 @@ fn quiet_body(p: &EffProg, b: usize) -> (r: bool)
             EffInstr::Return => {},
             EffInstr::Perform { .. } => {
                 if nd.succ.is_empty() {
+                    assert(!v_quiet_node(p@, b as nat, n as int));
                     return false;
                 }
                 let mut i: usize = 0;
@@ -1583,22 +1650,31 @@ fn quiet_body(p: &EffProg, b: usize) -> (r: bool)
                         i <= nd.succ.len(),
                         nodes@.map_values(|x: EffNode| x@) == p@.blocks[b as int].nodes,
                         b < p.blocks.len(),
+                        n < nodes.len(),
+                        p@.blocks[b as int].nodes[n as int] == nd@,
+                        nd@.instr is Perform,
                         forall|i2: int| 0 <= i2 < i ==> #[trigger] nats(nd.succ@)[i2] < p@.blocks[b as int].nodes.len()
                             && p@.blocks[b as int].nodes[nats(nd.succ@)[i2] as int].instr is Return,
                     decreases nd.succ.len() - i,
                 {
                     let m = nd.succ[i];
+                    assert(nats(nd.succ@)[i as int] == m as nat);
+                    assert(nd@.succ == nats(nd.succ@));
                     if m >= nodes.len() {
+                        assert(!v_quiet_node(p@, b as nat, n as int));
                         return false;
                     }
                     assert(p@.blocks[b as int].nodes[m as int] == nodes@[m as int]@);
                     if !matches!(nodes[m].instr, EffInstr::Return) {
+                        assert(!(nodes@[m as int]@.instr is Return));
+                        assert(!v_quiet_node(p@, b as nat, n as int));
                         return false;
                     }
                     i += 1;
                 }
             },
             _ => {
+                assert(!v_quiet_node(p@, b as nat, n as int));
                 return false;
             },
         }
@@ -1610,7 +1686,7 @@ fn quiet_body(p: &EffProg, b: usize) -> (r: bool)
 /// [`v_rups_quiet`].
 fn rups_quiet(p: &EffProg, clauses: &[usize], body: usize) -> (r: bool)
     ensures
-        r ==> v_rups_quiet(p@, nats(clauses@), body as nat),
+        r == v_rups_quiet(p@, nats(clauses@), body as nat),
 {
     let mut o: usize = 0;
     while o < clauses.len()
@@ -1621,6 +1697,8 @@ fn rups_quiet(p: &EffProg, clauses: &[usize], body: usize) -> (r: bool)
     {
         let c = clauses[o];
         if c < p.blocks.len() && p.blocks[c].sig.rups.is_some() {
+            assert(nats(clauses@)[o as int] == c as nat);
+            assert(p@.blocks[c as int].sig == p.blocks@[c as int].sig@);
             return quiet_body(p, body);
         }
         proof {
@@ -1633,10 +1711,31 @@ fn rups_quiet(p: &EffProg, clauses: &[usize], body: usize) -> (r: bool)
     true
 }
 
+/// With `v_rets_wf`, the rules of an instruction give the indices that
+/// `v_post` reads: the exec `post` then gives a result.
+proof fn lemma_post_some(p: VProg, sig: VSig, a: VAnn, i: VInstr)
+    requires
+        v_rets_wf(p),
+        v_instr_ok(p, sig, a, i),
+    ensures
+        v_post_some(p, a, i),
+{
+    if let VInstr::Call { block, caps, moves } = i {
+        let cs = p.blocks[block as int].sig;
+        assert forall|j: int| 0 <= j < cs.rets.len() implies #[trigger] p.blocks[block as int].sig.rets[j] < caps.len()
+            && caps[p.blocks[block as int].sig.rets[j] as int] < a.env.len() by {
+            assert(p.blocks[block as int].sig.rets[j] < p.blocks[block as int].sig.caps.len());
+            let x = cs.rets[j] as int;
+            assert(caps[x] < a.env.len());
+        }
+    }
+}
+
 /// `v_instr_ok`.
 fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
     ensures
         r ==> v_instr_ok(p@, sig@, a@, i@),
+        v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) ==> r,
 {
     match i {
         EffInstr::Acquire { slot, .. } => *slot < a.lin.len() && a.lin[*slot].is_none(),
@@ -1654,11 +1753,15 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             while j < caps.len()
                 invariant
                     j <= caps.len(),
+                    *block < p.blocks.len(),
+                    i@ == (VInstr::Call { block: *block as nat, caps: nats(caps@), moves: nats(moves@) }),
                     cs@ == p@.blocks[*block as int].sig,
                     forall|j2: int| 0 <= j2 < j && #[trigger] v_is_stop(cs@, j2) ==> v_is_stop(sig@, nats(caps@)[j2] as int),
                 decreases caps.len() - j,
             {
                 if is_stop(cs, j) && !is_stop(sig, caps[j]) {
+                    assert(nats(caps@)[j as int] == caps[j as int] as nat);
+                    assert(v_is_stop(cs@, j as int) && !v_is_stop(sig@, nats(caps@)[j as int] as int));
                     return false;
                 }
                 j += 1;
@@ -1666,7 +1769,14 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             let own = stops_only(sig, caps.as_slice());
             match post(p, sig, a, i) {
                 Some(after) => susp_ok(p, sig, &after, cs.caps.as_slice(), own),
-                None => false,
+                None => {
+                    proof {
+                        if v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) {
+                            lemma_post_some(p@, sig@, a@, i@);
+                        }
+                    }
+                    false
+                },
             }
         },
         EffInstr::Handle { eff, clauses, body, moves } => {
@@ -1688,11 +1798,14 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             while j < a.env.len()
                 invariant
                     j <= a.env.len(),
+                    *body < p.blocks.len(),
+                    i@ == (VInstr::Handle { eff: *eff as nat, clauses: nats(clauses@), body: *body as nat, moves: nats(moves@) }),
                     bs@ == p@.blocks[*body as int].sig,
                     forall|j2: int| 0 <= j2 < j && #[trigger] v_is_stop(bs@, j2) ==> v_is_stop(sig@, j2),
                 decreases a.env.len() - j,
             {
                 if is_stop(bs, j) && !is_stop(sig, j) {
+                    assert(v_is_stop(bs@, j as int) && !v_is_stop(sig@, j as int));
                     return false;
                 }
                 j += 1;
@@ -1702,10 +1815,16 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 while o < clauses.len()
                     invariant
                         o <= clauses.len(),
+                        *body < p.blocks.len(),
+                        i@ == (VInstr::Handle { eff: *eff as nat, clauses: nats(clauses@), body: *body as nat, moves: nats(moves@) }),
+                        bs@ == p@.blocks[*body as int].sig,
+                        v_is_stop(bs@, a@.env.len() as int),
                         forall|o2: int| 0 <= o2 < o ==> #[trigger] v_inert(p@, nats(clauses@)[o2]),
                     decreases clauses.len() - o,
                 {
                     if !inert(p, clauses[o]) {
+                        assert(nats(clauses@)[o as int] == clauses[o as int] as nat);
+                        assert(!v_inert(p@, nats(clauses@)[o as int]));
                         return false;
                     }
                     o += 1;
@@ -1725,17 +1844,29 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             while j < bs.rets.len()
                 invariant
                     j <= bs.rets.len(),
+                    *body < p.blocks.len(),
+                    i@ == (VInstr::Handle { eff: *eff as nat, clauses: nats(clauses@), body: *body as nat, moves: nats(moves@) }),
+                    bs@ == p@.blocks[*body as int].sig,
                     forall|j2: int| 0 <= j2 < j ==> #[trigger] nats(bs.rets@)[j2] < a@.env.len(),
                 decreases bs.rets.len() - j,
             {
                 if bs.rets[j] >= a.env.len() {
+                    assert(nats(bs.rets@)[j as int] == bs.rets[j as int] as nat);
+                    assert(!(bs@.rets[j as int] < a@.env.len()));
                     return false;
                 }
                 j += 1;
             }
             match post(p, sig, a, i) {
                 Some(after) => susp_ok(p, sig, &after, a.env.as_slice(), false),
-                None => false,
+                None => {
+                    proof {
+                        if v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) {
+                            lemma_post_some(p@, sig@, a@, i@);
+                        }
+                    }
+                    false
+                },
             }
         },
         EffInstr::Perform { cap, op } => {
@@ -1774,7 +1905,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
 fn entry_ann(b: &EffBlock) -> (r: Option<EffAnn>)
     ensures
         r matches Some(x) ==> x@ == v_entry(b@),
-        r is Some ==> b.sig.lins.len() <= b.nslots,
+        r is Some == (b.sig.lins.len() <= b.nslots),
 {
     if b.sig.lins.len() > b.nslots {
         return None;
@@ -1813,6 +1944,7 @@ fn node_ok(p: &EffProg, bi: usize, n: usize) -> (r: bool)
         n < p.blocks[bi as int].nodes.len(),
     ensures
         r ==> v_node_ok(p@, p@.blocks[bi as int], n as int),
+        v_rets_wf(p@) && v_node_ok(p@, p@.blocks[bi as int], n as int) ==> r,
 {
     let b = &p.blocks[bi];
     let nd = &b.nodes[n];
@@ -1828,25 +1960,37 @@ fn node_ok(p: &EffProg, bi: usize, n: usize) -> (r: bool)
         return false;
     }
     let Some(after) = post(p, &b.sig, &nd.ann, &nd.instr) else {
+        proof {
+            if v_rets_wf(p@) {
+                lemma_post_some(p@, b@.sig, nd@.ann, nd@.instr);
+            }
+        }
         return false;
     };
     let mut i: usize = 0;
     while i < nd.succ.len()
         invariant
             i <= nd.succ.len(),
+            bi < p.blocks.len(),
+            n < b.nodes.len(),
+            b.nodes.len() == b@.nodes.len(),
             b@ == p@.blocks[bi as int],
             nd@ == b@.nodes[n as int],
+            !(nd@.instr is Return),
             after@ == v_post(p@, b@.sig, nd@.ann, nd@.instr),
             forall|i2: int|
                 0 <= i2 < i ==> #[trigger] nd@.succ[i2] < b@.nodes.len() && v_flows(after@, b@.nodes[nd@.succ[i2] as int].ann),
         decreases nd.succ.len() - i,
     {
         let m = nd.succ[i];
+        assert(nd@.succ[i as int] == m as nat);
+        assert(p@.blocks[bi as int].nodes[n as int].succ[i as int] == m as nat);
         if m >= b.nodes.len() {
             return false;
         }
         assert(b.nodes@[m as int]@ == b@.nodes[m as int]);
         if !flows(&after, &b.nodes[m].ann) {
+            assert(!v_flows(after@, b@.nodes[nd@.succ[i as int] as int].ann));
             return false;
         }
         i += 1;
@@ -1860,6 +2004,7 @@ fn block_ok(p: &EffProg, bi: usize) -> (r: Result<(), EffError>)
         bi < p.blocks.len(),
     ensures
         r is Ok ==> v_block_ok(p@, p@.blocks[bi as int]),
+        v_rets_wf(p@) && v_block_ok(p@, p@.blocks[bi as int]) ==> r is Ok,
 {
     let b = &p.blocks[bi];
     assert(b@ == p@.blocks[bi as int]);
@@ -1870,10 +2015,13 @@ fn block_ok(p: &EffProg, bi: usize) -> (r: Result<(), EffError>)
     while j < b.sig.rets.len()
         invariant
             j <= b.sig.rets.len(),
+            bi < p.blocks.len(),
+            b@ == p@.blocks[bi as int],
             forall|j2: int| 0 <= j2 < j ==> #[trigger] nats(b.sig.rets@)[j2] < b.sig.caps.len(),
         decreases b.sig.rets.len() - j,
     {
         if b.sig.rets[j] >= b.sig.caps.len() {
+            assert(b@.sig.rets[j as int] == b.sig.rets@[j as int] as nat);
             return Err(EffError::Block { block: bi });
         }
         j += 1;
@@ -1896,6 +2044,7 @@ fn block_ok(p: &EffProg, bi: usize) -> (r: Result<(), EffError>)
         decreases b.nodes.len() - n,
     {
         if !node_ok(p, bi, n) {
+            assert(!v_node_ok(p@, p@.blocks[bi as int], n as int) || !v_rets_wf(p@));
             return Err(EffError::Node { block: bi, node: n });
         }
         n += 1;
@@ -1903,10 +2052,25 @@ fn block_ok(p: &EffProg, bi: usize) -> (r: Result<(), EffError>)
     Ok(())
 }
 
-/// Checks the rules of the effects checker on the mirror `p`.
+/// A mirror that keeps the rules has `v_rets_wf` (from `v_block_ok`).
+proof fn lemma_rets_wf(p: VProg)
+    requires
+        spec_eff_ok(p),
+    ensures
+        v_rets_wf(p),
+{
+    assert forall|b: int, j: int|
+        0 <= b < p.blocks.len() && 0 <= j < p.blocks[b].sig.rets.len() implies #[trigger] p.blocks[b].sig.rets[j]
+            < p.blocks[b].sig.caps.len() by {
+        assert(v_block_ok(p, p.blocks[b]));
+    }
+}
+
+/// Checks the rules of the effects checker on the mirror `p`. It accepts
+/// exactly the mirrors that keep the rules (`spec_eff_ok`).
 pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
     ensures
-        r is Ok ==> spec_eff_ok(p@),
+        r is Ok == spec_eff_ok(p@),
 {
     if p.main >= p.blocks.len() {
         return Err(EffError::Main);
@@ -1916,14 +2080,30 @@ pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
     if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() || ms.rups.is_some() || !ms.kept.is_empty() || !ms.stops.is_empty() || ms.near {
         return Err(EffError::Main);
     }
+    proof {
+        if spec_eff_ok(p@) {
+            lemma_rets_wf(p@);
+        }
+    }
     let mut b: usize = 0;
     while b < p.blocks.len()
         invariant
             b <= p.blocks.len(),
+            p.main < p.blocks.len(),
+            ms@ == p@.blocks[p.main as int].sig,
+            spec_eff_ok(p@) ==> v_rets_wf(p@),
             forall|b2: int| 0 <= b2 < b ==> #[trigger] v_block_ok(p@, p@.blocks[b2]),
         decreases p.blocks.len() - b,
     {
-        block_ok(p, b)?;
+        let r = block_ok(p, b);
+        if r.is_err() {
+            assert(!spec_eff_ok(p@)) by {
+                if spec_eff_ok(p@) {
+                    assert(v_block_ok(p@, p@.blocks[b as int]));
+                }
+            }
+            return r;
+        }
         b += 1;
     }
     Ok(())

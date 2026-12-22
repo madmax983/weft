@@ -767,7 +767,14 @@ impl Checker<'_> {
     /// only the module of the file, in the crate of the file. A spec
     /// function is open to all modules and to the link, so for its mutant it
     /// verifies the crate of the file and then the link.
-    fn check(&self, root: &Path, t: Target, file: &str, kind: FnKind, d: &Path) -> Result<End> {
+    fn check(
+        &self,
+        root: &Path,
+        t: Target,
+        at: (&str, FnKind, Option<&str>),
+        d: &Path,
+    ) -> Result<End> {
+        let (file, kind, func) = at;
         if t == Target::Lean {
             let got = sh::cmd(&self.exe)
                 .arg("lean-verify")
@@ -790,22 +797,16 @@ impl Checker<'_> {
             );
             return Ok(End::Killed("lean".to_owned()));
         }
-        let (name, crate_dir, lib) = match t {
-            Target::Verified => ("core", d.to_path_buf(), "crates/weft-verified/src/lib.rs"),
-            Target::Borrowing => ("borrowing", d.join("proofs/borrowing"), "src/lib.rs"),
-            Target::Effects => ("effects", d.join("proofs/effects"), "src/lib.rs"),
-            _ => ("link", d.join("proofs/link"), "src/lib.rs"),
+        let func = if kind == FnKind::Spec { func } else { None };
+        let users = Users {
+            krate: users_in(&d.join(t.dir()), t.dir(), func)?,
+            link: if t == Target::Link {
+                Vec::new()
+            } else {
+                users_in(&d.join(Target::Link.dir()), Target::Link.dir(), func)?
+            },
         };
-        let mut steps: Vec<(&str, PathBuf, &str, Vec<String>)> = Vec::new();
-        if let (FnKind::Exec, Some(m)) = (kind, module_of(t.dir(), file)) {
-            steps.push((name, crate_dir, lib, vec!["--verify-module".to_owned(), m]));
-        } else {
-            steps.push((name, crate_dir, lib, Vec::new()));
-            if t != Target::Link {
-                steps.push(("link", d.join("proofs/link"), "src/lib.rs", Vec::new()));
-            }
-        }
-        for (what, dir, lib, args) in steps {
+        for (what, dir, lib, args) in plan(t, file, kind, d, &users) {
             match self.verus_in(&dir, lib, &args)? {
                 Some(true) => return Ok(End::Killed(what.to_owned())),
                 Some(false) => {}
@@ -814,6 +815,111 @@ impl Checker<'_> {
         }
         Ok(End::Survived)
     }
+}
+
+/// One Verus run of a check: the name of the crate (for the report), the
+/// directory, the crate root and the arguments.
+type Step = (&'static str, PathBuf, &'static str, Vec<String>);
+
+/// The modules that read a spec function, other than its own module.
+#[derive(Default)]
+pub struct Users {
+    /// The modules of the crate of the target.
+    pub krate: Vec<String>,
+    /// The own modules of the link (empty for the target `link`).
+    pub link: Vec<String>,
+}
+
+/// The Verus runs that check a mutant of `file` (of target `t`, not Lean)
+/// in the copy `d`, in order. The first run that fails ends the check.
+///
+/// Verus verifies an exec function alone: a caller reads only its
+/// `ensures`. So a mutant of exec code needs only the module of its file.
+/// A spec function is open to all modules and to the link: its mutant
+/// needs the crate and then the link. But most proofs that read a spec
+/// function are in its own module or in the modules that name it
+/// (`users`), and an error there is also an error of the whole crate. So
+/// these modules go first: most mutants are killed there, in a part of the
+/// time of the whole crate. Only a mutant that passes them needs the whole
+/// crate and the whole link.
+fn plan(t: Target, file: &str, kind: FnKind, d: &Path, users: &Users) -> Vec<Step> {
+    let (name, crate_dir, lib) = match t {
+        Target::Verified => ("core", d.to_path_buf(), "crates/weft-verified/src/lib.rs"),
+        Target::Borrowing => ("borrowing", d.join("proofs/borrowing"), "src/lib.rs"),
+        Target::Effects => ("effects", d.join("proofs/effects"), "src/lib.rs"),
+        _ => ("link", d.join("proofs/link"), "src/lib.rs"),
+    };
+    let modules = |ms: Vec<String>| -> Vec<String> {
+        ms.into_iter()
+            .flat_map(|m| ["--verify-module".to_owned(), m])
+            .collect()
+    };
+    let own = module_of(t.dir(), file);
+    let mut steps: Vec<Step> = Vec::new();
+    if kind == FnKind::Exec {
+        if let Some(m) = own {
+            steps.push((name, crate_dir, lib, modules(vec![m])));
+            return steps;
+        }
+    }
+    let mut first: Vec<String> = own.into_iter().collect();
+    for m in &users.krate {
+        if !first.contains(m) {
+            first.push(m.clone());
+        }
+    }
+    if !first.is_empty() {
+        steps.push((name, crate_dir.clone(), lib, modules(first)));
+    }
+    let link = || (d.join("proofs/link"), "src/lib.rs");
+    if t != Target::Link && !users.link.is_empty() {
+        let (ld, ll) = link();
+        steps.push(("link", ld, ll, modules(users.link.clone())));
+    }
+    steps.push((name, crate_dir, lib, Vec::new()));
+    if t != Target::Link {
+        let (ld, ll) = link();
+        steps.push(("link", ld, ll, Vec::new()));
+    }
+    steps
+}
+
+/// The modules of the crate whose sources are in `src` (the directory
+/// `dir` of the root) that name `func` as a word. The files in
+/// subdirectories and the crate root are left out.
+fn users_in(src: &Path, dir: &str, func: Option<&str>) -> Result<Vec<String>> {
+    let Some(func) = func else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for e in std::fs::read_dir(src).with_context(|| format!("read {}", src.display()))? {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".rs") && e.path().is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    for name in names {
+        let text = fs::read_string(&src.join(&name))?;
+        if names_word(&text, func) {
+            if let Some(m) = module_of(dir, &format!("{dir}/{name}")) {
+                out.push(m);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `text` has `word` with no identifier character on each side.
+fn names_word(text: &str, word: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + word.len()..].chars().next();
+        !before.is_some_and(ident) && !after.is_some_and(ident)
+    })
 }
 
 /// The module path of `file` in the crate whose sources are in `dir`
@@ -855,6 +961,69 @@ pub struct RunOpts {
     pub seed: u64,
     /// Only the mutants with these names (all if empty).
     pub only: Vec<String>,
+    /// The count of mutants that run at the same time (at least 1). Each
+    /// one has its own copy of the sources.
+    pub jobs: usize,
+}
+
+/// The counts of a run.
+#[derive(Default)]
+struct Counts {
+    killed: usize,
+    survived: usize,
+    invalid: usize,
+    new: usize,
+}
+
+/// Runs one mutant of target `t` in the copy `d`, prints its end and adds
+/// it to `n`.
+fn run_one(
+    root: &Path,
+    check: &Checker<'_>,
+    t: Target,
+    (file, site): &(String, Site),
+    d: &Path,
+    ledger: &BTreeMap<String, String>,
+    n: &std::sync::Mutex<Counts>,
+) -> Result<()> {
+    if d.exists() {
+        std::fs::remove_dir_all(d)?;
+    }
+    copy_for(root, t, d)?;
+    let path = d.join(file);
+    let text = fs::read_string(&path)?;
+    let changed = apply(&text, site).with_context(|| format!("{}: no line {}", file, site.line))?;
+    std::fs::write(&path, changed).with_context(|| format!("write {}", path.display()))?;
+    let end = check.check(root, t, (file, site.kind, Some(&site.func)), d)?;
+    let line = format!("{}:{}", file, site.line);
+    let mut n = n.lock().map_err(|_| anyhow!("a job of the run failed"))?;
+    match end {
+        End::Killed(by) => {
+            n.killed += 1;
+            println!("{}: killed by {by} ({line})", site.id);
+        }
+        End::Invalid => {
+            n.invalid += 1;
+            println!("{}: invalid, does not compile ({line})", site.id);
+        }
+        End::Survived => {
+            n.survived += 1;
+            let known = ledger.get(&site.id);
+            if known.is_none() {
+                n.new += 1;
+            }
+            println!(
+                "{}: {} ({line}: `{}`)",
+                site.id,
+                known.map_or_else(
+                    || "SURVIVES (new)".to_owned(),
+                    |r| format!("survives, in the ledger: {r}")
+                ),
+                site.new.trim()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// `cargo xtask proof-mutants run`: runs the mutants and prints the kill
@@ -865,7 +1034,7 @@ pub fn run(root: &Path, check: &Checker<'_>, o: &RunOpts) -> Result<()> {
         .map(|e| (e.id, e.reason))
         .collect();
     let work = fs::temp_dir()?;
-    let (mut killed, mut survived, mut invalid, mut new) = (0usize, 0usize, 0usize, 0usize);
+    let counts = std::sync::Mutex::new(Counts::default());
     for &t in &o.targets {
         let all = target_sites(root, t)?;
         let picked: Vec<(String, Site)> = if o.only.is_empty() {
@@ -876,72 +1045,63 @@ pub fn run(root: &Path, check: &Checker<'_>, o: &RunOpts) -> Result<()> {
                 .collect()
         };
         println!("== {} ({} mutants)", t.dir(), picked.len());
-        let d = work.path().join("copy");
         // The base must verify: else each mutant would look killed.
         if !picked.is_empty() {
+            let d = work.path().join("base");
             copy_for(root, t, &d)?;
             let base = picked.first().map_or("", |(f, _)| f.as_str());
             ensure!(
-                check.check(root, t, base, FnKind::Spec, &d)? == End::Survived,
+                check.check(root, t, (base, FnKind::Spec, None), &d)? == End::Survived,
                 "the sources of {} do not verify with no change: fix that first",
                 t.dir()
             );
             std::fs::remove_dir_all(&d)?;
         }
-        for (file, site) in picked {
-            if d.exists() {
-                std::fs::remove_dir_all(&d)?;
+        let queue = std::sync::Mutex::new(picked.into_iter());
+        let next = || queue.lock().ok().and_then(|mut q| q.next());
+        let jobs = o.jobs.max(1);
+        std::thread::scope(|sc| -> Result<()> {
+            let handles: Vec<_> = (0..jobs)
+                .map(|k| {
+                    let d = work.path().join(format!("copy{k}"));
+                    let (next, ledger, counts) = (&next, &ledger, &counts);
+                    sc.spawn(move || -> Result<()> {
+                        while let Some(m) = next() {
+                            run_one(root, check, t, &m, &d, ledger, counts)?;
+                        }
+                        if d.exists() {
+                            std::fs::remove_dir_all(&d)?;
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join()
+                    .map_err(|_| anyhow!("a job of the run panicked"))??;
             }
-            copy_for(root, t, &d)?;
-            let path = d.join(&file);
-            let text = fs::read_string(&path)?;
-            let changed =
-                apply(&text, &site).with_context(|| format!("{}: no line {}", file, site.line))?;
-            std::fs::write(&path, changed).with_context(|| format!("write {}", path.display()))?;
-            let end = check.check(root, t, &file, site.kind, &d)?;
-            let line = format!("{}:{}", file, site.line);
-            match end {
-                End::Killed(by) => {
-                    killed += 1;
-                    println!("{}: killed by {by} ({line})", site.id);
-                }
-                End::Invalid => {
-                    invalid += 1;
-                    println!("{}: invalid, does not compile ({line})", site.id);
-                }
-                End::Survived => {
-                    survived += 1;
-                    let known = ledger.get(&site.id);
-                    if known.is_none() {
-                        new += 1;
-                    }
-                    println!(
-                        "{}: {} ({line}: `{}`)",
-                        site.id,
-                        known.map_or_else(
-                            || "SURVIVES (new)".to_owned(),
-                            |r| format!("survives, in the ledger: {r}")
-                        ),
-                        site.new.trim()
-                    );
-                }
-            }
-        }
+            Ok(())
+        })?;
     }
-    let valid = killed + survived;
+    let n = counts
+        .into_inner()
+        .map_err(|_| anyhow!("a job of the run failed"))?;
+    let valid = n.killed + n.survived;
     let rate = if valid == 0 {
         100.0
     } else {
         #[allow(clippy::cast_precision_loss)]
-        let r = killed as f64 * 100.0 / valid as f64;
+        let r = n.killed as f64 * 100.0 / valid as f64;
         r
     };
     println!(
-        "proof mutants: {killed} killed, {survived} survive ({new} not in the ledger), {invalid} invalid; kill rate {rate:.1} %"
+        "proof mutants: {} killed, {} survive ({} not in the ledger), {} invalid; kill rate {rate:.1} %",
+        n.killed, n.survived, n.new, n.invalid
     );
     ensure!(
-        new == 0,
-        "{new} mutants survive that the ledger does not explain"
+        n.new == 0,
+        "{} mutants survive that the ledger does not explain",
+        n.new
     );
     Ok(())
 }
@@ -1223,6 +1383,71 @@ end Weft
         for line in [4, 12, 13, 14] {
             assert!(ops_at(&s, line).is_empty(), "line {line}");
         }
+    }
+
+    #[test]
+    fn a_spec_mutant_checks_its_module_and_its_users_first() {
+        let d = Path::new("/c");
+        let none = Users::default();
+        let users = Users {
+            krate: vec!["safety".to_owned(), "near".to_owned()],
+            link: vec!["eff_link".to_owned()],
+        };
+        let runs = |t, f, k, u: &Users| -> Vec<(String, String)> {
+            plan(t, f, k, d, u)
+                .into_iter()
+                .map(|(n, _, _, a)| (n.to_owned(), a.join(" ")))
+                .collect()
+        };
+        let m = |n: &str, a: &str| (n.to_owned(), a.to_owned());
+        let f = "proofs/effects/src/near.rs";
+        assert_eq!(
+            runs(Target::Effects, f, FnKind::Exec, &users),
+            [m("effects", "--verify-module near")]
+        );
+        assert_eq!(
+            runs(Target::Effects, f, FnKind::Spec, &none),
+            [
+                m("effects", "--verify-module near"),
+                m("effects", ""),
+                m("link", "")
+            ]
+        );
+        assert_eq!(
+            runs(Target::Effects, f, FnKind::Spec, &users),
+            [
+                m("effects", "--verify-module near --verify-module safety"),
+                m("link", "--verify-module eff_link"),
+                m("effects", ""),
+                m("link", "")
+            ]
+        );
+        assert_eq!(
+            runs(
+                Target::Effects,
+                "proofs/effects/src/lib.rs",
+                FnKind::Spec,
+                &none
+            ),
+            [m("effects", ""), m("link", "")]
+        );
+        assert_eq!(
+            runs(
+                Target::Link,
+                "proofs/link/src/eff_link.rs",
+                FnKind::Spec,
+                &none
+            ),
+            [m("link", "--verify-module eff_link"), m("link", "")]
+        );
+    }
+
+    #[test]
+    fn a_user_names_the_function_as_a_word() {
+        assert!(names_word("a near_cap(b)", "near_cap"));
+        assert!(names_word("near_cap", "near_cap"));
+        assert!(!names_word("v_near_cap(b)", "near_cap"));
+        assert!(!names_word("near_caps", "near_cap"));
     }
 
     #[test]

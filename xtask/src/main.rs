@@ -170,6 +170,9 @@ enum ProofMutantsCmd {
         /// 1970, so that each week samples other mutants).
         #[arg(long)]
         seed: Option<u64>,
+        /// The count of mutants that run at the same time.
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
         #[command(flatten)]
         verus: VerusArgs,
         /// Only these mutants.
@@ -279,6 +282,7 @@ fn proof_mutants_cmd(root: &Path, cmd: ProofMutantsCmd) -> Result<()> {
             target,
             sample,
             seed,
+            jobs,
             verus,
             names,
         } => {
@@ -292,6 +296,7 @@ fn proof_mutants_cmd(root: &Path, cmd: ProofMutantsCmd) -> Result<()> {
                 sample,
                 seed: seed.unwrap_or_else(proof_mutants::week),
                 only: names,
+                jobs,
             };
             proof_mutants::run(root, &check, &opts)
         }
