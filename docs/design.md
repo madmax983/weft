@@ -432,6 +432,8 @@ Weft is built bottom-up: prove the core, then build the systems compiler, and on
 
 Phase 1 ends when the core calculus has a mechanized soundness proof and the production checker agrees with the Datalog rules. Phase 2 ends when a real HTTP service and its simulation tests run on `std.rt`. The GC tier waits until both gates pass.
 
+Verification for users (Track V, proposed) comes after gate 1a: contracts that are checked, explored in the simulator, mutation-tested and proved. Its contract design ends before the native compiler fixes its form of the IR. See `docs/adr/0021-built-in-verification.md` and `docs/plan/verification.md`.
+
 ## Open problems
 
 The biggest risk is soundness: group borrowing combined with effect footprints has no proof yet, and Phase 1 exists to settle it.

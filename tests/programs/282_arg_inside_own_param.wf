@@ -19,4 +19,17 @@ fn own_params(world: &World) / mut(world..) {
     two(world, &world.a[0], &world.b[1])
 }
 
+// `e` points into `world.a[]` on one path and into `world.b[]` on the other:
+// each place of the argument must be inside (`!arg_inside(P, I, A)` for each A).
+fn either_place(world: &World, c: bool) / mut(world..) {
+    let e = if c { &world.a[0] } else { &world.b[0] }
+    two(world, e, &world.b[1])   //~ W0203
+}
+
+// Clean: both places are inside `world.a[]`.
+fn both_places_inside(world: &World, c: bool) / mut(world..) {
+    let e = if c { &world.a[0] } else { &world.a[1] }
+    two(world, e, &world.b[1])
+}
+
 fn main() {}
