@@ -164,7 +164,8 @@ union. A caller with a smaller grant stays safe: a function that calls `/ net` c
 
 - **`foreign` is a new word for `authority`.** A dependency that declares an `extern fn`,
   or that uses Rust (ADR 0023), needs it. The checker cannot look inside such code, so the
-  grant means "I trust this code with everything". It also passes down, so the root sees
+  grant means "I trust this code with everything". The effects that it states still need
+  their own grants. It also passes down, so the root sees
   each package with foreign code. This closes hole 2 of the context.
 - **Only code that the project can reach needs a grant.** `performs` holds for the
   functions that the root can reach through calls, function values, handler clauses and

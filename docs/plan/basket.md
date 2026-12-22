@@ -1,6 +1,7 @@
 # Plan: `basket`
 
-Status: proposed (ADR 0024). Date: 2026-12-22. No stage has started.
+Status: proposed (ADR 0024). Date: 2026-12-22. Stage B0 is in PR #367. No other stage has
+started.
 
 ## 1. Stages
 
@@ -42,7 +43,7 @@ dependencies.
 | --- | --- | --- | --- |
 | 1 | The root uses `a`, and `a` has `[dependencies.b]` and calls `b.hi()` | W0101 in `a` | passes |
 | 2 | `extern fn send(s: String) / log` in a dependency, `authority = ["log"]` | passes | W0901: needs `foreign` |
-| 3 | The same `extern fn` with no row, or with `/ blocking` | W0901: needs `blocking` | W0901: needs `foreign` |
+| 3 | The same `extern fn` with no row, or with `/ blocking` | W0901: needs `blocking` | W0901: needs `blocking` and `foreign` |
 | 4 | An unused `pub fn b() / net {}`, `authority = []` | W0901 | passes |
 | 5 | A helper with `/ net` that only a `test` block of the dependency calls | W0901 | passes |
 | 6 | `pub fn run(x: u64) -> u64 / fail`, `authority = []` | W0901 | passes |
