@@ -149,8 +149,14 @@ theorem safe_rootOp_root (env : Env) (e : EffectId) (op : OpIdx) (vs : List Val)
 /-- The effect of a capability operand is unique. -/
 theorem capAt_unique {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e e' : EffectId}
     (h : CapAt tys bd i cap e) (h' : CapAt tys bd i cap e') : e = e' := by
-  rcases h with rfl | ⟨x, rfl, hk, -⟩ <;> rcases h' with h' | ⟨x', h', hk', -⟩
+  rcases h with rfl | ⟨x, rfl, hk, -⟩ | ⟨x, j, rfl, -, hk⟩ <;>
+    rcases h' with h' | ⟨x', h', hk', -⟩ | ⟨x', j', h', -, hk'⟩
   · cases h'; rfl
+  · cases h'
+  · cases h'
+  · cases h'
+  · cases h'; rw [hk] at hk'; cases hk'; rfl
+  · cases h'
   · cases h'
   · cases h'
   · cases h'; rw [hk] at hk'; cases hk'; rfl

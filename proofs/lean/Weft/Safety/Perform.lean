@@ -95,6 +95,66 @@ theorem run_perform_row (env : Env) (bd : Body) (s : State) (e : EffectId) (op :
   unfold execTerm
   simp only [run_bind, run_pure, performRest]
 
+/-- A `perform` through a capability field `env.j` of the environment local: the capability
+is the value of view cell `j` (a `Cap` capture). -/
+theorem run_perform_env (env : Env) (bd : Body) (s : State) (f : Frame) (x : LocalId) (j : Nat)
+    (caps : Array Addr) (op : OpIdx) (args : Array Operand) (dest : Place) (n : BlockId)
+    (u : Option BlockId) (e : EffectId) (id : Nat) (ht : TopIs s f) (hce : f.copyEnvs = [])
+    (hv : f.views.lookup x = some caps) (hj : j < caps.size)
+    (hw : s.heap[caps[j]]? = some (some (.cap e id))) :
+    StateT.run (ExceptT.run (execTerm env bd (.Perform (.Local ⟨x, #[.Field j]⟩) op args dest n u))) s =
+      StateT.run (ExceptT.run (args.toList.mapM readOperand >>= fun vs =>
+        performRest env e (some id) op vs dest n)) s := by
+  unfold execTerm
+  simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_view s f x caps j 99999 ht hce hv hj,
+    run_load s _ _ hw]
+  simp only [run_derefVal_cap, run_bind, run_pure, performRest, run_get]
+  rfl
+
+/-- The run of a `perform` up to its arguments: the load of the capability, if any. The
+init state after the capability operand is the init state before it. -/
+theorem perform_cap_run {tys : Tys} (env : Env) (bd : Body) (s : State) (f : Frame) (ws : List SFrame)
+    (cap : CapOperand) (op : OpIdx) (args : Array Operand) (dest : Place) (n : BlockId)
+    (u : Option BlockId) (e : EffectId) (c i : Cells) (hfr : s.frames = .code f :: ws)
+    (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f) (hcap : CapAt tys bd i cap e) :
+    ∃ via : Option Nat,
+      StateT.run (ExceptT.run (execTerm env bd (.Perform cap op args dest n u))) s =
+        StateT.run (ExceptT.run (args.toList.mapM readOperand >>= fun vs =>
+          performRest env e via op vs dest n)) s ∧
+      FrameInv tys bd s f c (i.run (capOps cap)) := by
+  rcases hcap with rfl | ⟨x, rfl, hkx, hix⟩ | ⟨x, j, rfl, hx, hkj⟩
+  · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
+  · obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
+      (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
+    rw [hkx] at hk0; cases hk0
+    obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
+      cases v <;> simp [ValOk] at hvk
+      rename_i e' id
+      exact ⟨id, by rw [hvk]⟩
+    exact ⟨some id, run_perform_term env bd s f ws x op args dest n u a e id hfr
+      (plain_of_inv hinv ha) hv, hinv⟩
+  · have hkb : envKindB tys bd j = some (.cap e) := by
+      unfold envCapB at hkj
+      split at hkj
+      · rename_i e' he; cases hkj; exact he
+      · cases hkj
+    obtain ⟨caps, hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.has x hx)
+    obtain ⟨hcsz, hval⟩ := hvw.vals x caps hcaps
+    have hj : j < caps.size := hcsz ▸ envKindB_lt hkb
+    obtain ⟨e1, hk1, hfv⟩ := hval j hj
+    rw [envFieldB_of_kindB hkb] at hk1; cases hk1
+    obtain ⟨w, hw, hwk⟩ := hfv
+    obtain ⟨id, rfl⟩ : ∃ id, w = .cap e id := by
+      cases w <;> simp [ValOk] at hwk
+      rename_i e' id
+      exact ⟨id, by rw [hwk]⟩
+    refine ⟨some id, run_perform_env env bd s f x j caps op args dest n u e id hinv.top
+      hinv.noEnv.1 hcaps hj hw, ?_⟩
+    have : i.run (capOps (.Local ⟨x, #[.Field j]⟩)) = i :=
+      run_usesOnly i _ (by intro o ho; simp [capOps, Place.readOps] at ho; exact ⟨x, ho⟩)
+    rw [this]; exact hinv
+
 /-- The rest of a `perform` has no UB when the `perform` from the state after the wait
 has no UB: the check of the mark of the capability faults or does nothing. -/
 theorem safe_performRest (env : Env) (e : EffectId) (viaCap : Option Nat) (op : OpIdx) (vs : List Val)
@@ -146,7 +206,8 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
     (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
-    (hch : f.chain = false) (blk : Block) (cap : CapOperand) (op : OpIdx) (args : Array Operand)
+    (hch : f.chain = false) (hvw : ViewVals tys bd s f) (blk : Block) (cap : CapOperand) (op : OpIdx)
+    (args : Array Operand)
     (dest : Place) (n : BlockId) (u : Option BlockId) (i0' : Cells) (e : EffectId) (d : EffectDecl)
     (hblk : bd.blocks[f.block]? = some blk) (hst : f.stmt = blk.stmts.size)
     (hkd : blk.term.kind = .Perform cap op args dest n u)
@@ -182,18 +243,7 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
           performRest env e via op vs ⟨l, #[]⟩ n)) s ∧
       FrameInv tys bd s f (c0.run (stmtsOps bd blk blk.stmts.size))
         ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) := by
-    rcases hcap with rfl | ⟨x, rfl, hkx, hix⟩
-    · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
-    obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
-      (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
-    rw [hkx] at hk0; cases hk0
-    obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
-      cases v <;> simp [ValOk] at hvk
-      rename_i e' id
-      exact ⟨id, by rw [hvk]⟩
-    exact ⟨some id, run_perform_term env bd s f ws x op args ⟨l, #[]⟩ n u a e id hfr
-      (plain_of_inv hinv ha) hv, hinv⟩
+    exact perform_cap_run env bd s f ws cap op args ⟨l, #[]⟩ n u e _ _ hfr hinv hvw hcap
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
   refine (safe_congr _ _ s _ hrun).mpr ?_
@@ -249,7 +299,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
       rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry ?_
-  exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch blk cap op args
+  exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
     dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo
     (fun g hn => findH_noHandler hc e op g hn) t ht) fun _ _ h => h.1
 
@@ -345,7 +395,7 @@ theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact h.2 cap op args dest n u hkd
   have hpre := entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
     rw [hkd] at hk'; cases hk'
-  have hstep := root_frame env tys B ann hP s f ws bd hfr hB hb hat hch blk cap op args dest n u
+  have hstep := root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args dest n u
     i0 e d hblk hst hkd hi0 hcap hdR hRo
     (fun g' hn => by
       rw [hws, hhe]
@@ -501,18 +551,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           performRest env e via op vs dest n)) s ∧
       FrameInv tys bd s f (c0.run (stmtsOps bd blk blk.stmts.size))
         ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) := by
-    rcases hcap with rfl | ⟨x, rfl, hkx, hix⟩
-    · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
-    obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
-      (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
-    rw [hkx] at hk0; cases hk0
-    obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
-      cases v <;> simp [ValOk] at hvk
-      rename_i e' id
-      exact ⟨id, by rw [hvk]⟩
-    exact ⟨some id, run_perform_term env bd s f ws x op args dest n u a e id hfr
-      (plain_of_inv hinv ha) hv, hinv⟩
+    exact perform_cap_run env bd s f ws cap op args dest n u e _ _ hfr hinv hvw.vals hcap
   have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
     rintro a (⟨w, hw, y, hy⟩ | ⟨w, hw, y, hy⟩)
     · rw [hfr] at hw

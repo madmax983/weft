@@ -490,3 +490,5 @@ Weft.Safety.enqKey_lt
 Weft.Safety.run_simOf
 Weft.Safety.spawn_key
 Weft.Safety.simB_sound
+Weft.Safety.perform_cap_run
+Weft.Safety.run_perform_env

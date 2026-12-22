@@ -206,8 +206,16 @@ def capOps : CapOperand → List CellOp
   | .Local p => p.readOps
   | .Row _ => []
 
+/-- The effect of a capability field `j` of the environment of a closure body (a `Cap`
+capture, step K3). -/
+def envCapB (tys : Tys) (bd : Body) (j : Nat) : Option EffectId :=
+  match envKindB tys bd j with
+  | some (.cap e) => some e
+  | _ => none
+
 /-- The effect of the capability operand of a `perform` of the fragment in init state
-`i` (M9 step B.2): an effect row, or a whole capability local with a value. -/
+`i` (M9 step B.2): an effect row, a whole capability local with a value, or a capability
+field `env.j` of the environment local (a captured capability). -/
 def capEff (tys : Tys) (bd : Body) (i : Cells) : CapOperand → Option EffectId
   | .Row e => some e
   | .Local ⟨x, px⟩ =>
@@ -215,12 +223,18 @@ def capEff (tys : Tys) (bd : Body) (i : Cells) : CapOperand → Option EffectId
       match kindOf tys bd x with
       | some (.cap e) => some e
       | _ => none
+    else if isEnvL bd x then
+      match px.toList with
+      | [.Field j] => envCapB tys bd j
+      | _ => none
     else none
 
-/-- The capability operand `cap` gives the effect `e`: it is the effect row `e`, or a
-whole capability local of the effect `e` with a value. -/
+/-- The capability operand `cap` gives the effect `e`: it is the effect row `e`, a whole
+capability local of the effect `e` with a value, or a capability field of the effect `e`
+of the environment local. -/
 def CapAt (tys : Tys) (bd : Body) (i : Cells) (cap : CapOperand) (e : EffectId) : Prop :=
-  cap = .Row e ∨ ∃ x, cap = .Local ⟨x, #[]⟩ ∧ kindOf tys bd x = some (.cap e) ∧ i.has x = true
+  cap = .Row e ∨ (∃ x, cap = .Local ⟨x, #[]⟩ ∧ kindOf tys bd x = some (.cap e) ∧ i.has x = true) ∨
+    ∃ x j, cap = .Local ⟨x, #[.Field j]⟩ ∧ isEnvL bd x = true ∧ envCapB tys bd j = some e
 
 theorem capEff_sound {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e : EffectId}
     (h : capEff tys bd i cap = some e) : CapAt tys bd i cap e := by
@@ -238,9 +252,19 @@ theorem capEff_sound {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e :
       · rename_i e' hk
         simp only [Option.some.injEq] at h
         subst h
-        exact .inr ⟨x, rfl, hk, hx⟩
+        exact .inr (.inl ⟨x, rfl, hk, hx⟩)
       · cases h
-    · cases h
+    · split at h
+      · rename_i hx
+        split at h
+        · rename_i j hp
+          have hp' : px = #[.Field j] := by
+            have := congrArg List.toArray hp
+            simpa using this
+          subst hp'
+          exact .inr (.inr ⟨x, j, rfl, hx, h⟩)
+        · cases h
+      · cases h
 
 /-- A call of the fragment in init state `i`: a call of a function item, or of the value
 of a whole function local with a value (M7 part 1), with arguments of the fragment,

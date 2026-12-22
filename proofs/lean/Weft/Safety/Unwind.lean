@@ -315,6 +315,10 @@ def capE (tys : Tys) (bd : Body) : CapOperand → Option EffectId
       match kindOf tys bd x with
       | some (.cap e) => some e
       | _ => none
+    else if isEnvL bd x then
+      match px.toList with
+      | [.Field j] => envCapB tys bd j
+      | _ => none
     else none
 
 /-- A `perform` of a standard effect that is not `Fail` (U5f.6a): in a body of `B` the root

@@ -3193,6 +3193,17 @@ has `pre = true` (a pad goes on only after the first step of the unwinding), so 
 needs no change for them. The next stage is the `perform` through a capability that a
 closure captures (about 7 bodies).
 
+**As built (captured capability, 2026-12-22).** A `perform` can go through a capability
+field `env.j` of the environment local of a closure body (a `Cap` capture). `CapAt` has a
+3rd case, `capEff` and `capE` read the effect of the field (`envCapB`), and
+`perform_cap_run` loads the capability from view cell `j` (`ViewVals`,
+`run_perform_env`). `root_frame` takes the `ViewVals` of the frame. Mutations `mvi` (the
+check reads field 0) and `mvj` (the field is not of the environment local). Yield: 832
+bodies in the scalar fragment (was 816) and 580 in the program fragment (was 578). The
+`spawn` bodies of these closures now stop at "spawn: env (captures)" (9): a `spawn` takes
+only a closure with no capture. The next stage is a `spawn` of a closure whose captures
+are all `Cap` captures.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

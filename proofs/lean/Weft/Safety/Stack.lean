@@ -4868,9 +4868,10 @@ theorem not_leaf_of_term {env : Env} {b : BodyId} {bd : Body} {j : Nat} {blk : B
 /-- The effect of a capability operand with a value is its effect from the types. -/
 theorem capE_of_capAt {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e : EffectId}
     (h : CapAt tys bd i cap e) : capE tys bd cap = some e := by
-  rcases h with rfl | ⟨x, rfl, hk, -⟩
+  rcases h with rfl | ⟨x, rfl, hk, -⟩ | ⟨x, j, rfl, hx, hk⟩
   · rfl
   · simp [capE, hk]
+  · simp [capE, hx, hk]
 
 /-- A `perform` of `Fail` is not a terminator of an `on abort` function (U5f.6a). -/
 theorem not_onAbT_fail {env : Env} {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand}
