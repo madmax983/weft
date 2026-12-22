@@ -3160,6 +3160,55 @@ Steps:
    (the virtual state then has `UnwF`).
 4. Mutations, yield (target 565), docs.
 
+**Pause of U5g.6 (2026-12-22).** Step U5g.6a is in progress: `UnwCtx` (nested unwindings
+of any depth) compiles in `UnwindInv.lean`. The on-abort functions, the case `.unwind`
+of `Chain`, the one-level view `flatU` and the shape lemmas of the scheduler still take
+the depth 1 only. The 3 bodies of `clause_abort.wf` need on abort at depth 2. That is
+several days of work for 3 bodies, so stage S (below) comes first. The work in progress
+is in the project files (`track-m/u5g6a-nested-unw-wip.patch`).
+
+### 4.4s Plan: `sim.run` (stage S)
+
+A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
+578 programs (16 bodies more than 562), in 6 programs: `sim_workers.wf`,
+`sim_run.wf` (IR golden), `sim_tasks.wf`, `sim_lexical.wf`, `sim.wf` and
+`timeout_advance.wf`. The bodies spawn tasks in the simulation, sleep, read
+`Clock.now`, and run a simulation in a spawned task. Two simulations can run at one time.
+
+The machine: `sim.run(seed, workers, body)` pushes a new record on `sims` (empty queues,
+one queue for each worker, 1 to 1024), sets `simWorker := 0` on the current task, and
+pushes `.sim si outer` and the code frame of the body. A return through the mark pops it
+and sets back `simWorker := outer` (`deliver`). An unwinding does the same
+(`unwindFrame`). A task is in a simulation when a `.sim si` frame is on its stack, or
+when its record has `sim = some si` (a task that a body in the simulation spawns).
+`enqueue` puts a task of a simulation in a queue of that simulation. `pick` chooses
+among the global queues and each simulation that has a ready task, and then a queue of
+that simulation by its own seed. `schedRound` takes the head off that queue.
+
+Today `SchedN` has `sims = #[]`, `TaskOkN` has `t.sim = none`, the lemmas of `enqueue`
+take `simIn (StackOf s j) = none`, and `Chain` has no case for a `.sim` frame.
+
+Steps:
+1. S1, the queues of the simulations (no change of the machine). `qAll` holds the
+   entries of the global queues and of the queues of each simulation. `SchedN.sims`
+   becomes `SimsOk`: each simulation has at least one queue. Each task names only
+   simulations that exist: `t.sim = some si → si < sims.size`, and the same for the
+   `.sim` frames of its stack (`SimIds`). `run_enqueue` takes the simulation case:
+   the task goes into a queue of the simulation, and `QInv` stays. `pick_safe` and the
+   removal of the head take the simulation case. A step keeps `SimsOk` and `SimIds`
+   when it keeps `sims` or only adds records with queues.
+2. S2, the frame. `Chain` gets the case `.sim si outer :: .code g` (like the timeout
+   mark: `g` waits for the result at the call of `sim.run`, `si < sims.size`). The
+   steps: the call (`stack_sim`), the return through the mark (`stack_sim_ret`), and the
+   unwinding through the mark. The outcome of the call and of the return changes the
+   task record (`simWorker`) and `sims` (a new record): a new outcome `SimStep`, which
+   the scheduler takes like `TimerAdd`.
+3. S3, the tasks of a simulation: `spawnTask` sets `sim := simOf parent`; the root
+   handler of `Clock.now` reads the start of the simulation.
+4. S4, the check: `ProgFrag.call` gets a 4th case `SimCall` (constant `Int` seed and
+   workers, a closure of the fragment with no parameters, like `TimeoutCall` without
+   `TmOk`); `simB`, `simB_sound`; mutations; yield (target 578); docs.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
