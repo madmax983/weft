@@ -3374,6 +3374,32 @@ clause must keep the cells of the template, and the template must again give a
   its template is of the flat kind (a Bool check over the handled bodies and the
   bodies that can perform the operation), mutations, yield, docs.
 
+**Refined design (2026-12-22, after MM1 part 1).**
+
+- The yield of the trial (+16) comes from 5 programs: `multi_choose.wf` (4),
+  `17_multi.wf` (2), `timeout_continuation.wf` (5, a template with a timeout mark),
+  `multi_closure_caps.wf` (3) and `multi_nested_drop.wf` (2). A first cut with flat
+  templates gets about 4 of them. The infrastructure is the same for all.
+- MM1 part 1 (done): `contFrames` has the frames of fresh records only.
+  `taskFrames` also has the frames of the other records (the templates), so
+  `Others` and `OthersKept` cover the template cells, and `BgKeep` keeps the
+  templates.
+- A template with a lent cell (a handled body with an upvar) breaks `Others`: the lent
+  cell is a cell of a live frame. A later step gives `taskFrames` only the own part of
+  a template frame.
+- `Settled r` replaces the facts of `NoFresh` for one record: not fresh, and no
+  frames (with `multi = false` or state `dropped`), or `multi` with a template of
+  the shape `.code f0 :: (Q ++ [.handle i c o])` (code frames in `Q`). `NoFresh`,
+  `ClauseDone` and the other records of `FreshInv` use `Settled`. These facts read
+  only the record, so `ContsSame` keeps them.
+- `TemplsOk s` is a separate invariant: each template has the facts of a parked
+  continuation (`Parked` of `f0`, the chain of `Q`, the static facts of the mark),
+  read in a state with the template as its frames. A step keeps it with
+  `OthersKept` and `BgKeep` (the cells of a template are cells of another task).
+- Bottom-up order: the machine lemmas first (`run_copyFrames` of a flat template,
+  `run_dropFrames` of a template), then the transport of `FrameInv` to a copy (new
+  cells with the same values and flags), then the change of the definitions.
+
 Not in the first cut: templates with upvar locals (lent cells), `Vec` buffers,
 closures, nested handler marks, clause marks and timeout marks
 (`multi_clause_caps.wf`, `multi_closure_caps.wf`, `multi_nested_drop.wf`,
