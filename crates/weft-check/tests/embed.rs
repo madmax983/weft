@@ -5150,3 +5150,154 @@ fn reread(st: &Stats) / mut(st), async {{
         Some("closure values of one family with other captures")
     );
 }
+
+/// The mirror, the `rc` table, the fact graph and the map of the body of
+/// component `name` of `src`, or the reason when the body is out.
+fn one_mirror(
+    src: &str,
+    name: &str,
+) -> Result<(EmbedBody, EmbedRc, FactGraph, Refinement), &'static str> {
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == name)
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.into_iter().next().expect("a body");
+    let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+    let rc = one.rc;
+    one.mirror.map(|m| (m, rc, graph, r))
+}
+
+/// A write into the payload of an enum value and borrows into the object
+/// of an `Rc` handle (`docs/plan/core-ir.md` 6, "Writes into a variant
+/// payload and results through an `Rc` handle as built").
+///
+/// - `payload`: `o.Some[0] = 7` while `r = &o.Some[0]` lives. The start
+///   `Live(t)` of the temporary of the value binds the `N` variable of the
+///   variant step as a borrow of the variant place `o.Some`, and a new node
+///   right before it starts `t`. Mutation: with no borrow there, the write
+///   uses an unbound reference, and the check fails.
+/// - `result`: `r = first(&a.items)` for an `Rc` handle `a`. The result has
+///   the handle place `a.*` and a group of the object: the `Ret` node is a
+///   borrow through the handle. Mutation: with no entry in the `rc` table,
+///   the node borrows from a group root, and `rc_ok` fails.
+/// - `whole`: `pr = &a.items`, then `r = &pr[0]`. The child groups of the
+///   handle place and of the object have different labels, so no `Child`
+///   of `pr` fits: the node is a borrow through the handle too. The same
+///   mutation.
+/// - Each bad case (a new value of the owner before the read of `r`) is
+///   W0301, and its mirror does not accept.
+#[test]
+fn a_write_into_a_payload_and_a_borrow_into_an_rc_object_are_in_the_fragment() {
+    let src = "struct Cell2 { items: Vec<u64>, n: u64 }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn mkrc() -> Rc<Cell2> { Rc.new(Cell2 { items: [1, 2], n: 4 }) }
+fn payload(c: bool) {
+    let o = Some([1, 2])
+    let r = &o.Some[0]
+    if c { o.Some[0] = 7 }
+    print(r)
+}
+fn result() {
+    let a = mkrc()
+    let r = first(&a.items)
+    a.n = 5
+    print(r)
+}
+fn whole() {
+    let a = mkrc()
+    let pr = &a.items
+    let r = &pr[0]
+    print(r)
+}
+fn main() { payload(true); result(); whole() }
+";
+    for name in ["payload", "result", "whole"] {
+        let (m, rc, graph, r) =
+            one_mirror(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        assert!(rc_ok(&m, &rc), "{name}: B1rc holds");
+    }
+    // Mutation of `payload`: each borrow of the variant place in turn is a
+    // `Nop`. One of them is the binding at `Live(t)`, which the write uses.
+    let (m, _, _, _) = one_mirror(src, "payload").expect("in");
+    let borrows: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| {
+            matches!(
+                m.nodes[n].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            )
+        })
+        .collect();
+    assert!(
+        borrows.iter().all(|&n| {
+            let mut bad = one_mirror(src, "payload").expect("in").0;
+            bad.nodes[n].instr = EmbedInstr::Nop;
+            !embed_errors(&bad).is_empty() || !accepts(&bad)
+        }),
+        "a borrow of the variant place that the mirror does not need"
+    );
+    // Mutation of `result` and `whole`: no borrow through a handle.
+    for name in ["result", "whole"] {
+        let (m, mut rc, _, _) = one_mirror(src, name).expect("in");
+        assert!(rc.through.iter().any(Option::is_some), "{name}");
+        for t in &mut rc.through {
+            *t = None;
+        }
+        assert!(!rc_ok(&m, &rc), "{name}: a borrow from a group root");
+    }
+    // The bad cases: a new value of the owner while `r` lives.
+    let bad = "struct Cell2 { items: Vec<u64>, n: u64 }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn mkrc() -> Rc<Cell2> { Rc.new(Cell2 { items: [1, 2], n: 4 }) }
+fn payload(c: bool) {
+    let o = Some([1, 2])
+    let r = &o.Some[0]
+    if c { o.Some = [5, 6] }
+    print(r)
+}
+fn result() {
+    let a = mkrc()
+    let r = first(&a.items)
+    a = mkrc()
+    print(r)
+}
+fn whole() {
+    let a = mkrc()
+    let pr = &a.items
+    let r = &pr[0]
+    a.items = [3]
+    print(r)
+}
+fn main() { payload(true); result(); whole() }
+";
+    let (_, codes) = mirrors_of(bad);
+    assert_eq!(
+        codes.iter().filter(|c| *c == "W0301").count(),
+        3,
+        "{codes:?}"
+    );
+    for name in ["payload", "result", "whole"] {
+        if let Ok((m, rc, _, _)) = one_mirror(bad, name) {
+            assert!(
+                !embed_errors(&m).is_empty() || !accepts(&m) || !rc_ok(&m, &rc),
+                "{name}: the bad mirror holds"
+            );
+        }
+    }
+}

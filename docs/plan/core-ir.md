@@ -17972,6 +17972,57 @@ with no version, 35 closures that capture a reference with more places
 and 28 values that a local handler spares. These need more proof models.
 No rule of `spec/weft.dl` changes. No Verus change.
 
+### Writes into a variant payload and results through an `Rc` handle as built (track P)
+
+The first two buckets of the proof gap of `ref_values.rs` were glue gaps,
+not gaps of the models. The fix is in `factgen/embed.rs` only. No model
+change, no new theorem, no Verus change. The checker verdicts do not
+change: 0 holes, 0 failures of the fact oracle, 3969 false positives, as
+before.
+
+- A write into the payload of an enum value (`o.Some[0] = 7`, 246
+  bodies, "a kill that is not a binding or the end of a version"). The
+  value of the write starts with a temporary `t`, and `Live(t)` binds the
+  `N` variable of the variant step of the target as a borrow of the
+  variant place `o.Some` (`templates::live`). The mirror had no binding
+  for that kill. Now `statement_binding` reads `Live(t)` as the borrow
+  `&o.Some`, as it reads the test of a variant (`view.named`). The node
+  is the borrow, and a new node right before it starts `t`
+  (`live_allocs`), so the locals agree at each join.
+- A reference into an `Rc` object from a call, a `resume` or a closure
+  (`first(&a.items)`, 134 bodies, "a borrow through an `Rc` handle that
+  B1rc does not cover"). The result has two groups: the handle place
+  `a.*` and a group of the object. `fresh_results` made a choice of two
+  borrows, and the borrow of the object group named a group root, which
+  B1rc forbids. Now a result with exactly these two groups is one
+  `BorrowPath` of the object group through the handle (`rc_result`), with
+  its row in the `rc` table, and the handle must be live at the `Ret`
+  node (`handle_nodes`).
+- A borrow through a reference into an `Rc` object (`pr = &a.items`, then
+  `r = &pr[0]`, 52 bodies of "no version fits the binding"). The child
+  groups of the handle place and of the object have different labels, so
+  no `Child` of `pr` fits. Now `rc_via_ref` makes it a `BorrowPath` of the
+  object group through the handle, as for `&(*h).rest`. While `pr` is
+  valid the handle holds the object that `pr` points into, and the node
+  still uses `pr`. The handle must be live at the node (`handle_nodes`).
+
+Each mirror must still pass `embed_errors`, `accepts`, `rc_ok`,
+`rc_moves_ok` and `refines`, so a wrong encoding puts the body out of the
+fragment, never into a wrong proof.
+
+Test: `a_write_into_a_payload_and_a_borrow_into_an_rc_object_are_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no borrow at
+`Live(t)`, the mirror of the payload write fails; with no row in the
+`rc` table, `rc_ok` fails for the two `Rc` forms. The bad twins (a new
+value of the owner while `r` lives) are W0301.
+
+The proof gap of `ref_values.rs` goes from 551 to 119 bodies
+(`GAP_BODIES`): 56 "no version fits the binding" (a new value of a
+captured `r` in a closure or in a clause), 34 "a closure value that
+captures a reference with more places", 28 "a value that a local handler
+spares" and 1 "a change of a place with no reference to it". No body
+enters the gap. These need more proof models.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
