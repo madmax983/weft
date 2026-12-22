@@ -399,7 +399,8 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hstep, hpre⟩ : Safe (step env) s (fun _ s' =>
       ((∃ g', At env tys bd (ann f.body).1 (ann f.body).2 s' g' ∧ NewCells f g' s ∧
         g'.body = f.body ∧ g'.chain = f.chain ∧ Moved bd f g' ∧
-        ((∃ P, P g'.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd)) ∧
+        ((∃ P, P g'.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
+        f.block < g'.block) ∧
         FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') ∧ s'.flow = s.flow) ∧
       (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) := by
     rcases hrT with hrT | hj
@@ -432,7 +433,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine ⟨safe_mono _ s _ _ (jump_at (O := (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)) env tys bd _ _ s f hfrag
         hat blk hblk hst hj fun m hm => (hjn m hm).1) fun _ s' h => ?_, ?_⟩
       · obtain ⟨⟨⟨g', h1, h2, h3, h4, h5, h6⟩, hf⟩, hfl⟩ := h
-        exact ⟨⟨⟨g', h1, h2, h3, h4, h5, (hjn _ h6).2⟩, hf⟩, hfl⟩
+        exact ⟨⟨⟨g', h1, h2, h3, h4, h5, (hjn _ h6).2, (hjn _ h6).1⟩, hf⟩, hfl⟩
       · exact entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
           rcases hj with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> simp [h] at hk'
     obtain ⟨cap, op, args, dest, n, u, e, d, hkd, hce, hdR, hstd, hnF, hnoh⟩ := hrT
@@ -478,9 +479,9 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
       t ht
     refine ⟨safe_mono _ s _ _ hstep fun _ s' h => ?_, hpre⟩
     obtain ⟨⟨⟨g', h1, h2, h3, h4, h5, h6⟩, hf⟩, hfl⟩ := h
-    exact ⟨⟨⟨g', h1, h2, h3, h4, h5, by rw [h6]; exact hnext⟩, hf⟩, hfl hfw⟩
+    exact ⟨⟨⟨g', h1, h2, h3, h4, h5, by rw [h6]; exact hnext, by rw [h6]; exact hfw⟩, hf⟩, hfl hfw⟩
   refine safe_mono _ s _ _ hstep ?_
-  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hnext⟩, hftP⟩, hfl⟩
+  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hnext, hgblt⟩, hftP⟩, hfl⟩
   have hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s' :=
     ⟨hftP.1, hftP.2.1, hftP.2.2.1, ⟨hftP.2.2.2.1.1, hfl, hftP.2.2.2.1.2.2⟩, hftP.2.2.2.2⟩
   -- The frames below the clause frame and the parked frames.
@@ -577,7 +578,8 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgv.2.1.trans hfo, ?_, hnext.imp (fun ⟨P, hp, hpr⟩ => ⟨P, hp, by rw [hgb]; exact hpr⟩) id,
     hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
-    hgb ▸ hcl0⟩
+    hgb ▸ hcl0.1, hcl0.2.1,
+    fun hl => absurd (hl.1.trans hl.2.1) (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hgblt))⟩
   · -- `PreMove`: the frame goes to the next block, which is not the entry block.
     rcases hpre with h | h
     · rcases hgv.2.2.2.1 with h' | ⟨blk2, hblk2, hs2⟩
@@ -767,15 +769,15 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hSS : ∀ a, IsCell S a → IsCell s1 a := fun a h =>
       h21 a (by rw [← hSd] at h; exact isCell_performState h)
     have hkS : s2.conts.size < S.conts.size := by rw [← hSd]; simp [performState]
-    obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs _ _ cl.body cbb kl o' vs
+    obtain ⟨E1, E2, E3, E4, E5, E6, E7⟩ := clause_entry env tys S g fs _ _ cl.body cbb kl o' vs
       s2.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
       (by rw [hSk, hSh]; exact hinv1.ksz)
       (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by apply linsUp_of_eq; rw [hSl])
         (Nat.le_of_lt (by rw [← hSd, ← hs2]; simp [performState])))
       (loose_flat S vs hflat) (fun a h => hSh ▸ hlt1 a (hSS a h)) hkS
-    generalize hk : s2.conts.size = k at E1 E2 E3 E4 E5 E6 hkS ⊢
-    generalize hR : clauseState S g fs cl.body cbb kl o' vs k = R at E1 E2 E3 E4 E5 E6 ⊢
-    generalize hG : cFrame cl.body cbb o' kl (argCells cbb vs S) = G at E1 E4
+    generalize hk : s2.conts.size = k at E1 E2 E3 E4 E5 E6 E7 hkS ⊢
+    generalize hR : clauseState S g fs cl.body cbb kl o' vs k = R at E1 E2 E3 E4 E5 E6 E7 ⊢
+    generalize hG : cFrame cl.body cbb o' kl (argCells cbb vs S) = G at E1 E4 E7
     have hRf : R.frames = .code G :: .clause k :: .code g :: fs := by rw [← hR, ← hG]; rfl
     have hGb : G.body = cl.body := by rw [← hG]; rfl
     have hGh : G.henv = o' := by rw [← hG]; rfl
@@ -955,7 +957,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             by rw [hGb]; exact hpr⟩
         · exact .inr h), ?_,
       hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
-      ⟨cl, hcm, hGb.symm⟩, hQu⟩, ?_⟩, hOS⟩
+      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7⟩, ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
@@ -1155,13 +1157,13 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun a h => .inl (hSS a h)) (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
     (Nat.le_of_lt (by rw [hSn]; simp))
   have hkS : s.conts.size < S.conts.size := by rw [hSn]; simp
-  obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs' _ _ cl.body cbb kl o'
+  obtain ⟨E1, E2, E3, E4, E5, E6, E7⟩ := clause_entry env tys S g fs' _ _ cl.body cbb kl o'
     [.str "timeout"] s.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
     (by rw [hSk, hSh]; exact hks) hownS (loose_flat S _ hflat)
     (fun a h => hSh ▸ hlt0 a (hSS a h)) hkS
   generalize hR : clauseState S g fs' cl.body cbb kl o' [.str "timeout"] s.conts.size = R
-    at hrun E1 E2 E3 E4 E5 E6
-  generalize hG : cFrame cl.body cbb o' kl (argCells cbb [.str "timeout"] S) = G at E1 E4
+    at hrun E1 E2 E3 E4 E5 E6 E7
+  generalize hG : cFrame cl.body cbb o' kl (argCells cbb [.str "timeout"] S) = G at E1 E4 E7
   have hRf : R.frames = .code G :: .clause s.conts.size :: .code g :: fs' := by
     rw [← hR, ← hG]; rfl
   have hGb : G.body = cl.body := by rw [← hG]; rfl
@@ -1268,7 +1270,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
       by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl,
       hcfR, ?_, .inr ⟨⟨bT, ?_⟩, hat, hra⟩, ?_,
-      ⟨cl, hcm, hGb.symm⟩, hQu⟩,
+      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7⟩,
       ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]

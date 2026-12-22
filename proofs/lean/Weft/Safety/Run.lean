@@ -22,7 +22,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := h
+    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
@@ -44,7 +44,9 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hra, hwg',
     hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
-    hoth', hpk', hcq', hcl0⟩
+    hoth', hpk', hcq', hcl0, hQu, fun hl => by
+      obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc hl
+      exact ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩⟩
 
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}

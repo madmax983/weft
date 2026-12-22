@@ -291,6 +291,12 @@ def clauseState (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) (cb : Bo
   { allocState (allocState P.2 .moved) (.kont k) with
     frames := .code (cFrame b cb henv kl P) :: .clause k :: .code g :: fs }
 
+/-- The cell of the continuation local of body `bd` in frame `f` holds the continuation
+`k` (U5g.7 part 3). -/
+def KontCell (bd : Body) (s : State) (f : Frame) (k : Nat) : Prop :=
+  ∃ (kl : LocalId) (t : Bool) (a : Addr), bd.kont = some (kl, t) ∧
+    f.cells[kl]? = some (some a) ∧ s.heap[a]? = some (some (.kont k))
+
 /-- The entry of a clause body gives its frame the frame invariant with the cells and
 the values at the entry (`cEntryC`, `cEntryI`); only new cells are its cells, and the
 old cells keep their values. -/
@@ -309,7 +315,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     (∀ a : Addr, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧ R.kept.getD a false = s.kept.getD a false ∧
       R.capture.getD a false = s.capture.getD a false) ∧
     (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) ∧
-    R.lins = s.lins ∧ R.conts = s.conts := by
+    R.lins = s.lins ∧ R.conts = s.conts ∧ KontCell cb R G k := by
   intro R G
   have he := clause_entryOk hok
   have hw := withTop_same s g fs dest next hfr hp
@@ -363,7 +369,11 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
       R.capture = S.capture.push false := by
     rw [hS']; exact ⟨rfl, rfl, rfl⟩
   refine ⟨by rw [eR, eG]; exact M, by rw [hRS.1]; simp; omega, fun a ha => ?_,
-    fun l a hl => ?_, ?_, ?_⟩
+    fun l a hl => ?_, ?_, ?_, ?_⟩
+  rotate_right
+  · obtain ⟨t, ht⟩ := hok.kont
+    refine ⟨kl, t, S.heap.size, ht, by rw [eG]; exact hcell, ?_⟩
+    rw [hRS.1]; simp [Array.getElem?_push]
   · obtain ⟨e1, e2, e3⟩ := h4 a ha
     have haS : a < S.heap.size := Nat.lt_of_lt_of_le ha h3
     refine ⟨by rw [hRS.1, ← e1]; simp [Array.getElem?_push, Nat.ne_of_lt haS], ?_, ?_⟩
