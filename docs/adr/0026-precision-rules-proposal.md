@@ -1,4 +1,4 @@
-# ADR 0021: Four new rules for precision (proposal)
+# ADR 0026: Four new rules for precision (proposal)
 
 Status: Proposed. Date: 2026-12-22. Decider: Mark.
 
