@@ -505,3 +505,11 @@ Weft.Safety.clausesB_sound
 Weft.Safety.clauseOkB_sound
 Weft.Safety.handledB_sound
 Weft.Safety.tmClauseB_sound
+Weft.Safety.sleep_fresh_pre
+Weft.Safety.sleep_fresh_step
+Weft.Safety.sleep_wakeF
+Weft.Safety.late_sleepF
+Weft.Safety.sleepAny_wake
+Weft.Safety.not_stackInv0_sleepF
+Weft.Safety.sleepPreB_sound
+Weft.Safety.noSpawnEB_sound

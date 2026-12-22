@@ -35,7 +35,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => (List.mem_append.mp (hLW w hw)).elim
         (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
         (fun h => .inr (by rw [hcfe]; exact h)))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc hrt
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (.inl hrt)
   refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
@@ -167,10 +167,10 @@ def InQ (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn 
      (t.st = .done ∧ (∃ r, t.result = some r) ∧ s.flow = .done))
 
 /-- The task sleeps (M10 part 1): the state `W` before the block has one task and the
-stack `SleepInv`, and the task is blocked with one timer. -/
+stack `SleepAny`, and the task is blocked with one timer. -/
 def Asleep (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  ∃ W ms t, One W t ∧ QEmpty W ∧ SleepInv env tys B ann W ∧ s = sleptState W t.waitSeq ms
+  ∃ W ms t, One W t ∧ QEmpty W ∧ SleepAny env tys B ann W ∧ s = sleptState W t.waitSeq ms
 
 /-- The state change of a round of a quantum before its step. -/
 def tick (s : State) : State :=
@@ -581,7 +581,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
-        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1)) ?_
+        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1) (fun _ => hO.ok.2.1)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -708,7 +708,7 @@ def WokenC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   ∃ t : Weft.Sem.Task, s.tasks = #[t] ∧ t.handle = .live ∧ t.cancel = false ∧
     t.wake = some .unit ∧ (t.sim = none ∧ t.simWorker = 0) ∧ t.scope = none ∧ t.st = .ready ∧
     t.suspended = true ∧ s.cur = 0 ∧ s.sims = #[] ∧ s.expired = [] ∧ QAll0 s ∧
-    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepInv env tys B ann s
+    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepAny env tys B ann s
 
 /-- The woken task is the only entry of the run queues. -/
 def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -718,9 +718,9 @@ def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
 /-- The frames of a stack that waits for the result of `sleep` are code frames, or the
 frame of an `on abort` function on its unwinding. -/
 theorem sleep_code {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv env tys B ann s) :
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny env tys B ann s) :
     AllCode s.frames ∨ OnAbShape env s.frames :=
-  sleepInv0_code h.1
+  sleepAny_code h
 
 /-- The start of a quantum of the woken task gives it the value `()` of `sleep`. -/
 theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -748,22 +748,22 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
       scope_none hso
   suffices hd : Safe (deliver env .unit) S2 fun _ s' => InQ env tys B ann s' by
     unfold Safe at hd ⊢; rw [e]; exact hd
-  have hW2 : SleepInv env tys B ann S2 := sleepInv_congr hW rfl rfl rfl rfl rfl
+  have hW2 : SleepAny env tys B ann S2 := sleepAny_congr hW rfl rfl rfl rfl rfl
     ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (s := S2) rfl hcur, taskFrames_size_one (by simp [ht]) hcur]⟩
     (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [S2]) (by first | rfl | simp [S2])
       (.of_scopes (by simp [S2, t2, ht])))
     (.inl (by simp [RootOf, S2, t2, ht, hcur]))
-  refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2
+  refine safe_mono _ _ _ _ (sleepAny_wake env tys B ann hP S2 hW2
     (others_nil (taskFrames_size_one (s := S2) rfl hcur))) ?_
-  rintro _ s' ⟨⟨⟨⟨h0, hnf⟩, hc⟩, -⟩, -⟩
+  rintro _ s' ⟨⟨⟨h0, hc⟩, -⟩, -⟩
   have hv := hc.1
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨hvt, hvc, hvq, hvs, hvtm, -, -, -, hve⟩ := hv
   refine ⟨fun w q hq => hqe w q (hvq ▸ hq), t2,
     ⟨hvt, ⟨h1, h2, rfl, h4, h5⟩, hvc.trans hcur, hvs.trans hsims, hve.trans hexp,
       fun w q hq => hQ w q (hvq ▸ hq), hvq ▸ hqs, hvtm.trans htm,
-      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht]))⟩, .inl ⟨rfl, .inl ⟨h0, hnf⟩, ?_⟩⟩
+      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht]))⟩, .inl ⟨rfl, h0.elim .inl (.inr ∘ .inl), ?_⟩⟩
   rcases hc.2.1 with e | e
   · exact .inl e
   · exact .inr e
@@ -862,8 +862,8 @@ theorem ready_afterPick {env : Env} {tys : Tys} {B : BodyId → Prop}
       by simpa [afterPick] using hO.qsize, hO.timers, hO.scopes⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩
   · exact .inr ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, qAll0_afterPick s w hQ,
       by simpa [afterPick] using hqs, htm, hso,
-      sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
-        (Nat.le_refl _) (ScopesKeep.of_eq rfl rfl)⟩
+      sleepAny_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
+        (Nat.le_refl _) (ScopesKeep.of_eq rfl rfl) (.inl (by simp [RootOf]))⟩
 
 /-- A round of the scheduler with a ready task: it runs a quantum of the task. -/
 theorem sched_ready (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -941,7 +941,7 @@ theorem run_fireTimers_wake (S : State) (at_ sq : Nat) (tb : Weft.Sem.Task)
 waits for the result of `sleep`. -/
 theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (W : State) (ms n : Nat) (t : Weft.Sem.Task)
-    (hO : One W t) (hqe : QEmpty W) (hW : SleepInv env tys B ann W) :
+    (hO : One W t) (hqe : QEmpty W) (hW : SleepAny env tys B ann W) :
     Woken env tys B ann (wokeState { sleptState W t.waitSeq ms with now := n }
       { t with st := .blocked, wait := some .sleep, suspended := true }) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
@@ -949,7 +949,7 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨_, rfl, h1, h2, rfl, h4, h5, rfl, rfl, hO.cur, hO.sims, hO.expired, hq,
     by simpa [wokeState, sleptState] using hO.qsize, rfl,
     hO.scopes.congr rfl (by simp [wokeState, sleptState, hO.tasks]),
-    sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
+    sleepAny_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (by simp [wokeState, sleptState, hO.tasks])
         (by simp [wokeState, sleptState, hO.cur]), taskFrames_size_one (by simp [hO.tasks]) hO.cur]⟩
       (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [wokeState, sleptState])
@@ -961,7 +961,7 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
 scheduler moves the clock to the timer, and the timer wakes the task. -/
 theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (fuel : Nat) (W : State) (ms : Nat) (t : Weft.Sem.Task)
-    (hO : One W t) (hqe : QEmpty W) (hW : SleepInv env tys B ann W) :
+    (hO : One W t) (hqe : QEmpty W) (hW : SleepAny env tys B ann W) :
     Safe (schedRound env fuel) (sleptState W t.waitSeq ms) fun r s' =>
       r = false ∧ Woken env tys B ann s' := by
   have hcand : candidates W.queues = [] := by
@@ -970,7 +970,7 @@ theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hw, hqe w _ (Array.getElem?_eq_getElem hw)]
     rfl
   have hc := sleep_code hW
-  have hns : NoSimD W.frames := sleepInv0_noSim (by rw [hO.sims]; rfl) hW.1
+  have hns : NoSimD W.frames := sleepAny_noSim (by rw [hO.sims]; rfl) hW
   have hb : (TState.blocked == TState.done) = false := rfl
   have hst : ({ t with st := .blocked, wait := some .sleep, suspended := true } : Weft.Sem.Task).st
     = .blocked := rfl

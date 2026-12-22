@@ -3272,6 +3272,57 @@ closed. Mutations `mvm` (a back edge) and `mvn` (the target is not in `P`); `m9k
 Yield: 589 (was 586). Part 2: calls of functions of the fragment from the clause (a chain
 on top of a clause frame with a fresh continuation).
 
+**Design of U5g.7 part 2 (2026-12-22): a clause that sleeps before it resumes.** A trial
+that lets a block of `PreRes` end with a call gives 602 (13 bodies more than 589). All 13
+come from calls of the native `sleep` (`timeout_continuation.wf`, `timeout_advance.wf`,
+`interrupt_clause_value.wf`, `interrupt_wait_clause_value.wf`): the clause sleeps while
+its continuation is fresh, and resumes after the sleep. So part 2 is a task that sleeps
+while its continuation is fresh. No callee frame goes on the stack, but the task blocks, so
+the scheduler sees a fresh continuation. Today `SchedN.nf` says that between two rounds no
+continuation is fresh.
+
+The first cut:
+1. `PreRes` gets a case for a block that calls `sleep` (`SleepCall`) with a next block
+   after it and in `P`. The case also needs: the block has no pad (`unwindSucc = none`),
+   each local of the body is `unwL` (so an outer timeout that fires during the sleep can
+   drop the clause frame, `DropG`), and no body of the program has a `Spawn` terminator
+   (`NoSpawnE`: the program has one task).
+2. `SleepF`: the stack of the task while it sleeps in the clause (the facts of
+   `SleepInv0` for the top frame, and the facts of `FreshInv` for the clause mark, the
+   handler frame and the parked frames). `sleep_fresh`: the step at the call gives
+   `SleepF` and blocks the task, or an outer timeout fires (`UnwTF` with the clause frame
+   as `G`, `late_sleepF`). `sleep_wakeF`: the unit goes to the clause frame, and the
+   stack has `FreshInv` at the next block.
+3. The scheduler: `SchedN.nf` becomes `NoFresh s ∨ FreshSl s` (one task, and it is
+   asleep or woken in the clause: two new cases of `TaskSt`). The scheduler lemmas keep
+   it (timers, wakes, the clock); `startQuantumN` starts the woken task with
+   `sleep_wakeF` or with a late fire (`late_sleepF`). `RunBase` gets
+   `NoSpawnE env → s.tasks.size = 1`.
+4. The checks (`preBlockB`), mutations, yield (target 600), docs.
+
+**As built (U5g.7 part 2, 2026-12-22).** As in the design. `PreRes` has a 4th case
+`SleepPre` (`Stack.lean`); its check is `sleepPreB` in `preBlockB` (`ProgCheck.lean`,
+`sleepPreB_sound`, `noSpawnEB`, `allUnwLB`). `SleepFresh.lean` has `SleepF`, the step at
+the call (`sleep_fresh_pre`, `sleep_fresh_step`), the wake (`sleep_wakeF`: the stack has
+`FreshInv` and the flow does not change, because the next block is after the call block)
+and a late fire during the sleep (`late_sleepF`: `UnwTF` with the clause frame as `G`).
+The scheduler: `SleepAny0`/`SleepAny` (`SleepInv0 ∨ SleepF`) in the sleeper cases of
+`TaskSt` and in `Asleep`/`WokenC`; `OneTask` (`NoSpawnE env → s.tasks.size = 1`) in
+`SchedN`, `SchedN0` and `RunBase`; `SchedN.nf` is `NoFresh s ∨ FreshSl s`.
+`runBase_start` gives `NoFresh X ∨ FreshSl X`; the cases of `startQuantumN` that are not
+a sleeper refute `FreshSl` (`not_stackInv0_sleepF`, `not_unwTS_sleepF`,
+`not_unwTHS_sleepF`). Mutations `mvo`, `mvp`.
+
+Yield: 589, no change. Each of the 13 calls of `sleep` in the trial has a pad: the
+cleanup block runs `UnwindKont` on the continuation local, then `Dead`s, then
+`UnwindExit`. The trial did not check the pad. So the next step (part 3) is the pad of a
+clause frame whose continuation is fresh: when an outer timeout fires during the sleep,
+the unwinder enters the pad, `UnwindKont` drops the continuation and pushes an inner
+unwinding of its frames on top of the pad frame (an `UnwCtx` level), and after
+`UnwindExit` the clause mark has a dropped continuation with no frames. This is the
+work that U5g.6b deferred. A body of `interrupt_clause_value.wf` also has a local that
+is not `unwL`.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
