@@ -281,6 +281,9 @@ Status: accepted. Date: 2026-10-18.
   follow it. So a function value in it is a stored value: a call of the operation
   result runs it (`apply_stored`).
 - Extern functions in user code default to `blocking`.
+- The row of an extern function is a claim that nothing can check. In a dependency, an
+  extern function needs the grant `foreign` in the `authority` of the project (W0901),
+  and also a grant for each standard effect that it states.
 - `print` is a debug built-in with no effect.
 
 ### Function values
