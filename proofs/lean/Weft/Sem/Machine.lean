@@ -1779,7 +1779,7 @@ def rootOp (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) : M Unit 
         let (st, z) := splitmix (← get).rand
         modify fun s => { s with rand := st }
         pure z
-    deliver env (.int (r >>> 1).toNat)
+    deliver env (.int r.toNat)
   | _, _ => yieldNow
 
 /-- Performs an operation (`perform`): the frames from the mark up become a

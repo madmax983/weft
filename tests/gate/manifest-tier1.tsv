@@ -301,6 +301,7 @@ e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	crates/weft-int
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	crates/weft-interp/tests/programs/place_statements.wf	interp	file	1	0	
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	crates/weft-interp/tests/programs/places.wf	interp	file	1	0	
 ccf2dad62588751ddddf25639be1c277064fb276506ab1b67d8dd7a979180493	crates/weft-interp/tests/programs/preempt.wf	interp	file	1	0	
+249314b93d08abd44fcfcb07d0d672cbbbff716bf5d184066d52b162cea838b5	crates/weft-interp/tests/programs/random_full.wf	interp	file	1	0	
 b76be2187435756a1e7e88e396488586e925ac07981e3ca2cf7e4c3e2bc9febd	crates/weft-interp/tests/programs/rc_cycle.wf	interp	file	1	0	
 87bbefffdd1e96696f74697cc4617ed0cd135059680415fa5e3520546c3745c3	crates/weft-interp/tests/programs/root_handlers.wf	interp	file	1	0	
 7bf654352e145932d7a573de9eb4b6e7a7fc4abda1493353b82b2d3c571e58f8	crates/weft-interp/tests/programs/scope_abort.wf	interp	file	1	0	
