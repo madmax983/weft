@@ -24,7 +24,11 @@
 //! `Option`, an `Rc` handle), an action on it (`MOVES`: a move, a move and
 //! a new value, a new value, a read, a move into a local, a closure or a
 //! `Vec`) in the same frames, and what the site does after it (`AFTERS`).
-//! `kept` selects the parts of the product that the test makes.
+//! `kept` selects the parts of the product that the test makes. A late case
+//! (`late_cases`) is a move case of a linear value in a frame of a local
+//! handler whose clause resumes first, with a `main` that runs it in a
+//! `with_timeout` block whose deadline passed: an interrupt of the task is
+//! pending while the handler runs.
 //!
 //! `main` runs `case(c, d)` for each value of the branch conditions, with
 //! `--unchecked --oracle`. Each program where the oracle finds a fault
@@ -671,9 +675,52 @@ fn move_cases() -> Vec<Case> {
     out
 }
 
+/// The end of the name of a late case ([`late_cases`]).
+const DEADLINE: &str = "_deadline";
+
+/// The frames of a local handler whose clause resumes first, for the late
+/// cases ([`late_cases`]).
+const LATE_WRAPS: [&str; 3] = ["clause", "postresume", "body"];
+
+/// The program `src` with a `main` that runs the cases in a `with_timeout`
+/// block whose deadline passed (`sim.clock.advance`), with no check of the
+/// task after it. The deadline holds at the next check of the task. A
+/// resume of a local handler is a check only for the blocks that it puts
+/// back (ADR 0010), so it does not abort a value that the handler spares
+/// (`spared_at`).
+fn late(src: &str) -> String {
+    let runs = "case(true, true); case(true, false); case(false, true); case(false, false)";
+    let old = format!("fn main() {{ {runs} }}");
+    assert!(src.contains(&old), "a late case has a main with no row");
+    src.replace(
+        &old,
+        &format!(
+            "fn main() / clock {{ sim.run(seed: 1) {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ with_timeout(5.ms) {{ sim.clock.advance(10.ms)\n    {runs} }} }}\n    () }} }}"
+        ),
+    )
+}
+
+/// The move cases of the linear values in the frames of [`LATE_WRAPS`], with
+/// a `main` of [`late`].
+fn late_cases() -> Vec<Case> {
+    move_cases()
+        .into_iter()
+        .filter(|c| {
+            (c.name.starts_with("move_lin_") || c.name.starts_with("move_linopt_"))
+                && LATE_WRAPS.contains(&c.shape.1.trim_start_matches("move "))
+        })
+        .map(|c| Case {
+            name: format!("{}{DEADLINE}", c.name),
+            shape: (c.shape.0, format!("{} deadline", c.shape.1)),
+            src: late(&c.src),
+        })
+        .collect()
+}
+
 fn cases() -> Vec<Case> {
     let mut out = ref_cases();
     out.extend(move_cases());
+    out.extend(late_cases());
     out
 }
 
@@ -856,7 +903,9 @@ fn the_proof_gap_of_the_ref_values_does_not_grow() {
     let results = outcomes();
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     let mut gap = 0;
-    for (c, o) in results {
+    // The function `case` of a late case is the function of its move case,
+    // so the late cases do not count again.
+    for (c, o) in results.iter().filter(|(c, _)| !c.name.ends_with(DEADLINE)) {
         for b in &o.gap {
             gap += 1;
             let why = b.split_once("] ").map_or(b.as_str(), |(_, w)| w);

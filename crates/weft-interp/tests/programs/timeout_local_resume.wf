@@ -1,0 +1,39 @@
+// sim.clock.advance passes the deadline of a with_timeout while the block
+// runs. Then a function in the block holds a linear value with no
+// `on abort` across an operation of a local handler whose clause resumes
+// first. The checker spares the value there (ADR 0005, `spared_at`). The
+// resume does not put the block back, so the deadline does not hold at the
+// resume: a local handler that only resumes is not a suspension point. The
+// deadline holds at the next check of the task, here none (ADR 0010).
+linear struct Tx { id: u64 }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn peek(t: &Tx) -> u64 { t.id }
+effect Tick { fn tick() }
+
+fn hold() {
+    let x = begin(1)
+    handle Tick { fn tick() { resume(()) } } in {
+        tick()
+        print(peek(&x))
+        rollback(x)
+    }
+}
+
+fn hold_after() {
+    let x = begin(2)
+    handle Tick { fn tick() { resume(())
+        rollback(x) } } in { tick() }
+}
+
+fn main() / clock, fail {
+    sim.run(seed: 1) {
+        let r = with_timeout(5.ms) {
+            sim.clock.advance(10.ms)
+            hold()
+            hold_after()
+            print("the block ends after its deadline with no check")
+        }
+        print("done")
+    }
+}
