@@ -1642,7 +1642,7 @@ look at the heap.
   (`StackInv0 (TaskView s j)`, the strong `PreMove`, `TaskOk`, and `j` is in the run
   queues once); done (a result, in no queue); asleep (`SleepInv` of its view and one
   timer `.wake j seq` with its `waitSeq`). Each entry of a run queue is a ready task.
-- *A round.* `pick` gives the front of a queue: a ready task. `switchTo` gives its view
+- *A round.* `pick` gives an entry of a queue: a ready task. `switchTo` gives its view
   (`TaskView`), and the old running task gets its own view. The steps of the quantum
   keep the invariant of each other task (`stackInv0_sw` and a frame rule for
   `SleepInv`). The end of the quantum: preempt (ready, back in its queue), sleep
@@ -3183,7 +3183,10 @@ and sets back `simWorker := outer` (`deliver`). An unwinding does the same
 when its record has `sim = some si` (a task that a body in the simulation spawns).
 `enqueue` puts a task of a simulation in a queue of that simulation. `pick` chooses
 among the global queues and each simulation that has a ready task, and then a queue of
-that simulation by its own seed. `schedRound` takes the head off that queue.
+that simulation by its own seed. `schedRound` takes the task out of that queue. Since
+2026-12-22 `pick` can give each entry of a queue, not only the head (`candidates`,
+`dequeue`; ADR 0010). `QInv` does not use the order of a queue, so the proof needed only
+`perm_modify_dequeue` in place of the lemma for the head (mutation mwa).
 
 Today `SchedN` has `sims = #[]`, `TaskOkN` has `t.sim = none`, the lemmas of `enqueue`
 take `simIn (StackOf s j) = none`, and `Chain` has no case for a `.sim` frame.

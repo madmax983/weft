@@ -495,9 +495,8 @@ impl super::Machine<'_, '_> {
         self.sims.push(super::SimState {
             start: self.now,
             partition: None,
-            sched: crate::rng::Rng::new(seed),
             rand: crate::rng::Rng::new(seed ^ super::RAND_SALT),
-            queues: (0..workers.max(1)).map(|_| VecDeque::new()).collect(),
+            ready: super::ReadyTasks::new(seed, workers),
         });
         self.trace.push(TraceEvent::SimStart { seed });
         self.sims.len() - 1

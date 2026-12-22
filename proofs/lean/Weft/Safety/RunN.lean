@@ -219,20 +219,22 @@ theorem perm_set_append (j : Nat) : ∀ (L : List (List Nat)) (w : Nat) (hw : w 
     simp only [List.set_cons_succ, List.getElem_cons_succ, List.flatten_cons, List.append_assoc]
     exact List.Perm.append_left q (perm_set_append j L w (by simp at hw; omega))
 
-/-- The front of one queue goes away. -/
-theorem perm_modify_tail (t : Nat) (q : List Nat) : ∀ (L : List (List Nat)) (w : Nat),
-    L[w]? = some (t :: q) → L.flatten.Perm (t :: (L.modify w List.tail).flatten)
+/-- One entry of one queue goes away. -/
+theorem perm_modify_dequeue (t : Nat) (q : List Nat) (ht : t ∈ q) :
+    ∀ (L : List (List Nat)) (w : Nat),
+    L[w]? = some q → L.flatten.Perm (t :: (L.modify w (dequeue t)).flatten)
   | [], _, h => by simp at h
   | x :: L, 0, h => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
     subst h
-    simp
+    simp only [List.flatten_cons, List.modify_zero_cons]
+    exact (List.perm_cons_erase ht).append_right _
   | x :: L, w + 1, h => by
     simp only [List.getElem?_cons_succ] at h
     simp only [List.flatten_cons, List.modify_succ_cons]
-    exact (List.Perm.append_left x (perm_modify_tail t q L w h)).trans List.perm_middle
+    exact (List.Perm.append_left x (perm_modify_dequeue t q ht L w h)).trans List.perm_middle
 
-/-- One part of a flattened list loses its front (stage S). -/
+/-- One part of a flattened list loses an entry (stage S). -/
 theorem perm_set_cons (t : Nat) : ∀ (M : List (List Nat)) (i : Nat) (x y : List Nat),
     M[i]? = some x → x.Perm (t :: y) → M.flatten.Perm (t :: (M.set i y).flatten)
   | [], _, _, _, h, _ => by simp at h
@@ -343,10 +345,10 @@ theorem SimsGrow.simQ_eq {ss ss' : Array SimSt} (h : SimsGrow ss ss') : simQ ss'
     simp [hf]
 
 /-- The state of the simulations after a pick: one record changes (stage S). -/
-theorem pick_sims_eq (ss : Array SimSt) (si : Nat) (sm : SimSt) (w : Nat) (r2 : UInt64) :
+theorem pick_sims_eq (ss : Array SimSt) (si : Nat) (sm : SimSt) (w t : Nat) (r2 : UInt64) :
     ((ss.set! si { sm with sched := r2 }).modify si fun sm =>
-      { sm with queues := sm.queues.modify w List.tail }) =
-      ss.set! si { sm with sched := r2, queues := sm.queues.modify w List.tail } := by
+      { sm with queues := sm.queues.modify w (dequeue t) }) =
+      ss.set! si { sm with sched := r2, queues := sm.queues.modify w (dequeue t) } := by
   apply Array.ext
   · simp
   · intro k h1 h2
@@ -365,18 +367,18 @@ theorem simsOk_set {ss : Array SimSt} (h : SimsOk ss) (i : Nat) (a : SimSt)
     · rw [← e]; exact h _ (Array.getElem_mem _)
   · simpa using hk
 
-/-- The pick of the front of a queue of a simulation (stage S). -/
+/-- The pick of an entry of a queue of a simulation (stage S). -/
 theorem simQ_pick (ss : Array SimSt) (si : Nat) (sm : SimSt) (w t : Nat) (q : List Nat) (r2 : UInt64)
-    (hsm : ss[si]? = some sm) (hq : sm.queues[w]? = some (t :: q)) :
+    (hsm : ss[si]? = some sm) (hq : sm.queues[w]? = some q) (ht : t ∈ q) :
     (simQ ss).Perm (t :: simQ ((ss.set! si { sm with sched := r2 }).modify si fun sm =>
-      { sm with queues := sm.queues.modify w List.tail })) := by
+      { sm with queues := sm.queues.modify w (dequeue t) })) := by
   rw [pick_sims_eq]
   unfold simQ
   simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
   refine perm_set_cons t _ si (sm.queues.toList.flatten) _ ?_ ?_
   · rw [List.getElem?_map, Array.getElem?_toList, hsm]; rfl
   · simp only [Array.toList_modify]
-    exact perm_modify_tail t q _ w (by rw [Array.getElem?_toList]; exact hq)
+    exact perm_modify_dequeue t q ht _ w (by rw [Array.getElem?_toList]; exact hq)
 
 
 /-- The run queues: each entry is a ready task, no task is in them twice, and each ready
@@ -1255,16 +1257,16 @@ theorem tv_rec (S : State) (j k : Nat) (t : Weft.Sem.Task) (h : S.tasks[k]? = so
     · exact ⟨{ t with frames := S.frames }, by rw [h]; rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
     · exact ⟨t, h, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
-/-- `pick` (stage S): no task when no queue has one, the front of a global queue, or the
-front of a queue of a simulation. -/
+/-- `pick` (stage S): no task when no queue has one, an entry of a global queue, or an
+entry of a queue of a simulation. -/
 theorem pick_safe (s : State) :
     Safe pick s fun r s' =>
       (r = none ∧ candidates s.queues = [] ∧
         (∀ (si : Nat) (sm : SimSt), s.sims[si]? = some sm → candidates sm.queues = []) ∧ s' = s) ∨
-      (∃ w t q, r = some (none, w, t) ∧ s.queues[w]? = some (t :: q) ∧
+      (∃ w t q, r = some (none, w, t) ∧ s.queues[w]? = some q ∧ t ∈ q ∧
         ∃ r1 : UInt64, s' = { s with sched := r1 }) ∨
       ∃ si sm w t q, r = some (some si, w, t) ∧ s.sims[si]? = some sm ∧
-        sm.queues[w]? = some (t :: q) ∧
+        sm.queues[w]? = some q ∧ t ∈ q ∧
         ∃ r1 r2 : UInt64, s' = { s with sched := r1, sims := s.sims.set! si { sm with sched := r2 } } := by
   unfold pick
   simp only [Safe, run_bind, run_get]
@@ -1294,12 +1296,7 @@ theorem pick_safe (s : State) :
   | some p =>
     obtain ⟨w', t'⟩ := p
     obtain ⟨q', hq', hh⟩ := mem_candidates s.queues (w', t') (List.mem_of_getElem? hci)
-    cases q' with
-    | nil => cases hh
-    | cons x q =>
-      simp only [List.head?_cons, Option.some.injEq] at hh
-      subst hh
-      exact .inr (.inl ⟨w', x, q, rfl, hq', r1, rfl⟩)
+    exact .inr (.inl ⟨w', t', q', rfl, hq', hh, r1, rfl⟩)
   | none =>
     have hge : (candidates s.queues).length ≤ i := by
       rcases Nat.lt_or_ge i (candidates s.queues).length with h | h
@@ -1325,12 +1322,7 @@ theorem pick_safe (s : State) :
     obtain ⟨w', t'⟩ := p
     simp only [hp, run_pure]
     obtain ⟨q', hq', hh⟩ := mem_candidates sm.queues (w', t') (List.mem_of_getElem? hp)
-    cases q' with
-    | nil => cases hh
-    | cons x q =>
-      simp only [List.head?_cons, Option.some.injEq] at hh
-      subst hh
-      exact .inr (.inr ⟨si, sm, w', x, q, rfl, hsm, hq', r1, r2, rfl⟩)
+    exact .inr (.inr ⟨si, sm, w', t', q', rfl, hsm, hq', hh, r1, r2, rfl⟩)
 
 /-- The scheduler facts while task `s.cur` runs a quantum (M10 part 2), all but its
 stack: the other tasks have their invariants. -/
@@ -3408,8 +3400,8 @@ theorem schedRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte]
     refine safe_bind _ _ S _ _ (pick_safe S) ?_
-    rintro r s2 (⟨hr0, hc, hcs, hs2⟩ | ⟨w, t, q, hr0, hq, r1, hs2⟩ |
-      ⟨si, sm, w, t, q, hr0, hsm, hq, r1, r2, hs2⟩) <;> subst hr0 <;> rw [hs2]
+    rintro r s2 (⟨hr0, hc, hcs, hs2⟩ | ⟨w, t, q, hr0, hq, ht, r1, hs2⟩ |
+      ⟨si, sm, w, t, q, hr0, hsm, hq, ht, r1, r2, hs2⟩) <;> subst hr0 <;> rw [hs2]
     · have hsr : SusRd S := fun k t hk hr => by
         rcases mem_qAll.mp (hS.q.cover k t hk hr) with ⟨w, q, hq, hx⟩ | ⟨si, sm, w, q, hsm, hq, hx⟩
         · exact (candidates_ne S.queues w q hq k hx hc).elim
@@ -3420,7 +3412,7 @@ theorem schedRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact (hS.live t0 ht0 (hb rfl) hc hcs (hr rfl)).elim
       · exact safe_pure _ _ _ h3
     · dsimp only
-      let P : State := { S with sched := r1, queues := S.queues.modify w List.tail }
+      let P : State := { S with sched := r1, queues := S.queues.modify w (dequeue t) }
       refine safe_bind _ _ _ _ (fun _ s => s = P) (safe_modify _ _ _ rfl) ?_
       rintro _ s3 hs3
       rw [hs3]
@@ -3431,10 +3423,11 @@ theorem schedRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         by simp [P], ?_, rfl⟩
       unfold qAll
       simp only [P, Array.toList_modify]
-      exact (perm_modify_tail t q S.queues.toList w (by rw [Array.getElem?_toList]; exact hq)).append_right _
+      exact (perm_modify_dequeue t q ht S.queues.toList w
+        (by rw [Array.getElem?_toList]; exact hq)).append_right _
     · dsimp only
       let P : State := { S with sched := r1, sims := ((S.sims.set! si { sm with sched := r2 }).modify si
-        (fun sm => { sm with queues := sm.queues.modify w List.tail })) }
+        (fun sm => { sm with queues := sm.queues.modify w (dequeue t) })) }
       refine safe_bind _ _ _ _ (fun _ s => s = P) (safe_modify _ _ _ rfl) ?_
       rintro _ s3 hs3
       rw [hs3]
@@ -3446,7 +3439,7 @@ theorem schedRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         by simp only [P]; rw [pick_sims_eq]; exact simsOk_set hS.sims si _ (by simpa using hpos), rfl,
         rfl, ?_, rfl⟩
       unfold qAll
-      exact (List.Perm.append_left _ (simQ_pick S.sims si sm w t q r2 hsm hq)).trans List.perm_middle
+      exact (List.Perm.append_left _ (simQ_pick S.sims si sm w t q r2 hsm hq ht)).trans List.perm_middle
   · exact safe_pure _ _ _ hS
 
 /-- The run of the scheduler keeps `SchedN`. -/

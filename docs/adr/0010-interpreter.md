@@ -11,7 +11,16 @@ Status: accepted. Date: 2026-10-18.
   linear value is consumed or aborted at most once. That each live value is finished
   comes from the checker (W0601) and the unwinder, and is tested, not proved.
 - One deterministic scheduler with virtual workers. Work stealing obeys `stealable(T)`.
-  Preemption happens at loop back-edges. A request task of `http.serve` can move to
+  At each choice, the scheduler can pick each ready task, also one that is not the
+  oldest of its worker (`crates/weft-interp/src/machine/ready.rs`). So each order of the
+  ready tasks is the order of some seed. Before 2026-12-22 a worker took only the head
+  of its queue, and some orders had no seed. A second generator picks the worker: the
+  worker of the task, or an idle worker if the task is stealable. So the number of
+  workers changes the trace, but not the order of the tasks.
+  A task runs until it waits, ends or is preempted, and the virtual clock moves only when
+  no task is ready. So no seed changes the order of two deadlines, and no seed runs
+  another task between two prints of a task that does not wait between them
+  (`crates/weft-interp/tests/schedules.rs`). Preemption happens at loop back-edges. A request task of `http.serve` can move to
   another worker only if the checker marks the handler closure stealable at the call,
   or if the handler is a function item that cannot start a pinned task
   (`EffectSig::pins`, ADR 0006); else it stays on the worker of the server. The

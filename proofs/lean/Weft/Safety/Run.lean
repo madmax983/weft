@@ -798,35 +798,24 @@ theorem below_lt (st : UInt64) (n : Nat) (h : 0 < n) : (below st n).2 < n := by
   exact Nat.mod_lt _ h
 
 theorem mem_candidates (qs : Array (List Nat)) (p : Nat × Nat) (h : p ∈ candidates qs) :
-    ∃ q, qs[p.1]? = some q ∧ q.head? = some p.2 := by
-  simp only [candidates, List.mem_filterMap, List.mem_range] at h
-  obtain ⟨w, -, hw⟩ := h
-  cases hq : qs[w]? with
-  | none => simp [hq] at hw
-  | some q =>
-    rw [hq] at hw
-    cases hh : q.head? with
-    | none => simp [hh] at hw
-    | some x => simp [hh] at hw; subst hw; exact ⟨q, hq, hh⟩
+    ∃ q, qs[p.1]? = some q ∧ p.2 ∈ q := by
+  simp only [candidates, List.mem_flatMap, List.mem_map, List.mem_range] at h
+  obtain ⟨w, hw, x, hx, rfl⟩ := h
+  rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hw] at hx
+  exact ⟨_, Array.getElem?_eq_getElem hw, hx⟩
 
 theorem candidates_ne (qs : Array (List Nat)) (w : Nat) (q : List Nat) (hq : qs[w]? = some q)
     (x : Nat) (hx : x ∈ q) : candidates qs ≠ [] := by
   intro he
-  have hw : w < qs.size := lt_of_getElem? hq
-  cases hh : q.head? with
-  | none => cases q with
-    | nil => cases hx
-    | cons => simp at hh
-  | some y =>
-    have : (w, y) ∈ candidates qs := by
-      simp only [candidates, List.mem_filterMap, List.mem_range]
-      exact ⟨w, hw, by simp [hq, hh]⟩
-    rw [he] at this; cases this
+  have : (w, x) ∈ candidates qs := by
+    simp only [candidates, List.mem_flatMap, List.mem_map, List.mem_range]
+    exact ⟨w, lt_of_getElem? hq, x, by rw [Array.getD_eq_getD_getElem?, hq]; exact hx, rfl⟩
+  rw [he] at this; cases this
 
 theorem pick_one (s : State) (hsims : s.sims = #[]) (hQ : QAll0 s) (w : Nat) (q : List Nat)
     (hq : s.queues[w]? = some q) (hx : 0 ∈ q) :
     Safe pick s fun r s' => ∃ w' q', r = some (none, w', 0) ∧ s.queues[w']? = some q' ∧
-      q'.head? = some 0 ∧ s' = { s with sched := (below s.sched (candidates s.queues).length).1 } := by
+      0 ∈ q' ∧ s' = { s with sched := (below s.sched (candidates s.queues).length).1 } := by
   have hne := candidates_ne s.queues w q hq 0 hx
   have hpos : 0 < (candidates s.queues).length := List.length_pos_iff.mpr hne
   have hlt := below_lt s.sched _ hpos
@@ -837,7 +826,7 @@ theorem pick_one (s : State) (hsims : s.sims = #[]) (hQ : QAll0 s) (w : Nat) (q 
   obtain ⟨p, hp⟩ : ∃ p, (candidates s.queues)[(below s.sched (candidates s.queues).length).2]? =
       some p := ⟨_, List.getElem?_eq_getElem hlt⟩
   obtain ⟨q', hq', hh⟩ := mem_candidates s.queues p (List.mem_of_getElem? hp)
-  have hp2 : p.2 = 0 := hQ p.1 q' hq' p.2 (List.mem_of_head? hh)
+  have hp2 : p.2 = 0 := hQ p.1 q' hq' p.2 hh
   obtain ⟨w', t'⟩ := p
   simp only at hp2
   subst hp2
@@ -846,7 +835,7 @@ theorem pick_one (s : State) (hsims : s.sims = #[]) (hQ : QAll0 s) (w : Nat) (q 
 
 /-- The state after `pick` took task 0 from the queue of worker `w`. -/
 abbrev afterPick (s : State) (w : Nat) : State :=
-  { s with queues := s.queues.modify w List.tail
+  { s with queues := s.queues.modify w (dequeue 0)
            sched := (below s.sched (candidates s.queues).length).1 }
 
 theorem qAll0_afterPick (s : State) (w : Nat) (h : QAll0 s) : QAll0 (afterPick s w) := by
@@ -858,7 +847,7 @@ theorem qAll0_afterPick (s : State) (w : Nat) (h : QAll0 s) : QAll0 (afterPick s
     | some q3 =>
       simp only [hq3, Option.map_some, Option.some.injEq] at hq2
       subst hq2
-      exact h w2 q3 hq3 x (List.mem_of_mem_tail hx2)
+      exact h w2 q3 hq3 x (List.mem_of_mem_erase hx2)
   · exact h w2 q2 hq2 x hx2
 
 /-- `pick` takes the task from the run queues: the state keeps the task. -/
@@ -975,9 +964,10 @@ theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (schedRound env fuel) (sleptState W t.waitSeq ms) fun r s' =>
       r = false ∧ Woken env tys B ann s' := by
   have hcand : candidates W.queues = [] := by
-    simp only [candidates, List.filterMap_eq_nil_iff, List.mem_range]
+    simp only [candidates, List.flatMap_eq_nil_iff, List.mem_range]
     intro w hw
-    rw [Array.getElem?_eq_getElem hw, hqe w _ (Array.getElem?_eq_getElem hw)]
+    rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hw,
+      hqe w _ (Array.getElem?_eq_getElem hw)]
     rfl
   have hc := sleep_code hW
   have hns : NoSimD W.frames := sleepInv0_noSim (by rw [hO.sims]; rfl) hW.1

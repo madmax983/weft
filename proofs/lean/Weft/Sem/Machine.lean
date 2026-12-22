@@ -2558,9 +2558,15 @@ def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
   startQuantum env t
   quantumLoop env t fuel
 
-/-- The ready tasks that a worker can run: the front of each queue. -/
+/-- The ready tasks, each with the worker that has it: each entry of each queue. The
+scheduler can pick each of them (ADR 0010). The interpreter keeps them in one list, in
+the order in which they became ready. This machine has no steal, so the tasks that a
+differential test runs stay in the queue of the first worker, and the order is the same. -/
 def candidates (qs : Array (List Nat)) : List (Nat × Nat) :=
-  (List.range qs.size).filterMap fun w => (qs[w]?.bind (·.head?)).map (w, ·)
+  (List.range qs.size).flatMap fun w => (qs.getD w []).map (w, ·)
+
+/-- Takes task `t` out of a queue. -/
+def dequeue (t : Nat) (q : List Nat) : List Nat := q.erase t
 
 /-- Picks a simulation (or none), a worker and a task (`pick`). -/
 def pick : M (Option (Option Nat × Nat × Nat)) := do
@@ -2601,8 +2607,8 @@ def schedRound (env : Env) (fuel : Nat) : M Bool := do
     match sim with
     | some si =>
       modify fun s => { s with sims := s.sims.modify si fun sm =>
-        { sm with queues := sm.queues.modify w List.tail } }
-    | none => modify fun s => { s with queues := s.queues.modify w List.tail }
+        { sm with queues := sm.queues.modify w (dequeue t) } }
+    | none => modify fun s => { s with queues := s.queues.modify w (dequeue t) }
     runQuantum env t fuel
     return false
 

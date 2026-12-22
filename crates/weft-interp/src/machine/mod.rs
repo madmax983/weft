@@ -9,6 +9,7 @@ mod effects;
 mod exec;
 mod http;
 mod natives;
+mod ready;
 mod show;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -26,6 +27,8 @@ use crate::runtime::Runtime;
 use crate::trace::{SuspendReason, TaskEnd, TraceEvent};
 use crate::value::{CellId, CodeId, ContId, HEnv, ScopeId, TaskId, Value};
 use crate::{RunOptions, RunOutcome};
+
+use ready::{Pick, ReadyTasks};
 
 /// The result type of machine operations.
 pub type R<T> = Result<T, RuntimeError>;
@@ -182,12 +185,10 @@ pub struct SimState {
     /// The current partition. Phase 1 does not simulate the network: nothing
     /// reads it.
     pub partition: Option<(Vec<u64>, Vec<u64>)>,
-    /// The scheduler of the simulation.
-    sched: Rng,
     /// The randomness of the simulation.
     pub(crate) rand: Rng,
-    /// The run queues of the simulated workers.
-    queues: Vec<VecDeque<TaskId>>,
+    /// The ready tasks of the simulated workers, and the scheduler.
+    ready: ReadyTasks,
 }
 
 /// How a task ended.
@@ -347,7 +348,7 @@ pub struct Machine<'r, 'a> {
     pub(crate) opts: RunOptions,
     pub(crate) heap: Heap,
     pub(crate) tasks: Vec<Task>,
-    queues: Vec<VecDeque<TaskId>>,
+    ready: ReadyTasks,
     pub(crate) scopes: Vec<ScopeRec>,
     pub(crate) conts: Vec<ContRec>,
     pub(crate) lins: Vec<LinRec>,
@@ -362,7 +363,6 @@ pub struct Machine<'r, 'a> {
     /// hold.
     expired: BTreeSet<u64>,
     pub(crate) now: u64,
-    sched_rng: Rng,
     pub(crate) rand_rng: Rng,
     pub(crate) sims: Vec<SimState>,
     next_id: u64,
@@ -393,7 +393,6 @@ const RAND_SALT: u64 = 0x5EED_F00D_7A4D_C0DE;
 impl<'r, 'a> Machine<'r, 'a> {
     /// Makes a machine for one run.
     pub fn new(rt: &'r Runtime<'a>, opts: &RunOptions) -> Self {
-        let workers = opts.workers.max(1);
         let mut heap = Heap::new(Rc::clone(&rt.move_only));
         if opts.oracle {
             heap.enable_oracle();
@@ -420,7 +419,7 @@ impl<'r, 'a> Machine<'r, 'a> {
             opts: opts.clone(),
             heap,
             tasks: Vec::new(),
-            queues: (0..workers).map(|_| VecDeque::new()).collect(),
+            ready: ReadyTasks::new(opts.seed, opts.workers),
             scopes: Vec::new(),
             conts: Vec::new(),
             lins: Vec::new(),
@@ -428,7 +427,6 @@ impl<'r, 'a> Machine<'r, 'a> {
             timer_seq: 0,
             expired: BTreeSet::new(),
             now: 0,
-            sched_rng: Rng::new(opts.seed),
             rand_rng: Rng::new(opts.seed ^ RAND_SALT),
             sims: Vec::new(),
             next_id: 1,
@@ -641,15 +639,12 @@ impl<'r, 'a> Machine<'r, 'a> {
     pub(crate) fn enqueue(&mut self, t: TaskId) {
         let sim = self.sim_of(t);
         let task = &self.tasks[t];
-        let (queues, w) = match sim {
-            Some(s) => (&mut self.sims[s].queues, task.sim_worker),
-            None => (&mut self.queues, task.worker),
+        let stealable = task.stealable;
+        let w = match sim {
+            Some(s) => self.sims[s].ready.push(t, task.sim_worker, stealable),
+            None => self.ready.push(t, task.worker, stealable),
         };
-        let n = queues.len().max(1);
-        if let Some(q) = queues.get_mut(w % n) {
-            q.push_back(t);
-        }
-        self.set_worker(t, sim.is_some(), w % n);
+        self.set_worker(t, sim.is_some(), w);
     }
 
     /// Sets the worker of task `t`: a simulated worker if `in_sim`, else a
@@ -942,58 +937,36 @@ impl<'r, 'a> Machine<'r, 'a> {
     // The scheduler
     // -----------------------------------------------------------------------
 
-    /// Returns the choices of a set of run queues: a worker and a task. An
-    /// idle worker may steal only a stealable task.
-    fn candidates(
-        queues: &[VecDeque<TaskId>],
-        tasks: &[Task],
-    ) -> Vec<(usize, TaskId, Option<usize>)> {
-        let n = queues.len();
-        let mut cands = Vec::new();
-        for w in 0..n {
-            if let Some(&t) = queues[w].front() {
-                cands.push((w, t, None));
-                continue;
-            }
-            for (v, q) in queues.iter().enumerate() {
-                if v == w {
-                    continue;
-                }
-                if let Some(&t) = q.iter().rev().find(|&&t| tasks[t].stealable) {
-                    cands.push((w, t, Some(v)));
-                }
-            }
-        }
-        cands
-    }
-
-    /// Picks a worker and a task. A simulation with a ready task is one choice
-    /// of the machine; its own scheduler then picks its task, so that its
-    /// order does not depend on `--workers` (ADR 0010).
-    fn pick(&mut self) -> Option<(Option<SimId>, usize, TaskId, Option<usize>)> {
-        let cands = Self::candidates(&self.queues, &self.tasks);
+    /// Picks a ready task, and the simulation that it is in. A simulation with
+    /// a ready task is one choice of the machine; its own scheduler then picks
+    /// its task, so that its order does not depend on the tasks outside it
+    /// (ADR 0010).
+    ///
+    /// The scheduler can pick each ready task, not only the oldest one of a
+    /// worker: each order of the ready tasks is an order of some seed.
+    fn pick(&mut self) -> Option<(Option<SimId>, Pick)> {
+        let own = self.ready.len();
         let sims: Vec<SimId> = (0..self.sims.len())
-            .filter(|&s| !Self::candidates(&self.sims[s].queues, &self.tasks).is_empty())
+            .filter(|&s| !self.sims[s].ready.is_empty())
             .collect();
-        let total = cands.len() + sims.len();
+        let total = own + sims.len();
         if total == 0 {
             return None;
         }
-        let i = self.sched_rng.below(total);
-        if let Some(&(w, t, from)) = cands.get(i) {
-            return Some((None, w, t, from));
+        let i = self.ready.choose(total);
+        if i < own {
+            return self.ready.take(i).map(|p| (None, p));
         }
-        let s = sims[i - cands.len()];
-        let inner = Self::candidates(&self.sims[s].queues, &self.tasks);
-        let j = self.sims[s].sched.below(inner.len());
-        let (w, t, from) = inner[j];
-        Some((Some(s), w, t, from))
+        let s = sims[i - own];
+        let ready = &mut self.sims[s].ready;
+        let j = ready.choose(ready.len());
+        ready.take(j).map(|p| (Some(s), p))
     }
 
     /// Runs tasks until the root task finishes.
     pub fn run_until_done(&mut self, root: TaskId) -> R<()> {
         while !self.is_done(root) {
-            let Some((sim, w, t, from)) = self.pick() else {
+            let Some((sim, pick)) = self.pick() else {
                 if self.advance_to_next_timer() {
                     continue;
                 }
@@ -1007,25 +980,15 @@ impl<'r, 'a> Machine<'r, 'a> {
                     None,
                 ));
             };
-            let queues = match sim {
-                Some(s) => &mut self.sims[s].queues,
-                None => &mut self.queues,
-            };
-            match from {
-                Some(v) => {
-                    queues[v].retain(|&x| x != t);
-                    self.set_worker(t, sim.is_some(), w);
-                    self.trace.push(TraceEvent::Steal {
-                        task: t,
-                        from: v,
-                        to: w,
-                    });
-                }
-                None => {
-                    queues[w].pop_front();
-                }
+            let Pick { task: t, from, to } = pick;
+            if from != to {
+                self.set_worker(t, sim.is_some(), to);
+                self.trace.push(TraceEvent::Steal { task: t, from, to });
             }
-            self.trace.push(TraceEvent::Run { task: t, worker: w });
+            self.trace.push(TraceEvent::Run {
+                task: t,
+                worker: to,
+            });
             self.run_quantum(t)?;
         }
         Ok(())
