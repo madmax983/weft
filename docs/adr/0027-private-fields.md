@@ -3,8 +3,8 @@
 Status: proposed. Date: 2026-12-22.
 
 Mark decided the direction on 2026-12-22: a field of a struct is private to its module
-unless it has `pub`, as in Rust. The rest of this ADR is a proposal. Nothing is
-implemented.
+unless it has `pub`, as in Rust, and so is each other item (function, type, effect and
+module). The rest of this ADR is a proposal. Nothing is implemented.
 
 ## Context
 
@@ -60,6 +60,12 @@ mod time {
     pub struct Limits { pub min: i64, pub max: i64 }           // open
 }
 ```
+
+The same rule holds for each function, method, type, effect and module. Today they are
+private only to the package. If this stayed, a private function that makes a `Date` with
+no check would be open to each other module of the package, and the module could not keep
+its rule. A struct with no `pub` is then also closed to other packages. It is open today by
+mistake.
 
 Code that cannot see a field cannot:
 
@@ -156,7 +162,9 @@ repository (5 of them did not run, because of characters in their path):
 | --- | --- |
 | Private fields | **1** (`rr13_a.wf`, a probe). It needs `pub` on two fields. |
 | The same, if `Env` in the prelude did not get `pub` | 35 more. So `Env.fs`, `Env.net` and `Env.stdout` get `pub`. |
-| Private functions (section "Open choice") | **0** of the 87 files that have modules |
+| Private functions | **0** of the 87 files that have modules |
+| Private types and effects | **0** of the 87 (a search in the text, not a run of the checker) |
+| Private modules | **2** of the 87 (`m1_ident.wf`, `rr11_c.wf`, probes; the same search). Each needs `pub` on an inner `mod`. |
 
 The number is small because most files have one module. Real libraries will have more, so the
 rule is cheap now and expensive later. The test did not look at private names in the
@@ -166,7 +174,7 @@ signatures of `pub` functions (section 2). It covered single files and three pac
 
 | Stage | Work |
 | --- | --- |
-| F1 | `pub` on fields in the parser, the printer and the grammar. The check in field access, literals, calls of a struct and patterns. A new code with text for `weft explain`. `pub` on the fields of `Env`. |
+| F1 | `pub` on fields in the parser, the printer and the grammar. The check in field access, literals, calls of a struct and patterns. The same check for functions, methods, types, effects and modules. A new code with text for `weft explain`. `pub` on the fields of `Env`. |
 | F2 | `pub place`, the rule for `pub` signatures, W0701, names in diagnostics. |
 
 F1 alone lets a private field show in a public signature. That is as today, so F1 can ship
@@ -179,18 +187,6 @@ overlap, and a caller that is accepted only because of an exported place (the te
 The rule is a check of names, as W0101 is. So it does not go into the Datalog
 specification, and the steps of ADR 0002 for a new rule do not apply.
 
-## Open choice
-
-**Functions, types and effects in a package.** Today they are private only to the package.
-Recommended: one rule for all, so that each item with no `pub` is private to its module, as
-fields are. Else a private function that makes a `Date` with no check is open to each other
-module of the package, and the module cannot keep its rule. This would stop no program of the
-repository. The other option is to change only fields, and to keep the package as the border
-for all other items.
-
-With the first option, a struct with no `pub` is also closed to other packages. It is open
-today by mistake.
-
 ## Options that we did not take
 
 - **Private names in public signatures**, as today. A new name for a private field would then
@@ -199,6 +195,8 @@ today by mistake.
 - **Find the exact places from the body**, and let the signature say only `mut(self)`. A
   change of a body could then break a caller with no change in the signature.
 - **`pub(package)` and `pub(read)`.** Useful later. No program asks for them now.
+- **Only fields private to the module**, and the package as the border for all other items.
+  Mark chose one rule for all.
 - **Opaque types that hide all fields or none.** Mark chose privacy for each field.
 
 ## Limits
