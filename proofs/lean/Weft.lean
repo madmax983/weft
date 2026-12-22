@@ -58,6 +58,7 @@ import Weft.Safety.Late
 import Weft.Safety.Root
 import Weft.Safety.OnAbRet
 import Weft.Safety.LateFresh
+import Weft.Safety.PadFresh
 import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.EntryMove

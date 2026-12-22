@@ -467,7 +467,15 @@ theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OwnInvF s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTP_parts h
+    refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
+      (Nat.le_of_eq (by simp [vP, inlK]))
+    rcases isCell_clW.mp ha with hc | hc
+    · exact isCell_clW.mpr (.inl (((clW_vP hfr hk hac hr a).2).mp hc))
+    · exact isCell_clW.mpr (.inr hc)
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK]))
   rcases isCell_clW.mp ha with hc | hc
@@ -476,14 +484,26 @@ theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OthersF s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTP_parts h
+    exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vP hfr hk hac hr a).2).mp hc
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vOf hfr hk hac hr a).2).mp hc
 
 /-- No frame of a stack of `UnwTF` is a simulation frame. -/
 theorem unwTF_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTP_parts h
+    obtain ⟨-, hW⟩ := allCode_app.mp hac
+    rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ hr (fun w hw => hns w (by simp [hw])),
+      simIn_code _ _ hW (fun w hw => hns w (by simp [hw]))]
+    rfl
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTF0_parts h
   obtain ⟨⟨hX, -⟩, hW⟩ := allCode_app.mp hac |>.imp_left allCode_app.mp
   have hS : AllCode (X ++ SFrame.clause k :: W1) := fun w hw => by
     rcases List.mem_append.mp hw with h | h

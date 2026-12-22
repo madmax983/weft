@@ -373,7 +373,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
   rotate_right
   · obtain ⟨t, ht⟩ := hok.kont
     refine ⟨kl, t, S.heap.size, ht, by rw [eG]; exact hcell, ?_⟩
-    rw [hRS.1]; simp [Array.getElem?_push]
+    rw [hRS.1]; simp
   · obtain ⟨e1, e2, e3⟩ := h4 a ha
     have haS : a < S.heap.size := Nat.lt_of_lt_of_le ha h3
     refine ⟨by rw [hRS.1, ← e1]; simp [Array.getElem?_push, Nat.ne_of_lt haS], ?_, ?_⟩

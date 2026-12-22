@@ -7,7 +7,7 @@ frame of the clause body goes on top of a clause mark (`stack_perform`). The sta
 has the invariant `FreshInv`. `stack_step` is the main theorem of the stack: each step
 keeps `StackInv`.
 -/
-import Weft.Safety.LateFresh
+import Weft.Safety.PadFresh
 
 namespace Weft.Safety
 
@@ -1363,7 +1363,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           htm hty (hF0 ▸ hlt) hRf hRc' rfl rfl rfl hold (hSh ▸ E2)
           (fun l a h => hSh ▸ E4 l a h) hRl hRv (hRS.2.2.2.trans hSv.2.1) hRn E1.own E1.ksz
           hGU hGd hOS hL
-        exact ⟨.inr ⟨h1, h2⟩, h3⟩
+        exact ⟨.inr ⟨.inl h1, h2⟩, h3⟩
     · exact ⟨.inl hRP.1, hRP.2⟩
   have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
       let x ← isDone t
@@ -1588,16 +1588,27 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨⟨.ofT (.inr h.1.1), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout that fired at the entry of a clause (U5f.6c).
-    obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hk, hst, hnk, hnw, hX, hv⟩ := id hTF
-    rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, hG⟩
-    · refine safe_mono _ s _ _ (unwTF_stepK env tys B ann s W1 rest h0 k r hfr hk hst hv)
-        fun _ _ h => ?_
+    rcases hTF with hTF | hTP
+    · obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hk, hst, hnk, hnw, hX, hv⟩ := id hTF
+      rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, hG | hG⟩
+      · refine safe_mono _ s _ _ (unwTF_stepK env tys B ann s W1 rest h0 k r hfr hk hst hv)
+          fun _ _ h => ?_
+        obtain ⟨_, _, hU⟩ := unwTX_inv h.1.1
+        exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
+          .inl h.1.2.flow⟩
+      · refine safe_mono _ s _ _ (unwTF_stepG env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk
+          hnw hG hv ⟨t, ht⟩) fun _ _ h => ?_
+        exact ⟨⟨.ofTF (.inl h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTF0_others h.1.1, h.2.2.1, h.2.2.2⟩,
+          .inl h.1.2.flow⟩
+      · -- The clause frame goes to its pad (U5g.7 part 3).
+        refine safe_mono _ s _ _ (unwTF_stepP env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk
+          hnw hG hv ⟨t, ht⟩) fun _ _ h => ?_
+        exact ⟨⟨.ofTF (.inr h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTP_others h.1.1, h.2.2.1, h.2.2.2⟩,
+          .inl h.1.2.flow⟩
+    · -- `UnwindKont` at the pad drops the continuation (U5g.7 part 3).
+      refine safe_mono _ s _ _ (unwTP_step env tys B ann s hTP) fun _ _ h => ?_
       obtain ⟨_, _, hU⟩ := unwTX_inv h.1.1
       exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
-        .inl h.1.2.flow⟩
-    · refine safe_mono _ s _ _ (unwTF_stepG env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk hnw
-        hG hv ⟨t, ht⟩) fun _ _ h => ?_
-      exact ⟨⟨.ofTF h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwTF_others h.1.1, h.2.2.1, h.2.2.2⟩,
         .inl h.1.2.flow⟩
 
 end Weft.Safety

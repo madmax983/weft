@@ -521,15 +521,6 @@ theorem chain_clauseDone {env : Env} {tys : Tys} {B : BodyId → Prop}
         · exact ih hj
     · exact absurd (hu _ (List.mem_cons_self ..)) (by simp [isUnwind])
 
-/-- A list of frames whose code frames have no lent local has `LentIn`. -/
-theorem lentIn_of_nil : ∀ {W : List SFrame}, (∀ g, SFrame.code g ∈ W → g.lent = []) → LentIn W
-  | [], _ => trivial
-  | x :: xs, h => by
-    refine ⟨fun g e l hl => ?_, lentIn_of_nil fun g hg => h g (List.mem_cons_of_mem _ hg)⟩
-    subst e
-    rw [h g (List.mem_cons_self ..)] at hl
-    cases hl
-
 /-- A timeout that fires while a task sleeps in a clause whose continuation is fresh
 (U5g.7 part 2): the outer mark is below the frame `g` of the handler. The fire unwinds the
 clause frame `F`, which has no pad and no linear value (`DropG`), the clause mark and the
@@ -751,8 +742,8 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     · obtain ⟨l', hl'⟩ := mem_ownList ha
       obtain ⟨-, v, hv, hcv⟩ := hinv.live l' a hl'
       exact ⟨v, by rw [hSh]; exact hv, cellVal_unw hcv (hunw l')⟩
-  refine ⟨⟨⟨[.code F], .code g :: (P ++ [.timeout id h]), rest, h, false, k, r, hSf, hk',
-    hrst, hnk, hnw, .inr ⟨F, rfl, hGd⟩, hV⟩, hStill⟩, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨.inl ⟨[.code F], .code g :: (P ++ [.timeout id h]), rest, h, false, k, r, hSf, hk',
+    hrst, hnk, hnw, .inr ⟨F, rfl, .inl hGd⟩, hV⟩, hStill⟩, ?_, ?_, ?_, ?_⟩
   · exact othersKept_of_eq hSh hSk hSl
   · intro w hw l' a ha
     refine .inl ?_
