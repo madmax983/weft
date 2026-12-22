@@ -111,17 +111,58 @@ theorem valOk_path : ∀ (ps : List Nat) (k0 k : VTy) (w : Val), ValOk k0 w →
     | _ => simp [pathKind] at hk
 
 
-/-- A value of the shape of an owning local has a `Vec` at each `Vec` path of the local
-(stage O5). -/
-theorem valOk_vecPath {tys : Tys} {bd : Body} {l : LocalId} {ps : List Nat} {e k : VTy}
-    {w : Val} (hk : ownOf tys bd l = some k) (hw : ValOk k w) (hp : VecPath tys bd l ps e) :
-    ∃ a, w.get? ps = some (.vec a) := by
-  rcases hp with ⟨-, hv⟩ | ⟨k', j, rfl, hk', hpk⟩
+/-- A value of a shape has a part of the shape that `heavyPath` gives (stage O4). -/
+theorem valOk_heavyPath : ∀ (ps : List Nat) (k0 k : VTy) (w : Val), ValOk k0 w →
+    heavyPath k0 ps = some k → ∃ x, w.get? ps = some x ∧ ValOk k x
+  | [], k0, k, w, hw, hk => by
+    simp only [heavyPath, Option.some.injEq] at hk
+    subst hk; exact ⟨w, rfl, hw⟩
+  | j :: ps, k0, k, w, hw, hk => by
+    have hstep : ∀ (ks : List VTy) (vs : List Val), ValOks ks vs → w.part? j = vs[j]? →
+        (match ks[j]? with
+          | some k => heavyPath k ps
+          | none => none) = some k → ∃ x, w.get? (j :: ps) = some x ∧ ValOk k x := by
+      intro ks vs hvs hp hk
+      split at hk
+      · rename_i k1 hk1
+        obtain ⟨y, hy, hyk⟩ := valOks_get hvs hk1
+        obtain ⟨x, hx, hxk⟩ := valOk_heavyPath ps k1 k y hyk hk
+        exact ⟨x, by simp [Val.get?, hp, hy, hx], hxk⟩
+      · cases hk
+    cases k0 with
+    | tuple ks =>
+      cases w with
+      | tuple vs => exact hstep ks vs hw rfl hk
+      | _ => exact hw.elim
+    | strct a ks =>
+      cases w with
+      | strct a' vs l => exact hstep ks vs hw.2.2 rfl hk
+      | _ => exact hw.elim
+    | lin a ks =>
+      cases w with
+      | strct a' vs l => exact hstep ks vs hw.2 rfl hk
+      | _ => exact hw.elim
+    | _ => simp [heavyPath] at hk
+
+theorem heavyPath_append : ∀ (k : VTy) (qs js : List Nat),
+    heavyPath k (qs ++ js) = (heavyPath k qs).bind (fun k' => heavyPath k' js)
+  | k, [], js => by simp [heavyPath]
+  | k, q :: qs, js => by
+    cases k with
+    | tuple ks | strct _ ks | lin _ ks =>
+      simp only [List.cons_append, heavyPath]
+      cases ks[q]? <;> simp [heavyPath_append]
+    | _ => simp [heavyPath]
+
+/-- A value of the shape of an owning local has the parts of the local (stages O4 and
+O5). -/
+theorem heavyPart_own {tys : Tys} {bd : Body} {l : LocalId} {ps : List Nat} {e k : VTy}
+    {w : Val} (hk : ownOf tys bd l = some k) (hw : ValOk k w) (hp : VecPath tys bd l ps e)
+    (he : e.vecPart = true) : HeavyPart w ps e := by
+  rcases hp with ⟨-, _, hv, -⟩ | ⟨k', hk', hpk⟩
   · rw [vecOf_of_own hk] at hv; cases hv
   · rw [hk] at hk'; cases hk'
-    obtain ⟨x, hx, hxv⟩ := valOk_path [j] k (.vec e) w hw hpk
-    cases x <;> simp [ValOk] at hxv
-    exact ⟨_, hx⟩
+    exact ⟨he, k, heavy_of_own hk hpk he, hw, hpk⟩
 
 /-- The loop of `evalPlace` on `Field` and `Variant` steps from a value of shape
 `pk`: no UB, the state stays, and the place has a value of the shape at the end. -/

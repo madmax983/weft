@@ -464,38 +464,30 @@ its parts to `flatDepth` and a `Vec` at the path of the reference (a `Vec` local
 `Vec` field of an owning local, stage O5). -/
 theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {r : LocalId} {e : VTy} {ar : Addr} {v : Val} (hinv : FrameInv tys bd s f c i)
-    (hre : vrefOf tys bd r = some e) (har : f.cells[r]? = some (some ar))
+    (hre : vrefOf tys bd r = some (.vec e)) (har : f.cells[r]? = some (some ar))
     (hra : VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
     (htg : ∀ x ∈ (targets tys bd).getD r [], i.has x = true) :
     ∃ (b : Addr) (ps : List Nat) (w : Val) (a : Addr), v = .ref ⟨b, ps⟩ ∧
       s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a) ∧ OwnD flatDepth w ∧
       IsCell s b ∧ ar ≠ b ∧ ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
-  rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, rfl, -, hxc⟩ | ⟨e', b, a, hre', rfl, hbv, hnf, w, hw, y, hy⟩
+  have hget : ∀ {b : Addr} {ps : List Nat}, VecIn s b ps (.vec e) → ∃ (w : Val) (a : Addr),
+      s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a) ∧
+        OwnD flatDepth w := by
+    rintro b ps ⟨w, hw, -, k0, hh, hwk, hp⟩
+    obtain ⟨v, hg, hv⟩ := valOk_heavyPath ps k0 _ w hwk hp
+    cases v <;> simp [ValOk] at hv
+    refine ⟨w, _, hw, hg, ?_⟩
+    rcases hh with ⟨e0, rfl, -⟩ | ⟨-, hd, ho, -⟩
+    · cases w <;> simp [ValOk] at hwk
+      simp [OwnD, flatDepth]
+    · exact ownD_mono _ _ w (ownD_of_valOk k0 w ho hwk) hd
+  rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, rfl, hxc⟩ | ⟨e', b, ps, hre', rfl, hbv, hnf, w, hw, y, hy⟩
   · rw [hre] at hre'; cases hre'
     have hxi := htg x hxt
-    -- The cell of `x`, its value and the `Vec` at the path.
-    have hT : ∃ w a, f.cells[x]? = some (some b) ∧ s.heap[b]? = some (some w) ∧
-        w.get? ps = some (.vec a) ∧ OwnD flatDepth w := by
-      rcases hxe with ⟨rfl, hxe⟩ | ⟨k, j, rfl, hk, hpk⟩
-      · obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x hxi (by simp [hxe])
-        have hxb : f.cells[x]? = some (some b) := by
-          rcases hxc with hc | ⟨hc, -⟩
-          · rw [hxb'] at hc; cases hc
-          · exact hc
-        rw [hxb] at hxb'; cases hxb'
-        exact ⟨_, a, hxb, hbv, rfl, by simp [OwnD, flatDepth]⟩
-      · obtain ⟨b', w, hxb', hw, hwk, -⟩ := hinv.owns x k hxi hk
-        have hxb : f.cells[x]? = some (some b) := by
-          rcases hxc with hc | ⟨hc, -⟩
-          · rw [hxb'] at hc; cases hc
-          · exact hc
-        rw [hxb] at hxb'; cases hxb'
-        obtain ⟨a, ha⟩ := valOk_vecPath hk hwk (.inr ⟨k, j, rfl, hk, hpk⟩)
-        have hks := ownOf_spec hk
-        exact ⟨w, a, hxb, hw, ha,
-          ownD_mono _ _ w (ownD_of_valOk k w hks.2.2.2 hwk) hks.2.2.1⟩
-    obtain ⟨w, a, hxb, hw, hg, hd⟩ := hT
-    refine ⟨b, ps, w, a, rfl, hw, hg, hd, isCell_top hinv.top hxb, fun e1 => ?_, fun l' hl' => ?_⟩
+    obtain ⟨hxb, hin⟩ := vecIn_target hinv hxe (vrefOf_heavy hre) hxi hxc
+    obtain ⟨w, a, hw, hg, hd⟩ := hget hin
+    have hcb := isCell_top hinv.top hxb
+    refine ⟨b, ps, w, a, rfl, hw, hg, hd, hcb, fun e1 => ?_, fun l' hl' => ?_⟩
     · have := hinv.distinct r x b (e1 ▸ har) hxb
       subst this; exact vecPath_none (vecOf_of_vref hre) (ownOf_of_vref hre) hxe
     · have := hinv.distinct l' x b hl' hxb
@@ -503,13 +495,15 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       cases hk' : kindOf tys bd l' with
       | none => rfl
       | some k' => exact (vecPath_none (vecOf_of_kind hk') (ownOf_of_kind hk') hxe).elim
-  · exact ⟨b, [], _, a, rfl, hbv, rfl, by simp [OwnD, flatDepth],
-      .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
+  · rw [hre] at hre'; cases hre'
+    obtain ⟨u, a, hu, hg, hd⟩ := hget hbv
+    have hcb : IsCell s b := .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩
+    exact ⟨b, ps, u, a, rfl, hu, hg, hd, hcb, fun e1 => hnf r (e1 ▸ har),
       fun l' hl' => absurd hl' (hnf l')⟩
 
 /-- A call `Vec.push(move r, o)` whose result goes to a whole local of kind `unit`. -/
 def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
-  ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
+  ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
     kindOf tys bd l = some .unit ∧ (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
     keptL bd r = false ∧ upvarL bd r = false
@@ -615,7 +609,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
 
 /-- A call `Vec.len(move r)` whose result goes to a whole local of kind `int`. -/
 def LenOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
-  ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
+  ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .int ∧
     (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false ∧
     upvarL bd r = false

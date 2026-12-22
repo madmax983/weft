@@ -578,7 +578,7 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     rw [has_setOps i l r hsz] at hr
     simp only [Ne.symm ne, ↓reduceIte] at hr
     obtain ⟨ar, v, har, hv', hra⟩ := h.vrefs r hr hv
-    rcases hra with ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hpk, hxc⟩ | hbl
+    rcases hra with ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hxc⟩ | hbl
     rotate_left
     · refine ⟨ar, v, har, by rw [hcell r ar har ne]; exact hv',
         .inr (hbl.keepAt (.of_eq (by rw [hSf])) (fun x b' hx => .inl hx) ?_)⟩
@@ -586,18 +586,16 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
         (hnB b' (.inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩))
     refine ⟨ar, .ref ⟨b1, ps⟩, har, by rw [hcell r ar har ne]; exact hv',
-      .inl ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hpk, ?_⟩⟩
+      .inl ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, ?_⟩⟩
     rcases hxc with hc | ⟨hc, hb1⟩
     · exact .inl hc
     · refine .inr ⟨hc, fun hxi => ?_⟩
       by_cases ex : x = l
       · subst ex; rw [hb] at hc; cases hc
-        obtain ⟨a1, h1⟩ := valOk_vecPath hk hw hxe
-        exact ⟨w, a1, hSb, h1⟩
+        exact ⟨w, hSb, heavyPart_own hk hw hxe (vrefOf_heavy hre).vecPart⟩
       · rw [has_setOps i l x hsz] at hxi
         simp only [Ne.symm ex, ↓reduceIte] at hxi
-        obtain ⟨w1, a1, h1, hg1⟩ := hb1 hxi
-        exact ⟨w1, a1, by rw [hcell x b1 hc ex]; exact h1, hg1⟩
+        exact (hb1 hxi).of_eq (hcell x b1 hc ex)
   · intro x k' hx ho
     by_cases ne : x = l
     · subst ne; rw [hk] at ho; cases ho

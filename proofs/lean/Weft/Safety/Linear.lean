@@ -220,7 +220,7 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (fun _ _ _ _ _ _ hp _ => valOk_vecPath hk hr hp), ?_, ?_,
+      (fun _ _ _ _ _ _ hp he _ => heavyPart_own hk hr hp he), ?_, ?_,
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_own hk)) (fun l' hl' hne => by

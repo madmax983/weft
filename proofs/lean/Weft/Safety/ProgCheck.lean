@@ -358,8 +358,8 @@ def pushB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDec
       pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
         ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r &&
         (match vrefOf tys bd r with
-         | some e => opKindM tys bd (i.run [.kill r]) o == some e
-         | none => false)
+         | some (.vec e) => opKindM tys bd (i.run [.kill r]) o == some e
+         | _ => false)
     | _ => false
 
 theorem pushB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
@@ -392,7 +392,10 @@ def lenB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl
     kindOf tys bd dest.local == some .int &&
     match args.toList with
     | [.Move ⟨r, pr⟩] =>
-      pr.isEmpty && i.has r && freeOf (targets tys bd) i r && (vrefOf tys bd r).isSome &&
+      pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
+        (match vrefOf tys bd r with
+         | some (.vec _) => true
+         | _ => false) &&
         ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r
     | _ => false
 
@@ -406,8 +409,12 @@ theorem lenB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
   refine ⟨d, nn, hn, hp, hd, hdb, hi, hx, hnm, ?_⟩
   split at ha
   · rename_i r pr hargs
-    simp only [Bool.and_eq_true, Option.isSome_iff_exists] at ha
-    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, e, he⟩, htg⟩, hkr⟩, hur⟩ := ha
+    simp only [Bool.and_eq_true] at ha
+    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩ := ha
+    obtain ⟨e, he⟩ : ∃ e, vrefOf tys bd r = some (.vec e) := by
+      split at he
+      · rename_i e he'; exact ⟨e, he'⟩
+      · cases he
     have hpr' : pr = #[] := by simpa using hpr
     subst hpr'
     exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
