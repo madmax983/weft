@@ -1063,9 +1063,9 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       ((((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∨
         (UnwTF env tys B ann s' ∧ StillD s s')) ∧ OthersStep s s') := by
-  obtain ⟨gT, fs, bT, hU, hW, hat, hC, hks, htm, hty⟩ := h
+  obtain ⟨m, gT, fs, bT, hU, hW, hat, hC, hks, htm, hty⟩ := h
   by_cases hno : ∀ e, failEff env = some e → findH (.code gT :: fs) e (failOp env e) gT.henv = none
-  · exact safe_mono _ _ _ _ (unwT_end env tys B s ⟨gT.henv, .code gT :: fs, hU, hks, htm, hno,
+  · exact safe_mono _ _ _ _ (unwT_end env tys B s ⟨m, gT.henv, .code gT :: fs, hU, hks, htm, hno,
       by simp, botFits_code hC⟩ he t ht) fun _ _ h => ⟨.inl ⟨.inr h.1.1, h.1.2⟩, h.2⟩
   obtain ⟨e, hfe, hfh⟩ : ∃ e, failEff env = some e ∧
       findH (.code gT :: fs) e (failOp env e) gT.henv ≠ none :=
@@ -1073,12 +1073,13 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       Classical.byContradiction fun hn => hc ⟨e, he, hn⟩
   obtain ⟨⟨idx, cl, outer⟩, hfs⟩ := Option.ne_none_iff_exists'.mp hfh
   -- The frames of the end of the unwinding.
-  obtain ⟨hh', rest', pre, hfr⟩ := he
+  obtain ⟨m', hh', rest', pre, hfr⟩ := he
   obtain ⟨W0, hA, hFU⟩ := hU
   obtain ⟨hW0, hrr, hae, -⟩ := unwAt_end hA hfr (.inl (by simp))
   subst rest'
-  have hhe : hh' = gT.henv := by injection hae
+  obtain ⟨hme, hhe⟩ : m' = m ∧ hh' = gT.henv := by injection hae with h1 h2; exact ⟨h1, h2⟩
   subst hhe
+  subst m'
   have hFU' : FramesU env s (.code gT :: fs) := hW0 ▸ hFU
   -- The handler that takes the `fail`.
   obtain ⟨id', c, hmem, hfi, hget, hfind⟩ := findH_some _ e (failOp env e) gT.henv idx cl outer hfs
@@ -1103,14 +1104,14 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rfl
   obtain ⟨d, od, hdE, hod, hmul, hcls⟩ := hH e hfe hid' hd' hh heff
   obtain ⟨cbb, kl, hBc, hok, hpk, hra⟩ := hcls (cl.op, cl.body) (mem_plainClauses hcm) hop
-  have hvs : ValOks [VTy.str] [Val.str "timeout"] := ⟨trivial, trivial⟩
-  obtain ⟨hlen, hflat, hargv⟩ := valOks_flat (parsOf cbb) [VTy.str] [.str "timeout"] hpk hvs
+  have hvs : ValOks [VTy.str] [Val.str m] := ⟨trivial, trivial⟩
+  obtain ⟨hlen, hflat, hargv⟩ := valOks_flat (parsOf cbb) [VTy.str] [.str m] hpk hvs
   have hm : ((env.tys.effects[e]?.bind (·.ops[failOp env e]?)).map (·.multi)).getD false = false := by
     simp [hdE, hod, hmul]
   -- The state after the end of the unwinding, and the state of the clause.
   let S0 : State := { s with frames := .code gT :: (Q ++ .handle id' (plainClauses hd') o' :: .code g :: fs') }
   have hdr : S0.frames.drop (Q.length + 1 + 1) = .code g :: fs' := by simp [S0]
-  have hrun := run_perform env tys e (failOp env e) [.str "timeout"] gT.henv S0 _ cl _ g fs' cbb kl
+  have hrun := run_perform env tys e (failOp env e) [.str m] gT.henv S0 _ cl _ g fs' cbb kl
     hfs hm hbinds hok hlen hdr
   unfold failOp at hrun
   rw [show S0.conts.size = s.conts.size from rfl] at hrun
@@ -1170,12 +1171,12 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (Nat.le_of_lt (by rw [hSn]; simp))
   have hkS : s.conts.size < S.conts.size := by rw [hSn]; simp
   obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys S g fs' _ _ cl.body cbb kl o'
-    [.str "timeout"] s.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
+    [.str m] s.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
     (by rw [hSk, hSh]; exact hks) hownS (loose_flat S _ hflat)
     (fun a h => hSh ▸ hlt0 a (hSS a h)) hkS
-  generalize hR : clauseState S g fs' cl.body cbb kl o' [.str "timeout"] s.conts.size = R
+  generalize hR : clauseState S g fs' cl.body cbb kl o' [.str m] s.conts.size = R
     at hrun E1 E2 E3 E4 E5 E6
-  generalize hG : cFrame cl.body cbb o' kl (argCells cbb [.str "timeout"] S) = G at E1 E4
+  generalize hG : cFrame cl.body cbb o' kl (argCells cbb [.str m] S) = G at E1 E4
   have hRf : R.frames = .code G :: .clause s.conts.size :: .code g :: fs' := by
     rw [← hR, ← hG]; rfl
   have hGb : G.body = cl.body := by rw [← hG]; rfl
@@ -1184,7 +1185,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hG]; exact envViews_plain (isEnvL_plain hok.plain) _
   have hRS : R.conts = S.conts ∧ R.nextId = S.nextId ∧ schedView R = schedView S ∧
       R.flow = S.flow := by
-    obtain ⟨h, st, kk, cc, e⟩ := argCells_shape cbb [.str "timeout"] S
+    obtain ⟨h, st, kk, cc, e⟩ := argCells_shape cbb [.str m] S
     refine ⟨E6, ?_, ?_, ?_⟩ <;> rw [← hR] <;> simp only [clauseState, allocState, e] <;> rfl
   have hRv : schedView R = schedView s := hRS.2.2.1.trans hSv.1
   have hRn : R.nextId = s.nextId := hRS.2.1.trans hSv.2.2
@@ -1347,9 +1348,9 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hP.body _ (hGb ▸ hBc)).choose_spec.2.2 (by rw [← hG]; rfl)
   have hGd : DropG env R G := by
     rw [← hR, ← hG]
-    exact dropG_clause env S g fs' cl.body cbb kl o' [.str "timeout"] s.conts.size hok.body hra.1.2
+    exact dropG_clause env S g fs' cl.body cbb kl o' [.str m] s.conts.size hok.body hra.1.2
       (fun v hv => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hv; subst hv; simp [NoLinT])
-  have hmain : Safe (failWith env "timeout" gT.henv >>= fun _ => (get >>= fun st =>
+  have hmain : Safe (failWith env m gT.henv >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure () :
       M Unit)) S0 fun _ s' => ((((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧
         Still s s') ∨ (UnwTF env tys B ann s' ∧ StillD s s')) ∧ OthersStep s s') := by
@@ -1565,25 +1566,25 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout (U5b, U5c).
     by_cases hab : UnwAb s
-    · obtain ⟨h, rest, hU, hks, htm, hfh, hne, hbf⟩ := id hT
+    · obtain ⟨m, h, rest, hU, hks, htm, hfh, hne, hbf⟩ := id hT
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hkw hP.tyEq
-        (.inl (.inr ⟨h, rfl, htm, hfh, hne⟩)) hbf hks) fun _ _ h =>
+        (.inl (.inr ⟨m, h, rfl, htm, hfh, hne⟩)) hbf hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · exact safe_mono _ s _ _ (unwT_end env tys B s hT hE t ht) fun _ _ h =>
         ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE hab hkw ⟨t, ht, hsw⟩) fun _ _ h => ?_
-      obtain ⟨_, _, hU, -⟩ := h.1.1
+      obtain ⟨_, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout whose `fail` a handler takes (U5e).
     by_cases hab : UnwAb s
-    · obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := id hTH
+    · obtain ⟨m, g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := id hTH
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hkw hP.tyEq
-        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨rfl, hat, htm⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
+        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨⟨m, rfl⟩, hat, htm⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
-    · obtain ⟨-, -, -, -, -, -, -, -, htm, -⟩ := id hTH
+    · obtain ⟨-, -, -, -, -, -, -, -, -, htm, -⟩ := id hTH
       refine safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht hcs hsc hso hO htm.tmH) ?_
       rintro _ _ ⟨h | h, hOS⟩
       · exact ⟨⟨h.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
@@ -1591,7 +1592,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · -- An outer timeout fires at the entry of the clause (U5f.6c).
         exact ⟨⟨.ofTF h.1, h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.flow⟩
     · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE hab hkw ⟨t, ht, hsw⟩) fun _ _ h => ?_
-      obtain ⟨_, _, _, hU, -⟩ := h.1.1
+      obtain ⟨_, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.ofT (.inr h.1.1), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout that fired at the entry of a clause (U5f.6c).

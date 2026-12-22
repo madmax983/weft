@@ -311,10 +311,10 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((UnwF env P ∧ AllAbort env tys B) ∨ UnwD env tys B ann P ∨ UnwT env tys B P ∨
         UnwTH env tys B ann P) := by
     intro af' rest' hU0 hsubR hbf hk
-    rcases hk with (⟨r, rfl, rfl, haa⟩ | ⟨h, rfl, htm, hfh, hne⟩) |
+    rcases hk with (⟨r, rfl, rfl, haa⟩ | ⟨m, h, rfl, htm, hfh, hne⟩) |
       ⟨g, fs, rfl, ⟨b, hW, hty, hdl⟩, hcg⟩
     · exact .inl ⟨⟨r, hU0, hks⟩, haa⟩
-    · exact .inr (.inr (.inl ⟨h, rest', hU0, hks, htm, hfh, hne, hbf⟩))
+    · exact .inr (.inr (.inl ⟨m, h, rest', hU0, hks, htm, hfh, hne, hbf⟩))
     -- The frame `g` waits below the unwinding: it keeps its invariant.
     have hgw : ∀ w ∈ (SFrame.code g :: fs), w ∈ ws := hsubR
     have hh : ∀ w ∈ (SFrame.code g :: fs), ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
@@ -331,10 +331,10 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
     rcases hdl with ⟨haa, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
-      ⟨rfl, hatg, htm⟩
+      ⟨⟨m, rfl⟩, hatg, htm⟩
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
         fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty, haa⟩)
-    · exact .inr (.inr (.inr ⟨g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
+    · exact .inr (.inr (.inr ⟨m, g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
   rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl⟩, hC0⟩
   · rw [unwList_of_noU hnu] at hFU
     exact hfin af rest (unwInvR_one hPf (habv.mono (MarksLe.of hPsc hPz).tsk) (.inl rfl) hFU)

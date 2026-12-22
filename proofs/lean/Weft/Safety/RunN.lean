@@ -3295,7 +3295,7 @@ theorem UnwI.abort {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwI env tys B ann s) :
     AllAbort env tys B := by
   rcases h with ⟨-, h⟩ | ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, h⟩ |
-    ⟨_, _, -, -, h, -⟩ | ⟨_, _, _, -, -, -, -, -, h, -⟩
+    ⟨_, _, _, -, -, h, -⟩ | ⟨_, _, _, _, -, -, -, -, -, h, -⟩
   · exact h
   · exact h
   · exact h.1

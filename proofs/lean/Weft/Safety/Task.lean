@@ -651,7 +651,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
-    ⟨_, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, ⟨_, hTH⟩, -⟩ | hTF
+    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF
   rotate_right
   · exact absurd hl (unwTF_not_end hTF).2
   rotate_right

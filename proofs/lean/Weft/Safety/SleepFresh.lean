@@ -31,7 +31,7 @@ def FreshTail (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
-        AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
+        AtMark env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∃ cl ∈ c, cl.body = f.body) ∧ ∀ w ∈ Q, isUnwind w = false
 
@@ -715,7 +715,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [filter_bne_eq]
   have hV : UnwT env tys B V0 ∨ UnwTH env tys B ann V0 := by
     by_cases hno : ∀ e, failEff env = some e → findH rest e (failOp env e) h = none
-    · exact .inl ⟨h, rest, hU, hks', htm, hno, by rw [hrest]; simp,
+    · exact .inl ⟨_, h, rest, hU, hks', htm, hno, by rw [hrest]; simp,
         by rw [hrest]; exact botFits_code hcf2⟩
     have hU2 : UnwInvR env (.fail "timeout" g2.henv) (.code g2 :: fs2) V0 := hhg ▸ hrest ▸ hU
     have hown' := unwInvR_own hU2
@@ -738,9 +738,9 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       · exact ⟨r', by rw [hV0c j e]; exact hr', h1, h2, h3⟩
     have hnid : W.nextId ≤ V0.nextId := by
       show W.nextId ≤ S'.nextId; rw [hLn]; exact Nat.le_refl _
-    exact .inr ⟨g2, fs2, b', hU2,
+    exact .inr ⟨_, g2, fs2, b', hU2,
       waits_keep g2 fs2 b' hwg2 hh hkc hks' hown' hsub
-        (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc, hat2,
+        (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc, .inl hat2,
       chain_keep fs2 g2.body g2.henv hcf2 (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hnid hcs hsc

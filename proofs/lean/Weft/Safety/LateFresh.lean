@@ -287,7 +287,7 @@ theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : UnwT env tys B s ∨ UnwTH env tys B ann s) :
     ∃ after rest0, UnwInvR env after rest0 s := by
-  rcases h with ⟨hh, rest, hU, -⟩ | ⟨g, fs, -, hU, -⟩
+  rcases h with ⟨m, hh, rest, hU, -⟩ | ⟨m, g, fs, -, hU, -⟩
   · exact ⟨_, _, hU⟩
   · exact ⟨_, _, hU⟩
 
@@ -744,7 +744,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       (by simp [fsL]) hpre'
   have hV : UnwT env tys B V0 ∨ UnwTH env tys B ann V0 := by
     by_cases hno : ∀ e, failEff env = some e → findH rest e (failOp env e) h = none
-    · exact .inl ⟨h, rest, hU, hks', htm, hno, by rw [hrest]; simp,
+    · exact .inl ⟨_, h, rest, hU, hks', htm, hno, by rw [hrest]; simp,
         by rw [hrest]; exact botFits_code hcf⟩
     have hU2 : UnwInvR env (.fail "timeout" g2.henv) (.code g2 :: fs2) V0 := hhg ▸ hrest ▸ hU
     have hown' := unwInvR_own hU2
@@ -777,9 +777,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨r', by rw [hV0c j (Nat.ne_of_lt (lt_of_getElem? hr'))]; exact hr', h1, h2, h3⟩
     have hnid : s.nextId ≤ V0.nextId := by
       show s.nextId ≤ S'.nextId; rw [hLn, hRn]; exact Nat.le_refl _
-    exact .inr ⟨g2, fs2, b', hU2,
+    exact .inr ⟨_, g2, fs2, b', hU2,
       waits_keep g2 fs2 b' hwg hh hkc hks' hown' hsub
-        (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hsc, hat,
+        (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hsc, .inl hat,
       chain_keep fs2 g2.body g2.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hnid hcs hsc
@@ -1028,7 +1028,7 @@ theorem unwTF_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hns := (vOf_framesU hv).simLt
   obtain ⟨h1, h2⟩ := allCode_app.mp hac
   have hks : s.kept.size ≤ s.heap.size := by
-    rcases hv with ⟨_, _, _, hks, -⟩ | ⟨_, _, _, _, _, _, _, hks, -⟩ <;> exact hks
+    rcases hv with ⟨_, _, _, _, hks, -⟩ | ⟨_, _, _, _, _, _, _, _, hks, -⟩ <;> exact hks
   exact ⟨X, W1, rest, hh, pre, k, r, hfr, hk, h1, h2, hns, unwTX_inv hv, hks⟩
 
 theorem unwTF_own {env : Env} {tys : Tys} {B : BodyId → Prop}

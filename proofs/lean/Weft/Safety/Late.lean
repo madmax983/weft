@@ -296,7 +296,7 @@ theorem chain_mark {env : Env} {tys : Tys} {B : BodyId → Prop}
 below the mark, with `fail("timeout")` with the handlers `h` of the mark after it. Each
 body of the fragment can abort, and no handler of `rest` takes `fail` of `Fail`. -/
 def UnwT (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) : Prop :=
-  ∃ h rest, UnwInvR env (.fail "timeout" h) rest s ∧ s.kept.size ≤ s.heap.size ∧
+  ∃ m h rest, UnwInvR env (.fail m h) rest s ∧ s.kept.size ≤ s.heap.size ∧
     TmOk env tys B ∧ (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ (rest ≠ [] ∧ BotFits rest)
 
 theorem filter_bne_eq (l : List Nat) (id : Nat) :
@@ -308,9 +308,9 @@ theorem filter_bne_eq (l : List Nat) (id : Nat) :
 its full invariant, and so do the frames `fs` below it. -/
 def UnwTH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  ∃ (g : Frame) (fs : List SFrame) (b : BodyId),
-    UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s ∧ Waits env tys B ann s g fs b ∧
-    AtTimeout env g ∧ Chain env tys B ann s g.body g.henv fs ∧ s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys
+  ∃ (m : String) (g : Frame) (fs : List SFrame) (b : BodyId),
+    UnwInvR env (.fail m g.henv) (.code g :: fs) s ∧ Waits env tys B ann s g fs b ∧
+    AtMark env g ∧ Chain env tys B ann s g.body g.henv fs ∧ s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys
 
 /-- A timeout that fires after a part of a step of the top frame `f` (state `s1`, the top
 frame `f` with a new `pending`): the frames are the unwinding of `UnwT`, and the step
@@ -403,7 +403,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
         (markFrom_top hfr rfl hcm1.conts.frames hcm1.expired) hmL hcm1.2.2.2 (Nat.le_of_eq hLn.symm)⟩
   refine ⟨⟨?_, hSt⟩, hOS⟩
   by_cases hno : ∀ e, failEff env = some e → findH rest e (failOp env e) h = none
-  · exact .inl ⟨h, rest, hU, hks', htm, hno, by rw [hrest]; simp, by rw [hrest]; exact botFits_code hcf⟩
+  · exact .inl ⟨_, h, rest, hU, hks', htm, hno, by rw [hrest]; simp, by rw [hrest]; exact botFits_code hcf⟩
   -- A handler of the program takes the `fail` (U5e): the frames below the mark keep
   -- their invariant.
   have hU2 : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) S' := hhg ▸ hrest ▸ hU
@@ -435,7 +435,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hlt w (hwr w hw) l a ha) (fun j hn hj => hdf w (hwr w hw) j l a (ownCell_code hn hj) ha)
       (hO1 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ (hwr w hw), l, ha⟩))
   have hct : s.conts.size ≤ s1.conts.size := Nat.le_of_eq hcm1.conts.size.symm
-  refine .inr ⟨g, fs, b', hU2, waits_keep g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS, hat,
+  refine .inr ⟨_, g, fs, b', hU2, waits_keep g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS, .inl hat,
     ?_, hks', htm, hty⟩
   exact chain_keep fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
@@ -469,7 +469,7 @@ theorem late_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 /-- The unwinding after a timeout has no frame left: the next step runs `fail`. -/
 def UnwTEnd (s : State) : Prop :=
-  ∃ h rest pre, s.frames = .unwind [] [] (.fail "timeout" h) pre [] :: rest
+  ∃ m h rest pre, s.frames = .unwind [] [] (.fail m h) pre [] :: rest
 
 /-- A step of the unwinding after a timeout that is not at its end: no UB, and `UnwT`
 holds after it (U5b). -/
@@ -479,12 +479,12 @@ theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
-  obtain ⟨hh, rest, hU, hks, htm, hfh, hne⟩ := h
-  refine safe_mono _ s _ _ (unw_step env (.fail "timeout" hh) rest s hU
-    (fun pre e => he ⟨hh, rest, pre, e⟩) hab hnw htk) ?_
+  obtain ⟨m, hh, rest, hU, hks, htm, hfh, hne⟩ := h
+  refine safe_mono _ s _ _ (unw_step env (.fail m hh) rest s hU
+    (fun pre e => he ⟨m, hh, rest, pre, e⟩) hab hnw htk) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨-, -, hkept, -, -, -, -, hsz, -⟩ := id hRK
-  exact ⟨⟨⟨hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS,
+  exact ⟨⟨⟨m, hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS,
     hMF⟩
 
 /-- A step of the unwinding of `UnwTH` that is not at its end: no UB, and `UnwTH` holds
@@ -495,9 +495,9 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
-  refine safe_mono _ s _ _ (unw_step env (.fail "timeout" g.henv) (.code g :: fs) s hU
-    (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab hnw htk) ?_
+  obtain ⟨m, g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
+  refine safe_mono _ s _ _ (unw_step env (.fail m g.henv) (.code g :: fs) s hU
+    (fun pre e => he ⟨m, g.henv, .code g :: fs, pre, e⟩) hab hnw htk) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'
@@ -511,7 +511,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun x hx => ⟨keeps_of_eq (hcap x hx), by rw [hcapt]; exact hx⟩
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
-  refine ⟨⟨⟨g, fs, b, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
+  refine ⟨⟨⟨m, g, fs, b, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, hat, ?_, hks', htm, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
@@ -542,8 +542,8 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (ht : s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' =>
       ((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s' := by
-  obtain ⟨hh, rest, hU, hks, htm, hfh, -⟩ := h
-  obtain ⟨hh', rest', pre, hfr⟩ := he
+  obtain ⟨m, hh, rest, hU, hks, htm, hfh, -⟩ := h
+  obtain ⟨m', hh', rest', pre, hfr⟩ := he
   obtain ⟨W, hA, hFU⟩ := hU
   obtain ⟨hW, hrr, haf, -⟩ := unwAt_end hA hfr (.inl (by simp))
   cases haf
@@ -593,7 +593,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       rintro _ _ rfl
       exact hA msg
     · exact hA msg
-  have hmain : Safe (failWith env "timeout" hh >>= fun _ => (get >>= fun st =>
+  have hmain : Safe (failWith env m hh >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure () :
       M Unit)) S0 fun _ s' => ((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧
         OthersStep s s' := by
@@ -604,7 +604,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       simp only [failEff] at hfe
       simp only [hfe]
       unfold abortTask
-      exact safe_modify _ _ _ ⟨"timeout", rfl⟩
+      exact safe_modify _ _ _ ⟨m, rfl⟩
     | some e =>
       have hfe' := hfe
       simp only [failEff] at hfe
@@ -614,7 +614,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       unfold failOp at hf0
       unfold perform findHandler
       simp only [Safe, run_bind, run_get, run_pure, hf0]
-      exact safe_rootOp_fail env e _ [.str "timeout"] [.str] S0 d t hd hstd hn ht ⟨trivial, trivial⟩ rfl _
+      exact safe_rootOp_fail env e _ [.str m] [.str] S0 d t hd hstd hn ht ⟨trivial, trivial⟩ rfl _
         fun msg => ⟨msg, rfl⟩
   unfold Safe
   rw [run_step_pre env s _ _ _ pre _ hfr fun _ => noPend_nil s]
@@ -629,14 +629,14 @@ are frames below it. -/
 theorem unwT_not_end {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State}
     (h : UnwT env tys B s) : ¬ UnwEnd s := by
   rintro ⟨after, pre, hfr⟩
-  obtain ⟨_, rest, ⟨_, hA, -⟩, -, -, -, hne⟩ := h
+  obtain ⟨_, _, rest, ⟨_, hA, -⟩, -, -, -, hne⟩ := h
   exact hne.1 (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1.symm
 
 /-- The unwinding of `UnwTH` is not the end of the unwinding of the task. -/
 theorem unwTH_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTH env tys B ann s) : ¬ UnwEnd s := by
   rintro ⟨after, pre, hfr⟩
-  obtain ⟨g, fs, b, ⟨_, hA, -⟩, -⟩ := h
+  obtain ⟨_, g, fs, b, ⟨_, hA, -⟩, -⟩ := h
   cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
 
 /-- `UnwTH` does not depend on the parts of the state that the scheduler changes. -/
@@ -647,15 +647,15 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     UnwTH env tys B ann s' := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
-  have hU' : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s' := by
+  obtain ⟨m, g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
+  have hU' : UnwInvR env (.fail m g.henv) (.code g :: fs) s' := by
     exact unwInvR_keepC hU hh hk hcp hf hl hct (.of hsc hsz)
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (unwInvR_rest hU' w hw)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
   have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
-  refine ⟨g, fs, b, hU', waits_keep g fs b hW
+  refine ⟨m, g, fs, b, hU', waits_keep g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩
@@ -671,8 +671,8 @@ theorem unwT_congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hsz : MarksLe s s' := by marks_le) :
     UnwT env tys B s' := by
-  obtain ⟨h0, rest, hU, hks, hto, hfd, hne⟩ := h
-  exact ⟨h0, rest, unwInvR_keepC hU hh hk hcp hf hl hct hsz, by rw [hk, hh]; exact hks, hto, hfd, hne⟩
+  obtain ⟨m, h0, rest, hU, hks, hto, hfd, hne⟩ := h
+  exact ⟨m, h0, rest, unwInvR_keepC hU hh hk hcp hf hl hct hsz, by rw [hk, hh]; exact hks, hto, hfd, hne⟩
 
 /-- The end of an unwinding to a clause frame that waits (`UnwD`): the value goes to the
 frame, and `checkInterrupt` runs. The stack is `StackInv0` again, or a cancelled task

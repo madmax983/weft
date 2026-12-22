@@ -263,19 +263,19 @@ def StackInvU (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     (s : State) : Prop :=
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
     (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨
-    (∃ (h : HEnv) (rest : List SFrame), UnwInvR env (.fail "timeout" h) rest s ∧
+    (∃ (m : String) (h : HEnv) (rest : List SFrame), UnwInvR env (.fail m h) rest s ∧
       s.kept.size ≤ s.heap.size) ∨ UnwTF env tys B ann s
 
 theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     StackInvU env tys B ann s := by
-  rcases h with h | h | h | h | ⟨hh, rest, hU, hks, -⟩ | ⟨g, fs, -, hU, -, -, -, hks, -⟩ | h
+  rcases h with h | h | h | h | ⟨m, hh, rest, hU, hks, -⟩ | ⟨m, g, fs, -, hU, -, -, -, hks, -⟩ | h
   · exact .inl h
   · exact .inr (.inl h)
   · exact .inr (.inr (.inl h))
   · exact .inr (.inr (.inr (.inl h)))
-  · exact .inr (.inr (.inr (.inr (.inl ⟨hh, rest, hU, hks⟩))))
-  · exact .inr (.inr (.inr (.inr (.inl ⟨_, _, hU, hks⟩))))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨m, hh, rest, hU, hks⟩))))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨m, _, _, hU, hks⟩))))
   · exact .inr (.inr (.inr (.inr (.inr h))))
 
 theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -296,7 +296,7 @@ theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInvF s := by
-  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩ | h
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h
   · exact OwnInvF.of_own' (stackInv_own (.inl h)).1 (stack_flat (.inl h))
   · exact OwnInvF.of_own' (stackInv_own (.inr (.inl h))).1 (stack_flat (.inr h))
   · exact unwInvR_ownF hu
@@ -308,7 +308,7 @@ theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
     (hO : Others s) : OthersF s := by
-  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩ | h
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h
   · exact hO.toF' (stack_flat (.inl h))
   · exact hO.toF' (stack_flat (.inr h))
   · exact unwInvR_othersF hu

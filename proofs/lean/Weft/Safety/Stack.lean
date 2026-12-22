@@ -365,6 +365,11 @@ def TmOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
 theorem TmOk.tmH {env : Env} {tys : Tys} {B : BodyId → Prop} (h : TmOk env tys B) :
     TmH env tys B := h.2.2
 
+/-- Frame `g` is at a block that ends with a call of `with_timeout` or with a `Scope`
+terminator (stage X4): the end of an unwinding of the frames above it can run `fail` with
+the handlers of `g`. -/
+def AtMark (env : Env) (g : Frame) : Prop := AtTimeout env g ∨ AtScope env g
+
 /-- A call of `with_timeout` (U5d) in init state `i`: the deadline is a `Duration` or an
 integer, the body is a closure local with no parameter that it moves, and each closure
 that the local can hold has a body of `B` whose result fits the destination. A timeout
@@ -879,7 +884,7 @@ task (`UnwF`) or a timeout that no handler takes (`UnwT`). -/
 def UnwKindL (env : Env) (tys : Tys) (B : BodyId → Prop) (after : After)
     (rest : List SFrame) : Prop :=
   (∃ r, after = .finish r ∧ rest = [] ∧ AllAbort env tys B) ∨
-  ∃ h, after = .fail "timeout" h ∧ TmOk env tys B ∧
+  ∃ m h, after = .fail m h ∧ TmOk env tys B ∧
     (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ rest ≠ []
 
 /-- The kinds of an unwinding on a frame `g` that waits (U5f.2b): the return of a clause
@@ -890,7 +895,7 @@ def UnwKindH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     ((AllAbort env tys B ∧ ∃ v bd l n k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < s.nextId) ∧
         env.prog.bodies[g.body]? = some bd ∧ g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧
         kindOf tys bd l = some k ∧ ValOk k v) ∨
-      (after = .fail "timeout" g.henv ∧ AtTimeout env g ∧ TmOk env tys B))
+      ((∃ m, after = .fail m g.henv) ∧ AtMark env g ∧ TmOk env tys B))
 
 /-- The field `edge` of `Waits`, from the text of the block. -/
 theorem edge_of {env : Env} {tys : Tys} {g : Frame} {b : BodyId} {bd : Body} {blk : Block}
@@ -1242,7 +1247,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
-        AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
+        AtMark env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∃ cl ∈ c, cl.body = f.body) ∧ ∀ w ∈ Q, isUnwind w = false
 

@@ -237,7 +237,7 @@ def AfterG (env : Env) (tys : Tys) (B : BodyId → Prop) (n : Nat) (after : Afte
   (AllAbort env tys B ∧ ∃ v bd l nn k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < n) ∧
     env.prog.bodies[g.body]? = some bd ∧ g.pending = some ⟨⟨l, #[]⟩, some nn⟩ ∧
     kindOf tys bd l = some k ∧ ValOk k v) ∨
-  (after = .fail "timeout" g.henv ∧ AtTimeout env g ∧ TmOk env tys B)
+  ((∃ m, after = .fail m g.henv) ∧ AtMark env g ∧ TmOk env tys B)
 
 theorem AfterG.mono {env : Env} {tys : Tys} {B : BodyId → Prop} {n m : Nat} {after : After}
     {g : Frame} (h : AfterG env tys B n after g) (hm : n ≤ m) : AfterG env tys B m after g :=
@@ -288,16 +288,16 @@ theorem UnwI.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
       (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
     exact ⟨g, fs, b, after, hU.toS, hW', hC', haf, hty⟩
   rcases h with ⟨⟨r, hU, -⟩, haa⟩ | ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, -, hb, hp, hk, hv, hty, haa⟩ |
-    ⟨h, rest, hU, -, htm, hfh, hne, hbf⟩ | ⟨g, fs, b, hU, hW, hat, hC, -, htm, hty⟩
+    ⟨m, h, rest, hU, -, htm, hfh, hne, hbf⟩ | ⟨m, g, fs, b, hU, hW, hat, hC, -, htm, hty⟩
   · exact .inl ⟨_, _, UnwInvR.toS hU, .inl ⟨r, rfl, rfl, haa⟩, botFits_nil⟩
   · exact .inr (hH g fs b _ hU hW hC (.inl ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩) hty)
-  · exact .inl ⟨_, _, hU.toS, .inr ⟨h, rfl, htm, hfh, hne⟩, hbf⟩
-  · exact .inr (hH g fs b _ hU hW hC (.inr ⟨rfl, hat, htm⟩) hty)
+  · exact .inl ⟨_, _, hU.toS, .inr ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩
+  · exact .inr (hH g fs b _ hU hW hC (.inr ⟨⟨m, rfl⟩, hat, htm⟩) hty)
 
 theorem UnwI.unw {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwI env tys B ann s) :
     ∃ after rest, UnwInvR env after rest s := by
-  rcases h with ⟨⟨r, hU, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ <;>
+  rcases h with ⟨⟨r, hU, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | ⟨_, _, _, _, hU, -⟩ <;>
     exact ⟨_, _, hU⟩
 
 /-- `UnwS` and the facts that the scheduler gives back give `UnwI`. -/
@@ -305,17 +305,17 @@ theorem UnwS.toI {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwS env tys B ann s)
     (hown : OwnInvF s) (hnf : NoFresh s) (hO : OthersF s) (hks : s.kept.size ≤ s.heap.size) :
     UnwI env tys B ann s := by
-  rcases h with ⟨after, rest, hU, ⟨r, rfl, rfl, haa⟩ | ⟨h, rfl, htm, hfh, hne⟩, hbf⟩ |
+  rcases h with ⟨after, rest, hU, ⟨r, rfl, rfl, haa⟩ | ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩ |
     ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
   · exact .inl ⟨⟨r, hU.toR hown hnf hO, hks⟩, haa⟩
-  · exact .inr (.inr (.inl ⟨h, rest, hU.toR hown hnf hO, hks, htm, hfh, hne, hbf⟩))
+  · exact .inr (.inr (.inl ⟨m, h, rest, hU.toR hown hnf hO, hks, htm, hfh, hne, hbf⟩))
   · have hU' := hU.toR hown hnf hO
     obtain ⟨hW', hC'⟩ := wc_move (S' := s) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
       (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) (unwInvR_own hU')
       (fun w hw => .inl (unwInvR_rest hU' w hw))
-    rcases haf with ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩ | ⟨rfl, hat, htm⟩
+    rcases haf with ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩ | ⟨⟨m, rfl⟩, hat, htm⟩
     · exact .inr (.inl ⟨v, g, fs, b, bd, l, n, k, hU', hW', hC', hid, hks, hb, hp, hk, hv, hty, haa⟩)
-    · exact .inr (.inr (.inr ⟨g, fs, b, hU', hW', hat, hC', hks, htm, hty⟩))
+    · exact .inr (.inr (.inr ⟨m, g, fs, b, hU', hW', hat, hC', hks, htm, hty⟩))
 
 theorem UnwI.stk {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwI env tys B ann s) :
@@ -685,8 +685,8 @@ more entries than the heap. -/
 theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD | ⟨_, _, hU, hks, -⟩ |
-    ⟨_, _, _, hU, -, -, -, hks, -⟩ | hTF
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD | ⟨_, _, _, hU, hks, -⟩ |
+    ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF
   rotate_right
   · exact unwTF_own hTF
   rotate_right
