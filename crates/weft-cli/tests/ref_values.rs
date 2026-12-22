@@ -21,9 +21,13 @@
 //! `Option`, a generic call, a new value of `r` before the read), and a
 //! frame around all of it (`OUTERS`). A move case has a value (`VALUES`: a
 //! `Vec`, a linear value, a part of a struct, a linear value in an
-//! `Option`, an `Rc` handle), an action on it (`MOVES`: a move, a move and
-//! a new value, a new value, a read, a move into a local, a closure or a
-//! `Vec`) in the same frames, and what the site does after it (`AFTERS`).
+//! `Option`, an `Rc` handle; a part with a new value of another part, of
+//! a part above it or below it, a part of a tuple and a payload), an
+//! action on it (`MOVES`: a move, a move and a new value, a new value, a
+//! read, a move into a local, a closure or a `Vec`, a move or a new value
+//! in a closure or in a clause, a move on one branch and a new value on
+//! the other) in the same frames, and what the site does after it
+//! (`AFTERS`).
 //! `kept` selects the parts of the product that the test makes. A late case
 //! (`late_cases`) is a move case of a linear value in a frame of a local
 //! handler whose clause resumes first, with a `main` that runs it in a
@@ -61,6 +65,7 @@ use std::sync::OnceLock;
 
 const HEAD: &str = "struct S { a: Vec<u64>, b: Vec<u64> }
 struct Cell2 { items: Vec<u64>, n: u64 }
+struct T { s: S, c: Vec<u64> }
 linear struct Tx { id: u64 }
 fn rollback(t: Tx) { let Tx(i) = t }
 fn begin(n: u64) -> Tx { Tx { id: n } }
@@ -441,7 +446,7 @@ const MAKER_WRAPS: [&str; 8] = [
 
 /// A value of a move case: its name, the code that makes `x`, a read of
 /// `x`, a move of `x`, a new value of `x`, and whether it is linear.
-const VALUES: [(&str, &str, &str, &str, &str, bool); 5] = [
+const VALUES: [(&str, &str, &str, &str, &str, bool); 10] = [
     (
         "vec",
         "let x = [1, 2]",
@@ -467,6 +472,46 @@ const VALUES: [(&str, &str, &str, &str, &str, bool); 5] = [
         false,
     ),
     (
+        "partother",
+        "let x = S { a: [1, 2], b: [3, 4] }",
+        "print(x.a.len())",
+        "give(x.a)",
+        "x.b = [5, 6]",
+        false,
+    ),
+    (
+        "partdeep",
+        "let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }",
+        "print(x.s.a.len())",
+        "give(x.s.a)",
+        "x.s = S { a: [5, 6], b: [7, 8] }",
+        false,
+    ),
+    (
+        "partup",
+        "let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }",
+        "print(x.s.b.len())",
+        "give_s(x.s)",
+        "x.s.a = [5, 6]",
+        false,
+    ),
+    (
+        "parttup",
+        "let x = ([1, 2], [3, 4])",
+        "print(x.0.len())",
+        "give(x.0)",
+        "x.0 = [5, 6]",
+        false,
+    ),
+    (
+        "partenum",
+        "let x = Some([1, 2])",
+        "print(x.Some.len())",
+        "give(x.Some)",
+        "x.Some = [5, 6]",
+        false,
+    ),
+    (
         "linopt",
         "let x = Some(begin(1))",
         "print(peek_opt(&x))",
@@ -486,7 +531,7 @@ const VALUES: [(&str, &str, &str, &str, &str, bool); 5] = [
 
 /// The actions of a move case: `USE`, `GIVE` and `NEW` are the code of
 /// [`VALUES`].
-const MOVES: [(&str, &str); 13] = [
+const MOVES: [(&str, &str); 19] = [
     ("none", "print(0)"),
     ("give", "GIVE"),
     ("givenew", "GIVE\n    NEW"),
@@ -500,6 +545,21 @@ const MOVES: [(&str, &str); 13] = [
     ("push", "let w = Vec.new()\n    w.push(x)"),
     ("clotwice", "let f = || GIVE\n    f()\n    f()"),
     ("return", "if d { GIVE\n    return }"),
+    ("clonew", "GIVE\n    let f = || NEW\n    f()"),
+    ("newclo", "let f = || GIVE\n    f()\n    NEW"),
+    ("giveornew", "if d { GIVE } else { NEW }"),
+    (
+        "ticknew",
+        "GIVE\n    handle Tick { fn tick() { NEW\n    resume(()) } } in { tick() }",
+    ),
+    (
+        "tickgive",
+        "handle Tick { fn tick() { GIVE\n    resume(()) } } in { tick() }\n    NEW",
+    ),
+    (
+        "tickboth",
+        "handle Tick { fn tick() { NEW\n    resume(()) } } in { tick()\n    GIVE\n    tick() }",
+    ),
 ];
 
 /// What a move case does after the frame.
