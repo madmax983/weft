@@ -80,6 +80,12 @@
 //!   fact in the body, has no mirror variable (`drop_vars`, in a retry only).
 //! - An aggregate with more operands that hold references is a choice of a
 //!   copy of each operand (`choice_binding`, in a retry only).
+//! - A reference variable that a closure body or a clause body binds (a
+//!   captured `r` with a new value in the other body) is a version in the
+//!   body: a new mirror variable with the groups of its bindings in the
+//!   body, which ends after each node that can run the other body
+//!   (`split_rebinds`, in a retry only; `docs/plan/core-ir.md` 6, "New
+//!   values of a captured reference in another body as built").
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -852,6 +858,10 @@ struct VarView<'a> {
     /// A load through an `Rc` handle whose owner holds no reference of
     /// the slot copies a used variable that holds it ([`Retry::handles`]).
     handles: bool,
+    /// The variable gets a version with fewer groups ([`Retry::rebinds`]):
+    /// a copy from it needs no destination group for each of its groups.
+    /// The check of the embedding of the mirror decides the groups.
+    split: &'a dyn Fn(usize) -> bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -921,6 +931,12 @@ struct Retry {
     /// variable with the captured references of that maker and the facts of
     /// the closure variable ([`split_versions`], [`OTHER_CAPTURES`]).
     versions: bool,
+    /// A reference variable that a node of another island binds (a
+    /// captured `r` that a closure body or a clause body gives a new
+    /// value): the nodes of the body use a version of it with the groups
+    /// of its bindings in the body ([`split_rebinds`], [`NO_VERSION`],
+    /// [`COARSE_CAPTURE`]).
+    rebinds: bool,
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -1718,7 +1734,13 @@ fn from_source(
                     })
                 })
             };
-            let Some(mut via) = labels.into_iter().find(|l| fits(l)) else {
+            let found = labels.iter().find(|l| fits(l)).or_else(|| {
+                // The version of a variable of `split` has fewer groups
+                // ([`split_rebinds`]): `embed_errors` checks the groups of
+                // the binding on the mirror.
+                labels.first().filter(|_| (view.split)(src))
+            });
+            let Some(mut via) = found.cloned() else {
                 continue;
             };
             // More labels are a chain of children: the labels before the
@@ -2888,32 +2910,43 @@ pub fn mirrors(
         // (`Retry::handles`). That mirror is used only if the check of the
         // embedding and `accepts` hold for it, and below, if it refines the
         // facts.
+        // If that mirror is out, a reference variable that a node of another
+        // island binds gets a version too (`Retry::rebinds`).
         let mirror = match mirror {
-            Err(why) if why == NO_REF || why == BORROW_OUT => match one_body(
-                p,
-                (c, &fact_keys),
-                gen,
-                (&gs, &locals, &changed, &full),
-                (
-                    b,
-                    i == 0,
-                    Retry {
-                        handles: true,
-                        owners: true,
-                        moves: true,
-                        fn_items: true,
-                        ..Retry::default()
-                    },
-                ),
-                &nodes,
-                &succs,
-            ) {
-                Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => {
-                    retried = Some(NO_REF);
-                    Ok(x)
+            Err(why) if why == NO_REF || why == BORROW_OUT => {
+                let tries = [false, true].into_iter().map(|rebinds| {
+                    one_body(
+                        p,
+                        (c, &fact_keys),
+                        gen,
+                        (&gs, &locals, &changed, &full),
+                        (
+                            b,
+                            i == 0,
+                            Retry {
+                                handles: true,
+                                owners: true,
+                                moves: true,
+                                fn_items: true,
+                                rebinds,
+                                ..Retry::default()
+                            },
+                        ),
+                        &nodes,
+                        &succs,
+                    )
+                });
+                match tries
+                    .flatten()
+                    .find(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))
+                {
+                    Some(x) => {
+                        retried = Some(NO_REF);
+                        Ok(x)
+                    }
+                    None => Err(why),
                 }
-                _ => Err(why),
-            },
+            }
             other => other,
         };
         // A maker with a `Kept` capture of a local whose part holds a
@@ -3061,6 +3094,45 @@ pub fn mirrors(
                 }
                 _ => Err(why),
             },
+            other => other,
+        };
+        // A reference variable that a node of another island binds: the
+        // body reads a version of it with the groups of its bindings in the
+        // body (`Retry::rebinds`). That mirror is used only if the check of
+        // the embedding and `accepts` hold for it, and below, if it refines
+        // the facts.
+        let mirror = match mirror {
+            Err(why) if why == NO_VERSION || why == COARSE_CAPTURE => {
+                let tries = [false, true].into_iter().map(|remake| {
+                    one_body(
+                        p,
+                        (c, &fact_keys),
+                        gen,
+                        (&gs, &locals, &changed, &full),
+                        (
+                            b,
+                            i == 0,
+                            Retry {
+                                rebinds: true,
+                                remake,
+                                ..Retry::default()
+                            },
+                        ),
+                        &nodes,
+                        &succs,
+                    )
+                });
+                match tries
+                    .flatten()
+                    .find(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))
+                {
+                    Some(x) => {
+                        retried = Some(why);
+                        Ok(x)
+                    }
+                    None => Err(why),
+                }
+            }
             other => other,
         };
         let (mirror, vars, landings, homes, rc) = match mirror {
@@ -4334,6 +4406,25 @@ fn one_body_with(
         local_of(i).is_some_and(|l| per_local.get(&l).is_some_and(|&k| k > 1))
             || vars.get(i).is_some_and(|v| join_tops.contains(v))
     };
+    // `Retry::rebinds`: the reference variables that a node of another
+    // island binds, with no binding at the entry of the body.
+    let split: BTreeSet<usize> = if retry.rebinds {
+        let foreign: BTreeSet<VarId> = f
+            .rebound_at
+            .iter()
+            .filter(|(_, n)| !local.contains_key(&n.index()))
+            .map(|&(v, _)| v)
+            .collect();
+        (0..vars.len())
+            .filter(|&i| {
+                !is_clo(i)
+                    && vars.get(i).is_some_and(|v| foreign.contains(v))
+                    && !kill.first().is_some_and(|k| k.contains(&i))
+            })
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     // The root of each local of the component (B1+).
     let root_of = |key: (BodyId, LocalId)| -> Option<usize> {
         e.roots
@@ -4604,6 +4695,7 @@ fn one_body_with(
                 owners: retry.owners,
                 kept: retry.kept,
                 handles: retry.handles,
+                split: &|i| split.contains(&i),
             };
             let cands: Vec<usize> = k
                 .iter()
@@ -5572,6 +5664,48 @@ fn one_body_with(
     // its family binds a version of its own.
     if retry.merge && retry.versions {
         split_versions(&mut out, &mut groups, &mut clos, &params)?;
+    }
+    // With `Retry::rebinds`, each variable of `split` gets a version.
+    if !split.is_empty() {
+        // The fact nodes of the calls with an argument root of a function
+        // value, a stored value, an `rc` group, a clause or a task.
+        let fn_roots: BTreeSet<usize> = f
+            .call_arg
+            .iter()
+            .chain(&f.call_mut)
+            .filter(|&&(_, _, r)| r >= crate::roots::fn_arg(0))
+            .map(|&(n, _, _)| n.index())
+            .collect();
+        let runs: Vec<(usize, Vec<usize>)> = (0..nn)
+            .filter_map(|n| {
+                let g = nodes.get(n)?;
+                let key = keys.get(g)?;
+                let runs_clo = matches!(
+                    out.get(n).map(|d| &d.instr),
+                    Some(EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. })
+                );
+                if !runs_clo && !runs_code(p, *key, fn_roots.contains(g)) {
+                    return None;
+                }
+                // The edges out of the terminator: not into another node
+                // of the same terminator.
+                let next: Vec<usize> = out
+                    .get(n)?
+                    .succs
+                    .iter()
+                    .copied()
+                    .filter(|&s| {
+                        !nodes.get(s).and_then(|g| keys.get(g)).is_some_and(|k| {
+                            k.body == key.body && k.block == key.block && k.at == key.at
+                        })
+                    })
+                    .collect();
+                Some((n, next))
+            })
+            .collect();
+        for &i in &split {
+            split_rebinds(&mut out, (&mut groups, &mut clos), i, (&runs, &rc_borrows));
+        }
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
     let mut m = EmbedBody {
@@ -7518,6 +7652,304 @@ fn split_versions(
         }
     }
     Ok(())
+}
+
+/// True if the terminator of the node with key `key` can run code of
+/// another island: a call with an argument root of a function value, of a
+/// stored value, of an `rc` group or of a task (`fn_root`) can run a
+/// closure body, a `perform` or a `resume` can run a clause body, and the
+/// phases of a `handle` or of a `scope` after its start can run the code
+/// of a clause after its `resume`, or of a task. A node that runs a closure
+/// value (an `Invoke`, a `CallClo`) runs code of another island too.
+fn runs_code(p: &weft_ir::Program, key: NodeKey, fn_root: bool) -> bool {
+    if key.at != TERM {
+        return false;
+    }
+    let Some(block) = p
+        .bodies
+        .get(key.body.index())
+        .and_then(|b| b.blocks.get(key.block.index()))
+    else {
+        return false;
+    };
+    match block.term.kind {
+        TermKind::Goto(_)
+        | TermKind::Switch { .. }
+        | TermKind::Return
+        | TermKind::UnwindExit
+        | TermKind::Unreachable
+        | TermKind::Assert { .. }
+        | TermKind::IterNext { .. } => false,
+        TermKind::Handle { .. } | TermKind::Scope { .. } => key.phase != Phase::Main,
+        TermKind::Call { .. } => fn_root,
+        _ => true,
+    }
+}
+
+/// Gives each use of variable `from` in the operands of `instr`, and each
+/// binding of it, to variable `to`.
+fn rename_var(instr: &mut EmbedInstr, from: usize, to: usize) {
+    let r = |x: &mut usize| {
+        if *x == from {
+            *x = to;
+        }
+    };
+    match instr {
+        EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
+        | EmbedInstr::Ret { dst, .. } => r(dst),
+        EmbedInstr::Child { dst, src, .. }
+        | EmbedInstr::Copy { dst, src }
+        | EmbedInstr::CopyClo { dst, src } => {
+            r(dst);
+            r(src);
+        }
+        EmbedInstr::Read { src } | EmbedInstr::Write { src } => r(src),
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            for a in args.iter_mut() {
+                r(&mut a.0);
+            }
+        }
+        EmbedInstr::Invoke { clo, args } => {
+            r(clo);
+            for a in args.iter_mut() {
+                r(&mut a.0);
+            }
+        }
+        EmbedInstr::CallClo { args, clos } => {
+            for a in args.iter_mut() {
+                r(&mut a.0);
+            }
+            clos.iter_mut().for_each(r);
+        }
+        EmbedInstr::MkClosure { clo, caps } => {
+            r(clo);
+            for a in caps.iter_mut() {
+                r(&mut a.0);
+            }
+        }
+        EmbedInstr::JoinClo { dst, srcs } => {
+            r(dst);
+            srcs.iter_mut().for_each(r);
+        }
+        EmbedInstr::Load { dst, src, held } => {
+            r(dst);
+            r(src);
+            r(held);
+        }
+        EmbedInstr::Alloc { .. } | EmbedInstr::Free { .. } | EmbedInstr::Nop => {}
+    }
+}
+
+/// The instruction binds the reference variable `v`.
+const fn binds_var(instr: &EmbedInstr, v: usize) -> bool {
+    match instr {
+        EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
+        | EmbedInstr::Ret { dst, .. }
+        | EmbedInstr::Child { dst, .. }
+        | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Load { dst, .. } => *dst == v,
+        _ => false,
+    }
+}
+
+/// The instruction reads the variable `v`.
+fn reads_var(instr: &EmbedInstr, v: usize) -> bool {
+    match instr {
+        EmbedInstr::Child { src, .. }
+        | EmbedInstr::Copy { src, .. }
+        | EmbedInstr::CopyClo { src, .. }
+        | EmbedInstr::Read { src }
+        | EmbedInstr::Write { src } => *src == v,
+        EmbedInstr::Load { src, held, .. } => *src == v || *held == v,
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            args.iter().any(|a| a.0 == v)
+        }
+        EmbedInstr::Invoke { clo, args } => *clo == v || args.iter().any(|a| a.0 == v),
+        EmbedInstr::CallClo { args, clos } => args.iter().any(|a| a.0 == v) || clos.contains(&v),
+        EmbedInstr::MkClosure { caps, .. } => caps.iter().any(|a| a.0 == v),
+        EmbedInstr::JoinClo { srcs, .. } => srcs.contains(&v),
+        _ => false,
+    }
+}
+
+/// A node and the edges out of it that get a new node.
+type Edges = (usize, Vec<usize>);
+
+/// A version of the reference variable `i`, which a node of another island
+/// binds (`Retry::rebinds`: a captured `r` that a closure body or a clause
+/// body gives a new value). The facts give `i` the places of each binding,
+/// also of the bindings in the other island. So a copy of `i` in this body
+/// has more places than the binding of `i` that reaches the copy, and a
+/// closure value that captures `i` has more places (B1m).
+///
+/// The version is a new mirror variable that the instructions of the body
+/// read and bind in place of `i`. Its groups are the groups that its
+/// bindings in the body give (the group of a `Borrow` or a `BorrowPath`,
+/// the groups of the source of a `Copy` or a `Child`), or the groups of
+/// `i` if a binding has no such groups. The version has the facts of `i`
+/// at each node, with two changes:
+///
+/// - A node that the facts kill `i` at with no binding of it, and that
+///   reads it (the `Ret` node of a call that runs a closure value that
+///   gives `r` a new value), does not kill the version. A new node right
+///   after it ends the version.
+/// - A new node after each terminator that can run code of another island
+///   (`runs`, [`runs_code`]) ends the version. A node of the body that
+///   reads it after that is an `Unbound` error of the mirror: the mirror
+///   does not know the value that the other island gives.
+///
+/// The new nodes kill only the version, which is not a variable of the
+/// facts: `ir_refine::refines` permits them. The variable `i` keeps the
+/// facts for the refinement, and no instruction reads or binds it. It gets
+/// the groups of the version, so the check of the embedding compares the
+/// invalidations of its facts with these groups. The caller checks the
+/// mirror (`embed_errors` and `accepts`).
+fn split_rebinds(
+    out: &mut Vec<EmbedNode>,
+    (groups, clos): (&mut Vec<Vec<EmbedGroup>>, &mut Vec<VarKind>),
+    i: usize,
+    (runs, rc_borrows): (&[Edges], &[(usize, usize)]),
+) {
+    let w = groups.len();
+    groups.push(copy_groups(groups.get(i).map_or(&[][..], Vec::as_slice)));
+    clos.push(None);
+    for caps in clos.iter_mut().flatten() {
+        for a in caps.iter_mut() {
+            if a.0 == i {
+                a.0 = w;
+            }
+        }
+    }
+    let mut ends: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (n, d) in out.iter_mut().enumerate() {
+        rename_var(&mut d.instr, i, w);
+        if d.uses.contains(&i) {
+            d.uses.push(w);
+        }
+        if d.gen.contains(&i) {
+            d.gen.push(w);
+        }
+        if d.kill.contains(&i) {
+            if binds_var(&d.instr, w) || !reads_var(&d.instr, w) {
+                d.kill.push(w);
+            } else {
+                ends.push((n, d.succs.clone()));
+            }
+        }
+    }
+    ends.extend(runs.iter().cloned());
+    // The groups that the bindings of the version give.
+    let mut mine: Vec<EmbedGroup> = Vec::new();
+    let mut known = true;
+    for (n, d) in out.iter().enumerate() {
+        if !binds_var(&d.instr, w) {
+            continue;
+        }
+        // A borrow through an `Rc` handle `h` (B1rc) has the group of the
+        // handle place `h.*` too.
+        for &(_, h) in rc_borrows.iter().filter(|x| x.0 == n) {
+            for g in groups.get(i).map_or(&[][..], Vec::as_slice) {
+                if g.root == h
+                    && !mine
+                        .iter()
+                        .any(|x| x.root == g.root && x.path == g.path && x.wild == g.wild)
+                {
+                    mine.push(EmbedGroup {
+                        root: g.root,
+                        path: g.path.clone(),
+                        wild: g.wild,
+                    });
+                }
+            }
+        }
+        let add = |g: EmbedGroup, mine: &mut Vec<EmbedGroup>| {
+            if !mine
+                .iter()
+                .any(|x| x.root == g.root && x.path == g.path && x.wild == g.wild)
+            {
+                mine.push(g);
+            }
+        };
+        match &d.instr {
+            EmbedInstr::Borrow { x, .. } => add(
+                EmbedGroup {
+                    root: *x,
+                    path: Vec::new(),
+                    wild: false,
+                },
+                &mut mine,
+            ),
+            EmbedInstr::BorrowPath { x, path, .. } => add(
+                EmbedGroup {
+                    root: *x,
+                    path: path.clone(),
+                    wild: false,
+                },
+                &mut mine,
+            ),
+            EmbedInstr::Copy { src, .. } | EmbedInstr::Load { held: src, .. } if *src != w => {
+                for g in groups.get(*src).map_or(&[][..], Vec::as_slice) {
+                    add(
+                        EmbedGroup {
+                            root: g.root,
+                            path: g.path.clone(),
+                            wild: g.wild,
+                        },
+                        &mut mine,
+                    );
+                }
+            }
+            EmbedInstr::Child { src, label, .. } if *src != w => {
+                for g in groups.get(*src).map_or(&[][..], Vec::as_slice) {
+                    let mut path = g.path.clone();
+                    if !g.wild {
+                        path.push(*label);
+                    }
+                    add(
+                        EmbedGroup {
+                            root: g.root,
+                            path,
+                            wild: g.wild,
+                        },
+                        &mut mine,
+                    );
+                }
+            }
+            _ => known = false,
+        }
+    }
+    if known && !mine.is_empty() {
+        if let Some(g) = groups.get_mut(w) {
+            *g = copy_groups(&mine);
+        }
+        if let Some(g) = groups.get_mut(i) {
+            *g = mine;
+        }
+    }
+    // The ends of the version: a new node on each edge out of these nodes.
+    for (n, next) in ends {
+        for s in next {
+            let k = out.len();
+            let Some(d) = out.get_mut(n) else { continue };
+            if !d.succs.contains(&s) {
+                continue;
+            }
+            for x in &mut d.succs {
+                if *x == s {
+                    *x = k;
+                }
+            }
+            out.push(EmbedNode {
+                instr: EmbedInstr::Nop,
+                succs: vec![s],
+                kill: vec![w],
+                uses: Vec::new(),
+                gen: Vec::new(),
+            });
+        }
+    }
 }
 
 /// One version of [`split_versions`].
