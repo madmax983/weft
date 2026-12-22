@@ -20,8 +20,9 @@ def _root_.Weft.IR.BinOp.arith : BinOp → Bool
 /-- The shape of a place of the fragment in init state `i`: a local with a value, then
 `Field` and `Variant` steps; a local of an owning shape with a value, then steps to a
 part of a flat shape (M6 part 6: a copy of a part with a `Vec` would copy its buffer);
-or (stage M6) a reference local with a value, a dereference, then `Field` and
-`Variant` steps. -/
+(stage M6) a reference local with a value, a dereference, then `Field` and `Variant`
+steps; or (stage O4) the same with a reference to a heavy shape, whose targets have a
+value, to a part of a flat shape. -/
 def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
   if i.has p.local then
     match kindOf tys bd p.local with
@@ -35,6 +36,15 @@ def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
       | none =>
         match refKindOf tys bd p.local, p.proj.toList with
         | some k0, .Deref .Ref :: rest => projKind (.ty k0) rest
+        | none, .Deref .Ref :: rest =>
+          match vrefOf tys bd p.local with
+          | some k0 =>
+            if ((targets tys bd).getD p.local []).all i.has then
+              match projKind (.ty k0) rest with
+              | some k => if k.flat then some k else none
+              | none => none
+            else none
+          | none => none
         | _, _ => none
   else none
 
@@ -132,6 +142,30 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
           obtain ⟨x, hx, hxk⟩ := valOk_path qs kr k0 w hwk hpk
           exact readOperand_deref s f l a b qs w x hinv.top (plain_of_inv hinv ha) hv hw hx proj
             rest hps k0 k hxk h
+        · rename_i rest hr hps
+          split at h
+          · rename_i k0 hvr
+            split at h
+            · rename_i ht
+              have ht' := List.all_eq_true.mp ht
+              split at h
+              · rename_i k1 hpk
+                split at h
+                · cases h
+                  obtain ⟨a, v, ha, hv, hra⟩ := hinv.vrefs l hi (by simp [hvr])
+                  obtain ⟨b, qs, rfl, w, hw, -, kr, -, hwk, hph⟩ : ∃ (b : Addr) (qs : List Nat),
+                      v = .ref ⟨b, qs⟩ ∧ VecIn s b qs k0 := by
+                    rcases hra with ⟨k', x, b, qs, hk', hxt, hxe, rfl, hxc⟩ |
+                      ⟨k', b, qs, hk', rfl, hin, -⟩ <;> rw [hvr] at hk' <;> cases hk'
+                    · exact ⟨b, qs, rfl, (vecIn_target hinv hxe (vrefOf_heavy hvr) (ht' x hxt) hxc).2⟩
+                    · exact ⟨b, qs, rfl, hin⟩
+                  obtain ⟨x, hx, hxk⟩ := valOk_heavyPath qs kr k0 w hwk hph
+                  exact readOperand_deref s f l a b qs w x hinv.top (plain_of_inv hinv ha) hv hw hx
+                    proj rest hps k0 k hxk hpk
+                · cases h
+              · cases h
+            · cases h
+          · cases h
         · cases h
       | some k0 =>
         rw [hk0] at h

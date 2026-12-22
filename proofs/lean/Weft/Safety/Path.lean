@@ -164,6 +164,24 @@ theorem heavyPart_own {tys : Tys} {bd : Body} {l : LocalId} {ps : List Nat} {e k
   · rw [hk] at hk'; cases hk'
     exact ⟨he, k, heavy_of_own hk hpk he, hw, hpk⟩
 
+/-- A target `x` with a value of a good receiver has its cell, and the cell has a part of
+the shape of the receiver at its path (stage O4). -/
+theorem vecIn_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) {x : LocalId} {b : Addr} {ps : List Nat} {k : VTy}
+    {P : Prop} (hxe : VecPath tys bd x ps k) (hk : k.heavy) (hxi : i.has x = true)
+    (hxc : f.cells[x]? = some none ∨ (f.cells[x]? = some (some b) ∧ P)) :
+    f.cells[x]? = some (some b) ∧ VecIn s b ps k := by
+  have hT : ∃ (a : Addr), f.cells[x]? = some (some a) ∧ VecIn s a ps k := by
+    rcases hxe with ⟨rfl, e, he, rfl⟩ | ⟨k0, hk0, hp⟩
+    · obtain ⟨a, u, ha, hv⟩ := hinv.vecs x hxi (by simp [he])
+      exact ⟨a, ha, (vecIn_nil hk).mpr ⟨u, hv⟩⟩
+    · obtain ⟨a, w, ha, hw, hwk, -⟩ := hinv.owns x k0 hxi hk0
+      exact ⟨a, ha, w, hw, hk.vecPart, k0, heavy_of_own hk0 hp hk.vecPart, hwk, hp⟩
+  obtain ⟨a, ha, hin⟩ := hT
+  rcases hxc with hc | ⟨hc, -⟩
+  · rw [ha] at hc; cases hc
+  · rw [ha] at hc; cases hc; exact ⟨ha, hin⟩
+
 /-- The loop of `evalPlace` on `Field` and `Variant` steps from a value of shape
 `pk`: no UB, the state stays, and the place has a value of the shape at the end. -/
 theorem path_loop (F : Proj → Ptr → M (ForInStep Ptr)) (s : State) (a : Addr) (v : Val)
