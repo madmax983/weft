@@ -118,13 +118,15 @@ theorem MarkU.size {s s' : State} {w : SFrame} (h : MarkU s w)
 the other cells keep their values. -/
 theorem frameU_moved {env : Env} {s s' : State} {f : Frame} {a : Addr} (h : FrameU env s f)
     (hh : ∀ x, x ≠ a → s'.heap[x]? = s.heap[x]?) (ha : s'.heap[a]? = some (some .moved))
-    (hl : s'.lins = s.lins) : FrameU env s' f := by
+    (hl : s'.lins = s.lins)
+    (hz : ∀ t, ResT s t → ResT s' t := by first | exact fun _ h => h | exact MarksLe.tsk (by marks_le)) :
+    FrameU env s' f := by
   refine ⟨h.body, h.noRegion, h.owned, fun l x hx => ?_, h.distinct, h.lent⟩
   by_cases e : x = a
   · subst e; exact ⟨_, ha, .inl noLin_moved, fun _ => noLin_moved⟩
   · rw [hh x e]
     obtain ⟨v, hv, hn, hln⟩ := h.cells l x hx
-    exact ⟨v, hv, cellU_of_eq hn hl, hln⟩
+    exact ⟨v, hv, cellU_of_eq hn hl hz, hln⟩
 
 /-- The continuations after `deliver` to the clause mark of a fresh continuation `k`. -/
 def dropConts (c : Array ContRec) (k : Nat) (r : ContRec) : Array ContRec :=
@@ -368,8 +370,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; show (endState _ _).scopes = _; rw [endState_eq]
   have hs'u : s'.cur = S1.cur := by
     rw [← hs']; show (endState _ _).cur = _; rw [endState_eq]
+  have hs'q : s'.tasks = S1.tasks := by
+    rw [← hs']; show (endState _ _).tasks = _; rw [endState_eq]
   have hFU : FramesU env s' W :=
-    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't (.of_eq hs'sm hs'o hs'u)
+    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't (.of_eq hs'sm hs'o hs'u hs'q)
   obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1 he
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw
@@ -675,7 +679,7 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty, haa⟩ := h
   have hU' : UnwInvR env (.deliver v) (.code g :: fs) s' := by
     obtain ⟨W, hA, hFU⟩ := hU
-    exact ⟨W, by rw [hf]; exact hA, framesU_keepC hFU hh hk hcp hl hct (.of hsc hsz)⟩
+    exact ⟨W, by rw [hf]; exact hA.mono (MarksLe.of hsc hsz).tsk, framesU_keepC hFU hh hk hcp hl hct (.of hsc hsz)⟩
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (unwInvR_rest hU' w hw)

@@ -371,7 +371,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hSt : StillD s S' := by
     have hv := hst.1
     simp only [schedView, abortedState, Prod.mk.injEq] at hv
-    refine ⟨[], [id], ?_, by rw [← hS']; show s1.flow = s.flow; exact hcm1.2.1⟩
+    refine Still.dels (ids := []) (xs := [id]) ⟨?_, by rw [← hS']; show s1.flow = s.flow; exact hcm1.2.1⟩
     rw [← hS']
     simp only [schedView, tmDels, tmKeep_nil, filter_all_true, Prod.mk.injEq]
     obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv

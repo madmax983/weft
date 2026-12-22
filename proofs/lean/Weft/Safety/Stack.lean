@@ -156,11 +156,12 @@ def LinAbL (env : Env) (tys : Tys) (bd : Body) (l : LocalId) : Prop :=
 
 /-- A body whose frames an unwinding drops (M9 step D part 3): its cleanup blocks are
 light, and the cell value of each of its locals has no linear id outside its buffers
-(`unwL`, stage U1), or the local is linear with an `on abort` function (`LinAbL`, U5f.4d).
+(`unwL`, stage U1), or the local is linear with an `on abort` function (`LinAbL`, U5f.4d),
+or it is a task handle local (stage X3: the unwinder cancels the task).
 It makes no scope (M10 part 2) and spawns no task: the unwinder does not wait for the
 children of a scope. -/
 def Abortable (env : Env) (tys : Tys) (bd : Body) : Prop :=
-  LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l) ∧ NoScopeTerm bd ∧
+  LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l ∨ tskOf tys bd l = true) ∧ NoScopeTerm bd ∧
     NoSpawnTerm bd
 
 /-- Body `b` is the body of a clause of handler `hd` (M9). -/
@@ -763,8 +764,9 @@ theorem Calm.rootOf {s s' : State} (h : Calm s s') : RootOf s' = RootOf s := roo
 theorem CalmP.rootOf {s s' : State} (h : CalmP s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem Still.rootOf {s s' : State} (h : Still s s') : RootOf s' = RootOf s := rootOf_of_view h.1
 theorem StillD.rootOf {s s' : State} (h : StillD s s') : RootOf s' = RootOf s := by
-  obtain ⟨ids, xs, hv, -⟩ := h
-  exact (rootOf_of_view hv).trans (by simp [RootOf, tmDels])
+  obtain ⟨ids, xs, ⟨hv, -⟩, ht⟩ := h
+  simp only [schedView, Prod.mk.injEq] at hv
+  unfold RootOf; rw [show s'.cur = s.cur from hv.2.1, ht.cur]
 
 theorem sims_of_view {s s' : State} (h : schedView s' = schedView s) : s'.sims = s.sims := by
   simp only [schedView, Prod.mk.injEq] at h
@@ -777,7 +779,7 @@ theorem CalmP.simsLe {s s' : State} (h : CalmP s s') : s.sims.size ≤ s'.sims.s
 theorem Still.simsLe {s s' : State} (h : Still s s') : s.sims.size ≤ s'.sims.size :=
   Nat.le_of_eq (by rw [sims_of_view h.1])
 theorem StillD.simsLe {s s' : State} (h : StillD s s') : s.sims.size ≤ s'.sims.size := by
-  obtain ⟨ids, xs, hv, -⟩ := h
+  obtain ⟨ids, xs, ⟨hv, -⟩, -⟩ := h
   exact Nat.le_of_eq (by rw [sims_of_view hv]; rfl)
 
 /-- The simulations do not get fewer (stage S): the default proof of `chain_keep`. -/
@@ -808,7 +810,7 @@ fewer. -/
 syntax "marks_le" : tactic
 macro_rules
   | `(tactic| marks_le) => `(tactic| first
-    | exact MarksLe.of_eq rfl rfl rfl
+    | exact MarksLe.of_eq rfl rfl rfl rfl
     | assumption
     | (apply MarksLe.of; · scopes_le; · sims_le))
 
@@ -933,7 +935,7 @@ the frames below have their lent cells below them. -/
 def OnAbBase (env : Env) (B : BodyId → Prop) (s : State) (b : BodyId) (h : HEnv)
     (W : List SFrame) (ab : List Val) (pre : Bool) (kids : List Nat) (rest : List SFrame) :
     Prop :=
-  h = [] ∧ AbVs env ab ∧ pre = true ∧ kids = [] ∧ B b ∧ FramesUS env s (W ++ unwList rest) ∧
+  h = [] ∧ AbVs env s ab ∧ pre = true ∧ kids = [] ∧ B b ∧ FramesUS env s (W ++ unwList rest) ∧
     LentIn rest ∧ BotFits rest ∧ LeafB env b
 
 /-- The scope `sid` is a scope of the running task (stage X). -/
@@ -1379,17 +1381,17 @@ macro_rules
   | `(tactic| root_keep) => `(tactic| exact fun h => RootFits.of_eq h (StillD.rootOf ‹_›))
 
 /-- A frame of an unwinding keeps `FrameU` when each of its cells keeps its value or a
-value of a flat shape. -/
+value of a flat shape, and the child tasks stay child tasks. -/
 theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
     (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a)
     (hl : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → LinKeepAt s s' a := by
-      lin_keep) :
+      lin_keep)
+    (hz : ∀ t, ResT s t → ResT s' t := by first | exact fun _ h => h | exact MarksLe.tsk (by marks_le)) :
     FrameU env s' g := by
   refine ⟨h.body, h.noRegion, h.owned, fun l a ha => ?_, h.distinct, h.lent⟩
   obtain ⟨v, hv, hn, hln⟩ := h.cells l a ha
   rcases hk l a ha with e | ⟨k, w, w', ⟨-, hfl⟩, -, hw', -, hok⟩
-  · exact ⟨v, by rw [e]; exact hv, hn.imp id (Or.imp (fun h => h.keep (hl l a ha) hv)
-      (fun h => h.keep (hl l a ha) hv)), hln⟩
+  · exact ⟨v, by rw [e]; exact hv, cellU_keep hn (hl l a ha) hv hz, hln⟩
   · have hx := noLinT_of_noLinD _ _ (noLin_of_valOk' hok hfl)
     exact ⟨w', hw', .inl hx, fun _ => hx⟩
 
@@ -1424,7 +1426,7 @@ theorem FramesUS.keep {env : Env} {s s' : State} {W : List SFrame} (h : FramesUS
   refine ⟨h.disj, fun w hw => ?_, h.lentIn⟩
   rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
   · exact .inl ⟨f, rfl, frameU_keep hf (fun l a ha => (hk _ hw l a ((cellOf_code f l a).mpr ha)).1)
-      (fun l a ha => (hk _ hw l a ((cellOf_code f l a).mpr ha)).2)⟩
+      (fun l a ha => (hk _ hw l a ((cellOf_code f l a).mpr ha)).2) hz.tsk⟩
   · exact .inr (hm.keepSz hc hz)
 
 /-- The frame rule for `OnAbBase`: the cells of the unwinding frame and of the frames below
@@ -1437,7 +1439,7 @@ theorem OnAbBase.keep {env : Env} {B : BodyId → Prop} {s s' : State} {b : Body
     (hc : s.conts.size ≤ s'.conts.size) (hz : MarksLe s s') :
     OnAbBase env B s' b he W ab p k rest := by
   obtain ⟨h1, h2, h3, h4, h5, hU, hl, hbf, hlf⟩ := h
-  refine ⟨h1, h2, h3, h4, h5, hU.keep (fun w hw l a ha => ?_) hc hz, hl, hbf, hlf⟩
+  refine ⟨h1, h2.mono hz.tsk, h3, h4, h5, hU.keep (fun w hw l a ha => ?_) hc hz, hl, hbf, hlf⟩
   rcases List.mem_append.mp hw with hw | hw
   · rcases hU.each w (List.mem_append_left _ hw) with ⟨f, rfl, -⟩ | hm
     · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hw ha
@@ -4703,7 +4705,7 @@ theorem ScopesOk.of_view {s s' : State} (hv : schedView s' = schedView s) (h : S
   exact h x sc e
 
 theorem ScopesOk.of_steady {s s' : State} (hv : Steady s s') (h : ScopesOk s) :
-    ScopesOk s' := ScopesUp.ok hv.view.2.2.2.2.2.2.2.2 (Nat.le_of_eq (by rw [hv.view.1])) h
+    ScopesOk s' := ScopesUp.ok hv.view.2.2.2.2.2.2.2.2 (Nat.le_of_eq hv.view.1.size.symm) h
 
 /-- The goal of `checkInterrupt` at a `scope` frame: no scope has a failure (`h :
 ScopesOk _`), so the frame gives no scope to unwind. -/

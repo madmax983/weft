@@ -434,7 +434,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨v, hv', hn⟩ := hnl a ha
     exact foundAt_noLin hv' hn
   have hnoLin : ∀ a ∈ ownList s bd G, ∀ v, s.heap[a]? = some (some v) →
-      NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v := by
+      CellU env s v := by
     intro a ha v hv'
     obtain ⟨v', hv'', hn⟩ := hnl a ha
     rw [hv'] at hv''; cases hv''; exact .inl hn
@@ -448,8 +448,8 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [run_unwindFrame_free env bd s2 G (.clause k :: W1) [] _ true [] rest [] rfl hb hpad hfo
       ?_ (ownList_nodup hGU.distinct) hnoLin]
     · show (Except.ok (), abortPop s2 bd G (.unwind (.clause k :: W1)
-        ([] ++ (ownList s bd G).flatMap (foundAt s)) _ true [] :: rest)) = _
-      rw [hfd]
+        ([] ++ (popOut s2 bd G).1) _ true [] :: rest)) = _
+      rw [popOut_nil (s := s2) hfd]
       rfl
     · refine own_cells hU.own rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
         (Nat.le_of_eq (by simp [vOf, inlK, s2]))
@@ -481,12 +481,12 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
       frames := .unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest } G (r.frames ++ W1) []
       _ true [] rest ((r.frames ++ W1) ++ rest) rfl hb hpad hfo hU.own (ownList_nodup hGU.distinct) hnoLin]
     show (Except.ok (), abortPop (inlK s2 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest))
-      bd G (.unwind (r.frames ++ W1) ([] ++ (ownList s bd G).flatMap (foundAt s)) _ true [] :: rest)) = _
-    rw [hfd, abortPop_inlK s2 bd G k r _ _ (.unwind (.clause k :: W1) [] (.fail "timeout" h) true [] :: rest)]
+      bd G (.unwind (r.frames ++ W1) ([] ++ (popOut s2 bd G).1) _ true [] :: rest)) = _
+    rw [popOut_nil (s := s2) hfd, abortPop_inlK s2 bd G k r _ _ (.unwind (.clause k :: W1) [] (.fail "timeout" h) true [] :: rest)]
     rfl
   have hkw : NoWait (vOf s [.code G] W1 rest h pre k r) := by
     intro fs ab af p Y e
-    rw [hfr0] at e; cases e; exact ⟨fun _ => hvnp, fun _ sid more e => by cases e⟩
+    rw [hfr0] at e; cases e; exact ⟨fun _ => hvnp, (fun _ sid more e => by cases e), (fun _ _ e => by cases e)⟩
   have hne : ¬ UnwTEnd (vOf s [.code G] W1 rest h pre k r) := by
     rintro ⟨_, _, _, e⟩; rw [hfr0] at e; simp at e
   have hab : ¬ UnwAb (vOf s [.code G] W1 rest h pre k r) := by
@@ -524,7 +524,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hreal]
   exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hk, hst, hnk, hnw, hnc, .inl ⟨rfl, rfl⟩, hpost.1⟩,
     hpost.2.1⟩, hpost.2.2.2.1, ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j hj => hj,
-      ScopesKeep.of_view rfl, Nat.le_refl _⟩, hmf⟩
+      hpost.2.1.scopesLe, Nat.le_refl _⟩, hmf⟩
 
 /-- The frames of the continuations after a push of `rec` on continuations with no frames
 are the frames of `rec`. -/
@@ -660,10 +660,14 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨G, rfl, frameU_keep hGU (fun l a _ => keeps_of_eq (by
-          show S'.heap[a]? = R.heap[a]?; rw [hSh])) (fun _ _ _ => linKeepAt_of_eq hSl)⟩
+          show S'.heap[a]? = R.heap[a]?; rw [hSh])) (fun _ _ _ => linKeepAt_of_eq hSl)
+          fun t ht => by show ResT S' t; rw [hS']; exact ht⟩
       rcases hFU.each w hw with ⟨f, rfl, hf⟩ | hm
       · refine .inl ⟨f, rfl, frameU_keep hf (fun l a ha => keeps_of_eq ?_)
-          (fun _ _ _ => linKeepAt_of_eq (hSl.trans hRl))⟩
+          (fun _ _ _ => linKeepAt_of_eq (hSl.trans hRl))
+          fun t ht => by
+            have hR := ht.of_scope (cur_of_view hRv) (by rw [show R.tasks = s.tasks by have hv := hRv; simp only [schedView, Prod.mk.injEq] at hv; exact hv.1])
+            show ResT S' t; rw [hS']; exact hR⟩
         show S'.heap[a]? = s.heap[a]?
         rw [hSh]
         exact (hold a (hlt _ hw l a ((cellOf_code f l a).mpr ha))).1
@@ -713,7 +717,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hStill : StillD s S' := by
     have hv := hRv
     simp only [schedView, Prod.mk.injEq] at hv
-    refine ⟨[], [id], ?_, by rw [hS']; exact hRfl⟩
+    refine Still.dels (ids := []) (xs := [id]) ⟨?_, by rw [hS']; exact hRfl⟩
     rw [hS']
     simp only [schedView, tmDels, tmKeep_nil, filter_all_true, Prod.mk.injEq]
     obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv

@@ -1182,7 +1182,7 @@ theorem linAbB_sound {env : Env} {tys : Tys} {bd : Body} {l : LocalId}
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
   | some bd => lightBodyB bd &&
-      (List.range bd.locals.size).all (fun l => unwL tys bd l || linAbB env tys bd l) &&
+      (List.range bd.locals.size).all (fun l => unwL tys bd l || linAbB env tys bd l || tskOf tys bd l) &&
       noScopeB bd && noSpawnB bd
   | none => false
 
@@ -1191,7 +1191,7 @@ theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.or_eq_true] at h
   refine ⟨lightBodyB_sound h.1.1.1, fun l => ?_, noScopeB_sound h.1.2, noSpawnB_sound h.2⟩
   by_cases hl : l < bd.locals.size
-  · exact (h.1.1.2 l hl).imp id linAbB_sound
+  · exact (h.1.1.2 l hl).elim (·.imp id (.inl ∘ linAbB_sound)) (.inr ∘ .inr)
   · exact .inl (unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))))
 
 /-- The check of the terminator of block `b` for `RetT` (U5g): `Return`, or a `perform`

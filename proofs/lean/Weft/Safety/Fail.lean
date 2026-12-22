@@ -30,8 +30,16 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     have := (hinv.lent l hl).1
     rw [hab.1.noUp l] at this; cases this
   refine ⟨v, hv, ?_, fun hl => absurd hl hnl⟩
-  rcases hab.2.1 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩
+  rcases hab.2.1 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩ | htk
   · exact .inl (cellVal_unw hcv hu)
+  rotate_left
+  · -- A task handle local (stage X3).
+    rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', -⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨-, t, rfl⟩
+    · exact .inl (noLinT_of_noLinD _ _ h)
+    · exact .inl (by simp [NoLinT])
+    · rw [tskOf_of_own hk'] at htk; cases htk
+    · exact .inl (by simp [NoLinT])
+    · exact .inr (.inr (.inr ⟨t, rfl, hinv.tsks.res l a t htk ha hv⟩))
   rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
   · exact .inl (noLinT_of_noLinD _ _ h)
   · exact .inl (by simp [NoLinT])
@@ -47,7 +55,7 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         by_cases hl : st = .live
         · subst hl
           exact .inr (.inl ⟨x', fs, n, ks, rfl, flat_strct_id hnl0.flat, hks, hst, hg⟩)
-        · exact .inr (.inr ⟨x', fs, n, st, rfl, hnl0, hst, hl⟩)
+        · exact .inr (.inr (.inl ⟨x', fs, n, st, rfl, hnl0, hst, hl⟩))
     | _ => exact hv'.elim
   · exact .inl (by simp [NoLinT])
   · rw [htk] at ht; cases ht
@@ -266,7 +274,8 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, hgU⟩
     rcases chain_U hP hab ws f.body f.henv hc hac w hw with ⟨g', rfl, hU⟩ | hm
-    · refine .inl ⟨g', rfl, frameU_keep hU (fun l a ha => ?_) fun l a ha => ?_⟩
+    · refine .inl ⟨g', rfl, frameU_keep hU (fun l a ha => ?_) (fun l a ha => ?_)
+        (MarksLe.of hft.2.2.2.1.scopesLe hft.2.2.2.1.simsLe).tsk⟩
       · have ha' := (cellOf_code g' l a).mpr ha
         exact (hft.2.1 a (hlt _ hw l a ha')
           (fun j hn hj => hdf _ hw j l a (ownCell_code hn hj) ha') (hO _ hw l a ha')).1
@@ -338,7 +347,7 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
       rw [hh]
       obtain ⟨v, hv, hn, hln⟩ := hf.cells l a ha
-      exact ⟨v, hv, cellU_of_eq hn hl, hln⟩
+      exact ⟨v, hv, cellU_of_eq hn hl hsz.tsk, hln⟩
     · exact .inr (hm.keep hct hsz)
 
 /-- `UnwInvR` in a state with the same frames, heap, tables and continuations up to
@@ -350,7 +359,7 @@ theorem unwInvR_keepC {env : Env} {after : After} {rest : List SFrame} {s s' : S
     (hsz : MarksLe s s' := by marks_le) :
     UnwInvR env after rest s' := by
   obtain ⟨W, hA, hU⟩ := h
-  exact ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct hsz⟩
+  exact ⟨W, by rw [hf]; exact hA.mono hsz.tsk, framesU_keepC hU hh hk hcp hl hct hsz⟩
 
 /-- `UnwF` does not depend on the parts of the state that the scheduler changes. -/
 theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
@@ -358,7 +367,7 @@ theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hsz : MarksLe s s' := by marks_le) : UnwF env s' := by
   obtain ⟨r, ⟨W, hA, hU⟩, hks⟩ := h
-  exact ⟨r, ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct hsz⟩, by rw [hk, hh]; exact hks⟩
+  exact ⟨r, ⟨W, by rw [hf]; exact hA.mono hsz.tsk, framesU_keepC hU hh hk hcp hl hct hsz⟩, by rw [hk, hh]; exact hks⟩
 
 /-- A `sim` mark in the frames of an unwinding names a simulation of the state (stage X1). -/
 theorem FramesU.simLt {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :

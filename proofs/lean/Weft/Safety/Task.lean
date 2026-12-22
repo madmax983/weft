@@ -611,14 +611,23 @@ theorem finishTask_safe (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = 
 
 /-- The end of the running task with a value: no UB, and the task ended. -/
 theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true) (hnb : NoBlocked s) :
+    (ht : s.tasks[s.cur]? = some t) (hh : t.handle ≠ .aborted ∨ NoLin v) (hnb : NoBlocked s) :
     Safe (endTask env v) s fun _ s' => Ended (· = .ok v) s s' ∧ EndEq s s' := by
   have e : StateT.run (ExceptT.run (endTask env v)) s =
       StateT.run (ExceptT.run (finishTask s.cur (.ok v) >>= fun _ =>
         modify fun s => { s with flow := .done })) s := by
     unfold endTask taskOf
-    simp only [run_bind, run_get, ht, run_pure, hh, ↓reduceIte]
-    rfl
+    simp only [run_bind, run_get, ht, run_pure]
+    by_cases ha : t.handle = .aborted
+    · -- The unwinder ended the handle (stage X3): the result has no linear value.
+      have hb : (t.handle != .aborted) = false := by rw [ha]; rfl
+      have hn : StateT.run (ExceptT.run (abortFound env [])) s = (.ok [], s) := rfl
+      simp only [hb, Bool.false_eq_true, ↓reduceIte, run_bind,
+        run_extractLinear_noLin' s (hh.resolve_left fun h => h ha), hn, List.isEmpty_nil]
+    · have hb : (t.handle != .aborted) = true := by
+        cases h : t.handle <;> first | rfl | exact absurd h ha
+      simp only [hb, ↓reduceIte, run_bind]
+      rfl
   refine (safe_congr _ _ s _ e).mpr ?_
   refine safe_bind _ _ s _ _ (finishTask_safe s t ht (.ok v) (.inr fun _ h => by cases h) hnb) ?_
   intro _ s3 hW
@@ -638,7 +647,7 @@ flow of the task is `done`. -/
 theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : LastReturn env s) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
+    (ht : s.tasks[s.cur]? = some t) (hh : t.handle = .aborted → t.scope ≠ none)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
@@ -713,6 +722,13 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact .inr ⟨fun k hk => ⟨v, rfl, hv0 k (hra.1 k hk)⟩, fun w e => by
         cases e
         exact noLin_of_valOk' (hv0 k0 hk0) (kindOf_depth hk0)⟩
+  have hhv : t.handle ≠ .aborted ∨ NoLin v := by
+    by_cases ha : t.handle = .aborted
+    · refine .inr ?_
+      rcases hfits with ⟨x, hx, hxs⟩ | h
+      · rw [ht] at hx; cases hx; exact absurd hxs (hh ha)
+      · exact h.2 v rfl
+    · exact .inl ha
   have hax : a < s.heap.size := addr_lt hinv ha
   have ht1 : TopIs (storeCell s a .moved) f := topIs_storeCell s f a .moved hinv.top
   have hown1 : OwnInv (storeCell s a .moved) :=
@@ -838,7 +854,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hcs, hc] at hc'; cases hc'
     · obtain ⟨r0, hr0, h1, h2, h3⟩ := hj
       exact ⟨r0, by rw [hPct]; exact hr0, h1, h2, h3⟩
-  refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
+  refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hhv
     (hnb.congr ht2 hc2)) ?_
   rintro _ s' ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩
   have hw' : w = .ok v := hw
@@ -902,7 +918,7 @@ of the fragment again, the task has ended with no frame, or the task sleeps. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
+    (ht : s.tasks[s.cur]? = some t) (hh : t.handle = .aborted → t.scope ≠ none)
     (hsw : t.simWorker = 0)
     (hsc : t.scope = none ∨ (¬ NoScopes env B ∧ ¬ NoSpawnE env))
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)

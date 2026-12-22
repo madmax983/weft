@@ -127,11 +127,11 @@ theorem SimTo.mono {n m : Nat} {o : Option Nat} (h : SimTo n o) (hm : n ≤ m) :
   fun si e => Nat.lt_of_lt_of_le (h si e) hm
 
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
-a cancel only of a child in a program that can abort (stage X), a simulation of the first `n` (stage S), a handle that the unwinder did not end (a `join` consumes the
-handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
+a cancel only of a child in a program that can abort (stage X), a simulation of the first `n` (stage S), a handle that the unwinder ended only for a child (stage X3; a
+`join` consumes the handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
 program with a scope. -/
 def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (n : Nat) (t : Weft.Sem.Task) : Prop :=
-  t.handle ≠ .aborted ∧ (t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none) ∧
+  (t.handle = .aborted → t.scope ≠ none) ∧ (t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none) ∧
     (SimTo n t.sim ∧ t.simWorker = 0) ∧ (t.scope = none ∨ (¬ NoScopes env B ∧ ¬ NoSpawnE env)) ∧
     ResFits env tys B t
 
@@ -146,7 +146,7 @@ theorem TaskOkN.scope_none {env : Env} {tys : Tys} {B : BodyId → Prop} {n : Na
 
 /-- `UnwInvR` with `FramesUS`. -/
 def UnwInvRS (env : Env) (after : After) (rest : List SFrame) (s : State) : Prop :=
-  ∃ W, UnwAt env after rest s.frames W ∧ FramesUS env s W
+  ∃ W, UnwAt env s after rest s.frames W ∧ FramesUS env s W
 
 /-- `FramesUS` and the facts that the scheduler gives back give `FramesU`. -/
 theorem FramesUS.toU {env : Env} {s : State} {W : List SFrame} (h : FramesUS env s W)
@@ -194,7 +194,7 @@ theorem UnwInvRS.keep {env : Env} {after : After} {rest : List SFrame} {s s' : S
     (hc : s.conts.size ≤ s'.conts.size) (hsz : MarksLe s s') :
     UnwInvRS env after rest s' := by
   obtain ⟨W, hA, hU⟩ := h
-  exact ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc hsz⟩
+  exact ⟨W, by rw [hfr']; exact hA.mono hsz.tsk, hU.keep (fun w hw => hk w (hA.sub w hw)) hc hsz⟩
 
 /-- `Waits` and `Chain` of a frame and the frames below it move to a state with the same
 heap and the same facts of the rest of the state, where the frames are frames of the
@@ -327,15 +327,15 @@ theorem UnwI.stk {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .ofT (.inr h)
 
 /-- The unwindings of the stack of `UnwAt` hold code frames and marks. -/
-theorem unwAt_flat {env : Env} {after : After} {rest fr W : List SFrame}
-    (h : UnwAt env after rest fr W) (hac : AllCode W) : UnwFlat fr := by
+theorem unwAt_flat {env : Env} {s : State} {after : After} {rest fr W : List SFrame}
+    (h : UnwAt env s after rest fr W) (hac : AllCode W) : UnwFlat fr := by
   obtain ⟨-, hi⟩ := h.memU hac.noU
   exact fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx)
 
 /-- Each `sim` mark of the stack of `UnwAt` names a simulation below a bound of the `sim`
 marks of its frames (stage X1). -/
-theorem unwAt_simB {env : Env} {after : After} {rest fr W : List SFrame} {n : Nat}
-    (h : UnwAt env after rest fr W) (hac : AllCode W)
+theorem unwAt_simB {env : Env} {s : State} {after : After} {rest fr W : List SFrame} {n : Nat}
+    (h : UnwAt env s after rest fr W) (hac : AllCode W)
     (hn : ∀ w ∈ W, ∀ si o, w = .sim si o → si < n) : SimBD n fr := by
   obtain ⟨hm, -⟩ := h.memU hac.noU
   intro w hw si o e
@@ -596,12 +596,15 @@ def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cell
   ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B s.sims.size t ∧ TaskSt env tys B ann (TaskView s j) t
 
 /-- A step of the running task keeps the invariant of each other task: the task
-records of the other tasks do not change, their cells keep their values
+records of the other tasks do not change (the unwinder can end the handle of a child,
+`HdlAb`), their cells keep their values
 (`OthersKept`), and the rest of the state keeps `BgKeep`. -/
 theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {j : Nat}
     (h : TaskInv env tys B ann s j) (hj : j ≠ s.cur) (hcur : s'.cur = s.cur)
-    (hc' : s'.cur < s'.tasks.size) (htk : s'.tasks[j]? = s.tasks[j]?)
+    (hc' : s'.cur < s'.tasks.size)
+    (htk : s'.tasks[j]? = s.tasks[j]? ∨ (ResT s j ∧
+      s'.tasks[j]? = (s.tasks[j]?).map fun x => { x with handle := .aborted }))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hmf : MarkFrom s s') (hms : MarkSep s)
     (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size)
     (hone : NoSpawnE env → s.tasks[j]? = none) :
@@ -610,10 +613,18 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hj' : j ≠ s'.cur := hcur ▸ hj
   have hv : TaskView s j = swState s j := by simp [TaskView, hj]
   have hv' : TaskView s' j = swState s' j := by simp [TaskView, hj']
-  have htm : (s'.tasks[j]?).map (·.frames) = (s.tasks[j]?).map (·.frames) := by rw [htk]
+  have htm : (s'.tasks[j]?).map (·.frames) = (s.tasks[j]?).map (·.frames) := by
+    rcases htk with htk | ⟨-, htk⟩
+    · rw [htk]
+    · rw [htk, ht]; rfl
   have hfr : (swState s' j).frames = (swState s j).frames := by
     rw [swState_frames _ hj', swState_frames _ hj, htm]
-  refine ⟨t, htk.trans ht, hok.mono hbg.2.2.2.2.2, ?_⟩
+  have hok' := hok.mono hbg.2.2.2.2.2
+  suffices hG : TaskSt env tys B ann (TaskView s' j) t by
+    rcases htk with htk | ⟨⟨-, x, hx, hxs⟩, htk⟩
+    · exact ⟨t, htk.trans ht, hok', hG⟩
+    · rw [ht] at hx; cases hx
+      exact ⟨{ t with handle := .aborted }, by rw [htk, ht]; rfl, ⟨fun _ => hxs, hok'.2⟩, hG⟩
   rw [hv] at hst; rw [hv']
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5, h6⟩

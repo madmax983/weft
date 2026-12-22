@@ -508,3 +508,7 @@ Weft.Safety.sleepAny_wake
 Weft.Safety.not_stackInv0_sleepF
 Weft.Safety.sleepPreB_sound
 Weft.Safety.noSpawnEB_sound
+Weft.Safety.HdlAb.recMap
+Weft.Safety.run_unwindValue_task
+Weft.Safety.runInv_canc
+Weft.Safety.abort_task_step

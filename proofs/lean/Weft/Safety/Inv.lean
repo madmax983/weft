@@ -2627,12 +2627,70 @@ theorem tmDel_eq (s : State) (id : Nat) : tmDel s id = tmDels s [id] [id] := by
     · by_cases hx : x = id <;> simp [tmKeep, hx]
   · congr 1; funext x; by_cases hx : x = id <;> simp [hx]
 
+/-- `ts` is the table of tasks of `s` after the unwinder ended some task handles (stage
+X3): it sets the handle of a child task after the running task to `aborted`. -/
+def HdlAb (s : State) (ts : Array Weft.Sem.Task) : Prop :=
+  ∀ k : Nat, ts[k]? = s.tasks[k]? ∨
+    (ResT s k ∧ ts[k]? = (s.tasks[k]?).map fun x => { x with handle := .aborted })
+
+theorem HdlAb.refl (s : State) : HdlAb s s.tasks := fun _ => .inl rfl
+
+theorem HdlAb.of_eq {s : State} {ts : Array Weft.Sem.Task} (h : ts = s.tasks) : HdlAb s ts :=
+  h ▸ .refl s
+
+/-- A field that is not the handle stays. -/
+theorem HdlAb.map {α : Type} {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts)
+    (f : Weft.Sem.Task → α) (hf : ∀ x, f { x with handle := .aborted } = f x) (k : Nat) :
+    (ts[k]?).map f = (s.tasks[k]?).map f := by
+  rcases h k with e | ⟨-, e⟩
+  · rw [e]
+  · rw [e, Option.map_map]; exact congrArg (Option.map · s.tasks[k]?) (funext hf)
+
+theorem HdlAb.size {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts) :
+    ts.size = s.tasks.size := by
+  have hk : ∀ k : Nat, ts[k]? = none ↔ s.tasks[k]? = none := fun k => by
+    have := h.map (fun _ => ()) (fun _ => rfl) k
+    cases h1 : ts[k]? <;> cases h2 : s.tasks[k]? <;> simp_all
+  refine Nat.le_antisymm ?_ ?_
+  · exact Array.getElem?_eq_none_iff.mp ((hk _).mpr (Array.getElem?_eq_none_iff.mpr (Nat.le_refl _)))
+  · exact Array.getElem?_eq_none_iff.mp ((hk _).mp (Array.getElem?_eq_none_iff.mpr (Nat.le_refl _)))
+
+/-- The record of the running task stays. -/
+theorem HdlAb.cur {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts) :
+    ts[s.cur]? = s.tasks[s.cur]? :=
+  (h s.cur).elim id fun h => absurd h.1.1 (Nat.lt_irrefl _)
+
+theorem HdlAb.keep {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts) :
+    ∀ k : Nat, (ts[k]?).map (fun x : Weft.Sem.Task => x.scope) =
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) := h.map _ fun _ => rfl
+
+theorem ResT.of_scope {s s' : State} {t : Nat} (h : ResT s t) (hc : s'.cur = s.cur)
+    (ht : (s'.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope) =
+      (s.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope)) : ResT s' t := by
+  obtain ⟨hlt, x, hx, hs⟩ := h
+  rw [hx] at ht
+  cases e : s'.tasks[t]? with
+  | none => rw [e] at ht; cases ht
+  | some y =>
+    rw [e] at ht
+    exact ⟨hc ▸ hlt, y, e, fun e' => hs (by simpa [e'] using ht.symm)⟩
+
+theorem HdlAb.trans {s1 s2 : State} {ts : Array Weft.Sem.Task} (h1 : HdlAb s1 s2.tasks)
+    (hc : s2.cur = s1.cur) (h2 : HdlAb s2 ts) : HdlAb s1 ts := fun k => by
+  rcases h1 k with e1 | ⟨r1, e1⟩ <;> rcases h2 k with e2 | ⟨r2, e2⟩
+  · exact .inl (e2.trans e1)
+  · refine .inr ⟨r2.of_scope hc.symm (by rw [e1]), by rw [e2, e1]⟩
+  · exact .inr ⟨r1, e2.trans e1⟩
+  · refine .inr ⟨r1, ?_⟩
+    rw [e2, e1, Option.map_map]; rfl
+
 /-- The parts of `Calm` that the scheduler reads: a step of a task keeps the view of the
 scheduler and the flow (M9: a `resume` changes the continuations, so it is not `Calm`).
 The table of scopes can grow (`ScopesUp`, M10 part 3: a `Scope` terminator makes a
-scope). -/
+scope). The unwinder can end the handles of child tasks (`HdlAb`, stage X3). -/
 def Steady (s s' : State) : Prop :=
-  (∃ sc ids xs, schedView s' = schedView { tmDels s ids xs with scopes := sc } ∧ ScopesUp s.scopes sc) ∧
+  (∃ sc ids xs, schedView s' = schedView { tmDels s ids xs with scopes := sc, tasks := s'.tasks } ∧
+      ScopesUp s.scopes sc ∧ HdlAb s s'.tasks) ∧
     (s'.flow = s.flow ∨ s'.flow = .preempt)
 
 /-- The timers and the expired ids after a removal of the timeouts `ids` (U5b). -/
@@ -2668,46 +2726,73 @@ theorem TmD.trans {s1 s2 s3 : State} (h1 : TmD s1 s2) (h2 : TmD s2 s3) : TmD s1 
 
 /-- The parts of the scheduler view that a `Steady` step keeps. -/
 theorem Steady.view {s s' : State} (h : Steady s s') :
-    s'.tasks = s.tasks ∧ s'.cur = s.cur ∧ s'.queues = s.queues ∧ s'.sims = s.sims ∧
+    HdlAb s s'.tasks ∧ s'.cur = s.cur ∧ s'.queues = s.queues ∧ s'.sims = s.sims ∧
       TmD s s' ∧ s'.steps = s.steps ∧ s'.sched = s.sched ∧
       (s.expired = [] → s'.expired = []) ∧ ScopesUp s.scopes s'.scopes := by
-  obtain ⟨⟨sc, ids, xs, hv, hu⟩, -⟩ := h
+  obtain ⟨⟨sc, ids, xs, hv, hu, h1⟩, -⟩ := h
   simp only [schedView, Prod.mk.injEq] at hv
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv
+  obtain ⟨-, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv
   have hd : TmD s s' := ⟨ids, xs, h5, h9⟩
   exact ⟨h1, h2, h3, h4, hd, h7, h8, hd.empty, h6 ▸ hu⟩
 
 theorem schedView_dels_nil (s : State) : schedView (tmDels s [] []) = schedView s := by
   simp [schedView, tmDels, tmKeep_nil, filter_all_true]
 
+/-- `Steady` from the view with the table of tasks of `s`. -/
+theorem Steady.mk' {s s' : State} {sc : Array Weft.Sem.ScopeRec} {ids xs : List Nat}
+    (hv : schedView s' = schedView { tmDels s ids xs with scopes := sc })
+    (hu : ScopesUp s.scopes sc) (hf : s'.flow = s.flow ∨ s'.flow = .preempt) : Steady s s' := by
+  have ht : s'.tasks = s.tasks := by simp only [schedView, Prod.mk.injEq] at hv; exact hv.1
+  refine ⟨⟨sc, ids, xs, ?_, hu, .of_eq ht⟩, hf⟩
+  rw [hv]; simp only [schedView, tmDels, ht]
+
 theorem Calm.steady {s s' : State} (h : Calm s s') : Steady s s' :=
-  ⟨⟨s.scopes, [], [], by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩, .inl h.2.1⟩
+  .mk' (sc := s.scopes) (ids := []) (xs := []) (by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) (.inl h.2.1)
 
 theorem CalmP.steady {s s' : State} (h : CalmP s s') : Steady s s' :=
-  ⟨⟨s.scopes, [], [], by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩, h.2.1⟩
+  .mk' (sc := s.scopes) (ids := []) (xs := []) (by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) h.2.1
 
 /-- A `Steady` step that removes no timeout. -/
 theorem Steady.of_sc {s s' : State} (sc : Array Weft.Sem.ScopeRec)
     (hv : schedView s' = schedView { s with scopes := sc }) (hu : ScopesUp s.scopes sc)
     (hf : s'.flow = s.flow ∨ s'.flow = .preempt) : Steady s s' :=
-  ⟨⟨sc, [], [], by rw [hv]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], hu⟩, hf⟩
+  .mk' (sc := sc) (ids := []) (xs := []) (by rw [hv]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) hu hf
 
 /-- `Steady` with the same flow: the step does not end the quantum (M10 part 2). -/
 def Still (s s' : State) : Prop := schedView s' = schedView s ∧ s'.flow = s.flow
 
 theorem Still.steady {s s' : State} (h : Still s s') : Steady s s' :=
-  ⟨⟨s.scopes, [], [], by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩, .inl h.2⟩
+  .mk' (sc := s.scopes) (ids := []) (xs := []) (by rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) (.inl h.2)
 
 /-- `Still`, but the step can remove the timer and the expired id of timeouts (U5b: the
-unwinder steps over a `with_timeout` mark). -/
-def StillD (s s' : State) : Prop := ∃ ids xs, Still (tmDels s ids xs) s'
+unwinder steps over a `with_timeout` mark), and it can end the handles of child tasks
+(`HdlAb`, stage X3). -/
+def StillD (s s' : State) : Prop :=
+  ∃ ids xs, Still { tmDels s ids xs with tasks := s'.tasks } s' ∧ HdlAb s s'.tasks
+
+theorem Still.dels {s s' : State} {ids xs : List Nat} (h : Still (tmDels s ids xs) s') :
+    StillD s s' := by
+  have ht : s'.tasks = s.tasks := by
+    have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.1
+  refine ⟨ids, xs, ⟨?_, h.2⟩, .of_eq ht⟩
+  rw [h.1]; simp only [schedView, tmDels, ht]
 
 theorem Still.d {s s' : State} (h : Still s s') : StillD s s' :=
-  ⟨[], [], by rw [Still, schedView_dels_nil]; exact h⟩
+  Still.dels (ids := []) (xs := []) (by rw [Still, schedView_dels_nil]; exact h)
+
+/-- `Still`, but the unwinder ends the handles of child tasks (stage X3). -/
+theorem StillD.of_hdl {s s' : State} {ts : Array Weft.Sem.Task} (h : Still { s with tasks := ts } s')
+    (ht : HdlAb s ts) : StillD s s' := by
+  have e : s'.tasks = ts := by
+    have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.1
+  refine ⟨[], [], ⟨?_, h.2⟩, e ▸ ht⟩
+  rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true, e]
+
+theorem StillD.hdl {s s' : State} (h : StillD s s') : HdlAb s s'.tasks := h.choose_spec.choose_spec.2
 
 /-- After a `StillD` step each expired id was an expired id before it. -/
 theorem StillD.exp {s s' : State} (h : StillD s s') : ∀ x ∈ s'.expired, x ∈ s.expired := by
-  obtain ⟨ids, xs, hv, -⟩ := h
+  obtain ⟨ids, xs, ⟨hv, -⟩, -⟩ := h
   intro x hx
   have e : s'.expired = (tmDels s ids xs).expired := by
     simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.2.2.2.2.2.2.2
@@ -2715,25 +2800,27 @@ theorem StillD.exp {s s' : State} (h : StillD s s') : ∀ x ∈ s'.expired, x �
   exact (List.mem_filter.mp hx).1
 
 theorem StillD.flow {s s' : State} (h : StillD s s') : s'.flow = s.flow := by
-  obtain ⟨ids, xs, -, hf⟩ := h; exact hf
+  obtain ⟨ids, xs, ⟨-, hf⟩, -⟩ := h; exact hf
 
 theorem StillD.scopesLe {s s' : State} (h : StillD s s') : ScopesKeep s s' := by
-  obtain ⟨ids, xs, hv, -⟩ := h
+  obtain ⟨ids, xs, ⟨hv, -⟩, ht⟩ := h
   simp only [schedView, tmDels, Prod.mk.injEq] at hv
-  exact ScopesKeep.of_eq hv.2.2.2.2.2.1 hv.2.1 (.of_eq hv.1)
+  exact ScopesKeep.of_eq hv.2.2.2.2.2.1 hv.2.1 (.of_map ht.keep)
 
 theorem StillD.trans {s1 s2 s3 : State} (h1 : StillD s1 s2) (h2 : Still s2 s3) : StillD s1 s3 := by
-  obtain ⟨ids, xs, hv, hf⟩ := h1
-  exact ⟨ids, xs, h2.1.trans hv, h2.2.trans hf⟩
+  obtain ⟨ids, xs, ⟨hv, hf⟩, ht⟩ := h1
+  have e : s3.tasks = s2.tasks := by
+    have hv := h2.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.1
+  exact ⟨ids, xs, ⟨by rw [e]; exact h2.1.trans hv, h2.2.trans hf⟩, e ▸ ht⟩
 
 theorem StillD.steady {s s' : State} (h : StillD s s') : Steady s s' := by
-  obtain ⟨ids, xs, hv, hf⟩ := h
-  exact ⟨⟨s.scopes, ids, xs, hv, .refl _⟩, .inl hf⟩
+  obtain ⟨ids, xs, ⟨hv, hf⟩, ht⟩ := h
+  exact ⟨⟨s.scopes, ids, xs, hv, .refl _, ht⟩, .inl hf⟩
 
 /-- `CalmP` after the removal of the timer of a timeout (a `Return` through the mark,
 U5d) is `Steady`. -/
 theorem CalmP.del_steady {s s' : State} {id : Nat} (h : CalmP (tmDel s id) s') : Steady s s' :=
-  ⟨⟨s.scopes, [id], [id], by rw [h.1, tmDel_eq]; rfl, .refl _⟩, h.2.1⟩
+  .mk' (sc := s.scopes) (ids := [id]) (xs := [id]) (by rw [h.1, tmDel_eq]; rfl) (.refl _) h.2.1
 
 theorem Calm.still {s s' : State} (h : Calm s s') : Still s s' := ⟨h.1, h.2.1⟩
 
@@ -2745,9 +2832,9 @@ theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) 
   · obtain ⟨a1, a2, a3, a4, a5, a6, a7, -, a9⟩ := h1.view
     obtain ⟨b1, b2, b3, b4, b5, b6, b7, -, b9⟩ := h2.view
     obtain ⟨ids, xs, e1, e2⟩ := a5.trans b5
-    refine ⟨s3.scopes, ids, xs, ?_, a9.trans b9⟩
+    refine ⟨s3.scopes, ids, xs, ?_, a9.trans b9, a1.trans a2 b1⟩
     simp only [schedView, Prod.mk.injEq]
-    exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, e1, trivial, b6.trans a6,
+    exact ⟨trivial, b2.trans a2, b3.trans a3, b4.trans a4, e1, trivial, b6.trans a6,
       b7.trans a7, e2⟩
   rcases h2.2 with e2 | e2
   · rcases h1.2 with e1 | e1
@@ -2844,10 +2931,19 @@ theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
   simp only [schedView, Prod.mk.injEq] at h
   unfold taskFrames; rw [h.1, h.2.1]
 
+/-- The end of task handles keeps the frames of the other tasks. -/
+theorem HdlAb.taskFrames {s s' : State} (h : HdlAb s s'.tasks) (hc : s'.cur = s.cur) :
+    taskFrames s' = taskFrames s := by
+  unfold Weft.Safety.taskFrames
+  rw [h.size, hc]
+  congr 1
+  funext i
+  rw [h.map (fun x => x.frames) fun _ => rfl]
+
 /-- A `Steady` step keeps the frames of the other tasks. -/
 theorem Steady.taskFrames {s s' : State} (h : Steady s s') : taskFrames s' = taskFrames s := by
   obtain ⟨h1, h2, -⟩ := h.view
-  unfold Weft.Safety.taskFrames; rw [h1, h2]
+  exact h1.taskFrames h2
 
 /-- A state change that keeps the scheduler state and the flow. -/
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)

@@ -1536,7 +1536,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           .inl h.1.2.2⟩
   · by_cases hab : UnwAb s
     · -- An `on abort` function runs (U5f.4c).
-      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ [] hu hab hP.tyEq
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ [] hu hab hkw hP.tyEq
         (.inl (.inl ⟨r, rfl, rfl, haa⟩)) (fun _ => .inr (by simp [lastBody])) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     exact safe_mono _ s _ _ (unw_step env _ [] s hu (fun pre e => he ⟨_, pre, e⟩) hab hkw ⟨t, ht, hsw⟩)
@@ -1545,7 +1545,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         .inl h.2.1.flow⟩
   · by_cases hab : UnwAb s
     · obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty, haa⟩ := id hD
-      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hkw hP.tyEq
         (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inl ⟨haa, v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
         (botFits_code hC) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
@@ -1566,7 +1566,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- The unwinding after a timeout (U5b, U5c).
     by_cases hab : UnwAb s
     · obtain ⟨h, rest, hU, hks, htm, hfh, hne, hbf⟩ := id hT
-      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hkw hP.tyEq
         (.inl (.inr ⟨h, rfl, htm, hfh, hne⟩)) hbf hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
@@ -1579,7 +1579,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- The unwinding after a timeout whose `fail` a handler takes (U5e).
     by_cases hab : UnwAb s
     · obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := id hTH
-      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
+      exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hkw hP.tyEq
         (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨rfl, hat, htm⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s

@@ -675,7 +675,8 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     · intro w hw
       rcases hFUW w hw with ⟨f, rfl, hf⟩ | hm
       · exact .inl ⟨f, rfl, frameU_keep hf (fun _ _ _ => keeps_of_eq (by rw [hV0h]))
-          (fun _ _ _ => linKeepAt_of_eq hV0l)⟩
+          (fun _ _ _ => linKeepAt_of_eq hV0l)
+          fun t ht => by show ResT S' t; rw [hS']; exact ht⟩
       · refine .inr ?_
         rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm | ⟨si, rfl, hsi⟩ | ⟨sid, sc, rfl, hsc, how⟩
         rotate_left 3
@@ -709,7 +710,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hks' : V0.kept.size ≤ V0.heap.size := by rw [hV0k, hV0h]; exact hinv.ksz
   have hStill : StillD W S' := by
     subst hS'
-    refine ⟨[], [id], ?_, rfl⟩
+    refine Still.dels (ids := []) (xs := [id]) ⟨?_, rfl⟩
     simp only [schedView, tmDels, tmKeep_nil, filter_all_true, Prod.mk.injEq, true_and]
     rw [filter_bne_eq]
   have hV : UnwT env tys B V0 ∨ UnwTH env tys B ann V0 := by
@@ -814,13 +815,15 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 /-- `StillD` through a state with the same view. -/
 theorem StillD.of_still {s W S' : State} (h1 : Still s W) (h2 : StillD W S') : StillD s S' := by
-  obtain ⟨ids, xs, hv, hf⟩ := h2
-  refine ⟨ids, xs, hv.trans ?_, hf.trans h1.2⟩
+  obtain ⟨ids, xs, ⟨hv, hf⟩, ht⟩ := h2
   have e := h1.1
+  have et : W.tasks = s.tasks := by simp only [schedView, Prod.mk.injEq] at e; exact e.1
+  have ec : W.cur = s.cur := by simp only [schedView, Prod.mk.injEq] at e; exact e.2.1
+  refine ⟨ids, xs, ⟨hv.trans ?_, hf.trans h1.2⟩, (HdlAb.of_eq et).trans ec ht⟩
   simp only [schedView, tmDels, Prod.mk.injEq] at e ⊢
-  obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9⟩ := e
-  rw [e1, e2, e3, e4, e5, e6, e7, e8, e9]
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨-, e2, e3, e4, e5, e6, e7, e8, e9⟩ := e
+  rw [e2, e3, e4, e5, e6, e7, e8, e9]
+  exact ⟨trivial, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A fire of a timeout after a step keeps `OthersStep` of the step: the fire changes only
 the frames and the expired ids, and the cells of the new unwinding are cells of the frames

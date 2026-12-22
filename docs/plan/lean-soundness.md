@@ -3415,6 +3415,24 @@ sleeps in a clause (`SleepF`) has no cancel.
 Mutations mxb (an unwinding waits also when it has no child to wait for: a deadlock) and
 mxc (the check of the result of a child). Yield +0: `Abortable` still forbids a scope.
 
+**As built (X3, 2026-12-22).** A body that can abort can have task handle locals.
+
+- *Values.* A cell of an unwinding (`CellU`) can hold a task handle (`TskV`), and the abort
+  list can hold one (`AbV`). The handle names a child of a scope with a number larger than
+  the running task (`ResT`).
+- *The handle.* The unwinder takes a live handle out of its cell and sets the handle in the
+  record of the child to `aborted`. So a step of a task now changes one field of the records
+  of other tasks. `HdlAb` says that nothing else changes, and `Steady` and `VStep` contain it
+  in place of the equality of the task tables. No case of `TaskSt` reads the handle.
+- *The next value of the abort list is a handle* (`abort_task_step`, in `kids_step`, because it
+  changes another task). If the child is done, its result goes (`runInv_clr`). If not, the
+  child gets a cancel (`cancel_core`). `NoWait` excludes this step from `task_step`.
+- *The end of a task with an aborted handle* (`endTask_safe`). `TaskOkN` says that only a child
+  has such a handle. The result of a child has no linear value, so `extractLinear` finds
+  nothing, and the task ends as usual.
+
+Mutations mxd (`TaskOkN` without this fact) and mxe (`ResT` can name the running task).
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
