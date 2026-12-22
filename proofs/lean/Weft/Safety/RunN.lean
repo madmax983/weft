@@ -479,14 +479,14 @@ def KidsOk (s : State) : Prop :=
     ∃ t : Weft.Sem.Task, s.tasks[c]? = some t ∧ t.scope ≠ none
 
 theorem KidsOk.keep {s s' : State} (h : KidsOk s)
-    (hs : s'.scopes = s.scopes ∨ ScopesUp s.scopes s'.scopes)
+    (hs : s'.scopes = s.scopes ∨ ScopesUp s.cur s.scopes s'.scopes)
     (ht : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) =
       (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope)) : KidsOk s' := by
   intro x sc hx c hc
   have hc' : ∃ sc0 : Weft.Sem.ScopeRec, s.scopes[x]? = some sc0 ∧ c ∈ sc0.children := by
     rcases hs with e | ⟨-, hn⟩
     · exact ⟨sc, e ▸ hx, hc⟩
-    · rcases hn x sc hx with ⟨sc0, p, e0, rfl⟩ | ⟨-, hcl⟩
+    · rcases hn x sc hx with ⟨sc0, p, e0, rfl, -⟩ | ⟨-, hcl, -⟩
       · exact ⟨sc0, e0, hc⟩
       · rw [hcl.2] at hc; cases hc
   obtain ⟨sc0, h0, hc0⟩ := hc'
@@ -857,7 +857,8 @@ theorem taskSt_rec {env : Env} {tys : Tys} {B : BodyId → Prop}
       h5.frames ev.frames, fun hs => by rw [ev.frames]; exact h6 (hr.suspended.symm.trans hs)⟩
   · exact .inr (.inl ⟨hr.st.trans h1, hr.suspended.trans h2,
       h3.imp (fun h => by rw [hr.wake]; exact h.congr ev.frames ev.expired)
-        (fun h => ⟨hr.wake.trans h.1, hr.cancel h.2.1, by rw [ev.frames]; exact h.2.2⟩),
+        (fun h => h.imp (fun h => ⟨hr.wake.trans h.1, hr.cancel h.2.1, by rw [ev.frames]; exact h.2.2⟩)
+          fun h => ⟨hr.wake.trans h.1, h.2.keep ev.frames ev.cur fun x sc e _ => ev.scopes ▸ e⟩),
       h4.seq ev⟩)
   · exact .inr (.inr (.inl ⟨hr.st.trans h1, hr.wait.trans h2, hr.suspended.trans h3,
       hr.wake.trans h4, h5.seq ev⟩))
@@ -1673,7 +1674,7 @@ structure VStep (s s' : State) : Prop where
   queues : s'.queues = s.queues
   sims : SimsGrow s.sims s'.sims
   tm : TmInv s → TmInv s'
-  scopes : ScopesUp s.scopes s'.scopes
+  scopes : ScopesUp s.cur s.scopes s'.scopes
   flow : s'.flow = s.flow ∨ s'.flow = .preempt
   /-- No id becomes expired (U5e). -/
   exp : ∀ z ∈ s'.expired, z ∈ s.expired
@@ -1747,7 +1748,8 @@ theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
       htk.map (fun x => x.frames) fun _ => rfl]) hmf
       hbg.2.2.1, hO',
     fun j hj hjc => taskInv_step (h.task j (htk.size ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
-      (htk j) hOK hbg hmf h.sep.2.2 hown hks (fun hn => h.one.none h.cur hn (hcur ▸ hjc)),
+      (htk j) hOK hbg hmf h.sep.2.2 hown hks (fun hn => h.one.none h.cur hn (hcur ▸ hjc))
+      (fun _ _ e ho => hsd.scopes.other e ho),
     h.q.mapQ hm hq hsm.simQ_eq, hsd.tm h.tm, ScopesUp.ok hsd.scopes h.scopes,
     WaitHeld.mono h.held (fun x sc e => (hsd.scopes.get e).elim fun _ h => ⟨_, h, rfl, rfl⟩)
       (fun i t' _ hi hb hw _ => by
@@ -1859,7 +1861,7 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact .inr (.inr (.inr (.inl ⟨rfl, fun _ => ⟨r, rfl⟩, hfr⟩)))
     · exact taskInv_step (h.task j (hsz ▸ hj) (hcur ▸ ej)) (hcur ▸ ej) hcur hc'
         (by rw [hT]; simp [Ne.symm (hcur ▸ ej : j ≠ s.cur)]) hOK hbg hmf0 h.sep.2.2
-        (OwnInvF.of_own hown hnu') hks (fun hn => h.one.none h.cur hn (hcur ▸ ej))
+        (OwnInvF.of_own hown hnu') hks (fun hn => h.one.none h.cur hn (hcur ▸ ej)) fun x sc e _ => hsco.symm ▸ e
   · have hne : x ≠ s.cur := fun e => hcq (e ▸ hqa ▸ hx)
     rw [hT]; simp only [Ne.symm hne, ↓reduceIte]
     exact h.q.ready x (hqa ▸ hx)
@@ -2004,7 +2006,9 @@ theorem wake_core {env : Env} {tys : Tys} {B : BodyId → Prop}
         exact hv.imp (fun h => by
             show WokeVal _ t.wake
             rw [hw5.1]; exact h.congr (e.view hS.cur j).frames (e.view hS.cur j).expired)
-          fun h => ⟨hw5.1, h.2.1, by rw [(e.view hS.cur j).frames]; exact h.2.2⟩
+          fun h => h.imp (fun h => ⟨hw5.1, h.2.1, by rw [(e.view hS.cur j).frames]; exact h.2.2⟩)
+            fun h => ⟨hw5.1, h.2.keep (e.view hS.cur j).frames (e.view hS.cur j).cur
+              fun x sc h _ => (e.view hS.cur j).scopes ▸ h⟩
       · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, hw5.1, unwS_seq h5 (e.view hS.cur j),
           fun _ => by rw [(e.view hS.cur j).frames]; exact h6⟩)))))
     · refine taskInv_rec (hS.task k (e.size ▸ hk) hX) (e.view hS.cur k) fun t1 ht1 => ⟨t1, ?_, ⟨rfl, rfl, rfl,
@@ -2183,11 +2187,11 @@ theorem cancel_core {env : Env} {tys : Tys} {B : BodyId → Prop}
   simp only [hb', run_framesOf, run_pure]
   by_cases hu : (StackOf (flagS s j) j).any isUnwind = true
   · exact ⟨_, (by simp [hu]; rfl), hQ, hC⟩
-  obtain ⟨e2, hQ2, hsim⟩ := wake_core hQ j hj (flagRec t) hF hb (.inr (.inr ⟨rfl, rfl, fun w hw => by
+  obtain ⟨e2, hQ2, hsim⟩ := wake_core hQ j hj (flagRec t) hF hb (.inr (.inr (.inl ⟨rfl, rfl, fun w hw => by
     rw [taskView_frames] at hw
     cases hw' : isUnwind w with
     | false => rfl
-    | true => exact absurd (List.any_eq_true.mpr ⟨w, hw, hw'⟩) hu⟩))
+    | true => exact absurd (List.any_eq_true.mpr ⟨w, hw, hw'⟩) hu⟩)))
   refine ⟨wokeN (flagS s j) j (flagRec t), ?_, hQ2, ?_⟩
   · simp only [hu, Bool.not_false, Bool.true_and]
     exact run_wakeN _ j (flagRec t) hF hb hsim
@@ -2730,7 +2734,7 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     · have hj' : j < W.tasks.size := by rw [← e.size]; exact hj
       have hW' := taskInv_step (h.task j (htk ▸ hj') (hcur ▸ Ne.symm ej)) (hcur ▸ Ne.symm ej)
         hcur hcW (.inl (by rw [htk])) hOS.1 hOS.2.2.1 hOS.2.2.2 h.sep.2.2 (OwnInvF.of_own' hown.1 hflW) hown.2
-        (fun hn => h.one.none h.cur hn (hcur ▸ Ne.symm ej))
+        (fun hn => h.one.none h.cur hn (hcur ▸ Ne.symm ej)) fun x sc e _ => hsco.symm ▸ e
       refine taskInv_rec hW' (e.view hcW j) fun t1 h1 => ⟨t1, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         rfl, rfl, rfl, rfl⟩⟩
       rw [hT]; simp only [ej, ↓reduceIte]; rw [htk] at h1; exact h1
@@ -3094,7 +3098,12 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact taskInv_step (hR.task j hjP (by rw [← ecur]; exact hjc)) (by rw [← ecur]; exact hjc) ecur
         hcS (.inl (htS j ej)) (othersKept_of_eq eh ek eli) hbg
         (markFrom_of (fun x th h => .inl (by rw [efr, hcf] at h; exact h)) (fun x hx => .inl (eex ▸ hx)))
-        hR.sep.2.2 (OwnInvF.of_own' hown (stackInv0_flat hS0)) hks' fun hn => absurd hn hns
+        hR.sep.2.2 (OwnInvF.of_own' hown (stackInv0_flat hS0)) hks' (fun hn => absurd hn hns)
+        fun x sc0 e ho => by
+          rw [esc, Array.getElem?_modify]
+          split
+          · rename_i ex; subst ex; rw [hsc] at e; cases e; exact absurd how ho
+          · exact e
   · -- QInv
     refine ⟨fun x hx => ?_, ?_, fun j r hj hr => ?_⟩
     · rcases List.mem_append.mp (hq.mem_iff.mp hx) with hx | hx
@@ -3590,7 +3599,7 @@ theorem abort_task_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     runInv_tail (P := []) (ab' := more) hR hfl hU hfr (fun _ h => List.mem_cons_of_mem _ h) (.inl rfl)
   have hU1 : UnwI env tys B ann s1 :=
     hU.tail (P := []) (ab' := more) hfr (fun _ h => List.mem_cons_of_mem _ h) (.inl rfl)
-  obtain ⟨hlt, x, hx, hxs⟩ := hk
+  obtain ⟨⟨hlt, x, hx, hxs⟩, -⟩ := hk
   have hcc : s1.cur ≠ k := Nat.ne_of_lt hlt
   have hx1 : s1.tasks[k]? = some x := hx
   have e : StateT.run (ExceptT.run (step env)) s =
@@ -4285,7 +4294,7 @@ the abort of a cancelled task (stage X). -/
 theorem safe_checkInterruptN (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hc : AllCode (s.frames.takeWhile (fun w => !isUnwind w))) :
     Safe checkInterrupt s fun r s' =>
-      (r = false ∧ s' = s ∧ NoLate s ∧ (t.cancel = true → ∃ w ∈ s.frames, isUnwind w = true)) ∨
+      (r = false ∧ s' = s ∧ (NoLate s ∧ ¬ LiveFail s) ∧ (t.cancel = true → ∃ w ∈ s.frames, isUnwind w = true)) ∨
       (r = true ∧ IntFire s s') ∨
       (r = true ∧ t.cancel = true ∧ (∀ w ∈ s.frames, isUnwind w = false) ∧
         s' = abortedState s .cancelled) := by
@@ -4385,9 +4394,11 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases hcase with ⟨hS3, hnf⟩ | hS3
     rotate_left
     · -- No interrupt: the clause frame goes on.
-      rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩
+      rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩ | ⟨-, hlf⟩
+      rotate_right
+      · exact (hnl.2 (hlf.keep eT.frames eT.cur fun x sc e _ => eT.scopes ▸ e)).elim
       rotate_left
-      · exact (noLate_live hnl (by rw [eT.expired]; exact hx) (by rw [eT.frames]; exact hm)).elim
+      · exact (noLate_live hnl.1 (by rw [eT.expired]; exact hx) (by rw [eT.frames]; exact hm)).elim
       · obtain ⟨w, hw, hu⟩ := hcu (htc.trans hcn)
         rw [eT.frames] at hw
         rw [hnu w hw] at hu; cases hu
@@ -4409,10 +4420,13 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
     · -- A program with no `spawn` has no child, so no task has a cancel.
       exact ((hok.2.1 (htc ▸ hcn)).2 (hok.scope_none hS3.noSpawn)).elim
-    rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩
+    rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩ | ⟨-, hlf⟩
+    rotate_right
+    · -- The failure of a child woke the task: the unwinding up to the scope starts.
+      exact (hnl.2 (hlf.keep eT.frames eT.cur fun x sc e _ => eT.scopes ▸ e)).elim
     rotate_left
     · -- A timeout woke the task: a mark of its stack has an expired id, so it fires.
-      exact (noLate_live hnl (by rw [eT.expired]; exact hx) (by rw [eT.frames]; exact hm)).elim
+      exact (noLate_live hnl.1 (by rw [eT.expired]; exact hx) (by rw [eT.frames]; exact hm)).elim
     · -- A cancel woke the task: the cancel aborts it.
       obtain ⟨w, hw, hu⟩ := hcu (htc.trans hcn)
       rw [eT.frames] at hw

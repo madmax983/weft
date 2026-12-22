@@ -396,7 +396,7 @@ theorem unwindValue_U {env : Env} {bd : Body} {s : State} {g : Frame} (hgU : Fra
             fun hl => absurd rfl ((hln hl).notTask k), rfl⟩
           rw [Array.getElem?_modify]
           split
-          · rename_i e; subst e; exact .inr ⟨hr, rfl⟩
+          · rename_i e; subst e; exact .inr ⟨hr.1, rfl⟩
           · exact .inl rfl
         · exact .inl rfl
       · right
@@ -886,7 +886,7 @@ theorem popOut_hdl {env : Env} {s : State} {bd : Body} {f : Frame} (hU : FrameU 
   obtain ⟨b, hb, hx⟩ := List.mem_flatMap.mp hm
   rcases (found_lin hU hb hx).1 with h | ⟨k', e, hr⟩
   · exact absurd rfl (h.notTask k)
-  · cases e; exact hr
+  · cases e; exact hr.1
 
 /-- The values that go on the abort list at the end of the own cells of frame `f`. -/
 theorem popOut_abVs {env : Env} {s : State} {bd : Body} {f : Frame} {fr : List SFrame}
@@ -894,7 +894,7 @@ theorem popOut_abVs {env : Env} {s : State} {bd : Body} {f : Frame} {fr : List S
   intro x hx
   obtain ⟨b, hb, hxb⟩ := List.mem_flatMap.mp (abRun_sub _ _ _ x hx)
   exact found_abV (found_lin hU hb hxb).1 fun t h =>
-    h.of_scope (s' := abortPop s bd f fr) rfl ((popOut_hdl hU).keep t)
+    h.keep (s' := abortPop s bd f fr) (.of_eqT rfl rfl (.of_map (popOut_hdl hU).keep))
 
 /-- The records of the values found in the own cells of the top frame `f` are not the
 records of the values in the cells of the other frames `V`. -/
@@ -1740,7 +1740,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
           markFrom_flat (fun w hw => ?_) (fun x hx => .inl hx),
           restKeep_abortCell hU2 hcl' hnl hv hlv hts (fun w hw => List.mem_append_right _ hw)⟩
         · rw [List.mem_singleton] at hy; subst hy
-          exact found_abV hlv fun t h => h.of_scope rfl (hts.keep t)
+          exact found_abV hlv fun t h => h.keep (.of_eqT rfl rfl (.of_map hts.keep))
         · rw [mem_flatU] at hw
           rcases hw with hw | ⟨fs0, ds, a0, p0, xs, hu, hm⟩
           · rcases List.mem_cons.mp hw with rfl | hw

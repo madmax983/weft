@@ -498,9 +498,15 @@ def KontsAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) : Prop :
       k < s.conts.size
 
 /-- Task `t` comes after the current task, and its record is the record of a child of a
-scope (M10 part 3, step 3f): the task that a handle names. -/
-def ResT (s : State) (t : Nat) : Prop :=
+scope (M10 part 3, step 3f). -/
+def ChildT (s : State) (t : Nat) : Prop :=
   s.cur < t ∧ ∃ x : Weft.Sem.Task, s.tasks[t]? = some x ∧ x.scope ≠ none
+
+/-- The task that a handle names: a child (`ChildT`) of a scope of the current task (stage
+X4: a `join` of a child that failed marks this scope). -/
+def ResT (s : State) (t : Nat) : Prop :=
+  ChildT s t ∧ ∃ (x : Weft.Sem.Task) (sid : Nat) (sc : Weft.Sem.ScopeRec),
+    s.tasks[t]? = some x ∧ x.scope = some sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
 
 /-- The task handle locals of frame `f` (M10 part 3): each one with a value holds a task
 handle, and a cell of a task handle local that holds a task handle is a cell of the cell
@@ -631,9 +637,12 @@ theorem ScopesKeep.push {s s' : State} {r : Weft.Sem.ScopeRec} (hs : s'.scopes =
 
 /-- `ResT` stays when the scopes and the task records stay. -/
 theorem ResT.keep {s s' : State} {t : Nat} (h : ResT s t) (hsc : ScopesKeep s s') : ResT s' t := by
-  obtain ⟨hlt, x, hx, hs⟩ := h
+  obtain ⟨⟨hlt, x, hx, hs⟩, x1, sid, sc, hx1, hs1, hsc1, ho⟩ := h
+  rw [hx] at hx1; cases hx1
   obtain ⟨x', hx', hs'⟩ := hsc.2.2.2 t x hx
-  exact ⟨by rw [hsc.2.1]; exact hlt, x', hx', by rw [hs']; exact hs⟩
+  obtain ⟨sc', h1, h2, -⟩ := hsc.2.2.1 sid sc hsc1
+  exact ⟨⟨by rw [hsc.2.1]; exact hlt, x', hx', by rw [hs']; exact hs⟩, x', sid, sc', hx',
+    hs'.trans hs1, h1, by rw [h2, hsc.2.1]; exact ho⟩
 
 /-- Each scope capability local with a value holds a scope of the state whose owner is
 the current task (M10 part 3), with the handlers of the frame (stage X4: a child that failed
@@ -2546,64 +2555,81 @@ theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
 def ScopeClean (sc : Weft.Sem.ScopeRec) : Prop := sc.failure = none ∧ sc.children = []
 
 /-- The table of scopes after a step of a task (M10 part 3): the old scopes stay as they
-are, but a step can mark a scope as propagated (stage X4: its owner saw the failure), and
-the new scopes at the end are clean. -/
-def ScopesUp (a b : Array Weft.Sem.ScopeRec) : Prop :=
+are, but a step of the task `c` can mark a scope of `c` as propagated (stage X4: its owner
+saw the failure), and the new scopes at the end are clean and belong to `c`. -/
+def ScopesUp (c : Nat) (a b : Array Weft.Sem.ScopeRec) : Prop :=
   a.size ≤ b.size ∧ ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), b[x]? = some sc →
-    (∃ sc0 p, a[x]? = some sc0 ∧ sc = { sc0 with propagated := p }) ∨ (a[x]? = none ∧ ScopeClean sc)
+    (∃ sc0 p, a[x]? = some sc0 ∧ sc = { sc0 with propagated := p } ∧
+      (p = sc0.propagated ∨ sc0.owner = c)) ∨
+    (a[x]? = none ∧ ScopeClean sc ∧ sc.owner = c)
 
-theorem ScopesUp.refl (a : Array Weft.Sem.ScopeRec) : ScopesUp a a :=
-  ⟨Nat.le_refl _, fun _ sc h => .inl ⟨sc, sc.propagated, h, rfl⟩⟩
+theorem ScopesUp.refl {c : Nat} (a : Array Weft.Sem.ScopeRec) : ScopesUp c a a :=
+  ⟨Nat.le_refl _, fun _ sc h => .inl ⟨sc, sc.propagated, h, rfl, .inl rfl⟩⟩
 
-theorem ScopesUp.trans {a b c : Array Weft.Sem.ScopeRec} (h1 : ScopesUp a b) (h2 : ScopesUp b c) :
-    ScopesUp a c := by
+theorem ScopesUp.trans {c : Nat} {a b d : Array Weft.Sem.ScopeRec} (h1 : ScopesUp c a b)
+    (h2 : ScopesUp c b d) : ScopesUp c a d := by
   refine ⟨Nat.le_trans h1.1 h2.1, fun x sc h => ?_⟩
-  rcases h2.2 x sc h with ⟨sc1, p, e1, rfl⟩ | ⟨e1, hc⟩
-  · rcases h1.2 x sc1 e1 with ⟨sc0, q, e0, rfl⟩ | ⟨e0, hc⟩
-    · exact .inl ⟨sc0, p, e0, rfl⟩
-    · exact .inr ⟨e0, hc⟩
+  rcases h2.2 x sc h with ⟨sc1, p, e1, rfl, hp⟩ | ⟨e1, hc⟩
+  · rcases h1.2 x sc1 e1 with ⟨sc0, q, e0, rfl, hq⟩ | ⟨e0, hc, ho⟩
+    · refine .inl ⟨sc0, p, e0, rfl, ?_⟩
+      rcases hp with rfl | hp
+      · exact hq
+      · exact .inr hp
+    · exact .inr ⟨e0, hc, ho⟩
   · exact .inr ⟨Array.getElem?_eq_none (Nat.le_trans h1.1 (Array.getElem?_eq_none_iff.mp e1)), hc⟩
 
-/-- A new clean scope keeps `ScopesUp`. -/
-theorem ScopesUp.push (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec) (hr : ScopeClean r) :
-    ScopesUp a (a.push r) := by
+/-- A new clean scope of the task keeps `ScopesUp`. -/
+theorem ScopesUp.push {c : Nat} (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec)
+    (hr : ScopeClean r) (ho : r.owner = c) : ScopesUp c a (a.push r) := by
   refine ⟨by simp, fun x sc h => ?_⟩
   rw [Array.getElem?_push] at h
   split at h
   · rename_i e; cases h
-    exact .inr ⟨Array.getElem?_eq_none (Nat.le_of_eq e.symm), hr⟩
-  · exact .inl ⟨sc, sc.propagated, h, rfl⟩
+    exact .inr ⟨Array.getElem?_eq_none (Nat.le_of_eq e.symm), hr, ho⟩
+  · exact .inl ⟨sc, sc.propagated, h, rfl, .inl rfl⟩
 
-/-- The mark of a scope as propagated keeps `ScopesUp`. -/
-theorem ScopesUp.modify (a : Array Weft.Sem.ScopeRec) (sid : Nat) :
-    ScopesUp a (a.modify sid fun sc => { sc with propagated := true }) := by
+/-- The mark of a scope of the task as propagated keeps `ScopesUp`. -/
+theorem ScopesUp.modify {c : Nat} (a : Array Weft.Sem.ScopeRec) (sid : Nat)
+    (ho : ∀ sc, a[sid]? = some sc → sc.owner = c) :
+    ScopesUp c a (a.modify sid fun sc => { sc with propagated := true }) := by
   refine ⟨by simp, fun x sc' h' => ?_⟩
   rw [Array.getElem?_modify] at h'
   split at h'
-  · cases e : a[x]? with
+  · rename_i ex; subst ex
+    cases e : a[sid]? with
     | none => rw [e] at h'; cases h'
-    | some sc => rw [e] at h'; cases h'; exact .inl ⟨sc, true, rfl, rfl⟩
-  · exact .inl ⟨sc', sc'.propagated, h', rfl⟩
+    | some sc => rw [e] at h'; cases h'; exact .inl ⟨sc, true, rfl, rfl, .inr (ho sc e)⟩
+  · exact .inl ⟨sc', sc'.propagated, h', rfl, .inl rfl⟩
 
-theorem ScopesUp.prop (a : Array Weft.Sem.ScopeRec) (sid : Nat) (sc : Weft.Sem.ScopeRec)
-    (h : a[sid]? = some sc) : ScopesUp a (a.set! sid { sc with propagated := true }) := by
+theorem ScopesUp.prop {c : Nat} (a : Array Weft.Sem.ScopeRec) (sid : Nat) (sc : Weft.Sem.ScopeRec)
+    (h : a[sid]? = some sc) (ho : sc.owner = c) :
+    ScopesUp c a (a.set! sid { sc with propagated := true }) := by
   refine ⟨by simp, fun x sc' h' => ?_⟩
   simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at h'
   split at h'
   · rename_i e; subst e
     split at h'
-    · cases h'; exact .inl ⟨sc, true, h, rfl⟩
+    · cases h'; exact .inl ⟨sc, true, h, rfl, .inr ho⟩
     · cases h'
-  · exact .inl ⟨sc', sc'.propagated, h', rfl⟩
+  · exact .inl ⟨sc', sc'.propagated, h', rfl, .inl rfl⟩
 
 /-- An old scope is in the new table with its owner, its children, its failure and its
 handlers. -/
-theorem ScopesUp.get {a b : Array Weft.Sem.ScopeRec} (h : ScopesUp a b) {x : Nat}
+theorem ScopesUp.get {c : Nat} {a b : Array Weft.Sem.ScopeRec} (h : ScopesUp c a b) {x : Nat}
     {sc : Weft.Sem.ScopeRec} (e : a[x]? = some sc) : ∃ p, b[x]? = some { sc with propagated := p } := by
   have hlt : x < b.size := Nat.lt_of_lt_of_le (Array.getElem?_eq_some_iff.mp e).1 h.1
-  rcases h.2 x _ (Array.getElem?_eq_getElem hlt) with ⟨sc0, p, e0, e1⟩ | ⟨e0, -⟩
+  rcases h.2 x _ (Array.getElem?_eq_getElem hlt) with ⟨sc0, p, e0, e1, -⟩ | ⟨e0, -⟩
   · rw [e] at e0; cases e0
     exact ⟨p, by rw [Array.getElem?_eq_getElem hlt, e1]⟩
+  · rw [e] at e0; cases e0
+
+/-- A scope of another task stays as it is. -/
+theorem ScopesUp.other {c : Nat} {a b : Array Weft.Sem.ScopeRec} (h : ScopesUp c a b) {x : Nat}
+    {sc : Weft.Sem.ScopeRec} (e : a[x]? = some sc) (ho : sc.owner ≠ c) : b[x]? = some sc := by
+  have hlt : x < b.size := Nat.lt_of_lt_of_le (Array.getElem?_eq_some_iff.mp e).1 h.1
+  rcases h.2 x _ (Array.getElem?_eq_getElem hlt) with ⟨sc0, p, e0, e1, hp⟩ | ⟨e0, -⟩
+  · rw [e] at e0; cases e0
+    rw [Array.getElem?_eq_getElem hlt, e1, hp.resolve_right ho]
   · rw [e] at e0; cases e0
 
 /-- The timers that stay after a removal of the timeouts `ids` (`removeTimeout`, U5). -/
@@ -2645,7 +2671,7 @@ theorem tmDel_eq (s : State) (id : Nat) : tmDel s id = tmDels s [id] [id] := by
 X3): it sets the handle of a child task after the running task to `aborted`. -/
 def HdlAb (s : State) (ts : Array Weft.Sem.Task) : Prop :=
   ∀ k : Nat, ts[k]? = s.tasks[k]? ∨
-    (ResT s k ∧ ts[k]? = (s.tasks[k]?).map fun x => { x with handle := .aborted })
+    (ChildT s k ∧ ts[k]? = (s.tasks[k]?).map fun x => { x with handle := .aborted })
 
 theorem HdlAb.refl (s : State) : HdlAb s s.tasks := fun _ => .inl rfl
 
@@ -2678,9 +2704,9 @@ theorem HdlAb.keep {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts) :
     ∀ k : Nat, (ts[k]?).map (fun x : Weft.Sem.Task => x.scope) =
       (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) := h.map _ fun _ => rfl
 
-theorem ResT.of_scope {s s' : State} {t : Nat} (h : ResT s t) (hc : s'.cur = s.cur)
+theorem ChildT.of_scope {s s' : State} {t : Nat} (h : ChildT s t) (hc : s'.cur = s.cur)
     (ht : (s'.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope) =
-      (s.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope)) : ResT s' t := by
+      (s.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope)) : ChildT s' t := by
   obtain ⟨hlt, x, hx, hs⟩ := h
   rw [hx] at ht
   cases e : s'.tasks[t]? with
@@ -2704,7 +2730,7 @@ The table of scopes can grow (`ScopesUp`, M10 part 3: a `Scope` terminator makes
 scope). The unwinder can end the handles of child tasks (`HdlAb`, stage X3). -/
 def Steady (s s' : State) : Prop :=
   (∃ sc ids xs, schedView s' = schedView { tmDels s ids xs with scopes := sc, tasks := s'.tasks } ∧
-      ScopesUp s.scopes sc ∧ HdlAb s s'.tasks) ∧
+      ScopesUp s.cur s.scopes sc ∧ HdlAb s s'.tasks) ∧
     (s'.flow = s.flow ∨ s'.flow = .preempt)
 
 /-- The timers and the expired ids after a removal of the timeouts `ids` (U5b). -/
@@ -2742,7 +2768,7 @@ theorem TmD.trans {s1 s2 s3 : State} (h1 : TmD s1 s2) (h2 : TmD s2 s3) : TmD s1 
 theorem Steady.view {s s' : State} (h : Steady s s') :
     HdlAb s s'.tasks ∧ s'.cur = s.cur ∧ s'.queues = s.queues ∧ s'.sims = s.sims ∧
       TmD s s' ∧ s'.steps = s.steps ∧ s'.sched = s.sched ∧
-      (s.expired = [] → s'.expired = []) ∧ ScopesUp s.scopes s'.scopes := by
+      (s.expired = [] → s'.expired = []) ∧ ScopesUp s.cur s.scopes s'.scopes := by
   obtain ⟨⟨sc, ids, xs, hv, hu, h1⟩, -⟩ := h
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨-, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hv
@@ -2755,7 +2781,7 @@ theorem schedView_dels_nil (s : State) : schedView (tmDels s [] []) = schedView 
 /-- `Steady` from the view with the table of tasks of `s`. -/
 theorem Steady.mk' {s s' : State} {sc : Array Weft.Sem.ScopeRec} {ids xs : List Nat}
     (hv : schedView s' = schedView { tmDels s ids xs with scopes := sc })
-    (hu : ScopesUp s.scopes sc) (hf : s'.flow = s.flow ∨ s'.flow = .preempt) : Steady s s' := by
+    (hu : ScopesUp s.cur s.scopes sc) (hf : s'.flow = s.flow ∨ s'.flow = .preempt) : Steady s s' := by
   have ht : s'.tasks = s.tasks := by simp only [schedView, Prod.mk.injEq] at hv; exact hv.1
   refine ⟨⟨sc, ids, xs, ?_, hu, .of_eq ht⟩, hf⟩
   rw [hv]; simp only [schedView, tmDels, ht]
@@ -2768,7 +2794,7 @@ theorem CalmP.steady {s s' : State} (h : CalmP s s') : Steady s s' :=
 
 /-- A `Steady` step that removes no timeout. -/
 theorem Steady.of_sc {s s' : State} (sc : Array Weft.Sem.ScopeRec)
-    (hv : schedView s' = schedView { s with scopes := sc }) (hu : ScopesUp s.scopes sc)
+    (hv : schedView s' = schedView { s with scopes := sc }) (hu : ScopesUp s.cur s.scopes sc)
     (hf : s'.flow = s.flow ∨ s'.flow = .preempt) : Steady s s' :=
   .mk' (sc := sc) (ids := []) (xs := []) (by rw [hv]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) hu hf
 
@@ -2783,7 +2809,7 @@ unwinder steps over a `with_timeout` mark), it can end the handles of child task
 (`HdlAb`, stage X3), and it can mark a scope as propagated (stage X4). -/
 def StillD (s s' : State) : Prop :=
   ∃ ids xs, Still { tmDels s ids xs with tasks := s'.tasks, scopes := s'.scopes } s' ∧
-    HdlAb s s'.tasks ∧ ScopesUp s.scopes s'.scopes
+    HdlAb s s'.tasks ∧ ScopesUp s.cur s.scopes s'.scopes
 
 theorem Still.dels {s s' : State} {ids xs : List Nat} (h : Still (tmDels s ids xs) s') :
     StillD s s' := by
@@ -2809,14 +2835,14 @@ theorem StillD.of_hdl {s s' : State} {ts : Array Weft.Sem.Task} (h : Still { s w
 
 /-- `StillD` with the mark of a scope as propagated (stage X4). -/
 theorem StillD.of_sc {s s' : State} {sc : Array Weft.Sem.ScopeRec} (h : Still { s with scopes := sc } s')
-    (hu : ScopesUp s.scopes sc) : StillD s s' := by
+    (hu : ScopesUp s.cur s.scopes sc) : StillD s s' := by
   have hv := h.1; simp only [schedView, Prod.mk.injEq] at hv
   refine ⟨[], [], ⟨?_, h.2⟩, .of_eq hv.1, by rw [hv.2.2.2.2.2.1]; exact hu⟩
   rw [h.1]; simp [schedView, tmDels, tmKeep_nil, filter_all_true, hv.1, hv.2.2.2.2.2.1]
 
 theorem StillD.hdl {s s' : State} (h : StillD s s') : HdlAb s s'.tasks := h.choose_spec.choose_spec.2.1
 
-theorem ScopesUp.keep {s s' : State} (h : ScopesUp s.scopes s'.scopes) (hc : s'.cur = s.cur)
+theorem ScopesUp.keep {s s' : State} (h : ScopesUp s.cur s.scopes s'.scopes) (hc : s'.cur = s.cur)
     (ht : TasksKeep s s') : ScopesKeep s s' :=
   ⟨h.1, hc, fun x sc e => by obtain ⟨p, h⟩ := h.get e; exact ⟨_, h, rfl, rfl⟩, ht.old⟩
 
@@ -2861,12 +2887,25 @@ theorem Calm.still {s s' : State} (h : Calm s s') : Still s s' := ⟨h.1, h.2.1�
 theorem Still.trans {s1 s2 s3 : State} (h1 : Still s1 s2) (h2 : Still s2 s3) : Still s1 s3 :=
   ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
+/-- `StillD` through a state with the same view. -/
+theorem StillD.of_still {s W S' : State} (h1 : Still s W) (h2 : StillD W S') : StillD s S' := by
+  obtain ⟨ids, xs, ⟨hv, hf⟩, ht⟩ := h2
+  have e := h1.1
+  have et : W.tasks = s.tasks := by simp only [schedView, Prod.mk.injEq] at e; exact e.1
+  have ec : W.cur = s.cur := by simp only [schedView, Prod.mk.injEq] at e; exact e.2.1
+  have e6' : W.scopes = s.scopes := by simp only [schedView, Prod.mk.injEq] at e; exact e.2.2.2.2.2.1
+  refine ⟨ids, xs, ⟨hv.trans ?_, hf.trans h1.2⟩, (HdlAb.of_eq et).trans ec ht.1, ec ▸ e6' ▸ ht.2⟩
+  simp only [schedView, tmDels, Prod.mk.injEq] at e ⊢
+  obtain ⟨-, e2, e3, e4, e5, -, e7, e8, e9⟩ := e
+  rw [e2, e3, e4, e5, e7, e8, e9]
+  exact ⟨trivial, rfl, rfl, rfl, rfl, trivial, rfl, rfl, rfl⟩
+
 theorem Steady.trans {s1 s2 s3 : State} (h1 : Steady s1 s2) (h2 : Steady s2 s3) : Steady s1 s3 := by
   refine ⟨?_, ?_⟩
   · obtain ⟨a1, a2, a3, a4, a5, a6, a7, -, a9⟩ := h1.view
     obtain ⟨b1, b2, b3, b4, b5, b6, b7, -, b9⟩ := h2.view
     obtain ⟨ids, xs, e1, e2⟩ := a5.trans b5
-    refine ⟨s3.scopes, ids, xs, ?_, a9.trans b9, a1.trans a2 b1⟩
+    refine ⟨s3.scopes, ids, xs, ?_, a9.trans (a2 ▸ b9), a1.trans a2 b1⟩
     simp only [schedView, Prod.mk.injEq]
     exact ⟨trivial, b2.trans a2, b3.trans a3, b4.trans a4, e1, trivial, b6.trans a6,
       b7.trans a7, e2⟩

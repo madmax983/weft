@@ -53,7 +53,7 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
     (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i) (hty : env.tys = tys)
     (hac : ∀ w ∈ ws, isUnwind w = false) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (m : String) (sc' : Array ScopeRec) (hup : ScopesUp s.scopes sc') :
+    (m : String) (sc' : Array ScopeRec) (hup : ScopesUp s.cur s.scopes sc') :
     Safe (failWith env m f.henv) { s with scopes := sc' } fun _ s' =>
       ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ StillD s s') ∧
         OthersStep s s' := by
@@ -75,17 +75,6 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
   rintro _ s' ⟨⟨h1, h2⟩, h3, h4, h5, h6⟩
   refine ⟨⟨h1, .of_sc h2 hup⟩, h3, h4, ⟨h5.1, h5.2.1, h5.2.2.1, h5.2.2.2.1, hk.trans h5.2.2.2.2.1,
     h5.2.2.2.2.2⟩, h6⟩
-
-/-- A `Still` step before a `StillD` step. -/
-theorem Still.transD {s1 s2 s3 : State} (h1 : Still s1 s2) (h2 : StillD s2 s3) : StillD s1 s3 := by
-  obtain ⟨ids, xs, ⟨hv, hf⟩, ht, hu⟩ := h2
-  have hv1 := h1.1; simp only [schedView, Prod.mk.injEq] at hv1
-  obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9⟩ := hv1
-  refine ⟨ids, xs, ⟨?_, hf.trans h1.2⟩, fun k => ?_, e6 ▸ hu⟩
-  · rw [hv]; simp only [schedView, tmDels, e1, e2, e3, e4, e5, e6, e7, e8, e9]
-  · rcases ht k with h | ⟨⟨hlt, x, hx, hs⟩, h⟩
-    · exact .inl (h.trans (by rw [e1]))
-    · exact .inr ⟨⟨e2 ▸ hlt, x, e1 ▸ hx, hs⟩, h.trans (by rw [e1])⟩
 
 /-- `BgKeep` of two steps. -/
 theorem BgKeep.trans {s1 s2 s3 : State} (h1 : BgKeep s1 s2) (h2 : BgKeep s2 s3) : BgKeep s1 s3 :=
@@ -110,7 +99,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hfx : freeOf (targets tys bd) i x = true)
     (hkk : (∀ e, ¬ LocalFits tys bd x e) ∨ keptL bd x = false) (hux : upvarL bd x = false)
     (p : Option Ret)
-    (m : String) (sc' : Array ScopeRec) (hup : ScopesUp s.scopes sc') :
+    (m : String) (sc' : Array ScopeRec) (hup : ScopesUp s.cur s.scopes sc') :
     Safe (failWith env m f.henv)
       { withTop (storeCell s a .moved) { f with pending := p } with scopes := sc' } fun _ s' =>
       ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ StillD s s') ∧
@@ -142,7 +131,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hsv := hcm.1
   simp only [schedView, Prod.mk.injEq] at hsv
   refine safe_mono _ _ _ _ (fail_live_sc hP htm (s := S1) hfr1 hB hb hr hfo hc1 hd1 (hnf.keep hcm.conts)
-    hO1 hinv1 hty hac t (by rw [hsv.1, hsv.2.1]; exact ht) m sc' (by rw [hsv.2.2.2.2.2.1]; exact hup)) ?_
+    hO1 hinv1 hty hac t (by rw [hsv.1, hsv.2.1]; exact ht) m sc' (by rw [hsv.2.2.2.2.2.1, hsv.2.1]; exact hup)) ?_
   rintro _ s' ⟨⟨h1, h2⟩, h3, h4, h5, h6⟩
   -- The cells of the other tasks are not cells of the frame.
   have hne : ∀ w ∈ taskFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
@@ -152,7 +141,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
       (List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_self)) x
       (by rw [e]; exact (cellOf_code f x a).mpr ha)
     rw [hS1]; simp [storeCell, Ne.symm hab]
-  refine ⟨⟨h1, hst.transD h2⟩, fun w hw l b hl => ?_, fun w hw l b hl => ?_, hOS.2.2.1.trans h5,
+  refine ⟨⟨h1, StillD.of_still hst h2⟩, fun w hw l b hl => ?_, fun w hw l b hl => ?_, hOS.2.2.1.trans h5,
     hOS.2.2.2.trans h6 hcm.2.2.2 h5.2.2.1⟩
   · have e := hne w hw l b hl
     obtain ⟨k1, k2, k3⟩ := h3 w (by rw [hcm.conts.2.2]; exact hw) l b hl

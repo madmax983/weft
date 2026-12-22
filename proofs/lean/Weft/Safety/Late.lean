@@ -369,7 +369,9 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcm0 : Calm s s1 := hft.2.2.2.1
   have hs1sc : s1.scopes = s.scopes := by
     have hv := hcm0.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.2.2.2.2.1
-  have hup : ScopesUp s.scopes sc' := hs1sc ▸ hi.up
+  have hs1cur : s1.cur = s.cur := by
+    have hv := hcm0.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.1
+  have hup : ScopesUp s.cur s.scopes sc' := hs1sc ▸ hs1cur ▸ hi.up
   obtain ⟨hhg, htm, hat⟩ : h = g.henv ∧ TmOk env tys B ∧ AtMark env g := by
     rcases hmk with ⟨id, rfl, h1, h2⟩ | ⟨sid, rfl, h1, sc0, h2, -, h3⟩
     · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e, -⟩

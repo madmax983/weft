@@ -791,8 +791,12 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hisz : l < ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill x]).size := by
         rw [← hinvD.fsz]; exact lt_of_getElem? hal
       have hres : ResT (pushT (dropTask Q0 old) (vRec sid)) s.tasks.size := by
-        refine ⟨by unfold dropTask; split <;> exact hcs, vRec sid, ?_, by simp [vRec]⟩
-        simp only [pushT, dropTask_tasks]; exact Array.getElem?_push_size
+        have hr : (pushT (dropTask Q0 old) (vRec sid)).tasks[s.tasks.size]? = some (vRec sid) := by
+          simp only [pushT, dropTask_tasks]; exact Array.getElem?_push_size
+        refine ⟨⟨by unfold dropTask; split <;> exact hcs, vRec sid, hr, by simp [vRec]⟩, vRec sid, sid,
+          sc, hr, by simp [vRec], ?_, ?_⟩
+        · unfold dropTask; split <;> exact hsc
+        · unfold dropTask; split <;> exact how.1
       have hinvS := store_tsk_inv (hinvD.pushT (r := vRec sid) rfl) l al hal htl hcl s.tasks.size hisz
         hres
       rw [show storeCell (pushT (dropTask Q0 old) (vRec sid)) al (.task s.tasks.size) =

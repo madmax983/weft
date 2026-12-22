@@ -434,9 +434,11 @@ def WokeVal (S : State) (v : Option Val) : Prop :=
 
 /-- The wake of a sleeper that is ready: `WokeVal`, or no value because the task is
 cancelled (stage X). Then no unwinding is on its stack, so the cancel aborts the task at
-the start of its quantum. -/
+the start of its quantum. Or a child of a scope of the task failed (stage X4), and the
+unwinding up to the mark of the scope starts there. -/
 def WokeT (S : State) (t : Weft.Sem.Task) : Prop :=
-  WokeVal S t.wake ∨ (t.wake = none ∧ t.cancel = true ∧ ∀ w ∈ S.frames, isUnwind w = false)
+  WokeVal S t.wake ∨ (t.wake = none ∧ t.cancel = true ∧ ∀ w ∈ S.frames, isUnwind w = false) ∨
+    (t.wake = none ∧ LiveFail S)
 
 /-- `WokeVal` in another state with the same frames and expired ids. -/
 theorem WokeVal.congr {S S' : State} {v : Option Val} (h : WokeVal S v) (hf : S'.frames = S.frames)
@@ -606,11 +608,13 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {j : Nat}
     (h : TaskInv env tys B ann s j) (hj : j ≠ s.cur) (hcur : s'.cur = s.cur)
     (hc' : s'.cur < s'.tasks.size)
-    (htk : s'.tasks[j]? = s.tasks[j]? ∨ (ResT s j ∧
+    (htk : s'.tasks[j]? = s.tasks[j]? ∨ (ChildT s j ∧
       s'.tasks[j]? = (s.tasks[j]?).map fun x => { x with handle := .aborted }))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hmf : MarkFrom s s') (hms : MarkSep s)
     (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size)
-    (hone : NoSpawnE env → s.tasks[j]? = none) :
+    (hone : NoSpawnE env → s.tasks[j]? = none)
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
     TaskInv env tys B ann s' j := by
   obtain ⟨t, ht, hok, hst⟩ := h
   have hj' : j ≠ s'.cur := hcur ▸ hj
@@ -642,7 +646,8 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   · have hnS : ∀ {X : State}, SleepAny0 env tys B ann X → SleepInv0 env tys B ann X :=
       fun h => h.elim id fun h => by rw [hone h.noSpawn] at ht; cases ht
     refine .inr (.inl ⟨h1, h2, h3.imp (fun h3 => h3.imp id fun ⟨hv, x, hx, hm⟩ =>
-        ⟨hv, x, ?_, hfr ▸ hm⟩) (fun h => ⟨h.1, h.2.1, by rw [hfr]; exact h.2.2⟩),
+        ⟨hv, x, ?_, hfr ▸ hm⟩) (fun h => h.imp (fun h => ⟨h.1, h.2.1, by rw [hfr]; exact h.2.2⟩)
+        fun h => ⟨h.1, h.2.keep hfr rfl fun x sc e ho => hoth x sc e fun e' => hj (ho.symm.trans e')⟩),
       .inl (sleepInv0_sw (hnS h4) hj hj' hc' htm hOK hbg hown hks)⟩)
     have hm' : TmIn x (StackOf s j) := by
       rw [stackOf_ne hj, ← swState_frames s hj]; exact hm.of_live

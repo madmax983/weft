@@ -666,7 +666,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       · refine .inl ⟨f, rfl, frameU_keep hf (fun l a ha => keeps_of_eq ?_)
           (fun _ _ _ => linKeepAt_of_eq (hSl.trans hRl))
           fun t ht => by
-            have hR := ht.of_scope (cur_of_view hRv) (by rw [show R.tasks = s.tasks by have hv := hRv; simp only [schedView, Prod.mk.injEq] at hv; exact hv.1])
+            have hR := ht.keep (s' := R) (by
+              have hv := hRv; simp only [schedView, Prod.mk.injEq] at hv
+              exact .of_eq hv.2.2.2.2.2.1 hv.2.1 (.of_eq hv.1))
             show ResT S' t; rw [hS']; exact hR⟩
         show S'.heap[a]? = s.heap[a]?
         rw [hSh]

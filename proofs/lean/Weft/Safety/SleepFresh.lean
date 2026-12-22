@@ -812,19 +812,6 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact ⟨r', by rw [hSc]; exact hr', h1, h2, h3⟩
   · exact hmL
 
-/-- `StillD` through a state with the same view. -/
-theorem StillD.of_still {s W S' : State} (h1 : Still s W) (h2 : StillD W S') : StillD s S' := by
-  obtain ⟨ids, xs, ⟨hv, hf⟩, ht⟩ := h2
-  have e := h1.1
-  have et : W.tasks = s.tasks := by simp only [schedView, Prod.mk.injEq] at e; exact e.1
-  have ec : W.cur = s.cur := by simp only [schedView, Prod.mk.injEq] at e; exact e.2.1
-  have e6' : W.scopes = s.scopes := by simp only [schedView, Prod.mk.injEq] at e; exact e.2.2.2.2.2.1
-  refine ⟨ids, xs, ⟨hv.trans ?_, hf.trans h1.2⟩, (HdlAb.of_eq et).trans ec ht.1, e6' ▸ ht.2⟩
-  simp only [schedView, tmDels, Prod.mk.injEq] at e ⊢
-  obtain ⟨-, e2, e3, e4, e5, -, e7, e8, e9⟩ := e
-  rw [e2, e3, e4, e5, e7, e8, e9]
-  exact ⟨trivial, rfl, rfl, rfl, rfl, trivial, rfl, rfl, rfl⟩
-
 /-- A fire of a timeout after a step keeps `OthersStep` of the step: the fire changes only
 the frames and the expired ids, and the cells of the new unwinding are cells of the frames
 before it. -/

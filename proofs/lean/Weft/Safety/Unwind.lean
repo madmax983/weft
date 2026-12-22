@@ -558,20 +558,18 @@ theorem MarksLe.of {s s' : State} (h : ScopesKeep s s') (hz : s.sims.size ≤ s'
     MarksLe s s' :=
   ⟨hz, fun x sc hx ho => by
     obtain ⟨sc', h1, h2⟩ := h.2.2.1 x sc hx
-    exact ⟨sc', h1, h2.1.trans (ho.trans h.2.1.symm)⟩, fun t ⟨hlt, x, hx, hs⟩ => by
-    obtain ⟨x', hx', e⟩ := h.2.2.2 t x hx
-    exact ⟨h.2.1 ▸ hlt, x', hx', e ▸ hs⟩⟩
+    exact ⟨sc', h1, h2.1.trans (ho.trans h.2.1.symm)⟩, fun _ hr => hr.keep h⟩
 
 theorem MarksLe.of_eq {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
     (hc : s'.cur = s.cur) (ht : s'.tasks = s.tasks) : MarksLe s s' :=
   ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩,
-    fun t ⟨hlt, h⟩ => ⟨hc ▸ hlt, ht ▸ h⟩⟩
+    fun _ h => h.keep (.of_eq hs hc (.of_eq ht))⟩
 
 /-- `MarksLe` when the unwinder ends task handles (stage X3). -/
 theorem MarksLe.of_hdl {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
     (hc : s'.cur = s.cur) (ht : HdlAb s s'.tasks) : MarksLe s s' :=
   ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩,
-    fun t h => h.of_scope hc (ht.keep t)⟩
+    fun _ h => h.keep (.of_eqT hs hc (.of_map ht.keep))⟩
 
 /-- The default proof of `MarksLe` for the lemmas on the frames of an unwinding. -/
 syntax "marks_le0" : tactic

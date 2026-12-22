@@ -351,9 +351,9 @@ theorem ScopesOk.congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : Sta
 
 /-- New clean scopes, and the marks of the propagated scopes, keep `ScopesOk`. -/
 theorem ScopesUp.ok {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
-    (h : ScopesUp s.scopes s'.scopes) (hso : ScopesOk env tys B s) : ScopesOk env tys B s' := by
+    (h : ScopesUp s.cur s.scopes s'.scopes) (hso : ScopesOk env tys B s) : ScopesOk env tys B s' := by
   intro x sc e
-  rcases h.2 x sc e with ⟨sc0, p, e0, rfl⟩ | ⟨-, hf, hc⟩
+  rcases h.2 x sc e with ⟨sc0, p, e0, rfl, -⟩ | ⟨-, ⟨hf, hc⟩, -⟩
   · exact hso x sc0 e0
   · exact ⟨fun h => absurd hf h, fun c hm => by rw [hc] at hm; cases hm⟩
 
@@ -4671,7 +4671,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨e1, -, e3⟩ := h4 a (lt_of_capture hinv.own hca)
     exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩
   have hsteady : Steady s R :=
-    .of_sc _ hRv (.push _ _ ⟨rfl, rfl⟩) (.inl hRf)
+    .of_sc _ hRv (.push _ _ ⟨rfl, rfl⟩ rfl) (.inl hRf)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
@@ -5316,6 +5316,20 @@ def LateFire (s s' : State) : Prop :=
 def NoLate (s : State) : Prop :=
   ∀ x ∈ s.expired, ∀ th, SFrame.timeout x th ∉ s.frames.takeWhile (fun w => !isUnwind w)
 
+/-- A scope of the task of `s` has a failure that the task did not see, and its mark is live
+(stage X4): `checkInterrupt` starts an unwinding up to the mark. -/
+def LiveFail (s : State) : Prop :=
+  ∃ sid sc, SFrame.scope sid ∈ s.frames.takeWhile (fun w => !isUnwind w) ∧
+    s.scopes[sid]? = some sc ∧ sc.failure ≠ none ∧ sc.propagated = false ∧ sc.owner = s.cur
+
+/-- `LiveFail` in a state with the same frames whose scopes of the task stay. -/
+theorem LiveFail.keep {s s' : State} (h : LiveFail s) (hf : s'.frames = s.frames)
+    (hc : s'.cur = s.cur)
+    (hs : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner = s.cur →
+      s'.scopes[x]? = some sc) : LiveFail s' := by
+  obtain ⟨sid, sc, h1, h2, h3, h4, h5⟩ := h
+  exact ⟨sid, sc, by rw [hf]; exact h1, hs sid sc h2 h5, h3, h4, h5.trans hc.symm⟩
+
 /-- `NoLate` says that no mark of the live frames has an expired id. -/
 theorem noLate_live {s : State} (h : NoLate s) {x : Nat} (hx : x ∈ s.expired)
     (hm : TmIn x (s.frames.takeWhile (fun w => !isUnwind w))) : False := by
@@ -5426,10 +5440,10 @@ theorem LateFire.int {s s' : State} (h : LateFire s s') : IntFire s s' := by
   exact ⟨_, _, h, _, _, pre, rest, hfr, hpre, .inl ⟨id, rfl, rfl, hid, rfl, rfl⟩, by rw [filter_bne_eq]⟩
 
 theorem IntAt.up {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Nat}
-    {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') : ScopesUp s.scopes sc' := by
-  rcases hi with ⟨id, -, -, -, -, rfl⟩ | ⟨sid, sc, -, hsc, -, -, -, -, -, rfl⟩
+    {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') : ScopesUp s.cur s.scopes sc' := by
+  rcases hi with ⟨id, -, -, -, -, rfl⟩ | ⟨sid, sc, -, hsc, -, -, ho, -, -, rfl⟩
   · exact .refl _
-  · exact .prop _ sid sc hsc
+  · exact .prop _ sid sc hsc ho
 
 theorem IntAt.noU {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Nat}
     {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') : isUnwind mk = false := by
@@ -5542,7 +5556,7 @@ scope sees a failure of a child (stage X4). -/
 theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hcn : t.cancel = true → s.frames.any isUnwind = true)
     (hc : AllCode (s.frames.takeWhile (fun w => !isUnwind w))) :
-    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ IntFire s s') := by
+    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s ∧ ¬ LiveFail s) ∨ (r = true ∧ IntFire s s') := by
   have hdf : StateT.run (ExceptT.run (defers s.cur)) s = (.ok (s.frames.any isUnwind), s) := by
     unfold defers framesOf; simp only [run_bind, run_get, beq_self_eq_true, ↓reduceIte, run_pure]
   have hcn' : (t.cancel && !(s.frames.any isUnwind)) = false := by
@@ -5570,7 +5584,12 @@ theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur
               | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == s1.cur then some x else none
               | none => none
             | _ => none) (s1.frames.takeWhile (fun w => !isUnwind w)).reverse with
-        | none => exact .inl ⟨rfl, rfl, hnl⟩
+        | none =>
+          refine .inl ⟨rfl, rfl, hnl, fun ⟨sid, sc, h1, h2, h3, h4, h5⟩ => ?_⟩
+          have h := List.findSome?_eq_none_iff.mp hfd _ (List.mem_reverse.mpr h1)
+          simp only [h2, h4, h5, Bool.not_false, Option.isSome_iff_ne_none.mpr h3, beq_self_eq_true,
+            Bool.and_self, ↓reduceIte] at h
+          cases h
         | some sid =>
           obtain ⟨w, hw, hws⟩ := List.exists_of_findSome?_eq_some hfd
           have hw := List.mem_reverse.mp hw
@@ -5595,7 +5614,7 @@ theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur
 /-- `checkInterrupt` of a task that is not cancelled, with code frames and marks. -/
 theorem safe_checkInterruptF (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hcn : t.cancel = false) (hc : AllCode s.frames) :
-    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ IntFire s s') :=
+    Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s ∧ ¬ LiveFail s) ∨ (r = true ∧ IntFire s s') :=
   safe_checkInterruptL s t ht (fun h => by rw [hcn] at h; cases h) (fun w hw => hc w ((List.takeWhile_sublist _).subset hw))
 
 /-- Two frames with the same cells. -/
