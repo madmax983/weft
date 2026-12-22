@@ -5901,7 +5901,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
     (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
     (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s)
-    (hnor : ¬ AtOnAbRet env s) :
+    (hnor : ¬ AtOnAbRet env s)
+    (hsw : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
@@ -5915,11 +5916,15 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | Return =>
       rcases chain_cases hc with rfl | ⟨g, rest, hw, hc', ⟨rfl, hhe⟩ | ⟨i, c, o, rfl, hm⟩ |
           ⟨k, rfl, hcd, hhe⟩ | ⟨sid, rfl, -, hhe⟩ | ⟨tid, th, rfl, hto, -, -⟩ |
-          ⟨si, so, rfl, hsm, -⟩⟩ | ⟨W, ab, af, p, k, rest, rfl, -⟩
+          ⟨si, so, rfl, -, hhe, hso, -⟩⟩ | ⟨W, ab, af, p, k, rest, rfl, -⟩
       rotate_right
       · exact absurd ⟨f, W, ab, af, p, k, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ hnor
       rotate_right
-      · exact absurd hsm (hw.notSim hP)
+      · -- A `Return` through a `sim` mark (stage S): the task keeps its worker 0.
+        subst hso
+        exact (stack_return env tys B ann hP s f g rest bd [.sim si 0]
+          (.inr (.inr (.inr (.inr (.inr ⟨si, rfl, hsw⟩))))) hfr hB hb hat ⟨hw, hc'⟩
+          (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO)
       rotate_right
       · exact absurd ⟨f, tid, th, g, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ hntr
       · exact absurd ⟨f, bd, blk, hfr, hb, hblk, hst, hkd⟩ hl

@@ -1293,7 +1293,7 @@ theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hb] at hb'; cases hb'
   obtain ⟨hw, -, hhe, -, hc'⟩ := hc
   refine safe_mono _ s _ _ (stack_return env tys B ann hP s f g rest bd [.timeout id th]
-    (.inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩
+    (.inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))) hfr hB hb hat ⟨hw, hc'⟩
     (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO) ?_
   rintro _ s' ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
   exact ⟨⟨⟨h1, id, h2⟩, h3⟩, h4⟩
@@ -1305,7 +1305,8 @@ tasks (M10 part 2). -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hsw : t.simWorker = 0)
+    (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
@@ -1355,7 +1356,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .ofT (.inl h)
       · exact .ofT (.inr h)
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hso (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr hor) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
