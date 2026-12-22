@@ -324,7 +324,7 @@ theorem safe_rootOp_fail (env : Env) (e : EffectId) (op : OpIdx) (vs : List Val)
 /-- The stack is an unwinding of the task that ends the task (M9 step D part 3). The
 `kept` table has no more entries than the heap (M10 part 2). -/
 def UnwF (env : Env) (s : State) : Prop :=
-  ∃ r, UnwInvA env (.finish r) s ∧ s.kept.size ≤ s.heap.size
+  ∃ r, UnwInvA env (.finish r) s ∧ s.kept.size ≤ s.heap.size ∧ EndR r
 
 /-- The frames of an unwinding keep `FramesU` in a state with the same heap, tables and
 continuations up to `ContsSame`. -/
@@ -366,8 +366,8 @@ theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hsz : MarksLe s s' := by marks_le) : UnwF env s' := by
-  obtain ⟨r, ⟨W, hA, hU⟩, hks⟩ := h
-  exact ⟨r, ⟨W, by rw [hf]; exact hA.mono hsz.tsk, framesU_keepC hU hh hk hcp hl hct hsz⟩, by rw [hk, hh]; exact hks⟩
+  obtain ⟨r, ⟨W, hA, hU⟩, hks, her⟩ := h
+  exact ⟨r, ⟨W, by rw [hf]; exact hA.mono hsz.tsk, framesU_keepC hU hh hk hcp hl hct hsz⟩, by rw [hk, hh]; exact hks, her⟩
 
 /-- A `sim` mark in the frames of an unwinding names a simulation of the state (stage X1). -/
 theorem FramesU.simLt {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
@@ -409,7 +409,8 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
     (hinv1 : FrameInv tys bd s1 f c1 i1)
     (hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s1)
-    (p : Option Ret) (r : TaskRes) (hac : ∀ w ∈ ws, isUnwind w = false) :
+    (p : Option Ret) (r : TaskRes) (hac : ∀ w ∈ ws, isUnwind w = false)
+    (her : EndR r := by end_r) :
     (UnwF env (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) ∧
       Still s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r)) ∧
       OthersStep s (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) := by
@@ -433,7 +434,7 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     · have e : s1.expired = s.expired := hcm1.expired
       show x ∈ s1.expired
       rw [e]; exact hx
-  refine ⟨⟨⟨r, ⟨_, .inl ⟨_, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hinv1.ksz⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
+  refine ⟨⟨⟨r, ⟨_, .inl ⟨_, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hinv1.ksz, her⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
     othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     fun w hw y a hy => ?_,
     (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) =>
@@ -468,7 +469,7 @@ theorem abort_here {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
     (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i) (r : TaskRes)
-    (hac : ∀ w ∈ ws, isUnwind w = false) :
+    (hac : ∀ w ∈ ws, isUnwind w = false) (her : EndR r := by end_r) :
     ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
       OthersStep s (abortedState s r) := by
   have hse : ({ s with frames := .code { f with pending := f.pending } :: ws } : State) = s := by
@@ -481,7 +482,7 @@ theorem abort_here {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (haa : AllAbort env tys B)
     {s : State} (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) (r : TaskRes)
-    (hac : ∀ w ∈ s.frames, isUnwind w = false) :
+    (hac : ∀ w ∈ s.frames, isUnwind w = false) (her : EndR r := by end_r) :
     ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
       OthersStep s (abortedState s r) := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0

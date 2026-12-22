@@ -932,7 +932,7 @@ structure FramesUS (env : Env) (s : State) (W : List SFrame) : Prop where
 task (`UnwF`) or a timeout that no handler takes (`UnwT`). -/
 def UnwKindL (env : Env) (tys : Tys) (B : BodyId → Prop) (after : After)
     (rest : List SFrame) : Prop :=
-  (∃ r, after = .finish r ∧ rest = [] ∧ AllAbort env tys B) ∨
+  (∃ r, after = .finish r ∧ rest = [] ∧ AllAbort env tys B ∧ EndR r) ∨
   ∃ m h, after = .fail m h ∧ TmOk env tys B ∧
     (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ rest ≠ []
 

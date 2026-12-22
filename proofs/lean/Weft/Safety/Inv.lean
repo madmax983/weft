@@ -2551,6 +2551,12 @@ theorem Calm.p {s s' : State} (h : Calm s s') : CalmP s s' := ⟨h.1, .inl h.2.1
 
 theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
 
+/-- The result of a task that an unwinding ends: a failure or a cancel, not a value. -/
+def EndR (r : TaskRes) : Prop := ∀ v, r ≠ .ok v
+
+/-- The default proof of `EndR`. -/
+macro "end_r" : tactic => `(tactic| first | assumption | exact fun _ e => by cases e)
+
 /-- A scope with no failure and no child task (M10 part 3: the first cut has no `spawn`). -/
 def ScopeClean (sc : Weft.Sem.ScopeRec) : Prop := sc.failure = none ∧ sc.children = []
 

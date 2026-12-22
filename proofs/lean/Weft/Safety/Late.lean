@@ -384,7 +384,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
         rw [h2] at h4; cases h4
         obtain ⟨h7, h8, -⟩ := (hso sid _ h2).1 (by rw [h5]; simp)
         exact ⟨h6.symm.trans h3, h7.tmOk h8, .inr h1⟩
-  obtain ⟨⟨⟨r', ⟨W0, hA, hFU⟩, hks⟩, hst⟩, hos⟩ :=
+  obtain ⟨⟨⟨r', ⟨W0, hA, hFU⟩, hks, -⟩, hst⟩, hos⟩ :=
     abort_ok hP htm.1 hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft p .cancelled hac
   have hW0 : W0 = (SFrame.code { f with pending := p } :: ws) ++ [] := by
     exact hA.base rfl
@@ -620,7 +620,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
   have hA : ∀ msg, ((UnwF env (A msg) ∧ AllAbort env tys B) ∧ Still s (A msg)) ∧
       OthersStep s (A msg) := by
     intro msg
-    refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
+    refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks, by end_r⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
         Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _⟩, ?_⟩
     · rw [List.append_nil]

@@ -311,9 +311,9 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((UnwF env P ∧ AllAbort env tys B) ∨ UnwD env tys B ann P ∨ UnwT env tys B P ∨
         UnwTH env tys B ann P) := by
     intro af' rest' hU0 hsubR hbf hk
-    rcases hk with (⟨r, rfl, rfl, haa⟩ | ⟨m, h, rfl, htm, hfh, hne⟩) |
+    rcases hk with (⟨r, rfl, rfl, haa, her⟩ | ⟨m, h, rfl, htm, hfh, hne⟩) |
       ⟨g, fs, rfl, ⟨b, hW, hty, hdl⟩, hcg⟩
-    · exact .inl ⟨⟨r, hU0, hks⟩, haa⟩
+    · exact .inl ⟨⟨r, hU0, hks, her⟩, haa⟩
     · exact .inr (.inr (.inl ⟨m, h, rest', hU0, hks, htm, hfh, hne, hbf⟩))
     -- The frame `g` waits below the unwinding: it keeps its invariant.
     have hgw : ∀ w ∈ (SFrame.code g :: fs), w ∈ ws := hsubR

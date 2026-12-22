@@ -867,10 +867,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun k r h => hnf k r (by rw [← hPct]; exact h)⟩
 
 /-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
-with the result of the unwinding. -/
+with the result of the unwinding. A child of a scope ends here only with a cancel: the end
+of a child that failed changes other tasks (`fail_end`). -/
 theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r : TaskRes) (pre : Bool)
     (hfr : s.frames = [.unwind [] [] (.finish r) pre []]) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hsc : t.scope = none) (hnb : NoBlocked s)
+    (ht : s.tasks[s.cur]? = some t)
+    (hsc : t.scope = none ∨ (r = .cancelled ∧ AllAbort env tys B ∧ ¬ NoScopes env B)) (hnb : NoBlocked s)
     (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) (hnf : NoFresh s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
@@ -887,13 +889,32 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     rfl
   refine (safe_congr2 _ _ s _ _ e).mpr ?_
   have ht0 : s0.tasks[s0.cur]? = some t := ht
-  refine safe_bind _ _ s0 _ _ (finishTask_safe s0 t ht0 r (.inl hsc) (hnb.congr rfl rfl)) ?_
+  refine safe_bind _ _ s0 _ _ (finishTask_safe s0 t ht0 r
+    (hsc.imp id fun h m e => by rw [h.1] at e; cases e) (hnb.congr rfl rfl)) ?_
   intro _ s3 hW
   have hE' : Ended (ResFitsR env tys B s) s { s3 with flow := .done } :=
-    ⟨r, doneState s0 r, s3, .inl ⟨t, ht, hsc⟩, rfl, rfl, rfl, hW, rfl⟩
+    ⟨r, doneState s0 r, s3,
+      hsc.elim (fun h => .inl ⟨t, ht, h⟩) (fun h => .inr (.inr ⟨.inr h.1, h.2⟩)), rfl, rfl, rfl, hW, rfl⟩
   have e2 := hW.eq
   refine safe_modify _ _ _ ⟨hE', endKeep_of_eq (s2 := s) ⟨hE', e2.heap, e2.kept, e2.capture,
     e2.lins, e2.conts, e2.nextId⟩ hOK hbg hown hks hnf⟩
+
+/-- At the end of an unwinding (`UnwEnd`), the task ends with a result that is not a value,
+and the program can abort. -/
+theorem unwEnd_facts {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s : State} (hs : StackInv env tys B ann s) {after : After} {pre : Bool}
+    (hfr : s.frames = [.unwind [] [] after pre []]) :
+    ∃ r, after = .finish r ∧ EndR r ∧ AllAbort env tys B ∧ NoFresh s := by
+  have he : UnwEnd s := ⟨after, pre, hfr⟩
+  rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h
+  · rw [hfr] at hfr'; simp at hfr'
+  · rw [hfr] at hfr'; simp at hfr'
+  · exact ⟨r, (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.2.1, her, haa, hU.nf⟩
+  · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
+  · exact absurd he (unwT_not_end h)
+  · exact absurd he (unwTH_not_end h)
+  · exact absurd he (unwTF_not_end h).1
 
 /-- The step from `s` to `s'` blocked the task at a call of `sleep` (M10 part 1): the
 state `W` before the block has the stack `SleepInv`, or `SleepF` in a clause whose
@@ -928,7 +949,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
     (hso : ScopesOk env tys B s) (hkw : NoWait s)
     (hnb : NoBlocked s) (hO : Others s)
-    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s)) :
+    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s))
+    (hfe : ∀ m pre, s.frames = [.unwind [] [] (.finish (.failed m)) pre []] → t.scope = none) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
@@ -984,51 +1006,18 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)
   by_cases he : UnwEnd s
-  · have hnT : ¬ UnwT env tys B s := fun h => unwT_not_end h he
-    replace hs : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
-        (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s := by
-      rcases hs with h | h | h | h | h | h | h
-      · exact .inl h
-      · exact .inr (.inl h)
-      · exact .inr (.inr (.inl h))
-      · exact .inr (.inr (.inr h))
-      · exact absurd h hnT
-      · exact absurd he (unwTH_not_end h)
-      · exact absurd he (unwTF_not_end h).1
-    have hsI : StackInv env tys B ann s := by
-      rcases hs with h | h | h | h
-      · exact .inl h
-      · exact .inr (.inl h)
-      · exact .inr (.inr (.inl h))
-      · exact .inr (.inr (.inr (.inl h)))
+  · -- An unwinding to the end of the task. A child of a scope that failed is not here (`hfe`).
     obtain ⟨after, pre, hfr⟩ := he
-    obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
-      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨⟨r, ⟨_, hA, -⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
-      · rw [hfr] at hfr'; simp at hfr'
-      · rw [hfr] at hfr'; simp at hfr'
-      · exact ⟨r, (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.2.1⟩
-      · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
-    subst hr
-    have hnf : NoFresh s := by
-      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨⟨r, ⟨_, -, hU⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
-      · rw [hfr] at hfr'; simp at hfr'
-      · rw [hfr] at hfr'; simp at hfr'
-      · exact hU.nf
-      · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
-    -- An unwinding to the end of the task comes from a `Fail` (`AllAbort`): then no
-    -- body makes a scope, and the task is not a child of a scope.
-    have haa : AllAbort env tys B := by
-      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-        ⟨-, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
-      · rw [hfr] at hfr'; simp at hfr'
-      · rw [hfr] at hfr'; simp at hfr'
-      · exact haa
-      · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
-    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h.1 haa.noScopes)
-      hnb (stackInv_own hsI).1
-      (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
+    obtain ⟨r, rfl, her, haa, hnf⟩ := unwEnd_facts hs hfr
+    have hsr : t.scope = none ∨ (r = .cancelled ∧ AllAbort env tys B ∧ ¬ NoScopes env B) := by
+      rcases hsc with h | h
+      · exact .inl h
+      cases r with
+      | ok v => exact absurd rfl (her v)
+      | failed m => exact .inl (hfe m pre hfr)
+      | cancelled => exact .inr ⟨rfl, haa, h.1⟩
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsr hnb (stackInv_own hs).1
+      (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)

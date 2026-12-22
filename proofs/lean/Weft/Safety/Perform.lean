@@ -1517,7 +1517,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks⟩, haa⟩ | hD | hT | hTH | hTF
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks, her⟩, haa⟩ | hD | hT | hTH | hTF
   · by_cases htr : AtTimeoutRet env s
     · -- A `Return` through a timeout mark removes its timer (U5d).
       refine safe_mono _ s _ _ (stack_timeout_ret env tys B ann hP s h0 hnf.frames hO htr) ?_
@@ -1594,10 +1594,10 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · by_cases hab : UnwAb s
     · -- An `on abort` function runs (U5f.4c).
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ [] hu hab hkw hP.tyEq
-        (.inl (.inl ⟨r, rfl, rfl, haa⟩)) (fun _ => .inr (by simp [lastBody])) hks) fun _ _ h =>
+        (.inl (.inl ⟨r, rfl, rfl, haa, her⟩)) (fun _ => .inr (by simp [lastBody])) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     exact safe_mono _ s _ _ (unw_step env _ [] s hu (fun pre e => he ⟨_, pre, e⟩) hab hkw ⟨t, ht, hsw⟩)
-      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1]; exact hks⟩,
+      fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1]; exact hks, her⟩,
         haa⟩)), h.2.1.steady⟩, ⟨h.2.2.2.others, unwInvR_others h.1, h.2.2.2.bg h.2.1, h.2.2.1⟩,
         .inl h.2.1.flow⟩
   · by_cases hab : UnwAb s

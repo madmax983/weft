@@ -290,9 +290,9 @@ theorem UnwI.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨hW', hC'⟩ := wc_move (S' := atG s g fs) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
       (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
     exact ⟨g, fs, b, after, hU.toS, hW', hC', haf, hty⟩
-  rcases h with ⟨⟨r, hU, -⟩, haa⟩ | ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, -, hb, hp, hk, hv, hty, haa⟩ |
+  rcases h with ⟨⟨r, hU, -, her⟩, haa⟩ | ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, -, hb, hp, hk, hv, hty, haa⟩ |
     ⟨m, h, rest, hU, -, htm, hfh, hne, hbf⟩ | ⟨m, g, fs, b, hU, hW, hat, hC, -, htm, hty⟩
-  · exact .inl ⟨_, _, UnwInvR.toS hU, .inl ⟨r, rfl, rfl, haa⟩, botFits_nil⟩
+  · exact .inl ⟨_, _, UnwInvR.toS hU, .inl ⟨r, rfl, rfl, haa, her⟩, botFits_nil⟩
   · exact .inr (hH g fs b _ hU hW hC (.inl ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩) hty)
   · exact .inl ⟨_, _, hU.toS, .inr ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩
   · exact .inr (hH g fs b _ hU hW hC (.inr ⟨⟨m, rfl⟩, hat, htm⟩) hty)
@@ -308,9 +308,9 @@ theorem UnwS.toI {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwS env tys B ann s)
     (hown : OwnInvF s) (hnf : NoFresh s) (hO : OthersF s) (hks : s.kept.size ≤ s.heap.size) :
     UnwI env tys B ann s := by
-  rcases h with ⟨after, rest, hU, ⟨r, rfl, rfl, haa⟩ | ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩ |
+  rcases h with ⟨after, rest, hU, ⟨r, rfl, rfl, haa, her⟩ | ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩ |
     ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
-  · exact .inl ⟨⟨r, hU.toR hown hnf hO, hks⟩, haa⟩
+  · exact .inl ⟨⟨r, hU.toR hown hnf hO, hks, her⟩, haa⟩
   · exact .inr (.inr (.inl ⟨m, h, rest, hU.toR hown hnf hO, hks, htm, hfh, hne, hbf⟩))
   · have hU' := hU.toR hown hnf hO
     obtain ⟨hW', hC'⟩ := wc_move (S' := s) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
@@ -693,7 +693,7 @@ more entries than the heap. -/
 theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD | ⟨_, _, _, hU, hks, -⟩ |
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks, -⟩, -⟩ | hD | ⟨_, _, _, hU, hks, -⟩ |
     ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF
   rotate_right
   · exact unwTF_own hTF
