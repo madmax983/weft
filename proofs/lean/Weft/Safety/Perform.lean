@@ -1375,19 +1375,13 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           hGU hGd hOS hL
         exact ⟨.inr ⟨h1, h2⟩, h3⟩
     · exact ⟨.inl hRP.1, hRP.2⟩
-  have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
-      let x ← isDone t
-      pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
-  have hch : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
-    unfold childrenIn; rw [show deepFuel = 99999 + 1 from rfl]; exact childrenIn_go_nil _ _
-  unfold Safe step unwindStep
-  simp only [run_bind, run_get, hfr]
-  cases pre <;>
-  · simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hch, hfm,
-      List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get]
-    unfold Safe at hmain
-    simp only [run_bind, run_get] at hmain
-    exact hmain
+  unfold Safe
+  rw [run_step_pre env s _ _ _ pre _ hfr fun _ => noPend_nil s]
+  unfold unwindStep
+  simp only [run_bind, run_get, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_modify]
+  unfold Safe at hmain
+  simp only [run_bind, run_get] at hmain
+  exact hmain
 
 /-- The stack invariant (M5 to M9): `StackInv0` with no fresh continuation, a clause
 runs with a fresh continuation (`FreshInv`), the task unwinds to its end (`UnwF`, M9
@@ -1454,7 +1448,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
     (hnsm : StackInv0 env tys B ann s → NoFresh s → ¬ AtSimC env tys B ann s)
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
-    (hsc : t.scope = none ∨ ¬ NoScopes env B) :
+    (hsc : t.scope = none ∨ ¬ NoScopes env B) (hkw : NoWait s) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
@@ -1539,14 +1533,14 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ [] hu hab hP.tyEq
         (.inl (.inl ⟨r, rfl, rfl, haa⟩)) (fun _ => .inr (by simp [lastBody])) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
-    exact safe_mono _ s _ _ (unw_step env _ [] s hu (fun pre e => he ⟨_, pre, e⟩) hab ⟨t, ht, hsw⟩)
+    exact safe_mono _ s _ _ (unw_step env _ [] s hu (fun pre e => he ⟨_, pre, e⟩) hab hkw ⟨t, ht, hsw⟩)
       fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1]; exact hks⟩,
         haa⟩)), h.2.1.steady⟩, ⟨h.2.2.2.others, unwInvR_others h.1, h.2.2.2.bg h.2.1, h.2.2.1⟩,
         .inl h.2.1.flow⟩
   · by_cases hab : UnwAb s
-    · obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := id hD
+    · obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty, haa⟩ := id hD
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
-        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inl ⟨v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
+        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inl ⟨haa, v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
         (botFits_code hC) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwDEnd s
@@ -1559,7 +1553,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).
         exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr (.inl ⟨h.1, h.2.1.1⟩))⟩
-    · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE hab ⟨t, ht, hsw⟩) fun _ _ h => ?_
+    · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE hab hkw ⟨t, ht, hsw⟩) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
@@ -1572,7 +1566,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     by_cases hE : UnwTEnd s
     · exact safe_mono _ s _ _ (unwT_end env tys B s hT hE t ht) fun _ _ h =>
         ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
-    · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE hab ⟨t, ht, hsw⟩) fun _ _ h => ?_
+    · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE hab hkw ⟨t, ht, hsw⟩) fun _ _ h => ?_
       obtain ⟨_, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
@@ -1590,12 +1584,12 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.2⟩
       · -- An outer timeout fires at the entry of the clause (U5f.6c).
         exact ⟨⟨.ofTF h.1, h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.flow⟩
-    · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE hab ⟨t, ht, hsw⟩) fun _ _ h => ?_
+    · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE hab hkw ⟨t, ht, hsw⟩) fun _ _ h => ?_
       obtain ⟨_, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.ofT (.inr h.1.1), h.1.2.steady⟩,
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout that fired at the entry of a clause (U5f.6c).
-    obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hk, hst, hnk, hnw, hX, hv⟩ := id hTF
+    obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hk, hst, hnk, hnw, hnc, hX, hv⟩ := id hTF
     rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, hG⟩
     · refine safe_mono _ s _ _ (unwTF_stepK env tys B ann s W1 rest h0 k r hfr hk hst hv)
         fun _ _ h => ?_
@@ -1603,7 +1597,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
         .inl h.1.2.flow⟩
     · refine safe_mono _ s _ _ (unwTF_stepG env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk hnw
-        hG hv ⟨t, ht, hsw⟩) fun _ _ h => ?_
+        hnc hG hv ⟨t, ht, hsw⟩) fun _ _ h => ?_
       exact ⟨⟨.ofTF h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwTF_others h.1.1, h.2.2.1, h.2.2.2⟩,
         .inl h.1.2.flow⟩
 

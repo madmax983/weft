@@ -630,7 +630,7 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
 3f), or the task is in no scope (so no task handle names it). -/
 def ResFitsR (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (r : TaskRes) : Prop :=
   (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
-    ∀ k, HShape env tys B k → ∃ v, r = .ok v ∧ ValOk k v
+    ((∀ k, HShape env tys B k → ∃ v, r = .ok v ∧ ValOk k v) ∧ ∀ v, r = .ok v → NoLin v)
 
 /-- The end of the task (the end of stage M5): at the `Return` of the last frame, a
 step of a stack of the fragment has no UB. The task ends: no frame is left and the
@@ -700,15 +700,19 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hch.2 with h | ⟨cb, hcb, hra, -⟩
     · exact .inl h
     · rw [hb] at hcb; cases hcb
-      refine .inr fun k hk => ⟨v, rfl, ?_⟩
-      have hkd := hra k hk
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init bd.ret hret (refKindOf_of_kind hkd)
-        (vecOf_of_kind hkd) (vrefOf_of_kind hkd) (ownOf_of_kind hkd) (fnOf_of_kind hkd)
-        (kontOf_of_kind hkd) (scpOf_of_kind hkd) (tskOf_of_kind hkd)
-      rw [ha] at ha'; cases ha'
-      rw [hv] at hv'; cases hv'
-      rw [hkd] at hk'; cases hk'
-      exact hvk
+      have hv0 : ∀ k, kindOf tys bd bd.ret = some k → ValOk k v := by
+        intro k hkd
+        obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init bd.ret hret (refKindOf_of_kind hkd)
+          (vecOf_of_kind hkd) (vrefOf_of_kind hkd) (ownOf_of_kind hkd) (fnOf_of_kind hkd)
+          (kontOf_of_kind hkd) (scpOf_of_kind hkd) (tskOf_of_kind hkd)
+        rw [ha] at ha'; cases ha'
+        rw [hv] at hv'; cases hv'
+        rw [hkd] at hk'; cases hk'
+        exact hvk
+      obtain ⟨k0, hk0⟩ := hra.2
+      exact .inr ⟨fun k hk => ⟨v, rfl, hv0 k (hra.1 k hk)⟩, fun w e => by
+        cases e
+        exact noLin_of_valOk' (hv0 k0 hk0) (kindOf_depth hk0)⟩
   have hax : a < s.heap.size := addr_lt hinv ha
   have ht1 : TopIs (storeCell s a .moved) f := topIs_storeCell s f a .moved hinv.top
   have hown1 : OwnInv (storeCell s a .moved) :=
@@ -857,17 +861,10 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>
         modify fun s => { s with flow := .done })) s0 := by
-    have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
-        let x ← isDone t
-        pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
-    have hch : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
-      unfold childrenIn; rw [show deepFuel = 99999 + 1 from rfl]; exact childrenIn_go_nil _ _
-    unfold step unwindStep
-    simp only [run_bind, run_get, hfr]
-    cases pre <;>
-    · simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hch, hfm,
-        List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get]
-      rfl
+    rw [run_step_pre env s _ _ _ pre _ hfr fun _ => noPend_nil s]
+    unfold unwindStep
+    simp only [run_bind, run_get, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_modify]
+    rfl
   refine (safe_congr2 _ _ s _ _ e).mpr ?_
   have ht0 : s0.tasks[s0.cur]? = some t := ht
   refine safe_bind _ _ s0 _ _ (finishTask_safe s0 t ht0 r (.inl hsc) (hnb.congr rfl rfl)) ?_
@@ -908,7 +905,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsw : t.simWorker = 0)
     (hsc : t.scope = none ∨ ¬ NoScopes env B)
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
-    (hso : ScopesOk s)
+    (hso : ScopesOk s) (hkw : NoWait s)
     (hnb : NoBlocked s) (hO : Others s)
     (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s)) :
     Safe (step env) s fun _ s' =>
@@ -996,7 +993,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
-    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩) hcs hsc)
+    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩) hcs hsc hkw)
     fun _ _ h => Or.inl h
 
 end Weft.Safety

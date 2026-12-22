@@ -120,7 +120,7 @@ theorem chain_inner {env : Env} {tys : Tys} {B : BodyId → Prop}
       rcases List.mem_cons.mp hw with rfl | hw
       · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
       · exact ⟨w, hw, hm⟩
-    · exact hc.1.inner_scope hc.2.1
+    · exact hc.1.inner_scope hc.2.1.1
     · exact hc.1.inner_timeout hc.2.1.1
     · rename_i si o g fs
       obtain ⟨hw, -, -, -, -, hc'⟩ := hc
@@ -475,12 +475,13 @@ def UnwTEnd (s : State) : Prop :=
 holds after it (U5b). -/
 theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (h : UnwT env tys B s) (he : ¬ UnwTEnd s)
-    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
+    (hab : ¬ UnwAb s) (hnw : NoWait s)
+    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨hh, rest, hU, hks, htm, hfh, hne⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" hh) rest s hU
-    (fun pre e => he ⟨hh, rest, pre, e⟩) hab htk) ?_
+    (fun pre e => he ⟨hh, rest, pre, e⟩) hab hnw htk) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨-, -, hkept, -, -, -, -, hsz, -⟩ := id hRK
   exact ⟨⟨⟨hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS,
@@ -490,12 +491,13 @@ theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
 after it (U5e). -/
 theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwTH env tys B ann s)
-    (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
+    (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (hnw : NoWait s)
+    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" g.henv) (.code g :: fs) s hU
-    (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab htk) ?_
+    (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab hnw htk) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'
@@ -614,19 +616,13 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
       simp only [Safe, run_bind, run_get, run_pure, hf0]
       exact safe_rootOp_fail env e _ [.str "timeout"] [.str] S0 d t hd hstd hn ht ⟨trivial, trivial⟩ rfl _
         fun msg => ⟨msg, rfl⟩
-  have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
-      let x ← isDone t
-      pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
-  have hch : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
-    unfold childrenIn; rw [show deepFuel = 99999 + 1 from rfl]; exact childrenIn_go_nil _ _
-  unfold Safe step unwindStep
-  simp only [run_bind, run_get, hfr]
-  cases pre <;>
-  · simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hch, hfm,
-      List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get]
-    unfold Safe at hmain
-    simp only [run_bind, run_get] at hmain
-    exact hmain
+  unfold Safe
+  rw [run_step_pre env s _ _ _ pre _ hfr fun _ => noPend_nil s]
+  unfold unwindStep
+  simp only [run_bind, run_get, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_modify]
+  unfold Safe at hmain
+  simp only [run_bind, run_get] at hmain
+  exact hmain
 
 /-- The unwinding after a timeout is not the end of the unwinding of the task: there
 are frames below it. -/
@@ -653,7 +649,7 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     UnwTH env tys B ann s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   have hU' : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s' := by
-    exact unwInvR_keepC hU hh hk hcp hf hl hct hsz
+    exact unwInvR_keepC hU hh hk hcp hf hl hct (.of hsc hsz)
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (unwInvR_rest hU' w hw)
@@ -673,7 +669,7 @@ theorem unwT_congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
     (h : UnwT env tys B s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : MarksLe s s' := by marks_le) :
     UnwT env tys B s' := by
   obtain ⟨h0, rest, hU, hks, hto, hfd, hne⟩ := h
   exact ⟨h0, rest, unwInvR_keepC hU hh hk hcp hf hl hct hsz, by rw [hk, hh]; exact hks, hto, hfd, hne⟩
@@ -693,7 +689,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∨
       ((((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ Steady s s') ∧ OthersKept s s' ∧
         Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧ s.expired ≠ []) := by
-  obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
+  obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty, -⟩ := h
   obtain ⟨v', g', fs', pre, hfr, hgch⟩ := he
   obtain ⟨W, hA, hFU⟩ := hU
   obtain ⟨e1, e2, e3, -⟩ := unwAt_end hA hfr (.inr fun g0 ys e => by
@@ -774,18 +770,12 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact .inr (.inl ⟨rfl, ⟨hU, hS.trans hst.steady⟩, hOK, hO2.step' hOS'.1 hOS'.2.1 rfl, hBG,
           hMF.trans hOS'.2.2.2 hBG.2.2.1 hOS'.2.2.1.2.2.1⟩)
     · exact .inl ⟨⟨⟨h0, hnf2⟩, hS⟩, hOK, hO2, hBG, hMF, hpm2⟩
-  have hfm : ∀ (s0 : State), StateT.run (ExceptT.run (List.filterM (fun t => do
-      let x ← isDone t
-      pure !x) ([] : List Nat))) s0 = (.ok [], s0) := fun _ => rfl
-  have hch : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
-    unfold childrenIn; rw [show deepFuel = 99999 + 1 from rfl]; exact childrenIn_go_nil _ _
-  unfold Safe step unwindStep
-  simp only [run_bind, run_get, hfr]
-  cases pre <;>
-  · simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind, hch, hfm,
-      List.forIn_nil, run_pure, run_modify, List.isEmpty_nil, run_get]
-    unfold Safe at hmain
-    simp only [run_bind, run_get] at hmain
-    exact hmain
+  unfold Safe
+  rw [run_step_pre env s _ _ _ pre _ hfr fun _ => noPend_nil s]
+  unfold unwindStep
+  simp only [run_bind, run_get, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_modify]
+  unfold Safe at hmain
+  simp only [run_bind, run_get] at hmain
+  exact hmain
 
 end Weft.Safety

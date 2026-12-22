@@ -85,10 +85,12 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
-  | .scope _ :: .code g :: ws, b, _, ⟨hw0, hsc, _, hc⟩, hac, w, hw => by
-    exfalso
-    obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
-    exact (hab.1 _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
+  | .scope sid :: .code g :: ws, b, _, ⟨hw0, ⟨_, sc, hsc, how⟩, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (.inr (.inr (.inr (.inr ⟨sid, sc, rfl, hsc, how⟩))))
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
+    · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .timeout id th :: .code g :: ws, b, _, ⟨hw0, _, _, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inr (.inl ⟨id, th, rfl⟩)))
@@ -97,7 +99,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .sim si o :: .code g :: ws, b, _, ⟨hw0, _, _, ho, hsi, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inr (.inr (.inr (.inr ⟨si, by rw [ho], hsi⟩)))
+    · exact .inr (.inr (.inr (.inr (.inl ⟨si, by rw [ho], hsi⟩))))
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
@@ -145,8 +147,91 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
 
 
+/-- In a program with no scope, a chain with no unwinding has no mark of a scope (stage X). -/
+theorem chain_noScope {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s : State} (hn : NoScopes env B) :
+    (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
+      Chain env tys B ann s b he ws → (∀ w ∈ ws, isUnwind w = false) →
+      ∀ w ∈ ws, ∀ sid, w ≠ .scope sid
+  | [], _, _, _, _, _, hw => absurd hw (by simp)
+  | .code g :: ws, _, _, ⟨_, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ hw)) w hw
+  | .scope _ :: .code g :: ws, b, _, ⟨hw0, ⟨hsc, _⟩, _, _⟩, _, w, hw => by
+    exfalso
+    obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
+    exact (hn _ _ hw0.inB hbd).1 _ blk sc d n u hblk hk
+  | .handle _ _ _ :: .code g :: ws, _, _, ⟨_, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .clause _ :: .code g :: ws, _, _, ⟨_, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .timeout _ _ :: .code g :: ws, _, _, ⟨_, _, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .sim _ _ :: .code g :: ws, _, _, ⟨_, _, _, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ e; cases e
+    · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .handle _ _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, _, _, hac, _, _ => absurd (hac _ (List.mem_cons_self ..)) (by simp [isUnwind])
+  | .scope _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+
+
 theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s s')
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : MarkU s' w :=
+    (hsz : MarksLe s s' := by marks_le) : MarkU s' w :=
   h.keepSz (Nat.le_of_eq hc.size.symm) hsz
 
 /-- The frames of a stack of the fragment whose top frame `f` has read the arguments of a
@@ -188,7 +273,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
       · have ha' := (cellOf_code g' l a).mpr ha
         exact linKeep_below hfr hft.2.2.2.2 rfl (List.mem_append_left _ hw) ha' (hlt _ hw l a ha')
           (fun j hn hj => hdf _ hw j l a (ownCell_code hn hj) ha') (hO _ hw l a ha')
-    · exact .inr (hm.keep hcs hft.2.2.2.1.simsLe)
+    · exact .inr (hm.keep hcs (.of hft.2.2.2.1.scopesLe hft.2.2.2.1.simsLe))
   · rw [hfr]
     rcases List.mem_cons.mp hw with rfl | hw
     · exact ⟨.code f, List.mem_cons_self .., l, (cellOf_code f l a).mpr (hgc ▸ (cellOf_code g l a).mp ha)⟩
@@ -237,7 +322,7 @@ continuations up to `ContsSame`. -/
 theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU env s W)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : FramesU env s' W := by
+    (hsz : MarksLe s s' := by marks_le) : FramesU env s' W := by
   have hnf' := h.nf.keep hct
   refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf',
     h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2
@@ -262,7 +347,7 @@ theorem unwInvR_keepC {env : Env} {after : After} {rest : List SFrame} {s s' : S
     (h : UnwInvR env after rest s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : MarksLe s s' := by marks_le) :
     UnwInvR env after rest s' := by
   obtain ⟨W, hA, hU⟩ := h
   exact ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct hsz⟩
@@ -271,7 +356,7 @@ theorem unwInvR_keepC {env : Env} {after : After} {rest : List SFrame} {s s' : S
 theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : UnwF env s' := by
+    (hsz : MarksLe s s' := by marks_le) : UnwF env s' := by
   obtain ⟨r, ⟨W, hA, hU⟩, hks⟩ := h
   exact ⟨r, ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct hsz⟩, by rw [hk, hh]; exact hks⟩
 
@@ -280,19 +365,21 @@ theorem FramesU.simLt {env : Env} {s : State} {W : List SFrame} (h : FramesU env
     ∀ w ∈ W, ∀ si o, w = .sim si o → si < s.sims.size := by
   intro w hw si o e
   subst e
-  rcases h.each _ hw with ⟨_, e, -⟩ | ⟨_, _, _, e⟩ | ⟨_, _, e, -⟩ | ⟨_, _, e⟩ | ⟨_, e, h⟩ <;> cases e
+  rcases h.each _ hw with ⟨_, e, -⟩ | ⟨_, _, _, e⟩ | ⟨_, _, e, -⟩ | ⟨_, _, e⟩ | ⟨_, e, h⟩ |
+    ⟨_, _, e, -⟩ <;> cases e
   exact h
 
 /-- The frames of an unwinding are code frames and marks. -/
 theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
     AllCode W := fun w hw => by
   rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩ |
-    ⟨si, rfl, -⟩
+    ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
   · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
   · exact .inr (.inr (.inr (.inr (.inr ⟨si, 0, rfl⟩))))
+  · exact .inr (.inr (.inr (.inl ⟨sid, rfl⟩)))
 
 /-- The state after `abortTask r`: one unwinding of all the frames, that ends the task
 with `r`. -/

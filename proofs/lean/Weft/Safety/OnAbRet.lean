@@ -255,8 +255,6 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [show (storeCell s a .moved).capture = s.capture from rfl] at h2
       rw [h2] at hx; cases hx
   have hks : P.kept.size ≤ P.heap.size := by rw [hPk, hPs]; exact hinv.ksz
-  have hPsz : s.sims.size ≤ P.sims.size := by
-    show _ ≤ (endState _ _).sims.size; rw [endState_eq]; exact Nat.le_refl _
   -- The frames of the unwinding and below it.
   have hcu := framesUS_cell_unw (ab := ab) (af := af) (p := true) (k := []) hUS
   have hFU : FramesU env P (W ++ unwList rest) := by
@@ -269,7 +267,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
           (fun _ _ _ => linKeepAt_of_eq hPl)⟩
         obtain ⟨w', hw', l'', hl''⟩ := hcu _ hw l' x ((cellOf_code g' l' x).mpr hx)
         exact hPw w' (List.mem_append_left _ hw') l'' x hl''
-      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)) hPsz)
+      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)) (.of hPsc hPz))
     · have hOP : Others P := by
         refine hO.step (fun w hw l' x hx => .inl ⟨w, ?_, l', hx⟩) htP (Nat.le_of_eq hPs.symm)
         rw [hncP, List.append_nil] at hw
@@ -331,10 +329,10 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
-    rcases hdl with ⟨v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
+    rcases hdl with ⟨haa, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
       ⟨rfl, hatg, htm⟩
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
-        fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty⟩)
+        fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty, haa⟩)
     · exact .inr (.inr (.inr ⟨g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
   rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl⟩, hC0⟩
   · rw [unwList_of_noU hnu] at hFU
@@ -385,9 +383,7 @@ theorem run_onab_push (env : Env) (s : State) (W : List SFrame) (a : AdtId) (fs 
   rw [e0]
   unfold unwindStep
   simp only [run_bind, run_get, hfr, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-  rw [run_filterM_nil]
-  simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind,
-    run_modify]
+  simp only [run_modify]
   unfold runOnAbort
   have hf : (((env.tys.adts[a]?.bind (·.on_abort)).bind fun n =>
       env.prog.fns.toList.find? (fun d => d.name == n && d.body.isSome)).bind (·.body)) =

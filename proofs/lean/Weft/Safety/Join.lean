@@ -342,7 +342,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hrf t xr hct hxr with h | h | h
     · exact absurd h hxsc
     · exact .inl h
-    · exact .inr (h k hsh)
+    · exact .inr (h.1 k hsh)
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
   -- The move of the handle.
   obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux

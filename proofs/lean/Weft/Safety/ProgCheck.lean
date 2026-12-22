@@ -1401,12 +1401,12 @@ theorem mem_shapesB {env : Env} {tys : Tys} {bs : List BodyId} {k : VTy}
 
 /-- The check of `RetAll`: the result local of `cb` has each shape of `shapesB`. -/
 def retAllB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
-  (shapesB env tys bs).all fun k => kindOf tys cb cb.ret == some k
+  (shapesB env tys bs).all (fun k => kindOf tys cb cb.ret == some k) && (kindOf tys cb cb.ret).isSome
 
 theorem retAllB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
-    (h : retAllB env tys bs cb = true) : RetAll env tys (· ∈ bs) cb := fun k hk => by
-  have := List.all_eq_true.mp h k (mem_shapesB hk)
-  simpa using this
+    (h : retAllB env tys bs cb = true) : RetAll env tys (· ∈ bs) cb := by
+  obtain ⟨h1, h2⟩ := (Bool.and_eq_true _ _).mp h
+  exact ⟨fun k hk => by simpa using List.all_eq_true.mp h1 k (mem_shapesB hk), Option.isSome_iff_exists.mp h2⟩
 
 /-- The check of a source of the function local of a `spawn` (M10 part 3): a closure with
 no capture whose body is in `bs` and has no parameter. -/

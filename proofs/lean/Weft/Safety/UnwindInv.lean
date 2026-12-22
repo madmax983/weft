@@ -88,7 +88,7 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hc : s'.conts = s.conts)
     (ht : taskFrames s' = taskFrames s := by tasks_eq)
-    (hz : s.sims.size ≤ s'.sims.size := by sims_le) : FramesU env s' W := by
+    (hz : MarksLe s s' := by marks_le) : FramesU env s' W := by
   refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl), h.disj, ?_, ?_, ?_, ?_⟩
   · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hw, l, hl⟩
@@ -146,7 +146,7 @@ theorem framesU_shrink {env : Env} {s s' : State} {g g' : Frame} {fs : List SFra
     (ht : taskFrames s' = taskFrames s := by tasks_eq) (hle : g'.lent = g.lent := by lent_eq)
     (hli : s'.lins = s.lins := by lins_eq)
     (hlc : ∀ l ∈ g.lent, g'.cells[l]? = g.cells[l]? := by intro _ _; rfl)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : FramesU env s' (.code g' :: fs) := by
+    (hsz : MarksLe s s' := by marks_le) : FramesU env s' (.code g' :: fs) := by
   have hd := h.disj
   rw [List.pairwise_cons] at hd
   refine ⟨hown, List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h1 h2 => ?_, hd.2⟩, ?_,
@@ -654,7 +654,7 @@ theorem framesU_conts {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hl : s'.lins = s.lins) (hnf : NoFresh s')
     (hc : ∀ (j : Nat) (r : ContRec), s.conts[j]? = some r → ∃ r', s'.conts[j]? = some r')
     (ht : taskFrames s' = taskFrames s := by tasks_eq)
-    (hz : s.sims.size ≤ s'.sims.size := by sims_le) : FramesU env s' W := by
+    (hz : MarksLe s s' := by marks_le) : FramesU env s' W := by
   refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl)
       (conts_le_of_get hc), h.disj, ?_, hnf,
     h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf.frames, h.nc]) ht
@@ -679,53 +679,85 @@ def CodeOrHandle (s : State) (w : SFrame) : Prop := (∃ f, w = .code f) ∨ Mar
 theorem childrenIn_go_nil (n : Nat) (s : State) :
     StateT.run (ExceptT.run (childrenIn.go (n + 1) [])) s = (.ok [], s) := rfl
 
-/-- Code frames and marks of continuations with no frames have no child task. -/
-theorem run_childrenIn_nil (fs : List SFrame) (s : State) (hfs : ∀ w ∈ fs, CodeOrHandle s w)
-    (hnf : NoFresh s) : StateT.run (ExceptT.run (childrenIn fs)) s = (.ok [], s) := by
+/-- Task `c` is a child of a scope of the running task (stage X). -/
+def ScopeKid (s : State) (c : Nat) : Prop :=
+  ∃ (sid : Nat) (sc : Weft.Sem.ScopeRec),
+    s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧ c ∈ sc.children
+
+/-- The tasks that `childrenIn` finds in the frames of an unwinding are children of scopes
+of the running task. The marks of continuations have no frames, and with no scope there is
+no child. -/
+theorem run_childrenIn (fs : List SFrame) (s : State) (hfs : ∀ w ∈ fs, CodeOrHandle s w)
+    (hnf : NoFresh s) : ∃ out, StateT.run (ExceptT.run (childrenIn fs)) s = (.ok out, s) ∧
+      (∀ c ∈ out, ScopeKid s c) ∧ ((∀ w ∈ fs, ∀ sid, w ≠ .scope sid) → out = []) := by
   unfold childrenIn
   rw [show deepFuel = 99998 + 1 + 1 from rfl]
   unfold childrenIn.go
   simp only [run_bind]
-  rw [run_forIn_rest_acc _ _ _ (fun _ t => t)
-    (fun ys t => t = s ∧ ∀ w ∈ ys, CodeOrHandle s w) ?_ ?_ s ⟨rfl, hfs⟩]
-  · have : ∀ (xs : List SFrame) (t : State), xs.foldl (fun s _ => s) t = t := by
-      intro xs; induction xs with
-      | nil => intro t; rfl
-      | cons _ _ ih => intro t; exact ih t
-    rw [this]; rfl
-  · intro a ys t ⟨rfl, h⟩
+  suffices H : ∀ (fs : List SFrame) (acc : List Nat), (∀ w ∈ fs, CodeOrHandle s w) →
+      (∀ c ∈ acc, ScopeKid s c) → ∃ out,
+        StateT.run (ExceptT.run (forIn fs acc fun fr out => (match fr with
+          | .scope sid | .fork sid _ _ => do
+            pure (ForInStep.yield (out ++ (((← get).scopes[sid]?).map (·.children)).getD []))
+          | .clause k => do
+            let inner : List SFrame := (((← get).conts[k]?).map (·.frames)).getD []
+            pure (ForInStep.yield (out ++ (← childrenIn.go (99998 + 1) inner)))
+          | .unwind inner .. => do
+            pure (ForInStep.yield (out ++ (← childrenIn.go (99998 + 1) inner)))
+          | _ => pure (ForInStep.yield out) : M (ForInStep (List Nat))))) s = (.ok out, s) ∧
+        (∀ c ∈ out, ScopeKid s c) ∧ ((∀ w ∈ fs, ∀ sid, w ≠ .scope sid) → out = acc) by
+    obtain ⟨out, h1, h2, h3⟩ := H fs [] hfs (fun _ h => by cases h)
+    refine ⟨out, ?_, h2, h3⟩
+    erw [h1]
+    rfl
+  intro fs
+  induction fs with
+  | nil => intro acc _ ha; exact ⟨acc, rfl, ha, fun _ => rfl⟩
+  | cons a fs ih =>
+    intro acc h ha
+    have h' := fun w hw => h w (List.mem_cons_of_mem _ hw)
+    rw [List.forIn_cons]
     rcases h a (List.mem_cons_self ..) with ⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, hk⟩ |
-      ⟨id, h', rfl⟩ | ⟨si, rfl, -⟩
-    · rfl
-    · rfl
-    rotate_left
-    · rfl
-    · rfl
-    · have hr := (hnf k r hk).2.1
+      ⟨id, h0, rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, hsc, how⟩
+    · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
+      exact ⟨out, e, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
+    · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
+      exact ⟨out, e, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
+    · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
+      refine ⟨out, ?_, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
+      have hr := (hnf k r hk).2.1
       simp only [run_bind, run_get, hk, Option.map_some, hr, Option.getD_some, childrenIn_go_nil,
-        List.append_nil]
-      rfl
-  · intro a ys t ⟨ht, h⟩
-    exact ⟨ht, fun w hw => h w (List.mem_cons_of_mem _ hw)⟩
+        List.append_nil, run_pure]
+      exact e
+    · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
+      exact ⟨out, e, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
+    · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
+      exact ⟨out, e, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
+    · obtain ⟨out, e, h2, h3⟩ := ih (acc ++ sc.children) h' fun c hc =>
+        (List.mem_append.mp hc).elim (ha c) fun hc => ⟨sid, sc, hsc, how, hc⟩
+      refine ⟨out, ?_, h2, fun hn => absurd rfl (hn _ (List.mem_cons_self ..) sid)⟩
+      simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
+      exact e
 
+/-- The task `c` is done, or there is no task `c` (`isDone`). -/
+def DoneB (s : State) (c : Nat) : Bool := ((s.tasks[c]?).map (·.st == .done)).getD true
 
-/-- A step of an unwinding with no value to abort and no child task: the first frame
-leaves the unwinding, and it unwinds. -/
+theorem run_notDone (ts : List Nat) (s : State) :
+    StateT.run (ExceptT.run (notDone ts)) s = (.ok (ts.filter fun c => !DoneB s c), s) := rfl
+
+/-- A step of an unwinding with no value to abort and no child to wait for: the first
+frame leaves the unwinding, and it unwinds. -/
 theorem run_unwindStep_frame (env : Env) (s : State) (w : SFrame) (more : List SFrame)
     (after : After) (pre : Bool) (rest : List SFrame)
     (hfr : s.frames = .unwind (w :: more) [] after pre [] :: rest)
-    (hch : ∀ x ∈ (w :: more), CodeOrHandle s x) (hnf : NoFresh s) :
-    StateT.run (ExceptT.run (unwindStep env)) s =
+    (hnp : pre = false → NoPend s (w :: more)) :
+    StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (unwindFrame env w))
         { s with frames := .unwind more [] after true [] :: rest } := by
+  rw [run_step_pre env s _ _ _ pre _ hfr hnp]
   unfold unwindStep
-  simp only [run_bind, run_get, hfr]
-  cases pre
-  · simp only [Bool.not_false, ↓reduceIte, run_bind, run_childrenIn_nil _ s hch hnf]
-    rfl
-  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    rfl
-
+  simp only [run_bind, run_get, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rfl
 
 /-- A frame leaves the frames of an unwinding. -/
 theorem framesU_tail {env : Env} {s : State} {w : SFrame}
@@ -745,7 +777,7 @@ theorem framesU_same {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : s'.conts = s.conts)
     (ht : taskFrames s' = taskFrames s := by tasks_eq) (hle : g'.lent = g.lent := by lent_eq)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : FramesU env s' (.code g' :: fs) := by
+    (hsz : MarksLe s s' := by marks_le) : FramesU env s' (.code g' :: fs) := by
   have h' := framesU_congr h hh hk hcp hl hct ht hsz
   refine framesU_shrink h' ?_ (fun l b hb' => hcl ▸ hb') hb hv hc ho rfl (fun _ _ _ _ _ => rfl)
     (Nat.le_refl _) rfl hle rfl (fun l _ => by rw [hcl])
@@ -764,7 +796,7 @@ theorem framesU_lins {env : Env} {s s' : State} {W : List SFrame} (h : FramesU e
     (hc : s'.conts = s.conts) (hlu : LinsUp s s')
     (hlk : ∀ w ∈ W, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
     (ht : taskFrames s' = taskFrames s := by tasks_eq)
-    (hz : s.sims.size ≤ s'.sims.size := by sims_le) : FramesU env s' W := by
+    (hz : MarksLe s s' := by marks_le) : FramesU env s' W := by
   refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) hlu, h.disj, ?_, ?_, ?_, h.lentIn⟩
   · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hw, l, hl⟩
@@ -1466,20 +1498,20 @@ invariant of the unwinding holds after it. -/
 theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (af : After)
     (pre : Bool) {after : After} {rest R : List SFrame} (hY : UnwCtx env after rest Y R af)
     (h : FramesU env s (w :: (more ++ R)))
-    (hfr : s.frames = .unwind (w :: more) [] af pre [] :: Y)
+    (hfr : s.frames = .unwind (w :: more) [] af pre [] :: Y) (hnw : NoWait s)
     (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep R s s' := by
-  have e0 : StateT.run (ExceptT.run (step env)) s = StateT.run (ExceptT.run (unwindStep env)) s := by
-    unfold step; simp only [run_bind, run_get, hfr]
   have hst : Safe (unwindFrame env w) { s with frames := .unwind more [] af true [] :: Y }
       (fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep R s s') → Safe (step env) s (fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep R s s') := by
-    intro hs; unfold Safe at hs ⊢; rw [e0, run_unwindStep_frame env s w more af pre Y hfr
-      (fun x hx => h.coh x (List.mem_append_left _ hx)) h.nf]; exact hs
+    intro hs; unfold Safe at hs ⊢; rw [run_unwindStep_frame env s w more af pre Y hfr
+      (hnw _ _ _ _ _ hfr).1]; exact hs
   refine hst ?_
   have h1 : FramesU env { s with frames := .unwind more [] af true [] :: Y } (w :: (more ++ R)) :=
     framesU_congr h rfl rfl rfl rfl rfl
   rcases h.each w (List.mem_cons_self ..) with ⟨f, rfl, hU⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, hk⟩ |
-    ⟨id, h', rfl⟩ | ⟨si, rfl, -⟩
+    ⟨id, h', rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
+  rotate_right
+  · exact absurd rfl ((hnw _ _ _ _ _ hfr).2 rfl sid more)
   rotate_left 3
   · -- A `with_timeout` mark: its timer goes (U5b).
     unfold Safe
@@ -1703,7 +1735,7 @@ theorem unw_stepC (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
 UB, and the invariant of the unwinding holds after it (M9 step D part 2, U5f.4). -/
 theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
     (h : UnwInvR env after rest s) (he : ∀ pre, s.frames ≠ .unwind [] [] after pre [] :: rest)
-    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
+    (hab : ¬ UnwAb s) (hnw : NoWait s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep rest s s' := by
   have hmono : ∀ {Y R : List SFrame} {af : After}, UnwCtx env after rest Y R af →
       ∀ {s' : State}, RestKeep R s s' → RestKeep rest s s' := fun hY _ hk =>
@@ -1723,7 +1755,7 @@ theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
           exact safe_mono _ s _ _ (unw_stepC env s g fs0 Y0 af0 hY0 hfr hC hU (htk.imp fun _ h => h.1))
             fun _ _ h => ⟨h.1, h.2.1.d, h.2.2.1, hmono hY0 h.2.2.2⟩
       | cons w more =>
-        exact safe_mono _ s _ _ (unw_stepA env s w more Y af pre hY hU hfr htk)
+        exact safe_mono _ s _ _ (unw_stepA env s w more Y af pre hY hU hfr hnw htk)
           fun _ _ h => ⟨h.1, h.2.1, h.2.2.1, hmono hY h.2.2.2⟩
   · exact safe_mono _ s _ _ (unw_stepB env s g fs Y af hY hfr hC hU)
       fun _ _ h => ⟨h.1, h.2.1.d, h.2.2.1, hmono hY h.2.2.2⟩

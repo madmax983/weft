@@ -437,8 +437,45 @@ theorem run_checkInterrupt_codeU (s : State) (g : Frame) (W : List SFrame) (ab :
     Bool.false_eq_true, ↓reduceIte, hlt, liveFrames, framesOf, beq_self_eq_true, hfr]
   rfl
 
-theorem run_filterM_nil (f : Nat → M Bool) (s : State) :
-    StateT.run (ExceptT.run (List.filterM f ([] : List Nat))) s = (.ok [], s) := rfl
+/-- The children of the scopes in the frames `fs` are done (stage X), so an unwinding of
+these frames does not wait. -/
+def NoPend (s : State) (fs : List SFrame) : Prop :=
+  ∃ out, StateT.run (ExceptT.run (childrenIn fs)) s = (.ok out, s) ∧
+    StateT.run (ExceptT.run (notDone out)) s = (.ok [], s)
+
+/-- If the top of the stack is an unwinding (stage X), it has no child to wait for, or it
+looked at its scopes before, and its next frame is not the mark of a scope. The scheduler
+proof takes the other steps (`RunN.lean`), because they change other tasks. -/
+def NoWait (s : State) : Prop :=
+  ∀ fs ab af p Y, s.frames = .unwind fs ab af p [] :: Y →
+    (p = false → NoPend s fs) ∧ (ab = [] → ∀ sid more, fs ≠ .scope sid :: more)
+
+theorem noPend_of_nil {s : State} {fs : List SFrame}
+    (h : StateT.run (ExceptT.run (childrenIn fs)) s = (.ok [], s)) : NoPend s fs :=
+  ⟨[], h, rfl⟩
+
+theorem noPend_nil (s : State) : NoPend s [] :=
+  noPend_of_nil (by rw [show childrenIn [] = childrenIn.go (99999 + 1) [] from rfl]; rfl)
+
+/-- An unwinding that has no child to wait for makes the step of an unwinding that looked
+at its scopes before. -/
+theorem run_step_pre (env : Env) (s : State) (fs : List SFrame) (ab : List Val) (af : After)
+    (pre : Bool) (Y : List SFrame) (hfr : s.frames = .unwind fs ab af pre [] :: Y)
+    (h : pre = false → NoPend s fs) :
+    StateT.run (ExceptT.run (step env)) s =
+      StateT.run (ExceptT.run (unwindStep env))
+        { s with frames := .unwind fs ab af true [] :: Y } := by
+  unfold step
+  simp only [run_bind, run_get, hfr]
+  unfold unwindStep
+  simp only [run_bind, run_get, hfr, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  cases pre
+  · obtain ⟨out, h1, h2⟩ := h rfl
+    simp only [Bool.not_false, ↓reduceIte, run_bind, h1, h2, List.isEmpty_nil, Bool.not_true,
+      Bool.false_eq_true]
+    cases ab <;> cases fs <;> rfl
+  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    cases ab <;> cases fs <;> rfl
 
 /-- A flat value that comes to a frame in chain mode is dropped. -/
 theorem run_deliver_chain (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v : Val)
@@ -462,7 +499,7 @@ theorem run_unwindStep_innerEnd (env : Env) (s : State) (g : Frame) (fs : List S
     g _ .unit rfl hch (by simp [Flat, Data])
   unfold unwindStep
   simp only [run_bind, run_get, hfr, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-    run_filterM_nil, List.isEmpty_nil, run_modify, hd]
+    run_modify, hd]
   split
   · simp only [run_bind, hci, run_pure]
   · rfl
@@ -475,23 +512,9 @@ theorem run_unwindStep_innerEndP (env : Env) (s : State) (g : Frame) (fs : List 
     (hch : g.chain = true) (ht : s.tasks[s.cur]? = some t) :
     StateT.run (ExceptT.run (unwindStep env)) s =
       (.ok (), { s with frames := .code g :: .unwind fs [] after true [] :: rest }) := by
-  cases pre with
-  | true => exact run_unwindStep_innerEnd env s g fs after rest t hfr hch ht
-  | false =>
-    have hci := run_checkInterrupt_codeU { s with frames := .code g :: .unwind fs [] after true [] :: rest }
-      g fs [] after true [] rest t rfl ht
-    have hd := run_deliver_chain env { s with frames := .code g :: .unwind fs [] after true [] :: rest }
-      g _ .unit rfl hch (by simp [Flat, Data])
-    have hc0 : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
-      rw [show childrenIn [] = childrenIn.go (99999 + 1) [] from rfl]; rfl
-    unfold unwindStep
-    simp only [run_bind, run_get, hfr, Bool.not_false, ↓reduceIte, hc0, run_filterM_nil,
-      run_modify, run_pure, Bool.not_true, Bool.false_eq_true,
-      List.isEmpty_nil, List.forIn_nil]
-    erw [hd]
-    dsimp only
-    split
-    · erw [run_bind, hci]; rfl
-    · rfl
+  have e : StateT.run (ExceptT.run (unwindStep env)) s = StateT.run (ExceptT.run (step env)) s := by
+    unfold step; simp only [run_bind, run_get, hfr]
+  rw [e, run_step_pre env s _ _ _ pre _ hfr fun _ => noPend_nil s]
+  exact run_unwindStep_innerEnd env _ g fs after rest t rfl hch ht
 
 end Weft.Safety

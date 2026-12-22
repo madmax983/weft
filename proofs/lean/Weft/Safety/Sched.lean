@@ -112,7 +112,9 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
 no scope, it has no result (it runs, or a `join` took the result), or its result is a value
 of each shape of a task handle. -/
 def ResFits (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
-  t.scope = none ∨ t.result = none ∨ ∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v
+  t.scope = none ∨ t.result = none ∨
+    ((∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v) ∧
+      ∀ v, t.result = some (.ok v) → NoLin v)
 
 /-- The simulation `o` of a task record is one of the first `n` simulations, or the record
 names no simulation (stage S: a task that a body of `sim.run` spawns names the
@@ -184,7 +186,7 @@ theorem UnwInvRS.keep {env : Env} {after : After} {rest : List SFrame} {s s' : S
     (h : UnwInvRS env after rest s) (hfr' : s'.frames = s.frames)
     (hk : ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps s s' a ∧ LinKeepAt s s' a)
-    (hc : s.conts.size ≤ s'.conts.size) (hsz : s.sims.size ≤ s'.sims.size) :
+    (hc : s.conts.size ≤ s'.conts.size) (hsz : MarksLe s s') :
     UnwInvRS env after rest s' := by
   obtain ⟨W, hA, hU⟩ := h
   exact ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc hsz⟩
@@ -227,15 +229,15 @@ destination of `g` (`UnwD`), or `fail` runs with the handlers of `g`, which wait
 of `with_timeout` (`UnwTH`). The ids of the handlers of `g` are less than `n`. -/
 def AfterG (env : Env) (tys : Tys) (B : BodyId → Prop) (n : Nat) (after : After) (g : Frame) :
     Prop :=
-  (∃ v bd l nn k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < n) ∧
+  (AllAbort env tys B ∧ ∃ v bd l nn k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < n) ∧
     env.prog.bodies[g.body]? = some bd ∧ g.pending = some ⟨⟨l, #[]⟩, some nn⟩ ∧
     kindOf tys bd l = some k ∧ ValOk k v) ∨
   (after = .fail "timeout" g.henv ∧ AtTimeout env g ∧ TmOk env tys B)
 
 theorem AfterG.mono {env : Env} {tys : Tys} {B : BodyId → Prop} {n m : Nat} {after : After}
     {g : Frame} (h : AfterG env tys B n after g) (hm : n ≤ m) : AfterG env tys B m after g :=
-  h.imp (fun ⟨v, bd, l, nn, k, h1, h2, h3⟩ =>
-    ⟨v, bd, l, nn, k, h1, fun p hp => Nat.lt_of_lt_of_le (h2 p hp) hm, h3⟩) id
+  h.imp (fun ⟨ha, v, bd, l, nn, k, h1, h2, h3⟩ =>
+    ⟨ha, v, bd, l, nn, k, h1, fun p hp => Nat.lt_of_lt_of_le (h2 p hp) hm, h3⟩) id
 
 /-- An unwinding on light frames while its task does not run (stage X): the abort of the
 task (`UnwF`) or a timeout that no handler takes (`UnwT`). -/
@@ -280,10 +282,10 @@ theorem UnwI.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨hW', hC'⟩ := wc_move (S' := atG s g fs) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
       (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
     exact ⟨g, fs, b, after, hU.toS, hW', hC', haf, hty⟩
-  rcases h with ⟨⟨r, hU, -⟩, haa⟩ | ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, -, hb, hp, hk, hv, hty⟩ |
+  rcases h with ⟨⟨r, hU, -⟩, haa⟩ | ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, -, hb, hp, hk, hv, hty, haa⟩ |
     ⟨h, rest, hU, -, htm, hfh, hne, hbf⟩ | ⟨g, fs, b, hU, hW, hat, hC, -, htm, hty⟩
   · exact .inl ⟨_, _, UnwInvR.toS hU, .inl ⟨r, rfl, rfl, haa⟩, botFits_nil⟩
-  · exact .inr (hH g fs b _ hU hW hC (.inl ⟨v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩) hty)
+  · exact .inr (hH g fs b _ hU hW hC (.inl ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩) hty)
   · exact .inl ⟨_, _, hU.toS, .inr ⟨h, rfl, htm, hfh, hne⟩, hbf⟩
   · exact .inr (hH g fs b _ hU hW hC (.inr ⟨rfl, hat, htm⟩) hty)
 
@@ -306,8 +308,8 @@ theorem UnwS.toI {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨hW', hC'⟩ := wc_move (S' := s) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
       (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) (unwInvR_own hU')
       (fun w hw => .inl (unwInvR_rest hU' w hw))
-    rcases haf with ⟨v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩ | ⟨rfl, hat, htm⟩
-    · exact .inr (.inl ⟨v, g, fs, b, bd, l, n, k, hU', hW', hC', hid, hks, hb, hp, hk, hv, hty⟩)
+    rcases haf with ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩ | ⟨rfl, hat, htm⟩
+    · exact .inr (.inl ⟨v, g, fs, b, bd, l, n, k, hU', hW', hC', hid, hks, hb, hp, hk, hv, hty, haa⟩)
     · exact .inr (.inr (.inr ⟨g, fs, b, hU', hW', hat, hC', hks, htm, hty⟩))
 
 theorem UnwI.stk {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -362,7 +364,7 @@ theorem UnwS.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hKU : ∀ w ∈ flatU S.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps S S' a ∧ LinKeepAt S S' a := fun w hw l a ha => ⟨(hK w hw l a ha).1, (hK w hw l a ha).2.2⟩
   rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
-  · exact .inl ⟨after, rest, hU.keep hfr hKU hbg.2.1 hbg.2.2.2.2.2, h2⟩
+  · exact .inl ⟨after, rest, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2), h2⟩
   have hrs := hU.rest
   have hown' : OwnInv (atG S' g fs) :=
     own_subC hown rfl rfl rfl
@@ -373,7 +375,7 @@ theorem UnwS.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         (atG S' g fs).kept.getD a false = (atG S g fs).kept.getD a false ∧
         LinKeepAt (atG S g fs) (atG S' g fs) a :=
     fun w hw l a ha => hK w (mem_flatU_self (hrs w hw)) l a ha
-  refine .inr ⟨g, fs, b, after, hU.keep hfr hKU hbg.2.1 hbg.2.2.2.2.2,
+  refine .inr ⟨g, fs, b, after, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2),
     waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
       hbg.2.2.2.2.1, ?_, haf.mono hbg.2.2.1, hty⟩

@@ -525,38 +525,59 @@ theorem FrameU.notLent {env : Env} {s : State} {f : Frame} {bd : Body} {l : Loca
   cases this
 
 /-- A mark of an unwinding: a `handle` mark, the clause mark of a continuation of the
-state, a `with_timeout` mark (U5b), or a `sim` mark that names a simulation of the state
-and gives back worker 0 (stage X1). -/
+state, a `with_timeout` mark (U5b), a `sim` mark that names a simulation of the state
+and gives back worker 0 (stage X1), or the mark of a scope of the running task (stage
+X). -/
 def MarkU (s : State) (w : SFrame) : Prop :=
   (∃ i c o, w = .handle i c o) ∨ (∃ k r, w = .clause k ∧ s.conts[k]? = some r) ∨
-    (∃ id h, w = .timeout id h) ∨ ∃ si, w = .sim si 0 ∧ si < s.sims.size
+    (∃ id h, w = .timeout id h) ∨ (∃ si, w = .sim si 0 ∧ si < s.sims.size) ∨
+    ∃ sid sc, w = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
 
-/-- The simulations do not get fewer: the default proof for the lemmas on the frames of an
-unwinding. -/
-syntax "sims_le0" : tactic
+/-- The simulations do not get fewer, and a scope of the running task stays a scope of the
+running task (stage X): then the marks of an unwinding stay marks (`MarkU`). -/
+structure MarksLe (s s' : State) : Prop where
+  sims : s.sims.size ≤ s'.sims.size
+  scps : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner = s.cur →
+    ∃ sc' : Weft.Sem.ScopeRec, s'.scopes[x]? = some sc' ∧ sc'.owner = s'.cur
+
+theorem MarksLe.of {s s' : State} (h : ScopesKeep s s') (hz : s.sims.size ≤ s'.sims.size) :
+    MarksLe s s' :=
+  ⟨hz, fun x sc hx ho => by
+    obtain ⟨sc', h1, h2⟩ := h.2.2.1 x sc hx
+    exact ⟨sc', h1, h2.trans (ho.trans h.2.1.symm)⟩⟩
+
+theorem MarksLe.of_eq {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
+    (hc : s'.cur = s.cur) : MarksLe s s' :=
+  ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩⟩
+
+/-- The default proof of `MarksLe` for the lemmas on the frames of an unwinding. -/
+syntax "marks_le0" : tactic
 macro_rules
-  | `(tactic| sims_le0) => `(tactic| first
-    | exact Nat.le_refl _
-    | assumption
-    | (apply Nat.le_of_eq; congr 1; first | assumption | (apply Eq.symm; assumption)))
+  | `(tactic| marks_le0) => `(tactic| first
+    | exact MarksLe.of_eq rfl rfl rfl
+    | assumption)
 
 theorem MarkU.congr {s s' : State} {w : SFrame} (h : MarkU s w) (hc : s'.conts = s.conts)
-    (hz : s.sims.size ≤ s'.sims.size := by sims_le0) : MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩
+    (hz : MarksLe s s' := by marks_le0) : MarkU s' w := by
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩
   · exact .inl hm
   · exact .inr (.inl ⟨k, r, hw, by rw [hc]; exact hr⟩)
   · exact .inr (.inr (.inl hm))
-  · exact .inr (.inr (.inr ⟨si, hw, Nat.lt_of_lt_of_le hs hz⟩))
+  · exact .inr (.inr (.inr (.inl ⟨si, hw, Nat.lt_of_lt_of_le hs hz.sims⟩)))
+  · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
+    exact .inr (.inr (.inr (.inr ⟨sid, sc', hw, h1, h2⟩)))
 
 theorem MarkU.not_code {s : State} {g : Frame} (h : MarkU s (.code g)) : False := by
-  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ <;> cases h
+  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ | ⟨_, _, h, _⟩ <;> cases h
 
 /-- A mark of an unwinding has no cell. -/
 theorem MarkU.no_cell {s : State} {w : SFrame} (h : MarkU s w) (l : LocalId) :
     w.cellOf l = none := by
-  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ <;> rfl
+  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ |
+    ⟨_, _, rfl, _⟩ <;> rfl
 
 theorem MarkU.noU {s : State} {w : SFrame} (h : MarkU s w) : isUnwind w = false := by
-  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ <;> rfl
+  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ |
+    ⟨_, _, rfl, _⟩ <;> rfl
 
 end Weft.Safety

@@ -3324,9 +3324,43 @@ no `Scope` keeps `UnwTF` as it is.
 `Abortable` lost `NoSimTerm`. The step of the unwinder at a `sim` mark writes the worker 0
 to a record that has the worker 0 (`unw_stepA`, which now takes `simWorker = 0`). The
 simulation that `simIn` finds in an unwinding is a simulation of the state
-(`unwInvR_simB`, `unwTF_simB`); before, it found none. The frame rules of the frames of an
+(`unwInvR_simB`); before, it found none. The frame rules of the frames of an
 unwinding take `sims.size ≤ sims'.size`. Mutations mxa (new) and muc (changed). Yield +0, as
 in the trials: 602 bodies.
+
+**As built (X2, 2026-12-22).** A child of a scope can be cancelled while it runs, sleeps,
+waits or unwinds, and an unwinding goes through the marks of the scopes of its task.
+
+- *No list of children in the machine.* The interpreter keeps the children to wait for in
+  the unwinding (`kids`). The Lean machine keeps the unwinding as it is while the task
+  waits (`waitChildren`), and looks at the scopes again when it wakes (`restartUnwind`
+  after a wait at a scope mark). It finds the same children, because only the owner of a
+  scope adds a child to it, and a second cancel does nothing. `kids` is always empty, so
+  the invariant needs no fact about it. `cargo xtask diff-run` gives the same results.
+- *Marks.* `MarkU` has the case `.scope sid` with the owner of `sid` = the running task.
+  `ScopeCur` in `Chain` gives this fact at the start of an unwinding (`chain_U`). The marks
+  keep over a step with `MarksLe`.
+- *Two kinds of steps.* `NoWait` says that the unwinding on top has no child to wait for and
+  that its next frame is not a scope mark. The steps with `NoWait` change no other task;
+  they stay in `task_step`. The other steps are in `kids_step` (`RunN.lean`), because they
+  change the records of other tasks: `wait_children` cancels the children and blocks, and
+  `runInv_clr` drops the results of the children that are done.
+- *A cancel* (`cancel_core`, `cancels_core`) sets the flag of a child, and wakes it if it is
+  blocked with no unwinding on its stack. A child that has an unwinding goes on with it.
+  `Canc` says what a cancel changes. `KidsOk` (in `WaitHeld`): each child of a scope has a
+  record with a scope, so a cancel never flags the root task.
+- *A task that waits in an unwinding* is the 7th case of `TaskSt` (`UnwS`, the unwinding of a
+  task that does not run). It waits for a task with a larger number, so there is no deadlock.
+- *Results.* The result of a child has no linear value (`RetAll` asks for a data result,
+  `ResFits`), so `doneResults` finds nothing to abort (`run_doneResults`).
+- *Fresh continuations.* `UnwTF` says that no frame of its unwinding is a scope mark. A
+  program with `AllAbort` has no scope today (`chain_noScope`); X5 must get this fact from
+  `InnerOk`.
+- The proof of the scheduler for one task (`Run.lean`) is deleted: the main theorem uses
+  only the proof for N tasks (`RunN.lean`).
+
+Mutations mxb (an unwinding waits also when it has no child to wait for: a deadlock) and
+mxc (the check of the result of a child). Yield +0: `Abortable` still forbids a scope.
 
 ### 4.4s Plan: `sim.run` (stage S)
 
