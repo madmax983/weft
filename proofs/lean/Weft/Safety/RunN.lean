@@ -3480,7 +3480,7 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
   have ht0 : S.tasks[0]? = some t := by simp [ht]
   have hsim : simIn (StackOf S 0) = none := by
     rw [← hc, stackOf_cur]
-    exact simIn_shape (stack_code (.inl ⟨h0, hnf⟩)) (stackInv0_noSim (.inr (by rw [hsims]; rfl)) h0)
+    exact simIn_shape (stack_code (.inl ⟨h0, hnf⟩)) (stackInv0_noSim (by rw [hsims]; rfl) h0)
   unfold Safe
   rw [run_enqueue S 0 t ht0 hok.2.2.2.1.1 hsim]
   show SchedN env tys B ann (enqG S 0 t)

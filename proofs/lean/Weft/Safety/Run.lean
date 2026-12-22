@@ -370,19 +370,19 @@ theorem stack_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
     refine simBD_cons ?_ rfl (simBD_cons ?_ rfl (simBD_cons ?_ rfl
       (chain_simB _ fs _ _ (Nat.le_refl _) hcg))) <;> intro _ _ e <;> cases e
 
-/-- No frame of a stack of the fragment is a `sim` mark (stage S, first cut). -/
+/-- No frame of a stack of the fragment is a `sim` mark when the state has no simulation (stage S). -/
 theorem stack_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
-    (hP : ProgFrag env tys B ann ∨ s.sims.size = 0)
+    (hz : s.sims.size = 0)
     (h : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s) :
     NoSimD s.frames := by
   rcases h with ⟨h, -⟩ | h
-  · exact stackInv0_noSim hP h
+  · exact stackInv0_noSim hz h
   · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
       -, -, hcg, -⟩ := h
     rw [hfr, hws]
     refine noSimD_cons ?_ rfl (noSimD_cons ?_ rfl (noSimD_cons ?_ rfl
-      (chain_noSim hP _ fs _ _ (Nat.le_refl _) hcg))) <;> intro _ _ e <;> cases e
+      (chain_noSim hz _ fs _ _ (Nat.le_refl _) hcg))) <;> intro _ _ e <;> cases e
 
 theorem stack_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
@@ -541,8 +541,8 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     simIn.go deepFuel s.frames = none := by
   rcases h.u with h | h | ⟨⟨r, ⟨W, hA, hU⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨W, hA, hU⟩, -⟩ |
       ⟨_, _, ⟨W, hA, hU⟩, -⟩ | h
-  · exact simIn_shape (stack_code (.inl h)) (stack_noSim (.inr hz) (.inl h))
-  · exact simIn_shape (stack_code (.inr h)) (stack_noSim (.inr hz) (.inr h))
+  · exact simIn_shape (stack_code (.inl h)) (stack_noSim hz (.inl h))
+  · exact simIn_shape (stack_code (.inr h)) (stack_noSim hz (.inr h))
   rotate_right
   · exact unwTF_sim h
   all_goals exact unwAt_sim hA (FramesU.code hU) (FramesU.noSim hU)
@@ -980,7 +980,7 @@ theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hw, hqe w _ (Array.getElem?_eq_getElem hw)]
     rfl
   have hc := sleep_code hW
-  have hns : NoSimD W.frames := sleepInv0_noSim (.inr (by rw [hO.sims]; rfl)) hW.1
+  have hns : NoSimD W.frames := sleepInv0_noSim (by rw [hO.sims]; rfl) hW.1
   have hb : (TState.blocked == TState.done) = false := rfl
   have hst : ({ t with st := .blocked, wait := some .sleep, suspended := true } : Weft.Sem.Task).st
     = .blocked := rfl

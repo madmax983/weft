@@ -346,7 +346,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
           EntryArgs tys bd cb (i0.run (stmtsInit blk blk.stmts.size)) args.toList (parsOf cb))) ∧
       RetOk tys cb bd dest.local ∧ envSizeB tys cb = 0) ∨
     NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n ∨
-    TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+    TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n ∨
+    SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
   /-- The entry block of a body with a `Vec` field has no statement and calls an item
   with a body (M7 part 5): the call moves the `Vec` out of the environment. -/
   vecEntry : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (j : Nat) (e : VTy),
@@ -787,22 +788,6 @@ theorem Waits.not_leaf {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [e] at ht <;> try cases ht
     rcases hcal with ⟨fn', ty', e1, hnat⟩ | ⟨x, e1⟩ <;> cases e1
     exact hnat d hd hdb hin
-
-/-- A frame of the fragment does not wait at a call of `sim.run` (stage S, first cut):
-the fragment has no such call yet, so the `sim` mark cases of `Chain` are absurd. -/
-theorem Waits.notSim {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
-    (hP : ProgFrag env tys B ann) (hw : Waits env tys B ann s g fs b) : ¬ AtSim env g := by
-  intro ⟨bd, blk, fn, ty, d, args, dest, caps, n, u, hbd, hblk, hk, hd, hb0, hin⟩
-  obtain ⟨bd', blk', c0, i0, -, -, -, -, hbd', hblk', hc0, hi0, -⟩ := hw.pos
-  rw [hbd] at hbd'; cases hbd'
-  rw [hblk] at hblk'; cases hblk'
-  rcases hP.call g.body bd hw.inB hbd g.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk with
-    ⟨d', _, _, _, -, -, hd', hb', -⟩ | hn | ⟨d', _, _, _, _, _, -, -, -, hd', -, hi', -⟩
-  · rw [hd] at hd'; cases hd'; rw [hb0] at hb'; cases hb'
-  · obtain ⟨d', hd', hi'⟩ := hn.noIntr
-    rw [hd] at hd'; cases hd'; rw [hin] at hi'; cases hi'
-  · rw [hd] at hd'; cases hd'; rw [hin] at hi'; cases hi'
 
 /-- The base of the code stack of an `on abort` function (U5f.2b): the unwinding
 `.unwind W ab after pre kids` on the frames `rest`. The code stack starts with no handler
@@ -2979,7 +2964,9 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hns : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
       ¬ SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n)
     (hnt : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
-      ¬ TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n) :
+      ¬ TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n)
+    (hnsm : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
+      ¬ SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have htys := hat.tyEq
@@ -3004,7 +2991,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       hsl) | htc :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
   rotate_right
-  · exact absurd htc (hnt i0 hi0)
+  · exact htc.elim (fun h => absurd h (hnt i0 hi0)) fun h => absurd h (hnsm i0 hi0)
   rotate_left
   · -- A call of `Vec.new`: one step of the frame.
     obtain ⟨l, pj⟩ := dest
@@ -4772,11 +4759,11 @@ theorem chain_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
         · exact hU.noSim _ (List.mem_append_right _
             (mem_unwList_of_flat (mem_flatU.mpr (.inr ⟨fs, ds, a, p', xs, hx, hw1⟩)) rfl)) si o rfl
 
-/-- The frames of a chain of the fragment are no `sim` marks (stage S, first cut: the
-fragment has no call of `sim.run`, or the state has no simulation). -/
+/-- The frames of a chain are no `sim` marks when the state has no simulation (stage S):
+a `sim` mark of a chain names a simulation of the state. -/
 theorem chain_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
-    (hP : ProgFrag env tys B ann ∨ s.sims.size = 0) :
+    (hz : s.sims.size = 0) :
     ∀ (n : Nat) (ws : List SFrame) (b : BodyId) (he : HEnv), ws.length ≤ n →
       Chain env tys B ann s b he ws → NoSimD ws := by
   intro n
@@ -4796,9 +4783,7 @@ theorem chain_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
       rcases hcase with ⟨rfl, -⟩ | ⟨i, c, o, rfl, -⟩ | ⟨k, rfl, -⟩ | ⟨sid, rfl, -⟩ |
           ⟨id, th, rfl, -⟩ | ⟨si, o, rfl, hat, -, -, hsi⟩
       rotate_right
-      · rcases hP with hP | h0
-        · exact absurd hat (hw.notSim hP)
-        · omega
+      · omega
       · refine noSimD_cons ?_ rfl ihf
         intro _ _ e; cases e
       all_goals
@@ -5972,7 +5957,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
     (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
     (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s)
-    (hnor : ¬ AtOnAbRet env s)
+    (hnor : ¬ AtOnAbRet env s) (hnsm : ¬ AtSimC env tys B ann s)
     (hsw : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
@@ -6017,8 +6002,10 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact (stack_call env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw hpm hid
           hfo blk hblk hst fn ty args dest caps n u hkd hnc hO fun i0' hi0' hsc =>
             hns ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsc⟩)
-          fun i0' hi0' htc =>
-            hnt ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', htc⟩
+          (fun i0' hi0' htc =>
+            hnt ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', htc⟩)
+          fun i0' hi0' hsm =>
+            hnsm ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsm⟩
       | Value o =>
         match o, hkd with
         | .Copy ⟨x, px⟩, hkd =>

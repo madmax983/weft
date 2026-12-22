@@ -73,15 +73,15 @@ theorem sleepInv0_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine simBD_cons ?_ rfl (chain_simB _ ws _ _ (Nat.le_refl _) hc)
   intro _ _ e; cases e
 
-/-- No frame of a sleeping stack of the fragment is a `sim` mark (stage S, first cut). -/
+/-- No frame of a sleeping stack of the fragment is a `sim` mark when the state has no simulation (stage S). -/
 theorem sleepInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
-    (hP : ProgFrag env tys B ann ∨ s.sims.size = 0) (h : SleepInv0 env tys B ann s) :
+    (hz : s.sims.size = 0) (h : SleepInv0 env tys B ann s) :
     NoSimD s.frames := by
   obtain ⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, -, -, -, -, -, -, -, -, -, -, -, -, -, hc,
     -⟩ := h
   rw [hfr]
-  refine noSimD_cons ?_ rfl (chain_noSim hP _ ws _ _ (Nat.le_refl _) hc)
+  refine noSimD_cons ?_ rfl (chain_noSim hz _ ws _ _ (Nat.le_refl _) hc)
   intro _ _ e; cases e
 
 theorem sleepInv0_flat {env : Env} {tys : Tys} {B : BodyId → Prop}

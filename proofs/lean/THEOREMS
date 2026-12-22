@@ -481,3 +481,12 @@ Weft.Safety.stack_fresh_root
 Weft.Safety.root_frame
 Weft.Safety.findH_cons_none
 Weft.Safety.retTB_sound
+Weft.Safety.call_step_sim
+Weft.Safety.stack_sim_call
+Weft.Safety.sim_step
+Weft.Safety.deliver_sim
+Weft.Safety.enqS_qAll
+Weft.Safety.enqKey_lt
+Weft.Safety.run_simOf
+Weft.Safety.spawn_key
+Weft.Safety.simB_sound

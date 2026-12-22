@@ -1539,6 +1539,51 @@ theorem timeoutB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
       exact ⟨c, cd, cb, h1, h2, h3, h4, h5, h6, h7⟩
   · cases h
 
+/-- The check of a call of `sim.run` (stage S), with the declaration `d` of the callee. -/
+def simB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  match args.toList with
+  | [sv, wv, .Move ⟨x, px⟩] =>
+    let j := (i.run sv.initOps).run wv.initOps
+    px.isEmpty && n.isSome && decide (dest.proj = #[]) && decide (d.intrinsic = some .SimRun) &&
+      decide (opKindM tys bd i sv = some .int) && decide (opKindM tys bd (i.run sv.initOps) wv = some .int) &&
+      j.has x && !(fnProt tys bd j x).contains x && fnOf tys bd x &&
+      freeOf (targets tys bd) j x && !upvarL bd x &&
+      ((targets tys bd).getD x []).all j.has &&
+      (List.range j.size).all (fun y => !(keptL bd y && (vrefOf tys bd y).isSome) ||
+        ((targets tys bd).getD y []).all j.has) &&
+      noVecSrcs tys ((fnSrcs tys bd).getD x []) &&
+      ((fnSrcs tys bd).getD x []).all (tmoSrcB env tys bs bd dest.local)
+  | _ => false
+
+theorem simB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : Cells}
+    {fn : FnId} {d : FnDecl} {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : simB env tys bs bd i d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : SimCall env tys (· ∈ bs) bd i fn args dest n := by
+  unfold simB at h
+  split at h
+  · rename_i sv wv x px hargs
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Option.isSome_iff_exists,
+      Array.isEmpty_iff, List.all_eq_true, List.mem_range] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpx, nn, hn⟩, hpj⟩, hi⟩, hks⟩, hkw⟩, hx⟩, hxp⟩, hfx⟩, hfree⟩, hux⟩, htx⟩,
+      hkv⟩, hnv⟩, hsrc⟩ := h
+    subst hpx
+    have ha : args = #[sv, wv, .Move ⟨x, #[]⟩] := by
+      cases args; simp_all
+    subst ha
+    obtain ⟨l, pj⟩ := dest
+    simp only at hpj
+    subst hpj
+    refine ⟨d, sv, wv, x, l, nn, rfl, rfl, hn, hd, hdb, hi, hks, hkw, hx, ?_, hfx, hfree,
+      by simpa using hux, htx, fun y hky hvy hy z hz => ?_, hnv, fun src hs => ?_⟩
+    · intro hm; simp [hm] at hxp
+    · have := hkv y hy
+      simp only [hky, hvy, Bool.and_self, Bool.not_true, Bool.false_or, List.all_eq_true] at this
+      exact this z hz
+    · obtain ⟨c, cd, cb, h1, h2, h3, h4, h5, h6, h7⟩ := tmoSrcB_sound (hsrc src hs)
+      exact ⟨c, cd, cb, h1, h2, h3, h4, h5, h6, h7⟩
+  · cases h
+
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
 kind of the result. -/
@@ -1556,7 +1601,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
         | none => false
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
           lenB env tys bd i fn d args dest n || sleepB env tys bd i d args dest n ||
-          timeoutB env tys bs bd i d args dest n
+          timeoutB env tys bs bd i d args dest n || simB env tys bs bd i d args dest n
     | none => false
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
     n.isSome && px.isEmpty && decide (dest.proj = #[]) && fnOf tys bd x && i.has x &&
@@ -1582,7 +1627,8 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       (ArgsTyped tys bd cb [] i args.toList (parsOf cb) ∨
         (ent = true ∧ EntryArgs tys bd cb i args.toList (parsOf cb))) ∧
       RetOk tys cb bd dest.local ∧ envSizeB tys cb = 0) ∨
-    NativeCall env tys bd i fn args dest n ∨ TimeoutCall env tys (· ∈ bs) bd i fn args dest n := by
+    NativeCall env tys bd i fn args dest n ∨ TimeoutCall env tys (· ∈ bs) bd i fn args dest n ∨
+      SimCall env tys (· ∈ bs) bd i fn args dest n := by
   simp only [callB] at h
   split at h
   · rename_i d hd
@@ -1602,12 +1648,13 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
-      rcases h with (((h | h) | h) | h) | h
+      rcases h with ((((h | h) | h) | h) | h) | h
       · exact Or.inr (.inl (.inl (newB_sound h hd hdb)))
       · exact Or.inr (.inl (.inr (.inl (pushB_sound h hd hdb))))
       · exact Or.inr (.inl (.inr (.inr (.inl (lenB_sound h hd hdb)))))
       · exact Or.inr (.inl (.inr (.inr (.inr (sleepB_sound h hd hdb)))))
-      · exact Or.inr (.inr (timeoutB_sound h hd hdb))
+      · exact Or.inr (.inr (.inl (timeoutB_sound h hd hdb)))
+      · exact Or.inr (.inr (.inr (simB_sound h hd hdb)))
   · simp at h
 
 /-- A `ByMove` capture mode. -/

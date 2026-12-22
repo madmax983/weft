@@ -1312,6 +1312,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
     (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
+    (hnsm : StackInv0 env tys B ann s → NoFresh s → ¬ AtSimC env tys B ann s)
     (hcT : UnwTH env tys B ann s → t.cancel = false) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
@@ -1356,7 +1357,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .ofT (.inl h)
       · exact .ofT (.inr h)
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hso (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr hor ⟨t, ht, hsw⟩) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,

@@ -172,14 +172,14 @@ theorem stackInv0_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine simBD_cons ?_ rfl (chain_simB _ ws _ _ (Nat.le_refl _) hc)
   intro _ _ e; cases e
 
-/-- No frame of a stack of the fragment is a `sim` mark (stage S, first cut). -/
+/-- No frame of a stack of the fragment is a `sim` mark when the state has no simulation (stage S). -/
 theorem stackInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
-    (hP : ProgFrag env tys B ann ∨ s.sims.size = 0) (h : StackInv0 env tys B ann s) :
+    (hz : s.sims.size = 0) (h : StackInv0 env tys B ann s) :
     NoSimD s.frames := by
   obtain ⟨f, ws, _, hfr, -, -, -, -, hc, -⟩ := h
   rw [hfr]
-  refine noSimD_cons ?_ rfl (chain_noSim hP _ ws _ _ (Nat.le_refl _) hc)
+  refine noSimD_cons ?_ rfl (chain_noSim hz _ ws _ _ (Nat.le_refl _) hc)
   intro _ _ e; cases e
 
 /-- The frames of each unwinding of a stack are code frames and marks (U5f.2b). -/

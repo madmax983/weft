@@ -3222,6 +3222,35 @@ mark cases and `chain_keep` (`sims.size` does not get smaller); S2c the call
 (`Sim.lean`, outcome `SimAdd`, the scheduler takes it like `TimerAdd`); S2d the end of
 the mark by a return and by an unwinding.
 
+**As built (stage S, 2026-12-22).**
+- S1: `qAll` holds the entries of the global queues and of the queues of each
+  simulation (`simQ`); `SchedN.sims` is `SimsOk`; `pick_safe` has the simulation case.
+  `enqState`, `run_enqueueS` and `enqS_qAll` are the general `enqueue`; `enqG` is the old
+  global case.
+- S2: `TaskOkN` has `t.simWorker = 0`. `Chain` has the case `.sim si 0 :: .code g` (`g`
+  waits at a call of `sim.run`, `si < sims.size`), `MarkList` has the `sim` case, and
+  `chain_keep` takes `sims.size ≤` (the tactic `sims_le`). `Sim.lean` has the call:
+  `call_step_sim`, `stack_sim_call`, `sim_step` (outcome `SimAdd`, which the scheduler takes
+  like `TimerAdd`: `SimsGrow`, `SimAdd.vstep`). `deliver_sim` is the return through the
+  mark.
+- S3: the key of `enqueue` (`enqKey`) is the simulation of the nearest `sim` mark of the
+  stack, else the simulation of the record. Each `sim` mark of a stack names a simulation
+  (`SimBD`, `simIn_lt`), and each record names no simulation or one of the first
+  `sims.size` (`TaskOkN env tys B n t` has `SimTo n t.sim`). A preempt, a wake by a timer
+  and the wakes at the end of a task use `enqState` (`SimLt`, `WakeOk`, `NoBlocked`). A
+  `spawn` gives the new record the simulation of the parent (`pSim`, `run_simOf`); the
+  new task goes into the queue of that simulation (`spawn_key`, `spawnState_fr`).
+  `Clock.now` in a simulation needed no change: `safe_rootOp_root` takes any result of
+  `simOf`.
+- S4: `ProgFrag.call` has a 4th case `SimCall`; `simB` and `simB_sound`; `stack_step0`
+  takes `¬ AtSimC` (`task_step` takes the call first). The first-cut facts
+  `Waits.notSim` and the `ProgFrag` part of `chain_noSim` are gone. Mutations `mvd`
+  (no bound on `t.sim`), `mve`, `mvf` (a `Bool` seed or number of workers), `mvg` (`simB`
+  with no check of the closures), `mvh` (the world of one task with `sim.run`); `m10o`
+  updated. Yield: 578 bodies in the program fragment (213 with a call), was 562.
+- Not yet: an unwinding through a `sim` mark (`Abortable` keeps `NoSimTerm`, so a body
+  that can abort does not call `sim.run`).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
