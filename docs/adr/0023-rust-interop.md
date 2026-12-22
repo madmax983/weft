@@ -207,13 +207,13 @@ A program with no Rust has the same theorem as today.
 
 ## Open choices
 
-Mark decided the first one. Each other one has a recommendation, and the design works with
+Mark decided the first two. The others have a recommendation, and the design works with
 either answer.
 
 1. **What "Rust macros" means.** Decided by Mark (2026-12-22): first use the macros of Rust
    crates, as in section 3. Macros that make Weft code are a later project with its own ADR.
-2. **Operands.** Recommended: a list, `rust!(title, mut counts[])`, as in `asm!`. The other
-   option is that a block takes each Weft local that it names. That is shorter, but the
+2. **Operands.** Decided by Mark (2026-12-22): a list, `rust!(title, mut counts[])`, as in
+   `asm!`. The other option was that a block takes each Weft local that it names. That is shorter, but the
    reader no longer sees what crosses the boundary.
 3. **A Rust panic.** Recommended: stop the run. The other option is the effect `fail`. Then
    a server survives a bug in a crate, but each block has `fail` in its row.
