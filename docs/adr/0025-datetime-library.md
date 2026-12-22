@@ -275,10 +275,10 @@ We also found two bugs:
   `weft run` refuses the program ("the IR breaks a rule of the verifier: V16"). It occurs
   when an operation and a comparison on the right of `&&` are the result of a function,
   also with `Rand`. With `let r = ...` first, it runs. Code about deadlines has this form.
-- **B2.** Two simulations that run at the same time share one virtual clock. If one calls
+- **B2.** (A fix is in PR 372.) Two simulations that run at the same time share one virtual clock. If one calls
   `advance(30.s)`, the other can see it, and that depends on the seed of the outer run (5 of
   8 seeds). ADR 0010 promises that a simulation depends only on its own seed. Each
-  simulation needs its own clock. The thread that works on the scheduler knows about this.
+  simulation needs its own clock.
 
 ## Stages
 
@@ -302,8 +302,7 @@ the simulator.
 
 1. **Private fields (L1).** Decided by Mark on 2026-12-22: a field is private to its
    module unless it has `pub`, as in Rust. This is a new language rule, so some programs
-   that pass today will need `pub`. It gets its own ADR, with the abstract places of
-   ADR 0011.
+   that pass today will need `pub`. ADR 0027 has the design.
 2. **The zone rules in a real run (section 8).** Decided by Mark on 2026-12-22: the
    operating system first, then the version in the program. The other option was only the
    version in the program: each run is then the same everywhere, but a change of a law
