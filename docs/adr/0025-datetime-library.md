@@ -6,7 +6,7 @@ What Mark asked for: a datetime library as good as
 [jiff](https://docs.rs/jiff/latest/jiff/) in the standard library, which plugs straight
 into the simulator, so that a test can simulate the time. The rest of this ADR is a
 proposal. Nothing is implemented. Section "Choices" lists what Mark
-decided and what is open.
+decided.
 
 In this ADR, "simulation" is deterministic simulation testing. "Daylight saving" is the
 change of the clocks. We do not write "DST", because it can mean both.
@@ -254,7 +254,7 @@ We tested each row on `main` (d35d82a8).
 
 | # | Missing | What happens today | Needed for |
 | --- | --- | --- | --- |
-| L1 | **Private fields.** Fields and functions of a module are open to all, with or without `pub`. | Another module can write `d.y = 99`, or make `Date(77)` | Each type. Without it, month 13 can exist. |
+| L1 | **Private fields.** Inside a package, the fields and functions of a module are open to all other modules. A field cannot have `pub`. | Another module can write `d.y = 99`, or make `Date(77)` | Each type. Without it, month 13 can exist. |
 | L2 | **Operators for a type.** | `a + b` on a struct is W0102. `a < b` on a struct **passes the checker and stops at run time**. | `Timestamp + Duration`, comparison |
 | L3 | **A type with no `==`.** Each struct has `==` on its fields. | 60 minutes and 1 hour would be different, with no message | `Span` |
 | L4 | **Strings.** There is `len`, `+`, `==` and interpolation. There is no way to read a character. | `s[0]` and `s.bytes()` are W0104 | All parsing |
@@ -304,12 +304,13 @@ the simulator.
    module unless it has `pub`, as in Rust. This is a new language rule, so some programs
    that pass today will need `pub`. It gets its own ADR, with the abstract places of
    ADR 0011.
-2. **The zone rules in a real run (section 8).** Recommended: the operating system first,
-   then the version in the program. The other option is only the version in the program: each
-   run is then the same everywhere, but a change of a law needs a new build.
-3. **The start of a simulation (section 7).** Recommended: the seed picks the start and the
-   zone. The other option is a fixed start, as Go does (1 January 2000, UTC): simpler to
-   read, but no test meets a clock change unless its author thinks of it.
+2. **The zone rules in a real run (section 8).** Decided by Mark on 2026-12-22: the
+   operating system first, then the version in the program. The other option was only the
+   version in the program: each run is then the same everywhere, but a change of a law
+   needs a new build.
+3. **The start of a simulation (section 7).** Decided by Mark on 2026-12-22: the seed picks
+   the start and the zone. The other option was a fixed start, as Go does (1 January 2000,
+   UTC): simpler to read, but no test meets a clock change unless its author thinks of it.
 
 ## Options that we did not take
 
@@ -330,7 +331,7 @@ the simulator.
 - `Clock.now` changes its type. 49 test and example programs of today name it. For most of
   them the change is the new name `elapsed`.
 - Programs that use only `sleep`, `with_timeout` and `2.s` do not change.
-- With choice 3 as recommended, a test with no `start` can fail on a new seed because of
+- A test with no `start` can fail on a new seed because of
   the date alone. This is intended. The failure prints the start, so the author can pin it.
 - The trust base gets the data of the zones and the native lookup. The tests against jiff
   cover the lookup. Nothing covers an error in the IANA data.
