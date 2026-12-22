@@ -304,6 +304,7 @@ files = ["tests/gate/probes/r3/oracle/probes/n5_nested_payload.wf"]
 finding = "V023"
 reason = "PART: the arm moves the payload of `h.s` (`v`), and `h.s = Sh.B(2)` gives `h.s` a new value; each hole of `h` is below `h.s`, so the write is not a use and rebinds S(h) (refill). The oracle runs the program clean (oracle-ir.tsv). A write below the moved payload, a new value of another part, or a read of the payload after the arm stays W0302 (tests/programs/284_part_move_new_value.wf, ref_values move_part* cases)"
 stage = "P (part moves)"
+signed_by = "independent review, Track P lead (not the author of stage P part moves): one task, no effects, the arm owns `v` and the write drops only the shell of `Sh.A`; acceptance is correct"
 
 # ----------------------------------------------------------------------------
 # Stage R4 removed the entries of class `engine` (stage I5): the AST engine and
