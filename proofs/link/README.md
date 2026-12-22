@@ -1936,6 +1936,15 @@ that postcondition.
 | ks5 | Track P kept slots: the first perform of a cancel can be through a stop capability (`spec_aborts_first`, spec and exec). | yes | `eff_refine_link.rs` (task loss) |
 | ks6 | Track P kept slots: `kept_abortable` accepts a value with no `on abort` in a slot that is not kept (exec only). | no | `weft-verified eff_embed.rs` |
 | ks7 | Track P kept slots: `v_clause_ok` allows stop capabilities in a clause (spec only). | yes | `eff_link.rs` (`lemma_instr`) |
+| nr1 | Track P near capabilities: `v_handle_ok` does not need clauses that start with `resume` for a near body (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr2 | Track P near capabilities: `v_call_ok` lets a call call a near block (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Call`), `eff_refine_link.rs` |
+| nr3 | Track P near capabilities: `v_clause_ok` lets a clause be a near block (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr4 | Track P near capabilities: `v_near_cap` holds for each capability of a near block, not only the last one (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Perform`) |
+| nr5 | Track P near capabilities: `v_near_clauses` does not need a `resume` at node 0 of each clause (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr6 | Track P near capabilities: `instr_ok` spares a value at a once perform through any capability of a near block (exec only). | no | `weft-verified eff_embed.rs` |
+| nr7 | Track P near capabilities: `spec_eff_ok` lets `main` be near (spec only). | yes | `eff_link.rs` (`lemma_eff_check`) |
+| nr8 | Track P near capabilities: `near_clauses` does not look at node 0 of a clause (exec only). | no | `weft-verified eff_embed.rs` |
+| nr9 | Track P near capabilities: `e_code` keeps `goto 1` at pc 0 of a block that starts with `resume` (link only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
 
 ## What stays only tested
 
