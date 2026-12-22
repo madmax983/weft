@@ -649,23 +649,23 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- An unwinding after a timeout is not a code frame alone (U5e).
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
-    rcases hTH with ⟨⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hTH with ⟨⟨_, _, _, _, _, _, hfr, -⟩ | ⟨_, _, _, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_right
   · -- An unwinding after a timeout is not a code frame alone.
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
-    rcases hT with ⟨⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hT with ⟨⟨_, _, _, _, _, _, hfr, -⟩ | ⟨_, _, _, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left; rotate_left; rotate_left
   · -- An unwinding on a frame is not a code frame alone.
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
     obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := hD
-    rcases hU with ⟨_, ⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hU with ⟨_, ⟨_, _, _, _, _, _, hfr, -⟩ | ⟨_, _, _, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left; rotate_left
   · -- An unwinding is not a code frame alone.
     exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
-    rcases hu with ⟨⟨_, _, _, hfr, -⟩ | ⟨_, _, hfr, -⟩ | ⟨_, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
+    rcases hu with ⟨⟨_, _, _, _, _, _, hfr, -⟩ | ⟨_, _, _, _, _, hfr, -⟩, -⟩ <;> rw [hfr] at hfr' <;> simp at hfr'
   rotate_left
   · -- A clause with a fresh continuation has frames below it.
     exfalso

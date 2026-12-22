@@ -197,13 +197,7 @@ theorem OnAbShape.flat {env : Env} {fs : List SFrame} (h : OnAbShape env fs) : U
   · cases h
   rcases List.mem_cons.mp hw with h | hw
   · cases h; exact hW
-  rcases hr with hr | ⟨g, W0, ab0, af0, p0, k0, rest0, rfl, hW0, hr0⟩
-  · rcases hr _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  rcases List.mem_cons.mp hw with h | hw
-  · cases h
-  rcases List.mem_cons.mp hw with h | hw
-  · cases h; exact hW0
-  · rcases hr0 _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  · exact hr.unw _ _ _ _ _ hw
 
 theorem stackInv0_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :

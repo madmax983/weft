@@ -265,20 +265,19 @@ def UnwTF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
 
 /-- The frames of the unwinding on top of a state of `UnwInvR` whose unwinding is not at
 the end of a clause, with the frames below it, have `FramesU`. -/
-theorem unwInvR_top {env : Env} {after af : After} {rest0 rest A : List SFrame} {s : State}
+theorem unwInvR_topF {env : Env} {after af : After} {rest0 rest A : List SFrame} {s : State}
     {p : Bool} (h : UnwInvR env after rest0 s)
     (hfr : s.frames = .unwind A [] af p [] :: rest) (haf : ∀ v, af ≠ .deliver v) :
     FramesU env s (A ++ rest) := by
   obtain ⟨W, hA, hU⟩ := h
-  rcases hA with ⟨fs, ab, pre, hf, -, -, rfl⟩ | ⟨g, fs, hf, -⟩ | ⟨g, fs, ab, hf, -⟩
+  rcases hA with ⟨fs, ab, af1, pre, Y, R, hf, hY, -, -, rfl⟩ | ⟨g, fs, af1, Y, R, hf, -⟩
   · rw [hfr] at hf
     simp only [List.cons.injEq, SFrame.unwind.injEq] at hf
-    obtain ⟨⟨rfl, -, -, -, -⟩, rfl⟩ := hf
-    exact hU
+    obtain ⟨⟨rfl, -, rfl, -, -⟩, rfl⟩ := hf
+    cases hY with
+    | base => exact hU
+    | inner _ _ => exact absurd rfl (haf _)
   · rw [hfr] at hf; cases hf
-  · rw [hfr] at hf
-    simp only [List.cons.injEq, SFrame.unwind.injEq] at hf
-    exact absurd hf.1.2.2.1 (haf _)
 
 /-- The `UnwInvR` part of `UnwT` or `UnwTH`. -/
 theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -296,7 +295,7 @@ theorem vOf_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hv : UnwT env tys B (vOf s X W1 rest h pre k r) ∨ UnwTH env tys B ann (vOf s X W1 rest h pre k r)) :
     FramesU env (vOf s X W1 rest h pre k r) ((X ++ r.frames ++ W1) ++ rest) := by
   obtain ⟨after, rest0, hU⟩ := unwTX_inv hv
-  exact unwInvR_top hU rfl (fun v e => by cases e)
+  exact unwInvR_topF hU rfl (fun v e => by cases e)
 
 /-- The other records of `inlK` are the records of the state. -/
 theorem inlK_ne {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat} (e : j ≠ k) :

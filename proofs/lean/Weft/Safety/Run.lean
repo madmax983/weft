@@ -390,66 +390,56 @@ theorem stack_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     UnwFlat s.frames :=
   (stack_code h).elim AllCode.flat OnAbShape.flat
 
+/-- A stack whose unwindings are flat (their frames are code frames and marks), with no
+`sim` frame in it or in an unwinding in it, has no simulation frame. -/
+theorem simIn_flat (n : Nat) (fs : List SFrame) (hf : UnwFlat fs)
+    (hn : NoSimD fs) : simIn.go n fs = none := by
+  induction fs generalizing n with
+  | nil => cases n <;> rfl
+  | cons w fs ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      have ih' := ih n (fun W ab af p k hw => hf W ab af p k (List.mem_cons_of_mem _ hw))
+        (fun x hx => hn x (by
+          rcases mem_flatU.mp hx with hx | ⟨fs1, ds, a1, p1, xs1, hu, hm⟩
+          · exact mem_flatU_self (List.mem_cons_of_mem _ hx)
+          · exact mem_flatU.mpr (.inr ⟨fs1, ds, a1, p1, xs1, List.mem_cons_of_mem _ hu, hm⟩)))
+      cases w with
+      | sim si o => exact absurd rfl (hn _ (mem_flatU_self (List.mem_cons_self ..)) si o)
+      | unwind W ab af p k =>
+        have hW := hf W ab af p k (List.mem_cons_self ..)
+        simp only [simIn.go, simIn_code n W hW (fun x hx => hn x
+          (mem_flatU.mpr (.inr ⟨_, _, _, _, _, List.mem_cons_self .., hx⟩))), ih', Option.orElse]
+      | _ => simpa only [simIn.go] using ih'
+
 /-- A stack of code frames and marks, or of the frame of an `on abort` function on its
 unwinding, has no simulation frame. -/
 theorem simIn_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape env fs)
-    (hn : NoSimD fs) : simIn.go deepFuel fs = none := by
-  have hT : ∀ w ∈ fs, ∀ si o, w ≠ .sim si o := fun w hw => hn w (mem_flatU_self hw)
-  have hI : ∀ W ab af p k, SFrame.unwind W ab af p k ∈ fs → ∀ w ∈ W, ∀ si o, w ≠ .sim si o :=
-    fun W ab af p k hu w hw => hn w (mem_flatU.mpr (.inr ⟨_, _, _, _, _, hu, hw⟩))
-  rcases h with h | ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩
-  · exact simIn_code _ _ h hT
-  have hWn := hI _ _ _ _ _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-  rcases hr with hr | ⟨g, W0, ab0, af0, p0, k0, rest0, rfl, hW0, hr0⟩
-  · rw [show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ hW hWn,
-      simIn_code _ _ hr (fun w hw => hT w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))),
-      Option.orElse]
-  · have hW0n := hI _ _ _ _ _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
-      (List.mem_cons_of_mem _ (List.mem_cons_self ..))))
-    rw [show deepFuel = 99996 + 1 + 1 + 1 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ hW hWn, simIn_code _ _ hW0 hW0n,
-      simIn_code _ _ hr0 (fun w hw => hT w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
-        (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))), Option.orElse]
+    (hn : NoSimD fs) : simIn.go deepFuel fs = none :=
+  simIn_flat _ fs (h.elim AllCode.flat OnAbShape.flat) hn
 
 /-- The stack of an unwinding of `UnwAt` has no simulation frame. -/
 theorem unwAt_sim {env : Env} {after : After} {rest fr W : List SFrame}
     (h : UnwAt env after rest fr W) (hac : AllCode W) (hn : ∀ w ∈ W, ∀ si o, w ≠ .sim si o) :
     simIn.go deepFuel fr = none := by
-  have hnil : AllCode ([] : List SFrame) := fun w hw => absurd hw List.not_mem_nil
-  rcases h with ⟨fs, ab, pre, rfl, -, -, rfl⟩ | ⟨g, fs, rfl, -, rfl⟩ | ⟨g, fs, ab, rfl, -, -, rfl⟩
-  · rw [show deepFuel = 99999 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ (fun w hw => hac w (List.mem_append_left _ hw))
-      (fun w hw => hn w (List.mem_append_left _ hw)),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hac w (List.mem_append_right _ hw))
-      (fun w hw => hn w (List.mem_append_right _ hw))
-  · rw [show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go,
-      simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)))
-        (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
-      (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
-  · rw [show deepFuel = 99997 + 1 + 1 + 1 from rfl]
-    simp only [simIn.go,
-      simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)))
-        (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
-      (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
+  obtain ⟨hm, hi⟩ := h.memU hac.noU
+  refine simIn_flat _ fr (fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx))
+    (fun w hw si o e => ?_)
+  rcases hm w hw with hw | hu
+  · exact hn w hw si o e
+  · subst e; cases hu
 
 /-- The frames of the stack of an unwinding of `UnwAt` above its unwinding are code
 frames. -/
 theorem unwAt_live {env : Env} {after : After} {rest fr W : List SFrame}
     (h : UnwAt env after rest fr W) : AllCode (fr.takeWhile (fun f => !isUnwind f)) := by
-  rcases h with ⟨fs, ab, pre, rfl, -⟩ | ⟨g, fs, rfl, -⟩ | ⟨g, fs, ab, rfl, -⟩
+  rcases h with ⟨fs, ab, af, pre, Y, R, rfl, -⟩ | ⟨g, fs, af, Y, R, rfl, -⟩
   · intro w hw; simp [List.takeWhile, isUnwind] at hw
   · intro w hw
     simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
       List.not_mem_nil, or_false] at hw
     subst hw; exact .inl ⟨g, rfl⟩
-  · intro w hw; simp [List.takeWhile, isUnwind] at hw
 
 
 /-- The cases of `StackInv` with the two unwindings after a timeout in one case: only

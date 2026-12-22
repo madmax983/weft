@@ -3167,6 +3167,24 @@ the depth 1 only. The 3 bodies of `clause_abort.wf` need on abort at depth 2. Th
 several days of work for 3 bodies, so stage S (below) comes first. The work in progress
 is in the project files (`track-m/u5g6a-nested-unw-wip.patch`).
 
+**As built (U5g.6a, 2026-12-22).** Unwindings nest to any depth:
+- `UnwAt` has 2 cases on `UnwCtx` (`base`, and `inner`: a frame `g` in chain mode on an
+  inner unwinding with frames). `unwInvR_top`, `unwInvR_chain` and `unwInvR_inner` make
+  it. `UnwCtx.memU`, `UnwCtx.unwIn`, `UnwAt.memU`, `UnwCtx.cells`, `UnwCtx.disj` and
+  `UnwCtx.unwList` are its facts.
+- The case `.unwind` of `Chain` on a frame `g` in chain mode lost `W = []` and
+  `NoU rest0`: the chain below `g` is again a chain on an unwinding, so the depth has no
+  bound.
+- `CodeNest` (code frames and marks, or a code frame on an inner unwinding on such frames)
+  is the shape of the frames below the unwinding of `OnAbShape`. `chain_unwind_code`
+  gives it (induction on the length of the frames). `simIn_flat` replaces the fixed fuel
+  steps of `simIn_shape` and `unwAt_sim`.
+- `chain_nest` (from a chain to `UnwCtx` and the kind of the outermost unwinding) and
+  `chain_of_ctx` (the converse) let `stack_onab_ret` and `unw_onab` run an `on abort`
+  function at any depth.
+- The yield does not change (578): the `Bool` checks are the same. U5g.6b and U5g.6c
+  use this.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

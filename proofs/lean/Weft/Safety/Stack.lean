@@ -829,8 +829,8 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     OnAbBase env B s b h W ab pre kids (.code g :: fs) ∧
       ((NoU fs ∧ (UnwKindL env tys B after (.code g :: fs) ∨
         (UnwKindH env tys B ann s after g fs ∧ Chain env tys B ann s g.body g.henv fs))) ∨
-      (W = [] ∧ after = .deliver .unit ∧ ChainAt env g ∧
-        (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0 ∧ NoU rest0) ∧
+      (after = .deliver .unit ∧ ChainAt env g ∧
+        (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0) ∧
         Chain env tys B ann s b [] fs))
   | b, h, .unwind W ab after pre kids :: rest =>
     OnAbBase env B s b h W ab pre kids rest ∧ NoU rest ∧ UnwKindL env tys B after rest
@@ -1402,13 +1402,13 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
           hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
           (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco
           hrf hsz⟩⟩)
-      fun ⟨hW, haf, hca, hfs, hc⟩ => ⟨hW, haf, hca, hfs,
+      fun ⟨haf, hca, hfs, hc⟩ => ⟨haf, hca, hfs,
         chain_keep ws _ [] hc
           (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
           hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
           (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco
           (fun hr => by
-            obtain ⟨fs0, af0, rest0, e, -⟩ := hfs
+            obtain ⟨fs0, af0, rest0, e⟩ := hfs
             rw [e] at hr ⊢
             rw [botBody_unwind _ g.body] at hr ⊢
             rw [← e] at hr ⊢
@@ -1471,12 +1471,12 @@ frame below; or the inner unwinding of a frame `g` that runs its cleanup chain o
 unwinding (`UnwindValue` of a live linear value), whose frames below are the chain of the
 `on abort` function on that outer unwinding. -/
 def UnwKinds (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
-    (s : State) (b : BodyId) (W : List SFrame) (af : After) (rest : List SFrame) : Prop :=
+    (s : State) (b : BodyId) (_W : List SFrame) (af : After) (rest : List SFrame) : Prop :=
   (NoU rest ∧ (UnwKindL env tys B af rest ∨
     ∃ g fs, rest = .code g :: fs ∧ UnwKindH env tys B ann s af g fs ∧
       Chain env tys B ann s g.body g.henv fs)) ∨
-  ∃ g fs, rest = .code g :: fs ∧ W = [] ∧ af = .deliver .unit ∧ ChainAt env g ∧
-    (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0 ∧ NoU rest0) ∧
+  ∃ g fs, rest = .code g :: fs ∧ af = .deliver .unit ∧ ChainAt env g ∧
+    (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0) ∧
     Chain env tys B ann s b [] fs
 
 /-- The base facts of a chain on an unwinding frame (U5f.2b). -/
@@ -4610,39 +4610,85 @@ theorem FramesUS.code {env : Env} {s : State} {W : List SFrame} (h : FramesUS en
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
   · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
 
-/-- The frames of a chain on an unwinding (U5f.2b): the frames of the unwinding and the
-frames below it are code frames and marks. -/
+/-- The frames below an unwinding (U5g.6a): code frames and marks, or a code frame on an
+inner unwinding (of code frames and marks) on such frames again. -/
+inductive CodeNest : List SFrame → Prop
+  | flat {fs : List SFrame} : AllCode fs → CodeNest fs
+  | nest {g : Frame} {W0 : List SFrame} {ab0 : List Val} {af0 : After} {p0 : Bool}
+      {k0 : List Nat} {rest0 : List SFrame} :
+      AllCode W0 → CodeNest rest0 → CodeNest (.code g :: .unwind W0 ab0 af0 p0 k0 :: rest0)
+
+/-- The frames of each unwinding of `CodeNest` are code frames and marks. -/
+theorem CodeNest.unw {fs : List SFrame} (h : CodeNest fs) :
+    ∀ W ab af p k, SFrame.unwind W ab af p k ∈ fs → AllCode W := by
+  induction h with
+  | flat hc =>
+    intro W ab af p k hw
+    rcases hc _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | nest hW0 _ ih =>
+    intro W ab af p k hw
+    rcases List.mem_cons.mp hw with h | hw
+    · cases h
+    rcases List.mem_cons.mp hw with h | hw
+    · cases h; exact hW0
+    · exact ih W ab af p k hw
+
+/-- A frame of `CodeNest` that is no unwinding is a code frame or a mark. -/
+theorem CodeNest.code {fs : List SFrame} (h : CodeNest fs) :
+    ∀ w ∈ fs, isUnwind w = false → AllCode [w] := by
+  induction h with
+  | flat hc =>
+    intro w hw _ x hx
+    rw [List.mem_singleton.mp hx]; exact hc w hw
+  | nest _ _ ih =>
+    intro w hw hu x hx
+    rw [List.mem_singleton.mp hx]
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨_, rfl⟩
+    rcases List.mem_cons.mp hw with rfl | hw
+    · cases hu
+    · exact ih w hw hu w (List.mem_singleton_self _)
+
+theorem chain_unwind_code_n {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} (n : Nat) :
+    ∀ {h : HEnv} {W : List SFrame} {ab : List Val} {af : After} {p : Bool} {k : List Nat}
+      {rest : List SFrame}, rest.length < n →
+      Chain env tys B ann s b h (.unwind W ab af p k :: rest) → AllCode W ∧ CodeNest rest := by
+  induction n with
+  | zero => intro _ _ _ _ _ _ _ hn; cases hn
+  | succ n ih =>
+    intro h W ab af p k rest hn hc
+    obtain ⟨hB, hK⟩ := chain_unwind hc
+    have hU := hB.2.2.2.2.2.1
+    have hW : AllCode (W ++ unwList rest) := hU.code
+    refine ⟨fun w hw => hW w (List.mem_append_left _ hw), ?_⟩
+    rcases hK with ⟨hnu, _ | ⟨g, fs, rfl, ⟨b', hw0, -⟩, hc'⟩⟩ |
+      ⟨g, fs, rfl, -, -, ⟨fs0, af0, rest0, rfl⟩, hc'⟩
+    · rw [unwList_of_noU hnu] at hW
+      exact .flat fun w hw => hW w (List.mem_append_right _ hw)
+    · rcases chain_code fs g.body g.henv hc' with hfs | ⟨_, _, _, _, _, _, -, hl⟩
+      · refine .flat fun w hw => ?_
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨g, rfl⟩
+        · exact hfs w hw
+      · exact (hw0.not_leaf hl).elim
+    · obtain ⟨hW0, hr0⟩ := ih (by simp at hn; omega) hc'
+      exact .nest hW0 hr0
+
+/-- The frames of a chain on an unwinding (U5f.2b, U5g.6a): the frames of the unwinding are
+code frames and marks, and the frames below it have `CodeNest`. -/
 theorem chain_unwind_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} {h : HEnv} {W : List SFrame}
     {ab : List Val} {af : After} {p : Bool} {k : List Nat} {rest : List SFrame}
     (hc : Chain env tys B ann s b h (.unwind W ab af p k :: rest)) :
-    AllCode W ∧ (AllCode rest ∨ ∃ g W0 ab0 af0 p0 k0 rest0,
-      rest = .code g :: .unwind W0 ab0 af0 p0 k0 :: rest0 ∧ AllCode W0 ∧ AllCode rest0) := by
-  obtain ⟨hB, hK⟩ := chain_unwind hc
-  have hU := hB.2.2.2.2.2.1
-  have hW : AllCode (W ++ unwList rest) := hU.code
-  refine ⟨fun w hw => hW w (List.mem_append_left _ hw), ?_⟩
-  rcases hK with ⟨hnu, _ | ⟨g, fs, rfl, ⟨b', hw0, -⟩, hc'⟩⟩ | ⟨g, fs, rfl, -, -, -, ⟨fs0, af0, rest0, rfl, hnu⟩, hc'⟩
-  · rw [unwList_of_noU hnu] at hW
-    exact .inl fun w hw => hW w (List.mem_append_right _ hw)
-  · rcases chain_code fs g.body g.henv hc' with hfs | ⟨_, _, _, _, _, _, -, hl⟩
-    · refine .inl fun w hw => ?_
-      rcases List.mem_cons.mp hw with rfl | hw
-      · exact .inl ⟨g, rfl⟩
-      · exact hfs w hw
-    · exact (hw0.not_leaf hl).elim
-  · have hU' : AllCode (fs0 ++ unwList rest0) := (chain_unwind_base hc').2.2.2.2.2.1.code
-    rw [unwList_of_noU hnu] at hU'
-    exact .inr ⟨g, fs0, [], af0, true, [], rest0, rfl,
-      fun w hw => hU' w (List.mem_append_left _ hw), fun w hw => hU' w (List.mem_append_right _ hw)⟩
+    AllCode W ∧ CodeNest rest :=
+  chain_unwind_code_n (rest.length + 1) (Nat.lt_succ_self _) hc
 
-/-- The shape of a stack of an `on abort` function (U5f.2b): its frame on its unwinding,
-on code frames and marks. -/
+/-- The shape of a stack of an `on abort` function (U5f.2b, U5g.6a): its frame on its
+unwinding, on frames of `CodeNest`. -/
 def OnAbShape (env : Env) (fs : List SFrame) : Prop :=
   ∃ f W ab af p k rest, fs = .code f :: .unwind W ab af p k :: rest ∧ AllCode W ∧
-    (AllCode rest ∨ ∃ g W0 ab0 af0 p0 k0 rest0,
-      rest = .code g :: .unwind W0 ab0 af0 p0 k0 :: rest0 ∧ AllCode W0 ∧ AllCode rest0) ∧
-    LeafB env f.body
+    CodeNest rest ∧ LeafB env f.body
 
 /-- The frames of a chain below a top frame `f`: code frames and marks, or the shape of
 the stack of an `on abort` function. -/

@@ -455,7 +455,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       · obtain ⟨w', hw', l'', hl''⟩ := cellOf_unwind_mem hx
         exact .inl ⟨w', hWs w' (List.mem_cons_of_mem _ (List.mem_append_left _ hw')), l'', hl''⟩
       · exact .inl ⟨w, hWs w (List.mem_cons_of_mem _ (hgW w hw)), l', hx⟩
-  refine ⟨⟨⟨v, g, fs, f.body, bdg, l, n, kv, ⟨_, .inl ⟨r.frames, [], false, hs'f, abVs_nil, .inr rfl, rfl⟩, hFU⟩, hW', hC',
+  refine ⟨⟨⟨v, g, fs, f.body, bdg, l, n, kv, ⟨_, .inl ⟨r.frames, [], _, false, _, _, hs'f, .base, abVs_nil, .inr rfl, rfl⟩, hFU⟩, hW', hC',
     fun p hp => by rw [hs'n]; exact hid p (hhe ▸ hp), hks, hbg, hpg, hkl, hvk, hat.tyEq⟩, ?_⟩, hOS⟩
   rw [← hs']
   show Still s { endState (storeCell s a .moved) _ with
