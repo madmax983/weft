@@ -2276,6 +2276,40 @@ each cell stay the same (`own_bufStore` with `ownD_tree_swap`, `SameOrFlat`).
 Mutations m10og, m10oh, m10oi. 426 theorems. Yield: 816 scalar / 542 program (193
 with a call).
 
+**As built (O4).** O4 came after O5 and makes the receivers of O5 general. Before, a
+receiver had the type `&Vec<e>`. Now a receiver has a type `&T` where `T` has a *heavy*
+shape (`VTy.heavy`, Targets.lean): `.vec e` with flat elements, or an owning tuple,
+struct or linear struct with a `Vec` part. `vrefOf` gives the target shape `k`, not the
+element shape. A shape is either flat (`refKindOf`) or heavy (`vrefOf`), not both.
+
+- **The invariant.** `VecIn s b ps k`: cell `b` holds a value of a heavy root shape
+  `k0`, and `k0` has the part `k` at path `ps` (`heavyPath`: struct, tuple and linear
+  struct fields; no enum step). `VecPath x ps k` says the same of the shape of a local.
+  `VRefAt` and `VRefBelow` hold for each `k`. A kept receiver can now have a path: the
+  condition `ps = [] ∨ keptL bd r = false` of O5 is gone. A `ByRef` capture still needs
+  targets with no owning shape.
+- **How to make one.** `vrefRvOk`: `r = &x.ps`, `r = &(*x).ps` of a receiver `x`, and a
+  copy of a receiver. `envVRefOk`: `r = &(*env.j).ps`. In each case the part at `ps`
+  has the target shape of `r`, and the targets of `x` are targets of `r`
+  (`vref_part`, `vref_rv_step`, `vref_assign_of`).
+- **Calls.** `ArgsTyped` and `ArgV` have a 6th case (`VRefArg`, `vrefArg_safe`,
+  `vrefArgOf`): a copy or a move of a receiver, for a parameter of the same target
+  shape. Each target of the receiver must have a value: `VRefAt` says nothing about a
+  target with no value. The targets are protected from the later arguments. In the new
+  frame the parameter is a `VRefBelow`, as a receiver from the environment
+  (`entry_inv`).
+- **Reads.** `placeKind` takes `(*r).ps` of a receiver `r` whose targets have a value,
+  when the part has a flat shape (`vecIn_target`, `valOk_heavyPath`).
+- **Not done.** A write `(*r).ps = v`: `Keeps` allows a changed value only when its root
+  shape is flat. A trial with this check adds no body. The next limit is the
+  elements of a `Vec` through a reference: `for e in (*r)` and the `Bounds` check of
+  `(*r)[i]` are the first refused item of 41 bodies. The invariant knows no shape of the elements of a
+  buffer, so this is a stage of its own.
+
+Mutations m10ora-m10ord are new; m6j, m6k, m7ze, m10og and m10oh have new texts (m10og
+tested the condition that is gone). 524 theorems. Yield on the
+corpus of `ir-corpus`: 913 scalar / 626 program (237 with a call), from 864 / 615 (229).
+
 ### 4.4r Plan: the general unwinder (stage U)
 
 Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show
