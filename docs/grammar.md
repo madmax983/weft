@@ -47,8 +47,10 @@ generics    = "<" NAME ( "," NAME )* ">"
 params      = param ( "," param )* ","?
 param       = NAME ( ":" type )?
 struct      = "linear"? "struct" NAME generics? ( ":" "!" "Move" )?
-              "{" ( field sep )* "}" ( "on" "abort" "=" NAME )?
+              "{" ( ( field | export ) sep )* "}" ( "on" "abort" "=" NAME )?
 field       = "pub"? NAME ":" type
+export      = "pub" "place" NAME ( "in" NAME )? "=" NAME ( "." NAME | "[" "]" )*
+              // an exported place (ADR 0027); `place` is not a keyword
 enum        = "enum" NAME generics? "{" ( variant sep )* "}"
 variant     = NAME ( "(" type ( "," type )* ")" )?
 effect      = "effect" NAME "{" ( op sep )* "}"

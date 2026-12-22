@@ -153,6 +153,12 @@ const fn needs_parens_in_head(e: &Expr) -> bool {
     }
 }
 
+/// A line of the braces of a struct.
+enum Member<'a> {
+    Field(&'a crate::ast::FieldDecl),
+    Export(&'a crate::ast::ExportDecl),
+}
+
 #[derive(Default)]
 struct Printer {
     out: String,
@@ -336,13 +342,35 @@ impl Printer {
             self.push(": !Move");
         }
         self.push(" ");
-        self.brace_items(&s.fields, |p, f| {
-            if f.is_pub {
-                p.push("pub ");
+        let members: Vec<Member<'_>> = s
+            .fields
+            .iter()
+            .map(Member::Field)
+            .chain(s.exports.iter().map(Member::Export))
+            .collect();
+        self.brace_items(&members, |p, m| match m {
+            Member::Field(f) => {
+                if f.is_pub {
+                    p.push("pub ");
+                }
+                p.push(&f.name.name);
+                p.push(": ");
+                p.ty(&f.ty);
             }
-            p.push(&f.name.name);
-            p.push(": ");
-            p.ty(&f.ty);
+            Member::Export(x) => {
+                p.push("pub place ");
+                p.push(&x.name.name);
+                if let Some(w) = &x.within {
+                    p.push(" in ");
+                    p.push(&w.name);
+                }
+                p.push(" = ");
+                // The source does not write the root `self`.
+                if let Some((PlaceStep::Field(first), rest)) = x.place.steps.split_first() {
+                    p.push(&first.name);
+                    p.place_steps(rest);
+                }
+            }
         });
         if let Some(f) = &s.on_abort {
             self.push(" on abort = ");
@@ -492,7 +520,11 @@ impl Printer {
 
     fn place(&mut self, p: &PlaceExpr) {
         self.push(&p.root.name);
-        for step in &p.steps {
+        self.place_steps(&p.steps);
+    }
+
+    fn place_steps(&mut self, steps: &[PlaceStep]) {
+        for step in steps {
             match step {
                 PlaceStep::Field(n) => {
                     self.push(".");

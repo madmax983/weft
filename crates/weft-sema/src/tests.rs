@@ -1234,7 +1234,7 @@ fn the_retired_codes_w0704_and_w0707_are_never_kept() {
 /// `name` of `src` (`crate::rows`).
 fn row_of(src: &str, name: &str) -> (Vec<String>, Vec<usize>) {
     let units = [prelude(), unit("", src)];
-    let (prog, _) = crate::program::Collector::collect(&units);
+    let (prog, _) = crate::program::Collector::collect(&units, false);
     let mut sigs: Vec<_> = prog.fns.iter().map(|f| f.sig.clone()).collect();
     let fns: Vec<_> = prog
         .fn_ids()

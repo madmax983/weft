@@ -1,0 +1,113 @@
+// `pub place name = path` gives a public name to a private place (ADR 0027).
+// Only a signature can use the name. A `pub` function names only what its
+// callers can see (W0122). Two exported places are separate, or the inner one
+// says so (W0123).
+mod bank {
+    pub struct Acct {
+        hits: u64,
+        log: Vec<u64>,
+        spare: u64,
+        pub owner: u64,
+        pub place counter = hits,
+        pub place entries = log[],
+        pub place first_entry in entries = log[],
+    }
+    pub struct Book { main: Acct, pub place total = main.counter, pub other: Acct }
+
+    pub fn acct() -> Acct { Acct(0, [1, 2], 0, 7) }
+    pub fn book() -> Book { Book(acct(), acct()) }
+
+    impl Acct {
+        pub fn hit(self) / mut(self.counter) { self.hits += 1 }
+        pub fn first(self) -> &u64 in self.entries { &self.log[0] }
+        pub fn add(self, x: u64) / mut(self.log) { self.log.push(x) }   //~ W0122
+        pub fn spare(self) -> &u64 in self.spare { &self.spare }   //~ W0122
+        pub fn also(self) / mut(self.hits) { self.hits += 1 }   //~ W0122
+        pub fn grow(self, x: u64) / mut(self) { self.log.push(x) }
+        pub fn rename(self) / mut(self.owner) { self.owner = 1 }
+        // Clean: a function with no `pub` can name each field that it sees.
+        fn clear(self) / mut(self.spare) { self.spare = 0 }
+        pub fn unstated(self) { self.hits += 1 }   //~ W0701
+        // A message in the module has the names of the module, and proposes a
+        // name that the callers see.
+        pub fn few(self) / mut(self.owner) { self.hits += 1 }   //~ W0703
+        pub fn few_log(self) / mut(self.owner) { self.log.push(1) }   //~ W0703
+    }
+    // Clean: a place through a box and a type parameter.
+    pub struct Node<T> { value: T, next: Box<Acct>, pub place item = value, pub place count = next.hits }
+    impl<T> Node<T> {
+        pub fn set(self, x: T) / mut(self.item) { self.value = x }
+        pub fn tick(self) / mut(self.count) { self.next.hits += 1 }
+    }
+    // An operation of a `pub` effect has callers outside too.
+    pub effect Store {
+        fn put(a: &Acct, r: &u64 in a.entries)
+        fn put_log(a: &Acct, r: &u64 in a.log[])   //~ W0122
+    }
+    impl Book {
+        // Clean: an exported place can go through another one.
+        pub fn count(self) / mut(self.total) { self.main.hits += 1 }
+        pub fn count_other(self) / mut(self.other.counter) { self.other.hits += 1 }
+    }
+
+    // An exported place is not a value, inside the module also.
+    fn read(a: &Acct) -> u64 { a.counter }   //~ W0104
+
+    pub struct Overlap {
+        a: Acct,
+        pub b: Acct,
+        pub place all = a,
+        pub place part = a.hits,   //~ W0123
+        pub place same = a,   //~ W0123
+        pub place in_b = b.hits,   //~ W0123
+        pub place in_b_too in b = b.spare,
+        pub place wrong in all = b.log,   //~ W0123
+        pub place lost in nothing = a.spare,   //~ W0123
+    }
+    pub struct Cycle {
+        n: u64,
+        pub place x = y,   //~ W0123
+        pub place y = x,   //~ W0123
+        pub place none = zero,   //~ W0104
+        pub place n = n,   //~ W0107
+    }
+
+    // The callers of a private module are the module around it.
+    mod inner {
+        pub struct Part { n: u64, pub place size = n }
+        pub fn deep(a: &Acct) / mut(a.spare) { a.spare = 1 }
+    }
+}
+
+// Clean: the counter and the entries are separate, and the caller knows it.
+fn separate(a: &bank.Acct) / mut(a) {
+    let r = a.first()
+    a.hit()
+    print(r)
+}
+fn separate_owner(a: &bank.Acct) / mut(a.owner) {
+    let r = a.first()
+    a.owner = 2
+    print(r)
+}
+fn overlap(a: &bank.Acct) / mut(a) {
+    let r = a.first()
+    a.grow(1)   // the whole value
+    print(r)   //~ W0301
+}
+// A caller outside names the exported place too.
+fn relay(a: &bank.Acct) / mut(a.counter) { a.hit() }
+fn relay_ref(a: &bank.Acct) -> &u64 in a.entries { a.first() }
+fn private_name(a: &bank.Acct) / mut(a.hits) { a.hit() }   //~ W0122
+fn too_small(a: &bank.Acct) / mut(a.owner) { a.hit() }   //~ W0703
+
+fn main() {
+    let a = bank.acct()
+    separate(&a)
+    separate_owner(&a)
+    relay(&a)
+    print(relay_ref(&a))
+    let b = bank.book()
+    b.count()
+    b.count_other()
+}
