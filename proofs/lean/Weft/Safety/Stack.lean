@@ -208,16 +208,32 @@ has one task. -/
 def NoSpawnE (env : Env) : Prop :=
   ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoSpawnTerm bd
 
+/-- The second form of a call of `sleep` in a clause (U5g.7 part 3): the call ends the
+entry block `b` (block 0), whose statements are `Live` statements of locals that are not
+the continuation local, its arguments are constants, and its pad starts with
+`UnwindKont` of the continuation local. A timeout that fires while the clause sleeps runs
+the pad, and the pad drops the fresh continuation. -/
+def SleepPad (bd : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Prop :=
+  b = bd.entry ∧ bd.entry = 0 ∧
+    (∀ (j : Nat) (hj : j < blk.stmts.size), ∃ l, blk.stmts[j].kind = .Live l ∧
+      ∀ t, bd.kont ≠ some (l, t)) ∧
+    (∀ o ∈ args.toList, ∃ c, o = .Const c) ∧
+    ∃ (p : BlockId) (pblk : Block) (st : Stmt) (kl : LocalId) (t : Bool),
+      blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧ pblk.stmts[0]? = some st ∧
+      st.kind = .UnwindKont kl ∧ bd.kont = some (kl, t)
+
 /-- Block `b` of clause body `bd` calls `sleep` and goes on at a block `nn` after it in
-`P` (U5g.7 part 2). The block has no pad, and each local of the body is a local that the
+`P` (U5g.7 part 2). The block has no pad and each local of the body is a local that the
 unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
-frame (`DropG`). The program has one task (`NoSpawnE`). -/
+frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). The program has one task
+(`NoSpawnE`). -/
 def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
     (b : BlockId) (blk : Block) : Prop :=
   ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
-    blk.term.kind.unwindSucc = none ∧ ia[b]? = some (some i0) ∧
+    ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ SleepPad bd b blk args) ∧
+    ia[b]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
-    b < nn ∧ P nn ∧ (∀ l, unwL tys bd l = true) ∧ NoSpawnE env
+    b < nn ∧ P nn ∧ NoSpawnE env
 
 theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
     {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by
@@ -1136,6 +1152,13 @@ def LivePre (bd : Body) (f : Frame) : Prop :=
   f.block = bd.entry ∧ bd.entry = 0 ∧ ∀ blk, bd.blocks[f.block]? = some blk →
     ∀ (j : Nat) (hj : j < blk.stmts.size), j < f.stmt →
       ∃ l, blk.stmts[j].kind = .Live l ∧ ∀ t, bd.kont ≠ some (l, t)
+
+/-- The cell of the continuation local of body `bd` in frame `f` holds each fresh
+continuation (U5g.7 part 3). -/
+def KontFresh (bd : Body) (s : State) (f : Frame) : Prop :=
+  ∃ (kl : LocalId) (t : Bool) (a : Addr), bd.kont = some (kl, t) ∧ f.cells[kl]? = some (some a) ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh →
+      s.heap[a]? = some (some (.kont k))
 
 /-- The stack while a clause runs with a fresh continuation (M9 step B.2). The top
 frame `f` is the frame of the clause, at a block of its body before the `resume`

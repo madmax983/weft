@@ -1030,13 +1030,98 @@ theorem allUnwLB_sound {tys : Tys} {bd : Body} (h : allUnwLB tys bd = true) :
   · exact h l hl
   · exact unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl)))
 
-/-- The check of `SleepPre` without the next block (U5g.7 part 2): block `b` calls
-`sleep`, it has no pad, each local is `unwL`, and no body spawns. -/
+/-- The statements of block `blk` are `Live` statements of locals that are not the
+continuation local. -/
+def liveOnlyB (cb : Body) (blk : Block) : Bool :=
+  blk.stmts.all fun st => match st.kind with
+    | .Live l => match cb.kont with
+      | some (kl, _) => kl != l
+      | none => true
+    | _ => false
+
+theorem liveOnlyB_sound {cb : Body} {blk : Block} (h : liveOnlyB cb blk = true) :
+    ∀ (j : Nat) (hj : j < blk.stmts.size), ∃ l, blk.stmts[j].kind = .Live l ∧
+      ∀ t, cb.kont ≠ some (l, t) := by
+  intro j hj
+  unfold liveOnlyB at h
+  rw [Array.all_eq_true] at h
+  have h1 := h j hj
+  split at h1
+  · rename_i l hl
+    refine ⟨l, hl, fun t e => ?_⟩
+    rw [e] at h1
+    simp at h1
+  · cases h1
+
+/-- The arguments are constants. -/
+def constArgsB (args : Array Operand) : Bool :=
+  args.toList.all fun o => match o with
+    | .Const _ => true
+    | _ => false
+
+theorem constArgsB_sound {args : Array Operand} (h : constArgsB args = true) :
+    ∀ o ∈ args.toList, ∃ c, o = .Const c := by
+  intro o ho
+  unfold constArgsB at h
+  rw [List.all_eq_true] at h
+  have h1 := h o ho
+  split at h1
+  · exact ⟨_, rfl⟩
+  · cases h1
+
+/-- The pad of block `blk` starts with `UnwindKont` of the continuation local. -/
+def padKB (cb : Body) (blk : Block) : Bool :=
+  match blk.term.kind.unwindSucc with
+  | some p => match cb.blocks[p]? with
+    | some pblk => match pblk.stmts[0]? with
+      | some st => match st.kind, cb.kont with
+        | .UnwindKont kl, some (kl', _) => kl == kl'
+        | _, _ => false
+      | none => false
+    | none => false
+  | none => false
+
+theorem padKB_sound {cb : Body} {blk : Block} (h : padKB cb blk = true) :
+    ∃ (p : BlockId) (pblk : Block) (st : Stmt) (kl : LocalId) (t : Bool),
+      blk.term.kind.unwindSucc = some p ∧ cb.blocks[p]? = some pblk ∧ pblk.stmts[0]? = some st ∧
+      st.kind = .UnwindKont kl ∧ cb.kont = some (kl, t) := by
+  unfold padKB at h
+  split at h
+  · rename_i p hp
+    split at h
+    · rename_i pblk hpb
+      split at h
+      · rename_i st hst
+        split at h
+        · rename_i kl kl' t hk hkt
+          simp only [beq_iff_eq] at h
+          subst h
+          exact ⟨p, pblk, st, kl, t, hp, hpb, hst, hk, hkt⟩
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- The check of `SleepPad` (U5g.7 part 3). -/
+def sleepPadB (cb : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Bool :=
+  decide (b = cb.entry) && decide (cb.entry = 0) && liveOnlyB cb blk && constArgsB args &&
+    padKB cb blk
+
+theorem sleepPadB_sound {cb : Body} {b : BlockId} {blk : Block} {args : Array Operand}
+    (h : sleepPadB cb b blk args = true) : SleepPad cb b blk args := by
+  simp only [sleepPadB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  exact ⟨h1, h2, liveOnlyB_sound h3, constArgsB_sound h4, padKB_sound h5⟩
+
+/-- The check of `SleepPre` without the next block (U5g.7 parts 2 and 3): block `b` calls
+`sleep`, it has no pad and each local is `unwL`, or it has the pad of `SleepPad`, and no
+body spawns. -/
 def sleepPreB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (b : BlockId) (blk : Block) :
     Bool :=
   match blk.term.kind with
   | .Call (.Fn fn _) args dest _ (some nn) _ =>
-    blk.term.kind.unwindSucc.isNone && allUnwLB tys cb && noSpawnEB env &&
+    (blk.term.kind.unwindSucc.isNone && allUnwLB tys cb || sleepPadB cb b blk args) &&
+    noSpawnEB env &&
     (match ia[b]?, env.prog.fns[fn]? with
       | some (some i0), some d =>
         d.body.isNone && sleepB env tys cb (i0.run (stmtsInit blk blk.stmts.size)) d args dest (some nn)
@@ -1051,13 +1136,18 @@ theorem sleepPreB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {P : 
     SleepPre env tys cb ia P b blk := by
   unfold sleepPreB at h
   rw [hk] at h
-  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨hu, hl⟩, hns⟩, h⟩ := h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨hu, hns⟩, h⟩ := h
+  have hpad : (blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys cb l = true) ∨
+      SleepPad cb b blk args := by
+    rcases hu with ⟨hu, hl⟩ | hu
+    · exact .inl ⟨by rw [hk]; exact hu, allUnwLB_sound hl⟩
+    · exact .inr (sleepPadB_sound hu)
   split at h
   · rename_i i0 d hi hd
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
-    exact ⟨fn, ty, args, dest, caps, nn, u, i0, hk, by rw [hk]; exact hu, hi,
-      sleepB_sound h.2 hd h.1, hlt, hP, allUnwLB_sound hl, noSpawnEB_sound hns⟩
+    exact ⟨fn, ty, args, dest, caps, nn, u, i0, hk, hpad, hi,
+      sleepB_sound h.2 hd h.1, hlt, hP, noSpawnEB_sound hns⟩
   · cases h
 
 /-- The check of one block `b` of `PreRes` for the set `R`. -/
