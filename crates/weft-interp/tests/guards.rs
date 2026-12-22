@@ -60,7 +60,7 @@ fn guards_on_values() {
     fault("fn main() { let z = 0\n print(5 % z) }", "division by zero");
     fault(
         "fn main() { print(2 - 3 + -9223372036854775807 - 9) }",
-        "overflow",
+        "integer underflow",
     );
 }
 
