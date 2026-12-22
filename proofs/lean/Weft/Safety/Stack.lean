@@ -1124,7 +1124,21 @@ theorem NoFresh.frames {s : State} (h : NoFresh s) : contFrames s = [] := by
   refine List.flatMap_eq_nil_iff.mpr fun r hr => ?_
   obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
   rw [Array.getElem_toList] at e
-  exact (h k r (by rw [← e]; exact Array.getElem?_eq_getElem _)).2.1
+  have h1 := (h k r (by rw [← e]; exact Array.getElem?_eq_getElem _)).1
+  unfold freshFr
+  cases e' : r.st with
+  | fresh => exact absurd e' h1
+  | _ => rfl
+
+/-- With `NoFresh`, no continuation holds a template (stage MM, first part). -/
+theorem NoFresh.templ {s : State} (h : NoFresh s) : templFrames s = [] := by
+  unfold templFrames
+  refine List.flatMap_eq_nil_iff.mpr fun r hr => ?_
+  obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
+  rw [Array.getElem_toList] at e
+  have h2 := (h k r (by rw [← e]; exact Array.getElem?_eq_getElem _)).2.1
+  unfold templFr
+  cases r.st <;> simp [h2]
 
 /-- Frame `g` (with the frames `fs` below it) waits at a `perform` in a fresh
 continuation (M9 step B.2). A `resume` gives it a value of the shape `vk` in local `l`,
@@ -2099,8 +2113,9 @@ A step of the current task reads and writes only cells of its own stack, buffers
 its cells and new addresses. The frames of the other tasks are like the frames below
 the top frame: their cells keep their values. -/
 
-/-- The frames of the other tasks: their cells are addresses of the heap, and no frame
-of the stack or of a continuation has one of them. -/
+/-- The frames of the other tasks and the templates of the `multi` continuations (stage
+MM): their cells are addresses of the heap, and no frame of the stack or of a fresh
+continuation has one of them. -/
 def Others (s : State) : Prop :=
   ∀ w ∈ taskFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
     a < s.heap.size ∧ ∀ w' ∈ s.frames ++ contFrames s, ∀ l' : LocalId, w'.cellOf l' ≠ some a
@@ -2124,7 +2139,8 @@ that is done stays done. -/
 def BgKeep (s s' : State) : Prop :=
   (∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true) ∧
   s.conts.size ≤ s'.conts.size ∧ s.nextId ≤ s'.nextId ∧
-  (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s' ∧ s.sims.size ≤ s'.sims.size
+  (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s' ∧ s.sims.size ≤ s'.sims.size ∧
+  templFrames s' = templFrames s
 
 /-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
 def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs
@@ -2489,7 +2505,7 @@ theorem bgKeep_of_calmP {s s' : State}
     (hkc : ∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true)
     (hcm : CalmP s s') : BgKeep s s' :=
   ⟨hkc, Nat.le_of_eq hcm.conts.size.symm, hcm.nextId, fun _ h => h.keep hcm.conts, hcm.scopesLe,
-    hcm.simsLe⟩
+    hcm.simsLe, hcm.conts.templ⟩
 
 theorem bgKeep_of_calm {s s' : State}
     (hkc : ∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true)
@@ -2501,7 +2517,7 @@ theorem bgKeep_of_footP {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr 
     (hO : ∀ b, O b → s.capture.getD b false = false) (hft : FootP f O s s') : BgKeep s s' :=
   ⟨foot_captureP hown hfr hO hft, Nat.le_of_eq hft.2.2.2.1.conts.size.symm,
     hft.2.2.2.1.nextId, fun _ h => h.keep hft.2.2.2.1.conts, hft.2.2.2.1.scopesLe,
-    hft.2.2.2.1.simsLe⟩
+    hft.2.2.2.1.simsLe, hft.2.2.2.1.conts.templ⟩
 
 theorem foot_capture {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr → Prop}
     (hown : OwnInv s) (hfr : s.frames = .code f :: ws)
@@ -4247,7 +4263,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hfr]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS, hcmZ⟩, hmf⟩
+    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templ⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -4546,7 +4562,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp [scopeState, allocState]
   have hcs : ContsSame s (scopeState s f ws ⟨l, #[]⟩ n sd cb scL) :=
     contsSame_of_eq hRc (by
-      have := taskFrames_of_view hRv
+      have := taskFrames_of_view hRv (templFrames_of_conts hRc)
       rw [this]; rfl)
   have hRx : (scopeState s f ws ⟨l, #[]⟩ n sd cb scL).expired = s.expired := by
     simp [scopeState, allocState]
@@ -4568,7 +4584,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
-        fun _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz])⟩,
+        fun _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz]), templFrames_of_conts hRc⟩,
       markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcs.frames (congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv)⟩
     · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
       exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
@@ -5074,6 +5090,19 @@ theorem run_resume_term (env : Env) (bd : Body) (s : State) (f : Frame) (ws : Li
 def resumeState (s : State) (k : Nat) (r : ContRec) : State :=
   { { s with conts := s.conts.set! k { r with st := .resumed, frames := [] } } with
     frames := r.frames ++ s.frames }
+
+/-- A `resume` of a fresh `once` continuation keeps the templates and the frames of the
+other tasks. -/
+theorem templFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    (hst : r.st = .fresh) : templFrames (resumeState s k r) = templFrames s :=
+  templFrames_eq_of_map (map_templFr_set _ _ _ fun x hx => by
+    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+
+theorem taskFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    (hst : r.st = .fresh) : taskFrames (resumeState s k r) = taskFrames s := by
+  unfold resumeState
+  rw [taskFrames_setFrames]
+  exact taskFrames_conts_set hk (by unfold templFr; rw [hst])
 
 theorem run_resume_fresh (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hm : r.multi = false) :
@@ -5725,7 +5754,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.set!_eq_setIfInBounds, Array.size_setIfInBounds]
     exact hcs2.size
   have h3cf : contFrames s3 = [] := hNF3.frames
-  have h3t : taskFrames s3 = taskFrames s := by rw [taskFrames_of_view h3sv, _hcm1.conts.2.2]
+  have h3t : taskFrames s3 = taskFrames s := by
+    rw [← hS3, taskFrames_resumeState hk'' hst'']; exact _hcm1.conts.2.2
   rw [hws] at h3fr
   -- The frames of `s3`, the cells of `s3`, and the frames of the old lists.
   have hK : ∀ a, Keeps s s1 a → Keeps s s3 a := fun a h => by
@@ -6019,7 +6049,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨othersKept_of_foot hfr hO hnotO hft (fun a _ ⟨w, hw, y, hy⟩ => ?_) (by rw [hli, h3lins]),
       fun w hw y a hy => ?_, ⟨fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
       Nat.le_trans hnid3 hcm.nextId, fun j hj => (hcd3 j hj).keep hcm.conts,
-      hsc3.trans hcm.scopesLe, Nat.le_trans hsz3 hcm.simsLe⟩, hmf⟩
+      hsc3.trans hcm.scopesLe, Nat.le_trans hsz3 hcm.simsLe,
+      hcm.conts.templ.trans (by rw [← hS3, templFrames_resumeState hk'' hst'']; exact _hcm1.conts.templ)⟩,
+      hmf⟩
 
     · have hba : b ≠ a := fun e => (hO w hw y a hy).2 (.code f0)
         (List.mem_append_right _ (by rw [hcf, hrf]; exact List.mem_cons_self ..)) l0

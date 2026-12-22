@@ -2839,21 +2839,22 @@ macro_rules
     | (refine ScopesKeep.trans (ScopesKeep.of_eqT ?_ ?_ (.of_eq ?_)) (Calm.scopesLe ‹_›) <;> (simp [storeCell, scopes_dropBufs, scopes_withTop, cur_dropBufs, cur_withTop, tasks_dropBufs, tasks_withTop, allocState, freeState]; done)))
 
 /-- The frames of the other tasks are read from the scheduler state (M10). -/
-theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s) :
-    taskFrames s' = taskFrames s := by
+theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s)
+    (ht : templFrames s' = templFrames s) : taskFrames s' = taskFrames s := by
   simp only [schedView, Prod.mk.injEq] at h
-  unfold taskFrames; rw [h.1, h.2.1]
+  unfold taskFrames otherTaskFrames; rw [h.1, h.2.1, ht]
 
-/-- A `Steady` step keeps the frames of the other tasks. -/
-theorem Steady.taskFrames {s s' : State} (h : Steady s s') : taskFrames s' = taskFrames s := by
+/-- A `Steady` step that keeps the templates keeps the frames of the other tasks. -/
+theorem Steady.taskFrames {s s' : State} (h : Steady s s') (ht : templFrames s' = templFrames s) :
+    taskFrames s' = taskFrames s := by
   obtain ⟨h1, h2, -⟩ := h.view
-  unfold Weft.Safety.taskFrames; rw [h1, h2]
+  unfold Weft.Safety.taskFrames otherTaskFrames; rw [h1, h2, ht]
 
 /-- A state change that keeps the scheduler state and the flow. -/
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)
     (hc : s'.conts = s.conts := by first | rfl | simp_all [conts_withTop])
     (hn : s.nextId ≤ s'.nextId := by nid_le) :
-    Calm s s' := ⟨h, hf, contsSame_of_eq hc (taskFrames_of_view h), hn⟩
+    Calm s s' := ⟨h, hf, contsSame_of_eq hc (taskFrames_of_view h (templFrames_of_conts hc)), hn⟩
 
 theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 :=
   ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h1.2.2.1.trans h2.2.2.1, Nat.le_trans h1.2.2.2 h2.2.2.2⟩

@@ -440,7 +440,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     intro msg
     refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _⟩, ?_⟩
+        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _, rfl⟩, ?_⟩
     · rw [List.append_nil]
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha
@@ -619,7 +619,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_append.mp hw with hw | hw
       · exact List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
       · exact List.mem_append_right _ hw
-    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 (taskFrames_of_view hcm.1)
+    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 hcm.conts.2.2
     have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
     have hS : Steady s s2 := hcm.steady
     refine safe_bind _ _ s2 _ (fun st s' => s' = s2 ∧ st = s2) ⟨rfl, rfl⟩ ?_

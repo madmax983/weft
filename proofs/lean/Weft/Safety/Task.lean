@@ -477,7 +477,7 @@ theorem wakeOk_done {s : State} (h : NoBlocked s) (r : TaskRes) : WakeOk (doneSt
 
 /-- The parts of the scheduler state that the end of a task keeps. -/
 def endView (s : State) :=
-  (s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
+  (s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired, s.conts)
 
 /-- The task ended (M10 part 3): the running task is done with result `r` and has no
 frame (the state `D`), then `wakeWaiters` woke the tasks of `readyList D`, and the flow is
@@ -498,9 +498,9 @@ def EndKeep (s s' : State) : Prop :=
   OthersKept s s' ∧ BgKeep s s' ∧ OwnInv s' ∧ s'.kept.size ≤ s'.heap.size ∧ NoFresh s'
 
 /-- `taskFrames` reads only the task records and the running task. -/
-theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur) :
-    taskFrames s' = taskFrames s := by
-  unfold taskFrames; rw [ht, hc]
+theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur)
+    (hm : templFrames s' = templFrames s) : taskFrames s' = taskFrames s := by
+  unfold taskFrames otherTaskFrames; rw [ht, hc, hm]
 
 /-- The facts of a task end that the stack proof reads. -/
 theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -519,15 +519,15 @@ theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
     · rfl
   have h1 : taskFrames { s3 with flow := .done } = taskFrames D := by
     show taskFrames s3 = _
-    unfold taskFrames
-    rw [e.size, e.cur]
-    congr 1
+    unfold taskFrames otherTaskFrames
+    rw [e.size, e.cur, templFrames_of_conts e.conts]
+    congr 2
     funext i
     split
     · rfl
     · rw [e.tf i]
-  rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1,
-    taskFrames_modify_cur]
+  rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1
+    (templFrames_of_conts hDv.2.2.2.2.2.2.2.2), taskFrames_modify_cur]
 
 /-- The end of the task does not change the number of simulations (stage S). -/
 theorem Ended.simsz {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -578,7 +578,8 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   · obtain ⟨r0, hr0, h1, h2, h3⟩ := hbg.2.2.2.1 j hj
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2, h3⟩
   · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
-      by rw [hE.simsz]; exact hbg.2.2.2.2.2⟩
+      by rw [hE.simsz]; exact hbg.2.2.2.2.2.1,
+      (templFrames_of_conts hct).trans hbg.2.2.2.2.2.2⟩
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [hli]; done) | (apply linsUp_of_eq; rw [hli]; rfl) | (rw [hli]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
@@ -734,9 +735,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (calm_endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).1
   have ht2 : s2.tasks = s.tasks := congrArg (·.1) hv2
   have hc2 : s2.cur = s.cur := congrArg (·.2.1) hv2
+  have hPct : s2.conts = s.conts := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).conts = _
+    rw [endState_eq]; rfl
   have he2 : endView s2 = endView s := by
     simp only [schedView, Prod.mk.injEq] at hv2
-    simp only [endView, hv2]
+    simp only [endView, hv2, hPct]
   -- The cells of the other tasks are not cells of the frame and not its buffers.
   have hnc : contFrames s = [] := hnf.frames
   have hnfR : ∀ w ∈ taskFrames s, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
@@ -776,9 +780,6 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPl : s2.lins = s.lins := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).lins = _
     rw [lins_endState]; rfl
-  have hPct : s2.conts = s.conts := by
-    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).conts = _
-    rw [endState_eq]; rfl
   have hPn : s2.nextId = s.nextId := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).nextId = _
     rw [endState_eq]; rfl
@@ -824,7 +825,8 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm])⟩
+      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm]),
+      templFrames_of_conts hPct⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -852,7 +854,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
   have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
     ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _,
-      Nat.le_refl _⟩
+      Nat.le_refl _, rfl⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>

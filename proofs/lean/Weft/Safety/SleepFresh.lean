@@ -639,6 +639,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hV0l : V0.lins = W.lins := hSl
   have hV0t : taskFrames V0 = taskFrames W := by
     show taskFrames (inlK S' k r _) = _
+    rw [taskFrames_inlK hk' hrst]
     subst hS'; rfl
   have hV0c : ∀ j, j ≠ k → V0.conts[j]? = W.conts[j]? := fun j e => by
     show (inlK S' k r _).conts[j]? = _
@@ -838,7 +839,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact ⟨w, List.mem_append_right _ hw, l', ha⟩
   · refine ⟨fun a hca => ⟨keeps_of_eq (by rw [hSh]), by rw [hScp]; exact hca⟩,
       Nat.le_of_eq (by rw [hSc]), Nat.le_of_eq hLn.symm, fun j hj => ?_, hStill.scopesLe,
-      Nat.le_of_eq (by rw [hS'])⟩
+      Nat.le_of_eq (by rw [hS']), templFrames_of_conts hSc⟩
     obtain ⟨r', hr', h1, h2, h3⟩ := hj
     exact ⟨r', by rw [hSc]; exact hr', h1, h2, h3⟩
   · exact hmL

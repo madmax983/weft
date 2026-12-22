@@ -233,7 +233,10 @@ def dropCont (s : State) (k : Nat) (r : ContRec) : State :=
 /-- The end of a clause keeps the continuations up to `ContsSame`. -/
 theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st ≠ .fresh) : ContsSame s (dropCont s k r) := by
-  refine ⟨by simp [dropCont], fun j q hq => ?_, rfl⟩
+  refine ⟨by simp [dropCont], fun j q hq => ?_, taskFrames_conts_set hr (by
+    unfold templFr; cases e : r.st with
+    | fresh => exact absurd e hst
+    | _ => rfl)⟩
   by_cases e : j = k
   · subst e
     rw [hr] at hq; cases hq

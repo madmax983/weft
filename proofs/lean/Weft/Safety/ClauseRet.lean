@@ -147,6 +147,27 @@ theorem dropConts_get (c : Array ContRec) (k : Nat) (r : ContRec) (j : Nat) :
   · subst e; by_cases h : k < c.size <;> simp [h]
   · simp [e]
 
+/-- The drop of the fresh continuation `k` keeps the templates and the frames of the
+other tasks. -/
+theorem map_templFr_dropConts {c : Array ContRec} {k : Nat} {r : ContRec}
+    (hr : c[k]? = some r) (hst : r.st = .fresh) :
+    (dropConts c k r).toList.map templFr = c.toList.map templFr := by
+  unfold dropConts
+  rw [map_templFr_set _ _ _ fun x hx => ?_, map_templFr_set _ _ _ fun x hx => ?_]
+  · rw [hr] at hx; cases hx; unfold templFr; rw [hst]
+  · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+      (lt_of_getElem? hr)] at hx
+    cases hx; unfold templFr; rw [hst]
+
+theorem templFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : templFrames s' = templFrames s :=
+  templFrames_eq_of_map (by rw [hc]; exact map_templFr_dropConts hr hst)
+
+theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) (ht : s'.tasks = s.tasks)
+    (hcur : s'.cur = s.cur) : taskFrames s' = taskFrames s :=
+  taskFrames_eq_of_map ht hcur (by rw [hc]; exact map_templFr_dropConts hr hst)
+
 /-- After the drop of the fresh continuation `k`, no continuation is fresh or holds
 frames. -/
 theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec} (hm : r.multi = false)
@@ -268,6 +289,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   let W := r.frames ++ .code g :: fs
   let S1 : State := { storeCell s a .moved with conts := dropConts s.conts k r }
   have hnf1 : NoFresh S1 := noFresh_dropConts hrm hoth rfl
+  have htS1 : taskFrames S1 = taskFrames s :=
+    taskFrames_dropConts (s' := S1) hk hrst rfl rfl rfl
   have hd2 : List.Pairwise Disj (.code f :: W) := by
     rw [hcf] at hd
     exact hd.sublist (List.Sublist.cons_cons _ (List.Sublist.cons _ (List.Sublist.refl _)))
@@ -299,7 +322,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact List.mem_append_right _ (by rw [hcf]; exact hw)
     · exact List.mem_append_left _ (by rw [hfr]; simp_all)
   have hFU1 : FramesU env S1 (.code f :: W) := by
-    refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) rfl
+    refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) htS1
       (Nat.le_of_eq (storeCell_size _ _ _).symm), ?_⟩
     · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (linsUp_of_eq rfl)
         (Nat.le_of_eq (dropConts_size _ _ _).symm)
@@ -309,8 +332,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_append.mp hw with hw | hw
         · exact .inr ⟨w, park_of_cont (by show w ∈ contFrames s; rw [hcf]; exact hw), l', hl'⟩
         · exact .inl ⟨w, by show _ ∈ s.frames; rw [hfr]; simp_all, l', hl'⟩
-      · have hw' : w ∈ contFrames S1 ++ taskFrames s := hw
-        rw [hnf1.frames, List.nil_append] at hw'
+      · have hw' : w ∈ contFrames S1 ++ taskFrames S1 := hw
+        rw [hnf1.frames, List.nil_append, htS1] at hw'
         exact .inr ⟨w, List.mem_append_right _ hw', l', hl'⟩
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
@@ -365,9 +388,12 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hs'r : RootOf s' = RootOf s := by
     rw [← hs']; show RootOf (endState _ _) = _; unfold RootOf; rw [endState_eq]; rfl
   have hs't : taskFrames s' = taskFrames s := by
-    rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
+    rw [← hs']
+    refine (taskFrames_dropConts (s := popState (storeCell s a .moved) bd f (.code g :: fs))
+      (s' := freshDrop (popState (storeCell s a .moved) bd f (.code g :: fs)) k r g fs v) (k := k) (r := r) (by rw [popState, endState_eq]; exact hk) hrst rfl rfl rfl).trans ?_
+    rw [taskFrames_popState]; rfl
   have hFU : FramesU env s' W :=
-    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't
+    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c (hs't.trans htS1.symm)
   obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1 he
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw
@@ -436,8 +462,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [e]; exact hx
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz⟩,
-      hmf⟩
+      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz,
+        templFrames_dropConts hk hrst hs'c⟩, hmf⟩
     rotate_right
     · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
       unfold ClauseDone
@@ -450,7 +476,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨_, rfl, by simp, rfl, hm'⟩
       · simp only [e, false_and, ↓reduceIte]
         exact ⟨r', hr', hst', hfr', hm'⟩
-    · rw [hs'h, keep_endState_ot bd hFU1 w hw l' x hx]
+    · rw [hs'h, keep_endState_ot bd hFU1 w (by rw [htS1]; exact hw) l' x hx]
       exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
         (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret
         ((cellOf_code f bd.ret x).mpr (e ▸ ha))

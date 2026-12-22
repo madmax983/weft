@@ -1551,6 +1551,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
       rfl, rfl, restLins_eq rfl, contsSame_dropCont (s := { s with frames := .unwind more [] af true [] :: Y })
         hk hr.1, rfl, rfl, fun _ _ _ _ _ => rfl⟩
     refine framesU_conts (framesU_tail h1) rfl rfl rfl rfl (noFresh_drop h1.nf hk) ?_
+      (taskFrames_conts_set (s := { s with frames := Y }) hk (templFr_drop hr.1))
     intro j r' hj
     show ∃ r'', (s.conts.set! k { r with st := .dropped })[j]? = some r''
     simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
@@ -1729,7 +1730,7 @@ theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s')
   ⟨fun a ha => ⟨keeps_of_eq (h.2.1 a ha), by rw [h.2.2.2.1]; exact ha⟩,
     Nat.le_of_eq h.2.2.2.2.2.1.size.symm, Nat.le_of_eq h.2.2.2.2.2.2.1.symm,
     fun _ hj => hj.keep h.2.2.2.2.2.1, hst.scopesLe,
-    hst.simsLe⟩
+    hst.simsLe, h.2.2.2.2.2.1.templ⟩
 
 /-- In an unwinding the cells of the other tasks are addresses of the heap and no cells
 of the frames of the stack. -/

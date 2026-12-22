@@ -106,7 +106,7 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact sleepInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
-    (by simpa [swState] using hbg.2.2.2.2.2)
+    (by simpa [swState] using hbg.2.2.2.2.2.1)
 
 /-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
 no scope, it has no result (it runs, or a `join` took the result), or its result is a value
@@ -356,7 +356,7 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun w hw => .inl (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => (hh w (List.mem_cons_of_mem _ hw) l a ha).2.2) hbg.2.1 hbg.2.2.1
     hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i) (fun h => h.of_eq hro)
-    (by simpa [atG, swState] using hbg.2.2.2.2.2)
+    (by simpa [atG, swState] using hbg.2.2.2.2.2.1)
 
 
 /-- The wake value of a sleeper that is ready (U5b.2c): the unit of its timer, or no value
@@ -547,7 +547,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   have htm : (s'.tasks[j]?).map (·.frames) = (s.tasks[j]?).map (·.frames) := by rw [htk]
   have hfr : (swState s' j).frames = (swState s j).frames := by
     rw [swState_frames _ hj', swState_frames _ hj, htm]
-  refine ⟨t, htk.trans ht, hok.mono hbg.2.2.2.2.2, ?_⟩
+  refine ⟨t, htk.trans ht, hok.mono hbg.2.2.2.2.2.1, ?_⟩
   rw [hv] at hst; rw [hv']
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4⟩
@@ -627,8 +627,9 @@ theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
 tasks. -/
 theorem taskFrames_modify_cur (s : State) (g : Weft.Sem.Task → Weft.Sem.Task) :
     taskFrames { s with tasks := s.tasks.modify s.cur g } = taskFrames s := by
-  unfold taskFrames
+  unfold taskFrames otherTaskFrames
   simp only [Array.size_modify]
+  congr 1
   congr 1
   funext i
   by_cases e : i = s.cur

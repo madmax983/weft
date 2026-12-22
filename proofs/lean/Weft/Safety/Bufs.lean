@@ -860,9 +860,33 @@ theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
 /-- The depth to which the buffers of the value of a cell are counted. -/
 def treeDepth : Nat := 2 * flatDepth + 2
 
-/-- The frames of the continuations of `s` (M9): a fresh continuation holds the frames
-of a performer until a `resume` puts them back on the stack. -/
-def contFrames (s : State) : List SFrame := s.conts.toList.flatMap (·.frames)
+/-- The frames of a fresh continuation record, or none. -/
+def freshFr (r : ContRec) : List SFrame := match r.st with
+  | .fresh => r.frames
+  | _ => []
+
+/-- The frames of a continuation record that is not fresh (the template of a `multi`
+continuation, stage MM), or none. -/
+def templFr (r : ContRec) : List SFrame := match r.st with
+  | .fresh => []
+  | _ => r.frames
+
+/-- The frames of the fresh continuations of `s` (M9): a fresh continuation holds the
+frames of a performer until a `resume` puts them back on the stack. -/
+def contFrames (s : State) : List SFrame := s.conts.toList.flatMap freshFr
+
+/-- The frames of the continuations of `s` that are not fresh (stage MM): a resumed
+`multi` continuation keeps its frames as a template, and each `resume` copies them.
+They do not run, as the frames of another task. -/
+def templFrames (s : State) : List SFrame := s.conts.toList.flatMap templFr
+
+theorem templFrames_of_conts {s s' : State} (h : s'.conts = s.conts) :
+    templFrames s' = templFrames s := by
+  unfold templFrames; rw [h]
+
+theorem contFrames_of_conts {s s' : State} (h : s'.conts = s.conts) :
+    contFrames s' = contFrames s := by
+  unfold contFrames; rw [h]
 
 /-- A frame, after the frames of an unwinding (U5b.2a). -/
 def flatW : SFrame → List SFrame
@@ -908,12 +932,17 @@ theorem flatU_of_noUnwind {ws : List SFrame} (h : ∀ w ∈ ws, isUnwind w = fal
 
 @[simp] theorem flatU_nil : flatU [] = [] := rfl
 
-/-- The frames of the tasks that do not run (M10 part 2). The `frames` field of the
-current task is stale while it runs, so it is not in the list. The frames that an
-unwinding holds are in the list (`flatU`, U5b.2a). -/
-def taskFrames (s : State) : List SFrame :=
+/-- The frames of the tasks that do not run, but the current task (M10 part 2). -/
+def otherTaskFrames (s : State) : List SFrame :=
   (List.range s.tasks.size).flatMap fun i =>
     if i = s.cur then [] else flatU (((s.tasks[i]?).map (·.frames)).getD [])
+
+/-- The frames of the tasks that do not run (M10 part 2). The `frames` field of the
+current task is stale while it runs, so it is not in the list. The frames that an
+unwinding holds are in the list (`flatU`, U5b.2a). The templates of the `multi`
+continuations are in the list too (stage MM): they do not run, and a step keeps their
+cells as it keeps the cells of another task. -/
+def taskFrames (s : State) : List SFrame := otherTaskFrames s ++ templFrames s
 
 @[simp] theorem taskFrames_setFrames (s : State) (w : List SFrame) :
     taskFrames { s with frames := w } = taskFrames s := rfl
@@ -930,19 +959,58 @@ macro_rules
     | (simp only [taskFrames_withTop]; done)
     | simp_all [taskFrames_withTop])
 
+/-- A change of one continuation record that keeps the list of its frames as a template
+keeps the templates. -/
+theorem map_templFr_set (c : Array ContRec) (k : Nat) (r' : ContRec)
+    (h : ∀ x, c[k]? = some x → templFr r' = templFr x) :
+    (c.set! k r').toList.map templFr = c.toList.map templFr := by
+  apply List.ext_getElem
+  · simp
+  · intro j h1 h2
+    simp only [List.getElem_map, Array.getElem_toList, Array.set!_eq_setIfInBounds]
+    have hj : j < c.size := by simpa using h2
+    by_cases ej : j = k
+    · subst ej
+      rw [Array.getElem_setIfInBounds_self]
+      exact h _ (Array.getElem?_eq_getElem hj)
+    · rw [Array.getElem_setIfInBounds_ne hj (Ne.symm ej)]
+
+theorem templFrames_eq_of_map {s s' : State}
+    (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) :
+    templFrames s' = templFrames s := by
+  unfold templFrames; simp only [List.flatMap_def, h]
+
+theorem taskFrames_eq_of_map {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur)
+    (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) :
+    taskFrames s' = taskFrames s := by
+  unfold taskFrames otherTaskFrames; rw [ht, hc, templFrames_eq_of_map h]
+
+theorem templFr_drop {r : ContRec} (hst : r.st ≠ .fresh) :
+    templFr { r with st := .dropped } = templFr r := by
+  unfold templFr
+  cases e : r.st with
+  | fresh => exact absurd e hst
+  | _ => rfl
+
+theorem taskFrames_conts_set {s : State} {k : Nat} {r r' : ContRec} (hr : s.conts[k]? = some r)
+    (h : templFr r' = templFr r) :
+    taskFrames { s with conts := s.conts.set! k r' } = taskFrames s :=
+  taskFrames_eq_of_map rfl rfl (map_templFr_set _ _ _ fun x hx => by
+    rw [hr] at hx; cases hx; exact h)
+
 /-- The frames that do not run now: the frames of the continuations and of the other
 tasks. -/
 def parkFrames (s : State) : List SFrame := contFrames s ++ taskFrames s
 
 /-- With one task at index 0, which runs, no other task holds frames. -/
 theorem taskFrames_size_one {s : State} (h : s.tasks.size = 1) (hc : s.cur = 0) :
-    taskFrames s = [] := by
-  unfold taskFrames; rw [h, hc]; rfl
+    taskFrames s = templFrames s := by
+  unfold taskFrames otherTaskFrames; rw [h, hc]; rfl
 
 /-- With one task, which runs, no other task holds frames. -/
 theorem taskFrames_one {s : State} {t : Weft.Sem.Task} (h : s.tasks = #[t]) (hc : s.cur = 0) :
-    taskFrames s = [] := by
-  unfold taskFrames; rw [h, hc]; rfl
+    taskFrames s = templFrames s := by
+  unfold taskFrames otherTaskFrames; rw [h, hc]; rfl
 
 theorem park_of_cont {s : State} {w : SFrame} (h : w ∈ contFrames s) : w ∈ parkFrames s :=
   List.mem_append_left _ h
@@ -996,21 +1064,41 @@ theorem ContsSame.eq_right {s s1 s' : State} (h : ContsSame s s1) (e : s'.conts 
 
 theorem ContsSame.size {s s' : State} (h : ContsSame s s') : s'.conts.size = s.conts.size := h.1
 
+/-- `ContSame` keeps the frames of a fresh record and the frames of a record that is
+not fresh. -/
+theorem ContSame.fr {r r' : ContRec} (h : ContSame r r') : freshFr r' = freshFr r ∧
+    templFr r' = templFr r := by
+  obtain ⟨e1, -, e3⟩ := h
+  unfold freshFr templFr
+  rcases e3 with e | ⟨hn, e⟩
+  · rw [e, e1]; exact ⟨rfl, rfl⟩
+  · rw [e, e1]
+    cases h : r.st with
+    | fresh => exact absurd h hn
+    | _ => exact ⟨rfl, rfl⟩
+
+theorem ContsSame.map {s s' : State} (h : ContsSame s s') (F : ContRec → List SFrame)
+    (hF : ∀ r r', ContSame r r' → F r' = F r) :
+    s'.conts.toList.map F = s.conts.toList.map F := by
+  apply List.ext_getElem
+  · simpa using h.1
+  · intro k h1 h2
+    simp only [List.getElem_map, Array.getElem_toList]
+    have hk : k < s.conts.size := by simpa using h2
+    obtain ⟨r', hr', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
+    rw [Array.getElem?_eq_getElem (by simpa using h1)] at hr'
+    cases hr'
+    exact hF _ _ hs
+
 /-- States with the same continuations up to `ContsSame` have the same continuation
 frames. -/
 theorem ContsSame.frames {s s' : State} (h : ContsSame s s') : contFrames s' = contFrames s := by
   unfold contFrames
-  have hm : s'.conts.toList.map (·.frames) = s.conts.toList.map (·.frames) := by
-    apply List.ext_getElem
-    · simpa using h.1
-    · intro k h1 h2
-      simp only [List.getElem_map, Array.getElem_toList]
-      have hk : k < s.conts.size := by simpa using h2
-      obtain ⟨r', hr', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
-      rw [Array.getElem?_eq_getElem (by simpa using h1)] at hr'
-      cases hr'
-      exact hs.1
-  simp only [List.flatMap_def, hm]
+  simp only [List.flatMap_def, h.map _ fun _ _ hs => hs.fr.1]
+
+theorem ContsSame.templ {s s' : State} (h : ContsSame s s') : templFrames s' = templFrames s := by
+  unfold templFrames
+  simp only [List.flatMap_def, h.map _ fun _ _ hs => hs.fr.2]
 
 /-- States with the same continuations and other tasks up to `ContsSame` have the same
 parked frames. -/

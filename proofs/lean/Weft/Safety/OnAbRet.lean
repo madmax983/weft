@@ -280,7 +280,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
       by rw [hPk], linKeepAt_of_eq hPl⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-        fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz⟩, ?_⟩
+        fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templFrames_of_conts hPct⟩, ?_⟩
     · rw [hncP, List.append_nil] at hw
       exact .inl ⟨w, by rw [hnc, List.append_nil]; exact hsubm w hw, l', hx⟩
     · refine markFrom_flat (fun w hw => .inr (.inr ?_)) (fun x hx => .inl (by rw [hPx]; exact hx))

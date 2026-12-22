@@ -37,10 +37,21 @@ theorem argCells_shape (cb : Body) (args : List Val) (s : State) :
       · exact ⟨h, st, k, c, rfl⟩
   exact this _ _
 
-theorem contFrames_push (t : State) (r : ContRec) (fs : List SFrame) :
+theorem contFrames_push (t : State) (r : ContRec) (fs : List SFrame) (hst : r.st = .fresh := by rfl) :
     contFrames { t with conts := t.conts.push r, frames := fs } = contFrames t ++ r.frames := by
   unfold contFrames
-  simp [Array.toList_push, List.flatMap_append]
+  simp [Array.toList_push, List.flatMap_append, freshFr, hst]
+
+/-- A `perform` pushes a fresh record: the templates and the other tasks stay. -/
+theorem templFrames_performState (t : State) (idx : Nat) :
+    templFrames (performState t idx) = templFrames t := by
+  unfold performState templFrames
+  simp [Array.toList_push, List.flatMap_append, templFr]
+
+theorem taskFrames_performState (t : State) (idx : Nat) :
+    taskFrames (performState t idx) = taskFrames t := by
+  unfold taskFrames
+  rw [templFrames_performState]; rfl
 
 /-- A cell after `performState` is a cell before it. -/
 theorem isCell_performState {t : State} {idx : Nat} {a : Addr}
@@ -49,11 +60,12 @@ theorem isCell_performState {t : State} {idx : Nat} {a : Addr}
   · exact .inl ⟨w, List.mem_of_mem_drop hw, l, hl⟩
   · rcases List.mem_append.mp hw with hw | hw
     · unfold performState at hw
-      rw [contFrames_push] at hw
+      rw [contFrames_push (hst := rfl)] at hw
       rcases List.mem_append.mp hw with hw | hw
       · exact .inr ⟨w, park_of_cont hw, l, hl⟩
       · exact .inl ⟨w, List.mem_of_mem_take hw, l, hl⟩
-    · exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
+    · rw [taskFrames_performState] at hw
+      exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
 
 /-- The rest of a `perform` of the effect `e`, after the arguments `vs`: the check that
 the mark of the capability `viaCap` (if the `perform` goes through a capability) is on the
@@ -837,8 +849,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       have h1 := hnc1
       unfold contFrames at h1 ⊢
       rw [hRc]
-      simp only [Array.toList_push, List.flatMap_append, h1, List.nil_append]
-      simp
+      simp [Array.toList_push, List.flatMap_append, h1, freshFr]
     have hRl : R.lins = s1.lins := E5.trans hSl
     have hk1 : k = s1.conts.size := by rw [← hk, ← hs2]
     have hsubW : ∀ w ∈ (Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs),
@@ -927,7 +938,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
-        hcdR, hscR, hszR⟩, hmf⟩
+        hcdR, hscR, hszR, (templFrames_push hRc rfl).trans _hcm1.conts.templ⟩, hmf⟩
       rw [hRf, hcfR] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -1203,8 +1214,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     have h1 := hnc
     unfold contFrames at h1 ⊢
     rw [hRc']
-    simp only [Array.toList_push, List.flatMap_append, h1, List.nil_append]
-    simp
+    simp [Array.toList_push, List.flatMap_append, h1, freshFr]
   have hRW : ∀ w ∈ R.frames ++ contFrames R, w = .code G ∨ w = .clause s.conts.size ∨
       w ∈ (SFrame.code gT :: (Q ++ SFrame.handle id' (plainClauses hd') o' ::
         SFrame.code g :: fs')) := by
@@ -1247,7 +1257,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
-      hcdR, hscR, hszR⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
+      hcdR, hscR, hszR, templFrames_push hRc' rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl⟩
     · rcases hRW w hw with rfl | rfl | hw'
@@ -1406,7 +1416,7 @@ values, `Others` holds after the step, and the background facts of their stacks
 keep (`BgKeep`). -/
 theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
-  ⟨h.1, hO.step' h.1 h.2.1 hs.taskFrames, h.2.2.1, h.2.2.2⟩
+  ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.2.2.2.2.2.2), h.2.2.1, h.2.2.2⟩
 
 /-- A `Return` to a timeout mark (U5a): the value goes through the mark to the frame
 that waits below it, and the timer of the mark goes (`tmDel`). -/

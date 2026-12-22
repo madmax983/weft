@@ -352,7 +352,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
       (by rw [hTl, hlS]), ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
         Nat.le_trans hcm1.nextId (by rw [hTn]; exact hcS.2.2.2), fun _ h => h.keep hcT,
-        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz⟩,
+        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz, hcT.templ⟩,
       markFrom_push3 hfr hTfr (by simp [noTm]) (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩
     intro w hw l' a ha
     rw [hTfr, hcT.frames] at hw

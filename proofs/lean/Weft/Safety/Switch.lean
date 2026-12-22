@@ -61,9 +61,9 @@ theorem swTasks_size (s : State) : (swTasks s).size = s.tasks.size := by
   simp [swTasks]
 
 /-- The frames of the tasks that do not run, by task. -/
-theorem mem_taskFrames {s : State} {w : SFrame} :
-    w ∈ taskFrames s ↔ ∃ j, j ≠ s.cur ∧ ∃ t, s.tasks[j]? = some t ∧ w ∈ flatU t.frames := by
-  unfold taskFrames
+theorem mem_otherTaskFrames {s : State} {w : SFrame} :
+    w ∈ otherTaskFrames s ↔ ∃ j, j ≠ s.cur ∧ ∃ t, s.tasks[j]? = some t ∧ w ∈ flatU t.frames := by
+  unfold otherTaskFrames
   simp only [List.mem_flatMap, List.mem_range]
   constructor
   · rintro ⟨j, -, hw⟩
@@ -76,10 +76,17 @@ theorem mem_taskFrames {s : State} {w : SFrame} :
   · rintro ⟨j, e, t, ht, hw⟩
     exact ⟨j, lt_of_getElem? ht, by simp [e, ht, hw]⟩
 
+/-- The frames of the other tasks, by task, and the templates (stage MM). -/
+theorem mem_taskFrames {s : State} {w : SFrame} :
+    w ∈ taskFrames s ↔ (∃ j, j ≠ s.cur ∧ ∃ t, s.tasks[j]? = some t ∧ w ∈ flatU t.frames) ∨
+      w ∈ templFrames s := by
+  unfold taskFrames
+  rw [List.mem_append, mem_otherTaskFrames]
+
 /-- The frames of task `i ≠ s.cur` are frames of the other tasks. -/
 theorem task_mem_taskFrames {s : State} {i : Nat} {t : Weft.Sem.Task} {w : SFrame}
     (hi : i ≠ s.cur) (ht : s.tasks[i]? = some t) (hw : w ∈ flatU t.frames) : w ∈ taskFrames s :=
-  mem_taskFrames.mpr ⟨i, hi, t, ht, hw⟩
+  mem_taskFrames.mpr (.inl ⟨i, hi, t, ht, hw⟩)
 
 /-- The stack of `swState s i` is the frame list of task `i`. -/
 theorem swState_frames (s : State) {i : Nat} (hi : i ≠ s.cur) :
@@ -94,9 +101,10 @@ theorem mem_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.si
     {w : SFrame} : w ∈ flatU (swState s i).frames ++ parkFrames (swState s i) ↔
       w ∈ flatU s.frames ++ parkFrames s := by
   have hcf : contFrames (swState s i) = contFrames s := rfl
+  have htf : templFrames (swState s i) = templFrames s := rfl
   unfold parkFrames
   rw [hcf, swState_frames s hi]
-  simp only [List.mem_append, mem_taskFrames]
+  simp only [List.mem_append, mem_taskFrames, htf]
   have hsw : ∀ j, (swState s i).tasks[j]? =
       if s.cur = j then (s.tasks[j]?).map (fun x => { x with frames := s.frames }) else s.tasks[j]? :=
     swTasks_get s
@@ -104,25 +112,27 @@ theorem mem_sw {s : State} {i : Nat} (hi : i ≠ s.cur) (hc : s.cur < s.tasks.si
   rw [hcur]
   obtain ⟨tc, htc⟩ : ∃ t, s.tasks[s.cur]? = some t := ⟨_, Array.getElem?_eq_getElem hc⟩
   constructor
-  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩)
+  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩ | hw)
     · cases hti : s.tasks[i]? with
       | none => rw [hti] at hw; cases hw
-      | some t => rw [hti] at hw; exact .inr (.inr ⟨i, hi, t, hti, hw⟩)
+      | some t => rw [hti] at hw; exact .inr (.inr (.inl ⟨i, hi, t, hti, hw⟩))
     · exact .inr (.inl hw)
     · rw [hsw j] at ht
       by_cases e : s.cur = j
       · subst e
         simp only [↓reduceIte, htc, Option.map_some, Option.some.injEq] at ht
         subst ht; exact .inl hw
-      · simp only [e, ↓reduceIte] at ht; exact .inr (.inr ⟨j, Ne.symm e, t, ht, hw⟩)
-  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩)
-    · refine .inr (.inr ⟨s.cur, Ne.symm hi, { tc with frames := s.frames }, ?_, hw⟩)
+      · simp only [e, ↓reduceIte] at ht; exact .inr (.inr (.inl ⟨j, Ne.symm e, t, ht, hw⟩))
+    · exact .inr (.inr (.inr hw))
+  · rintro (hw | hw | ⟨j, hj, t, ht, hw⟩ | hw)
+    · refine .inr (.inr (.inl ⟨s.cur, Ne.symm hi, { tc with frames := s.frames }, ?_, hw⟩))
       rw [hsw]; simp only [↓reduceIte, htc, Option.map_some]
     · exact .inr (.inl hw)
     · by_cases e : j = i
       · subst e; exact .inl (by rw [ht]; exact hw)
-      · refine .inr (.inr ⟨j, e, t, ?_, hw⟩)
+      · refine .inr (.inr (.inl ⟨j, e, t, ?_, hw⟩))
         rw [hsw]; simp only [Ne.symm hj, ↓reduceIte]; exact ht
+    · exact .inr (.inr (.inr hw))
 
 /-- The cells of a state with the frames of its unwindings (U5b.2a). -/
 def IsCellF (s : State) (a : Addr) : Prop := IsCell { s with frames := flatU s.frames } a
@@ -322,7 +332,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
-    (by simpa [swState] using hbg.2.2.2.2.2)
+    (by simpa [swState] using hbg.2.2.2.2.2.1)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
@@ -347,16 +357,18 @@ theorem stackOf_ne {s : State} {j : Nat} (h : j ≠ s.cur) :
 
 /-- A frame of an other task is in the stack of its task. -/
 theorem mem_taskFrames_stackOf {s : State} {w : SFrame} :
-    w ∈ taskFrames s ↔ ∃ j, j ≠ s.cur ∧ w ∈ flatU (StackOf s j) := by
+    w ∈ taskFrames s ↔ (∃ j, j ≠ s.cur ∧ w ∈ flatU (StackOf s j)) ∨ w ∈ templFrames s := by
   rw [mem_taskFrames]
   constructor
-  · rintro ⟨j, hj, t, ht, hw⟩
-    exact ⟨j, hj, by rw [stackOf_ne hj, ht]; exact hw⟩
-  · rintro ⟨j, hj, hw⟩
-    rw [stackOf_ne hj] at hw
-    cases ht : s.tasks[j]? with
-    | none => rw [ht] at hw; cases hw
-    | some t => rw [ht] at hw; exact ⟨j, hj, t, ht, hw⟩
+  · rintro (⟨j, hj, t, ht, hw⟩ | hw)
+    · exact .inl ⟨j, hj, by rw [stackOf_ne hj, ht]; exact hw⟩
+    · exact .inr hw
+  · rintro (⟨j, hj, hw⟩ | hw)
+    · rw [stackOf_ne hj] at hw
+      cases ht : s.tasks[j]? with
+      | none => rw [ht] at hw; cases hw
+      | some t => rw [ht] at hw; exact .inl ⟨j, hj, t, ht, hw⟩
+    · exact .inr hw
 
 /-- `switchTo` does not change the stack of a task. -/
 theorem stackOf_sw {s : State} {j : Nat} (hj : j ≠ s.cur) (hc : s.cur < s.tasks.size) (k : Nat) :
@@ -515,10 +527,11 @@ theorem MarkSep.step {s s' : State} (h : MarkSep s) (hmf : MarkFrom s s') (hn : 
     exact h.not_run hmf ej hx (tmIn_append.mpr (.inr hx'))
 
 /-- With no frame in a continuation, `Sep` gives `OthersF`. -/
-theorem Sep.othersF {s : State} (h : Sep s) (hc : contFrames s = []) : OthersF s := by
+theorem Sep.othersF {s : State} (h : Sep s) (hc : contFrames s = []) (htm : templFrames s = []) :
+    OthersF s := by
   intro w hw l a ha
   have hw0 : w ∈ taskFrames s := hw
-  obtain ⟨j, hj, hwj⟩ := mem_taskFrames_stackOf.mp hw0
+  obtain ⟨j, hj, hwj⟩ := (mem_taskFrames_stackOf.mp hw0).resolve_right (by rw [htm]; simp)
   refine ⟨h.2.1 j hj w hwj l a ha, fun w' hw' l' ha' => ?_⟩
   have hc' : contFrames { s with frames := flatU s.frames } = [] := hc
   rw [hc', List.append_nil] at hw'
@@ -556,8 +569,9 @@ theorem Others.toF' {s : State} (h : Others s) (hn : UnwFlat s.frames) : OthersF
   · exact hno w' (List.mem_append_right _ hw') l' hl'
 
 /-- With no frame in a continuation, `Sep` gives `Others`. -/
-theorem Sep.others {s : State} (h : Sep s) (hc : contFrames s = []) : Others s :=
-  (h.othersF hc).others
+theorem Sep.others {s : State} (h : Sep s) (hc : contFrames s = []) (htm : templFrames s = []) :
+    Others s :=
+  (h.othersF hc htm).others
 
 /-- A step of the running task keeps `Sep`: the stacks of the other tasks do not
 change, and `OthersF` after the step gives the rest. -/
@@ -566,7 +580,7 @@ theorem Sep.step {s s' : State} (h : Sep s) (hO : OthersF s') (hcur : s'.cur = s
     (hn : s.nextId ≤ s'.nextId) :
     Sep s' := by
   have hT : ∀ j, j ≠ s'.cur → ∀ w ∈ flatU (StackOf s' j), w ∈ taskFrames s' :=
-    fun j hj w hw => mem_taskFrames_stackOf.mpr ⟨j, hj, hw⟩
+    fun j hj w hw => mem_taskFrames_stackOf.mpr (.inl ⟨j, hj, hw⟩)
   refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw l a ha => ?_,
     h.2.2.step hmf hn hcur hst⟩
   · by_cases ej : j = s.cur
