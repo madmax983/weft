@@ -214,7 +214,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
   have hmL := markFrom_late hL
   have hLn := hL.nextId
-  obtain ⟨id, h, pre, rest, hSf, hpre, -, hnl, rfl⟩ := hL
+  obtain ⟨id, h, pre, rest, hSf, hpre, -, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
   · simp at hSf
   simp only [List.cons_append, List.cons.injEq] at hSf
@@ -653,9 +653,9 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           have hML := hMF.trans (markFrom_late hL) hBG.2.2.1 (Nat.le_of_eq hL.nextId.symm)
           obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h0 hnf2 hO2 hL
           have hne : s.expired ≠ [] := by
-            obtain ⟨_, _, _, _, -, -, hid, -, -⟩ := hL
+            obtain ⟨_, _, _, _, -, -, hid, -⟩ := hL
             intro e; rw [hv2.2.2.2.2.2.2.2.2, e] at hid; cases hid
-          obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := hL
+          obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
           have hO4 := hO2.step' hOS'.1 hOS'.2.1 rfl
           exact .inr (.inr ⟨⟨⟨hT, hS.trans hst.steady⟩, hOK, hO4, hBG, hML⟩, hne⟩)
       · -- A cancelled task aborts (U4a).

@@ -570,7 +570,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hLn := hL.nextId
   have hmL := markFrom_late hL
   have hL0 := hL
-  obtain ⟨id, h, pre, rest, hfr', hpre, -, -, hS'⟩ := hL
+  obtain ⟨id, h, pre, rest, hfr', hpre, -, hS'⟩ := hL
   have hsplit : ∃ P, pre = .code G :: .clause s.conts.size :: .code g :: P ∧
       fs' = P ++ .timeout id h :: rest := by
     rw [hRf] at hfr'

@@ -3251,6 +3251,18 @@ the mark by a return and by an unwinding.
 - Not yet: an unwinding through a `sim` mark (`Abortable` keeps `NoSimTerm`, so a body
   that can abort does not call `sim.run`).
 
+**Machine change (late timeout at a resume, 2026-12-22).** Track P found a hole: at a
+`resume` the interpreter timed out an expired block anywhere in the live stack, also a
+block below a local handler whose clause only resumes. Its unwinding aborted a linear value
+that the checker spares (`spared_at`). Now a resume times out only a block that it puts
+back (ADR 0010; interpreter `late_timeout_from`). The Lean machine has the same change:
+`resume` calls `lateTimeoutFrom back`, where `back` is the number of frames before the
+resume. It searches only the top frames. `checkInterrupt` and the end of an unwinding keep
+`lateTimeout`. `LateFire` lost the conjunct "no expired mark below the fired mark", because
+a mark below the resumed frames can now be expired. No proof used that conjunct.
+`safe_lateTimeoutFromF` is the safety lemma of the resume. `diff-run` cannot run the
+program of the hole (`timeout_local_resume.wf`), because it uses the native `advance`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -1386,7 +1386,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
           (Nat.le_of_eq hL.nextId.symm)
         obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
-        obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := hL
+        obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
         exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
           ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)

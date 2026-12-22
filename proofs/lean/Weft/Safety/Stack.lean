@@ -4879,8 +4879,8 @@ def resumeState (s : State) (k : Nat) (r : ContRec) : State :=
 theorem run_resume_fresh (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hm : r.multi = false) :
     StateT.run (ExceptT.run (resume env k v)) s =
-      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeout >>= fun _ => pure ()))
-        (resumeState s k r) := by
+      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeoutFrom s.frames.length >>=
+        fun _ => pure ())) (resumeState s k r) := by
   unfold resume
   simp only [run_bind, run_get, hk, hst, hm, Bool.false_eq_true, ↓reduceIte, run_modify, run_pure]
   simp only [resumeState, hm]
@@ -4988,23 +4988,24 @@ theorem outerMark_some {p : SFrame → Bool} :
         exact ⟨rfl, fun z hz => by simp at hz, hp, outerMark_none ho⟩
       · simp [hp] at h
 
-/-- `lateTimeout` fires (U5b): the outermost live mark of the running task whose id
-expired starts an unwinding of the frames up to it, then `fail("timeout")` with the
-handlers of the mark. -/
+/-- `lateTimeout` fires (U5b): a live mark of the running task whose id expired starts an
+unwinding of the frames up to it, then `fail("timeout")` with the handlers of the mark.
+At a `checkInterrupt` it is the outermost such mark. At a `resume` it is the outermost
+such mark in the frames that the resume put back, so a mark below it can also have an
+expired id (`lateTimeoutFrom`). -/
 def LateFire (s s' : State) : Prop :=
   ∃ id h pre rest, s.frames = pre ++ .timeout id h :: rest ∧
     (∀ x ∈ pre, isUnwind x = false) ∧ id ∈ s.expired ∧
-    (∀ z ∈ s.expired, ∀ th, SFrame.timeout z th ∉ rest.takeWhile (fun w => !isUnwind w)) ∧
     s' = { s with expired := s.expired.filter (· != id),
                   frames := .unwind (pre ++ [.timeout id h]) [] (.fail "timeout" h) false [] :: rest }
 
 /-- A fire of a timeout keeps the timeout marks: the mark and the frames above it go into
 the new unwinding, and the id that goes from `expired` is the id of the mark (U5b.2b). -/
 theorem LateFire.nextId {s s' : State} (h : LateFire s s') : s'.nextId = s.nextId := by
-  obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := h; rfl
+  obtain ⟨_, _, _, _, -, -, -, rfl⟩ := h; rfl
 
 theorem markFrom_late {s s' : State} (h : LateFire s s') : MarkFrom s s' := by
-  obtain ⟨id, th, pre, rest, hfr, -, -, -, rfl⟩ := h
+  obtain ⟨id, th, pre, rest, hfr, -, -, rfl⟩ := h
   have hin : ∀ w, w ∈ pre ++ [SFrame.timeout id th] → w ∈ flatU (s.frames ++ contFrames s) := by
     intro w hw
     refine mem_flatU.mpr (.inl (List.mem_append_left _ ?_))
@@ -5089,11 +5090,36 @@ theorem safe_lateTimeoutF (s : State) :
     cases m with
     | timeout id h =>
       simp only [run_bind, run_modify, run_pure]
-      refine .inr ⟨trivial, id, h, pre, rest, hfr, hpre, List.elem_iff.mp hpm,
-        fun z hz th hm => ?_, rfl⟩
-      have := hb _ hm
-      simp at this
-      exact this hz
+      exact .inr ⟨trivial, id, h, pre, rest, hfr, hpre, List.elem_iff.mp hpm, rfl⟩
+    | _ => simp at hpm
+
+/-- `lateTimeoutFrom` at a `resume` has no UB: it changes nothing, or a mark in the top
+frames fires. -/
+theorem safe_lateTimeoutFromF (b : Nat) (s : State) :
+    Safe (lateTimeoutFrom b) s fun r s' => (r = false ∧ s' = s) ∨ (r = true ∧ LateFire s s') := by
+  unfold lateTimeoutFrom
+  unfold Safe
+  by_cases he : s.expired.isEmpty = true
+  · simp only [run_bind, run_get, he, ↓reduceIte, run_pure]
+    exact .inl ⟨trivial, trivial⟩
+  simp only [run_bind, run_get, he, Bool.false_eq_true, ↓reduceIte]
+  cases ho : outerMark (fun f => match f with
+      | SFrame.timeout x _ => s.expired.contains x
+      | _ => false) (s.frames.take (s.frames.length - b)) with
+  | none =>
+    simp only [run_pure]
+    exact .inl ⟨trivial, trivial⟩
+  | some t =>
+    obtain ⟨pre, m, rest⟩ := t
+    obtain ⟨hfr, hpre, hpm, -⟩ := outerMark_some ho
+    cases m with
+    | timeout id h =>
+      simp only [run_bind, run_modify, run_pure]
+      refine .inr ⟨trivial, id, h, pre, rest ++ s.frames.drop (s.frames.length - b), ?_, hpre,
+        List.elem_iff.mp hpm, rfl⟩
+      have e := List.take_append_drop (s.frames.length - b) s.frames
+      rw [hfr] at e
+      exact e.symm.trans (by simp)
     | _ => simp at hpm
 
 /-- `checkInterrupt` of a task that is not cancelled, when the frames above the first
@@ -5436,7 +5462,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact absurd hrst hne
   have e := run_resume_fresh env _ k' r'' v hk'' hst'' (hr2.trans hrm)
   unfold Safe; rw [e]
-  change Safe (deliver env v >>= fun _ => lateTimeout >>= fun _ => pure ())
+  change Safe (deliver env v >>= fun _ => lateTimeoutFrom _ >>= fun _ => pure ())
     (resumeState (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) k' r'') _
   -- The state after the `resume`: the parked frames on top of the clause frame.
   have hs1f : s1.frames = .code f :: ws := by
@@ -5731,9 +5757,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
   -- After the value goes to the frame, an expired timeout can fire (U5b.2a).
-  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutF s4) ?_
+  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutFromF _ s4) ?_
   intro _ s5 h5
-  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2.1) (fun h => h.2)⟩
+  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2) (fun h => h.2)⟩
   have h3 := inv_move (s' := s4)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)
