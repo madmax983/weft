@@ -8,6 +8,7 @@ to a waiting frame.
 import Weft.Safety.EntryMove
 import Weft.Safety.Push
 import Weft.Safety.Clause
+import Weft.Safety.KontRule
 import Weft.Safety.Scope
 import Weft.Safety.Unwind
 
