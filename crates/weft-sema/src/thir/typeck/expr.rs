@@ -206,7 +206,7 @@ impl Tc<'_> {
     /// expression `base.name`.
     fn path_member(&mut self, e: &Expr, base: &Expr, name: &ast::Ident) -> Option<Val> {
         let pr = self.path_ref(base)?;
-        self.rec_path(base);
+        let open = self.rec_path(base);
         match pr {
             PathRef::Adt(a) => {
                 if let AdtKind::Enum(vs) = &self.prog.adts[a].kind {
@@ -228,7 +228,7 @@ impl Tc<'_> {
             }
             PathRef::Mod(m) => {
                 if let Some(ItemRef::Fn(f)) = self.prog.lookup_in(m, &name.name) {
-                    self.check_visible(f, name.span);
+                    let _ = open && self.check_visible(ItemRef::Fn(f), &name.name, name.span);
                     Some(self.item_value(f, e.id))
                 } else {
                     self.err(
@@ -295,7 +295,7 @@ impl Tc<'_> {
         if let Some(ItemRef::Fn(f)) = self.prog.lookup(self.module, &id.name) {
             self.item_value(f, e.id)
         } else {
-            if let Some(v) = self.unit_variant(&id.name, e.id) {
+            if let Some(v) = self.unit_variant(id, e.id) {
                 return v;
             }
             self.err(Code::W0101, format!("unknown name `{}`", id.name), e.span);
@@ -335,14 +335,16 @@ impl Tc<'_> {
         def.is_std && def.path == "run" && self.prog.mods[def.module].name == "sim"
     }
 
-    fn unit_variant(&mut self, name: &str, e: ast::ExprId) -> Option<Val> {
-        let &(adt, vi) = self.prog.variants.get(name)?.first()?;
+    fn unit_variant(&mut self, id: &ast::Ident, e: ast::ExprId) -> Option<Val> {
+        let name = &id.name;
+        let (adt, vi) = self.prog.variant_named(self.module, name)?;
         let AdtKind::Enum(vs) = &self.prog.adts[adt].kind else {
             return None;
         };
         if !vs[vi].fields.is_empty() {
             return None;
         }
+        self.check_enum(adt, name, id.span);
         self.rec.res(e, RawRes::Variant(adt, vi));
         let args = self.fresh_args(adt);
         Some(Val::of(Ty::Adt(adt, args)))
@@ -381,10 +383,11 @@ impl Tc<'_> {
         }
     }
 
-    /// Records what each name of path `e` means.
-    pub(super) fn rec_path(&mut self, e: &Expr) {
+    /// Records what each name of path `e` means. Reports W0122 at the first name
+    /// whose item is private, and returns false if there is one.
+    pub(super) fn rec_path(&mut self, e: &Expr) -> bool {
         let Some(pr) = self.path_ref(e) else {
-            return;
+            return true;
         };
         let r = match pr {
             PathRef::Mod(m) => RawRes::Mod(m),
@@ -395,9 +398,17 @@ impl Tc<'_> {
             }
         };
         self.rec.res(e.id, r);
-        if let ExprKind::Field { base, .. } = &e.kind {
-            self.rec_path(base);
-        }
+        // The first name of a path is an item of this module, of a module
+        // around it or of the prelude, or a dependency: it is never private.
+        let ExprKind::Field { base, name } = &e.kind else {
+            return true;
+        };
+        let item = match pr {
+            PathRef::Mod(m) => ItemRef::Mod(m),
+            PathRef::Adt(a) => ItemRef::Adt(a),
+            PathRef::Effect(x) => ItemRef::Effect(x),
+        };
+        self.rec_path(base) && self.check_visible(item, &name.name, name.span)
     }
 
     // -----------------------------------------------------------------------
@@ -504,6 +515,12 @@ impl Tc<'_> {
         }
         let t = self.inf.deep(&lv.ty);
         if let Some((steps, next, _)) = field_step(self.prog, &t, &name.name) {
+            if let Some(d) = self
+                .prog
+                .private_member(self.module, &t, &name.name, name.span)
+            {
+                self.diags.push(d);
+            }
             // The field type keeps the type variables of the struct type.
             let next = match field_step(self.prog, &self.inf.shallow(&lv.ty), &name.name) {
                 Some((s, n, _)) if s.len() == steps.len() => n,
@@ -651,7 +668,7 @@ impl Tc<'_> {
         fields: &[(ast::Ident, Expr)],
         span: Span,
     ) -> Val {
-        let Some(adt) = self.adt_by_path(path) else {
+        let Some((adt, open)) = self.adt_by_path(path) else {
             self.err(
                 Code::W0101,
                 format!(
@@ -667,6 +684,7 @@ impl Tc<'_> {
             self.err(Code::W0102, "this type is not a struct", span);
             return Val::error();
         };
+        let open = open && self.check_parts(adt, "make", span);
         let args = self.fresh_args(adt);
         let mut given: BTreeSet<&str> = BTreeSet::new();
         for (name, value) in fields {
@@ -689,28 +707,31 @@ impl Tc<'_> {
             }
         }
         for d in defs {
-            if d.place.is_none() && !given.contains(d.name.as_str()) {
+            if open && d.place.is_none() && !given.contains(d.name.as_str()) {
                 self.err(Code::W0115, format!("missing field `{}`", d.name), span);
             }
         }
         Val::of(Ty::Adt(adt, args))
     }
 
-    pub(super) fn adt_by_path(&self, path: &[ast::Ident]) -> Option<crate::types::AdtId> {
-        let mut m = self.module;
-        for (i, seg) in path.iter().enumerate() {
-            let r = if i == 0 {
-                self.prog.lookup(m, &seg.name)
-            } else {
-                self.prog.lookup_in(m, &seg.name)
-            };
-            match r? {
-                ItemRef::Mod(s) => m = s,
-                ItemRef::Adt(a) if i + 1 == path.len() => return Some(a),
-                _ => return None,
-            }
+    /// Finds the type that a path names. Reports W0122 if it is private here:
+    /// then the second part of the result is false.
+    pub(super) fn adt_by_path(
+        &mut self,
+        path: &[ast::Ident],
+    ) -> Option<(crate::types::AdtId, bool)> {
+        let names: Vec<&str> = path.iter().map(|p| p.name.as_str()).collect();
+        let found = self.prog.resolve_path(self.module, &names)?;
+        let ItemRef::Adt(a) = found.item else {
+            return None;
+        };
+        if let Some(i) = found.hidden {
+            let d = self
+                .prog
+                .private_item(self.module, found.item, &names.join("."), path[i].span);
+            self.diags.push(d);
         }
-        None
+        Some((a, found.hidden.is_none()))
     }
 
     fn if_expr(&mut self, cond: &Expr, then: &ast::Block, else_: Option<&Expr>, span: Span) -> Val {
@@ -834,8 +855,7 @@ impl Tc<'_> {
                 let (adt, args) = match rt {
                     Ty::Adt(a, args) => (a, args),
                     Ty::Var(_) | Ty::Error => {
-                        let Some(&(a, _)) = self.prog.variants.get(name).and_then(|v| v.first())
-                        else {
+                        let Some((a, _)) = self.prog.variant_named(self.module, name) else {
                             self.err(Code::W0101, format!("unknown variant `{name}`"), *span);
                             return;
                         };
@@ -861,6 +881,7 @@ impl Tc<'_> {
                     self.err(Code::W0101, format!("unknown variant `{name}`"), *span);
                     return;
                 };
+                self.check_enum(adt, name, *span);
                 let ftys: Vec<Ty> = vs[vi]
                     .fields
                     .iter()

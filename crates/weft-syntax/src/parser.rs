@@ -642,13 +642,16 @@ impl Parser {
     }
 
     fn field(&mut self) -> PResult<FieldDecl> {
+        let start = self.lo();
+        let is_pub = self.eat(&T::Pub);
         let name = self.name("the field name")?;
         self.expect(&T::Colon, "`:` after the field name")?;
         let ty = self.ty()?;
         Ok(FieldDecl {
-            span: Span::new(name.span.lo, self.last_hi),
+            span: Span::new(start, self.last_hi),
             name,
             ty,
+            is_pub,
         })
     }
 

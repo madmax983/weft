@@ -721,7 +721,8 @@ fn item(body: impl Strategy<Value = Block> + Clone + 'static) -> impl Strategy<V
                 is_fip: fip && !is_extern,
             }
         });
-    let field = (lower(), ty()).prop_map(|(name, ty)| FieldDecl {
+    let field = (lower(), ty(), any::<bool>()).prop_map(|(name, ty, is_pub)| FieldDecl {
+        is_pub,
         name,
         ty,
         span: sp(),

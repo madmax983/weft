@@ -127,7 +127,8 @@ The interpreter runs the IR (`crates/weft-interp/src/compile_ir.rs`, ADR 0010).
 | --- | --- | --- | --- | --- | --- | --- |
 | Rows after `/`, inferred in bodies, stated in public signatures | `unauthorized_effect` (W0702) | W0701, `infer.rs`, W0704, W0706 | none | 05, 05b, 09, 13, 18, 90 | none | yes |
 | A function argument stays inside the row of its parameter type | `arg_effect_outside` (W0705) | `fn_arg_effect`, `param_effect` (`body/call.rs`): a closure, a function item, or a function value whose type states a row | none | 13, 91 | none | yes |
-| An effect of another module has a path (`handle a.Note`, `/ util.Note`) | none | `effects::resolve`, W0101 for an unknown or a private effect | `compile.rs` `effect_of` | 141; `effect_paths`; `crates/weft-cli/tests/units.rs` | none | yes (round 2, RR11) |
+| An effect of another module has a path (`handle a.Note`, `/ util.Note`) | none | `effects::resolve`, W0101 for an unknown effect, W0122 for a private one | `compile.rs` `effect_of` | 141; `effect_paths`; `crates/weft-cli/tests/units.rs` | none | yes (round 2, RR11) |
+| An item or a field with no `pub` is private to its module (ADR 0027) | none: a check of names | `Program::visible`, `Program::private_member`, W0122 | none: privacy is not a part of memory safety | 296; `crates/weft-cli/tests/units.rs` | none | yes |
 | Each effect has one identity | the identities in the facts | `effects::identity`; W0107 for a dependency `main` | the same identities | 64, 141; `shadow_log`; `units.rs` | none | yes (round 2, QA5) |
 | A bare call reaches its operation | none | `Program::find_op`; W0107 for an operation that a prelude or built-in name hides, and for an ambiguous bare call | the same `find_op` | 142 | none | yes (round 2, RR15) |
 | Handlers are lexical | none | the handler stack of the lowering | `find_handler` (the topmost frame) | 05, 05b, 64; `effects_log`, `shadow_log` | effects E4 | yes |

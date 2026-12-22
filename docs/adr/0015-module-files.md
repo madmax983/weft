@@ -74,9 +74,9 @@ different text.
 
 ## Consequences
 
-- Visibility does not change: `pub` controls what another package can use (W0101). In
-  one package, each module sees each item of each other module, also with module
-  files. Rust has module privacy. Weft can add it later, with its own decision.
+- This decision did not change visibility: `pub` controlled only what another package can
+  use. ADR 0027 changed it later: an item or a field with no `pub` is private to its
+  module (W0122), in one package too and also with module files.
 - The digests of the gate (`weft-gate`) name a body by the root file of its unit, as
   before. The diagnostics and the gate records name the file that holds the span.
 - The pretty-printer prints `mod name` for a module file that is not

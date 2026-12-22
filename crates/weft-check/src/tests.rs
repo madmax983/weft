@@ -1472,7 +1472,7 @@ fn w0702_names_the_effect_when_two_effects_have_one_name() {
     let src = "effect Note { fn note() }
 effect Log { fn log(m: String) }
 mod a {
-    effect Note { fn note() }
+    pub effect Note { fn note() }
     pub fn f() / Note { note() }
 }
 fn mixed() / Note {

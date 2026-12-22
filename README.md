@@ -105,6 +105,17 @@ logger/mod.wf    mod format
 logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 ```
 
+A function, type, effect, module or struct field with no `pub` is private to its module,
+as in Rust (ADR 0027). The modules inside that module can use it, and all other code gets
+W0122. So a type can keep a rule about its fields:
+
+```weft
+mod time {
+    pub struct Date { month: i64, pub year: i64 }      // only `time` can set `month`
+    pub fn january(year: i64) -> Date { Date { month: 1, year: year } }
+}
+```
+
 ## Layout
 
 | Path | Content |
