@@ -1,0 +1,91 @@
+// W0602 for a task start holds only for the task that the node starts, and
+// only if its closure captures a linear value with no `on abort`: a block that
+// consumes its value and then starts a task that takes a value with `on abort`,
+// a value that is not linear, or nothing, is clean. A local handler spares the
+// values outside its handled body (`spared_at`), and the runs of a clause end
+// one value with no move (`unwound_at`): neither spares another value.
+linear struct Tx { id: u64 }
+linear struct Lock { id: u64 }
+    on abort = unlock_on_abort
+linear struct Raw { id: u64 }
+fn unlock_on_abort(l: Lock) { let Lock(i) = l; print("unlock {i}") }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn commit(t: Tx) { let Tx(i) = t; print("commit {i}") }
+fn lock(n: u64) -> Lock { Lock { id: n } }
+fn unlock(l: Lock) { let Lock(i) = l; print("unlock {i}") }
+fn boom() / fail { fail("boom") }
+fn drop_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+effect Note { fn note(x: u64) }
+fn note_fail() / Note, fail { note(1); fail("x") }
+
+// Clean: the block commits `tx` and starts a task whose closure takes `l`,
+// which has `on abort`.
+fn block_then_lock_task() / async, clock, fail {
+    scope { s =>
+        let tx = begin(1)
+        let l = lock(1)
+        with_timeout(1.s) {
+            commit(tx)
+            s.spawn(|| unlock(l))
+            print("committed")
+        }
+    }
+}
+
+// Clean: the block commits `tx` and starts a task whose closure takes a
+// value that is not linear.
+fn block_then_plain_task() / async, clock, fail {
+    let n = 7
+    scope { s =>
+        let tx = begin(2)
+        with_timeout(1.s) {
+            commit(tx)
+            s.spawn(|| print(n))
+            print("committed")
+        }
+    }
+}
+
+// The block commits `tx` and starts a task that takes nothing. Another task
+// takes `tx2`, which has no `on abort`: only that spawn is an error.
+fn block_beside_task() / async, clock, fail {
+    scope { s =>
+        let tx = begin(3)
+        with_timeout(1.s) {
+            commit(tx)
+            s.spawn(|| print("notify"))
+            print("committed")
+        }
+        let tx2 = begin(4)
+        s.spawn(|| commit(tx2))   //~ W0602
+    }
+}
+
+// The local handler of `Fail` aborts only its handled body: `outer` lives
+// outside it and is spared, but `inner` is live across the abort.
+fn spare_outer_only() {
+    let outer = begin(1)
+    handle Fail { fn fail(m) { print("failed: {m}") } } in {
+        let inner = begin(2)
+        boom()   //~ W0602
+        commit(inner)
+    }
+    commit(outer)
+}
+
+// The clause ends `r` with no move before the abort (`unwound_at`), but that
+// does not end `q`: `q` is live at the abort, and its type has no `on abort`.
+fn empties_one_of_two() / fail {
+    let r = Some(Raw { id: 1 })
+    let q = Some(Raw { id: 2 })
+    handle Note { fn note(x) { drop_raw(r); r = None; resume(()) } } in { note_fail() }   //~ W0602
+    drop_raw(r)
+    drop_raw(q)
+}
+
+fn main() / async, clock {
+    handle Fail { fn fail(m) { print("failed: {m}") } } in {
+        block_then_lock_task()
+        block_then_plain_task()
+    }
+}

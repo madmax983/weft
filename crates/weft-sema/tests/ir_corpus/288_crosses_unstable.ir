@@ -1,0 +1,112 @@
+fn f0 reset(&P) -> () / (): b0
+fn f1 set_element(&Vec<P>) -> () / (): b1
+fn f2 push_element(&Vec<P>) -> () / (): b2
+fn f3 main() -> (): b3
+fn f4 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+cap_env e0
+
+body b0: fn reset; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &P (Param(0) `p`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const 0u64
+    (*_1).0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn set_element; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &u64 (User `r`)
+  _3: usize (Temp(Operand))
+  _4: () (Temp(Discarded))
+  _5: &P (Temp(Operand))
+  _6: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1), copy _3)
+    _2 = &(*_1)[_3].0
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    Live(_6)
+    _6 = const 1usize
+    Bounds((*_1), copy _6)
+    _5 = &(*_1)[_6]
+    _4 = call reset(move _5) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b2: fn push_element; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &u64 (User `r`)
+  _3: usize (Temp(Operand))
+  _4: () (Temp(Discarded))
+  _5: P (Temp(Operand))
+  _6: &Vec<P> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1), copy _3)
+    _2 = &(*_1)[_3].0
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = P { const 1u64, const 2u64 }
+    Live(_6)
+    _6 = &(*_1)
+    _4 = call Vec.push<P>(move _6, move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b3: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit

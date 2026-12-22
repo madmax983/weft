@@ -1,0 +1,133 @@
+fn f0 work(u64) -> (): b0
+fn f1 both(u64) -> (): b1
+fn f2 helper(u64) -> () / main.Aux: b2
+fn f3 two_nodes() -> (): b3
+fn f4 two_fields() -> (): b4
+fn f5 own_rows() -> (): b5
+fn f6 main() -> (): b6
+cap_env e0
+
+body b0: fn work; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = perform Row(main.Tick).tick() -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b1: fn both; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = perform Row(main.Tick).tick() -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = perform Row(main.Aux).aux() -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b2: fn helper; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = perform Row(main.Aux).aux() -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b3: fn two_nodes; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: T (User `t`)
+  _2: fn(u64) -> () / main.Tick, main.Aux (Temp(Operand))
+  _3: A (User `a`)
+  _4: fn(u64) -> () / main.Tick (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = const both
+    _1 = T { move _2 }
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const work
+    _3 = A { move _4 }
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b4: fn two_fields; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Q (User `q`)
+  _2: fn(u64) -> () / main.Tick (Temp(Operand))
+  _3: fn(u64) -> () / main.Tick, main.Aux (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = const work
+    Live(_3)
+    _3 = const both
+    _1 = Q { move _2, move _3 }
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b5: fn own_rows; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Q (User `q`)
+  _2: fn(u64) -> () / main.Aux (Temp(Operand))
+  _3: fn(u64) -> () / main.Tick (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = const helper
+    Live(_3)
+    _3 = const work
+    _1 = Q { move _2, move _3 }
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b6: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
