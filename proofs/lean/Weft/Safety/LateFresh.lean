@@ -740,8 +740,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact hnu0 x hx
     · exact hpre x (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx))
   obtain ⟨g2, fs2, hrest, hhg, -, hcf, ⟨b', hwg⟩, hat⟩ :=
-    chain_mark fsL.length fsL gT.body gT.henv (Nat.le_refl _) hC (F0 ++ .code g :: P) id h rest
-      (by simp [fsL]) hpre'
+    chain_markT (pre := F0 ++ .code g :: P) (id := id) (h := h) (rest := rest) hC (by simp) hpre'
   have hV : UnwT env tys B V0 ∨ UnwTH env tys B ann V0 := by
     by_cases hno : ∀ e, failEff env = some e → findH rest e (failOp env e) h = none
     · exact .inl ⟨_, h, rest, hU, hks', htm, hno, by rw [hrest]; simp,

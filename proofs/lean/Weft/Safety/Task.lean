@@ -922,7 +922,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsw : t.simWorker = 0)
     (hsc : t.scope = none ∨ (¬ NoScopes env B ∧ ¬ NoSpawnE env))
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
-    (hso : ScopesOk s) (hkw : NoWait s)
+    (hso : ScopesOk env tys B s) (hkw : NoWait s)
     (hnb : NoBlocked s) (hO : Others s)
     (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s)) :
     Safe (step env) s fun _ s' =>
@@ -967,7 +967,11 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
-    rintro _ s' (h | h | h)
+    rintro _ s' (h | h | h | h)
+    rotate_right
+    · -- The owner saw the failure of a child (stage X4).
+      exact .inl ⟨⟨h.1.1.elim (fun h => .inr (.inl h)) fun h => .inr (.inr (.inl h)),
+        h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
     · exact .inr (.inr (.inr (.inl h)))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩

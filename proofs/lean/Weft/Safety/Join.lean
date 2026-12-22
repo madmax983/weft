@@ -209,7 +209,7 @@ structure Retask (X : State) (T : Array Weft.Sem.Task) : Prop where
 
 theorem Retask.scopesKeep {X : State} {T : Array Weft.Sem.Task} (h : Retask X T) :
     ScopesKeep X { X with tasks := T } :=
-  ⟨Nat.le_refl _, rfl, fun _ sc h => ⟨sc, h, rfl⟩, (TasksKeep.of_map (s' := { X with tasks := T })
+  ⟨Nat.le_refl _, rfl, fun _ sc h => ⟨sc, h, rfl, rfl⟩, (TasksKeep.of_map (s' := { X with tasks := T })
     fun k => h.scope k).old⟩
 
 theorem Retask.taskFrames {X : State} {T : Array Weft.Sem.Task} (h : Retask X T) :
@@ -262,7 +262,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hj : AtJoin env s)
     (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt)
     (hca : pt.cancel = true → AllAbort env tys B)
-    (hso : ScopesOk s) (hO : Others s)
+    (hso : ScopesOk env tys B s) (hO : Others s)
     (hrf : ∀ (t : Nat) (x : Weft.Sem.Task), s.cur < t → s.tasks[t]? = some x → ResFits env tys B x) :
     Safe (step env) s fun _ s' => Joined env tys B ann s s' ∨ JWaited env tys B ann s s' ∨
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
@@ -316,7 +316,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [run_bind, run_pure, evalPlace, deepFuel_succ,
         run_evalPlace_local s f x a 99999 ⟨ws, hfr⟩ hpl, run_load s a _ hv, hd', hi, hb',
         Bool.false_eq_true, ↓reduceIte]
-      have hci := safe_checkInterruptF s pt hpt hcn hac hso
+      have hci := safe_checkInterruptF s pt hpt hcn hac
       unfold Safe at hci
       revert hci
       generalize StateT.run (ExceptT.run checkInterrupt) s = r
@@ -328,7 +328,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp only [run_bind, run_get, run_modify, run_pure]
         exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct, hac.noU⟩)
       · simp only [↓reduceIte, run_pure]
-        exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hL)))
+        exact .inr (.inr (.inr (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hso hL)))
     · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
       exact .inr (.inr (.inl (abort_here hP (hca hcn) hfr hB hb hnr hfo hc hd hnf hO hinv .cancelled
         (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])))))

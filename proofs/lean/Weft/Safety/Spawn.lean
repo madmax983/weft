@@ -149,7 +149,7 @@ theorem tasksKeep_pushT (X : State) (r : Weft.Sem.Task) : TasksOld X (pushT X r)
   fun t x h => ⟨x, by simp only [pushT]; rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (lt_of_getElem? h))]; exact h, rfl⟩
 
 theorem scopesKeep_pushT (X : State) (r : Weft.Sem.Task) : ScopesKeep X (pushT X r) :=
-  ⟨Nat.le_refl _, rfl, fun _ sc h => ⟨sc, h, rfl⟩, tasksKeep_pushT X r⟩
+  ⟨Nat.le_refl _, rfl, fun _ sc h => ⟨sc, h, rfl, rfl⟩, tasksKeep_pushT X r⟩
 
 theorem rootOf_pushT {X : State} (r : Weft.Sem.Task) (hc : X.cur < X.tasks.size) :
     RootOf (pushT X r) = RootOf X := by
@@ -886,7 +886,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have htP : (gotoSt env Q f n).tasks = s.tasks := ePt.trans hQ1t
   refine ⟨gotoSt env Q f n, spawnFrame d.body cb f.henv Q1, sid, pt, pSim s.frames pt, ds, rfl, hk, hpt,
     ⟨⟨hpar.1.1.1, calmP_of_pushT rfl hpar.1.1.2 htP⟩, othersStep_of_pushT rfl hpar.1.2 htP⟩,
-    preMoveS_top hPf hb (.inl hn0), ⟨sc, hsc, how⟩, hch'.1, hch'.2.1, hch'.2.2, ?_, ?_, ?_⟩
+    preMoveS_top hPf hb (.inl hn0), ⟨sc, hsc, how.1⟩, hch'.1, hch'.2.1, hch'.2.2, ?_, ?_, ?_⟩
   · intro l a ha
     have hQs : Q1.heap.size = s.heap.size := hQ1h
     have e : a = Q1.heap.size := by

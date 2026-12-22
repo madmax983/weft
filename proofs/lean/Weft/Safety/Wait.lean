@@ -4,6 +4,7 @@ is not done. The task blocks at the terminator (`waitedState`); the terminator r
 again when the task wakes. `wait_step`: no UB, and the facts of the block (`Waited`).
 -/
 import Weft.Safety.Sleep
+import Weft.Safety.ScopeFail
 
 namespace Weft.Safety
 
@@ -59,10 +60,12 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hw : AtWaitB env s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
-    (hso : ScopesOk s) (hO : Others s) :
+    (hso : ScopesOk env tys B s) (hO : Others s) :
     Safe (step env) s fun _ s' => Waited env tys B ann s s' ∨
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
-      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') ∨
+      (((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ StillD s s') ∧
+        OthersStep s s') := by
   have h0' := h0
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, x, o, n, u, a, sid, sc, hfr', hb', hblk, hst, hkd, ha, hv, hsc,
@@ -98,6 +101,32 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact chain_code_nl hc (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) w hw
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
+  by_cases hnd' : ChildrenDone s sc
+  · -- The children are done, and the owner did not see the failure (stage X4): `fail` with
+    -- the handlers of the scope, which are the handlers of the frame.
+    obtain ⟨hf, hp⟩ := hnd.resolve_left fun h => h hnd'
+    obtain ⟨m, hm⟩ := Option.ne_none_iff_exists'.mp hf
+    obtain ⟨haa, hns, -⟩ := (hso sid sc hsc).1 hf
+    unfold execTerm
+    simp only [Safe, run_bind, evalPlace, deepFuel_succ,
+      run_evalPlace_local s f x a 99999 ⟨ws, hfr⟩ (plain_of_inv hinv ha),
+      run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
+      run_allM_isDone, all_isDone hnd', ↓reduceIte, hm, hp, Bool.not_false, run_modify, how.2]
+    have h := fail_live_sc hP (haa.tmOk hns) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq
+      (fun w hw => hac.noU w (by rw [hfr]; exact List.mem_cons_of_mem _ hw)) t ht m _
+      (ScopesUp.prop s.scopes sid sc hsc)
+    have esc : ({ sc with propagated := true } : ScopeRec) =
+        { owner := sc.owner, children := sc.children, failure := some m, propagated := true,
+          henv := f.henv } := by rw [← hm, ← how.2]
+    rw [esc] at h
+    unfold Safe at h
+    revert h
+    generalize StateT.run (ExceptT.run (failWith env m f.henv)) _ = r
+    rcases r with ⟨e | ⟨⟩, s1⟩
+    · cases e <;> simp
+    · simp only [run_pure]; exact fun h => .inr (.inr (.inr h))
+  clear hnd
+  have hnd := hnd'
   unfold Safe
   cases hcn : t.cancel
   · unfold execTerm
@@ -106,7 +135,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
       run_allM_isDone, all_isDone_false hnd]
     simp only [Bool.false_eq_true, ↓reduceIte, run_bind]
-    have hci := safe_checkInterruptF s t ht hcn hac hso
+    have hci := safe_checkInterruptF s t ht hcn hac
     unfold Safe at hci
     revert hci
     generalize StateT.run (ExceptT.run checkInterrupt) s = r
@@ -116,9 +145,9 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · simp only [Bool.false_eq_true, ↓reduceIte]
       unfold block setTask
       simp only [run_bind, run_get, run_modify, run_pure]
-      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how, hnd, hac.noU⟩
+      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how.1, hnd, hac.noU⟩
     · simp only [↓reduceIte, run_pure]
-      exact .inr (.inr (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq hL))
+      exact .inr (.inr (.inl (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq hso hL)))
   · rw [run_scopeWait_cancel env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
       t ht hcn hac]
     exact .inr (.inl (abort_here hP (hca hcn) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv .cancelled

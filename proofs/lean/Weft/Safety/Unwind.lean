@@ -558,7 +558,7 @@ theorem MarksLe.of {s s' : State} (h : ScopesKeep s s') (hz : s.sims.size ≤ s'
     MarksLe s s' :=
   ⟨hz, fun x sc hx ho => by
     obtain ⟨sc', h1, h2⟩ := h.2.2.1 x sc hx
-    exact ⟨sc', h1, h2.trans (ho.trans h.2.1.symm)⟩, fun t ⟨hlt, x, hx, hs⟩ => by
+    exact ⟨sc', h1, h2.1.trans (ho.trans h.2.1.symm)⟩, fun t ⟨hlt, x, hx, hs⟩ => by
     obtain ⟨x', hx', e⟩ := h.2.2.2 t x hx
     exact ⟨h.2.1 ▸ hlt, x', hx', e ▸ hs⟩⟩
 

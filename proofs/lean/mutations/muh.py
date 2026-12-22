@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Sched.lean"
 s = p.read_text()
-old = '  (after = .fail "timeout" g.henv ∧ AtTimeout env g ∧ TmOk env tys B)\n'
+old = '  ((∃ m, after = .fail m g.henv) ∧ AtMark env g ∧ TmOk env tys B)\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  (after = .fail "timeout" g.henv ∧ AtTimeout env g ∧ AllAbort env tys B)\n'))
+p.write_text(s.replace(old, '  ((∃ m, after = .fail m g.henv) ∧ AtMark env g ∧ AllAbort env tys B)\n'))

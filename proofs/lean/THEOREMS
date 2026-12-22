@@ -307,7 +307,7 @@ Weft.Safety.sleepEnvB_sound
 Weft.Safety.sleepB_sound
 Weft.Safety.frame_keep
 Weft.Safety.run_callFn_sleep
-Weft.Safety.run_checkInterrupt_false
+Weft.Safety.safe_checkInterruptL
 Weft.Safety.run_durArg
 Weft.Safety.safe_sleepRest
 Weft.Safety.call_wait_tail
@@ -512,3 +512,11 @@ Weft.Safety.HdlAb.recMap
 Weft.Safety.run_unwindValue_task
 Weft.Safety.runInv_canc
 Weft.Safety.abort_task_step
+Weft.Safety.safe_scopeFailUnwind
+Weft.Safety.markFrom_int
+Weft.Safety.AllAbort.tmOk
+Weft.Safety.chain_mark
+Weft.Safety.failWith_clause
+Weft.Safety.safe_failWith_none
+Weft.Safety.fail_live
+Weft.Safety.fail_live_sc

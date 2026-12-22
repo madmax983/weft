@@ -93,7 +93,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
-  | .scope sid :: .code g :: ws, b, _, ⟨hw0, ⟨_, sc, hsc, how⟩, _, hc⟩, hac, w, hw => by
+  | .scope sid :: .code g :: ws, b, _, ⟨hw0, ⟨_, sc, hsc, how, _⟩, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inr (.inr (.inr ⟨sid, sc, rfl, hsc, how⟩))))
     rcases List.mem_cons.mp hw with rfl | hw
