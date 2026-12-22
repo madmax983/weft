@@ -1,0 +1,138 @@
+// A handler with no clause for an operation passes it on to a handler
+// outside it. A count of the performs of the effect is then no count of the
+// runs of the inner handler. But the order of the operations tells more: if
+// each operation that can come first has a clause in the inner handler, its
+// first run is sure. If each operation that can follow has a clause there,
+// the runs after the first are sure too. Before, the facts gave each run of
+// the inner handler as a run that can be no run, so the checker found W0601
+// (a value not consumed) and W0302 (a use after a move) where the
+// interpreter with `--oracle` found no error.
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+effect Tri { fn uno(), fn duo(), fn tres() }
+fn tres_first(c: bool) / Tri { if c { uno() } else { tres() }; duo(); duo() }
+fn tres_mid(c: bool) / Tri { uno(); if c { tres() }; duo() }
+fn tres_or_duo(c: bool) / Tri { uno(); if c { tres() } else { duo() } }
+fn uno_or_tres(c: bool) / Tri { if c { uno() } else { tres() } }
+fn tres_first_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; duo(); duo(); fail("x") }
+
+// Clean: `tres` can come first, but `duo` follows on each path. The runs of
+// `duo` after the first perform are sure: the second one gets `None`.
+fn first_forwarded(c: bool) {
+    let t = Some(begin(1))
+    handle Tri { fn tres() { print(3); resume(()) } } in {
+        handle Tri {
+            fn uno() { print(0); resume(()) }
+            fn duo() { eat(t); t = None; resume(()) }
+        } in { tres_first(c) }
+    }
+}
+
+// Clean: `uno` is first on each path, and the outer handler runs `tres`
+// only after it. The run of `uno` is sure.
+fn later_forwarded(c: bool) {
+    let t = Some(begin(1))
+    handle Tri { fn tres() { print(3); resume(()) } } in {
+        handle Tri {
+            fn uno() { eat(t); t = None; resume(()) }
+            fn duo() { print(0); resume(()) }
+        } in { tres_mid(c) }
+    }
+}
+
+// Clean: as `later_forwarded`, and the clause of `tres` does not resume.
+fn later_forwarded_lands(c: bool) {
+    let t = Some(begin(1))
+    handle Tri { fn tres() { print(3) } } in {
+        handle Tri {
+            fn uno() { eat(t); t = None; resume(()) }
+            fn duo() { print(0); resume(()) }
+        } in { tres_mid(c) }
+    }
+}
+
+// Clean: `t` holds no value before the `handle`. The run of `uno` gives it
+// a value, and the site consumes it.
+fn later_forwarded_new(c: bool) {
+    let t: Option<Tx> = None
+    handle Tri { fn tres() { print(3); resume(()) } } in {
+        handle Tri {
+            fn uno() { eat(t); t = Some(begin(2)); resume(()) }
+            fn duo() { print(0); resume(()) }
+        } in { tres_mid(c) }
+    }
+    eat(t)
+}
+
+// The outer handler can run `tres` first: on that path no clause of the
+// inner handler consumes `t`.
+fn first_forwarded_leaks(c: bool) {
+    let t = Some(begin(1))
+    handle Tri { fn tres() { print(3); resume(()) } } in {
+        handle Tri {
+            fn uno() { eat(t); t = None; resume(()) }
+            fn duo() { print(0); resume(()) }
+        } in { uno_or_tres(c) }
+    }
+}   //~ W0601
+
+// The outer handler can run `tres` after `uno`: on that path no clause of
+// the inner handler runs a second time, so `t` is still live at the end.
+fn later_forwarded_leaks(c: bool) {
+    let t = Some(begin(1))
+    handle Tri { fn tres() { print(3); resume(()) } } in {
+        handle Tri {
+            fn uno() { print(0); resume(()) }
+            fn duo() { eat(t); t = None; resume(()) }
+        } in { tres_or_duo(c) }
+    }
+}   //~ W0601
+
+// Clean: as `first_forwarded`, and the callee then fails to a local
+// handler. The abort comes after the runs of `duo`, and the clause of
+// `tres` resumes, so a perform of `tres` does not abort.
+fn first_forwarded_fails(c: bool) {
+    let t = Some(begin(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Tri { fn tres() { print(3); resume(()) } } in {
+            handle Tri {
+                fn uno() { print(0); resume(()) }
+                fn duo() { eat(t); t = None; resume(()) }
+            } in { tres_first_fail(c) }
+        }
+    }
+}
+
+// The clause of `tres` does not resume: the perform of `tres` aborts to
+// its handler before a clause of the inner handler runs, and `t` is still
+// live at the end.
+fn first_forwarded_lands(c: bool) {
+    let t = Some(begin(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Tri { fn tres() { print(3) } } in {
+            handle Tri {
+                fn uno() { print(0); resume(()) }
+                fn duo() { eat(t); t = None; resume(()) }
+            } in { tres_first_fail(c) }
+        }
+    }
+}   //~ W0601
+
+fn main() {
+    first_forwarded(true)
+    first_forwarded(false)
+    later_forwarded(true)
+    later_forwarded(false)
+    later_forwarded_lands(true)
+    later_forwarded_lands(false)
+    later_forwarded_new(true)
+    later_forwarded_new(false)
+    first_forwarded_fails(true)
+    first_forwarded_fails(false)
+    first_forwarded_lands(true)
+    first_forwarded_leaks(true)
+    later_forwarded_leaks(true)
+}
