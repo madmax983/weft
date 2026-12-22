@@ -5,7 +5,7 @@ Status: proposed. Date: 2026-12-22. Plan: `docs/plan/verification.md`.
 What Mark asked for (2026-12-22): formal verification as a standard part of Weft, with
 deterministic simulation (DST) and mutation testing built into it; specs that are
 compatible with Datalog; ideas from Stateright. The rest of this ADR is a proposal.
-Section "Open choices" lists what Mark decides.
+Section "Open choices" lists what Mark still decides.
 
 ## Context
 
@@ -240,7 +240,15 @@ counterexample, or a Datalog derivation. `unknown` from the solver is its own cl
 a weak solver would look like a strong contract. Survivors get a line with a reason in a
 ledger, as in ADR 0020.
 
-### 7. Trust
+### 7. The prover: a solver first, Lean as the fallback
+
+Mark decided this on 2026-12-22. An SMT solver (Z3, as in our Verus proofs) tries each
+obligation. The user can prove in Lean an obligation that the solver cannot decide. A
+solver asks less of the user, but it is a large trusted program and it can answer
+`unknown`. Proofs by hand alone need only a small trusted kernel, but most users would
+not write them. Obligations are data, so both can discharge the same obligation.
+
+### 8. Trust
 
 Track V adds to the trust base: the translation from the core IR to obligations, the
 solver, and the contracts of `extern fn` and of the root handlers. The Lean machine of
@@ -251,20 +259,15 @@ of a function imply its contract on that machine (V-SOUND).
 
 Each one has a recommendation. The design works with either answer.
 
-1. **Solver or proofs by hand.** Recommended: an SMT solver first (Z3, as in our Verus
-   proofs), and Lean as the way out for an obligation that the solver cannot decide. A
-   solver asks less of the user, but it is a large trusted program and it can answer
-   `unknown`. Proofs by hand give a small trusted kernel, but most users would not write
-   them. Obligations are data, so both can discharge the same obligation.
-2. **Syntax.** Recommended: clauses after the row, as above. `requires`, `ensures`,
+1. **Syntax.** Recommended: clauses after the row, as above. `requires`, `ensures`,
    `invariant`, `decreases` and `old` are contextual keywords, so they stay valid names.
    The other options are attributes, or contracts only in `.dl` files.
-3. **How a user writes a Datalog rule.** Recommended: a `.dl` file next to the source, as
+2. **How a user writes a Datalog rule.** Recommended: a `.dl` file next to the source, as
    `weft lint --rules` reads today. A `spec { }` block in the source can come later.
-4. **What a missing proof does.** Recommended: a report by default, and
+3. **What a missing proof does.** Recommended: a report by default, and
    `verify = "required"` in `weft.toml` to make it an error. `--require-proof` (W0709)
    works like this today.
-5. **When.** Recommended: after gate 1a. The contract design (stage V0) ends before the
+4. **When.** Recommended: after gate 1a. The contract design (stage V0) ends before the
    native compiler fixes its form of the IR, so that the compiler can carry contracts.
 
 ## Options that we did not take
