@@ -6207,11 +6207,11 @@ fn once_copied_out(
     use crate::analysis::summary::RetFn;
     let body = em.body;
     let mut drops = Vec::new();
-    // The callee gives the value back for sure only if the result is the
-    // value (`fn g(fs: &Vec<fn()>, b: bool) -> Option<fn()>` can give `None`).
+    // The callee gives the value back for sure only if each result holds it
+    // (`fn g(fs: &Vec<fn()>, b: bool) -> Option<fn()>` can give `None`).
     let t = super::alpha::place_ty(em.p, em.tys, body, dest);
-    let is_fn = t.is_some_and(|t| matches!(em.tys.try_get(t), Some(Ty::Fn(_))));
-    let sure = is_fn && sum.ret.fns.len() == 1;
+    let has_fn = t.is_some_and(|t| crate::analysis::apply::has_fn(em.tys, t));
+    let sure = has_fn && sum.ret.fns.len() == 1;
     for f in &sum.ret.fns {
         let RetFn::Param(i) = f else { continue };
         let Some(op @ (Operand::Copy(_) | Operand::Move(_))) = args.get(*i as usize) else {

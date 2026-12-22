@@ -404,6 +404,34 @@ pub fn owns_fns(tys: &mut TyTable, t: TyId) -> bool {
         .any(|&x| matches!(tys.try_get(x), Some(Ty::Fn(_) | Ty::Param(_))))
 }
 
+/// True if each value of type `t` holds a function value that it owns: a
+/// function type, or a tuple or struct with a field of such a type. An
+/// `Option<fn()>` or a `Vec` can hold none.
+pub fn has_fn(tys: &mut TyTable, t: TyId) -> bool {
+    let mut work = vec![t];
+    let mut seen = BTreeSet::new();
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match tys.try_get(t).cloned() {
+            Some(Ty::Fn(_)) => return true,
+            Some(Ty::Tuple(ts)) => work.extend(ts),
+            Some(Ty::Adt(a, args)) => {
+                let fs = tys.adts().get(a.index()).and_then(|d| match &d.kind {
+                    AdtKind::Struct(fs) => Some(fs.clone()),
+                    _ => None,
+                });
+                for f in fs.into_iter().flatten() {
+                    work.push(subst(tys, f.ty, &args));
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// True if a value of type `holder` can hold a reference that is behind the
 /// references of a value of type `from`.
 fn can_hold_behind(tys: &mut TyTable, holder: TyId, from: TyId) -> bool {

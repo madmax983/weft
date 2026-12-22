@@ -15,6 +15,10 @@ fn begin(n: u64) -> Tx { Tx { id: n } }
 fn rollback(t: Tx) { let Tx(i) = t }
 fn commit(t: Tx) { let Tx(i) = t; print(i) }
 fn el(w: &Vec<fn() -> Tx>) -> fn() -> Tx { w[0] }
+fn el_and_count(w: &Vec<fn() -> Tx>) -> (fn() -> Tx, usize) { (w[0], w.len()) }
+fn el_or_none(w: &Vec<fn() -> Tx>, b: bool) -> (Option<fn() -> Tx>, usize) {
+    if b { (Some(w[0]), 1) } else { (None, 0) }
+}
 fn mayb(w: &Vec<fn()>, b: bool) { if b { let y = w[0]; y() } }
 fn sure(w: &Vec<fn()>) { let y = w[0]; y() }
 fn aw(k: fn(fn()), w: &Vec<fn()>) { k(w[0]) }
@@ -103,6 +107,14 @@ fn option_result_can_be_none() {
     y()
 }
 
+fn option_in_a_tuple_can_be_none() {
+    let t = begin(1)
+    let w = [|| t]
+    let (f, n) = el_or_none(&w, false)   //~ W0601
+    match f { Some(g) => commit(g()), None => () }
+    print(n)
+}
+
 fn callback_runs_it_on_some_paths() {
     let t = begin(1)
     let w = [|| commit(t)]
@@ -171,6 +183,14 @@ fn callee_gives_it_back_and_it_runs() {
     commit(h())
 }
 
+fn callee_gives_it_back_in_a_tuple_and_it_runs() {
+    let t = begin(1)
+    let w = [|| t]
+    let (f, n) = el_and_count(&w)
+    commit(f())
+    print(n)
+}
+
 fn result_runs() {
     let t = begin(1)
     let f = || t
@@ -217,6 +237,7 @@ fn result_of_a_plain_closure() {
 fn main() {
     element_runs()
     callee_gives_it_back_and_it_runs()
+    callee_gives_it_back_in_a_tuple_and_it_runs()
     result_runs()
     callee_runs_it()
     callback_runs_it()

@@ -8943,7 +8943,7 @@ fn apply_value_at(
             // The captures whose function values the closure copies out of the
             // variable: into its result, or into a place of the caller.
             let owned = ret_ty.is_none_or(|t| super::apply::owns_fns(cx.tys, t));
-            let is_fn = ret_ty.is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(_))));
+            let has_fn = ret_ty.is_some_and(|t| super::apply::has_fn(cx.tys, t));
             let copied = |f: &super::summary::RetFn| match f {
                 super::summary::RetFn::Capture(k) => Some(*k),
                 _ => None,
@@ -8968,7 +8968,7 @@ fn apply_value_at(
                     if let Some(a) = apps.out.get_mut(first) {
                         // The value goes into the result for sure only if the
                         // result is the value.
-                        let whole = is_fn
+                        let whole = has_fn
                             && ret_fns_out.len() == 1
                             && ret_fns_out.first().and_then(copied) == Some(k);
                         let sure = runs.iter().any(|x| {
