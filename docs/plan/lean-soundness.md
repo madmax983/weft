@@ -3237,6 +3237,89 @@ closed. Mutations `mvm` (a back edge) and `mvn` (the target is not in `P`); `m9k
 Yield: 589 (was 586). Part 2: calls of functions of the fragment from the clause (a chain
 on top of a clause frame with a fresh continuation).
 
+**Design of stage X (2026-12-22): an abort through scopes, spawns and `sim.run`.** This is
+the rest of U4 and U6. `Abortable` now forbids a `Scope` terminator, a `Spawn` and a call
+of `sim.run`. So one scope in a program takes away each `Fail`, each `with_timeout` and
+each clause that can return with a fresh continuation. Stage X removes the three limits.
+
+Trials on the 179 accepted programs (from 602 bodies in the program fragment, with the
+checks changed and no proofs):
+
+| `Abortable` allows | Program fragment |
+| --- | --- |
+| `sim.run` | 602 |
+| `Scope` and `Spawn` | 603 |
+| `Scope`, `Spawn` and task handle locals | 620 |
+| all of these | 624 |
+| all of these, with the check `InnerOk` below | 622 |
+
+So the task handle locals (U4d) give the yield. The programs that gain have a child that
+fails (`cancel_sibling`, `task_fail_embedded`, `abort_task_captures`,
+`abort_cancelled_start`) or an owner that fails (`scope_abort`). So the static rule of U4b
+("no child fails") is not useful: it refuses most of the gain. Stage X replaces it with
+the failure of a child (U6).
+
+The facts of the machine that the proof must model:
+
+- The first step of an unwinding (`pre = false`) takes the children of each scope mark in
+  its frames, cancels those that run, and blocks on `.children pending`. A wake runs the
+  step again. The list `kids` of the mark does not become empty after that.
+- `unwindFrame` of a scope mark looks at the children again (a child can come after the
+  first step, from a cleanup block). If one runs, it cancels it, puts the mark back and
+  blocks. If not, it takes the results that no `join` can take.
+- A live task handle in a cell is a linear part of the cell. The unwinder sets it to
+  `aborted`, then it cancels the task or takes its result.
+- A child that fails sets `failure` of its scope and cancels its siblings. The owner
+  sees it at a `join` (`failWith` in the live frame), at a `ScopeWait` (the same), or at a
+  `checkInterrupt` (`scopeFailUnwind`: an unwinding up to the scope mark, then
+  `fail(msg)` with the handlers of the scope).
+- The unwinding of a stack defers all interrupts. Its end does `checkInterrupt`.
+
+*The hard case, and `InnerOk`.* At the end of an unwinding with `.fail m h`, `failWith`
+can start a clause of a `Fail` handler. That clause has a fresh continuation. The
+`checkInterrupt` that comes next can start one more unwinding, over the clause mark. This
+is `UnwTF` (`LateFresh.lean`), and it is proved for timeout marks. With a scope mark in its
+frames, this unwinding would block while a continuation is fresh. The scheduler invariant
+has no such state (`SchedN.nf`: no continuation is fresh between quanta), and a change of
+that touches each lemma on other tasks.
+
+So the first cut refuses the programs where this can occur. `Inner` is the least set of
+bodies that holds each scope body, each body that a `Spawn` starts and the body of each
+closure given to `with_timeout`, and that is closed under the calls, handled bodies,
+clauses and scope bodies. `InnerOk`: a program set with a `Scope` has no `Handle` of `Fail` in a body of
+`Inner`. Then the frame that waits at a `Handle` of `Fail` has no scope mark and no timeout
+mark below it, and it is not in a child task. So no interrupt can come there: no mark
+below can fail or time out, and the root task has no cancel. The rule costs 2 bodies. A program set with
+no `Scope` keeps `UnwTF` as it is.
+
+*Steps.* Each step keeps `lean-verify` green, and is a commit or more.
+
+- X1. `sim.run`: a `.sim` mark in the frames of an unwinding (`MarkU`). `unwindFrame`
+  writes `simWorker`, which is always 0 (stage S), so the write changes nothing.
+  `Abortable` loses `NoSimTerm`. The simulation of a task is not an invariant of an
+  unwinding any more: `simIn` of its frames can be `some si` with `si < sims.size`
+  (`SimTo`), so the queue lemmas of an unwinding take the bound in place of `none`.
+- X2. Scope marks. `MarkU` gets the case `.scope sid`, with the owner of `sid` = the task.
+  `UnwAt` and `UnwCtx` take any list `kids` (not only `[]`), whose tasks have larger
+  numbers than the task. New outcome of a step: the unwinding blocks (`.children`), like
+  the wait of a `ScopeWait` (`Waited`). New case of `TaskSt`: a task that waits with an
+  unwinding on its stack, with the static facts of its frames (`FramesUS`) for each of the
+  kinds `UnwF`, `UnwD`, `UnwT` and `UnwTH`. `cancel` of a child: `cancel = true` only with
+  `AllAbort`; a wake of a blocked child with no unwinding. Liveness: a task that waits for
+  `.children ks` waits for a task with a larger number, as for `ScopeWait` and `join`.
+- X3. Task handle locals in an unwinding (U4d). `CellsU` gets the case of a live or used
+  handle. `extractLinear`, `unwindLin` and `runOnAbort` of a `.task t`. A task whose handle
+  is `aborted` can end (`endTask` with `extractLinear` of its result).
+- X4. The failure of a child (U6). `TaskOkN` loses `scope = none ∨ ¬ AllAbort`. `ScopesOk`
+  allows a `failure`. `childFailed` in `finishTask`; `join` and `ScopeWait` with a failure
+  or a cancelled child (`failWith` in the live frame, as the `Fail` of `stack_perform`);
+  `scopeFailUnwind` (as `late_ok`, with the scope mark in place of the timeout mark).
+  `UnwT` and `UnwTH` take any message, not only `"timeout"`.
+- X5. The checks (`abortB` with scopes, spawns, `sim.run` and task handles; `innerB`), the
+  mutations and the yield.
+
+`Abortable` in the check loses a limit only when the step that proves it is done.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
