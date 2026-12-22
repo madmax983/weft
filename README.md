@@ -142,7 +142,8 @@ logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 - The reference interpreter runs `main` and test blocks (`weft run`, `weft test`) on the
   core IR. It is the dynamic semantics, not the Phase 2 runtime.
 - Phase 2 (native compiler, `std.rt` on io_uring/kqueue/IOCP, HTTP/2/3, TLS) and Phase 3
-  (GC tier) are not started. See `docs/adr/0001-phase-1-scope.md`.
+  (GC tier) are not started. See `docs/adr/0001-phase-1-scope.md`. The design of the
+  native compiler is proposed in `docs/adr/0022-native-compiler.md`.
 
 ## Development
 
