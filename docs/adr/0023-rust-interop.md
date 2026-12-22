@@ -123,9 +123,10 @@ Generics work without a patch, because Weft knows each instance before rustc run
 `Drop` by calls into Weft. Valen's first version on stock tools could not do this, and that
 led to the patch.
 
-The price is a second compiler in the build, and no inlining across the boundary. ADR 0022
-proposes Cranelift as the first back end, so link-time optimization with Rust can come only
-with a later LLVM back end. The Valen patch needs LLVM too.
+The price is a second compiler in the build, and no inlining across the boundary by default.
+The native compiler uses LLVM from the start (Mark, 2026-12-22; ADR 0022). So link-time
+optimization across the two languages is possible later. It needs a clang and a rustc with
+LLVM versions that fit. We did not test it.
 
 ### 5. What Rust does not promise
 
@@ -213,8 +214,8 @@ either answer.
 1. **What "Rust macros" means.** Decided by Mark (2026-12-22): first use the macros of Rust
    crates, as in section 3. Macros that make Weft code are a later project with its own ADR.
 2. **Operands.** Decided by Mark (2026-12-22): a list, `rust!(title, mut counts[])`, as in
-   `asm!`. The other option was that a block takes each Weft local that it names. That is shorter, but the
-   reader no longer sees what crosses the boundary.
+   `asm!`. The other option was that a block takes each Weft local that it names. That is
+   shorter, but the reader no longer sees what crosses the boundary.
 3. **A Rust panic.** Recommended: stop the run. The other option is the effect `fail`. Then
    a server survives a bug in a crate, but each block has `fail` in its row.
 4. **When.** Recommended: after gate 1a. Blocks can come to the interpreter before the
@@ -224,7 +225,7 @@ either answer.
 ## Options that we did not take
 
 - **A patched rustc.** It gives the deepest generics. But it ties each Weft release to one
-  rustc, it needs LLVM, and rustc has no stable internal interface. Stock tools did each
+  rustc, and rustc has no stable internal interface. Stock tools did each
   case that we tried.
 - **Rust bindings by hand** (`extern fn` and C types). Rustc would not check the claim, and
   macros would not work.
