@@ -170,9 +170,10 @@ def refCopyOk (tys : Tys) (bd : Body) (i : Cells) : Operand → Bool
   | .Copy ⟨r, p⟩ | .Move ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome
   | _ => false
 
-/-- A move of a whole receiver local (the first argument of `Vec.push` and `Vec.len`). -/
+/-- A copy or a move of a whole receiver local (the first argument of `Vec.push` and
+`Vec.len`, or a reference to a heavy shape as an argument, stage O4). -/
 def vrefArgOk (tys : Tys) (bd : Body) : Operand → Bool
-  | .Move ⟨r, pr⟩ => pr.isEmpty && (vrefOf tys bd r).isSome
+  | .Copy ⟨r, pr⟩ | .Move ⟨r, pr⟩ => pr.isEmpty && (vrefOf tys bd r).isSome
   | _ => false
 
 /-- A move of a whole `Vec` local (a `Vec` argument of a call). -/
