@@ -30,7 +30,7 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     have := (hinv.lent l hl).1
     rw [hab.1.noUp l] at this; cases this
   refine ⟨v, hv, ?_, fun hl => absurd hl hnl⟩
-  rcases hab.2.1 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩ | htk
+  rcases hab.2 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩ | htk
   · exact .inl (cellVal_unw hcv hu)
   rotate_left
   · -- A task handle local (stage X3).

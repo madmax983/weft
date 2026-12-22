@@ -1428,11 +1428,24 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           have hg := chain_inner _ fs' (Nat.le_refl _) _ _ hcg
             hnu (.inl ⟨_, hm, .inl ⟨sid, rfl⟩⟩)
           exact absurd (hWg.inner_step hg) ((haa.2.resolve_left hns).1 hid' hd' e b hh hfe heff hcb)
+        -- The timeout mark below the clause is in the program with no scope: else the clause
+        -- of `Fail` is of `Inner`.
+        have hnsc : NoScopes env B := by
+          rcases htm.1.2 with h | h
+          · exact h
+          exfalso
+          obtain ⟨id, th, pre', rest', hfrL, -, -, -⟩ := id hL
+          have hm : SFrame.timeout id th ∈ R.frames := by
+            rw [hfrL]; exact List.mem_append_right _ (List.mem_cons_self ..)
+          rw [hRf] at hm
+          simp only [List.mem_cons, reduceCtorEq, false_or] at hm
+          have hg := chain_inner _ fs' (Nat.le_refl _) _ _ hcg hnu (.inl ⟨_, hm, .inr ⟨id, th, rfl⟩⟩)
+          exact h.1 hid' hd' e b hh hfe heff hcb (hWg.inner_step hg)
         obtain ⟨h1, h2, h3⟩ := late_fresh (F0 := Q ++ [SFrame.handle id' (plainClauses hd') o'])
           (hF0 ▸ hFU') (hF0 ▸ hC)
           (fun w hw => (List.mem_append.mp hw).elim (hQu w) fun h => by
             simp only [List.mem_cons, List.not_mem_nil, or_false] at h; subst h; rfl)
-          htm hty (hF0 ▸ hlt) hRf hRc' rfl rfl rfl hold hszH
+          htm hty hnsc (hF0 ▸ hlt) hRf hRc' rfl rfl rfl hold hszH
           hGc hRl hRst.1 hRst.2 hRn hRo hRk hGU hGd hOS hL
         exact ⟨.inr ⟨.inl h1, h2⟩, h3⟩
     · exact ⟨.inl ⟨.inl hRF, hRst⟩, hOS⟩

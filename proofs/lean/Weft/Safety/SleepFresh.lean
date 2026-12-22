@@ -218,7 +218,7 @@ def SleepF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     f.block < n ∧ P n ∧ PreRes env tys bd (ann f.body).2 vk P ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ PadS bd s f blk) ∧
-    NoSpawnE env ∧ FreshTail env tys B ann vk bd s f ws
+    NoKidsE env ∧ FreshTail env tys B ann vk bd s f ws
 
 /-- The step at a call of `sleep` in a clause whose continuation is fresh (U5g.7 part 2):
 the top frame waits for a unit with `SleepF`, and the task then blocks with one timer, or
@@ -397,8 +397,8 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨W, hSF, hcmW.still, hOS, ?_⟩
   rcases hres with ⟨ms, hms⟩ | ⟨⟨hc, -⟩ | ⟨-, hL⟩, -⟩
   · exact .inl ⟨ms, hms⟩
-  · rw [hcn hnsp] at hc; cases hc
-  · exact .inr (hL.late_noSpawn (hso.of_view hsvW) hnsp)
+  · rw [hcn hnsp.1] at hc; cases hc
+  · exact .inr (hL.late_noSpawn (hso.of_view hsvW) hnsp.1)
 
 /-- The wake of a task that sleeps in a clause whose continuation is fresh (U5g.7 part 2):
 the unit goes to the clause frame, which goes on at its next block. The stack has
@@ -596,7 +596,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hS : SleepF env tys B ann W) (hO : Others W) (hL : LateFire W S') :
     (UnwTF env tys B ann S' ∧ StillD W S') ∧ OthersStep W S' := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P0, hfr, hB, hb, hr, htys, hblk,
-    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, -, -, -, hpad, -, hT⟩ := hS
+    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, -, -, -, hpad, hnkE, hT⟩ := hS
   have hWlt := freshTail_lt hT
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk,
     hcq, hcl0, hQ⟩ := hT
@@ -698,7 +698,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
         · simp [hw])
   -- No body of the program makes a scope.
   have hnS : ∀ w ∈ Q ++ .handle i c o :: .code g :: (P ++ .timeout id h :: rest),
-      ∀ sid, w ≠ .scope sid := chain_noScope hab.noScopes _ _ _ hcq hacQ
+      ∀ sid, w ≠ .scope sid := chain_noScope hnkE.noScopes _ _ _ hcq hacQ
   have hnSl : ∀ w ∈ Wl, ∀ sid, w ≠ .scope sid := by
     intro w hw
     simp only [Wl, List.mem_cons, List.mem_append] at hw

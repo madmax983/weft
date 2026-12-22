@@ -486,7 +486,7 @@ theorem SleepF.noSpawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) : NoSpawnE env := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, -, -, -, -, -, -, -, -, -,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hne, -⟩ := h
-  exact hne
+  exact hne.1
 
 /-- The clause mark of `SleepF` is the mark of a fresh continuation, so no stack of
 `StackInv0` has the frames of `SleepF`. -/

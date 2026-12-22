@@ -158,11 +158,10 @@ def LinAbL (env : Env) (tys : Tys) (bd : Body) (l : LocalId) : Prop :=
 light, and the cell value of each of its locals has no linear id outside its buffers
 (`unwL`, stage U1), or the local is linear with an `on abort` function (`LinAbL`, U5f.4d),
 or it is a task handle local (stage X3: the unwinder cancels the task).
-It makes no scope (M10 part 2) and spawns no task: the unwinder does not wait for the
-children of a scope. -/
+It can make a scope and spawn a task (stage X5): the unwinder cancels the children of a
+scope and waits for them. The rule for a program with a scope is `InnerOk`. -/
 def Abortable (env : Env) (tys : Tys) (bd : Body) : Prop :=
-  LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l ∨ tskOf tys bd l = true) ∧ NoScopeTerm bd ∧
-    NoSpawnTerm bd
+  LightBody bd ∧ ∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l ∨ tskOf tys bd l = true
 
 /-- Body `b` is the body of a clause of handler `hd` (M9). -/
 def ClauseOf (hd : HandlerDecl) (b : BodyId) : Prop := ∃ op, (op, b) ∈ hd.clauses.toList
@@ -246,6 +245,14 @@ has one task. -/
 def NoSpawnE (env : Env) : Prop :=
   ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoSpawnTerm bd
 
+/-- No body of the program has a `Spawn` or a `Scope` terminator (stage X5): the frames of a
+fresh continuation in an unwinding hold no scope mark. -/
+def NoKidsE (env : Env) : Prop :=
+  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoScopeTerm bd
+
+theorem NoKidsE.noScopes {env : Env} {B : BodyId → Prop} (h : NoKidsE env) : NoScopes env B :=
+  fun b bd _ hb => ⟨h.2 b bd hb, h.1 b bd hb⟩
+
 /-- The second form of a call of `sleep` in a clause (U5g.7 part 3): the call ends the
 entry block `b` (block 0), whose statements are `Live` statements of locals that are not
 the continuation local, its arguments are constants, and its pad starts with
@@ -264,14 +271,14 @@ def SleepPad (bd : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Pr
 `P` (U5g.7 part 2). The block has no pad and each local of the body is a local that the
 unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
 frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). The program has one task
-(`NoSpawnE`). -/
+and no scope (`NoKidsE`). -/
 def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
     (b : BlockId) (blk : Block) : Prop :=
   ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ SleepPad bd b blk args) ∧
     ia[b]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
-    b < nn ∧ P nn ∧ NoSpawnE env
+    b < nn ∧ P nn ∧ NoKidsE env
 
 theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
     {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by
@@ -345,10 +352,6 @@ def InnerOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
 (stage X). A `Fail` that no handler takes needs it (`FailOk`). -/
 def AllAbort (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
   (∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd) ∧ InnerOk env tys B
-
-/-- The first cut: a body that can abort makes no scope and spawns no task. -/
-theorem AllAbort.noScopes {env : Env} {tys : Tys} {B : BodyId → Prop} (h : AllAbort env tys B) :
-    NoScopes env B := fun b bd hB hb => (h.1 b bd hB hb).2.2
 
 /-- A scope is of the invariant (M10 part 3): each child is a task with a larger id than
 the owner of the scope, and only a program with a `spawn` whose bodies can abort has a scope

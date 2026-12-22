@@ -568,6 +568,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hFU : FramesU env s (.code gT :: (F0 ++ .code g :: fs')))
     (hC : Chain env tys B ann s gT.body gT.henv (F0 ++ .code g :: fs'))
     (hnu0 : ∀ w ∈ F0, isUnwind w = false) (htm : TmOk env tys B) (hty : env.tys = tys)
+    (hns : NoScopes env B)
     (hlt : ∀ w ∈ (SFrame.code gT :: (F0 ++ .code g :: fs')), ∀ (l : LocalId) (a : Addr),
       w.cellOf l = some a → a < s.heap.size)
     (hRf : R.frames = .code G :: .clause s.conts.size :: .code g :: fs')
@@ -640,7 +641,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · intro _ e; cases e
-    · exact chain_noScope htm.1.noScopes _ _ _ hC
+    · exact chain_noScope hns _ _ _ hC
         (fun w hw => hFU.noU w (List.mem_cons_of_mem _ hw)) w hw
   have hnsc : ∀ w ∈ rec.frames ++ (.code g :: (P ++ [.timeout id h])), ∀ sid, w ≠ .scope sid := by
     intro w hw
