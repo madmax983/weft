@@ -1,0 +1,824 @@
+fn f0 unlock_on_abort(Lock) -> (): b0
+fn f1 begin(u64) -> Tx: b1
+fn f2 commit(Tx) -> (): b2
+fn f3 lock(u64) -> Lock: b3
+fn f4 unlock(Lock) -> (): b4
+fn f5 boom() -> () / Fail: b5
+fn f6 drop_raw(Option<Raw>) -> (): b6
+fn f7 note_fail() -> () / Fail, main.Note: b7
+fn f8 block_then_lock_task() -> () / Async, Clock, Fail: b8
+fn f9 block_then_plain_task() -> () / Async, Clock, Fail: b12
+fn f10 block_beside_task() -> () / Async, Clock, Fail: b16
+fn f11 spare_outer_only() -> (): b21
+fn f12 empties_one_of_two() -> () / Fail: b24
+fn f13 main() -> () / Async, Clock: b27
+fn f14 with_timeout<T0>(Duration, fn() -> T0) -> T0 / Async, Fail [with_timeout]: extern
+closure c0: body b10, maker b9, cap_env e0, captures [ByMove _3, Kept _1, ByMove _4], once
+closure c1: body b11, maker b10, cap_env e0, captures [ByMove _1.2], once
+closure c2: body b14, maker b13, cap_env e0, captures [ByMove _3, Kept _1, Kept _5], once
+closure c3: body b15, maker b14, cap_env e0, captures [Kept _1.2]
+closure c4: body b18, maker b17, cap_env e0, captures [ByMove _3, Kept _1], once
+closure c5: body b19, maker b18, cap_env e0, captures []
+closure c6: body b20, maker b17, cap_env e0, captures [ByMove _6], once
+handler h0 Fail: handled b22, site b21, clauses [fail: b23]
+handler h1 main.Note: handled b25, site b24, clauses [note: b26]
+handler h2 Fail: handled b28, site b27, clauses [fail: b29]
+scope s0: body b9, site b8
+scope s1: body b13, site b12
+scope s2: body b17, site b16
+spawn sp0: scope s0
+spawn sp1: scope s1
+spawn sp2: scope s2
+spawn sp3: scope s2
+cap_env e0
+cap_env e1: parent e0, Fail _1
+cap_env e2: parent e0, main.Note _1
+cap_env e3: parent e0, Fail _1
+
+body b0: fn unlock_on_abort; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Lock (Param(0) `l`)
+  _2: u64 (User `i`)
+  _3: String (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    Live(_3)
+    _3 = Concat(const "unlock ", copy _2)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn begin; cap_env e0; unwind_exit bb1
+  _0: Tx (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = Tx { copy _1 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn commit; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Tx (Param(0) `t`)
+  _2: u64 (User `i`)
+  _3: String (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    Live(_3)
+    _3 = Concat(const "commit ", copy _2)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b3: fn lock; cap_env e0; unwind_exit bb1
+  _0: Lock (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = Lock { copy _1 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b4: fn unlock; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Lock (Param(0) `l`)
+  _2: u64 (User `i`)
+  _3: String (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    Live(_3)
+    _3 = Concat(const "unlock ", copy _2)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b5: fn boom; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = perform Row(Fail).fail(const "boom") -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b6: fn drop_raw; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: Option<Raw> (Param(0) `o`)
+  _2: usize (Temp(Scrutinee))
+  _3: Raw (User `x`)
+  _4: u64 (User `i`)
+  _5: usize (Temp(Scrutinee))
+  bb0:
+    Live(_2)
+    _2 = Discriminant(_1)
+    switch move _2 -> [0: bb1, otherwise: bb2]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = move (_1 as #0).0
+    Live(_4)
+    _4 = copy _3.0
+    Consume(_3)
+    _0 = const ()
+    Dead(_4)
+    Dead(_3)
+    Goto(bb5)
+  bb2:
+    Dead(_2)
+    Goto(bb3)
+  bb3:
+    Live(_5)
+    _5 = Discriminant(_1)
+    switch move _5 -> [1: bb4, otherwise: bb6]
+  bb4:
+    Dead(_5)
+    Consume(_1)
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_1)
+    Return
+  bb6:
+    Dead(_5)
+    Goto(bb7)
+  bb7:
+    Unreachable
+  bb8 (cleanup):
+    UnwindExit
+
+body b7: fn note_fail; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = perform Row(main.Note).note(const 1u64) -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_1)
+    _0 = perform Row(Fail).fail(const "x") -> [bb2, unwind: bb4]
+  bb2:
+    Return
+  bb3 (cleanup):
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b8: fn block_then_lock_task; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = scope s0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b9: scope s0; parent b8; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp0))
+  _3: Tx (User `tx`)
+  _4: Lock (User `l`)
+  _5: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb13]
+  bb1:
+    Live(_4)
+    _4 = call lock(const 1u64) / e0 -> [bb2, unwind: bb12]
+  bb2:
+    Live(_5)
+    _5 = closure c0(move _3, copy _1, move _4)
+    _0 = call with_timeout<()>(const 1000ms, move _5) / e0 -> [bb3, unwind: bb11]
+  bb3:
+    scope_wait _1, orphans [_2] -> [bb4, unwind: bb5]
+  bb4:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_5)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_5, Fault)
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_4, OnAbort(unlock_on_abort))
+    Dead(_4)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb11 (cleanup):
+    UnwindValue(_5, Fault)
+    Dead(_5)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_4, OnAbort(unlock_on_abort))
+    Dead(_4)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b10: closure c0; parent b9; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: () (Temp(Discarded))
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call commit(move _1.0) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = closure c1(move _1.2)
+    spawn sp0(copy _1.1, move _3) -> [bb2]
+  bb2:
+    Dead(_3)
+    Print(const "committed")
+    _0 = const ()
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b11: closure c1; parent b10; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call unlock(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b12: fn block_then_plain_task; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: i64 (User `n`)
+  bb0:
+    Live(_1)
+    _1 = const 7i64
+    _0 = scope s1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b13: scope s1; parent b12; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp1))
+  _3: Tx (User `tx`)
+  _4: fn() -> () (Temp(Operand))
+  _5: i64 (Upvar(_1) `n`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 2u64) / e0 -> [bb1, unwind: bb10]
+  bb1:
+    Live(_4)
+    _4 = closure c2(move _3, copy _1, copy _5)
+    _0 = call with_timeout<()>(const 1000ms, move _4) / e0 -> [bb2, unwind: bb9]
+  bb2:
+    scope_wait _1, orphans [_2] -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_3)
+    Dead(_2)
+    Dead(_4)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_4, Fault)
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb13)
+  bb9 (cleanup):
+    UnwindValue(_4, Fault)
+    Dead(_4)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_2)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+
+body b14: closure c2; parent b13; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: () (Temp(Discarded))
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call commit(move _1.0) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = closure c3(copy _1.2)
+    spawn sp1(copy _1.1, move _3) -> [bb2]
+  bb2:
+    Dead(_3)
+    Print(const "committed")
+    _0 = const ()
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b15: closure c3; parent b14; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    Print(copy _1.0)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b16: fn block_beside_task; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: Task<()> (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = scope s2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    _0 = const ()
+    Return
+  bb2 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b17: scope s2; parent b16; cap_env e0; unwind_exit bb18
+  _0: Task<()> (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp2))
+  _3: Tx (User `tx`)
+  _4: () (Temp(Discarded))
+  _5: fn() -> () (Temp(Operand))
+  _6: Tx (User `tx2`)
+  _7: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 3u64) / e0 -> [bb1, unwind: bb15]
+  bb1:
+    Live(_4)
+    Live(_5)
+    _5 = closure c4(move _3, copy _1)
+    _4 = call with_timeout<()>(const 1000ms, move _5) / e0 -> [bb2, unwind: bb13]
+  bb2:
+    Dead(_5)
+    Dead(_4)
+    Live(_6)
+    _6 = call begin(const 4u64) / e0 -> [bb3, unwind: bb12]
+  bb3:
+    Live(_7)
+    _7 = closure c6(move _6)
+    _0 = spawn sp3(copy _1, move _7) -> [bb4]
+  bb4:
+    scope_wait _1, orphans [_2] -> [bb5, unwind: bb6]
+  bb5:
+    Dead(_6)
+    Dead(_3)
+    Dead(_2)
+    Dead(_7)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    UnwindValue(_0, Drop)
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_7, Fault)
+    Dead(_7)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_6, Fault)
+    Dead(_6)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_2)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb18)
+  bb12 (cleanup):
+    UnwindValue(_6, Fault)
+    Dead(_6)
+    Goto(bb15)
+  bb13 (cleanup):
+    UnwindValue(_5, Fault)
+    Dead(_5)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_4)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_2)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb18)
+  bb18 (cleanup):
+    UnwindExit
+
+body b18: closure c4; parent b17; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: () (Temp(Discarded))
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call commit(move _1.0) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = closure c5()
+    spawn sp2(copy _1.1, move _3) -> [bb2]
+  bb2:
+    Dead(_3)
+    Print(const "committed")
+    _0 = const ()
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b19: closure c5; parent b18; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    Print(const "notify")
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b20: closure c6; parent b17; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call commit(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b21: fn spare_outer_only; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Tx (User `outer`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = call begin(const 1u64) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    Live(_2)
+    _2 = handle h0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    _0 = call commit(move _1) / e0 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b22: handled h0; parent b21; cap_env e1; unwind_exit bb7
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: Tx (User `inner`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call begin(const 2u64) / e1 -> [bb1, unwind: bb5]
+  bb1:
+    Live(_3)
+    _3 = call boom() / e1 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_3)
+    _0 = call commit(move _2) / e1 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_3)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b23: clause h0 fail; parent b21; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: String (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Concat(const "failed: ", copy _1)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b24: fn empties_one_of_two; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: Option<Raw> (User `r`)
+  _2: Raw (Temp(Operand))
+  _3: Option<Raw> (User `q`)
+  _4: Raw (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = Raw { const 1u64 }
+    _1 = Option<Raw>::Some(move _2)
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = Raw { const 2u64 }
+    _3 = Option<Raw>::Some(move _4)
+    Dead(_4)
+    Live(_5)
+    _5 = handle h1 -> [bb1, unwind: bb5]
+  bb1:
+    Dead(_5)
+    Live(_6)
+    _6 = call drop_raw(move _1) / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_6)
+    _0 = call drop_raw(move _3) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb5 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_3 as #0).0, Fault)
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue((_1 as #0).0, Fault)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b25: handled h1; parent b24; cap_env e2; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Note> (Cap(main.Note) `Note`)
+  bb0:
+    _0 = call note_fail() / e2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b26: clause h1 note; parent b24; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: u64 (Param(0) `x`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: Option<Raw> (Upvar(_1) `r`)
+  _5: Option<Raw> (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = call drop_raw(move _4) / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_3)
+    Live(_5)
+    _5 = Option<Raw>::None()
+    _4 = move _5
+    Dead(_5)
+    _0 = resume _2(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b27: fn main; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = handle h2 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b28: handled h2; parent b27; cap_env e3; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call block_then_lock_task() / e3 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call block_then_plain_task() / e3 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b29: clause h2 fail; parent b27; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: String (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Concat(const "failed: ", copy _1)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
