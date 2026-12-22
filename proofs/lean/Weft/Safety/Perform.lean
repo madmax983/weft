@@ -245,7 +245,7 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' =>
       ((∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
-        g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
+        g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g ∧ g.block = n) ∧
       FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') ∧
       (f.block < n → s'.flow = s.flow) := by
   have hfrag := (frag_unique hP f.body bd hB hb).1
@@ -298,9 +298,9 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ _ _ _ (perform_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s1 f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl cap op args l n u hkd
     hs1f hch hinv1 k hkl v hv) ?_
-  rintro _ s' ⟨⟨g, hg, hgc, hgb, hgch, hgm⟩, hf4, hfl⟩
+  rintro _ s' ⟨⟨g, hg, hgc, hgb, hgch, hgm, hgn⟩, hf4, hfl⟩
   exact ⟨⟨⟨g, hg, fun l' a h => Or.inl ⟨l', by rw [← hgc]; exact h, fun hm => hgm.2.2.2.2 ▸ hm⟩,
-    hgb, hgch, hgm⟩,
+    hgb, hgch, hgm, hgn⟩,
     footP_trans hft hf4⟩, fun hlt => (hfl hlt).trans hcm1.2.1⟩
 
 
@@ -326,7 +326,8 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
       rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry ?_
   exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
-    dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h => h.1
+    dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h =>
+    ⟨h.1.1.imp fun _ h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩, h.1.2⟩
 
 /-- A frame that is not a handler mark does not change the search for a handler
 (U5g). -/
@@ -364,13 +365,13 @@ theorem findH_cons_none {ws : List SFrame} {x : SFrame} {e : EffectId} {op : OpI
 /-- A `perform` that the root handler takes, at the end of a block of a clause frame whose
 continuation is fresh (U5g): the clause frame goes on at its next block, which comes after
 the block (`RootFwd`), so the quantum does not end, and `FreshInv` stays. -/
-theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
+theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : FreshInv env tys B ann s) (hO : Others s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hrt : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
-        bd.blocks[f.block]? = some blk ∧ RootT env bd blk.term.kind)
+        bd.blocks[f.block]? = some blk ∧ (RootT env bd blk.term.kind ∨ IsJump blk.term.kind))
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
@@ -392,46 +393,94 @@ theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hb] at hb'; cases hb'
       rw [hblk] at hblk'; cases hblk'
       exact hlt)
-  obtain ⟨cap, op, args, dest, n, u, e, d, hkd, hce, hdR, hstd, hnF, hnoh⟩ := hrT
-  obtain ⟨e', ks, d', hcap, -, hdE, hcase⟩ :=
-    hP.perform f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 cap op args dest n u hkd
-  have htys := hat.tyEq
-  rw [htys, capE_of_capAt hcap] at hce
-  cases hce
-  rw [hdR] at hdE; cases hdE
-  have hRo : RootOk env tys bd e d op dest := by
-    rcases hcase with ⟨l, vk, -, rfl, hkl, -, -, hs' | hFR | hSR, -⟩ | hFO | hRo
-    · rw [hstd] at hs'; cases hs'
-    · exact absurd hFR.2.1 hnF
-    · exact ⟨hstd, hnoh, l, vk, rfl, hkl, hSR.2⟩
-    · exact absurd hFO.2.1 hnF
-    · exact hRo
-  -- The clause frame is not at the entry with `resume`: it is a clause of `RetAbort`, and
-  -- the next block comes after the block.
-  have hab : RetAbort env tys B bd := by
-    rcases hra with ⟨he, blk0, _, _, _, _, _, _, hblk0, -, hk0', -⟩ | hab
-    · rw [← he, hblk] at hblk0
-      injection hblk0 with hb0
-      rw [← hb0, hkd] at hk0'
-      cases hk0'
-    · exact hab
-  have hfw : f.block < n := by
-    rcases hab.1.1 f.block blk hblk hcl with h | h
-    · rw [hkd] at h; cases h
-    · exact h.2 cap op args dest n u hkd
-  have hpre := entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
-    rw [hkd] at hk'; cases hk'
-  have hstep := root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args dest n u
-    i0 e d hblk hst hkd hi0 hcap hdR hRo.d
-    (fun g' => by
-      rw [hws, hhe]
-      exact findH_cons_none (fun _ => rfl) _ (findH_cons_none (fun _ => rfl) _
-        (findH_noHandler hcg e op g hRo.2.1)))
-    t ht
+  have hfrag := (frag_unique hP f.body bd hB hb).1
+  -- The step goes to a next block after the block, and the frame there is before its
+  -- `resume` or the clause is a clause of `RetAbort`.
+  obtain ⟨hstep, hpre⟩ : Safe (step env) s (fun _ s' =>
+      ((∃ g', At env tys bd (ann f.body).1 (ann f.body).2 s' g' ∧ NewCells f g' s ∧
+        g'.body = f.body ∧ g'.chain = f.chain ∧ Moved bd f g' ∧
+        ((∃ P, P g'.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd)) ∧
+        FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') ∧ s'.flow = s.flow) ∧
+      (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) := by
+    rcases hrT with hrT | hj
+    rotate_left
+    · -- A `Goto` or a `Switch` (U5g.7): the clause is before its `resume`.
+      have hjn : ∀ m ∈ blk.term.kind.normalSuccs, f.block < m ∧
+          ((∃ P, P m ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) := by
+        rcases hra with ⟨P, hPb, hPre⟩ | hab
+        · rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+            ⟨-, ⟨n, hk', hlt, hPn⟩ | ⟨on, arms, o', hk', hlt, hPo, hPa⟩ |
+              ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩⟩
+          · rw [hblk] at hblk2; cases hblk2
+            rcases hj with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at hterm <;> cases hterm
+          · intro m hm
+            rw [hk'] at hm
+            simp only [TermKind.normalSuccs, List.mem_singleton] at hm
+            subst hm
+            exact ⟨hlt, .inl ⟨P, hPn, hPre⟩⟩
+          · intro m hm
+            rw [hk'] at hm
+            simp only [TermKind.normalSuccs, List.mem_append, List.mem_map, List.mem_singleton] at hm
+            rcases hm with ⟨q, hq, rfl⟩ | rfl
+            · exact ⟨(hPa q hq).1, .inl ⟨P, (hPa q hq).2, hPre⟩⟩
+            · exact ⟨hlt, .inl ⟨P, hPo, hPre⟩⟩
+          · rcases hj with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at hk' <;> cases hk'
+        · exfalso
+          rcases hab.1.1 f.block blk hblk hcl with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
+            rcases hj with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> rw [h'] at h <;> cases h
+      refine ⟨safe_mono _ s _ _ (jump_at (O := (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)) env tys bd _ _ s f hfrag
+        hat blk hblk hst hj fun m hm => (hjn m hm).1) fun _ s' h => ?_, ?_⟩
+      · obtain ⟨⟨⟨g', h1, h2, h3, h4, h5, h6⟩, hf⟩, hfl⟩ := h
+        exact ⟨⟨⟨g', h1, h2, h3, h4, h5, (hjn _ h6).2⟩, hf⟩, hfl⟩
+      · exact entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
+          rcases hj with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> simp [h] at hk'
+    obtain ⟨cap, op, args, dest, n, u, e, d, hkd, hce, hdR, hstd, hnF, hnoh⟩ := hrT
+    obtain ⟨e', ks, d', hcap, -, hdE, hcase⟩ :=
+      hP.perform f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 cap op args dest n u hkd
+    have htys := hat.tyEq
+    rw [htys, capE_of_capAt hcap] at hce
+    cases hce
+    rw [hdR] at hdE; cases hdE
+    have hRo : RootOk env tys bd e d op dest := by
+      rcases hcase with ⟨l, vk, -, rfl, hkl, -, -, hs' | hFR | hSR, -⟩ | hFO | hRo
+      · rw [hstd] at hs'; cases hs'
+      · exact absurd hFR.2.1 hnF
+      · exact ⟨hstd, hnoh, l, vk, rfl, hkl, hSR.2⟩
+      · exact absurd hFO.2.1 hnF
+      · exact hRo
+    -- The clause frame is before its `resume` (`PreRes`, U5g.7) or it is a clause of
+    -- `RetAbort`. The next block comes after the block, and the frame there has the same
+    -- case.
+    have hfw : f.block < n ∧ ((∃ P, P n ∧ PreRes env tys bd (ann f.body).2 vk P) ∨
+        RetAbort env tys B bd) := by
+      rcases hra with ⟨P, hPb, hPre⟩ | hab
+      · rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+          ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨hRF, hPn⟩⟩
+        · rw [hblk] at hblk2; cases hblk2; rw [hkd] at hterm; cases hterm
+        · rw [hkd] at hk'; cases hk'
+        · rw [hkd] at hk'; cases hk'
+        · exact ⟨hRF.2 cap op args dest n u hkd, .inl ⟨P, hPn cap op args dest n u hkd, hPre⟩⟩
+      · refine ⟨?_, .inr hab⟩
+        rcases hab.1.1 f.block blk hblk hcl with h | h
+        · rw [hkd] at h; cases h
+        · exact h.2 cap op args dest n u hkd
+    obtain ⟨hfw, hnext⟩ := hfw
+    have hpre := entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
+      rw [hkd] at hk'; cases hk'
+    have hstep := root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args dest n u
+      i0 e d hblk hst hkd hi0 hcap hdR hRo.d
+      (fun g' => by
+        rw [hws, hhe]
+        exact findH_cons_none (fun _ => rfl) _ (findH_cons_none (fun _ => rfl) _
+          (findH_noHandler hcg e op g hRo.2.1)))
+      t ht
+    refine ⟨safe_mono _ s _ _ hstep fun _ s' h => ?_, hpre⟩
+    obtain ⟨⟨⟨g', h1, h2, h3, h4, h5, h6⟩, hf⟩, hfl⟩ := h
+    exact ⟨⟨⟨g', h1, h2, h3, h4, h5, by rw [h6]; exact hnext⟩, hf⟩, hfl hfw⟩
   refine safe_mono _ s _ _ hstep ?_
-  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv⟩, hftP⟩, hfl⟩
+  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hnext⟩, hftP⟩, hfl⟩
   have hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s' :=
-    ⟨hftP.1, hftP.2.1, hftP.2.2.1, ⟨hftP.2.2.2.1.1, hfl hfw, hftP.2.2.2.1.2.2⟩, hftP.2.2.2.2⟩
+    ⟨hftP.1, hftP.2.1, hftP.2.2.1, ⟨hftP.2.2.2.1.1, hfl, hftP.2.2.2.1.2.2⟩, hftP.2.2.2.2⟩
   -- The frames below the clause frame and the parked frames.
   have hLlt : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → a < s.heap.size := by
@@ -523,7 +572,8 @@ theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
-    hgv.2.1.trans hfo, ?_, Or.inr hab, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
+    hgv.2.1.trans hfo, ?_, hnext.imp (fun ⟨P, hp, hpr⟩ => ⟨P, hp, by rw [hgb]; exact hpr⟩) id,
+    hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0⟩
   · -- `PreMove`: the frame goes to the next block, which is not the entry block.
@@ -897,7 +947,11 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       viewsOk_nil hGv (isEnvL_plain hok.plain), (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by
         rw [hGh] at hp; exact Nat.lt_of_lt_of_le (Nat.lt_trans (hlto p hp) hidl) hRn),
-      by rw [← hG]; rfl, ?_, (by rcases hra with h | h; exact .inl ⟨by rw [← hG]; rfl, hGb ▸ h⟩; exact .inr h), ?_,
+      by rw [← hG]; rfl, ?_, (by
+        rcases hra with ⟨P, hp, hpr⟩ | h
+        · exact .inl ⟨P, by rw [show G.block = cbb.entry by rw [← hG]; rfl]; exact hp,
+            by rw [hGb]; exact hpr⟩
+        · exact .inr h), ?_,
       hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu⟩, ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
@@ -1442,14 +1496,15 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     -- At the end of a block the clause frame is at a root `perform` (U5g), at the `resume`
     -- or at a `Return`.
     by_cases hrt : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
-        bd.blocks[f.block]? = some blk ∧ RootT env bd blk.term.kind
-    · exact safe_mono _ s _ _ (stack_fresh_root env tys B ann hP s hf hO hk0 hrt t ht)
+        bd.blocks[f.block]? = some blk ∧ (RootT env bd blk.term.kind ∨ IsJump blk.term.kind)
+    · exact safe_mono _ s _ _ (stack_fresh_fwd env tys B ann hP s hf hO hk0 hrt t ht)
         fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
           .inl h.1.2.2.1⟩
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
     · refine safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hk0 hR
-        fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, h⟩) ?_
+        (fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inl h⟩)
+        fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inr h⟩) ?_
       rintro _ s' ⟨s4, h, rfl | hL⟩
       · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩

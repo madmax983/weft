@@ -117,13 +117,18 @@ def CalleeEnv (tys : Tys) (src : FnSrc) (cb : Body) : Prop :=
     -- is not in the fragment yet).
     ∀ c, src = .clo c → vecEnv tys c = false
 
+/-- Block `b` of body `bd` ends with a `resume` of a whole local, and the argument of the
+`resume` has the shape `vk` (M9 step B.2, U5g.7). -/
+def ResumeIn (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (b : BlockId) : Prop :=
+  ∃ (blk : Block) (i0 : Cells) (kl : LocalId) (arg : Operand) (l : LocalId) (n : BlockId)
+    (u : Option BlockId), bd.blocks[b]? = some blk ∧ ia[b]? = some (some i0) ∧
+    blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
+    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+
 /-- The entry block of body `bd` ends with a `resume` of a whole local, and the
 argument of the `resume` has the shape `vk` (M9 step B.2). -/
 def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
-  ∃ (blk : Block) (i0 : Cells) (kl : LocalId) (arg : Operand) (l : LocalId) (n : BlockId)
-    (u : Option BlockId), bd.blocks[bd.entry]? = some blk ∧ ia[bd.entry]? = some (some i0) ∧
-    blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
-    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+  ResumeIn tys bd ia vk bd.entry
 
 /-- No block of body `bd` ends with a `Scope` terminator (M10 part 2). -/
 def NoScopeTerm (bd : Body) : Prop :=
@@ -197,6 +202,31 @@ def AtSim (env : Env) (g : Frame) : Prop :=
 whose next block comes after `b` (U5g): the step does not end the quantum. -/
 def RootFwd (env : Env) (bd : Body) (b : BlockId) (k : TermKind) : Prop :=
   RootT env bd k ∧ ∀ cap op args dest n u, k = .Perform cap op args dest n u → b < n
+
+/-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
+with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
+block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next
+blocks come after it and are in `P`. A step on a forward edge does not end the quantum,
+so the continuation stays fresh in the running task. -/
+def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : BlockId → Prop) :
+    Prop :=
+  ∀ b blk, P b → bd.blocks[b]? = some blk →
+    ResumeIn tys bd ia vk b ∨
+    (blk.cleanup = false ∧
+      ((∃ n, blk.term.kind = .Goto n ∧ b < n ∧ P n) ∨
+       (∃ on arms o, blk.term.kind = .Switch on arms o ∧ b < o ∧ P o ∧
+          ∀ q ∈ arms.toList, b < q.2 ∧ P q.2) ∨
+       (RootFwd env bd b blk.term.kind ∧
+          ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n)))
+
+/-- A clause body `bd` resumes its continuation after some blocks with forward edges
+(U5g.7): its entry block is in a set `P` of `PreRes`. -/
+def ResumeR (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
+  ∃ P : BlockId → Prop, P bd.entry ∧ PreRes env tys bd ia vk P
+
+theorem ResumeAt.r {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {vk : VTy}
+    (h : ResumeAt tys bd ia vk) : ResumeR env tys bd ia vk :=
+  ⟨(· = bd.entry), rfl, fun b _ hb _ => by subst hb; exact .inl h⟩
 
 /-- Each block of body `bd` that is not a cleanup block ends with `Return` or with a
 `perform` that the root handler takes (`RootFwd`, U5g). An entry block with no statement
@@ -406,7 +436,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   shape `vk`. A standard effect can have handlers too, if the root handler gives a value
   of the shape `vk` (`RootKind`) when no handler on the stack takes the operation. Each clause of a handler of the effect for the operation has a body of `B`
   of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
-  with a `resume` of an argument of the shape `vk` (`ResumeAt`). -/
+  with a `resume` of an argument of the shape `vk` (`ResumeAt`), or after some blocks with
+  forward edges (`ResumeR`). -/
   perform : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
@@ -422,7 +453,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-            (ResumeAt tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
+            (ResumeR env tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
         FailOk env tys B e d ks ∨ RootOk env tys bd e d op dest)
   /-- Each `Scope` of a body of `B` (M10 part 3) has a scope body of `B` of `ScopeBodyOk`,
   whose result fits the destination. -/
@@ -1069,8 +1100,8 @@ structure Parked (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId →
       ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret))
 
 /-- The stack while a clause runs with a fresh continuation (M9 step B.2). The top
-frame `f` is the frame of the clause, at the entry block of its body, which ends with
-a `resume` (`ResumeAt`). Below it are the mark of continuation `k` and the frame `g`
+frame `f` is the frame of the clause, at a block of its body before the `resume`
+(`PreRes`), or the clause can return while the continuation is fresh (`RetAbort`). Below it are the mark of continuation `k` and the frame `g`
 that waits at the `handle`. Continuation `k` is the only fresh one, and it holds the
 parked frames: the frame `f0` that waits at the `perform` (`Parked`), then the frames
 `Q` and the `handle` mark. These frames make a chain down to `g`. No two frames of the
@@ -1087,7 +1118,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     f.chain = false ∧ ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     List.Pairwise Disj (.code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
-    ((f.block = bd.entry ∧ ResumeAt tys bd (ann f.body).2 vk) ∨ RetAbort env tys B bd) ∧
+    ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
@@ -2820,7 +2851,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
-    hgv.2.1.trans hfo, ?_, hra.imp (fun h => ⟨hgbl.trans h.1, hgb ▸ h.2⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
+    hgv.2.1.trans hfo, ?_, hra.imp (fun ⟨P, hp, hpr⟩ => ⟨P, by rw [hgbl]; exact hp, by rw [hgb]; exact hpr⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
@@ -5399,7 +5430,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return)
     (hnrt : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
-      bd.blocks[f.block]? = some blk → ¬ RootT env bd blk.term.kind) :
+      bd.blocks[f.block]? = some blk → ¬ RootT env bd blk.term.kind)
+    (hnj : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind) :
     Safe (step env) s fun _ s' => ∃ s4,
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
@@ -5423,12 +5456,19 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hrt.1 f.block blk hblk hcl with hkR | hkR
     · exact hnr f ws hfr bd blk hb hblk hkR
     · exact hnrt f ws hfr bd blk hb hblk hkR.1
-  obtain ⟨hent, hra⟩ := hra.resolve_right hnrA
+  obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnrA
+  -- The block ends with the `resume`: it is not a jump and not a root `perform`.
+  have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
+    rcases hPre f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩⟩
+    · exact h
+    · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
+    · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
+    · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
-  rw [← hent, hblk] at hblk2; cases hblk2
-  rw [← hent, hi0] at hi02; cases hi02
+  rw [hblk] at hblk2; cases hblk2
+  rw [hi0] at hi02; cases hi02
   obtain ⟨a, k', -, -, ha, hv, hlt, -⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hterm
   -- The frames below the clause frame and the parked frames.
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)

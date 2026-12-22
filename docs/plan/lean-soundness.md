@@ -3220,6 +3220,23 @@ handler of the program takes the effect, because there a clause can not run. Mut
 `mvk` (no `RootKind`) and `mvl` (`RootT` with no check of the handlers); `m9h`, `m9i` and
 `muz` are moved to the new text. Yield: 586 bodies in the program fragment (was 580).
 
+**Design and as built (U5g.7 part 1, clauses that resume after some blocks, 2026-12-22).**
+Trials: a clause that resumes after blocks with forward edges and no calls, +8 (5 of them
+in `perform_local.wf`, which performs a user operation from the clause: nested
+continuations, not done); with calls of functions of the fragment, +21. Part 1 is done.
+`ResumeIn` is `ResumeAt` at any block. `PreRes P` says that each block of `P` ends with a
+`resume` (`ResumeIn`), or is not a cleanup block and ends with a `Goto`, a `Switch` or a
+root `perform` (`RootFwd`) whose next blocks come after it and are in `P`. `ProgFrag` takes
+`ResumeR` (the entry block is in such a `P`) in place of `ResumeAt`, and `FreshInv` has
+`∃ P, P f.block ∧ PreRes ... P` in place of `f.block = entry ∧ ResumeAt`. `jump_at` is the
+step of a forward jump (the flow does not change). `stack_fresh_fwd` (was
+`stack_fresh_root`) does the root `perform` and the jump. `stack_resume` takes the `resume`
+at any block of `P`, and `stack_clause_ret` refutes a `Return` in `P`. The check
+`resumeRB` computes the blocks before the `resume` (`preRegion`) and tests that the list is
+closed. Mutations `mvm` (a back edge) and `mvn` (the target is not in `P`); `m9k` is moved.
+Yield: 589 (was 586). Part 2: calls of functions of the fragment from the clause (a chain
+on top of a clause frame with a fresh continuation).
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

@@ -29,7 +29,8 @@ theorem perform_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (deliver env v) (withTop s { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ g.cells = f.cells ∧ g.body = f.body ∧
-        g.chain = f.chain ∧ Moved bd f g) ∧ FootP f O s s' ∧ (f.block < n → s'.flow = s.flow) := by
+        g.chain = f.chain ∧ Moved bd f g ∧ g.block = n) ∧ FootP f O s s' ∧
+        (f.block < n → s'.flow = s.flow) := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -98,7 +99,8 @@ theorem perform_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩⟩,
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩,
+    rfl⟩,
     ?_, fun hl => (hfw hl).trans (calm_withTop s g1).2.1⟩
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = s.heap.size := by

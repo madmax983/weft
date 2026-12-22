@@ -205,8 +205,12 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact e
   have hab : (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable env tys bd') ∧
       plainL tys bd bd.ret = true := by
-    rcases hra with ⟨hent, blk2, i02, kl, arg, l, n, u, hblk2, -, hterm, -⟩ | ⟨-, hab⟩
-    · rw [← hent, hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
+    rcases hra with ⟨P, hPb, hPre⟩ | ⟨-, hab⟩
+    · exfalso
+      rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+        ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩⟩
+      · rw [hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
+      all_goals (rw [hkR] at hk'; cases hk')
     · exact hab
   obtain ⟨hab, hpr0⟩ := hab
   have hfrag := (frag_unique hP f.body bd hB hb).1
