@@ -108,7 +108,7 @@ use weft_verified::ir_embed::{accepts, embed_errors};
 use weft_verified::ir_held::held_ok;
 use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
-use weft_verified::ir_stores::stores_ok;
+use weft_verified::ir_stores::{stores_ok, via_ok};
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
@@ -127,6 +127,15 @@ pub const HELD_FAILS: &str = "a load whose held reference is not the last store 
 /// binding of a variable with that home is no store of the IR.
 pub const STORES_FAILS: &str =
     "a store of the IR into the slot of a load that the mirror does not explain";
+
+/// The reason of a body with a store through a reference whose variable
+/// of the mirror does not fit the facts (the verified check
+/// `ir_stores::via_ok`).
+///
+/// The facts change a root at the node of the store, but the groups of the
+/// variable that the glue chose for the store do not have that root.
+pub const VIA_FAILS: &str =
+    "a store through a reference can change a root that its variable of the mirror does not have";
 
 /// The reason of a body that moves an `Rc` handle that it borrows through.
 ///
@@ -844,6 +853,7 @@ fn borrowing(
                 .as_ref()
                 .map_err(|why| Unproved::Outside((*why).into()))?;
             let errs = embed_errors(m);
+            let stores = ir_stores_of(prog, comp, one);
             let text = if !errs.is_empty() {
                 format!("the embedding check fails: {errs:?}")
             } else if !accepts(m) {
@@ -868,12 +878,18 @@ fn borrowing(
                 // (`ir_held::held_ok`). Else the glue chose a reference that
                 // the load can not read, and the mirror is no proof.
                 return Err(Unproved::Outside(HELD_FAILS.into()));
-            } else if !stores_ok(m, &one.homes, &ir_stores_of(prog, comp, one)) {
+            } else if !stores_ok(m, &one.homes, &stores) {
                 // The cell of a root that a load reads changes only at a
                 // store of the IR that the mirror explains: a binding of a
                 // variable with that home, or a node that changes the root
                 // (`ir_stores::stores_ok`, theorem `thm_ir_trace_slot_trace`).
                 return Err(Unproved::Outside(STORES_FAILS.into()));
+            } else if !via_ok(m, &rows, map, &stores) {
+                // A store through a reference can write each root that the
+                // facts change at its node (`ir_stores::via_ok`, theorem
+                // `thm_fact_trace_ir_trace`). Else the glue chose a variable
+                // whose groups do not hold the target of the store.
+                return Err(Unproved::Outside(VIA_FAILS.into()));
             } else if !rest {
                 return Err(Unproved::Outside(REST_FAILS.into()));
             } else {
