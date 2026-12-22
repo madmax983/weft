@@ -22,9 +22,9 @@ which the checker accepts since V023). Group 4 is in
 `crates/weft-cli/tests/clause_values.rs`. The counts are on `main` d35d82a8, with
 `REF_VALUES_ONLY` set to the action of each group (`swap`, which also selects
 `clauseswap`, `keep`, `clonew`) and to the twins (`_none_`, `givenew`). No rule is
-built: a count is the number of FPs that the rule can remove, an upper bound. We also give the frame of the action: a frame in the
-site code (`plain`, `if`, `else`, `match`, `loop`, `loopif`, `block`, `break`,
-`return`, `body`, `multi`), a frame in a clause or a closure (`clause`, `postresume`,
+built: a count is the number of FPs that the rule can remove, an upper bound. We
+also give the frame of the action: a frame in the site code (`plain`, `if`, `else`,
+`match`, `loop`, `loopif`, `block`, `break`, `return`, `body`, `multi`), a frame in a clause or a closure (`clause`, `postresume`,
 `apply`, `hold`, `twice`, `task`, `join`, `fork`, and each `clauseswap`), and a frame
 where a task runs while the site reads (`race`, `racer`, `forkrace`, `joinif`).
 
