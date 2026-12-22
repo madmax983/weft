@@ -3185,6 +3185,14 @@ is in the project files (`track-m/u5g6a-nested-unw-wip.patch`).
 - The yield does not change (578): the `Bool` checks are the same. U5g.6b and U5g.6c
   use this.
 
+**Deferral of U5g.6b and U5g.6c (2026-12-22).** These steps are deferred, not dropped. They
+give 3 bodies (`clause_abort.wf`) for several days of work: the abort of the task while
+`k` is still fresh needs its own invariant (like `UnwTF`, but with the kind `.finish r`),
+with a case for each step before the `UnwindKont` of the pad. An inner unwinding always
+has `pre = true` (a pad goes on only after the first step of the unwinding), so `UnwCtx`
+needs no change for them. The next stage is the `perform` through a capability that a
+closure captures (about 7 bodies).
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
