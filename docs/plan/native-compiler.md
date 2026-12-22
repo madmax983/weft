@@ -18,7 +18,8 @@ gate 1a of Phase 1.
 | N8 | Frames that can be copied: `multi` handlers, then stackless tasks | T5 agrees. The memory of a shallow parked task is measured before and after. | N4 |
 | N9 | Speed: direct handler arguments, unique closures on the stack, fewer checks | `examples/ecs` against its Rust controls, with the numbers in the repository | N5 |
 
-N7 needs the final interface of the root handlers. ADR 0025 (proposed, PR 364) would change
+N7 also needs a new decision on failed checks (ADR 0022, "Decided by Mark", item 3).
+It needs the final interface of the root handlers. ADR 0025 (proposed, PR 364) would change
 `Clock`, add `Zones` and make `Duration` signed nanoseconds. It must be settled before N4
 builds the timers.
 
@@ -38,6 +39,13 @@ which constructs the validator covers.
 | NV3 | Stacks and tasks: a second stack is the frame list of the Lean machine | N4 |
 | NV4 | The scheduler policy crate verified in Verus | N5 |
 | NV5 | Frames that can be copied | N8 |
+| NV6 | An experiment: compare the machine code that LLVM makes with the LIR, function by function. The report says which functions pass. | N2, NV1 |
+| NV7 | The design of our own generator: its processor model, its language (Lean, or Rust with a check of each output), the first processor. An ADR. | NV1, NV6 |
+| NV8 | The generator and its proof for code with no handler and no task | NV7 |
+| NV9 | The generator and its proof for handlers, stacks and tasks, with the machine code of `weft-rt` | NV3, NV4, NV8 |
+
+NV9 is the goal that Mark set: a proof down to the machine code. NV8 and NV9 are large, and
+the compiler does not wait for them. NV6 tells us how much LLVM stays trusted until then.
 
 Two things to settle in NV0:
 
@@ -70,6 +78,7 @@ Two things to settle in NV0:
 | The worker of a task changes at a suspension, and compiled code keeps the old one | Compiled code never holds a pointer to a worker across a call that can suspend |
 | LLVM uses a promise that Weft does not keep (aliasing, overflow, thread-local data) | The rules of section 8 of the ADR, a test for each one, and each differential test at `-O0` and `-O2` |
 | LLVM is hard to install, above all on Windows, or its version changes the text form | `weft build` checks the version. CI tests each version that we support. |
+| The proof down to the machine code takes years, or never ends | Each step of section 7 of the ADR is useful alone, and the report of a build says which links are proved |
 | Builds are slow | Measure in N2. One object file for each module, and a cache. |
 | The size of a program grows with one copy for each set of types | Measure in N1. Share the copies whose layouts are equal. |
 | A stack for each task costs too much memory | Measure in N4. N8 has the answer. |

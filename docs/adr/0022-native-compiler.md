@@ -3,8 +3,7 @@
 Status: proposed. Date: 2026-12-22. Plan: `docs/plan/native-compiler.md`.
 
 This is a design only. No stage starts before gate 1a of Phase 1 passes. The section
-"Open choices" lists what Mark still decides. He chose the back end on 2026-12-22: LLVM from
-the start.
+"Decided by Mark" lists his choices of 2026-12-22.
 
 ## Context
 
@@ -53,7 +52,7 @@ each one breaks a simple way to compile Weft:
 | T7 | A closure that counts is copied with `let g = f`. | `f` and `g` share the counter. | Closures are plain data, but they own shared cells. |
 | T8 | A `u64` over 2^63 - 1. | The run stops with an overflow. | The interpreter does not have the full `u64`. The compiler must not copy this. |
 | T9 | `rec<T>` calls `rec<Option<T>>`. | It runs. | One copy of the code for each type never ends. |
-| T10 | One of two tasks reads past the end of a `Vec`. | The whole program stops. | See open choice 2. |
+| T10 | One of two tasks reads past the end of a `Vec`. | The whole program stops. | Mark keeps this for now. |
 
 ## Decision
 
@@ -223,8 +222,35 @@ grows. The compiler must not lose this. There are three links:
 | Link | Statement | How we know |
 | --- | --- | --- |
 | IR to LIR | Each behavior of the LIR program is a behavior of the IR program. | Lean: see below |
-| LIR to machine code | The back end and the linker keep the meaning of the LIR. | trusted, and tested |
-| the runtime | `weft-rt` does what the scheduler and the handlers of the Lean machine do. | the policy in Verus; the rest trusted, and tested |
+| LIR to machine code | The machine code keeps the meaning of the LIR. | first: LLVM is trusted, and tested. The goal: a proof |
+| the runtime | `weft-rt` does what the scheduler and the handlers of the Lean machine do. | first: the policy in Verus, the rest trusted, and tested. The goal: a proof |
+
+**The goal is a proof down to the machine code** (Mark, 2026-12-22). We get there with a
+code generator of our own that is proved in Lean. It is a large project, and LLVM comes
+first. So the way has three steps, and each one is useful alone:
+
+1. **The compiler ships with LLVM.** The first link is proved, as below. LLVM and most of
+   the runtime are trusted.
+2. **We check what LLVM made.** This is the recommended cover for the time in between. A
+   checker compares the machine code of each function with its LIR.
+   [The seL4 project](https://www.cl.cam.ac.uk/~mom22/pldi13.pdf) did this for a kernel
+   compiled by an unmodified gcc: at `-O1`, 234 of 260 functions passed and none failed,
+   and at `-O2`, 145 of 225. A function that does not pass is not wrong. It is reported as
+   "LLVM trusted". This step starts as an experiment.
+3. **Our own generator.** It reads the same LIR and writes simple code, with few
+   optimizations. `weft build --proved` (a working name) uses it. The LLVM build stays the
+   fast one. The generator can be written in Lean, or in Rust with a check of each output,
+   as for the first link. Stage NV7 decides this.
+
+The last step needs a model of the processor in Lean. The Sail project has an official
+model of RISC-V that translates to Lean. For x86-64 there is only a model that others
+wrote from the manual. [SafeJIT](https://arxiv.org/pdf/2611.28436) used both to prove in
+Lean that the machine code of a small JavaScript engine never gets stuck. That took about
+485 000 lines of Lean for 6 500 lines of C, and it proves safety only, not that the
+output is right.
+
+Even at the end, this stays trusted: the Lean kernel, the model of the processor, the
+loader, the operating system, the hardware, and foreign code.
 
 **The first link is checked for each program.** We do not prove the Rust code of the
 lowering. The lowering writes its output and a map from LIR points to IR points. A
@@ -264,8 +290,8 @@ is a large C++ dependency and slower builds.
   - No `mustprogress`: an endless loop is a legal Weft program.
   - Compiled code gets thread-local data only through a call into `weft-rt` that LLVM
     cannot inline. A task can wake on another worker, and LLVM would keep the old address.
-- The LIR stays between Weft and LLVM. The proof of section 7 ends there, and a second
-  back end can still come later.
+- The LIR stays between Weft and LLVM. The proof of the first link ends there, and our
+  own generator starts there. So the LIR has nothing in it that only LLVM understands.
 
 ### 9. Foreign code
 
@@ -282,19 +308,17 @@ This keeps the Rust interop design possible (ADR 0023 is in work). It does not d
 - `weft-rt` and other Rust code must be in one static library, because two would each
   bring their own `std`.
 
-## Open choices
+## Decided by Mark (2026-12-22)
 
-Each one has a recommendation.
-
-1. **How far the proof goes.** Recommended: section 7, with a validator in Lean for each
-   program, and a trusted back end. A smaller option is tests only. A larger one is a
-   back end that is proved too, as in CompCert. That is a large project of its own.
-2. **What a failed check does.** Today an overflow or a bad index stops the whole program,
-   with no cleanup (T10). In an HTTP service, one bad request stops the server.
-   Recommended: keep this for the first compiler, because the IR and the proofs say so,
-   and decide on a change before the HTTP stage. The change would be that a fault aborts
-   its task and runs `on abort`. Then each arithmetic operation can abort, so W0602
-   would ask for `on abort` in many more places.
+1. **The back end:** LLVM from the start (section 8).
+2. **The proof:** everything, down to the machine code. This and choice 1 pull against each
+   other, because nobody has proved LLVM. We read them together as: LLVM is the first back
+   end, and a proved generator of our own is the long-term goal (section 7).
+3. **A failed check** (overflow, bad index) stops the whole program, with no cleanup, as
+   today (T10). We decide again before the HTTP stage (N7), because one bad request
+   would stop a server. The other option then is that a fault aborts its task and runs
+   `on abort`. Each arithmetic operation could then abort, so W0602 would ask for
+   `on abort` in many more places.
 
 These follow from the design, and we do them unless Mark says no: `unsafe` in `weft-rt`
 only; Linux x86-64 first, then Windows x86-64, then ARM.
@@ -327,6 +351,8 @@ only; Linux x86-64 first, then Windows x86-64, then ARM.
   form that it does not know, as W0708 does for the facts.
 - A program can pass `weft check` and fail `weft build`: no end of types (T9), and `multi`
   handlers until stage N8.
-- The trust base grows by LLVM, the linker, `weft-rt` and the operating system.
+- The trust base grows by LLVM, the linker, `weft-rt` and the operating system. Steps 2
+  and 3 of section 7 take the first three away again.
+- `weft-rt` stays small, because in the end each line of it needs a proof.
 - ADR 0021 wants its contract design to end before the LIR is fixed, so that contracts
   can go through it or be removed on purpose.
