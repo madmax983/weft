@@ -3433,6 +3433,28 @@ mxc (the check of the result of a child). Yield +0: `Abortable` still forbids a 
 
 Mutations mxd (`TaskOkN` without this fact) and mxe (`ResT` can name the running task).
 
+**As built (X4a to X4c, 2026-12-22).** The owner of a scope can see that a child failed.
+No step sets a failure yet (that is X4d), so these cases are proved but not reached.
+
+- *Any message (X4a).* `UnwT` and `UnwTH` take any message, and the mark on which the
+  unwinding starts is a timeout mark or a scope mark (`AtMark`).
+- *An interrupt (X4b).* `ScopeOk` allows a failure if each body can abort and the program has
+  a scope and a spawn. `checkInterrupt` starts an unwinding for a timeout or for a failed
+  scope (`IntFire`, `safe_scopeFailUnwind`). The mark is one of `IntMark`, so `chain_mark`
+  gives the same facts for the two kinds. `InnerOk` keeps a clause of `Fail` out of these
+  bodies.
+- *The table of scopes.* A step can set `propagated` of a scope (`ScopesUp`, `StillD`). The
+  scope record keeps the handlers of its owner (`ScpsAt`: `sc.henv = f.henv`), because
+  `ScopeWait` runs `fail` with them.
+- *`fail` in a live frame (X4b, X4c).* At a `ScopeWait` of a failed scope, and at a `join` of a
+  child that failed or was cancelled, `failWith` runs in the frame itself (`fail_live`).
+  With no handler the task aborts. With a handler, a clause runs with a fresh continuation
+  that holds the frame. This frame never runs again, so the invariant of the fresh
+  continuation asks only for its cells (`DropT`), not for its terminator.
+- *The result of a child (X4c).* `ResFits` and `ResFitsR` allow a failure or a cancel, if each
+  body can abort and the program has a scope. The facts of the `join` are relative to the
+  state in which the result is already taken (`JFailed`), so `runInv_join` applies first.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
