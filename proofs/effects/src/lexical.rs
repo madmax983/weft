@@ -5,6 +5,7 @@ use super::model::*;
 use super::checker::*;
 use super::scope::*;
 use super::scope_steps::*;
+use super::near::*;
 
 verus! {
 
@@ -144,7 +145,7 @@ pub proof fn lemma_hinfo_step(prog: Prog, s: State, s2: State)
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
                 let j = choose|j: int|
-                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                         prog,
                         s,
                         tf(s).env[cap as int],
@@ -157,7 +158,7 @@ pub proof fn lemma_hinfo_step(prog: Prog, s: State, s2: State)
     } else if step_cancel(prog, s, s2) {
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
-                let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j);
+                let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j);
             },
             _ => {},
         }
@@ -285,6 +286,30 @@ pub open spec fn resolves_to(prog: Prog, tr: Seq<State>, i: int, m: int) -> bool
     }
 }
 
+/// A near perform at step `i` (`step_near`) resolves to the `handle` step
+/// `m`: step `m` minted the capability `c` of the perform, the handler
+/// frame of `c` directly below the top frame is the topmost one, and the
+/// clause `op` of the instance that step `m` recorded runs below that
+/// handler frame, after its `resume`, in the environment of the handle
+/// site.
+pub open spec fn resolves_near(prog: Prog, tr: Seq<State>, i: int, m: int) -> bool {
+    let s = tr[i];
+    let f = tf(s);
+    match instr_at(prog, f) {
+        Instr::Perform { cap, op } => {
+            let c = f.env[cap as int];
+            let hi = recorded(prog, tr[m]);
+            &&& minted_at(prog, tr, m, c)
+            &&& m < i
+            &&& exists|j: int|
+                #[trigger] topmost(s.stack, c, j) && j + 2 == s.stack.len() && tr[i + 1].stack[j] == Frame::Code(
+                    CFrame { block: hi.clauses[op as int], pc: 1, env: hi.env, slots: Map::empty(), k: Some(s.next_k) },
+                ) && tr[i + 1].stack[j + 1] == Frame::Handler(c)
+        },
+        _ => false,
+    }
+}
+
 /// **E4. Lexical resolution.** (1) A checked program never performs through a
 /// capability whose handler is gone. (2) For each perform step through `c`,
 /// there is exactly one step `m` (a `handle`) that minted `c`, and the clause
@@ -299,6 +324,11 @@ pub proof fn e4_lexical_resolution(prog: Prog, tr: Seq<State>)
         forall|i: int|
             0 <= i < tr.len() - 1 && #[trigger] step_perform(prog, tr[i], tr[i + 1]) ==> exists|m: int|
                 resolves_to(prog, tr, i, m) && forall|m2: int|
+                    #[trigger] minted_at(prog, tr, m2, tf(tr[i]).env[instr_at(prog, tf(tr[i]))->Perform_cap as int])
+                        ==> m2 == m,
+        forall|i: int|
+            0 <= i < tr.len() - 1 && #[trigger] step_near(prog, tr[i], tr[i + 1]) ==> exists|m: int|
+                resolves_near(prog, tr, i, m) && forall|m2: int|
                     #[trigger] minted_at(prog, tr, m2, tf(tr[i]).env[instr_at(prog, tf(tr[i]))->Perform_cap as int])
                         ==> m2 == m,
 {
@@ -327,6 +357,37 @@ pub proof fn e4_lexical_resolution(prog: Prog, tr: Seq<State>)
                 assert(captured(s, j)[0] == s.stack[j]);
                 assert(s.stack[j] == Frame::Handler(c));
                 assert(resolves_to(prog, tr, i, m));
+                assert forall|m2: int| #[trigger] minted_at(prog, tr, m2, c) implies m2 == m by {
+                    lemma_minted_unique(prog, tr, m, m2, c);
+                }
+            },
+            _ => {},
+        }
+    }
+    assert forall|i: int| 0 <= i < tr.len() - 1 && #[trigger] step_near(prog, tr[i], tr[i + 1]) implies exists|m: int|
+        resolves_near(prog, tr, i, m) && forall|m2: int|
+            #[trigger] minted_at(prog, tr, m2, tf(tr[i]).env[instr_at(prog, tf(tr[i]))->Perform_cap as int])
+                ==> m2 == m by {
+        let s = tr[i];
+        let f = tf(s);
+        lemma_inv_a_trace(prog, tr, i);
+        match instr_at(prog, f) {
+            Instr::Perform { cap, op } => {
+                let c = f.env[cap as int];
+                let j = choose|j: int|
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && near_at(prog, s, cap, op, j) && tr[i + 1]
+                        == do_near(prog, s, c, op, j);
+                assert(s.hinfo.contains_key(c));
+                let m = lemma_minted(prog, tr, i, c);
+                lemma_near_shape(prog, s, cap, op, j);
+                assert(adv(clause_frame(s, c, op, s.next_k)) == CFrame {
+                    block: recorded(prog, tr[m]).clauses[op as int],
+                    pc: 1,
+                    env: recorded(prog, tr[m]).env,
+                    slots: Map::empty(),
+                    k: Some(s.next_k),
+                });
+                assert(resolves_near(prog, tr, i, m));
                 assert forall|m2: int| #[trigger] minted_at(prog, tr, m2, c) implies m2 == m by {
                     lemma_minted_unique(prog, tr, m, m2, c);
                 }

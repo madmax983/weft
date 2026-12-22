@@ -6,6 +6,7 @@ use super::checker::*;
 use super::scope::*;
 use super::scope_steps::*;
 use super::own::*;
+use super::near::*;
 
 verus! {
 
@@ -267,9 +268,11 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
     requires
         check(prog),
         inv_a(prog, s),
+        inv_n(prog, s),
         at_instr(prog, s),
         instr_at(prog, tf(s)) == (Instr::Perform { cap, op }),
         perform_ok_dyn(prog, s, cap, op, j),
+        !near_at(prog, s, cap, op, j),
     ensures
         forall|m: int|
             j < m < s.stack.len() && #[trigger] s.stack[m] is Code ==> {
@@ -315,6 +318,9 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
             assert(st[m]->Code_0 == f);
             if is_stop(sig_of(prog, f), cap as int) {
                 assert(cap < f.env.len());
+            }
+            if mode == Mode::Once && near_cap(sig_of(prog, f), cap as int) {
+                lemma_near_of_cap(prog, s, cap, op, j);
             }
         }
     }
@@ -1738,6 +1744,7 @@ pub proof fn lemma_b_cancel(prog: Prog, s: State, s2: State)
         check(prog),
         inv_a(prog, s),
         inv_b(prog, s),
+        inv_n(prog, s),
         step_cancel(prog, s, s2),
     ensures
         inv_b(prog, s2),
@@ -1749,7 +1756,7 @@ pub proof fn lemma_b_cancel(prog: Prog, s: State, s2: State)
     lemma_instr_ok(prog, f);
     match instr_at(prog, f) {
         Instr::Perform { cap, op } => {
-            let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j);
+            let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j);
             lemma_capture_rules(prog, s, cap, op, j);
             lemma_captured_index(s, j);
             assert(is_handler(st[j], f.env[cap as int]));
@@ -1898,9 +1905,11 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         check(prog),
         inv_a(prog, s),
         inv_b(prog, s),
+        inv_n(prog, s),
         at_instr(prog, s),
         instr_at(prog, tf(s)) == (Instr::Perform { cap, op }),
         perform_ok_dyn(prog, s, cap, op, j),
+        !near_at(prog, s, cap, op, j),
     ensures
         inv_b(prog, do_perform(prog, s, tf(s).env[cap as int], op, j)),
 {
@@ -2124,6 +2133,7 @@ pub proof fn lemma_b_perform(prog: Prog, s: State, s2: State)
         check(prog),
         inv_a(prog, s),
         inv_b(prog, s),
+        inv_n(prog, s),
         step_perform(prog, s, s2),
     ensures
         inv_b(prog, s2),
@@ -2131,7 +2141,7 @@ pub proof fn lemma_b_perform(prog: Prog, s: State, s2: State)
     match instr_at(prog, tf(s)) {
         Instr::Perform { cap, op } => {
             let j = choose|j: int|
-                #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                     prog,
                     s,
                     tf(s).env[cap as int],
@@ -2295,6 +2305,7 @@ pub proof fn lemma_b_step(prog: Prog, s: State, s2: State)
         check(prog),
         inv_a(prog, s),
         inv_b(prog, s),
+        inv_n(prog, s),
         step(prog, s, s2),
     ensures
         inv_b(prog, s2),
@@ -2311,6 +2322,8 @@ pub proof fn lemma_b_step(prog: Prog, s: State, s2: State)
         lemma_b_handle(prog, s, s2);
     } else if step_perform(prog, s, s2) {
         lemma_b_perform(prog, s, s2);
+    } else if step_near(prog, s, s2) {
+        lemma_b_near(prog, s, s2);
     } else if step_cancel(prog, s, s2) {
         lemma_b_cancel(prog, s, s2);
     } else if step_resume(prog, s, s2) {

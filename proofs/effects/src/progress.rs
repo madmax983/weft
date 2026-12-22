@@ -114,17 +114,32 @@ pub proof fn progress(prog: Prog, s: State)
                 let j = lemma_topmost_exists(s.stack, c);
                 let i = instr_at(prog, f);
                 assert(perform_ok_dyn(prog, s, i->Perform_cap, i->Perform_op, j));
-                let s2 = do_perform(prog, s, f.env[i->Perform_cap as int], i->Perform_op, j);
-                assert(exists|j2: int|
-                    #[trigger] perform_ok_dyn(prog, s, i->Perform_cap, i->Perform_op, j2) && s2 == do_perform(
-                        prog,
-                        s,
-                        tf(s).env[i->Perform_cap as int],
-                        i->Perform_op,
-                        j2,
-                    ));
-                assert(step_perform(prog, s, s2));
-                assert(step(prog, s, s2));
+                let (cp, o) = (i->Perform_cap, i->Perform_op);
+                if near_at(prog, s, cp, o, j) {
+                    let s2 = do_near(prog, s, f.env[cp as int], o, j);
+                    assert(exists|j2: int|
+                        #[trigger] perform_ok_dyn(prog, s, cp, o, j2) && near_at(prog, s, cp, o, j2) && s2 == do_near(
+                            prog,
+                            s,
+                            tf(s).env[cp as int],
+                            o,
+                            j2,
+                        ));
+                    assert(step_near(prog, s, s2));
+                    assert(step(prog, s, s2));
+                } else {
+                    let s2 = do_perform(prog, s, f.env[cp as int], o, j);
+                    assert(exists|j2: int|
+                        #[trigger] perform_ok_dyn(prog, s, cp, o, j2) && !near_at(prog, s, cp, o, j2) && s2 == do_perform(
+                            prog,
+                            s,
+                            tf(s).env[cp as int],
+                            o,
+                            j2,
+                        ));
+                    assert(step_perform(prog, s, s2));
+                    assert(step(prog, s, s2));
+                }
             },
             Instr::Resume => {
                 assert(prog.blocks[f.block].sig.kmode != Some(Mode::Fail));

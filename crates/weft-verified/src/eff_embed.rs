@@ -82,6 +82,12 @@ pub struct EffSig {
     /// stops.len()` and `stops[j]`. The clauses of its handler are inert
     /// (`v_inert`).
     pub stops: Vec<bool>,
+    /// The block is the handled body of a handler whose clauses all start
+    /// with `resume` (`v_near_clauses`). A once perform of the last
+    /// capability (the own capability of that handler) then needs no abort
+    /// rule: the clause resumes at once, and no abort can come there. No
+    /// call can call such a block, and no clause can be one.
+    pub near: bool,
 }
 
 /// One instruction of the effects fragment.
@@ -224,6 +230,8 @@ pub struct VSig {
     pub kept: Seq<bool>,
     /// The stop capabilities.
     pub stops: Seq<bool>,
+    /// See [`EffSig::near`].
+    pub near: bool,
 }
 
 /// The view of an [`EffInstr`].
@@ -335,6 +343,7 @@ impl View for EffSig {
             },
             kept: self.kept@,
             stops: self.stops@,
+            near: self.near,
         }
     }
 }
@@ -556,6 +565,23 @@ pub open spec fn v_clause_ok(p: VProg, env: Seq<nat>, eff: nat, c: nat, o: int) 
     &&& p.blocks[c as int].sig.kmode == Some(p.effs[eff as int][o])
     &&& p.blocks[c as int].sig.lins.len() == 0
     &&& p.blocks[c as int].sig.stops.len() == 0
+    &&& !p.blocks[c as int].sig.near
+}
+
+/// Block `b` starts with a `resume` node.
+pub open spec fn v_resume_first(b: VBlock) -> bool {
+    b.nodes.len() > 0 && b.nodes[0].instr is Resume
+}
+
+/// Each clause of a handle starts with `resume`.
+pub open spec fn v_near_clauses(p: VProg, clauses: Seq<nat>) -> bool {
+    forall|o: int|
+        0 <= o < clauses.len() ==> #[trigger] clauses[o] < p.blocks.len() && v_resume_first(p.blocks[clauses[o] as int])
+}
+
+/// Capability `cap` is the own capability of a near block.
+pub open spec fn v_near_cap(sig: VSig, cap: nat) -> bool {
+    sig.near && cap + 1 == sig.caps.len()
 }
 
 /// The effects that a `resume` passes up: each effect of `env`, or
@@ -605,6 +631,7 @@ pub open spec fn v_call_ok(p: VProg, sig: VSig, a: VAnn, block: nat, caps: Seq<n
     let cs = p.blocks[block as int].sig;
     &&& block < p.blocks.len()
     &&& cs.kmode is None
+    &&& !cs.near
     &&& cs.stops.len() <= cs.caps.len()
     &&& caps.len() == cs.caps.len()
     &&& forall|j: int| 0 <= j < caps.len() && #[trigger] v_is_stop(cs, j) ==> v_is_stop(sig, caps[j] as int)
@@ -631,6 +658,7 @@ pub open spec fn v_handle_ok(
     &&& forall|o: int| 0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p, a.env, eff, clauses[o], o)
     &&& body < p.blocks.len()
     &&& v_rups_quiet(p, clauses, body)
+    &&& bs.near ==> v_near_clauses(p, clauses)
     &&& bs.stops.len() <= bs.caps.len()
     &&& forall|j: int| 0 <= j < a.env.len() && #[trigger] v_is_stop(bs, j) ==> v_is_stop(sig, j)
     &&& v_is_stop(bs, a.env.len() as int) ==> forall|o: int| 0 <= o < clauses.len() ==> #[trigger] v_inert(p, clauses[o])
@@ -649,7 +677,7 @@ pub open spec fn v_perform_ok(p: VProg, sig: VSig, a: VAnn, cap: nat, op: nat) -
     &&& cap < a.env.len()
     &&& e < p.effs.len()
     &&& op < p.effs[e as int].len()
-    &&& p.effs[e as int][op as int] == OpMode::Once ==> v_abort_rule(sig, a.lin, v_is_stop(sig, cap as int))
+    &&& p.effs[e as int][op as int] == OpMode::Once && !v_near_cap(sig, cap) ==> v_abort_rule(sig, a.lin, v_is_stop(sig, cap as int))
     &&& p.effs[e as int][op as int] == OpMode::Fail ==> v_abort_rule(sig, a.lin, v_is_stop(sig, cap as int))
     &&& p.effs[e as int][op as int] == OpMode::Multi ==> v_all_many(sig, a)
 }
@@ -716,6 +744,7 @@ pub open spec fn spec_eff_ok(p: VProg) -> bool {
     &&& p.blocks[p.main as int].sig.rups is None
     &&& p.blocks[p.main as int].sig.kept.len() == 0
     &&& p.blocks[p.main as int].sig.stops.len() == 0
+    &&& !p.blocks[p.main as int].sig.near
     &&& forall|b: int| 0 <= b < p.blocks.len() ==> #[trigger] v_block_ok(p, p.blocks[b])
 }
 
@@ -1417,10 +1446,46 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
         proof {
             lemma_nats_eq(cs.caps@, env@);
         }
-        if !same || !cs.rets.is_empty() || !eq_kmode(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() || !cs.stops.is_empty() {
+        if !same || !cs.rets.is_empty() || !eq_kmode(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() || !cs.stops.is_empty() || cs.near {
             return false;
         }
         assert(v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
+        o += 1;
+    }
+    true
+}
+
+/// Each clause of a handle starts with `resume` (`v_near_clauses`).
+fn near_clauses(p: &EffProg, clauses: &[usize]) -> (r: bool)
+    ensures
+        r ==> v_near_clauses(p@, nats(clauses@)),
+{
+    let mut o: usize = 0;
+    while o < clauses.len()
+        invariant
+            o <= clauses.len(),
+            forall|o2: int|
+                0 <= o2 < o ==> #[trigger] nats(clauses@)[o2] < p@.blocks.len() && v_resume_first(
+                    p@.blocks[nats(clauses@)[o2] as int],
+                ),
+        decreases clauses.len() - o,
+    {
+        let c = clauses[o];
+        if c >= p.blocks.len() {
+            return false;
+        }
+        let b = &p.blocks[c];
+        assert(b@ == p@.blocks[c as int]);
+        if b.nodes.is_empty() {
+            return false;
+        }
+        assert(b.nodes@[0]@ == b@.nodes[0]);
+        match &b.nodes[0].instr {
+            EffInstr::Resume => {},
+            _ => {
+                return false;
+            },
+        }
         o += 1;
     }
     true
@@ -1582,7 +1647,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             }
             let cs = &p.blocks[*block].sig;
             assert(cs@ == p@.blocks[*block as int].sig);
-            if cs.kmode.is_some() || cs.stops.len() > cs.caps.len() || !caps_ok(a, caps.as_slice(), cs.caps.as_slice()) || !moves_ok(a, moves.as_slice(), cs.lins.as_slice()) {
+            if cs.kmode.is_some() || cs.near || cs.stops.len() > cs.caps.len() || !caps_ok(a, caps.as_slice(), cs.caps.as_slice()) || !moves_ok(a, moves.as_slice(), cs.lins.as_slice()) {
                 return false;
             }
             let mut j: usize = 0;
@@ -1614,6 +1679,9 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             let bs = &p.blocks[*body].sig;
             assert(bs@ == p@.blocks[*body as int].sig);
             if bs.stops.len() > bs.caps.len() {
+                return false;
+            }
+            if bs.near && !near_clauses(p, clauses.as_slice()) {
                 return false;
             }
             let mut j: usize = 0;
@@ -1681,6 +1749,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
             assert(p.effs@[e as int]@ == p@.effs[e as int]);
             match p.effs[e][*op] {
                 OpMode::Multi => all_many(sig, a),
+                OpMode::Once if sig.near && *cap + 1 == sig.caps.len() => true,
                 OpMode::Once | OpMode::Fail => abort_rule(sig, a.lin.as_slice(), is_stop(sig, *cap)),
             }
         },
@@ -1844,7 +1913,7 @@ pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
     }
     let ms = &p.blocks[p.main].sig;
     assert(ms@ == p@.blocks[p.main as int].sig);
-    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() || ms.rups.is_some() || !ms.kept.is_empty() || !ms.stops.is_empty() {
+    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() || ms.rups.is_some() || !ms.kept.is_empty() || !ms.stops.is_empty() || ms.near {
         return Err(EffError::Main);
     }
     let mut b: usize = 0;
@@ -1875,6 +1944,7 @@ mod tests {
             rups: None,
             kept: vec![],
             stops: vec![],
+            near: false,
         }
     }
 

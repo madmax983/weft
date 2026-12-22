@@ -100,6 +100,7 @@ fn add_stub(p: &mut EffProg, caps: &[usize], lins: &[bool]) -> usize {
             rups: None,
             kept: Vec::new(),
             stops: Vec::new(),
+            near: false,
         },
         nslots: n,
         nodes,
@@ -244,6 +245,25 @@ fn drop_kept_or_stops(m: &mut EffMirror, stops: bool) -> bool {
     false
 }
 
+/// A near block loses its flag `near`: a `once` perform through its own
+/// capability with a live value with no `on abort` then needs the abort
+/// rule.
+fn clear_a_near_flag(m: &mut EffMirror) -> bool {
+    let hit = m.prog.blocks.iter().position(|blk| {
+        let own = blk.sig.caps.len().wrapping_sub(1);
+        blk.sig.near
+            && blk.nodes.iter().any(|nd| {
+                matches!(nd.instr, EffInstr::Perform { cap, .. } if cap == own)
+                    && nd.ann.lin.contains(&Some(false))
+            })
+    });
+    let Some(b) = hit else {
+        return false;
+    };
+    m.prog.blocks[b].sig.near = false;
+    true
+}
+
 /// The handler of a stop capability gets a clause that resumes: the
 /// clause is not inert.
 fn resume_in_a_stop_clause(m: &mut EffMirror) -> bool {
@@ -275,6 +295,7 @@ fn resume_in_a_stop_clause(m: &mut EffMirror) -> bool {
             rups: None,
             kept: Vec::new(),
             stops: Vec::new(),
+            near: false,
         },
         nslots: 0,
         nodes: vec![
@@ -718,7 +739,7 @@ const LOSSES: [(&str, Mutation); 7] = [
 
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
-const MUTATIONS: [(&str, Mutation); 11] = [
+const MUTATIONS: [(&str, Mutation); 12] = [
     ("drop a consume", drop_a_consume),
     ("add a false resume", add_a_false_resume),
     ("forget a live value", forget_a_live_value),
@@ -733,6 +754,7 @@ const MUTATIONS: [(&str, Mutation); 11] = [
     ("drop a kept slot", drop_a_kept_slot),
     ("drop a stop capability", drop_a_stop_capability),
     ("resume in a stop clause", resume_in_a_stop_clause),
+    ("clear a near flag", clear_a_near_flag),
 ];
 
 /// The corpus programs in scope of the `ir` pipeline.
@@ -910,7 +932,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 18]>,
+    mut mutate: Option<&mut [(usize, usize); 19]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -1077,8 +1099,8 @@ fn verdicts(
                             if held && std::env::var("EFF_DUMP").is_ok_and(|d| d == "loss") {
                                 eprintln!("{name} `{fname}` body {k}: loss {i} not found");
                             }
-                            counts[11 + i].0 += 1;
-                            counts[11 + i].1 += usize::from(!held);
+                            counts[MUTATIONS.len() + i].0 += 1;
+                            counts[MUTATIONS.len() + i].1 += usize::from(!held);
                         }
                     }
                 }
@@ -1097,7 +1119,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
     let mut facts_only = Vec::new();
-    let mut counts = [(0usize, 0usize); 18];
+    let mut counts = [(0usize, 0usize); 19];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -1169,7 +1191,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         LIN_HELD.load(Ordering::Relaxed),
         LIN_DIRECT.load(Ordering::Relaxed)
     );
-    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[11..]) {
+    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[MUTATIONS.len()..]) {
         eprintln!("  loss `{what}`: {caught} of {made} found by the translation validation");
     }
     assert!(
@@ -1187,7 +1209,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
         assert_eq!(made, caught, "the check misses the mutation `{what}`");
     }
-    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[11..]) {
+    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[MUTATIONS.len()..]) {
         assert_eq!(
             made, caught,
             "the translation validation misses the loss `{what}`"
@@ -1230,13 +1252,15 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             on_facts == 0,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
-        let floors = [456, 5415, 999, 160, 37, 22, 1, 29, 0, 0, 0];
+        let floors = [456, 5415, 999, 160, 37, 22, 1, 29, 0, 0, 0, 0];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
         // The losses of the translation validation (`eff_refine`).
         let floors = [999, 652, 105, 786, 575, 212, 207];
-        for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[11..]).zip(floors) {
+        for (((what, _), (made, _)), floor) in
+            LOSSES.iter().zip(&counts[MUTATIONS.len()..]).zip(floors)
+        {
             assert!(*made >= floor, "fewer losses `{what}`: {made}");
         }
         assert!(
@@ -1505,7 +1529,7 @@ fn main() {
     handle Fail { fn fail(m) { print(m) } } in { raw_out() }
 }
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let entry = |f: &str| {
         vs.iter()
@@ -1739,7 +1763,7 @@ fn main() {
     // The mutations run on each body but `gone`: in `gone` the value is
     // never live in the frame of the site (the site acquires it for the
     // `handle` only), so a loss of its slot there loses no fact.
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let (a, b) = (
         src.find("fn gone(").expect("`gone` is in the source"),
         src.find("fn past(").expect("`past` is in the source"),
@@ -1802,10 +1826,12 @@ fn main() {
 ///   The `once` operation is an abort point of the frame: the body is in.
 /// - `local_inner`: a `multi` handler inside a clause spares the
 ///   continuation of the clause: the clause body is in.
-/// - The guard: in `no_abort` the handled body takes `l`, which has no
-///   `on abort`. The checker spares `l` at the `once` operation, but the
-///   model counts it. The mirror fails the check, so the body stays out
-///   with the reason of before.
+/// - `no_abort`: the handled body takes `l`, which has no `on abort`. The
+///   checker spares `l` at the `once` operation. The frame of the handled
+///   body is `near` (its handler resumes first), and the operation is a
+///   `Perform` through its own capability, with no abort rule (the near
+///   capabilities of the effects model): the body is in. Before the near
+///   capabilities, the model counted `l`, and the body was out.
 /// - `inline_multi`: `l` has no `on abort` and lives outside the handled
 ///   body of a `multi` handler. The `Post` node of the `handle` can abort,
 ///   but the handler spares `l` there (`spared_at`), so the validation
@@ -1863,7 +1889,7 @@ fn inline_multi() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -1872,14 +1898,15 @@ fn main() {}
         "resumed_consumes",
         "local_inner",
         "inline_multi",
+        "no_abort",
     ] {
         let v = of(f);
         assert!(v.len() > 1, "`{f}`: {v:?}");
         assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
     }
-    let spared = Verdict::Out("a value that a local handler spares");
-    assert!(of("no_abort").contains(&&spared), "{:?}", of("no_abort"));
     assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    // The near frame of `no_abort`: with no flag `near`, the check fails.
+    assert!(mu[11].0 > 0, "no near flag to clear: {mu:?}");
     assert!(
         mu.iter().all(|m| m.0 == m.1),
         "a mutation that the check does not see: {mu:?}"
@@ -1937,7 +1964,7 @@ fn at_resume_clause() / Choice {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2012,7 +2039,7 @@ fn clause_moves() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2085,7 +2112,7 @@ fn clause_then_task() / async {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2151,7 +2178,7 @@ fn twice() / Choice {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2213,7 +2240,7 @@ fn some_paths(c: bool) {
 }   //~ W0601
 fn main() {}
 ";
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
@@ -2309,7 +2336,7 @@ fn main() {}
     let mut got: Vec<String> = c.diags.iter().map(|d| d.code.to_string()).collect();
     got.sort();
     assert_eq!(got, ["W0302", "W0601", "W0601", "W0601"], "{got:?}");
-    let mut mu = [(0, 0); 18];
+    let mut mu = [(0, 0); 19];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };

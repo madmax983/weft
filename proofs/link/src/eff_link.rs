@@ -23,9 +23,17 @@
 //!   pc 2n + 1   return                  (dead code: the model needs it last)
 //! ```
 //!
+//! A block whose node 0 is `resume` (`v_resume_first`) swaps pc 0 and pc 1:
+//! pc 0 is the `resume` and pc 1 is `goto 2`. Then the model code of such
+//! a clause starts with `resume`, as the near rule of the model needs
+//! (`near_clauses`). The `resume` of node 0 needs `k`, so the edge from
+//! pc 0 to node 0 drops nothing, and the state at pc 0 is the state of
+//! node 0.
+//!
 //! The annotation: `entry` at pc 0, the state of node `i` at pc `2i + 1`,
 //! `post` of it at pc `2i + 2`, and a state with no linear value at
-//! pc `2n + 1`. A slot of the mirror holds `None` or the `on abort` flag;
+//! pc `2n + 1`. For a block that starts with `resume`, pc 1 has the state
+//! `post` of node 0. A slot of the mirror holds `None` or the `on abort` flag;
 //! `e_lin` is its map.
 //!
 //! Limits: the theorem is about the mirror. The glue that makes the mirror
@@ -65,7 +73,7 @@ pub open spec fn e_kmode(k: Option<OpMode>) -> Option<Mode> {
 
 /// The signature of a block of the mirror.
 pub open spec fn e_sig(s: VSig) -> Sig {
-    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins, rups: s.rups, kept: s.kept, stops: s.stops }
+    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins, rups: s.rups, kept: s.kept, stops: s.stops, near: s.near }
 }
 
 /// The model instruction of a node.
@@ -98,9 +106,15 @@ pub open spec fn e_code(b: VBlock) -> Seq<Instr> {
         (2 * nn + 2) as nat,
         |pc: int|
             if pc == 0 {
-                Instr::Goto { targets: seq![1nat] }
+                if v_resume_first(b) {
+                    Instr::Resume
+                } else {
+                    Instr::Goto { targets: seq![1nat] }
+                }
             } else if pc == 2 * nn + 1 {
                 Instr::Return
+            } else if pc == 1 && v_resume_first(b) {
+                Instr::Goto { targets: seq![2nat] }
             } else if pc % 2 == 1 {
                 e_instr(b.nodes[(pc - 1) / 2].instr)
             } else {
@@ -143,6 +157,8 @@ pub open spec fn e_ann(p: VProg, b: VBlock) -> Seq<SS> {
                 entry(e_sig(b.sig))
             } else if pc == 2 * nn + 1 {
                 SS { env: b.sig.caps, lin: Map::empty(), k: false }
+            } else if pc == 1 && v_resume_first(b) {
+                post(embed_eff(p), e_sig(b.sig), e_ss(b.nodes[0].ann), Instr::Resume)
             } else if pc % 2 == 1 {
                 e_ss(b.nodes[(pc - 1) / 2].ann)
             } else {
@@ -255,6 +271,9 @@ pub proof fn lemma_inert(p: VProg, b: nat)
     let code = pr.blocks[b].code;
     let nn = vb.nodes.len() as int;
     assert(pr.blocks[b] == e_block(vb));
+    if nn > 0 {
+        assert(!(vb.nodes[0].instr is Resume));
+    }
     assert forall|pc: int| 0 <= pc < code.len() implies !(#[trigger] code[pc] is Perform) && !(code[pc] is Handle)
         && !(code[pc] is Resume) && (code[pc] is Call ==> code[pc]->Call_caps.len() == 0) by {
         if pc == 0 {
@@ -341,6 +360,9 @@ pub proof fn lemma_quiet_body(p: VProg, b: nat)
     let code = pr.blocks[b].code;
     let nn = vb.nodes.len() as int;
     assert(pr.blocks[b] == e_block(vb));
+    if nn > 0 {
+        assert(!(vb.nodes[0].instr is Resume));
+    }
     assert forall|pc: int| 0 <= pc < code.len() implies (#[trigger] code[pc] is Perform && quiet_at(code, pc + 1))
         || code[pc] is Goto || code[pc] is Return by {
         if pc == 0 {
@@ -420,6 +442,7 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
                 &&& sg.kmode == Some(pr.effs[eff][o])
                 &&& sg.lins == Seq::<bool>::empty()
                 &&& sg.stops == Seq::<bool>::empty()
+                &&& !sg.near
             } by {
                 assert(v_clause_ok(p, a.env, eff, clauses[o], o));
                 let cs = p.blocks[clauses[o] as int].sig;
@@ -427,6 +450,20 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
                 assert(cs.lins =~= Seq::<bool>::empty());
                 assert(cs.stops =~= Seq::<bool>::empty());
                 assert(pr.effs[eff][o] == mode_of(p.effs[eff as int][o]));
+            }
+            if bs.near {
+                assert(v_near_clauses(p, clauses));
+                assert forall|o: int| 0 <= o < clauses.len() implies {
+                    let code = pr.blocks[#[trigger] clauses[o]].code;
+                    &&& code.len() > 0
+                    &&& code[0] is Resume
+                } by {
+                    let cb = p.blocks[clauses[o] as int];
+                    assert(clauses[o] < p.blocks.len() && v_resume_first(cb));
+                    assert(pr.blocks[clauses[o]] == e_block(cb));
+                    lemma_code_at(cb, 0);
+                }
+                assert(near_clauses(pr, clauses));
             }
             assert(rups_quiet(pr, clauses, body)) by {
                 assert forall|o: int| 0 <= o < clauses.len() && (#[trigger] pr.blocks[clauses[o]]).sig.rups is Some implies quiet_body(pr, body) by {
@@ -440,7 +477,9 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
         VInstr::Perform { cap, op } => {
             let e = a.env[cap as int];
             assert(pr.effs[e][op as int] == mode_of(p.effs[e as int][op as int]));
-            if p.effs[e as int][op as int] == OpMode::Multi {
+            if p.effs[e as int][op as int] == OpMode::Once && v_near_cap(sig, cap) {
+                assert(near_cap(e_sig(sig), cap as int));
+            } else if p.effs[e as int][op as int] == OpMode::Multi {
                 assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
                     if sl < a.lin.len() {
                         assert(a.lin[sl as int] is None);
@@ -502,7 +541,8 @@ pub proof fn lemma_code_at(b: VBlock, n: int)
     requires
         0 <= n < b.nodes.len(),
     ensures
-        e_code(b)[2 * n + 1] == e_instr(b.nodes[n].instr),
+        !(n == 0 && v_resume_first(b)) ==> e_code(b)[2 * n + 1] == e_instr(b.nodes[n].instr),
+        n == 0 && v_resume_first(b) ==> e_code(b)[0] == Instr::Resume && e_code(b)[1] == (Instr::Goto { targets: seq![2nat] }),
         e_code(b)[2 * n + 2] == (Instr::Goto { targets: e_targets(b.nodes[n], n) }),
         e_code(b).len() == 2 * b.nodes.len() + 2,
 {
@@ -517,7 +557,8 @@ pub proof fn lemma_ann_at(p: VProg, b: VBlock, n: int)
     requires
         0 <= n < b.nodes.len(),
     ensures
-        e_ann(p, b)[2 * n + 1] == e_ss(b.nodes[n].ann),
+        !(n == 0 && v_resume_first(b)) ==> e_ann(p, b)[2 * n + 1] == e_ss(b.nodes[n].ann),
+        n == 0 && v_resume_first(b) ==> e_ann(p, b)[1] == post(embed_eff(p), e_sig(b.sig), e_ss(b.nodes[0].ann), Instr::Resume),
         e_ann(p, b)[2 * n + 2] == post(embed_eff(p), e_sig(b.sig), e_ss(b.nodes[n].ann), e_instr(b.nodes[n].instr)),
         e_ann(p, b).len() == 2 * b.nodes.len() + 2,
 {
@@ -525,6 +566,24 @@ pub proof fn lemma_ann_at(p: VProg, b: VBlock, n: int)
     assert((2 * n + 1 - 1) / 2 == n);
     assert((2 * n + 2) % 2 == 0);
     assert((2 * n + 2 - 2) / 2 == n);
+}
+
+/// For a block that starts with `resume`, the entry state is the state of
+/// node 0: the `resume` needs `k`, so the edge drops nothing.
+pub proof fn lemma_rf_entry(p: VProg, b: VBlock)
+    requires
+        v_block_ok(p, b),
+        v_resume_first(b),
+    ensures
+        entry(e_sig(b.sig)) == e_ss(b.nodes[0].ann),
+{
+    assert(v_node_ok(p, b, 0));
+    lemma_entry(b);
+    let x = v_entry(b);
+    let y = b.nodes[0].ann;
+    assert(y.k);
+    assert(x.env == y.env && x.lin == y.lin && x.k == y.k);
+    assert(e_ss(x) == e_ss(y));
 }
 
 /// The annotation `e_ann` keeps the rules of the model for block `bi`.
@@ -540,9 +599,19 @@ pub proof fn lemma_ann_ok(p: VProg, bi: nat)
     let blk = pr.blocks[bi];
     let a = e_ann(p, b);
     let nn = b.nodes.len() as int;
+    let rf = v_resume_first(b);
     assert(v_block_ok(p, b));
     assert(blk == e_block(b));
     assert(a.len() == blk.code.len());
+    if rf {
+        lemma_rf_entry(p, b);
+        lemma_code_at(b, 0);
+        lemma_ann_at(p, b, 0);
+        assert(v_node_ok(p, b, 0));
+        lemma_instr(p, b.sig, b.nodes[0].ann, b.nodes[0].instr);
+        assert(a[0] == e_ss(b.nodes[0].ann));
+        assert(e_instr(b.nodes[0].instr) == Instr::Resume);
+    }
     assert forall|pc: int| 0 <= pc < a.len() implies #[trigger] instr_ok(pr, blk.sig, a[pc], blk.code[pc]) by {
         if pc == 0 {
         } else if pc == 2 * nn + 1 {
@@ -569,14 +638,17 @@ pub proof fn lemma_ann_ok(p: VProg, bi: nat)
         a[pc],
         blk.code[pc],
     ) by {
-        lemma_pc(nn, pc);
-        if pc % 2 == 1 {
-            let n = (pc - 1) / 2;
-            lemma_code_at(b, n);
-            lemma_ann_at(p, b, n);
+        if pc == 0 {
         } else {
-            let n = (pc - 2) / 2;
-            lemma_code_at(b, n);
+            lemma_pc(nn, pc);
+            if pc % 2 == 1 {
+                let n = (pc - 1) / 2;
+                lemma_code_at(b, n);
+                lemma_ann_at(p, b, n);
+            } else {
+                let n = (pc - 2) / 2;
+                lemma_code_at(b, n);
+            }
         }
     }
     assert forall|pc: int, i: int|
@@ -592,6 +664,7 @@ pub proof fn lemma_ann_ok(p: VProg, bi: nat)
             if pc % 2 == 1 {
                 let n = (pc - 1) / 2;
                 lemma_code_at(b, n);
+                lemma_ann_at(p, b, n);
             } else {
                 let n = (pc - 2) / 2;
                 let nd = b.nodes[n];
@@ -605,6 +678,9 @@ pub proof fn lemma_ann_ok(p: VProg, bi: nat)
                     assert(blk.code[pc]->Goto_targets[i] == 2 * m + 1);
                     lemma_ann_at(p, b, m);
                     lemma_post(p, b.sig, nd.ann, nd.instr);
+                    // For `m == 0` in a block that starts with `resume`,
+                    // the target is pc 1, after the `resume`: its state
+                    // has the `env` and `lin` of node 0, and less `k`.
                     lemma_flows(v_post(p, b.sig, nd.ann, nd.instr), b.nodes[m].ann);
                 }
             }
@@ -709,10 +785,19 @@ pub proof fn thm_w0504_hyp(p: VProg, uses: Seq<Seq<nat>>, s: State)
         assert(pr.blocks.contains_key(bi));
         assert(pr.blocks[bi] == e_block(b));
         assert(uses_k(pr.blocks[bi].code[pc]));
-        assert(pc != 0);
         assert(pc != 2 * nn + 1);
-        lemma_pc(nn, pc);
-        if pc % 2 == 1 {
+        if pc == 0 {
+            // A block that starts with `resume`: the `resume` of node 0.
+            assert(v_resume_first(b));
+            lemma_code_at(b, 0);
+            assert(uses_k(e_instr(b.nodes[0].instr)));
+            assert(w0504_passes(b, uses[bi as int]));
+            assert(uses[bi as int].contains(0nat));
+            assert(e_kmode(b.sig.kmode) == Some(Mode::Fail));
+            assert(b.sig.kmode == Some(OpMode::Fail));
+            assert(rejected(OpMode::Fail, uses[bi as int]).len() == 0);
+        } else if pc % 2 == 1 {
+            lemma_pc(nn, pc);
             let n = (pc - 1) / 2;
             lemma_code_at(b, n);
             assert(uses_k(e_instr(b.nodes[n].instr)));
@@ -722,6 +807,7 @@ pub proof fn thm_w0504_hyp(p: VProg, uses: Seq<Seq<nat>>, s: State)
             assert(b.sig.kmode == Some(OpMode::Fail));
             assert(rejected(OpMode::Fail, uses[bi as int]).len() == 0);
         } else {
+            lemma_pc(nn, pc);
             let n = (pc - 2) / 2;
             lemma_code_at(b, n);
         }

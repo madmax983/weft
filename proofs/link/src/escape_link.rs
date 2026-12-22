@@ -60,7 +60,7 @@ pub open spec fn esc_node(instr: VInstr, succ: Seq<nat>, env: Seq<nat>, k: bool)
 pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
     let none: Seq<nat> = Seq::empty();
     let main = VBlock {
-        sig: VSig { caps: none, rets: none, kmode: None, lins: Seq::empty(), rups: None, kept: seq![], stops: seq![] },
+        sig: VSig { caps: none, rets: none, kmode: None, lins: Seq::empty(), rups: None, kept: seq![], stops: seq![], near: false },
         nslots: 0,
         nodes: seq![
             esc_node(VInstr::Handle { eff: 0, clauses: seq![2nat], body: 1, moves: seq![] }, seq![1nat], none, false),
@@ -68,7 +68,7 @@ pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
         ],
     };
     let body = VBlock {
-        sig: VSig { caps: seq![0nat], rets: esc_rets(own), kmode: None, lins: Seq::empty(), rups: None, kept: seq![], stops: seq![] },
+        sig: VSig { caps: seq![0nat], rets: esc_rets(own), kmode: None, lins: Seq::empty(), rups: None, kept: seq![], stops: seq![], near: false },
         nslots: 0,
         nodes: seq![
             esc_node(VInstr::Perform { cap: 0, op: 0 }, seq![1nat], seq![0nat], false),
@@ -76,7 +76,7 @@ pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
         ],
     };
     let clause = VBlock {
-        sig: VSig { caps: none, rets: none, kmode: Some(OpMode::Once), lins: Seq::empty(), rups: None, kept: seq![], stops: seq![] },
+        sig: VSig { caps: none, rets: none, kmode: Some(OpMode::Once), lins: Seq::empty(), rups: None, kept: seq![], stops: seq![], near: false },
         nslots: 0,
         nodes: seq![esc_node(VInstr::Resume, seq![1nat], none, true), esc_node(VInstr::Return, none, none, false)],
     };

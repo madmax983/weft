@@ -408,7 +408,7 @@ pub open spec fn ex_mirror(held: Option<bool>) -> VProg {
         effs: seq![],
         blocks: seq![
             VBlock {
-                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
+                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false },
                 nslots: 1,
                 nodes: seq![
                     VNode { instr: VInstr::Acquire { slot: 0, on_abort: true }, succ: seq![1], ann: a(None) },

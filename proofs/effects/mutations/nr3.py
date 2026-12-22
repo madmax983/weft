@@ -1,0 +1,6 @@
+# DESC: near rule: a clause can be a near block.
+# EXPECT: 254 verified, 1 error
+import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
+d = sys.argv[1]
+f = "src/checker.rs"
+sub(d, f, "            &&& !sig.near\n", "")
