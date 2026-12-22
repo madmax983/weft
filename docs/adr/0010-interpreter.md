@@ -39,7 +39,12 @@ Status: accepted. Date: 2026-10-18.
   instant both hold: the outer block times out, also when the inner one has a
   handler for its timeout. A deadline that passes while the task runs, for example
   at `sim.clock.advance`, stays in the set if the block then goes into a
-  continuation, and holds when a resume puts it back.
+  continuation, and holds when a resume puts it back. A resume is a check only for
+  the blocks that it puts back. A block below the frames of the continuation did not
+  leave the stack, so its deadline holds at the next check of the task. So an
+  operation of a local handler whose clause resumes first does not abort a value
+  outside the handled body (`spared_at`, ADR 0005;
+  `crates/weft-interp/tests/programs/timeout_local_resume.wf`).
 - An interrupt does not cut an unwinding (review round 3, I3-3). While an `Unwind`
   frame is on the stack of a task, also while an `on abort` function runs above it,
   the task defers the interrupts that would unwind a frame below the innermost

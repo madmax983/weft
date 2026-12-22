@@ -302,6 +302,7 @@ adf65505ea848adf19b6232f0be3e59dc9f9d11b90d012b4d4838cb444cd36f1	crates/weft-int
 593c7d4975aac97850d028675ba38003375f3b8c18f1ae86ba80bf493831db0c	crates/weft-interp/tests/programs/timeout.wf	interp	file	1	0	
 5b7a77f4718fa6a1cf35da85a37715f8bed7a66d3cdf65d6326d2248afbda7dd	crates/weft-interp/tests/programs/timeout_advance.wf	interp	file	0	1	
 76106795ecdaf9cbaf639a2915b98545335d06c23e46aea3ceeefa8ae3de7ce9	crates/weft-interp/tests/programs/timeout_continuation.wf	interp	file	1	0	
+3177f42e4a0e2f3586c47ac45f6bcc412abc367012cae1ad9c71e71593ab535c	crates/weft-interp/tests/programs/timeout_local_resume.wf	interp	file	1	0	
 6dc4f7fe707fd8a58ee1abb9f98ca461d972d5609b90bd65dca61f017c3c2a1b	crates/weft-interp/tests/programs/timeout_same_deadline.wf	interp	file	1	0	
 cd9ad51833c5ef016d087b0242922d0384f836c8f1db7a73bbfe38925d30b987	crates/weft-interp/tests/programs/values.wf	interp	file	1	0	
 b349f673d5aca07abcfe56ffe27e4b5b3080badf1d2f174ed72e36225429f031	examples/ecs/ecs.wf	examples	file	1	1	
