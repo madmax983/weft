@@ -17919,6 +17919,59 @@ rejects 215 bodies. The floors of
 `crates/weft-check/tests/proof_coverage.rs` are these exact counts. No
 rule of `spec/weft.dl` changes. No Verus change.
 
+### The differential test of the places (track P, as built)
+
+The differential test `crates/weft-cli/tests/ref_values.rs` does for the
+places what `clause_values.rs` does for the clauses. It makes 41178
+programs: a reference into an owner (a `Vec`, a field, a part of a tuple,
+an element of a `Vec` of `Vec`, the payload of an enum value, a field of
+an `Rc` object, a reference parameter), made in ten ways, with an action
+on the owner (37 actions), in a frame (23 frames: branches, loops, blocks,
+clauses, handled bodies, `multi`, closures that a callee runs zero, one or
+two times, tasks, `fork`, `return`), with a use of `r` (15 uses), also in
+an outer frame (7); and moves of a `Vec`, a linear value, a part, a linear
+value in an `Option` and an `Rc` handle (13 actions, 4 ends) in the same
+frames. `main` runs `case(c, d)` for each value of `c` and `d`, so each
+program has one check and one run. Each accepted program whose run has
+no fault runs again with `--fact-oracle`. The two tests share the harness
+of `clause_values.rs` (`crates/weft-cli/tests/differential/mod.rs`).
+
+The first run found 214 holes (all on `main`), and the fact oracle failed
+on 57 accepted programs. Two causes:
+
+- A clause that moves a variable of the site, or gives it a new value
+  after a move, changes its place at the node that runs the clause. The
+  facts gave only `moved_at` (or `rebound_at`) to that node, with no
+  `mutates_at` and no `call_mut`. A reference argument of the perform (or
+  of a call that performs) that points into the place was valid in the
+  clause after the move: `handle Sh { fn sh(q) { give(v); print(q);
+  resume(()) } } in { sh(&v[0]) }` read a freed cell, with no error. The
+  summary oracle (A3) found "a callee makes a write of `v`, and the run
+  node has no `mutates_at`". Now `factgen::handlers::copy_part` gives
+  `lends_mut` and `call_mut` of the root places of each such variable at
+  the run node (`Mapper::owned`): W0312. It is a `lends_mut`, not a
+  `mutates_at`: a move needs no `mut` in the signature (W0703), as outside
+  a clause. A move of a part gives the part, and only if an argument of
+  the run node points into it: an argument to the whole value stays valid
+  (the claim FP-OWN, `e03_callee_rest_variant`).
+- A reference through an `Rc` handle depends on the handle (`Sigma::deps`,
+  ADR 0003), but the `call_arg` facts of a perform and of a call had only
+  the places of the object. A clause that moves the handle or gives it a
+  new value freed the object while its parameter pointed into it. Now the
+  handle places of each argument are `call_arg` facts too
+  (`handlers::perform`, `analysis::apply`): W0312.
+
+Program 283 has the cases. After the fix: 0 holes in 41178 programs, 0
+failures of the fact oracle, 3969 false positives (3956 before: the new
+ones are `clauseswap`, a move of the `Vec` and back in a clause while the
+parameter points into it, which the checker rejects as it rejects the
+same move outside a clause), and 551 bodies in the proof gap
+(`GAP_BODIES`): 246 writes into the payload of an enum value, 134
+references through an `Rc` handle that B1rc does not cover, 108 bindings
+with no version, 35 closures that capture a reference with more places
+and 28 values that a local handler spares. These need more proof models.
+No rule of `spec/weft.dl` changes. No Verus change.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

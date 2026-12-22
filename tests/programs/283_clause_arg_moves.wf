@@ -1,0 +1,164 @@
+// A clause that moves a variable of the site, or gives it a new value,
+// changes the place of the variable at the node that runs the clause. A
+// reference argument of the operation that points into that place is
+// invalid in the clause after the change. Before, the facts gave only the
+// move (or the new binding) to that node, with no change of the place: the
+// checker accepted `moves_then_reads`, and the interpreter with `--oracle`
+// found a read of a freed cell. The differential test
+// `crates/weft-cli/tests/ref_values.rs` found the shape (the fact oracle
+// found a write of the callee with no `mutates_at` at the run node). A move
+// of a part changes the part: an argument into the part is invalid, and an
+// argument to the whole value is not.
+//
+// A reference through an `Rc` handle depends on the handle. A clause that
+// moves the handle or gives it a new value can free the object while the
+// parameter points into it. Before, the arguments of the perform had only
+// the places of the object, not the place of the handle.
+effect Sh { fn sh(x: &u64) }
+fn give(v: Vec<u64>) { print(v.len()) }
+fn relay(x: &u64) / Sh { sh(x) }
+struct Cell2 { items: Vec<u64>, n: u64 }
+fn mkrc() -> Rc<Cell2> { Rc.new(Cell2 { items: [1, 2], n: 4 }) }
+fn give_rc(h: Rc<Cell2>) { print(h.n) }
+struct S { a: Vec<u64>, b: Vec<u64> }
+
+// The clause moves `v`, then reads the argument that points into `v[]`.
+fn moves_then_reads() {
+    let v = [1, 2]
+    handle Sh { fn sh(q) {
+        give(v)
+        print(q)
+        resume(()) } } in { sh(&v[0]) }   //~ W0312
+    v = [3]
+    print(v.len())
+}
+
+// The clause moves `v` and gives it a new value, then reads the argument.
+fn moves_renews_then_reads() {
+    let v = [1, 2]
+    handle Sh { fn sh(q) {
+        give(v)
+        v = [3, 4]
+        print(q)
+        resume(()) } } in { sh(&v[0]) }   //~ W0312
+    print(v.len())
+}
+
+// The clause moves a variable through another variable, and gives it the
+// value back.
+fn moves_back_then_reads() {
+    let v = [1, 2]
+    handle Sh { fn sh(q) {
+        let y = v
+        v = y
+        v.push(5)
+        print(q)
+        resume(()) } } in { sh(&v[0]) }   //~ W0312
+    print(v.len())
+}
+
+// The clause moves a part of `s`, and the argument points into the part.
+fn moves_part() {
+    let s = S { a: [1, 2], b: [3, 4] }
+    handle Sh { fn sh(q) {
+        give(s.a)
+        print(q)
+        resume(()) } } in { sh(&s.a[0]) }   //~ W0312
+}
+
+// Clean: the clause moves a part of `s`, and the argument points into
+// another part.
+fn moves_other_part() {
+    let s = S { a: [1, 2], b: [3, 4] }
+    handle Sh { fn sh(q) {
+        give(s.a)
+        print(q)
+        resume(()) } } in { sh(&s.b[0]) }
+}
+
+// Clean: the argument points into another variable.
+fn moves_other() {
+    let v = [1, 2]
+    let w = [3, 4]
+    handle Sh { fn sh(q) {
+        give(v)
+        v = [5, 6]
+        print(q)
+        resume(()) } } in { sh(&w[0]) }
+    print(v.len())
+}
+
+// Clean: the clause moves `v` and gives it a new value, and the argument is
+// not a reference into `v`.
+fn moves_no_ref() {
+    let v = [1, 2]
+    let k = 7
+    handle Sh { fn sh(q) {
+        give(v)
+        v = [3, 4]
+        print(q)
+        resume(()) } } in { sh(&k) }
+    print(v.len())
+}
+
+// The clause moves the only handle of the object that the argument points
+// into.
+fn moves_handle() / mut(Cell2) {
+    let a = mkrc()
+    handle Sh { fn sh(q) {
+        give_rc(a)
+        print(q)
+        resume(()) } } in { sh(&a.items[0]) }   //~ W0312
+}
+
+// The clause gives the handle a new value, and a callee makes the perform.
+fn renews_handle_relay() / mut(Cell2) {
+    let a = mkrc()
+    let r = &a.items[0]
+    handle Sh { fn sh(q) {
+        a = mkrc()
+        print(q)
+        resume(()) } } in { relay(r) }   //~ W0312
+}
+
+// The clause moves `v`, and a callee makes the perform.
+fn moves_relay() {
+    let v = [1, 2]
+    handle Sh { fn sh(q) {
+        give(v)
+        print(q)
+        resume(()) } } in { relay(&v[0]) }   //~ W0312
+    v = [3]
+    print(v.len())
+}
+
+// Clean: the clause moves another handle of the object.
+fn moves_other_handle() / mut(Cell2) {
+    let a = mkrc()
+    let b = a.clone()
+    handle Sh { fn sh(q) {
+        give_rc(b)
+        print(q)
+        resume(()) } } in { sh(&a.items[0]) }
+}
+
+// Clean: the clause moves a parameter that the function takes by value and
+// gives it a new value. That needs no `mut` in the signature, as outside a
+// clause.
+pub fn moves_param(v: Vec<u64>) {
+    let k = 7
+    handle Sh { fn sh(q) {
+        give(v)
+        v = [1]
+        print(q)
+        resume(()) } } in { sh(&k) }
+    print(v.len())
+}
+
+fn main() / mut(Cell2) {
+    moves_other_part()
+    moves_other()
+    moves_no_ref()
+    moves_other_handle()
+    moves_param([1, 2])
+}
