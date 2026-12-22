@@ -121,6 +121,7 @@ fn first_forwarded_lands(c: bool) {
     }
 }   //~ W0601
 
+// The bad cases run only on a path with no fault.
 fn main() {
     first_forwarded(true)
     first_forwarded(false)
@@ -134,5 +135,5 @@ fn main() {
     first_forwarded_fails(false)
     first_forwarded_lands(true)
     first_forwarded_leaks(true)
-    later_forwarded_leaks(true)
+    later_forwarded_leaks(false)
 }
