@@ -3400,6 +3400,33 @@ clause must keep the cells of the template, and the template must again give a
   `run_dropFrames` of a template), then the transport of `FrameInv` to a copy (new
   cells with the same values and flags), then the change of the definitions.
 
+**Design of MM-d (2026-12-22, after MM-b and MM-c).** Three gaps came out of the first
+change of `NoFresh` to `Settled`:
+
+1. Which frame resumes a template. A `resume` reads the continuation local of the top
+   frame and copies the template of that record. The proof needs the frame to be the
+   clause frame of that record: the copy goes on it, and `MarkOk` of the copied mark
+   needs the handlers of the frame below. Today only `KontCell` at the entry block
+   (`LivePre`) ties the cell of the continuation local to the clause mark. The fix:
+   a static rule (a local of kind `kont` is the continuation local of its body, and no
+   statement names it, only the `resume` terminator), and `KontCell` for the whole
+   life of a clause frame whose mark has a template: a conjunct of `StackInv0` for the
+   top frame and a field of `Waits` for a clause frame that waits. The cell does not
+   change: no statement names it, and a frame that waits keeps its cells.
+2. `Others` with one task. The old one-task path (`quantumRound_safe` in `Run.lean`)
+   computes `Others` from "no template" (`others_one`). With templates, `Others` must
+   be carried: the separation of template cells from the stack comes from `FreshInv`
+   at the first `resume`, and `OthersStep` keeps it. `Sep` gets the same fact for
+   templates (`Sep.others`).
+3. The end of a clause with a template frees the template cells (`dropFrames`).
+   `OthersKept` (all cells of `taskFrames` keep their values) does not hold for that
+   step. The step gets its own outcome: the template leaves `templFrames`, and the
+   other frames of `taskFrames` keep their cells.
+
+Order: the static rule and `KontCell` first (no yield, no change of behaviour), then
+`Others` with templates, then the `resume` of a template (copy, MM-b), then the end of
+a clause (drop, MM-c), then the checks.
+
 Not in the first cut: templates with upvar locals (lent cells), `Vec` buffers,
 closures, nested handler marks, clause marks and timeout marks
 (`multi_clause_caps.wf`, `multi_closure_caps.wf`, `multi_nested_drop.wf`,
