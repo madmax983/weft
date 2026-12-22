@@ -3288,6 +3288,29 @@ unwinding of its frames on top of the pad frame (an `UnwCtx` level), and after
 work that U5g.6b deferred. A body of `interrupt_clause_value.wf` also has a local that
 is not `unwL`.
 
+**Design of U5g.7 part 3 (2026-12-22): the pad of a clause that sleeps.** Each of the
+13 calls has the pad `[UnwindKont kl, Dead kl]`, then `Dead`s and `UnwindExit` (`kl` is
+the continuation local of the clause). The sleep is in the entry block (block 0), after
+`Live` statements only. When an outer timeout fires during the sleep:
+1. `unwindFrame` of the clause frame `G` pushes `G1` (chain mode, the pad block, statement
+   0) on the unwinding `.unwind (.clause k :: W1)`. A new shape `UnwTP` keeps the virtual
+   state of `UnwTF` with `G1` in place of `G`. `UnwTF` becomes `UnwTF0 ∨ UnwTP`.
+2. `UnwindKont kl` reads `.kont k`, drops `k` and pushes `.unwind r.frames [] (.deliver ())
+   false []` on `G1`. After this step no continuation is fresh, and the stack is an
+   unwinding of `UnwT` or `UnwTH` with an inner level (`UnwCtx.inner`). The rest of the
+   pad, the inner unwinding and the clause mark (now dropped, with no frames) are steps
+   of the present proof.
+3. Step 2 needs the fact that the cell of `kl` holds `.kont k` (`KontCell`). No present
+   invariant says which continuation the cell names. `FreshInv` gets a conjunct: at the
+   entry block 0, after `Live` statements of other locals only, `KontCell` holds. The
+   clause entry gives it; a `Live` step keeps it; other steps leave block 0 forward or
+   stay out of it, so the premise is false. `SleepF` carries `KontCell`.
+4. `SleepPre` gets a second form: block 0 is the entry, its statements are `Live`s of
+   other locals, and the pad block starts with `UnwindKont kl`. No `unwL` condition: the
+   frame `G1` is a frame of `FrameU` (`TmOk` gives `Abortable` for each body), and its
+   linear cells go to the abort list at `UnwindExit` as in other pads.
+5. Checks, mutations, yield (target 602), docs.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
