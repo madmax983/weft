@@ -163,7 +163,9 @@ use weft_sema::Options;
 /// while its parameter points into it, has 28 bodies). The glue of the
 /// writes into a variant payload and of the results through an `Rc` handle
 /// brought in one more: 5319.
-const BORROWING_BODIES: usize = 5319;
+/// The programs 296 to 298 (values that go through carriers) and the programs
+/// that `main` got before them give the last count.
+const BORROWING_BODIES: usize = 5581;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -219,7 +221,9 @@ const BORROWING_BODIES: usize = 5319;
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5509 (program 283 has
 /// 29 bodies).
-const EFFECTS_BODIES: usize = 5509;
+/// The programs 296 to 298 (values that go through carriers) and the programs
+/// that `main` got before them give the last count.
+const EFFECTS_BODIES: usize = 5778;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -331,7 +335,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5025 (program 283 has
 /// 28 bodies).
-const PROVED_BODIES: usize = 5025;
+/// The programs 296 to 298 (values that go through carriers) and the programs
+/// that `main` got before them give the last count.
+const PROVED_BODIES: usize = 5244;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -397,7 +403,9 @@ const PROVED_BODIES: usize = 5025;
 /// the clean cases and callees of program 273 of the later runs at `Main`
 /// (five more). The count after the programs 274 to 283 is 2490 (program
 /// 283 has 16 functions).
-const PROVED_FUNCTIONS: usize = 2490;
+/// The programs 296 to 298 (values that go through carriers) and the programs
+/// that `main` got before them give the last count.
+const PROVED_FUNCTIONS: usize = 2596;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

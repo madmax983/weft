@@ -1,0 +1,163 @@
+// References that an `rc` object holds. A read of such a reference through a
+// handle gives a reference with the places of the handle value. Before, the
+// checker knew only the place in the object, so a change of the vector did not
+// make the reference invalid (the program read a freed cell).
+struct G<T> { x: T }
+fn mk_rc(x: &u64) -> Rc<G<&u64>> { Rc.new(G { x: x }) }
+fn show2(x: &u64, v: &Vec<u64>) { v.push(1); print(x) }
+fn id<T>(x: T) -> T { x }
+
+fn field_copy() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let y = a.x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn field_assigned() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let y = &k
+    y = a.x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn tuple_part() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: (r, 1) })
+    let y = a.x.0
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn vector_element() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: [r] })
+    let y = a.x[0]
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn through_a_call() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let y = id(a.x)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn borrow_of_the_field() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let y = &a.x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn weak_upgrade() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let w = a.downgrade()
+    match w.upgrade() { Some(b) => { let y = b.x; v.push(9); print(y) }, None => () }   //~ W0301
+}
+
+fn handle_in_a_vector() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = [Rc.new(G { x: r })]
+    let y = a[0].x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn loop_over_elements() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: [r] })
+    for e in a.x[] { v.push(9); print(e) }   //~ W0301
+}
+
+fn handle_from_a_call() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = mk_rc(r)
+    let y = a.x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn read_in_a_closure() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let f = || a.x
+    let y = f()
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn argument_of_a_call() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    show2(a.x, &v)   //~ W0312
+}
+
+fn object_in_an_object() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: Rc.new(G { x: r }) })
+    let y = a.x.x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn clone_of_the_inner_handle() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: Rc.new(G { x: r }) })
+    let b = a.x.clone()
+    let y = b.x
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn match_on_the_field() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: Some(r) })
+    match a.x { Some(q) => { v.push(9); print(q) }, None => () }   //~ W0301
+}
+
+fn change_after_the_last_use() {
+    let v = [1, 2]
+    let r = &v[0]
+    let a = Rc.new(G { x: r })
+    let y = a.x
+    print(y)
+    v.push(9)
+}
+
+fn reference_to_other_data() {
+    let v = [1, 2]
+    let w = [3]
+    let a = Rc.new(G { x: &w[0] })
+    let y = a.x
+    v.push(9)
+    print(y)
+}
+
+fn main() {
+    change_after_the_last_use()
+    reference_to_other_data()
+}

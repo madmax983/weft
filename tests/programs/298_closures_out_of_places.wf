@@ -1,0 +1,226 @@
+// A closure that owns a linear value or runs only once, and that another
+// closure gives back or that a callee takes out of a vector. The closure keeps
+// its modes: a second run is W0502, and a closure that can go away with no run
+// is W0601. Before, the checker accepted these programs (a leak of a linear
+// value, or a use after a move).
+struct G<T> { x: T }
+fn apply(f: fn()) { f() }
+fn id<T>(x: T) -> T { x }
+effect N { fn n() }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn mk_v<T>(x: T) -> Vec<T> { [x] }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn commit(t: Tx) { let Tx(i) = t; print(i) }
+fn el(w: &Vec<fn() -> Tx>) -> fn() -> Tx { w[0] }
+fn mayb(w: &Vec<fn()>, b: bool) { if b { let y = w[0]; y() } }
+fn sure(w: &Vec<fn()>) { let y = w[0]; y() }
+fn aw(k: fn(fn()), w: &Vec<fn()>) { k(w[0]) }
+fn opt(w: &Vec<fn()>, b: bool) -> Option<fn()> { if b { Some(w[0]) } else { None } }
+fn callw(k: fn(&Vec<fn()>), w: &Vec<fn()>) { k(w) }
+
+fn element_with_no_run() {
+    let t = begin(1)
+    let f = || t
+    let w = [f]
+    let y = w[0]
+}   //~ W0601
+
+fn element_of_a_generic_vector() {
+    let t = begin(1)
+    let f = || t
+    let w = mk_v(f)
+    let y = w[0]
+}   //~ W0601
+
+fn field_of_an_element() {
+    let t = begin(1)
+    let w = [G { x: || t }]
+    let y = w[0].x
+}   //~ W0601
+
+fn result_with_no_run() {
+    let t = begin(1)
+    let f = || t
+    let g = || f
+    let h = g()
+}   //~ W0601
+
+fn result_through_two_closures() {
+    let t = begin(1)
+    let f = || t
+    let g = || f
+    let h = || g
+    let y = h()
+}   //~ W0601
+
+fn vector_result_with_no_run() {
+    let t = begin(1)
+    let f = || commit(t)
+    let w = [f]
+    let g = || w
+    let h = g()
+}   //~ W0601
+
+fn callee_gives_back_an_element() {
+    let t = begin(1)
+    let w = [|| t]
+    let y = el(&w)
+}   //~ W0601
+
+fn callee_runs_it_on_some_paths() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    mayb(&w, false)   //~ W0601
+}
+
+fn callback_drops_it() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    aw(|q| (), &w)   //~ W0601
+}
+
+fn closure_runs_it_on_some_paths() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    let g = |b: bool| { if b { let y = w[0]; y() } }
+    g(false)   //~ W0601
+}
+
+fn closure_calls_such_a_callee() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    let g = || mayb(&w, false)   //~ W0601
+    g()   //~ W0601
+}
+
+fn option_result_can_be_none() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    let y = or(opt(&w, false), || ())   //~ W0601 W0601
+    y()
+}
+
+fn callback_runs_it_on_some_paths() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    callw(|x| mayb(x, false), &w)   //~ W0601
+}
+
+fn result_runs_twice() {
+    let a = Rc.new(1)
+    let f = || a
+    let g = || f
+    let h = g()
+    h()
+    h()   //~ W0502
+}
+
+fn task_result_runs_twice() {
+    let a = Rc.new(1)
+    let f = || a
+    let g = || f
+    let h = scope { s => let j = s.spawn(g); j.join() }
+    h()
+    h()   //~ W0502
+}
+
+fn result_runs_in_a_loop() {
+    let a = Rc.new(1)
+    let f = || a
+    let g = || f
+    let h = g()
+    for i in 0..2 { h() }   //~ W0502
+}
+
+fn clause_assigns_the_result() {
+    let a = Rc.new(1)
+    let f = || a
+    let g = || f
+    let y: fn() -> Rc<u64> = || Rc.new(2)
+    handle N { fn n() { y = g(); resume(()) } } in { n() }
+    y()
+    y()   //~ W0502
+}
+
+fn closure_takes_the_element_twice() {
+    let a = Rc.new(1)
+    let w = [|| a]
+    let g = || w[0]
+    let y = g()
+    y()
+    let z = g()   //~ W0302
+    z()
+}
+
+fn element_runs() {
+    let t = begin(1)
+    let f = || t
+    let w = mk_v(f)
+    let y = w[0]
+    let u = y()
+    commit(u)
+}
+
+fn callee_gives_it_back_and_it_runs() {
+    let t = begin(1)
+    let w = [|| t]
+    let h = el(&w)
+    commit(h())
+}
+
+fn result_runs() {
+    let t = begin(1)
+    let f = || t
+    let g = || f
+    let h = g()
+    commit(h())
+}
+
+fn callee_runs_it() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    sure(&w)
+}
+
+fn callback_runs_it() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    aw(|q| q(), &w)
+}
+
+fn reference_callback_runs_it() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    callw(|x| sure(x), &w)
+}
+
+fn closure_calls_the_callee() {
+    let t = begin(1)
+    let w = [|| commit(t)]
+    apply(|| sure(&w))
+}
+
+fn result_of_a_plain_closure() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || print(r)
+    let g = || f
+    let y = g()
+    y()
+    let z = g()
+    z()
+}
+
+fn main() {
+    element_runs()
+    callee_gives_it_back_and_it_runs()
+    result_runs()
+    callee_runs_it()
+    callback_runs_it()
+    reference_callback_runs_it()
+    closure_calls_the_callee()
+    result_of_a_plain_closure()
+}

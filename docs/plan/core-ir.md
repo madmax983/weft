@@ -18198,6 +18198,60 @@ Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
 counts of `proof_coverage.rs` do not change (no corpus body had this
 reason).
 
+### Values that go through carriers (as built)
+
+`clause_values.rs` and `ref_values.rs` list the places and the frames of one
+step. The test `crates/weft-cli/tests/carrier_values.rs` makes chains of steps
+with a random generator and a fixed seed. A payload (a reference, a closure or
+a linear value) goes through two to six steps: a generic struct, an `Option`,
+a tuple, a `Vec`, an `Rc` object, a closure that gives it back, a generic
+function, a callback, an effect operation, a clause, a task or a scope. One
+action changes or moves the owner of the data. The test has 12000 programs. It
+uses the harness of the other two tests.
+
+The first search found about 50 holes in 10000 programs (all on `main`). The
+causes:
+
+- A read of a reference in an `Rc` object (`h.x`) gave only the place in the
+  object. A change of the data that the reference points into was not an error.
+  `transfer::place_value` now adds the places that the handle value holds.
+- `transfer::place_value` read the references that a closure in a place
+  captures only if the place had a closure of the same body. Now each function
+  value that has an environment, or that is not known, gives them.
+- A callee that runs a function value and gives back its result (`call0(f)`,
+  `|| f()`) has the root `Caller` in its summary: the callee does not know the
+  place. The run node knows it. `apply::Sigma::gives` has these places, and
+  `apply::with_gives` puts them into the result, into the places that the
+  callee writes and into the results of its own function values. The type of
+  the holder is a filter.
+- A new value of a local in a body that another body runs (`x = f()` in a
+  clause) lost the references of the closure that `f` gives back.
+- A closure that moves out a capture that is a function value (`|| g`) lost
+  the functions that the callee gave (`capture_fns`).
+- A closure with a linear or a `once` capture that another closure gives back,
+  or that a callee takes out of a `Vec`, lost its modes. The run node now moves
+  the value (`once_args`, `Applied::once`). If the callee does not always run
+  the value or give it back (`Applied::unsure`), the node also has a variable
+  with the use `Dropped` for it (`templates::taken_linear`): the closure can go
+  away with no run, and that is W0601.
+
+The programs 296 to 298 have the cases. The same search now finds 0 holes. The
+test also found a false alarm of the summary oracle (A3): a handled body that
+moves a part out of a local (`y = v[0]`) has `moved_part` and no `mutates_at`.
+A3 now accepts the move (`facts::Comp::takes_part`).
+
+The proof gap of the 12000 programs is 856 bodies (`GAP_BODIES`), all of them
+"outside" the fragment of the borrowing proof, except one disagreement
+(`Unbound`, in a program that the oracle runs with no fault). The largest
+groups: 274 copies of a closure value with no use, 229 closure values that are
+not in the fragment, 144 result nodes that do not follow their call and 110
+kills that are not a binding. These need more glue or more proof models. No
+rule of `spec/weft.dl` changes. No Verus change.
+
+Not closed: a run of a value that is one of several closures
+(`let q = if b { g } else { noop }; q()`) counts as a run of each one, so a
+linear closure that did not run is not an error. The next change of this work closes it.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

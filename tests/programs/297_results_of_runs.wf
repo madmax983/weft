@@ -1,0 +1,284 @@
+// The result of a function value that a callee, a closure or a task runs. The
+// result points into the places that the value gives back, also when the callee
+// gives it back again, stores it behind a reference or reads a reference
+// behind it. Before, the checker lost these places (the program read a freed
+// cell).
+struct G<T> { x: T }
+fn mk_g<T>(x: T) -> G<T> { G { x: x } }
+fn call0<T>(f: fn() -> T) -> T { f() }
+fn twice(f: fn()) { f(); f() }
+fn mk_rc(x: &u64) -> Rc<G<&u64>> { Rc.new(G { x: x }) }
+fn fill(v: &Vec<&u64>, f: fn() -> &u64) / mut(v) { v.push(f()) }
+fn fillg<T>(v: &Vec<T>, f: fn() -> T) / mut(v) { v.push(f()) }
+effect N { fn n() }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn rec<T>(x: T, n: u64) -> T { if n > 0 { rec(x, n - 1) } else { x } }
+fn fill1<T>(v: &Vec<T>, x: T) / mut(v) { v.push(x) }
+fn give(v: Vec<u64>) { }
+
+fn closure_gives_it_back() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let g = || f()
+    let z = g()
+    v.push(9)
+    print(z)   //~ W0301
+}
+
+fn through_two_closures() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let g = || f()
+    let h = || g()
+    let z = h()
+    let y = z
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn part_of_a_tuple() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let g = || (f(), 1)
+    let z = g()
+    let y = z.0
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn closure_calls_a_callee() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let g = || call0(f)
+    let z = g()
+    let y = z
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn closure_assigns_it() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let y = &k
+    let f = || r
+    let g = || { y = f() }
+    g()
+    let z = y
+    v.push(9)
+    print(z)   //~ W0301
+}
+
+fn task_assigns_it() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let y = &k
+    let f = || r
+    scope { s => s.spawn(|| { y = f() }); () }
+    let z = y
+    v.push(9)
+    print(z)   //~ W0301
+}
+
+fn task_gives_it_back() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let y = scope { s => let h = s.spawn(|| f()); h.join() }
+    let z = y
+    v.push(9)
+    print(z)   //~ W0301
+}
+
+fn fork_branch_assigns_it() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let y = &k
+    fork(|| { y = f() }, || print(0))
+    let z = y
+    v.push(9)
+    print(z)   //~ W0301
+}
+
+fn timeout_body_assigns_it() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let y = &k
+    let f = || r
+    with_timeout(5.s) { y = f() }
+    let z = y
+    v.push(9)
+    print(z)   //~ W0301
+}
+
+fn callee_stores_it() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let ys = [&k]
+    fill(&ys, || r)
+    v.push(9)
+    print(ys[1])   //~ W0301
+}
+
+fn generic_callee_stores_it() {
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    let ys = [&k]
+    fillg(&ys, || r)
+    v.push(9)
+    print(ys[1])   //~ W0301
+}
+
+fn reference_to_a_part() {
+    let v = [1, 2]
+    let w = &v
+    let f = || w
+    let g = || { let q = f(); &q[0] }
+    let y = g()
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn reference_behind_the_result() {
+    let v = [1, 2]
+    let r = &v[0]
+    let g0 = mk_g(r)
+    let f = || &g0
+    let g = || { let h = f(); h.x }
+    let y = g()
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn element_behind_the_result() {
+    let v = [1, 2]
+    let r = &v[0]
+    let g0 = [r]
+    let f = || &g0
+    let g = || f()[0]
+    let y = g()
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn object_behind_the_result() {
+    let v = [1, 2]
+    let r = &v[0]
+    let rc = mk_rc(r)
+    let f = || &rc
+    let g = || f().x
+    let y = g()
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn closure_that_a_task_assigns() {
+    let v = [1, 2]
+    let r = &v[0]
+    let x1 = || print(r)
+    let x2: fn() = || print(0)
+    scope { s => s.spawn(|| { x2 = x1 }); () }
+    let x6 = [x2]
+    let f7 = || x6
+    let x8 = f7()
+    v.clear()
+    let x9: fn() = || print(0)
+    x9 = x8[0]   //~ W0301
+    x9()   //~ W0301
+}
+
+fn closure_in_a_vector() {
+    let v = [1, 2]
+    let r = &v[0]
+    let x1 = || print(r)
+    let x2 = [x1]
+    let f3 = || x2
+    let x4 = f3()
+    let x9 = x4[0]
+    let x10 = rec(x9, 1)
+    v.push(9)
+    x10()   //~ W0301
+}
+
+fn closure_in_an_option() {
+    let v = [1, 2]
+    let r = &v[0]
+    let x1 = || print(r)
+    let x4 = Some(x1)
+    let x5: Vec<Option<fn()>> = Vec.new()
+    fill1(&x5, x4)
+    let f6 = || x5
+    let x7 = f6()
+    let x8 = or(x7.pop(), Some(|| print(0)))
+    v.push(9)
+    let x9 = or(x8, || print(0))   //~ W0301
+    x9()   //~ W0301
+}
+
+fn closure_that_changes_the_vector() {
+    let v = [1, 2]
+    let x1 = || v.push(1)
+    let x4 = Rc.new(G { x: x1 })
+    let f5 = || x4
+    let x6 = f5()
+    let x9 = x6.x
+    let q = &v[0]
+    x9()
+    print(q)   //~ W0301
+}
+
+fn closure_that_reads_a_moved_vector() {
+    let v = [1, 2]
+    let x1 = || print(v[0])
+    let x4 = Rc.new(G { x: x1 })
+    let f5 = || x4
+    let x6 = f5()
+    let x9 = x6.x
+    give(v)
+    x9()   //~ W0302
+}
+
+fn two_uses_of_the_result() {
+    let v = [1, 2]
+    let w = &v
+    let f = || w
+    let y = f()
+    y.push(9)
+    y.push(9)
+    print(y.len())
+}
+
+fn run_before_the_change() {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || r
+    let g = || print(f())
+    g()
+    v.push(9)
+}
+
+fn object_with_a_closure() {
+    let v = [1, 2]
+    let x1 = || print(v[0])
+    let f2 = || x1
+    let x3 = f2()
+    let x4 = Rc.new(G { x: x3 })
+    let x9 = x4.clone().x
+    twice(x9)
+}
+
+fn main() {
+    two_uses_of_the_result()
+    run_before_the_change()
+    object_with_a_closure()
+}

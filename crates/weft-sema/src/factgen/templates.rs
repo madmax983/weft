@@ -2646,7 +2646,13 @@ pub(super) fn deep_uses(
         return Ok(());
     }
     let base = em.key(q.local)?;
-    deep_chain(em, n, st, refs, Some(base))
+    // The handles on the way to the places: the object behind a handle can
+    // hold a reference that only the variable of the handle knows.
+    let body = em.body;
+    let v = transfer::operand(&mut em.cx(), body, st, op)?;
+    let mut start = refs.to_vec();
+    start.extend(v.flat().refs.into_iter().filter(|&r| em.roots.is_handle(r)));
+    deep_chain(em, n, st, &start, Some(base))
 }
 
 /// The walk of [`deep_uses`] from the places `refs` at node `n`: `uses` of
@@ -2682,21 +2688,18 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
             continue;
         }
         uses.extend(em.owner_vars(r, base));
-        work.extend(
-            named_refs(em, next)
-                .into_iter()
-                .filter(|p| !seen.contains(p)),
-        );
+        work.extend(next.into_iter().filter(|p| !seen.contains(p)));
     }
     uses.sort();
     uses.dedup();
     // The read reads each place on the chain (C5 of the fact oracle,
     // `docs/ir.md` 8.5).
+    let reads = named_refs(em, seen);
     em.apply(
         n,
         Frag {
             uses,
-            reads: seen.into_iter().collect(),
+            reads,
             ..Frag::default()
         },
     );
@@ -3702,7 +3705,14 @@ pub fn call(
     if let Some(r) = nodes.ret {
         held_refs(em, r, st, args)?;
         bind_dest(em, r, st, dest, &out.ret)?;
-        once_copied_out(em, r, st, sum, args)?;
+        drops.extend(once_copied_out(
+            em,
+            r,
+            st,
+            sum,
+            args,
+            (main, dest, at, &callee),
+        )?);
         for (q, refs) in &out.stores {
             // A store with no known handle (a `puts` of an `rc` object
             // through a by-value handle) keeps the rule of the old lowering.
@@ -5576,7 +5586,7 @@ fn value_run(
             captures_given_out(em, st, nodes, (c, &app.summary), callee, (at, &name))?;
         }
     }
-    let drops = dropped_fn_args(em, (main, at, &name), st, fn_params, args, &out.apps)?;
+    let mut drops = dropped_fn_args(em, (main, at, &name), st, fn_params, args, &out.apps)?;
     if let Some(r) = nodes.ret {
         held_refs(em, r, st, args)?;
         bind_dest(em, r, st, dest, ret)?;
@@ -5591,7 +5601,8 @@ fn value_run(
         // argument copies it out of the referent (b14-run).
         for app in &out.apps {
             if app.kind == crate::analysis::apply::RunKind::Closure {
-                once_copied_out(em, r, st, &app.summary, args)?;
+                let to = (main, dest, at, name.as_str());
+                drops.extend(once_copied_out(em, r, st, &app.summary, args, to)?);
             }
         }
         em.apply(r, kernel::end(&drops, false));
@@ -6021,6 +6032,25 @@ fn emit_apps(
                 }
             }
         }
+        // A closure that owns a linear value, and that the run takes out of a
+        // place of this body on some paths only (`fn g(fs: &Vec<fn()>, b:
+        // bool) { if b { let f = fs[0]; f() } }`): it can go away with no
+        // run (W0601).
+        let args = app.once_args.iter().filter(|_| app.unsure);
+        let mut unsure: Vec<(BodyId, Operand)> = Vec::new();
+        for (mb, op) in args {
+            if through_ref(em, *mb, op) {
+                unsure.push((*mb, op.clone()));
+            }
+        }
+        for (mb, src) in &app.once {
+            if app.unsure || app.once_unsure.contains(&(*mb, src.clone())) {
+                unsure.push((*mb, Operand::Copy(src.clone())));
+            }
+        }
+        for (mb, op) in unsure {
+            frames.extend(taken_linear(em, st, main, (mb, &op), &app.name, at)?);
+        }
         if let Some(r) = &app.run {
             let mut r = r.clone();
             // The nodes of the run: the references that are live after them
@@ -6117,6 +6147,45 @@ fn emit_apps(
     Ok(frames)
 }
 
+/// A variable for the closure that a callee takes out of the place behind
+/// operand `op` of body `mb` (or out of the variable `op`) and can drop: it
+/// is live from node `main` on if the closure owns a linear value (W0601).
+///
+/// # Errors
+///
+/// The errors of α.
+fn taken_linear(
+    em: &mut Em<'_>,
+    st: &State,
+    main: NodeId,
+    (mb, op): (BodyId, &Operand),
+    callee: &str,
+    at: Span,
+) -> Result<Option<VarId>, AlphaError> {
+    let fns = transfer::reach_fns(&mut em.cx(), mb, st, op)?;
+    if !fns
+        .iter()
+        .any(|f| transfer::linear_closure(&mut em.cx(), f))
+    {
+        return Ok(None);
+    }
+    let mut v = crate::analysis::AbsVal::none();
+    v.fns = fns;
+    let mut info = weft_facts::VarInfo::plain(
+        callee.to_string(),
+        weft_facts::VarKind::Dropped,
+        at,
+        "fn()".to_string(),
+    );
+    info.linear = true;
+    info.callable = true;
+    info.has_on_abort = closure_on_abort(em, &v);
+    info.generic.linear = fns_generic(em, &v);
+    let var = em.facts.add_var(info);
+    em.facts.rebound_at.push((var, main));
+    Ok(Some(var))
+}
+
 /// A callee whose result is a function value of a reference argument
 /// (part `ret`, `RetFn::Param`) copies it out of the referent (`first(&fs)`
 /// gives `fs[0]`): when the value can be a `once` closure, the copy moves it
@@ -6133,9 +6202,16 @@ fn once_copied_out(
     st: &State,
     sum: &crate::analysis::summary::Summary,
     args: &[Operand],
-) -> R {
+    (main, dest, at, callee): (NodeId, &Place, Span, &str),
+) -> Result<Vec<VarId>, AlphaError> {
     use crate::analysis::summary::RetFn;
     let body = em.body;
+    let mut drops = Vec::new();
+    // The callee gives the value back for sure only if the result is the
+    // value (`fn g(fs: &Vec<fn()>, b: bool) -> Option<fn()>` can give `None`).
+    let t = super::alpha::place_ty(em.p, em.tys, body, dest);
+    let is_fn = t.is_some_and(|t| matches!(em.tys.try_get(t), Some(Ty::Fn(_))));
+    let sure = is_fn && sum.ret.fns.len() == 1;
     for f in &sum.ret.fns {
         let RetFn::Param(i) = f else { continue };
         let Some(op @ (Operand::Copy(_) | Operand::Move(_))) = args.get(*i as usize) else {
@@ -6150,8 +6226,11 @@ fn once_copied_out(
         }
         let vs = once_vars(em, st, body, op)?;
         em.facts.moved_at.extend(vs.into_iter().map(|v| (v, r)));
+        if !sure {
+            drops.extend(taken_linear(em, st, main, (body, op), callee, at)?);
+        }
     }
-    Ok(())
+    Ok(drops)
 }
 
 /// True if operand `op` of body `mb` is a place of a reference type, or of
