@@ -964,6 +964,9 @@ pub struct RunOpts {
     /// The count of mutants that run at the same time (at least 1). Each
     /// one has its own copy of the sources.
     pub jobs: usize,
+    /// Do not verify the sources with no change first. Only for a run
+    /// whose caller verified them (a second run of the same sources).
+    pub skip_base: bool,
 }
 
 /// The counts of a run.
@@ -1046,7 +1049,7 @@ pub fn run(root: &Path, check: &Checker<'_>, o: &RunOpts) -> Result<()> {
         };
         println!("== {} ({} mutants)", t.dir(), picked.len());
         // The base must verify: else each mutant would look killed.
-        if !picked.is_empty() {
+        if !picked.is_empty() && !o.skip_base {
             let d = work.path().join("base");
             copy_for(root, t, &d)?;
             let base = picked.first().map_or("", |(f, _)| f.as_str());
