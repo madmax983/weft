@@ -697,7 +697,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨a, v, ha, hv⟩ := hinv.val bd.ret hret
   -- The result fits each task handle (step 3f): the bottom body has `RetAll`.
   have hfits : ResFitsR env tys B s (.ok v) := by
-    rcases hch.2 with h | ⟨cb, hcb, hra⟩
+    rcases hch.2 with h | ⟨cb, hcb, hra, -⟩
     · exact .inl h
     · rw [hb] at hcb; cases hcb
       refine .inr fun k hk => ⟨v, rfl, ?_⟩

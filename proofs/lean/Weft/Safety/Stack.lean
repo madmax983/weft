@@ -508,6 +508,44 @@ def WTerm (env : Env) (b gb : BodyId) (k : TermKind) (args : Array Operand) (l :
   (∃ sc sd u, k = .Scope sc ⟨l, #[]⟩ n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b ∧
     args = #[])
 
+/-- A terminator of the kind `k` in body `gb` (text `bd`) makes a frame of body `b` above the
+frame of `gb` (stage X): a call of an item or of a function value, a native call that gets
+the function value, a `handle`, a `resume` or a `Scope`. -/
+def TermEdge (env : Env) (tys : Tys) (bd : Body) (gb : BodyId) (k : TermKind) (b : BodyId) :
+    Prop :=
+  (∃ fn ty args dest caps n u d, k = .Call (.Fn fn ty) args dest caps n u ∧
+    env.prog.fns[fn]? = some d ∧ (d.body = some b ∨ (d.body = none ∧
+      ∃ x src, .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b))) ∨
+  (∃ x args dest caps n u src, k = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps n u ∧
+    src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
+  (∃ h hd dest n u, k = .Handle h dest n u ∧ env.prog.handlers[h]? = some hd ∧
+    (hd.handled = b ∨ ClauseOf hd b)) ∨
+  (∃ (kont : Place) (arg : Operand) (dest : Place) (n : BlockId) (u : Option BlockId)
+      (h : HandlerId) (hd : HandlerDecl), k = .Resume kont arg dest n u ∧ env.prog.handlers[h]? = some hd ∧
+    (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb) ∨
+  ∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b
+
+/-- A terminator of the kind `k` in a body with text `bd` runs body `b` above a mark that an
+interrupt can end, or in a new task (stage X): the body of a `Scope`, the body that a
+`with_timeout` gets, or the body that a `spawn` starts. -/
+def RootTerm (env : Env) (tys : Tys) (bd : Body) (k : TermKind) (b : BodyId) : Prop :=
+  (∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b) ∨
+  (∃ fn ty args dest caps n u d x src, k = .Call (.Fn fn ty) args dest caps n u ∧
+    env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = some .WithTimeout ∧
+    .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
+  ∃ site y x dest n src, k = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n ∧
+    src ∈ srcsOf tys bd x ∧ SrcBody env src b
+
+/-- The bodies whose frames can have an interrupt from below (stage X): the bodies of
+`RootTerm` and each body whose frame a frame of such a body can wait for (`TermEdge`). -/
+inductive Inner (env : Env) (tys : Tys) (B : BodyId → Prop) : BodyId → Prop
+  | root {b b' : BodyId} {bd : Body} {j : BlockId} {blk : Block} : B b →
+      env.prog.bodies[b]? = some bd → bd.blocks[j]? = some blk →
+      RootTerm env tys bd blk.term.kind b' → Inner env tys B b'
+  | step {b b' : BodyId} {bd : Body} {j : BlockId} {blk : Block} : Inner env tys B b →
+      env.prog.bodies[b]? = some bd → bd.blocks[j]? = some blk →
+      TermEdge env tys bd b blk.term.kind b' → Inner env tys B b'
+
 /-- The views of frame `f` of body `bd` with the frames `fs` below it (M7 part 2): the
 values of the view cells (`ViewVals`), and each view cell is a cell of a frame of `fs`,
 not a cell of `f`. -/
@@ -608,6 +646,9 @@ structure Waits (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → 
   inB : B g.body
   /-- The frame owns no closure cell (M9 step D: the unwinder drops such cells). -/
   owned : g.owned = []
+  /-- The terminator of the block makes the frame of `b` (stage X). -/
+  edge : ∀ bd blk, env.prog.bodies[g.body]? = some bd → bd.blocks[g.block]? = some blk →
+    TermEdge env tys bd g.body blk.term.kind b
   pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (args : Array Operand) (l : LocalId)
       (n : BlockId) (cb : Body),
     env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
@@ -720,10 +761,11 @@ theorem tmDelM_rootOf (ms : List SFrame) (s : State) : RootOf (tmDelM ms s) = Ro
 
 
 /-- The bottom frame of the stack of the running task is of a body `b` whose result fits
-each task handle, or the task is not a child (it is in no scope). Step 3f. -/
+each task handle and that a `spawn` starts (`Inner`), or the task is not a child (it is in
+no scope). Step 3f. -/
 def ChildRet (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (b : BodyId) : Prop :=
   (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
-    ∃ cb, env.prog.bodies[b]? = some cb ∧ RetAll env tys B cb
+    ∃ cb, env.prog.bodies[b]? = some cb ∧ RetAll env tys B cb ∧ Inner env tys B b
 
 theorem ChildRet.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {b : BodyId}
     (h : ChildRet env tys B s b) (hk : ScopesKeep s s') : ChildRet env tys B s' b := by
@@ -790,6 +832,17 @@ def UnwKindH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
         env.prog.bodies[g.body]? = some bd ∧ g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧
         kindOf tys bd l = some k ∧ ValOk k v) ∨
       (after = .fail "timeout" g.henv ∧ AtTimeout env g ∧ TmOk env tys B))
+
+/-- The field `edge` of `Waits`, from the text of the block. -/
+theorem edge_of {env : Env} {tys : Tys} {g : Frame} {b : BodyId} {bd : Body} {blk : Block}
+    (hb : env.prog.bodies[g.body]? = some bd) (hblk : bd.blocks[g.block]? = some blk)
+    (h : TermEdge env tys bd g.body blk.term.kind b) :
+    ∀ bd blk, env.prog.bodies[g.body]? = some bd → bd.blocks[g.block]? = some blk →
+      TermEdge env tys bd g.body blk.term.kind b := by
+  intro bd' blk' hb' hblk'
+  rw [hb] at hb'; cases hb'
+  rw [hblk] at hblk'; cases hblk'
+  exact h
 
 /-- A frame that waits is not in chain mode. -/
 theorem Waits.chain {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1139,11 +1192,11 @@ theorem waits_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
     (hsc : ScopesKeep s s' := by scopes_le) :
     Waits env tys B ann s' g ws b := by
-  obtain ⟨hvw, hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hvw, hB, hwo, hed, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
   refine ⟨fun bd' hb' => views_keep (hvw bd' hb') rfl (fun l a h => .inl ⟨l, h⟩)
       (fun w hw y a hy => (hh w (List.mem_cons_of_mem _ hw) y a hy).1) hkc,
-    hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+    hB, hwo, hed, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, ?_⟩
   refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
     (own_subC hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ =>
@@ -1205,9 +1258,9 @@ theorem waits_mono {env : Env} {tys : Tys} {B : BodyId → Prop}
     {b : BodyId} (h : Waits env tys B ann s g fs b) (hm : ∀ w ∈ fs, w ∈ fs')
     (hown : OwnInv s) (hsub : ∀ w ∈ SFrame.code g :: fs', w ∈ s.frames ∨ w ∈ contFrames s) :
     Waits env tys B ann s g fs' b := by
-  obtain ⟨hvw, hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hvw, hB, hwo, hed, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
-  refine ⟨fun bd' hb' => viewsOk_mono (hvw bd' hb') hm, hB, hwo, bd, blk, c0, i0, args, l, n, cb,
+  refine ⟨fun bd' hb' => viewsOk_mono (hvw bd' hb') hm, hB, hwo, hed, bd, blk, c0, i0, args, l, n, cb,
     h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, h12, ?_⟩
   refine inv_keepT (s' := { s with frames := .code g :: fs' }) hinv ⟨fs', rfl⟩
     (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) hinv.ksz
@@ -1988,7 +2041,7 @@ theorem chain_lt {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId →
   intro w hw l a ha
   rcases chain_mem ws b he h w hw with ⟨g, fs, b', rfl, hw0⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨k, rfl⟩ |
     ⟨k, th, rfl⟩ | ⟨si, o, rfl⟩ | ⟨U, hU, ⟨g, rfl, hgU⟩ | ⟨W, ab, af, p, k, rfl, hWU⟩⟩
-  · obtain ⟨-, -, -, bd, blk, c0, i0, args, l', n, cb, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hw0
+  · obtain ⟨-, -, -, -, bd, blk, c0, i0, args, l', n, cb, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hw0
     exact addr_lt hinv ((cellOf_code g l a).mp ha)
   rotate_left 5
   · exact hU.lt _ hgU l a ha
@@ -3165,7 +3218,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inl ht))
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) he.noUp hG
-  · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, args, l, nn, cb, hb,
+  · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
+        .inl (hGb ▸ hdb)⟩), bd, blk, c0, i0, args, l, nn, cb, hb,
       hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' hnb => by rw [hd'] at hd''; cases hd''; rw [hdb] at hnb; cases hnb⟩⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
@@ -3244,9 +3298,10 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hinv2 := hinv
   rw [hend] at hinv2
   obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv2.fns x hix hfx
-  obtain ⟨cb_id, cb, h', vcaps, hvc, hBc, he, hty, hro, hvsz, hvj⟩ :
+  obtain ⟨cb_id, cb, h', vcaps, hvc, hBc, he, ⟨src, hsm, hsb⟩, hty, hro, hvsz, hvj⟩ :
       ∃ cb_id cb h' vcaps, ValCall env f.henv v cb_id h' vcaps ∧
       B cb_id ∧ EntryOk env cb_id cb ∧
+      (∃ src, src ∈ srcsOf tys bd x ∧ SrcBody env src cb_id) ∧
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         (parsOf cb) ∧ RetOk tys cb bd dest.local ∧ vcaps.size = envSizeB tys cb ∧
       ∀ (j : Nat) (hj : j < vcaps.size), (∃ (y : LocalId) (e : EnvF),
@@ -3256,14 +3311,16 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           CapOk tys bd s f (i0.run (stmtsInit blk blk.stmts.size)) x c j vcaps[j] := by
     rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, os, hc', rfl, hm⟩
     · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, -, hz, -⟩ := hsrc _ hm
-      exact ⟨cb_id, cb, f.henv, #[], .inl ⟨fn, d, rfl, hd, hdb, rfl, rfl⟩, hBc, he, hty, hro,
+      exact ⟨cb_id, cb, f.henv, #[], .inl ⟨fn, d, rfl, hd, hdb, rfl, rfl⟩, hBc, he,
+        ⟨_, hm, d, hd, hdb⟩, hty, hro,
         by simp [hz fn rfl], fun j hj => absurd hj (by simp)⟩
     · obtain ⟨cb_id, cb, ⟨d, hd, hdb⟩, hBc, he, hty, hro, hkc, -, hnvc⟩ := hsrc _ hm
       have hkind := hkc c rfl
       obtain ⟨hl, hj, hos, hhe⟩ := hko
       have := hos (hnvc c rfl)
       subst this
-      refine ⟨cb_id, cb, hc', cs.toArray, .inr ⟨c, cs, d, rfl, hd, hdb, rfl, hhe⟩, hBc, he, hty, hro,
+      refine ⟨cb_id, cb, hc', cs.toArray, .inr ⟨c, cs, d, rfl, hd, hdb, rfl, hhe⟩, hBc, he,
+        ⟨_, hm, d, hd, hdb⟩, hty, hro,
         ?_, fun j hjl => ?_⟩
       · simp [envSizeB, hkind, hl]
       · rcases hj j (by simpa using hjl) with ⟨y, k, hcap, hya, hyi, hyk, hek⟩ | hC
@@ -3343,7 +3400,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inl ht))
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) he.noUp hG
-  · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, args, l, nn, cb, hb, hblk, hc0, hi0,
+  · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, edge_of hb hblk (hk ▸ .inr (.inl
+        ⟨_, _, _, _, _, _, _, rfl, hsm, hGb ▸ hsb⟩)), bd, blk, c0, i0, args, l, nn, cb, hb, hblk, hc0, hi0,
       hcl, hend, .inl ⟨.Value (.Copy ⟨x, #[]⟩), caps, u, hk, .inr ⟨x, rfl⟩⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
@@ -3654,7 +3712,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   -- The caller.
-  obtain ⟨⟨hvg, hBg, hwog, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨⟨hvg, hBg, hwog, -, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩, hcr⟩ := hc
   rw [he] at hb; cases hb
   obtain ⟨hug, hul, hn1, hn2, hedge⟩ := wterm_facts hwt
@@ -4322,7 +4380,9 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact ⟨cb, hGb ▸ hok.body, hro⟩
       · obtain ⟨cbb, hcbb, -⟩ := hcls _ hop
         exact ⟨cbb, hcbb, hcret _ hop cbb hcbb⟩
-    refine ⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[], l, n, cb', hb, hblk, hc0, hi0, hcl, hend,
+    refine ⟨fun bd' hb' => ?_, hB, hfo, edge_of hb hblk (hk ▸ .inr (.inr (.inl
+        ⟨h, hd', _, _, _, rfl, hh, hb'.imp (fun e => (e.trans hGb).symm) id⟩))),
+      bd, blk, c0, i0, #[], l, n, cb', hb, hblk, hc0, hi0, hcl, hend,
       .inr (.inl ⟨h, hd', u, hk, hh, hb'.imp (fun e => (e.trans hGb).symm) id, rfl⟩), rfl, hch, hcb', hro',
       hf1inv⟩
     rw [hb] at hb'; cases hb'
@@ -4506,7 +4566,9 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
       rfl rfl rfl rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl rfl)
   have hW : Waits env tys B ann R f1 ws G.body := by
-    refine ⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[], l, n, cb, hb, hblk, hc0, hi0, hcl, hend,
+    refine ⟨fun bd' hb' => ?_, hB, hfo, edge_of hb hblk (hk ▸ .inr (.inr (.inr (.inr
+        ⟨sc, sd, _, _, _, rfl, hsd, hGb.symm⟩)))),
+      bd, blk, c0, i0, #[], l, n, cb, hb, hblk, hc0, hi0, hcl, hend,
       .inr (.inr (.inr ⟨sc, sd, u, hk, hsd, hGb.symm, rfl⟩)), rfl, hch, hGb ▸ hok.body, hro,
       hf1inv⟩
     rw [hb] at hb'; cases hb'
@@ -5743,7 +5805,11 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact ⟨cb, by rw [← hhb]; exact hok.body, hroH⟩
       · obtain ⟨cbb, hcbb, -⟩ := hcls _ hop
         exact ⟨cbb, hcbb, hroC _ hop cbb hcbb⟩
-    refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, bd, blk, c0, i0, #[arg], l, n, cb',
+    refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
+      edge_of (bd := bd) (blk := blk) (hf1b ▸ hb) (by rw [← hf1]; exact hblk) (by
+        rw [hterm]; exact .inr (.inr (.inr (.inl
+        ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
+          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))), bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
       .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,

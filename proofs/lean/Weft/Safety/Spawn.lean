@@ -518,7 +518,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hPl : P.lins = Q0.lins) (hcur : Q0.cur < Q0.tasks.size)
     (hB : B cb_id) (he : EntryOk env cb_id cb) (hlen : parsOf cb = [])
     (hz : envSizeB tys cb = 0) (htys : env.tys = tys) (hid : ∀ p ∈ h, p.2 < P.nextId)
-    (hra : RetAll env tys B cb) :
+    (hra : RetAll env tys B cb ∧ Inner env tys B cb_id) :
     StackInv0 env tys B ann (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt so ds) P.tasks.size) ∧
     PreMoveS env tys (swState (spawnState P (spawnFrame cb_id cb h Q0) sid pt so ds) P.tasks.size) ∧
     OwnInv (spawnState P (spawnFrame cb_id cb h Q0) sid pt so ds) := by
@@ -602,7 +602,7 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hSc : S'.cur < S'.tasks.size := by rw [spawnState_size]; exact Nat.lt_succ_of_lt hPc'
   refine ⟨⟨G, [], cb, hVfr, hB, he.body, ?_, rfl,
     ⟨(fun x hx => by rw [rootOf_sw, hVfr] at hx; simp [lastBody] at hx; exact hx.symm),
-      .inr ⟨cb, he.body, hra⟩⟩,
+      .inr ⟨cb, he.body, hra.1, hra.2⟩⟩,
     by rw [hVfr]; exact List.pairwise_singleton _ _,
     views_entry (by simp [hz]) (fun j hj => absurd hj (by simp)) (fun a ha => by simp at ha)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
@@ -697,7 +697,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨c, cb_id, cb, d, hdc, hdb, hBc, he, hlen, hck, hz, hvz, hra, rfl⟩ :
       ∃ c cb_id cb d, env.prog.closures[c]? = some d ∧ d.body = cb_id ∧ B cb_id ∧
         EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
-        vecEnv tys c = false ∧ RetAll env tys B cb ∧ v = .closure c [] [] f.henv := by
+        vecEnv tys c = false ∧ (RetAll env tys B cb ∧ Inner env tys B cb_id) ∧
+        v = .closure c [] [] f.henv := by
     rcases hfv with ⟨fn, rfl, hm⟩ | ⟨c, cs, os, h', rfl, hm⟩
     · obtain ⟨c, _, _, e, -⟩ := hsrc _ hm
       cases e
@@ -707,7 +708,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hcs : cs = [] := List.length_eq_zero_iff.mp (by rw [hl, hz])
       subst hcs; subst hhe
       rw [hos hvz]
-      exact ⟨c, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, hra, rfl⟩
+      exact ⟨c, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, ⟨hra, .root hB hb hblk (hkd ▸ .inr (.inr
+        ⟨_, _, _, _, _, _, rfl, hm, d, hd, hdb⟩))⟩, rfl⟩
   subst hdb
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
   have hpx := plain_of_inv hinv hax

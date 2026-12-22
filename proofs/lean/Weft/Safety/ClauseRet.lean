@@ -225,7 +225,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by simp)
   -- The frame that waits at the `handle`.
   have hwg0 := hwg
-  obtain ⟨hvg, hBg, hwog, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, -, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hwg0
   rw [he] at hb; cases hb
   have hpr := hpr0
@@ -482,7 +482,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ w ∈ s'.frames, isUnwind w = false) ∧ CalmP s s') ∧
       OthersStep s s') ∧ PreMoveS env tys s' := by
   have hfsU := (chain_code_nl hC fun hl => hW.not_leaf hl).noU
-  obtain ⟨hvg, hBg, hwog, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, -, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
   rw [hp] at hpg; cases hpg
