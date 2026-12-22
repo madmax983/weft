@@ -19,6 +19,8 @@ pub mod own;
 pub mod own_steps;
 #[path = "../../../effects/src/kept.rs"]
 pub mod kept;
+#[path = "../../../effects/src/near.rs"]
+pub mod near;
 #[path = "../../../effects/src/safety.rs"]
 pub mod safety;
 #[path = "../../../effects/src/progress.rs"]

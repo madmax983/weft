@@ -1,0 +1,140 @@
+// A move of a part (`give(x.a)`) leaves no value in the part. A new value
+// of the part (`x.a = [5, 6]`) gives it a value again: the write is not a
+// use of the moved value, and after it the value is whole again. A new value
+// of another part does not give the moved part a value. A write below a moved
+// part, or into a value that moved as a whole, is a use after a move.
+
+struct S { a: Vec<u64>, b: Vec<u64> }
+struct T { s: S, c: Vec<u64> }
+
+fn give(v: Vec<u64>) {}
+fn give_s(s: S) {}
+fn apply(f: fn()) { f() }
+effect Tick { fn tick() }
+
+// Clean: the new value of the part makes the value whole again.
+fn new_part() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    give(x.a)
+    x.a = [5, 6]
+    print(x.a.len())
+    give(x.a)
+}
+
+// Clean: a new value of the part on one branch only. The write is not a use.
+fn new_part_if(d: bool) {
+    let x = S { a: [1, 2], b: [3, 4] }
+    give(x.a)
+    if d { x.a = [5, 6] }
+}
+
+// Clean: a new value of a part above the moved part.
+fn new_part_above() {
+    let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }
+    give(x.s.a)
+    x.s = S { a: [5, 6], b: [7, 8] }
+    give(x.s.a)
+}
+
+// Clean: a part of a tuple and the payload of a variant.
+fn new_part_tuple() {
+    let x = ([1, 2], [3, 4])
+    give(x.0)
+    x.0 = [5, 6]
+    give(x.0)
+}
+fn new_payload() {
+    let x = Some([1, 2])
+    give(x.Some)
+    x.Some = [5, 6]
+    give(x.Some)
+}
+
+// Clean: a part move and a new value in a loop.
+fn new_part_loop() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    let i = 0
+    while i < 2 {
+        print(x.a.len())
+        give(x.a)
+        x.a = [5, 6]
+        i = i + 1
+    }
+}
+
+// Clean: a part of a capture that a closure moves, and its new value.
+fn new_part_in_closure() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    apply(|| { give(x.a)
+        x.a = [5, 6]
+        give(x.a) })
+}
+
+// A new value of the other part leaves the moved part with no value.
+fn new_other_part() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    give(x.a)
+    x.b = [5, 6]
+    give(x.a)   //~ W0302
+}
+
+// A new value on one branch only: the other branch has no value in the part.
+fn new_part_on_one_branch(d: bool) {
+    let x = S { a: [1, 2], b: [3, 4] }
+    give(x.a)
+    if d { x.a = [5, 6] }
+    give(x.a)   //~ W0302
+}
+
+// A write below a part that moved.
+fn write_below_moved_part() {
+    let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }
+    give_s(x.s)
+    x.s.a = [5, 6]   //~ W0302
+}
+
+// A write into a part of a value that moved as a whole.
+fn write_into_moved_value(d: bool) {
+    let x = S { a: [1, 2], b: [3, 4] }
+    if d { let y = x }
+    x.a = [5, 6]   //~ W0302
+}
+
+// A write below a part that moved, in a closure body.
+fn write_below_moved_capture() {
+    let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }
+    apply(|| { give_s(x.s)
+        x.s.a = [5, 6] })   //~ W0302
+}
+
+// A clause moves another part first. So the later move of a part is a use
+// after a move, and the new value does not give the other part a value (the
+// diagnostic names the last line too).
+fn other_part_in_clause() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    handle Tick { fn tick() { give(x.b)
+        resume(()) } } in { tick() }
+    give(x.a)   //~ W0302
+    x.a = [5, 6]
+    give(x.b)
+}
+
+// A handled body moves another part first.
+fn other_part_in_body() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    handle Tick { fn tick() { resume(()) } } in { give(x.b)
+        tick() }
+    give(x.a)   //~ W0302
+    x.a = [5, 6]
+    give(x.b)
+}
+
+// A closure moves the value as a whole: the new value of a part goes into
+// a value that moved.
+fn part_after_closure() {
+    let x = S { a: [1, 2], b: [3, 4] }
+    let f = || give(x.b)
+    x.a = [5, 6]   //~ W0302
+}
+
+fn main() {}

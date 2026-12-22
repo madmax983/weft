@@ -1,5 +1,5 @@
 # DESC: model: the handle copies the moved values into the body and keeps them in the site.
-# EXPECT: 224 verified, 4 errors
+# EXPECT: 249 verified, 6 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/model.rs"

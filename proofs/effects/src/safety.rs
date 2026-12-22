@@ -9,6 +9,7 @@ use super::lexical::*;
 use super::own::*;
 use super::own_steps::*;
 use super::kept::*;
+use super::near::*;
 
 verus! {
 
@@ -27,18 +28,21 @@ pub proof fn lemma_inv_trace(prog: Prog, tr: Seq<State>, i: int)
         inv_a(prog, tr[i]),
         inv_b(prog, tr[i]),
         inv_c(prog, tr[i]),
+        inv_n(prog, tr[i]),
     decreases i,
 {
     if i == 0 {
         lemma_a_init(prog);
         lemma_b_init(prog);
         lemma_c_init(prog);
+        lemma_n_init(prog);
     } else {
         lemma_inv_trace(prog, tr, i - 1);
         assert(step(prog, tr[i - 1], tr[i]));
         lemma_a_step(prog, tr[i - 1], tr[i]);
         lemma_b_step(prog, tr[i - 1], tr[i]);
         lemma_c_step(prog, tr[i - 1], tr[i]);
+        lemma_n_step(prog, tr[i - 1], tr[i]);
     }
 }
 
@@ -201,7 +205,7 @@ pub proof fn lemma_konts_step(prog: Prog, s: State, s2: State)
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
                 let j = choose|j: int|
-                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                         prog,
                         s,
                         tf(s).env[cap as int],
@@ -215,7 +219,7 @@ pub proof fn lemma_konts_step(prog: Prog, s: State, s2: State)
     } else if step_cancel(prog, s, s2) {
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
-                let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j);
+                let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j);
             },
             _ => {},
         }
@@ -252,7 +256,7 @@ pub proof fn lemma_res_step(prog: Prog, s: State, s2: State)
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
                 let j = choose|j: int|
-                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                         prog,
                         s,
                         tf(s).env[cap as int],
@@ -265,7 +269,7 @@ pub proof fn lemma_res_step(prog: Prog, s: State, s2: State)
     } else if step_cancel(prog, s, s2) {
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
-                let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j);
+                let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j);
             },
             _ => {},
         }
@@ -312,9 +316,44 @@ pub proof fn lemma_no_fresh_at_final(prog: Prog, s: State, kid: KId)
 // E2. One-shot safety
 // ---------------------------------------------------------------------------
 
-/// Step `i` resumes continuation `kid`.
+/// Step `i` resumes continuation `kid`: a `resume` of the top frame, or a
+/// near perform (`step_near`) that makes `kid` and resumes it at once.
 pub open spec fn resumes(prog: Prog, tr: Seq<State>, i: int, kid: KId) -> bool {
-    0 <= i < tr.len() - 1 && step_resume(prog, tr[i], tr[i + 1]) && tf(tr[i]).k == Some(kid)
+    &&& 0 <= i < tr.len() - 1
+    &&& (step_resume(prog, tr[i], tr[i + 1]) && tf(tr[i]).k == Some(kid)) || (step_near(prog, tr[i], tr[i + 1])
+        && kid == tr[i].next_k)
+}
+
+/// What a step that resumes `kid` needs and gives.
+pub proof fn lemma_resumes_facts(prog: Prog, tr: Seq<State>, i: int, kid: KId)
+    requires
+        check(prog),
+        is_trace(prog, tr),
+        tr[0] == init(prog),
+        resumes(prog, tr, i, kid),
+    ensures
+        tr[i + 1].konts.contains_key(kid),
+        tr[i + 1].konts[kid].used,
+        step_resume(prog, tr[i], tr[i + 1]) && tf(tr[i]).k == Some(kid) ==> tr[i].konts.contains_key(kid)
+            && (tr[i].konts[kid].multi || !tr[i].konts[kid].used) && tr[i + 1].konts[kid].multi
+            == tr[i].konts[kid].multi,
+        !(step_resume(prog, tr[i], tr[i + 1]) && tf(tr[i]).k == Some(kid)) ==> !tr[i].konts.contains_key(kid)
+            && !tr[i + 1].konts[kid].multi,
+{
+    let s = tr[i];
+    lemma_inv_trace(prog, tr, i);
+    if step_resume(prog, s, tr[i + 1]) && tf(s).k == Some(kid) {
+    } else {
+        match instr_at(prog, tf(s)) {
+            Instr::Perform { cap, op } => {
+                let j = choose|j: int|
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && near_at(prog, s, cap, op, j) && tr[i + 1]
+                        == do_near(prog, s, tf(s).env[cap as int], op, j);
+                lemma_near_shape(prog, s, cap, op, j);
+            },
+            _ => {},
+        }
+    }
 }
 
 /// The use flag never goes back, and the mode never changes.
@@ -367,13 +406,15 @@ pub proof fn e2_one_shot_safety(prog: Prog, tr: Seq<State>)
     assert forall|i: int, j: int, kid: KId|
         #[trigger] resumes(prog, tr, i, kid) && #[trigger] resumes(prog, tr, j, kid) && !tr[i].konts[kid].multi implies i
         == j by {
-        if i < j {
-            assert(tr[i + 1].konts[kid].used);
-            lemma_used_mono(prog, tr, i + 1, j, kid);
-        } else if j < i {
-            lemma_used_mono(prog, tr, j, i, kid);
-            assert(tr[j + 1].konts[kid].used);
-            lemma_used_mono(prog, tr, j + 1, i, kid);
+        lemma_resumes_facts(prog, tr, i, kid);
+        lemma_resumes_facts(prog, tr, j, kid);
+        let (a, b) = if i < j { (i, j) } else { (j, i) };
+        if a < b {
+            lemma_used_mono(prog, tr, a + 1, b, kid);
+            lemma_inv_trace(prog, tr, b);
+            if step_resume(prog, tr[a], tr[a + 1]) && tf(tr[a]).k == Some(kid) {
+                lemma_used_mono(prog, tr, a, b, kid);
+            }
         }
     }
 }
@@ -418,7 +459,7 @@ pub proof fn lemma_unwind_start(prog: Prog, s: State, s2: State)
         match instr_at(prog, tf(s)) {
             Instr::Perform { cap, op } => {
                 let j = choose|j: int|
-                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                         prog,
                         s,
                         tf(s).env[cap as int],

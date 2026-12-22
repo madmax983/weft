@@ -95,7 +95,7 @@ pub proof fn affine_safety(prog: Prog, tr: Seq<State>)
 pub open spec fn p_main(code: Seq<Instr>) -> Prog {
     Prog {
         effs: Map::empty(),
-        blocks: map![0nat => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code }],
+        blocks: map![0nat => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code }],
         main: 0,
     }
 }
@@ -441,14 +441,14 @@ pub open spec fn p_borrow_call() -> Prog {
     Prog {
         effs: map![E() => seq![Mode::Multi]],
         blocks: map![
-            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: main_ok() },
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code: main_ok() },
             BODY() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false },
                 code: seq![Instr::Acquire { slot: 0, on_abort: true }, call, Instr::Consume { slot: 0 }, Instr::Return],
             },
-            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: clause_twice() },
+            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code: clause_twice() },
             CALLEE() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false },
                 code: seq![Instr::Perform { cap: 0, op: 0 }, Instr::Return],
             },
         ],

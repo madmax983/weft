@@ -21,10 +21,18 @@
 //! `Option`, a generic call, a new value of `r` before the read), and a
 //! frame around all of it (`OUTERS`). A move case has a value (`VALUES`: a
 //! `Vec`, a linear value, a part of a struct, a linear value in an
-//! `Option`, an `Rc` handle), an action on it (`MOVES`: a move, a move and
-//! a new value, a new value, a read, a move into a local, a closure or a
-//! `Vec`) in the same frames, and what the site does after it (`AFTERS`).
-//! `kept` selects the parts of the product that the test makes.
+//! `Option`, an `Rc` handle; a part with a new value of another part, of
+//! a part above it or below it, a part of a tuple and a payload), an
+//! action on it (`MOVES`: a move, a move and a new value, a new value, a
+//! read, a move into a local, a closure or a `Vec`, a move or a new value
+//! in a closure or in a clause, a move on one branch and a new value on
+//! the other) in the same frames, and what the site does after it
+//! (`AFTERS`).
+//! `kept` selects the parts of the product that the test makes. A late case
+//! (`late_cases`) is a move case of a linear value in a frame of a local
+//! handler whose clause resumes first, with a `main` that runs it in a
+//! `with_timeout` block whose deadline passed: an interrupt of the task is
+//! pending while the handler runs.
 //!
 //! `main` runs `case(c, d)` for each value of the branch conditions, with
 //! `--unchecked --oracle`. Each program where the oracle finds a fault
@@ -57,6 +65,7 @@ use std::sync::OnceLock;
 
 const HEAD: &str = "struct S { a: Vec<u64>, b: Vec<u64> }
 struct Cell2 { items: Vec<u64>, n: u64 }
+struct T { s: S, c: Vec<u64> }
 linear struct Tx { id: u64 }
 fn rollback(t: Tx) { let Tx(i) = t }
 fn begin(n: u64) -> Tx { Tx { id: n } }
@@ -437,7 +446,7 @@ const MAKER_WRAPS: [&str; 8] = [
 
 /// A value of a move case: its name, the code that makes `x`, a read of
 /// `x`, a move of `x`, a new value of `x`, and whether it is linear.
-const VALUES: [(&str, &str, &str, &str, &str, bool); 5] = [
+const VALUES: [(&str, &str, &str, &str, &str, bool); 10] = [
     (
         "vec",
         "let x = [1, 2]",
@@ -463,6 +472,46 @@ const VALUES: [(&str, &str, &str, &str, &str, bool); 5] = [
         false,
     ),
     (
+        "partother",
+        "let x = S { a: [1, 2], b: [3, 4] }",
+        "print(x.a.len())",
+        "give(x.a)",
+        "x.b = [5, 6]",
+        false,
+    ),
+    (
+        "partdeep",
+        "let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }",
+        "print(x.s.a.len())",
+        "give(x.s.a)",
+        "x.s = S { a: [5, 6], b: [7, 8] }",
+        false,
+    ),
+    (
+        "partup",
+        "let x = T { s: S { a: [1, 2], b: [3, 4] }, c: [5] }",
+        "print(x.s.b.len())",
+        "give_s(x.s)",
+        "x.s.a = [5, 6]",
+        false,
+    ),
+    (
+        "parttup",
+        "let x = ([1, 2], [3, 4])",
+        "print(x.0.len())",
+        "give(x.0)",
+        "x.0 = [5, 6]",
+        false,
+    ),
+    (
+        "partenum",
+        "let x = Some([1, 2])",
+        "print(x.Some.len())",
+        "give(x.Some)",
+        "x.Some = [5, 6]",
+        false,
+    ),
+    (
         "linopt",
         "let x = Some(begin(1))",
         "print(peek_opt(&x))",
@@ -482,7 +531,7 @@ const VALUES: [(&str, &str, &str, &str, &str, bool); 5] = [
 
 /// The actions of a move case: `USE`, `GIVE` and `NEW` are the code of
 /// [`VALUES`].
-const MOVES: [(&str, &str); 13] = [
+const MOVES: [(&str, &str); 19] = [
     ("none", "print(0)"),
     ("give", "GIVE"),
     ("givenew", "GIVE\n    NEW"),
@@ -496,6 +545,21 @@ const MOVES: [(&str, &str); 13] = [
     ("push", "let w = Vec.new()\n    w.push(x)"),
     ("clotwice", "let f = || GIVE\n    f()\n    f()"),
     ("return", "if d { GIVE\n    return }"),
+    ("clonew", "GIVE\n    let f = || NEW\n    f()"),
+    ("newclo", "let f = || GIVE\n    f()\n    NEW"),
+    ("giveornew", "if d { GIVE } else { NEW }"),
+    (
+        "ticknew",
+        "GIVE\n    handle Tick { fn tick() { NEW\n    resume(()) } } in { tick() }",
+    ),
+    (
+        "tickgive",
+        "handle Tick { fn tick() { GIVE\n    resume(()) } } in { tick() }\n    NEW",
+    ),
+    (
+        "tickboth",
+        "handle Tick { fn tick() { NEW\n    resume(()) } } in { tick()\n    GIVE\n    tick() }",
+    ),
 ];
 
 /// What a move case does after the frame.
@@ -671,9 +735,52 @@ fn move_cases() -> Vec<Case> {
     out
 }
 
+/// The end of the name of a late case ([`late_cases`]).
+const DEADLINE: &str = "_deadline";
+
+/// The frames of a local handler whose clause resumes first, for the late
+/// cases ([`late_cases`]).
+const LATE_WRAPS: [&str; 3] = ["clause", "postresume", "body"];
+
+/// The program `src` with a `main` that runs the cases in a `with_timeout`
+/// block whose deadline passed (`sim.clock.advance`), with no check of the
+/// task after it. The deadline holds at the next check of the task. A
+/// resume of a local handler is a check only for the blocks that it puts
+/// back (ADR 0010), so it does not abort a value that the handler spares
+/// (`spared_at`).
+fn late(src: &str) -> String {
+    let runs = "case(true, true); case(true, false); case(false, true); case(false, false)";
+    let old = format!("fn main() {{ {runs} }}");
+    assert!(src.contains(&old), "a late case has a main with no row");
+    src.replace(
+        &old,
+        &format!(
+            "fn main() / clock {{ sim.run(seed: 1) {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ with_timeout(5.ms) {{ sim.clock.advance(10.ms)\n    {runs} }} }}\n    () }} }}"
+        ),
+    )
+}
+
+/// The move cases of the linear values in the frames of [`LATE_WRAPS`], with
+/// a `main` of [`late`].
+fn late_cases() -> Vec<Case> {
+    move_cases()
+        .into_iter()
+        .filter(|c| {
+            (c.name.starts_with("move_lin_") || c.name.starts_with("move_linopt_"))
+                && LATE_WRAPS.contains(&c.shape.1.trim_start_matches("move "))
+        })
+        .map(|c| Case {
+            name: format!("{}{DEADLINE}", c.name),
+            shape: (c.shape.0, format!("{} deadline", c.shape.1)),
+            src: late(&c.src),
+        })
+        .collect()
+}
+
 fn cases() -> Vec<Case> {
     let mut out = ref_cases();
     out.extend(move_cases());
+    out.extend(late_cases());
     out
 }
 
@@ -832,18 +939,22 @@ fn each_fault_of_a_place_is_an_error() {
 /// count. When a change closes a part of the gap, decrease the count.
 ///
 /// The first count is 551, each in `case` or `inner` of a program that the
-/// checker accepts. By reason: 246 "a kill that is not a binding or the
-/// end of a version" (a write into the payload of an enum value, `o.Some[0]
-/// = 7`: B1 has no kill of the references into the payload), 134 "a borrow
-/// through an `Rc` handle that B1rc does not cover" (a reference into an
-/// `Rc` object from a call, a `resume` or a closure), 108 "no version fits
-/// the binding" (a reference through a reference to an `Rc` field, and a
-/// new value of `r` in a clause), 35 "a closure value that captures a
-/// reference with more places" (a new value of `r` in a closure) and 28
-/// "a value that a local handler spares" (a linear value in a handled body,
-/// or in a clause after its `resume`). These need more proof models, not
-/// only glue.
-const GAP_BODIES: usize = 551;
+/// checker accepts. The glue of the writes into the payload of an enum
+/// value (246) and of the references into an `Rc` object from a call, a
+/// `resume`, a closure or a reference to a field (186) closes 432 of them
+/// (`docs/plan/core-ir.md` 6, "Writes into a variant payload and results
+/// through an `Rc` handle as built"). The count is then 119. A version of
+/// a captured reference that a closure body or a clause body gives a new
+/// value closes 91 more (`docs/plan/core-ir.md` 6, "New values of a
+/// captured reference in another body as built"): 56 "no version fits the
+/// binding", 34 "a closure value that captures a reference with more
+/// places" and 1 "a change of a place with no reference to it". The count
+/// was then 28, each "a value that a local handler spares": a linear value
+/// in a handled body, or in a clause after its `resume`. The near
+/// capabilities of the effects model (`Sig::near` in `proofs/effects`: a
+/// perform through the handler of a body whose clauses resume first does
+/// not abort) close them. The count is now 0.
+const GAP_BODIES: usize = 0;
 
 /// The proof coverage of the cases: each body with no proof whose function
 /// the checker accepts is in the gap. The count must not grow.
@@ -852,7 +963,9 @@ fn the_proof_gap_of_the_ref_values_does_not_grow() {
     let results = outcomes();
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     let mut gap = 0;
-    for (c, o) in results {
+    // The function `case` of a late case is the function of its move case,
+    // so the late cases do not count again.
+    for (c, o) in results.iter().filter(|(c, _)| !c.name.ends_with(DEADLINE)) {
         for b in &o.gap {
             gap += 1;
             let why = b.split_once("] ").map_or(b.as_str(), |(_, w)| w);

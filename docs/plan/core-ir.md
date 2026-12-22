@@ -17972,6 +17972,232 @@ with no version, 35 closures that capture a reference with more places
 and 28 values that a local handler spares. These need more proof models.
 No rule of `spec/weft.dl` changes. No Verus change.
 
+### Writes into a variant payload and results through an `Rc` handle as built (track P)
+
+The first two buckets of the proof gap of `ref_values.rs` were glue gaps,
+not gaps of the models. The fix is in `factgen/embed.rs` only. No model
+change, no new theorem, no Verus change. The checker verdicts do not
+change: 0 holes, 0 failures of the fact oracle, 3969 false positives, as
+before.
+
+- A write into the payload of an enum value (`o.Some[0] = 7`, 246
+  bodies, "a kill that is not a binding or the end of a version"). The
+  value of the write starts with a temporary `t`, and `Live(t)` binds the
+  `N` variable of the variant step of the target as a borrow of the
+  variant place `o.Some` (`templates::live`). The mirror had no binding
+  for that kill. Now `statement_binding` reads `Live(t)` as the borrow
+  `&o.Some`, as it reads the test of a variant (`view.named`). The node
+  is the borrow, and a new node right before it starts `t`
+  (`live_allocs`), so the locals agree at each join.
+- A reference into an `Rc` object from a call, a `resume` or a closure
+  (`first(&a.items)`, 134 bodies, "a borrow through an `Rc` handle that
+  B1rc does not cover"). The result has two groups: the handle place
+  `a.*` and a group of the object. `fresh_results` made a choice of two
+  borrows, and the borrow of the object group named a group root, which
+  B1rc forbids. Now a result with exactly these two groups is one
+  `BorrowPath` of the object group through the handle (`rc_result`), with
+  its row in the `rc` table, and the handle must be live at the `Ret`
+  node (`handle_nodes`).
+- A borrow through a reference into an `Rc` object (`pr = &a.items`, then
+  `r = &pr[0]`, 52 bodies of "no version fits the binding"). The child
+  groups of the handle place and of the object have different labels, so
+  no `Child` of `pr` fits. Now `rc_via_ref` makes it a `BorrowPath` of the
+  object group through the handle, as for `&(*h).rest`. While `pr` is
+  valid the handle holds the object that `pr` points into, and the node
+  still uses `pr`. The handle must be live at the node (`handle_nodes`).
+
+Each mirror must still pass `embed_errors`, `accepts`, `rc_ok`,
+`rc_moves_ok` and `refines`, so a wrong encoding puts the body out of the
+fragment, never into a wrong proof.
+
+Test: `a_write_into_a_payload_and_a_borrow_into_an_rc_object_are_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no borrow at
+`Live(t)`, the mirror of the payload write fails; with no row in the
+`rc` table, `rc_ok` fails for the two `Rc` forms. The bad twins (a new
+value of the owner while `r` lives) are W0301.
+
+The proof gap of `ref_values.rs` goes from 551 to 119 bodies
+(`GAP_BODIES`): 56 "no version fits the binding" (a new value of a
+captured `r` in a closure or in a clause), 34 "a closure value that
+captures a reference with more places", 28 "a value that a local handler
+spares" and 1 "a change of a place with no reference to it". No body
+enters the gap. These need more proof models.
+
+### New values of a captured reference in another body as built (track P)
+
+The next 91 bodies of the proof gap of `ref_values.rs` were glue gaps
+too. The fix is in `factgen/embed.rs` only. No model change, no new
+theorem, no Verus change. The checker verdicts do not change.
+
+The cause: a closure body or a clause body gives a captured reference
+`r` a new value (`apply(|| { let y = [7, 8]; r = &y[0] })`). The facts
+have one variable for `r` in all the bodies of the component, so its
+places are also the places of the other body (`y[]`, and the wildcard
+place of the closure value). B1m gives a variable one set of groups. So
+in the body of `r`:
+
+- a copy `r2 = r` before the call has fewer places than `r`, and no
+  version fits the binding (56 bodies);
+- a closure value that captures `r` captures a reference with more places
+  (34 bodies);
+- with an `Rc` owner, the same body is out of the retry of B1rc (1 body).
+
+The facts also kill `r` at the `Ret` node of the call that runs the
+closure, and that node uses `r` (the run of the closure value). A kill
+that binds nothing is an end of the variable, so the mirror had an
+`Unbound` error there.
+
+The retry `Retry::rebinds` (`split_rebinds`): each reference variable
+that a node of another island binds, with no binding at the entry of the
+body, gets a version. The version is a new mirror variable. The
+instructions of the body read and bind the version, not the variable.
+Its groups are the groups that its bindings in the body give (a `Borrow`,
+a `BorrowPath`, or the source of a `Copy`, a `Child` or a `Load`; with
+the handle place of a borrow through an `Rc` handle). It has the facts
+of the variable at each node, but:
+
+- at a node that kills the variable with no binding and that reads it,
+  the version is not killed: a new node right after the node ends it;
+- a new node after each terminator that can run code of another island
+  ends it (`runs_code`): a call with an argument root of a function value,
+  of a stored value, of an `rc` group, of a clause or of a task, a node
+  that runs a closure value, a `perform`, a `resume`, a task node, and
+  each phase of a `handle` or a `scope` after its start.
+
+So a read of the version after the other body can give `r` its value is
+an `Unbound` error of the verified `embed_errors`: the mirror does not
+claim to know that value. The variable of the facts keeps the facts for
+the refinement and gets the groups of the version. No instruction reads
+or binds it. The new nodes kill only the version, which is not a
+variable of the facts, so `refines` permits them. A copy from a variable
+with a version needs no destination group for each group of the facts
+(`VarView::split`): `embed_errors` checks the groups on the mirror.
+
+Each mirror must still pass `embed_errors`, `accepts`, `rc_ok` and
+`refines`, so a wrong encoding puts the body out of the fragment, never
+into a wrong proof.
+
+Test: `a_new_value_of_a_captured_reference_in_another_body_is_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`): a closure and a clause that give
+`r` a new value after a copy, a closure value that captures `r`, and a
+new value of `r` after the call. Mutations: a read of the version after
+the call is `Unbound`; one more group of the version breaks the group
+check of the copy. The bad twins (a read of `r` after the other body
+gives it a value) are W0301.
+
+The proof gap of `ref_values.rs` goes from 119 to 28 bodies
+(`GAP_BODIES`), each "a value that a local handler spares": a linear
+value that moves into a handled body whose handler only resumes
+(`handle Tick { fn tick() { resume(()) } } in { tick(); rollback(x) }`),
+or that a clause consumes after its `resume`. The checker spares the
+value at the `perform` (`spared_at`): the clause resumes first, so the
+abort does not reach it. The effects model does not know that: each
+`perform` can abort (`step_cancel`, and a clause that returns with no
+`resume`), so the abort rule needs `on abort` for each live linear value
+of the handled body. To close them, the model needs handlers whose
+clauses resume first, with no cancellation at a `perform` to such a
+handler. That is a change of the semantics of the model, not glue.
+
+### The late timeout at a local resume, as built, and the next step (track P)
+
+The hole. On main, `resume` timed out the outermost expired `with_timeout`
+block on the whole stack (`late_timeout`). After `sim.clock.advance`, the
+resume of a local handler whose clause resumes first timed out a block
+below the handler, and unwound a value that the checker spares there
+(`spared_at`). A checked program faulted. The repro is a gap body of
+`ref_values.rs` (`move_lin_none_body_give`) run in `sim.run { with_timeout(5.ms)
+{ sim.clock.advance(10.ms); case(true, true) } }`.
+
+The fix is in the interpreter. A resume is a check only for the blocks that
+it puts back (`late_timeout_from`, ADR 0010). A block below waits for the
+next check. The Lean machine has the same change (PR #355). The late cases
+of `ref_values.rs` (`_deadline`) run each move case of a linear value in a
+frame of such a handler with a deadline that passed. The refusals R-RT-CLOCK,
+R-PB-CLOCK and R-PC-CLOCK keep one reason only (`Inst::clock_ok`): a perform
+in the rest to a handler outside the handled body, whose resume puts the
+block of the clause back.
+
+Next: the model change that closes the 28 bodies. Without `advance`, and
+also with it now, the interpreter has no abort at a `perform` to a handler
+whose clause resumes first, for the frames outside the handled body. The
+frame directly above the handler frame (the handled body) is never cut
+there: a block of `with_timeout` that a resume puts back is above it. A
+sketch:
+
+- Model (`proofs/effects`): a flag `nears` in `Sig` (a near capability
+  parameter). The `Handle` rule: if the new capability of the body is near,
+  each clause block starts with `Resume`, and each operation of the effect
+  is `once`. A `Call` cannot call a block that has a near capability (only a
+  `Handle` starts it). No `step_cancel` at a `perform` through a near
+  capability from the frame directly above its handler frame.
+- Checker: no abort rule at such a `perform`. The rule stays at each other
+  suspension point.
+- Invariants: after a near `perform`, a fresh `once` continuation can hold
+  a value with no `on abort`, but only while the top frame is its clause at
+  pc 0 (the `Resume`). `inv_b` (`pos_ok` of a `Knt` position) and `inv_c`
+  (`wait_ok`) need that exception. Another way: one atomic step for the
+  perform and the resume, so no state has that window. Then `inv_a`,
+  `inv_b`, `inv_c`, `progress`, E2 (`resumes`) and E4 (`resolves_to`) need
+  the new step.
+- Exec and link: the exec checker in `crates/weft-verified` (`eff_embed`) and
+  its proofs, the mirror in `crates/weft-sema/src/factgen/eff_embed.rs`
+  (`one_body`: near frames, and the code of a clause after its resume in the
+  site frame), the link (`proofs/link`, `eff_link.rs`) and the glue
+  (`eff_refine`). New mutations with a fresh prefix.
+- Then `GAP_BODIES` in `ref_values.rs` and the floors of
+  `proof_coverage.rs` go to their exact counts.
+
+### Near capabilities in the effects model, as built (track P)
+
+The design of the step above, with the atomic step. No new language rule,
+and no change of `spec/weft.dl`: the checker spares the values already
+(`spared_at`), and the model now has the same semantics as the interpreter.
+
+- Model (`proofs/effects/src/model.rs`). `Sig::near`: the block is the
+  handled body of a handler whose clauses resume first, and its last
+  capability is the capability of that handler. `near_at`: a perform of a
+  `once` operation from a `near` block through its last capability, with
+  the handler frame right below the block, and a clause that starts with
+  `resume`. Such a perform has no `step_perform` and no `step_cancel`. It
+  has one step `step_near` (`do_near`: the perform, then the `resume` at
+  pc 0 of the clause). So no state has a fresh continuation that holds a
+  value with no `on abort`.
+- Checker (`checker.rs`). `Perform`: no abort rule at a `once` perform
+  through the last capability of a `near` block (`near_cap`). `Handle`: a
+  `near` body needs clauses that start with `resume` (`near_clauses`).
+  `Call`: the callee is not `near`. A clause is not `near`, and `main` is
+  not `near`. The operations of the effect can have any mode: only a
+  `once` perform is near. (A mutation that removed the rule "each
+  operation is `once`" of the sketch changed no proof, so the model does
+  not have that rule.)
+- Invariant `inv_n` (`near.rs`): a `near` frame is right above the handler
+  frame of its last capability, and that handler has clauses that start
+  with `resume`, on the stack and in each continuation. With it,
+  `lemma_near_of_cap` gives `near_at` at each perform that the checker
+  spares. `inv_a` of the new step is the composition of the perform and the
+  resume; `inv_b` and `inv_c` have a direct proof. E2 (`resumes`), E4
+  (`resolves_near`) and `progress` have the new step. Guards: `near_ex.rs`.
+  The crate gives 255 verified (228 before).
+- Exec and link. `EffSig::near` in `crates/weft-verified/src/eff_embed.rs`
+  with the same rules (`v_near_clauses`, `v_near_cap`; 1090 verified). In
+  `eff_link.rs`, a block whose node 0 is `resume` has the `resume` at pc 0
+  of the model code, so the clause starts with `resume` (`lemma_rf_entry`).
+  An edge to node 0 of such a block goes to pc 0, so a loop back to node 0
+  runs the `resume` again (`lemma_edge_target`; 1914 verified).
+- Mirror (`crates/weft-sema/src/factgen/eff_embed.rs`). A frame of a
+  handler whose clauses resume first with `once` operations has `near`
+  (not when its own capability is a stop capability). A node of the frame
+  that suspends only to that handler is a `Perform` through the own
+  capability, not a call of a stub, and its abort edges give no `A`.
+  `eff_refines` decides as before: a value that the handler does not spare
+  needs an abort point, so the body stays out.
+- Mutations: `nr1` to `nr8` (`proofs/effects`) and `nr1` to `nr9`
+  (`proofs/link`), and `nr10` for the edges to node 0.
+
+Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
+counts of `proof_coverage.rs` do not change (no corpus body had this
+reason).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

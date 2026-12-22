@@ -39,6 +39,11 @@
 //! * A call can move linear values into the callee (`moves`).
 //! * `Cancel` models task cancellation at a suspension point: the perform
 //!   aborts at once, with the same unwinding.
+//! * A near perform (`near_at`, track P "near capabilities") goes to a
+//!   handler whose clauses resume first, from the handled body directly
+//!   above its handler frame. The runtime does not cancel there. The
+//!   machine does the perform and the `resume` of the clause in one step
+//!   (`step_near`), so no state has the frames in a fresh continuation.
 //!
 //! Every stuck state that is an error has a named error predicate. A duplicate
 //! linear value (`err_dup`) is an error too. `error` is their disjunction.
@@ -104,6 +109,12 @@ pub enum Mode {
 ///   handler of a stop capability are inert (`checker.rs`, `inert`). At a
 ///   suspension point that passes up only stop capabilities, a value in a
 ///   kept slot needs no `on abort`.
+/// * `near`: the block is the handled body of a handler whose clauses
+///   resume first (track P, "near capabilities"). Its last capability
+///   parameter is the capability of that handler (its own capability). A
+///   `handle` starts such a block directly above its handler frame, and no
+///   call starts it. A perform through the own capability from this frame
+///   is near (`near_at`): it does not abort.
 pub struct Sig {
     pub caps: Seq<EffId>,
     pub rets: Seq<nat>,
@@ -112,6 +123,7 @@ pub struct Sig {
     pub rups: Option<Seq<nat>>,
     pub kept: Seq<bool>,
     pub stops: Seq<bool>,
+    pub near: bool,
 }
 
 pub enum Instr {
@@ -636,11 +648,56 @@ pub open spec fn do_perform(prog: Prog, s: State, c: HId, op: nat, j: int) -> St
     }
 }
 
-/// Step: `perform` through a live handler.
+/// The perform of operation `op` through capability `cap` of the top frame,
+/// with the handler frame `j` of the capability, is near (track P, "near
+/// capabilities"): the block of the top frame is the handled body of a
+/// handler whose clauses resume first (`Sig::near`), `cap` is its own
+/// capability, the handler frame is directly below the top frame, the
+/// operation is `once`, and its clause starts with `resume`. The runtime
+/// does not cancel at such a perform, and the clause puts the frames back
+/// at once. So the machine does the perform and the resume in one step
+/// (`step_near`), and it has no `step_perform` and no `step_cancel` there.
+pub open spec fn near_at(prog: Prog, s: State, cap: nat, op: nat, j: int) -> bool {
+    let f = tf(s);
+    let sig = prog.blocks[f.block].sig;
+    let c = f.env[cap as int];
+    let cl = s.hinfo[c].clauses[op as int];
+    &&& sig.near
+    &&& cap + 1 == sig.caps.len()
+    &&& j + 2 == s.stack.len()
+    &&& op_mode(prog, s, c, op) == Mode::Once
+    &&& prog.blocks[cl].code.len() > 0
+    &&& prog.blocks[cl].code[0] is Resume
+}
+
+/// Step: `perform` through a live handler, if the perform is not near.
 pub open spec fn step_perform(prog: Prog, s: State, s2: State) -> bool {
     at_instr(prog, s) && match instr_at(prog, tf(s)) {
         Instr::Perform { cap, op } => exists|j: int|
-            #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+            #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
+                prog,
+                s,
+                tf(s).env[cap as int],
+                op,
+                j,
+            ),
+        _ => false,
+    }
+}
+
+/// A near perform (`near_at`): the perform, then the `resume` at pc 0 of
+/// the clause. The clause frame goes below the handler frame at pc 1, and
+/// its continuation is used. The frames above the handler frame do not
+/// move, and the top frame goes on after the perform.
+pub open spec fn do_near(prog: Prog, s: State, c: HId, op: nat, j: int) -> State {
+    do_resume(do_perform(prog, s, c, op, j))
+}
+
+/// Step: a near perform (`near_at`).
+pub open spec fn step_near(prog: Prog, s: State, s2: State) -> bool {
+    at_instr(prog, s) && match instr_at(prog, tf(s)) {
+        Instr::Perform { cap, op } => exists|j: int|
+            #[trigger] perform_ok_dyn(prog, s, cap, op, j) && near_at(prog, s, cap, op, j) && s2 == do_near(
                 prog,
                 s,
                 tf(s).env[cap as int],
@@ -657,11 +714,11 @@ pub open spec fn do_cancel(s: State, j: int) -> State {
     State { stack: s.stack.subrange(0, j), pending: s.pending + captured(s, j), ..s }
 }
 
-/// Step: cancellation at a perform.
+/// Step: cancellation at a perform that is not near.
 pub open spec fn step_cancel(prog: Prog, s: State, s2: State) -> bool {
     at_instr(prog, s) && match instr_at(prog, tf(s)) {
         Instr::Perform { cap, op } => exists|j: int|
-            #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j),
+            #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j),
         _ => false,
     }
 }
@@ -833,6 +890,7 @@ pub open spec fn step(prog: Prog, s: State, s2: State) -> bool {
     ||| step_call(prog, s, s2)
     ||| step_handle(prog, s, s2)
     ||| step_perform(prog, s, s2)
+    ||| step_near(prog, s, s2)
     ||| step_cancel(prog, s, s2)
     ||| step_resume(prog, s, s2)
     ||| step_capture(prog, s, s2)

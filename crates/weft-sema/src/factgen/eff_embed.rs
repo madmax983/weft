@@ -1130,6 +1130,12 @@ fn near_caps(
     out
 }
 
+/// The handler of [`Site`] `s` has clauses that resume first, and `once`
+/// operations: the mirror gives its handled body the flag `near`.
+fn near_frame(cfg: &Cfg, s: usize) -> bool {
+    cfg.sites.get(s).is_some_and(|x| x.near == Some(false))
+}
+
 /// The mirror of one body with nodes `nodes` (the entry first).
 #[allow(clippy::too_many_lines)]
 fn one_body(
@@ -1514,30 +1520,6 @@ fn one_body(
             }
             relaxed.get_or_insert(UNWOUND);
         }
-        // The destinations of the aborts at the node (`may_abort`): a
-        // local handler of a site around the node, or `A`.
-        let mut toks: BTreeSet<Tok> = BTreeSet::new();
-        let mut aborts = false;
-        for &q in at(&cfg.all, n) {
-            if !flag(&ix.may_abort, n) || !flag(&cfg.abort, q) {
-                continue;
-            }
-            aborts = true;
-            let d = cfg.keys.get(q).copied().flatten().map(|k| k.dest);
-            let mut g = fi;
-            let mut local = None;
-            while g != 0 {
-                let Some(fr) = fs.list.get(g) else { break };
-                if let Some(s) = fr.site {
-                    if cfg.sites.get(s).map(|x| x.dest) == d {
-                        local = Some(s);
-                        break;
-                    }
-                }
-                g = fr.parent;
-            }
-            toks.insert(local.map_or(Tok::Once, Tok::Local));
-        }
         // A node that suspends only to handlers whose clauses only resume,
         // with frames around the node: their capabilities, and no `A` or
         // `M` (the facts spare the values outside these frames).
@@ -1560,6 +1542,42 @@ fn one_body(
                 Vec::new()
             }
         };
+        // A near perform: the node suspends only to the handler of its own
+        // frame, whose clauses resume first. The mirror performs there
+        // directly (`build_frame`), and no abort comes at the node: the
+        // clause resumes at once, before it can abort (the near rule of
+        // the effects model, `Sig::near`).
+        let own = fs.list.get(fi).and_then(|fr| fr.site);
+        let direct = near
+            && !flag(&ix.multi, n)
+            && !near_toks.is_empty()
+            && near_toks
+                .iter()
+                .all(|t| own.is_some_and(|s| *t == Tok::Near(s, false)));
+        // The destinations of the aborts at the node (`may_abort`): a
+        // local handler of a site around the node, or `A`.
+        let mut toks: BTreeSet<Tok> = BTreeSet::new();
+        let mut aborts = false;
+        for &q in at(&cfg.all, n) {
+            if direct || !flag(&ix.may_abort, n) || !flag(&cfg.abort, q) {
+                continue;
+            }
+            aborts = true;
+            let d = cfg.keys.get(q).copied().flatten().map(|k| k.dest);
+            let mut g = fi;
+            let mut local = None;
+            while g != 0 {
+                let Some(fr) = fs.list.get(g) else { break };
+                if let Some(s) = fr.site {
+                    if cfg.sites.get(s).map(|x| x.dest) == d {
+                        local = Some(s);
+                        break;
+                    }
+                }
+                g = fr.parent;
+            }
+            toks.insert(local.map_or(Tok::Once, Tok::Local));
+        }
         // The `Post` node of a handler whose clauses only resume: the code
         // of a clause after its resume. It suspends only to that handler.
         let near_post = isl.iter().any(|&s| {
@@ -1757,6 +1775,7 @@ fn one_body(
                         rups: None,
                         kept: Vec::new(),
                         stops: Vec::new(),
+                        near: false,
                     },
                     nslots: fr.slot_of.len() + toks.slot.len(),
                     nodes: built.nodes,
@@ -1794,6 +1813,9 @@ fn one_body(
                     rups: None,
                     kept: if has_kept { kept_slots } else { Vec::new() },
                     stops: if has_stops { stops } else { Vec::new() },
+                    // The clause stub of the handler resumes first, so a
+                    // perform through the own capability does not abort.
+                    near: !own_stop && fr.site.is_some_and(|s| near_frame(cfg, s)),
                 },
                 nslots: fr.slot_of.len(),
                 nodes: built.nodes,
@@ -1841,6 +1863,7 @@ fn one_body(
                     } else {
                         Vec::new()
                     },
+                    near: false,
                 },
                 nslots: lins.len(),
                 nodes: vec![
@@ -2250,6 +2273,12 @@ fn build_frame(
     on_abort.resize(nslots, true);
     let effs = fr.effs();
     let cap_of = |t: Tok| fr.env.iter().position(|&x| x == t);
+    // The own capability of a frame of a handler whose clauses resume
+    // first (`once` operations): its index and its token.
+    let own_near: Option<(usize, Tok)> = fr.site.filter(|&s| near_frame(cfg, s)).and_then(|s| {
+        let t = Tok::Near(s, false);
+        cap_of(t).filter(|&c| c + 1 == fr.env.len()).map(|c| (c, t))
+    });
     // The handled bodies whose `handle` is at a node of the frame.
     let children: BTreeMap<usize, usize> = (1..fs.list.len())
         .filter_map(|c| {
@@ -2448,6 +2477,20 @@ fn build_frame(
                 return Err("a resume that passes up an effect out of the row");
             }
             resume_ups.extend(caps_up.iter().filter_map(|&t| cap_of(t)));
+        } else if let Some(cap) = own_near.filter(|&(_, t)| {
+            caps_up == [t]
+                && ev.ends.is_empty()
+                && !cancel
+                && !fr.slot_of.keys().any(|v| at(&ix.unwound, n).contains(v))
+        }) {
+            // A near perform: the node suspends only to the handler of
+            // the frame, whose clauses resume first. The perform needs no
+            // abort rule (`Sig::near`).
+            copy(
+                &mut chain,
+                EffInstr::Perform { cap: cap.0, op: 0 },
+                &unshared(&tlive, false),
+            );
         } else if !caps_up.is_empty() || !ev.ends.is_empty() {
             // A live value that the node ends with no move (`unwound_at`):
             // the runs at the node end it before each abort there, so the
@@ -3251,6 +3294,7 @@ impl Builder {
                 rups: None,
                 kept: Vec::new(),
                 stops: Vec::new(),
+                near: false,
             },
             nslots: 0,
             nodes: vec![
@@ -3286,6 +3330,7 @@ impl Builder {
                 rups: None,
                 kept: Vec::new(),
                 stops: Vec::new(),
+                near: false,
             },
             nslots: 0,
             nodes: vec![EffNode {
@@ -3385,6 +3430,7 @@ fn two(caps: &[usize], instr: EffInstr) -> EffBlock {
             rups: None,
             kept: Vec::new(),
             stops: Vec::new(),
+            near: false,
         },
         nslots: 0,
         nodes: vec![
@@ -3458,6 +3504,7 @@ fn stub(caps: &[usize], lins: &[bool], cancel: bool, performs: &[usize]) -> EffB
             rups: None,
             kept: Vec::new(),
             stops: Vec::new(),
+            near: false,
         },
         nslots: n,
         nodes,

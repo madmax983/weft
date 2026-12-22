@@ -77,9 +77,9 @@ pub open spec fn p_stopk(oa: bool, tail: Seq<Instr>, kept: Seq<bool>) -> Prog {
     Prog {
         effs: map![SE() => seq![Mode::Once]],
         blocks: map![
-            SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: smain(oa, tail) },
-            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None, kept, stops: kept }, code: sbody() },
-            SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] }, code: seq![Instr::Return] },
+            SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code: smain(oa, tail) },
+            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None, kept, stops: kept, near: false }, code: sbody() },
+            SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code: seq![Instr::Return] },
         ],
         main: SMAIN(),
     }

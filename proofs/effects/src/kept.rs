@@ -23,6 +23,7 @@ use super::scope::*;
 use super::scope_steps::*;
 use super::own::*;
 use super::own_steps::*;
+use super::near::*;
 
 verus! {
 
@@ -171,9 +172,11 @@ pub proof fn lemma_captured_wait(prog: Prog, s: State, cap: nat, op: nat, j: int
         inv_a(prog, s),
         inv_b(prog, s),
         inv_c(prog, s),
+        inv_n(prog, s),
         at_instr(prog, s),
         instr_at(prog, tf(s)) == (Instr::Perform { cap, op }),
         perform_ok_dyn(prog, s, cap, op, j),
+        !near_at(prog, s, cap, op, j),
     ensures
         forall|m: int|
             j < m < s.stack.len() && #[trigger] captured(s, j)[m - j] is Code ==> {
@@ -250,6 +253,7 @@ pub proof fn lemma_c_perform(prog: Prog, s: State, s2: State)
         inv_a(prog, s),
         inv_b(prog, s),
         inv_c(prog, s),
+        inv_n(prog, s),
         step_perform(prog, s, s2),
     ensures
         inv_c(prog, s2),
@@ -257,7 +261,7 @@ pub proof fn lemma_c_perform(prog: Prog, s: State, s2: State)
     match instr_at(prog, tf(s)) {
         Instr::Perform { cap, op } => {
             let j = choose|j: int|
-                #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                     prog,
                     s,
                     tf(s).env[cap as int],
@@ -315,13 +319,14 @@ pub proof fn lemma_c_cancel(prog: Prog, s: State, s2: State)
         inv_a(prog, s),
         inv_b(prog, s),
         inv_c(prog, s),
+        inv_n(prog, s),
         step_cancel(prog, s, s2),
     ensures
         inv_c(prog, s2),
 {
     match instr_at(prog, tf(s)) {
         Instr::Perform { cap, op } => {
-            let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j);
+            let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j);
             let kf = captured(s, j);
             lemma_captured_wait(prog, s, cap, op, j);
             lemma_captured_index(s, j);
@@ -546,6 +551,7 @@ pub proof fn lemma_c_step(prog: Prog, s: State, s2: State)
         inv_a(prog, s),
         inv_b(prog, s),
         inv_c(prog, s),
+        inv_n(prog, s),
         step(prog, s, s2),
     ensures
         inv_c(prog, s2),
@@ -554,6 +560,8 @@ pub proof fn lemma_c_step(prog: Prog, s: State, s2: State)
         lemma_c_perform(prog, s, s2);
     } else if step_cancel(prog, s, s2) {
         lemma_c_cancel(prog, s, s2);
+    } else if step_near(prog, s, s2) {
+        lemma_c_near(prog, s, s2);
     } else if step_resume(prog, s, s2) {
         lemma_c_resume(prog, s, s2);
     } else if step_return(prog, s, s2) && holds_fresh(s, tf(s)) {

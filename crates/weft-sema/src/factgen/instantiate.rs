@@ -208,6 +208,30 @@ fn body_fns(p: &Program) -> Vec<Option<FnId>> {
 }
 
 /// The bodies inside body `root` (not `root`), in the order of their ids.
+/// True if program `p` has an extern function `advance` (the function
+/// `sim.clock.advance` of the standard library, or any other extern function
+/// of that name). It moves the clock with no wait.
+fn clock_jumps(p: &Program) -> bool {
+    p.fns.iter().any(|d| {
+        d.body.is_none() && d.intrinsic.is_none() && d.name.rsplit('.').next() == Some("advance")
+    })
+}
+
+/// The effect of the capability in place `c` of body `b`: the entry of the
+/// capability environment of the body (or of an environment around it) that
+/// adds `c`.
+fn cap_effect(p: &Program, b: BodyId, c: &Place) -> Option<EffectId> {
+    let mut at = Some(p.body(b)?.cap_env);
+    for _ in 0..=p.cap_envs.len() {
+        let env = p.cap_envs.get(at?.index())?;
+        if let Some((e, _)) = env.adds.iter().find(|(_, q)| q == c) {
+            return Some(*e);
+        }
+        at = env.parent;
+    }
+    None
+}
+
 pub(crate) fn inner_bodies(p: &Program, root: BodyId) -> Vec<BodyId> {
     // Follow the parent chain of each body. This does not use the order of
     // the body ids: a copy can append a body after the bodies inside it.
@@ -4112,10 +4136,9 @@ impl Inst<'_> {
     ///   most ([`single_live`]).
     /// - R-ROW-ONCE: the continuation is `multi`. A copy keeps a `Moved` cell
     ///   of a `once` closure shared between copies.
-    /// - R-PC-CLOCK, R-PC-UNWIND: the program has no extern function
-    ///   `advance`, and no `on abort` function that can wait (the predicates
-    ///   of R-RT-CLOCK and R-RT-UNWIND of [`Inst::resume_run`]; the
-    ///   late-timeout class of issue #78).
+    /// - R-PC-CLOCK, R-PC-UNWIND: [`Inst::clock_ok`], and no `on abort`
+    ///   function that can wait (the predicates of R-RT-CLOCK and R-RT-UNWIND
+    ///   of [`Inst::resume_run`]; the late-timeout class of issue #78).
     fn part_c(&self, h: HandlerId, multi: bool) -> bool {
         let orig = self.orig;
         if !self.binary || h.index() >= orig.handlers.len() {
@@ -4132,12 +4155,81 @@ impl Inst<'_> {
         if !live || !multi {
             return false;
         }
-        let clock = orig.fns.iter().any(|x| {
-            x.body.is_none()
-                && x.intrinsic.is_none()
-                && x.name.rsplit('.').next() == Some("advance")
-        });
-        !clock && !unwind_can_wait(orig, &self.tys)
+        self.clock_ok() && !unwind_can_wait(orig, &self.tys)
+    }
+
+    /// The narrow form of R-RT-CLOCK, R-PB-CLOCK and R-PC-CLOCK (the
+    /// late-timeout class of issue #78). True if the program has no extern
+    /// function `advance` ([`clock_jumps`]), or if no handled
+    /// body can run a clause of a handler outside it ([`Self::clock_quiet`]).
+    ///
+    /// `sim.clock.advance` moves the clock past a deadline with no wait, so
+    /// the deadline does not cut at once. A `resume` is a check only for the
+    /// blocks that it puts back (ADR 0010): the resume of a handler inside
+    /// the rest of a handled body does not cut it. But a perform in the rest
+    /// to a handler outside the handled body captures the frames of the
+    /// clause (with a block of `with_timeout` there), and the resume of that
+    /// handler puts them back: the deadline cuts the rest at that perform,
+    /// at a node that the facts give no abort edge of the block.
+    fn clock_ok(&self) -> bool {
+        if !clock_jumps(&self.p) {
+            return true;
+        }
+        (0..self.p.handlers.len())
+            .all(|i| self.clock_quiet(HandlerId(u32::try_from(i).unwrap_or(u32::MAX))))
+    }
+
+    /// True if no terminator of the handled body of handler `h` (or of a
+    /// body inside it) can run a clause of another handler whose `handle` is
+    /// outside that handled body ([`Self::quiet_term`]). A call of
+    /// `with_timeout` or `sim.run` passes for an effect other than `Fail`:
+    /// its block is a body inside the handled body, and the check reads it.
+    fn clock_quiet(&self, h: HandlerId) -> bool {
+        let p = &self.p;
+        let Some(hb) = p.handlers.get(h.index()).map(|d| d.handled) else {
+            return false;
+        };
+        let mut bodies = vec![hb];
+        bodies.extend(inner_bodies(p, hb));
+        for (gi, g) in p.handlers.iter().enumerate() {
+            if gi == h.index() || crate::analysis::clause::inside(p, g.site, hb) {
+                continue;
+            }
+            let fail = self
+                .tys
+                .effects()
+                .get(g.effect.index())
+                .is_none_or(|x| x.identity == super::frames::FAIL);
+            for &x in &bodies {
+                let Some(xb) = p.body(x) else {
+                    return false;
+                };
+                for blk in xb.blocks.iter().filter(|blk| !blk.cleanup) {
+                    let runs = matches!(
+                        &blk.term.kind,
+                        TermKind::Call { callee: Callee::Fn(f, _), .. }
+                            if matches!(
+                                p.fns.get(f.index()).and_then(|d| d.intrinsic),
+                                Some(weft_ir::Intrinsic::SimRun | weft_ir::Intrinsic::WithTimeout)
+                            )
+                    );
+                    // A perform through a capability of the environment of
+                    // the body, of another effect.
+                    let other = match &blk.term.kind {
+                        TermKind::Perform {
+                            cap: weft_ir::CapOperand::Local(c),
+                            ..
+                        } => cap_effect(p, x, c).is_some_and(|e| e != g.effect),
+                        _ => false,
+                    };
+                    let passes = (runs && !fail) || other;
+                    if !passes && !self.quiet_term(x, &blk.term.kind, g.effect) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// The runtime resume node at the terminator of block `k` of body `b`
@@ -4175,13 +4267,15 @@ impl Inst<'_> {
     ///   scheduler of the simulation; for `with_timeout` the deadline can cut
     ///   the rest while a task that it started lives on. The facts of the
     ///   tasks have one runtime.
-    /// - R-RT-CLOCK: the program has an extern function `advance` (the
-    ///   function `sim.clock.advance` of the standard library, or any other
-    ///   extern function of that name). It moves the clock with no wait. A
-    ///   deadline that passes there does not cut the rest of the handled body
-    ///   (no wait), and it holds at the next `resume` (ADR 0010, the late
-    ///   timeout): an abort at a node of the rest that the facts give no abort
-    ///   edge (review round 1 of Z4b, `c05_nosim`).
+    /// - R-RT-CLOCK: [`Inst::clock_ok`] is false. The program has an extern
+    ///   function `advance` (`sim.clock.advance`), which moves the clock with
+    ///   no wait, and a handled body can run a clause of a handler outside it.
+    ///   Then a deadline that passes at `advance` does not cut the rest of the
+    ///   handled body, and the resume of that clause puts the block of the
+    ///   clause back: the deadline cuts the rest at the perform, at a node
+    ///   that the facts give no abort edge of the block. A `resume` of a
+    ///   handler inside the rest does not put the block back (ADR 0010), so it
+    ///   does not cut (review round 1 of Z4b, `c05_nosim`).
     /// - R-RT-UNWIND (review round 2 of Z4b): an `on abort` function of the
     ///   program can wait ([`unwind_can_wait`]). A deadline that passes while
     ///   an unwinding waits does not cut there: the cut comes at the end of the
@@ -4278,12 +4372,9 @@ impl Inst<'_> {
         {
             return None;
         }
-        // R-RT-CLOCK: an extern function `advance` (`sim.clock.advance`).
-        if p.fns.iter().any(|d| {
-            d.body.is_none()
-                && d.intrinsic.is_none()
-                && d.name.rsplit('.').next() == Some("advance")
-        }) {
+        // R-RT-CLOCK (narrow): `sim.clock.advance`, and a handled body that
+        // can run a clause of a handler outside it.
+        if !self.clock_ok() {
             return None;
         }
         // R-RT-UNWIND: an `on abort` function that can wait.
@@ -4343,12 +4434,11 @@ impl Inst<'_> {
     ///   not in a closure body, and its function cannot run again while it
     ///   runs.
     /// - R-PB-CLOCK and R-PB-UNWIND (the predicates of R-RT-CLOCK and
-    ///   R-RT-UNWIND of [`Inst::resume_run`]): the program has no extern
-    ///   function `advance`, and no `on abort` function that can wait
-    ///   ([`unwind_can_wait`]). Else a deadline of `with_timeout` in the rest
-    ///   of the handled body can cut the rest at a node with no abort edge in
-    ///   the facts (an old gap of main for the plain forms, which a program
-    ///   with a record brings into scope: the probes `a26`, `a27`).
+    ///   R-RT-UNWIND of [`Inst::resume_run`]): [`Inst::clock_ok`], and no
+    ///   `on abort` function that can wait ([`unwind_can_wait`]). Else a
+    ///   deadline of `with_timeout` in the rest of the handled body can cut
+    ///   the rest at a node with no abort edge in the facts (the probe `a27`;
+    ///   the probe `a26` keeps its record and runs clean).
     fn resume_handles(&self) -> Vec<weft_ir::ResumeHandle> {
         let p = &self.p;
         let mut out: Vec<weft_ir::ResumeHandle> = Vec::new();
@@ -4356,12 +4446,8 @@ impl Inst<'_> {
         if p.handlers.iter().any(|x| x.multi) {
             return out;
         }
-        // R-PB-CLOCK: an extern function `advance` (`sim.clock.advance`).
-        if p.fns.iter().any(|d| {
-            d.body.is_none()
-                && d.intrinsic.is_none()
-                && d.name.rsplit('.').next() == Some("advance")
-        }) {
+        // R-PB-CLOCK (narrow): as R-RT-CLOCK ([`Self::clock_ok`]).
+        if !self.clock_ok() {
             return out;
         }
         // R-PB-UNWIND: an `on abort` function that can wait.

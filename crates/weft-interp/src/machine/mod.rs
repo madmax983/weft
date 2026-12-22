@@ -1190,13 +1190,28 @@ impl<'r, 'a> Machine<'r, 'a> {
     /// deadline passed. Its unwinding ends the blocks inside it too, also one
     /// with the same deadline.
     pub(crate) fn late_timeout(&mut self) -> Option<Flow> {
+        self.late_timeout_from(0)
+    }
+
+    /// Times out a block as [`Self::late_timeout`] does, but only a block
+    /// whose mark is at index `from` of the frames of the current task or
+    /// above it. A resume gives the index of the frames that it puts back: a
+    /// deadline holds at the resume only for a block that was in the
+    /// continuation (ADR 0010). A block below these frames did not leave the
+    /// stack, so a resume is not a check for it. Its deadline holds at the
+    /// next check of the task. So a perform to a local handler whose clause
+    /// resumes first does not abort the values outside the handled body
+    /// (`spared_at`, ADR 0005).
+    pub(crate) fn late_timeout_from(&mut self, from: usize) -> Option<Flow> {
         if self.expired.is_empty() {
             return None;
         }
-        let base = self.live_base(self.cur);
+        let base = self.live_base(self.cur).max(from);
         let frames = self.tasks[self.cur].frames.get(base..).unwrap_or_default();
-        // The outermost live mark whose deadline passed: the unwinding starts at this
-        // mark, so no mark below it has a passed deadline.
+        // The outermost live mark at `from` or above whose deadline passed: the
+        // unwinding starts at this mark, so no mark between `base` and it has a
+        // passed deadline. A mark below `from` with a passed deadline waits for
+        // the next check, at the latest the check at the end of this unwinding.
         let (pos, id) = frames.iter().enumerate().find_map(|(i, f)| match f {
             Frame::Timeout { id, .. } if self.expired.contains(id) => Some((i, *id)),
             _ => None,

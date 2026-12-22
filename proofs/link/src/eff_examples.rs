@@ -43,7 +43,7 @@ pub open spec fn xn(instr: VInstr, succ: Seq<nat>, ann: VAnn) -> VNode {
 
 /// A block with no slots, no returned capability and no linear parameter.
 pub open spec fn xb(caps: Seq<nat>, kmode: Option<OpMode>, nodes: Seq<VNode>) -> VBlock {
-    VBlock { sig: VSig { caps, rets: seq![], kmode, lins: seq![], rups: None, kept: seq![], stops: seq![] }, nslots: 0, nodes }
+    VBlock { sig: VSig { caps, rets: seq![], kmode, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, nslots: 0, nodes }
 }
 
 /// The nodes of the clause of `ask`: perform `choose`, return. `k` is false
@@ -141,7 +141,7 @@ pub proof fn ex_twin_rejected(q: VProg)
     requires
         q.blocks.len() == 5,
         q.effs == seq![seq![OpMode::Multi], seq![OpMode::Once]],
-        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(OpMode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] }),
+        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(OpMode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }),
         q.blocks[3].nodes.len() == 3,
         q.blocks[3].nodes[0].instr == (VInstr::Perform { cap: 0, op: 0 }),
         q.blocks[3].nodes[0].succ == seq![1nat],
@@ -209,7 +209,7 @@ pub proof fn ex_capture_ok()
 pub proof fn ex_capture_after_resume_rejected(q: VProg)
     requires
         q.blocks.len() == 5,
-        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(OpMode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![] }),
+        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(OpMode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }),
         q.blocks[3].nodes.len() == 3,
         q.blocks[3].nodes[0].instr == VInstr::Resume,
         q.blocks[3].nodes[0].succ == seq![1nat],
