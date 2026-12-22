@@ -21,7 +21,7 @@ Probes on `main` at d35d82a, with `extern fn` in the place of Rust.
 | A callback performs `fail` | **accepted** | refuse |
 | A callback calls `sleep` | **accepted** | only in a `blocking` call, on the pool thread |
 | `&Pin` (`!Move`) or `&L` (linear) with `mut` | **accepted** | refuse |
-| A nonportable value in a `blocking` call | **accepted** | reject (the pool is another thread) |
+| A nonportable value goes into a `blocking` call, or is its result | **accepted** | reject (the pool is another thread) |
 
 The bold rows are not bugs of Phase 1: an `extern fn` has no meaning there. They are the
 new rules of ADR 0023, section 5. The last row matters for each `extern fn`, not only for
@@ -105,7 +105,7 @@ a rule change.
 | Stage | Content | Needs | Done when |
 | --- | --- | --- | --- |
 | I0 | Accept the design. Fix the syntax. | Mark | the ADR is accepted |
-| I1 | Rules for foreign calls: read-only results, callbacks, linear, `!Move`, `portable` in `blocking` calls. For `extern fn` too. | gate 1a | the bold rows of section 1 have codes |
+| I1 | Rules for foreign calls: read-only results, callbacks, linear, `!Move`, `portable` values to and from `blocking` calls. For `extern fn` too. | gate 1a | the bold rows of section 1 have codes |
 | I2 | Parser and types: `rust!`, `rust { }`, `rust type`, `#[rust(...)]`. | I0 | the corpus parses, and each operand has a type |
 | I3 | Glue and probe generator. Errors at `.wf` places. Miri on the glue. | I2 | `weft check` shows the errors of rustc |
 | I4 | Blocks in the interpreter: `weft run` builds the interpreter with the glue. | I1, I3 | a program with `regex` and `json!` runs |

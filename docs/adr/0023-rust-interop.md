@@ -139,7 +139,7 @@ a rule for the checker, or a refusal.
 | **A write through a Rust `&`** | A block returns `&T in d..`, and Weft code mutates through it. Miri reports undefined behavior. The checker accepts this for an `extern fn` today. | A reference that comes from a Rust `&` is read-only (a new rule, near W0402). A block cannot return `&mut` in the first version. |
 | **A linear value is lost** | `std::mem::forget` is safe | A linear Weft value cannot move into Rust, and `&mut` to it is refused. |
 | **A `!Move` value moves** | `std::mem::swap` through `&mut` | Only `&` to a `!Move` value. |
-| **A value on the wrong thread** | An `Rc` in a `blocking` call, which runs on the pool | An operand of a `blocking` call must be `portable`. |
+| **A value on the wrong thread** | An `Rc` in a `blocking` call, which runs on the pool; a `MutexGuard` that such a call returns | Each value that crosses to or from the pool must be `portable`: operands, captures of callbacks, and the result. |
 | **Changes behind `&`** | `Cell`, `Mutex` | Memory stays safe. The row does not show the change. The documentation of the type must say it. |
 | **A slow or silent drop** | A drop that joins a thread | Drops of Rust types run inside the glue. A type whose drop waits must be declared `linear`, with an explicit close. |
 
@@ -188,11 +188,18 @@ Rust blocks has no undefined behavior, if each crate is sound and the glue meets
 contract.*
 
 - In the Lean machine (Track M), a Rust call is a step with a contract: it changes only the
-  `mut` operands, it keeps no reference that the signature does not show, it gives valid
-  values, it runs a callback only as its bound allows, and it captures no continuation.
+  `mut` operands and Rust-owned state (see below), it keeps no reference that the signature
+  does not show, it gives valid values, it runs a callback only as its bound allows, and it
+  captures no continuation.
+- **Rust-owned state** is what an opaque Rust value holds behind a `Cell`, a `Mutex` or a
+  similar type, and the statics of Rust. Safe Rust can change it through `&`. The machine
+  gives it no Weft place, and each Rust call can change it. Weft code reaches it only
+  through a block. A result `&T in d..` never points into state that `&` can change, or
+  Rust would reject the block. Two tasks can share such a value only if it is `Sync`. A
+  twin has no such state in its Weft fields.
 - The rules of section 5 go into `spec/weft.dl`, and the proof shows that they give Rust
-  what Rust needs: no write to a `&` operand and no other access to a `&mut` operand
-  during the call.
+  what Rust needs: no write by Weft to a `&` operand, and no other access to a `&mut`
+  operand, during the call.
 - The trust base grows by rustc, the crates, their `unsafe`, and the glue generator. The
   glue is small and has a fixed form. Miri runs the glue of the corpus in CI.
 
