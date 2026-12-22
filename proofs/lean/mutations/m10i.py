@@ -1,8 +1,19 @@
-# DESC: a body that can abort may hold a `Scope` terminator (`Abortable` without `NoScopeTerm`): the unwinding of a `Fail` could meet a scope frame.
+# DESC: a program with a scope and no `spawn` needs no rule for its handlers of `Fail` (`NoScopes` without `NoScopeTerm`): the frames of a fresh continuation in an unwinding could hold a scope mark (`chain_noScope`).
 # EXPECT: error: build failed
 import sys, pathlib
-p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Stack.lean"
-s = p.read_text()
-old = '  LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l ∨ tskOf tys bd l = true) ∧ NoScopeTerm bd ∧\n'
-assert s.count(old) == 1
-p.write_text(s.replace(old, '  LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l ∨ tskOf tys bd l = true) ∧ True ∧\n'))
+root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
+for name, old, new in [
+    ('Stack.lean',
+     'env.prog.bodies[b]? = some bd → NoScopeTerm bd ∧ NoSpawnTerm bd\n',
+     'env.prog.bodies[b]? = some bd → True ∧ NoSpawnTerm bd\n'),
+    ('Stack.lean',
+     'fun b bd _ hb => ⟨h.2 b bd hb, h.1 b bd hb⟩',
+     'fun b bd _ hb => ⟨trivial, h.1 b bd hb⟩'),
+    ('ProgCheck.lean',
+     'exact ⟨noScopeB_sound this.1, noSpawnB_sound this.2⟩',
+     'exact ⟨trivial, noSpawnB_sound this.2⟩'),
+]:
+    p = root / name
+    s = p.read_text()
+    assert s.count(old) == 1, old
+    p.write_text(s.replace(old, new))
