@@ -348,6 +348,7 @@ What ships:
 - The runtime and scheduler, channels, and `select` (built on scopes, so losing branches are cancelled cleanly).
 - HTTP/1.1, HTTP/2 and HTTP/3 server and client, plus TLS.
 - JSON, a SQL driver interface, structured logging and tracing.
+- Dates, times and time zones (`std.time`, proposed in `docs/adr/0025-datetime-library.md`). The simulator controls the clock, the local zone and the zone rules.
 - One formatter, one test runner with the simulator built in, and one profiler that understands tasks.
 
 Rules that keep it prescriptive:
