@@ -1849,11 +1849,12 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     · subst ej
       have hv : TaskView s' s'.cur = s' := by simp [TaskView]
       refine ⟨doneTask r t, by rw [hT, hcur]; simp, ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1.mono (by sims_le), hok.2.2.1.2⟩, hok.2.2.2.1, ?_⟩, ?_⟩
-      · rcases hrf with ⟨x, hx, hsc⟩ | hf
+      · rcases hrf with ⟨x, hx, hsc⟩ | hf | hf
         · rw [ht] at hx; cases hx; exact .inl hsc
-        · exact .inr (.inr ⟨fun k hk => by
+        · exact .inr (.inr (.inl ⟨fun k hk => by
             obtain ⟨v, hv, hvk⟩ := hf.1 k hk
-            exact ⟨v, by rw [hv]; rfl, hvk⟩, fun v e => hf.2 v (Option.some.inj e)⟩)
+            exact ⟨v, by rw [hv]; rfl, hvk⟩, fun v e => hf.2 v (Option.some.inj e)⟩))
+        · exact .inr (.inr (.inr ⟨hf.1.imp (fun ⟨m, e⟩ => ⟨m, congrArg some e⟩) (congrArg some), hf.2⟩))
       rw [hv]
       exact .inr (.inr (.inr (.inl ⟨rfl, fun _ => ⟨r, rfl⟩, hfr⟩)))
     · exact taskInv_step (h.task j (hsz ▸ hj) (hcur ▸ ej)) (hcur ▸ ej) hcur hc'
@@ -3608,10 +3609,12 @@ theorem abort_task_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨x0, hx0, hok0, -⟩ := hR.task k (lt_of_getElem? hx) (Ne.symm hcc)
       rw [hx] at hx0; cases hx0
       refine ⟨x, hx, fun v e => ?_⟩
-      rcases hok0.2.2.2.2 with h | h | h
+      rcases hok0.2.2.2.2 with h | h | h | ⟨⟨m, h⟩ | h, -⟩
       · exact absurd h hxs
       · rw [h] at e; cases e
       · exact h.2 v e
+      · rw [h] at e; cases e
+      · rw [h] at e; cases e
     have hR2 := runInv_clr hR1.toRunBase hfl hU1 hC fun c hc => by
       cases List.mem_singleton.mp hc
       exact ⟨Ne.symm hcc, x, hx, hxs, hdn⟩
@@ -3743,10 +3746,12 @@ theorem kids_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨x0, hx0, hok0, -⟩ := hR.task c (lt_of_getElem? hx) hcc
       rw [show s.tasks[c]? = some x from hx] at hx0; cases hx0
       refine ⟨x, hx, fun v e => ?_⟩
-      rcases hok0.2.2.2.2 with h | h | h
+      rcases hok0.2.2.2.2 with h | h | h | ⟨⟨m, h⟩ | h, -⟩
       · exact absurd h hxs
       · rw [h] at e; cases e
       · exact h.2 v e
+      · rw [h] at e; cases e
+      · rw [h] at e; cases e
     have hR2 := runInv_clr hR1.toRunBase hfl hU1 hC hall
     have hf2 : s2.frames = .unwind more [] af true [] :: Y := by rw [hC.rest]
     have e : StateT.run (ExceptT.run (unwindFrame env (.scope sid))) s1 = (.ok (), s2) := by
@@ -3857,7 +3862,18 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hx] at hx0; cases hx0; exact hok0.2.2.2.2
       refine safe_bind _ _ _ _ _ (join_step env tys B ann hP (tick s) hjn.1.1 hjn.1.2 hjn.2 t ht
         (fun h => (hok.2.1 h).1) hR1.scopes hR1.oth hrf) ?_
-      rintro _ s' (⟨Q, tj, x, rfl, ⟨⟨h0Q, hcm⟩, hOS⟩, hpmQ, hx, hxd, hxs, hlt⟩ | hjw | hab | hab)
+      rintro _ s' (⟨Q, tj, x, rfl, ⟨⟨h0Q, hcm⟩, hOS⟩, hpmQ, hx, hxd, hxs, hlt⟩ | hjw | hab | hab | hjf)
+      rotate_right
+      · -- The child failed or was cancelled (stage X4): `fail` ran.
+        obtain ⟨tj, x, hx, hxd, hxs, hlt, hpm, ⟨hF, hsD⟩, hOS⟩ := hjf
+        have hR2 := runInv_join hR1.toRunBase hjn.1.1 hjn.1.2 hpm (.inl rfl) hx hxd hxs
+          (Nat.ne_of_gt hlt)
+        have hsd := hsD.steady
+        have hR' := run_after_step hR2.toRunBase rfl
+          (hF.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h)))) hsd
+          (others_ok hR2.oth hOS hsd).1 (others_ok hR2.oth hOS hsd).2.1
+          (others_ok hR2.oth hOS hsd).2.2.1 (others_ok hR2.oth hOS hsd).2.2.2 (.inl hsD.flow)
+        exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
       rotate_right
       · -- An expired timeout fires (U5b).
         have hsd := hab.1.2.steady

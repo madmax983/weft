@@ -2575,6 +2575,16 @@ theorem ScopesUp.push (a : Array Weft.Sem.ScopeRec) (r : Weft.Sem.ScopeRec) (hr 
   · exact .inl ⟨sc, sc.propagated, h, rfl⟩
 
 /-- The mark of a scope as propagated keeps `ScopesUp`. -/
+theorem ScopesUp.modify (a : Array Weft.Sem.ScopeRec) (sid : Nat) :
+    ScopesUp a (a.modify sid fun sc => { sc with propagated := true }) := by
+  refine ⟨by simp, fun x sc' h' => ?_⟩
+  rw [Array.getElem?_modify] at h'
+  split at h'
+  · cases e : a[x]? with
+    | none => rw [e] at h'; cases h'
+    | some sc => rw [e] at h'; cases h'; exact .inl ⟨sc, true, rfl, rfl⟩
+  · exact .inl ⟨sc', sc'.propagated, h', rfl⟩
+
 theorem ScopesUp.prop (a : Array Weft.Sem.ScopeRec) (sid : Nat) (sc : Weft.Sem.ScopeRec)
     (h : a[sid]? = some sc) : ScopesUp a (a.set! sid { sc with propagated := true }) := by
   refine ⟨by simp, fun x sc' h' => ?_⟩

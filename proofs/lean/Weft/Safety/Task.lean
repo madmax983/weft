@@ -636,10 +636,12 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
   exact ⟨e.heap, e.kept, e.capture, e.lins, e.conts, e.nextId⟩
 
 /-- The result `r` of the running task of `s` fits each task handle (M10 part 3, step
-3f), or the task is in no scope (so no task handle names it). -/
+3f), or the task is in no scope (so no task handle names it), or the task failed or was
+cancelled in a program whose bodies can abort (stage X4). -/
 def ResFitsR (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (r : TaskRes) : Prop :=
   (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
-    ((∀ k, HShape env tys B k → ∃ v, r = .ok v ∧ ValOk k v) ∧ ∀ v, r = .ok v → NoLin v)
+    ((∀ k, HShape env tys B k → ∃ v, r = .ok v ∧ ValOk k v) ∧ ∀ v, r = .ok v → NoLin v) ∨
+    (((∃ m, r = .failed m) ∨ r = .cancelled) ∧ AllAbort env tys B ∧ ¬ NoScopes env B)
 
 /-- The end of the task (the end of stage M5): at the `Return` of the last frame, a
 step of a stack of the fragment has no UB. The task ends: no frame is left and the
@@ -719,15 +721,17 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hkd] at hk'; cases hk'
         exact hvk
       obtain ⟨k0, hk0⟩ := hra.2
-      exact .inr ⟨fun k hk => ⟨v, rfl, hv0 k (hra.1 k hk)⟩, fun w e => by
+      exact .inr (.inl ⟨fun k hk => ⟨v, rfl, hv0 k (hra.1 k hk)⟩, fun w e => by
         cases e
-        exact noLin_of_valOk' (hv0 k0 hk0) (kindOf_depth hk0)⟩
+        exact noLin_of_valOk' (hv0 k0 hk0) (kindOf_depth hk0)⟩)
   have hhv : t.handle ≠ .aborted ∨ NoLin v := by
     by_cases ha : t.handle = .aborted
     · refine .inr ?_
-      rcases hfits with ⟨x, hx, hxs⟩ | h
+      rcases hfits with ⟨x, hx, hxs⟩ | h | ⟨⟨m, h⟩ | h, -⟩
       · rw [ht] at hx; cases hx; exact absurd hxs (hh ha)
       · exact h.2 v rfl
+      · cases h
+      · cases h
     · exact .inl ha
   have hax : a < s.heap.size := addr_lt hinv ha
   have ht1 : TopIs (storeCell s a .moved) f := topIs_storeCell s f a .moved hinv.top

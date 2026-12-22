@@ -109,12 +109,15 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by simpa [swState] using hbg.2.2.2.2.2)
 
 /-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
-no scope, it has no result (it runs, or a `join` took the result), or its result is a value
-of each shape of a task handle. -/
+no scope, it has no result (it runs, or a `join` took the result), its result is a value
+of each shape of a task handle, or the task failed or was cancelled (stage X4: then each
+body can abort, and the program has a scope). -/
 def ResFits (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
   t.scope = none ∨ t.result = none ∨
     ((∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v) ∧
-      ∀ v, t.result = some (.ok v) → NoLin v)
+      ∀ v, t.result = some (.ok v) → NoLin v) ∨
+    (((∃ m, t.result = some (.failed m)) ∨ t.result = some .cancelled) ∧ AllAbort env tys B ∧
+      ¬ NoScopes env B)
 
 /-- The simulation `o` of a task record is one of the first `n` simulations, or the record
 names no simulation (stage S: a task that a body of `sim.run` spawns names the

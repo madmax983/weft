@@ -520,3 +520,4 @@ Weft.Safety.failWith_clause
 Weft.Safety.safe_failWith_none
 Weft.Safety.fail_live
 Weft.Safety.fail_live_sc
+Weft.Safety.fail_live_moved
