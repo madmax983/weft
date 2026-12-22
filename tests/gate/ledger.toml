@@ -11495,3 +11495,14 @@ files = [
 codes = ["W0602"]
 reason = "track P (kept slots and stop capabilities, `docs/plan/core-ir.md`): a call whose aborts each go to a local handler gives `spared_at` at the call node, as a `perform` does (ADR 0005, `factgen::handlers::call_clauses`). `t` lives outside the handled body of the local handler of `Tick`, so an abort of `work()` does not reach it, and the false W0602 at the calls of `work` goes away. The program stays rejected with the W0302 of claim F15-TWICE (the second run of the clause moves `t` again)"
 stage = "track P"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-generic/g05_gret_ret_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-generic/g10_gret_put_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-generic/g11_gret_put_concrete_bad.wf",
+]
+codes = ["W0301"]
+reason = "values that go through carriers (`docs/plan/core-ir.md`): the callee runs `k` and gives its result back, or puts it behind `s`. The run node now has the places that `k` gives back (`apply::Sigma::gives`), so the value that `main` reads after the call points into `w[]`, which the other closure cleared: W0301 at the read, with the W0312 at the call. The new error is true, and the program stays rejected"
+stage = "track P"
