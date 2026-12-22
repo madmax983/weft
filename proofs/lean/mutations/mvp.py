@@ -1,4 +1,4 @@
-# DESC: a clause can call `sleep` in a program that spawns (`True` for `NoSpawnE env` in `NoKidsE`, `true` in `noKidsEB`): another task can run while the continuation is fresh, and the scheduler keeps a sleeper with a fresh continuation only when it is the one task (`OneTask`, `FreshSl`).
+# DESC: a clause can call `sleep` in a program that spawns (`True` for `NoSpawnE env` in `NoKidsE`, `true` in `noKidsEB`): another task can run while the continuation is fresh, and the scheduler keeps a sleeper with a fresh continuation only when it is the one task (`OneTask`, `FreshSl`). The first proof that fails is `NoKidsE.noScopes`.
 # EXPECT: error: build failed
 import sys, pathlib
 root = pathlib.Path(sys.argv[1]) / "Weft/Safety"

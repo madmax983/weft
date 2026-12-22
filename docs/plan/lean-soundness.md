@@ -3443,7 +3443,7 @@ waits or unwinds, and an unwinding goes through the marks of the scopes of its t
 - *Results.* The result of a child has no linear value (`RetAll` asks for a data result,
   `ResFits`), so `doneResults` finds nothing to abort (`run_doneResults`).
 - *Fresh continuations.* `UnwTF` says that no frame of its unwinding is a scope mark. A
-  program with `AllAbort` has no scope today (`chain_noScope`); X5 must get this fact from
+  program with `AllAbort` has no scope at this stage (`chain_noScope`); X5 gets this fact from
   `InnerOk`.
 - The proof of the scheduler for one task (`Run.lean`) is deleted: the main theorem uses
   only the proof for N tasks (`RunN.lean`).
@@ -3493,6 +3493,49 @@ No step sets a failure yet (that is X4d), so these cases are proved but not reac
 - *The result of a child (X4c).* `ResFits` and `ResFitsR` allow a failure or a cancel, if each
   body can abort and the program has a scope. The facts of the `join` are relative to the
   state in which the result is already taken (`JFailed`), so `runInv_join` applies first.
+
+**As built (X4d, 2026-12-22).** The end of a child that failed marks its scope and cancels
+the other children.
+
+- *The step* (`fail_end` in `RunN.lean`). `finishTask` of a child that failed runs
+  `childFailed`: it sets `failure` of the scope if there is none, cancels each other child
+  (`childFailed_run`, `cancels_ne_core`), and wakes the owner (`sched0_fail`, `sched_wakes`).
+  Then the end of the task goes on as the end of any other task. A cancel can wake a task,
+  so this step changes more than one record, and it is a case of the scheduler, not of
+  `task_step`.
+- *The result of an unwinding.* An unwinding with `After.finish r` never has `r = .ok v`
+  (`EndR`), so a child that aborts ends with a failure or a cancel (`unwEnd_facts`).
+- *The owner* of a scope is a task of the state (`KidsOk`), so the wake finds a record.
+- *No deadlock.* A cancel and a failure only make tasks ready, or leave a task that waits for
+  a task with a larger number (`WaitPre`, `waitPre_done`).
+
+**As built (X5, 2026-12-22).** The checks are on. A body that can abort can have a `Scope`
+terminator, a `spawn` and a call of `sim.run`.
+
+- *`Abortable`* has only the light cleanup blocks and the condition on the locals.
+  `allAbortB` also checks `InnerOk` (`innerOkB`): the program has no scope and no `spawn`
+  (`noScopesB`), or no clause of a handler of `Fail` is of `Inner`, and `FailH` holds
+  (`failHB`).
+- *`Inner`.* `innerSet` computes a list of bodies from the roots (`rootsB`: the bodies of
+  scopes, timeouts and spawns) along the edges (`edgesB`: calls, handlers, resumes, scopes).
+  The proof does not use how the list is made: `innerClosedB` checks that the list is closed,
+  and `innerClosedB_sound` shows that it has each body of `Inner`.
+- *A fresh continuation holds no scope mark in an unwinding.* At the end of `UnwTH` the outer
+  timeout mark is below the clause of `Fail`, so this clause would be of `Inner`. Thus the
+  program has no scope (`late_fresh` takes `NoScopes`). For a `sleep` in a clause of any
+  effect, `SleepPre` now asks that no body of the program spawns or makes a scope
+  (`NoKidsE`). This refuses no more bodies of the corpus.
+- *Limit.* A handler of `Fail` in the body of a scope, a `spawn` or a timeout is refused if
+  the program has a scope. This costs 2 bodies of the corpus.
+- *Yield*: 639 bodies in the program fragment (238 with a call), was 619 (231) after the
+  merge of U5g.7 part 3.
+
+Mutations: mxf (a handle of a child of another task), mxg (`InnerOk` with no rule for `Inner`),
+mxh (`FailH` with no `RetT`), mxi (a sleep in a clause of a program with a scope), mxj (a
+failure in a program whose bodies cannot abort), mxk (a list for `Inner` that is not
+closed). m10i, m10jc, muc, mvo and mvp have new texts.
+
+Next: the spawn of closures with capability captures (the children can fail into the scope).
 
 ### 4.4s Plan: `sim.run` (stage S)
 

@@ -9,6 +9,9 @@ for name, old, new in [
     ('Inv.lean',
      'h1, by rw [h2, hsc.2.1]; exact ho⟩',
      'h1, rfl⟩'),
+    ('Spawn.lean',
+     '        · unfold dropTask; split <;> exact how.1\n',
+     '        · rfl\n'),
 ]:
     p = root / name
     s = p.read_text()
