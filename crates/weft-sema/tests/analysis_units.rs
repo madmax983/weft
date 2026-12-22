@@ -6353,9 +6353,7 @@ mod r0z4b {
     /// function, resumes two times), R-RT-TASK (the rest starts a task in a
     /// scope), R-RT-FORM and R-RT-FAIL (the call is in a handled body of a
     /// local `Fail` handler inside the clause), R-RT-FAIL (a local `Fail`
-    /// handler around the `handle`), R-RT-CLOCK (`sim.clock.advance` moves
-    /// the clock with no wait: the late timeout at a later `resume`),
-    /// R-RT-UNWIND (an `on abort` function that can wait: the cut at the end
+    /// handler around the `handle`), R-RT-UNWIND (an `on abort` function that can wait: the cut at the end
     /// of the unwinding).
     #[test]
     fn the_refusals_keep_the_fallback() {
@@ -6369,8 +6367,6 @@ mod r0z4b {
             "fixes/r0z4b/n02_nested_blocks_bad.wf",
             "fixes/r0z4b/s02_twice_in_block_bad.wf",
             "fixes/r0z4b/f01_outer_fail_ok.wf",
-            "fixes/r0z4b/c02_advance_late_ok.wf",
-            "fixes/r0z4b/c02_advance_late_bad.wf",
             "fixes/r0z4b/u01_onabort_sleep_ok.wf",
             "fixes/r0z4b/u01_onabort_sleep_bad.wf",
             "fixes/r0z4b/u01e_onabort_short_ok.wf",
@@ -6387,6 +6383,55 @@ mod r0z4b {
             }
         }
     }
+
+    /// R-RT-CLOCK, the narrow form (`clock_ok`): `sim.clock.advance` moves
+    /// the clock with no wait, and a `resume` is a check only for the blocks
+    /// that it puts back (ADR 0010). The rest of c02 runs a nested handler
+    /// whose resume does not put the block of the clause back: the call keeps
+    /// its runtime resume node, and the bad twin runs clean. A perform in the
+    /// rest to a handler outside the handled body (`N` here) captures the
+    /// clause with its block, and its resume cuts the rest at the perform:
+    /// the refusal stays.
+    #[test]
+    fn the_clock_refusal_needs_a_clause_of_an_outer_handler() {
+        for path in [
+            "fixes/r0z4b/c02_advance_late_ok.wf",
+            "fixes/r0z4b/c02_advance_late_bad.wf",
+        ] {
+            let src = source(path);
+            assert_eq!(runs(&src), 1, "{path}: no runtime resume node");
+            assert!(!falls_back(&src), "{path}: a fallback");
+        }
+        let src = OUTER_N;
+        assert_eq!(runs(src), 0, "a runtime resume node");
+        assert!(falls_back(src), "no fallback");
+    }
+
+    /// The rest performs `n` of a handler around the `handle` after
+    /// `sim.clock.advance`: the resume of `n` puts the block of the clause
+    /// back, and its deadline cuts the rest at `n`.
+    const OUTER_N: &str = r"effect Ask { fn ask() -> u64 }
+effect N { fn n() }
+linear struct T { id: u64 }
+    on abort = done
+fn done(t: T) { let T(i) = t }
+fn f() -> u64 / clock, fail {
+    let r = handle N { fn n() { resume(()) } } in {
+        handle Ask { fn ask() { with_timeout(5.ms) { resume(1) } } } in {
+            let a = ask()
+            sim.clock.advance(10.ms)
+            let t = T { id: a }
+            n()
+            done(t)
+            a + 1
+        }
+    }
+    r
+}
+fn main() / clock, fail {
+    print(f())
+}
+";
 
     /// R-RT-TASK, the local form (track P stage F16b): a program with a task
     /// gets the runtime resume node when no task lives while the block
@@ -6628,7 +6673,7 @@ mod r0z4pb {
     /// R-PB-CHAIN (a scope body in the chain), a runtime resume node in the
     /// nested handled body, R-REC (the `handle` is in the block of `sim.run`),
     /// the maker of the closure outside the handled body, a callee that runs
-    /// the closure, R-PB-CLOCK (`sim.clock.advance` in the program) and
+    /// the closure, and
     /// R-PB-UNWIND (an `on abort` function that sleeps), a failure to a local
     /// `Fail` handler after the `resume` (a `fail`, a read of a file that
     /// raises with no `fail` in its row, and a callee that reads one).
@@ -6657,8 +6702,6 @@ mod r0z4pb {
             ("fixes/r0z4pb/a16_sim_around_bad.wf", false),
             ("fixes/r0z4pb/a20_make_outside_ok.wf", false),
             ("fixes/r0z4pb/a20_make_outside_bad.wf", false),
-            ("fixes/r0z4pb/a26_advance_late_ok.wf", false),
-            ("fixes/r0z4pb/a26_advance_late_bad.wf", false),
             ("fixes/r0z4pb/a27_onabort_sleep_bad.wf", false),
             ("fixes/r0z4pb/a31_fail_after_ok.wf", false),
             ("fixes/r0z4pb/a31_fail_after_bad.wf", false),
@@ -6676,6 +6719,46 @@ mod r0z4pb {
                 assert!(falls_back(&src), "{path}: no fallback");
             }
         }
+    }
+
+    /// R-PB-CLOCK, the narrow form (the predicate of R-RT-CLOCK): a26 keeps
+    /// its record, and the bad twin runs clean. A perform in the rest to a
+    /// handler around the `handle` (`N` here) after `sim.clock.advance`
+    /// keeps the refusal.
+    #[test]
+    fn the_clock_refusal_of_a_record_needs_an_outer_handler() {
+        for path in [
+            "fixes/r0z4pb/a26_advance_late_ok.wf",
+            "fixes/r0z4pb/a26_advance_late_bad.wf",
+        ] {
+            let src = source(path);
+            assert!(handles(&src) > 0, "{path}: no record");
+            assert!(!falls_back(&src), "{path}: a fallback");
+        }
+        let src = r"effect Tick { fn tick() }
+effect Other { fn other() }
+effect N { fn n() }
+linear struct T { id: u64 }
+    on abort = done
+fn done(t: T) { let T(i) = t }
+fn main() / clock, fail {
+    handle N { fn n() { resume(()) } } in {
+        handle Tick { fn tick() {
+                handle Other { fn other() { resume(()) } } in { resume(()) }
+            } } in {
+            with_timeout(5.ms) {
+                tick()
+                sim.clock.advance(10.ms)
+                let t = T { id: 1 }
+                n()
+                done(t)
+            }
+        }
+    }
+}
+";
+        assert_eq!(handles(src), 0, "a record");
+        assert!(falls_back(src), "no fallback");
     }
 
     /// V23: a record of a handler whose handled body has no `resume` of the

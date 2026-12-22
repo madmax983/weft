@@ -2889,9 +2889,9 @@ As built (plan stage R0z Z4C-a, the new class of the kont regions; `factgen/inst
     activation: it runs with its own mark, record and closure cells.
   - R-ROW-ONCE: the continuation is `multi`. A copy shares the `Moved` cell of a `once`
     closure, and W0503 rejects each program that runs such a closure after the row.
-  - R-PC-CLOCK, R-PC-UNWIND: no extern function `advance`, and no `on abort` function that
-    can wait (the predicates of R-RT-CLOCK and R-RT-UNWIND of Z4b; the late-timeout class of
-    issue #78).
+  - R-PC-CLOCK, R-PC-UNWIND: the narrow R-RT-CLOCK (`Inst::clock_ok`), and no `on abort`
+    function that can wait (the predicates of R-RT-CLOCK and R-RT-UNWIND of Z4b; the
+    late-timeout class of issue #78).
   - R-REC reads the source program in the new class.
 - Then R-AFTER and the rules of each copy region, as main. Census row 86
   (`fd2_v2_closure_resume`, both tiers) gets a region and is in scope with no error.
@@ -2994,11 +2994,16 @@ As built (plan stage R0z Z4b, runtime resume nodes; `factgen/instantiate.rs`,
     rest of the handled body would start its tasks on the scheduler of the simulation,
     and for `with_timeout` the deadline can cut the rest while a task that it started
     lives on; the facts of the tasks have one runtime.
-  - R-RT-CLOCK (review round 1 of Z4b): the program has an extern function `advance`
-    (`sim.clock.advance`). It moves the clock with no wait, so a deadline that passes there
-    does not cut the rest of the handled body; it holds at the next `resume` (the late
-    timeout of ADR 0010), an abort at a node of the rest with no abort edge in the facts
-    (`c05_nosim` of the review: a trace conformance failure).
+  - R-RT-CLOCK (review round 1 of Z4b, narrowed with the fix of the late timeout): the
+    program has an extern function `advance` (`sim.clock.advance`), and a handled body can
+    run a clause of a handler outside it (`Inst::clock_ok`, `Inst::clock_quiet`). The
+    function moves the clock with no wait, so a deadline that passes there does not cut
+    the rest of the handled body. A `resume` is a check only for the blocks that it puts
+    back (ADR 0010): the resume of a handler inside the rest does not cut it (`c05_nosim`
+    of the review and the probe `c02_advance_late` now run clean). But a perform in the
+    rest to a handler outside the handled body captures the clause with its `Timeout`
+    frame, and the resume of that handler cuts the rest there with no wait, at a node with
+    no abort edge of the block in the facts (a trace conformance failure).
   - R-RT-UNWIND (review round 2 of Z4b): an `on abort` function of the program can wait
     (`instantiate::unwind_can_wait`, by the effects of the code, fail-closed: the function
     or a callee performs, runs a function value, has a task, scope or handler terminator,
@@ -3101,11 +3106,13 @@ As built (plan stage R0z Z4 Part B, a resume point in a handled body inside the 
   - R-REC (as for a kont region): the `handle` of the handler of `cb` is not in a closure
     body (also the block of `sim.run`), and its function cannot run again while it runs.
   - R-PB-CLOCK and R-PB-UNWIND (the predicates of R-RT-CLOCK and R-RT-UNWIND of Z4b): no
-    extern function `advance`, and no `on abort` function that can wait. With one of them
-    a deadline of `with_timeout` in the rest of the handled body can cut the rest at a node
-    with no abort edge in the facts (an old gap of the plain forms, which a record brings
-    into scope: the probes `a26_advance_late`, `a27_onabort_sleep` failed trace conformance
-    before the refusal).
+    `on abort` function that can wait, and, with an extern function `advance`, no handled
+    body that can run a clause of a handler outside it (`Inst::clock_ok`). Else a deadline
+    of `with_timeout` in the rest of the handled body can cut the rest at a node with no
+    abort edge in the facts (the probe `a27_onabort_sleep` failed trace conformance before
+    the refusal). A `resume` is a check only for the blocks that it puts back (ADR 0010),
+    so the resume of a handler inside the rest does not cut it: the probe
+    `a26_advance_late` keeps its record and runs clean.
 - The analysis. The view functions of Z5 take a handled body of a record as a body of the
   chain of the clause (`clause::scope_chain_clause`, a chain of handled bodies only, and
   `clause::resume_scope`, a `handle` terminator too); so `resume_point`, `lands_in`,
