@@ -18098,6 +18098,55 @@ of the handled body. To close them, the model needs handlers whose
 clauses resume first, with no cancellation at a `perform` to such a
 handler. That is a change of the semantics of the model, not glue.
 
+### The late timeout at a local resume, as built, and the next step (track P)
+
+The hole. On main, `resume` timed out the outermost expired `with_timeout`
+block on the whole stack (`late_timeout`). After `sim.clock.advance`, the
+resume of a local handler whose clause resumes first timed out a block
+below the handler, and unwound a value that the checker spares there
+(`spared_at`). A checked program faulted. The repro is a gap body of
+`ref_values.rs` (`move_lin_none_body_give`) run in `sim.run { with_timeout(5.ms)
+{ sim.clock.advance(10.ms); case(true, true) } }`.
+
+The fix is in the interpreter. A resume is a check only for the blocks that
+it puts back (`late_timeout_from`, ADR 0010). A block below waits for the
+next check. The Lean machine has the same change (PR #355). The late cases
+of `ref_values.rs` (`_deadline`) run each move case of a linear value in a
+frame of such a handler with a deadline that passed. The refusals R-RT-CLOCK,
+R-PB-CLOCK and R-PC-CLOCK keep one reason only (`Inst::clock_ok`): a perform
+in the rest to a handler outside the handled body, whose resume puts the
+block of the clause back.
+
+Next: the model change that closes the 28 bodies. Without `advance`, and
+also with it now, the interpreter has no abort at a `perform` to a handler
+whose clause resumes first, for the frames outside the handled body. The
+frame directly above the handler frame (the handled body) is never cut
+there: a block of `with_timeout` that a resume puts back is above it. A
+sketch:
+
+- Model (`proofs/effects`): a flag `nears` in `Sig` (a near capability
+  parameter). The `Handle` rule: if the new capability of the body is near,
+  each clause block starts with `Resume`, and each operation of the effect
+  is `once`. A `Call` cannot call a block that has a near capability (only a
+  `Handle` starts it). No `step_cancel` at a `perform` through a near
+  capability from the frame directly above its handler frame.
+- Checker: no abort rule at such a `perform`. The rule stays at each other
+  suspension point.
+- Invariants: after a near `perform`, a fresh `once` continuation can hold
+  a value with no `on abort`, but only while the top frame is its clause at
+  pc 0 (the `Resume`). `inv_b` (`pos_ok` of a `Knt` position) and `inv_c`
+  (`wait_ok`) need that exception. Another way: one atomic step for the
+  perform and the resume, so no state has that window. Then `inv_a`,
+  `inv_b`, `inv_c`, `progress`, E2 (`resumes`) and E4 (`resolves_to`) need
+  the new step.
+- Exec and link: the exec checker in `crates/weft-verified` (`eff_embed`) and
+  its proofs, the mirror in `crates/weft-sema/src/factgen/eff_embed.rs`
+  (`one_body`: near frames, and the code of a clause after its resume in the
+  site frame), the link (`proofs/link`, `eff_link.rs`) and the glue
+  (`eff_refine`). New mutations with a fresh prefix.
+- Then `GAP_BODIES` in `ref_values.rs` and the floors of
+  `proof_coverage.rs` go to their exact counts.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
