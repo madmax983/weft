@@ -19,7 +19,7 @@ cargo xtask verify-crate link   # runs `cargo xtask check-copies` first, then Ve
 The results must be:
 
 ```text
-check-copies: 62 included source files, no shadow copies, 0 verbatim copies identical
+check-copies: 63 included source files, no shadow copies, 0 verbatim copies identical
 verification results:: 1913 verified, 0 errors
 ```
 
