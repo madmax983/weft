@@ -1,0 +1,132 @@
+fn f0 two_frames() -> u8: b0
+fn f1 own_frames() -> u8: b1
+fn f2 main() -> (): b2
+cap_env e0
+
+body b0: fn two_frames; cap_env e0; unwind_exit bb1
+  _0: u8 (Return)
+  _1: Frame (User `f`)
+  _2: [u8; 4] (Temp(Operand))
+  _3: Frame (User `g`)
+  _4: [u8; 4] (Temp(Operand))
+  _5: &u8 (Temp(Operand))
+  _6: usize (Temp(Operand))
+  _7: &u8 (Temp(Operand))
+  _8: usize (Temp(Operand))
+  _9: usize (Temp(Operand))
+  _10: u8 (Temp(Operand))
+  _11: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = [const 1u8, const 2u8, const 3u8, const 4u8]
+    _1 = Frame { move _2, const () }
+    Uninit(_1.1)
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = [const 5u8, const 6u8, const 7u8, const 8u8]
+    _3 = Frame { move _4, const () }
+    Uninit(_3.1)
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = const 1usize
+    Bounds(_1.0, copy _6)
+    _5 = &_1.0[_6]
+    _1.1 = move _5
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    Live(_8)
+    _8 = const 1usize
+    Bounds(_1.0, copy _8)
+    _7 = &_1.0[_8]
+    _3.1 = move _7
+    Dead(_8)
+    Dead(_7)
+    Live(_9)
+    _9 = const 0usize
+    Bounds(_1.0, copy _9)
+    Live(_10)
+    _10 = copy _1.0[_9]
+    Live(_11)
+    _11 = const 0usize
+    Bounds(_3.0, copy _11)
+    _0 = Add<u8>(move _10, copy _3.0[_11])
+    Dead(_3)
+    Dead(_1)
+    Dead(_11)
+    Dead(_10)
+    Dead(_9)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn own_frames; cap_env e0; unwind_exit bb1
+  _0: u8 (Return)
+  _1: Frame (User `f`)
+  _2: [u8; 4] (Temp(Operand))
+  _3: Frame (User `g`)
+  _4: [u8; 4] (Temp(Operand))
+  _5: &u8 (Temp(Operand))
+  _6: usize (Temp(Operand))
+  _7: &u8 (Temp(Operand))
+  _8: usize (Temp(Operand))
+  _9: usize (Temp(Operand))
+  _10: u8 (Temp(Operand))
+  _11: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = [const 1u8, const 2u8, const 3u8, const 4u8]
+    _1 = Frame { move _2, const () }
+    Uninit(_1.1)
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = [const 5u8, const 6u8, const 7u8, const 8u8]
+    _3 = Frame { move _4, const () }
+    Uninit(_3.1)
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = const 1usize
+    Bounds(_1.0, copy _6)
+    _5 = &_1.0[_6]
+    _1.1 = move _5
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    Live(_8)
+    _8 = const 1usize
+    Bounds(_3.0, copy _8)
+    _7 = &_3.0[_8]
+    _3.1 = move _7
+    Dead(_8)
+    Dead(_7)
+    Live(_9)
+    _9 = const 0usize
+    Bounds(_1.0, copy _9)
+    Live(_10)
+    _10 = copy _1.0[_9]
+    Live(_11)
+    _11 = const 0usize
+    Bounds(_3.0, copy _11)
+    _0 = Add<u8>(move _10, copy _3.0[_11])
+    Dead(_3)
+    Dead(_1)
+    Dead(_11)
+    Dead(_10)
+    Dead(_9)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn main; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit

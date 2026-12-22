@@ -1,0 +1,62 @@
+// A write through a reference R keeps R valid at that node only (rule 4). A
+// lend of a reference to a function value is a mutation through it: it keeps
+// that reference valid, and a reference above the lent place that the lend
+// cannot move stays valid too.
+
+struct Entity { hp: u64, kids: Vec<u64> }
+struct World { entities: Vec<Entity>, score: u64 }
+
+fn find(v: &Vec<Entity>) -> Option<&Entity> { Some(&v[0]) }
+
+// A write through `r` at one node does not keep `r` valid at another node.
+fn write_then_push(v: &Vec<Entity>) / mut(v) {
+    let r = &v[0]
+    r.hp = 1
+    v.push(Entity { hp: 2, kids: Vec.new() })
+    print(r.hp)   //~ W0301
+}
+
+// The same for a reference into a wildcard place.
+fn write_then_change(world: &World, e: &Entity in world..) / mut(world..) {
+    e.hp = 1
+    world.score = 3
+    print(e.hp)   //~ W0301
+}
+
+// A write through the wildcard reference `e` can change anything below `world`
+// and invalidates `r`. The node writes through `e`, not through `r`.
+fn wild_write(world: &World, e: &Entity in world..) / mut(world..) {
+    let r = &world.entities[0]
+    e.hp = 1
+    print(r.hp)   //~ W0301
+}
+
+// A write through `r` at an earlier node does not keep `r` valid at the write
+// through `e`. That earlier write also invalidates `e`.
+fn wild_write_after(world: &World, e: &Entity in world..) / mut(world..) {
+    let r = &world.entities[0]
+    r.hp = 5
+    e.hp = 1   //~ W0301
+    print(r.hp)   //~ W0301
+}
+
+// A function value that gets `&v[0]` can change the fields of `v[0]`, but
+// it cannot move `v[0]`. So `r` stays valid.
+fn lend_elem(v: &Vec<Entity>, g: fn(&Entity)) / mut(v) {
+    let r = &v[0].kids
+    g(&v[0])
+    print(r.len())
+}
+
+// A write through `a` leaves `a` valid; so does a lend of `a`.
+fn lend_self(v: &Vec<Entity>, g: fn(&Entity)) / mut(v..) {
+    match find(v) {
+        Some(a) => {
+            g(a)
+            print(a.hp)
+        }
+        None => {}
+    }
+}
+
+fn main() {}

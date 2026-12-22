@@ -91,6 +91,12 @@ Two questions had no test:
   never fire on generated facts; the ledger names the invariant (`facts:`), for
   example `mutates_at :- performs_at, footprint`: the `ir` pipeline makes no
   `footprint` facts.
+- The triage of all survivors ended with programs 278 to 292: 754 of 813 mutants are
+  killed, and each of the 59 survivors has a reason (`equivalent:` or `facts:`). No
+  survivor is `UNTRIAGED`. The triage found no rule that is wrong. It found cases
+  that no program had, for example a write through one one-place reference that
+  invalidates another one, and a value that a clause ends with no move
+  (`unwound_at`) beside another value that is still live at an abort.
 - The first sample of the proof mutants (8 of `crates/weft-verified`) killed 7. The
   survivor strengthens `window::spec_slot`, a premise that no proof connects to the
   fact generator (the module says so). It is in the ledger.
