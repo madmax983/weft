@@ -3327,6 +3327,58 @@ fresh continuation), and `SleepF` keeps it in `PadS`. `PadFresh.lean`: `UnwTF0` 
 mark (`framesU_perm`). `UnwTF` is `UnwTF0 ∨ UnwTP`. Mutations `mvq` to `mvt`; `mvo`
 and `mvp` have new texts. Yield: 602 (223 with a call), 13 more.
 
+### 4.4t Design: `multi` continuations (stage MM, 2026-12-22)
+
+**Why now.** After U5g.7, the largest first reason in the Track M lane is
+`perform: multi op` (11 bodies). A trial that accepts a `perform` of a `multi`
+operation (no proof) moves the program fragment from 602 to 618 bodies. The other
+reasons are smaller or in the lanes of other threads (upvar locals, aborts through
+scopes, the clock of a simulation).
+
+**The machine.** A `perform` of a `multi` operation pushes a record with
+`multi := true`. A `resume` of a fresh `multi` continuation sets its state to
+`resumed`, but keeps its frames (the *template*), and pushes a copy
+(`copyFrames`): each cell that a template frame owns gets a new cell with a copy of
+its value; a lent cell is shared. A later `resume` copies the template again. When the
+clause ends (`deliver` through `.clause k`) or unwinds (`unwindFrame` of
+`.clause k`), the continuation is not fresh, so the machine calls `endCont` and
+`dropFrames` on the template: each code frame of it frees its own cells.
+
+**The proof problem.** Each proof after a clause entry uses `NoFresh`: no
+continuation is fresh and none holds frames (`contFrames s = []`). With a template,
+a continuation that is not fresh holds frames. The steps of the copy and of the
+clause must keep the cells of the template, and the template must again give a
+`Parked` frame and a chain at each later `resume`.
+
+**First cut.**
+
+- MM1. `NoFresh` allows templates. A record that is not fresh holds no frame, or it
+  is a `multi` record in state `resumed` whose frames satisfy `TemplOk`:
+  `.code f0 :: (Q ++ [.handle i c o])`, the code frames have no lent cell, own no
+  closure cell, hold flat values only (no buffer, no closure, no continuation), and
+  `Q` has only code frames. Their own cells are live cells of the heap, and no frame
+  of a stack (of any task) and no other template has one of them (`Others` and
+  `OthersKept` range over the own cells of the templates too). `ClauseDone` gets the
+  second case `TemplAt s k`. Each existing step lemma keeps this, because a step
+  writes only cells of the stack and new cells (`othersKept_of_footP`).
+- MM2. The drop of a template (`dropFrames` of flat code frames and a `handle`
+  mark): `run_dropFrames_templ`. Its cells are no cells of a stack, so the stack
+  invariant holds after it.
+- MM3. The `resume` of a `multi` continuation (`copyFrames` of a flat template,
+  `run_copyFrames_flat`: the copy has new cells with the same values, and
+  `remapVal` keeps a flat value). The copy is `Parked` on the clause frame, as for
+  a `once` continuation (`stack_resume`). The first `resume` comes from `FreshInv`;
+  a later one comes from `StackInv0` with `TemplAt s k` at the clause mark of the
+  top frame.
+- MM4. `ProgFrag.perform` accepts a `multi` operation when each body that can be in
+  its template is of the flat kind (a Bool check over the handled bodies and the
+  bodies that can perform the operation), mutations, yield, docs.
+
+Not in the first cut: templates with upvar locals (lent cells), `Vec` buffers,
+closures, nested handler marks, clause marks and timeout marks
+(`multi_clause_caps.wf`, `multi_closure_caps.wf`, `multi_nested_drop.wf`,
+`timeout_continuation.wf`).
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
