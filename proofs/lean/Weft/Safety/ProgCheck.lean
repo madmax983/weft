@@ -1009,6 +1009,57 @@ def preRegion (cb : Body) : List BlockId := Id.run do
     r := r'
   return r
 
+/-- The check of `NoSpawnE`: no body of the program spawns. -/
+def noSpawnEB (env : Env) : Bool := env.prog.bodies.all noSpawnB
+
+theorem noSpawnEB_sound {env : Env} (h : noSpawnEB env = true) : NoSpawnE env := by
+  intro b bd hb
+  have hlt : b < env.prog.bodies.size := lt_of_getElem? hb
+  rw [Array.getElem?_eq_getElem hlt] at hb; cases hb
+  exact noSpawnB_sound ((Array.all_eq_true.mp h) b hlt)
+
+/-- Each local of body `bd` is a local that the unwinder drops. -/
+def allUnwLB (tys : Tys) (bd : Body) : Bool :=
+  (List.range bd.locals.size).all fun l => unwL tys bd l
+
+theorem allUnwLB_sound {tys : Tys} {bd : Body} (h : allUnwLB tys bd = true) :
+    ∀ l, unwL tys bd l = true := by
+  intro l
+  simp only [allUnwLB, List.all_eq_true, List.mem_range] at h
+  by_cases hl : l < bd.locals.size
+  · exact h l hl
+  · exact unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl)))
+
+/-- The check of `SleepPre` without the next block (U5g.7 part 2): block `b` calls
+`sleep`, it has no pad, each local is `unwL`, and no body spawns. -/
+def sleepPreB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (b : BlockId) (blk : Block) :
+    Bool :=
+  match blk.term.kind with
+  | .Call (.Fn fn _) args dest _ (some nn) _ =>
+    blk.term.kind.unwindSucc.isNone && allUnwLB tys cb && noSpawnEB env &&
+    (match ia[b]?, env.prog.fns[fn]? with
+      | some (some i0), some d =>
+        d.body.isNone && sleepB env tys cb (i0.run (stmtsInit blk blk.stmts.size)) d args dest (some nn)
+      | _, _ => false)
+  | _ => false
+
+theorem sleepPreB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {P : BlockId → Prop}
+    {b : BlockId} {blk : Block} {fn : FnId} {ty : Array TyId} {args : Array Operand}
+    {dest : Place} {caps : CapArgs} {nn : BlockId} {u : Option BlockId}
+    (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u)
+    (h : sleepPreB env tys cb ia b blk = true) (hlt : b < nn) (hP : P nn) :
+    SleepPre env tys cb ia P b blk := by
+  unfold sleepPreB at h
+  rw [hk] at h
+  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨⟨hu, hl⟩, hns⟩, h⟩ := h
+  split at h
+  · rename_i i0 d hi hd
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+    exact ⟨fn, ty, args, dest, caps, nn, u, i0, hk, by rw [hk]; exact hu, hi,
+      sleepB_sound h.2 hd h.1, hlt, hP, allUnwLB_sound hl, noSpawnEB_sound hns⟩
+  · cases h
+
 /-- The check of one block `b` of `PreRes` for the set `R`. -/
 def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R : List BlockId)
     (b : BlockId) : Bool :=
@@ -1018,6 +1069,8 @@ def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R :
     | .Switch _ arms o => decide (b < o) && R.contains o &&
         arms.toList.all (fun q => decide (b < q.2) && R.contains q.2)
     | .Perform _ _ _ _ n _ => rootTB env cb blk.term.kind && decide (b < n) && R.contains n
+    | .Call (.Fn _ _) _ _ _ (some nn) _ =>
+      sleepPreB env tys cb ia b blk && decide (b < nn) && R.contains nn
     | _ => false)
   | none => true
 
@@ -1044,10 +1097,13 @@ theorem resumeRB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {vk : 
     exact .inr (.inl ⟨on, arms, o, hk, h1.1.1, h1.1.2, fun q hq => h1.2 q hq⟩)
   · rename_i cap op args dest n u hk
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
-    refine .inr (.inr ⟨⟨rootTB_sound (hk ▸ h1.1.1), fun cap' op' args' dest' n' u' hk' => ?_⟩,
-      fun cap' op' args' dest' n' u' hk' => ?_⟩)
+    refine .inr (.inr (.inl ⟨⟨rootTB_sound (hk ▸ h1.1.1), fun cap' op' args' dest' n' u' hk' => ?_⟩,
+      fun cap' op' args' dest' n' u' hk' => ?_⟩))
     · rw [hk] at hk'; cases hk'; exact h1.1.2
     · rw [hk] at hk'; cases hk'; exact h1.2
+  · rename_i fn ty args dest caps nn u hk
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
+    exact .inr (.inr (.inr (sleepPreB_sound hk h1.1.1 h1.1.2 h1.2)))
   · cases h1
 
 /-- The Bool check of `SleepT` (U5f.6a). -/

@@ -436,6 +436,15 @@ theorem MarkSep.of_stacks {s s' : State} (h : MarkSep s) (hstk : ∀ k, StackOf 
     fun j k hjk x hx hx' => h.2.2.1 j k hjk x (hstk j ▸ hx) (hstk k ▸ hx'),
     fun _ _ x _ hx' => hno x hx'⟩
 
+/-- The same stacks, the same continuations and the same running task keep `MarkSep`. -/
+theorem MarkSep.of_same {s s' : State} (h : MarkSep s) (hstk : ∀ k, StackOf s' k = StackOf s k)
+    (hn : s.nextId ≤ s'.nextId) (hcf : contFrames s' = contFrames s) (hcur : s'.cur = s.cur) :
+    MarkSep s' :=
+  ⟨fun j x hx => Nat.lt_of_lt_of_le (h.1 j x (hstk j ▸ hx)) hn,
+    fun x hx => Nat.lt_of_lt_of_le (h.2.1 x (hcf ▸ hx)) hn,
+    fun j k hjk x hx hx' => h.2.2.1 j k hjk x (hstk j ▸ hx) (hstk k ▸ hx'),
+    fun j hj x hx hx' => h.2.2.2 j (hcur ▸ hj) x (hstk j ▸ hx) (hcf ▸ hx')⟩
+
 /-- A state with no timeout mark and no continuation has `MarkSep`. -/
 theorem markSep_none {s : State} (hno : ∀ j x, ¬ TmIn x (StackOf s j)) (hcf : contFrames s = []) :
     MarkSep s := by

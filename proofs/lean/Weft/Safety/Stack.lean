@@ -203,11 +203,33 @@ whose next block comes after `b` (U5g): the step does not end the quantum. -/
 def RootFwd (env : Env) (bd : Body) (b : BlockId) (k : TermKind) : Prop :=
   RootT env bd k ∧ ∀ cap op args dest n u, k = .Perform cap op args dest n u → b < n
 
+/-- No body of the program has a `Spawn` terminator (U5g.7 part 2): a run of the program
+has one task. -/
+def NoSpawnE (env : Env) : Prop :=
+  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoSpawnTerm bd
+
+/-- Block `b` of clause body `bd` calls `sleep` and goes on at a block `nn` after it in
+`P` (U5g.7 part 2). The block has no pad, and each local of the body is a local that the
+unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
+frame (`DropG`). The program has one task (`NoSpawnE`). -/
+def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
+    (b : BlockId) (blk : Block) : Prop :=
+  ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
+    blk.term.kind.unwindSucc = none ∧ ia[b]? = some (some i0) ∧
+    SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
+    b < nn ∧ P nn ∧ (∀ l, unwL tys bd l = true) ∧ NoSpawnE env
+
+theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
+    {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by
+  obtain ⟨fn, ty, args, dest, caps, nn, u, i0, hk, -, -, ⟨d, _, _, _, -, hd, hdb, hi, hnm, -⟩, -⟩ := h
+  exact ⟨fn, ty, args, dest, caps, some nn, u, d, hk, hd, hdb, hi, hnm⟩
+
 /-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
 with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
 block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next
-blocks come after it and are in `P`. A step on a forward edge does not end the quantum,
-so the continuation stays fresh in the running task. -/
+blocks come after it and are in `P`, or with a call of `sleep` (`SleepPre`). A step on a
+forward edge does not end the quantum, so the continuation stays fresh in the running
+task. A `sleep` blocks the task with its continuation fresh. -/
 def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : BlockId → Prop) :
     Prop :=
   ∀ b blk, P b → bd.blocks[b]? = some blk →
@@ -217,7 +239,8 @@ def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : Bl
        (∃ on arms o, blk.term.kind = .Switch on arms o ∧ b < o ∧ P o ∧
           ∀ q ∈ arms.toList, b < q.2 ∧ P q.2) ∨
        (RootFwd env bd b blk.term.kind ∧
-          ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n)))
+          ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n) ∨
+       SleepPre env tys bd ia P b blk))
 
 /-- A clause body `bd` resumes its continuation after some blocks with forward edges
 (U5g.7): its entry block is in a set `P` of `PreRes`. -/
@@ -658,6 +681,14 @@ def lastBody (fs : List SFrame) : Option BodyId :=
   match fs.getLast? with
   | some (.code g) => some g.body
   | _ => none
+
+theorem lastBody_suffix (A : List SFrame) (g : Frame) (fs : List SFrame) :
+    lastBody (A ++ (.code g :: fs)) = lastBody (.code g :: fs) := by
+  unfold lastBody
+  rw [List.getLast?_append]
+  cases h : (SFrame.code g :: fs).getLast? with
+  | none => simp at h
+  | some x => rfl
 
 /-- The body of the bottom frame of the record of the running task (M10 part 3, step 3f).
 The record keeps the frames of the last switch from the task (or of its spawn), and the
@@ -2692,7 +2723,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
     (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs))
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
     (∃ r', s'.conts[k]? = some r' ∧ r'.st = .fresh ∧ r'.multi = r.multi ∧
       r'.frames = r.frames) ∧
@@ -2716,14 +2748,16 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hgL w hw)) (fun w hw => hlk w (hgL w hw)) hct hsco,
     chain_keep fs g.body g.henv hcg (fun w hw => hh w (hfL w hw)) hkc hks hown
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt),
+      (fun _ h => h.keep hcs) hsco (rootFits_re hcg hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
     hpk.imp (fun ⟨hpk, hi⟩ => ⟨parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
         fun p hp => Nat.lt_of_lt_of_le (hi p hp) hnid⟩)
       (fun ⟨⟨b0, hw0⟩, hx⟩ => ⟨⟨b0, waits_keep f0 _ b0 hw0 hh hkc hks hown hsub hlk hct hsco⟩, hx⟩),
     chain_keep _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt)⟩
+      (fun _ h => h.keep hcs) hsco (rootFits_re hcq (hrt.imp id fun e => by
+        rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
+          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))⟩
   · rcases hr3 with e | ⟨hne, -⟩
     · rw [e, hrst]
     · exact absurd hrst hne
@@ -2846,7 +2880,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
     fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe
-      _hcm.rootOf
+      (.inl _hcm.rootOf)
   refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, hxs, hws, hgb ▸ hB, hgb ▸ hb,
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
@@ -5432,7 +5466,9 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnrt : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → ¬ RootT env bd blk.term.kind)
     (hnj : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
-      bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind) :
+      bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind)
+    (hns : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ SleepT env blk.term.kind) :
     Safe (step env) s fun _ s' => ∃ s4,
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
@@ -5459,11 +5495,13 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnrA
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
-    rcases hPre f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩⟩
+    rcases hPre f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
+        hSP⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
+    · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
@@ -5966,6 +6004,11 @@ def AtSleep (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : S
     (ann f.body).2[f.block]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
 
+/-- The top frame ends its block with a call of `sleep` (U5g.7 part 2). -/
+def AtSleepT (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+    bd.blocks[f.block]? = some blk ∧ SleepT env blk.term.kind
+
 /-- The top frame is at a call of `with_timeout` (U5d). -/
 def AtTimeoutC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
@@ -6014,6 +6057,11 @@ def AtSpawn (env : Env) (s : State) : Prop :=
   ∃ f ws bd blk site sc task dest n, s.frames = .code f :: ws ∧
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Spawn site sc task dest n
+
+/-- A program with a `spawn` at the top frame is no program with no `spawn`. -/
+theorem AtSpawn.not_noSpawn {env : Env} {s : State} (h : AtSpawn env s) : ¬ NoSpawnE env := by
+  obtain ⟨f, ws, bd, blk, site, sc, task, dest, n, -, hb, hblk, -, hk⟩ := h
+  exact fun hn => hn f.body bd hb f.block blk site sc task dest n hblk hk
 
 /-- The top frame is at the end of a block whose terminator is a `join` (M10 part 3, step
 3f). -/

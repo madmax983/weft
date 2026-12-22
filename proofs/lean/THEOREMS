@@ -497,3 +497,11 @@ Weft.Safety.jump_at
 Weft.Safety.resumeRB_sound
 Weft.Safety.ResumeAt.r
 Weft.Safety.stack_fresh_fwd
+Weft.Safety.sleep_fresh_pre
+Weft.Safety.sleep_fresh_step
+Weft.Safety.sleep_wakeF
+Weft.Safety.late_sleepF
+Weft.Safety.sleepAny_wake
+Weft.Safety.not_stackInv0_sleepF
+Weft.Safety.sleepPreB_sound
+Weft.Safety.noSpawnEB_sound

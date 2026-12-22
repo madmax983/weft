@@ -208,7 +208,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hra with ⟨P, hPb, hPre⟩ | ⟨-, hab⟩
     · exfalso
       rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
-        ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩⟩
+        ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ |
+          ⟨_, _, _, _, _, _, _, _, hk', -⟩⟩
       · rw [hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
       all_goals (rw [hkR] at hk'; cases hk')
     · exact hab
