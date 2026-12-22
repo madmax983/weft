@@ -160,8 +160,10 @@ use weft_sema::Options;
 /// of a handler that does not serve each operation of a call, with their
 /// cases of program 273, brought in 20 more. The count after the programs
 /// 274 to 283 is 5318 (program 283, a clause that moves a value of the site
-/// while its parameter points into it, has 28 bodies).
-const BORROWING_BODIES: usize = 5318;
+/// while its parameter points into it, has 28 bodies). The glue of the
+/// writes into a variant payload and of the results through an `Rc` handle
+/// brought in one more: 5319.
+const BORROWING_BODIES: usize = 5319;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program

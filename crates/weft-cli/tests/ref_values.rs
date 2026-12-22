@@ -832,18 +832,18 @@ fn each_fault_of_a_place_is_an_error() {
 /// count. When a change closes a part of the gap, decrease the count.
 ///
 /// The first count is 551, each in `case` or `inner` of a program that the
-/// checker accepts. By reason: 246 "a kill that is not a binding or the
-/// end of a version" (a write into the payload of an enum value, `o.Some[0]
-/// = 7`: B1 has no kill of the references into the payload), 134 "a borrow
-/// through an `Rc` handle that B1rc does not cover" (a reference into an
-/// `Rc` object from a call, a `resume` or a closure), 108 "no version fits
-/// the binding" (a reference through a reference to an `Rc` field, and a
-/// new value of `r` in a clause), 35 "a closure value that captures a
-/// reference with more places" (a new value of `r` in a closure) and 28
-/// "a value that a local handler spares" (a linear value in a handled body,
-/// or in a clause after its `resume`). These need more proof models, not
-/// only glue.
-const GAP_BODIES: usize = 551;
+/// checker accepts. The glue of the writes into the payload of an enum
+/// value (246) and of the references into an `Rc` object from a call, a
+/// `resume`, a closure or a reference to a field (186) closes 432 of them
+/// (`docs/plan/core-ir.md` 6, "Writes into a variant payload and results
+/// through an `Rc` handle as built"). The count is now 119. By reason: 56
+/// "no version fits the binding" (a new value of `r` in a closure or in a
+/// clause), 34 "a closure value that captures a reference with more
+/// places" (a new value of `r` in a closure), 28 "a value that a local
+/// handler spares" (a linear value in a handled body, or in a clause after
+/// its `resume`) and 1 "a change of a place with no reference to it". These
+/// need more proof models, not only glue.
+const GAP_BODIES: usize = 119;
 
 /// The proof coverage of the cases: each body with no proof whose function
 /// the checker accepts is in the gap. The count must not grow.
