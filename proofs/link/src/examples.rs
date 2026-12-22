@@ -787,7 +787,7 @@ pub open spec fn ex_prog(code: Seq<em::Instr>, mode: em::Mode) -> em::Prog {
         effs: Map::empty(),
         blocks: Map::empty().insert(
             0nat,
-            em::Block { sig: em::Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: Some(mode), lins: Seq::empty(), rups: None, kept: Seq::empty(), stops: Seq::empty() }, code },
+            em::Block { sig: em::Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: Some(mode), lins: Seq::empty(), rups: None, kept: Seq::empty(), stops: Seq::empty(), near: false }, code },
         ),
         main: 0,
     }

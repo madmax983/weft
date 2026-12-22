@@ -19,11 +19,11 @@ cargo xtask verify-crate link   # runs `cargo xtask check-copies` first, then Ve
 The results must be:
 
 ```text
-check-copies: 62 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1889 verified, 0 errors
+check-copies: 63 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1914 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889. Track P, near capabilities (`Sig::near`: a perform through the handler of a body whose clauses resume first does not abort), adds `effects/src/near.rs` (`inv_n`, 20 lemmas) and `lemma_resumes_facts` of the effects model, `near_clauses` with its loop to `eff_embed`, and `lemma_rf_entry` to `eff_link`, to 1913. Review of PR #359: an edge to node 0 of a block that starts with `resume` goes to pc 0, so it runs the `resume` again (`e_targets`), and `lemma_edge_target` proves that each edge goes to the instruction of its successor, to 1914.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -74,7 +74,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `multi` | 10 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
-| `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
+| `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::kept`, `effects::near`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
 | `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
 | `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
 | `eff_embed` | 47 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
@@ -1102,7 +1102,13 @@ each instruction, `post`, and the flow of each CFG edge.
 
 `embed_eff` makes a model program. Node `i` of a block is at pc `2i + 1`, and
 the `goto` to its successors is at pc `2i + 2`. Pc 0 is `goto 1` (an edge from
-the entry can drop `k`), and the last pc is `return` (dead code). `e_ann` makes
+the entry can drop `k`), and the last pc is `return` (dead code). A block whose
+node 0 is `resume` (`v_resume_first`) has the `resume` at pc 0 and `goto 2` at
+pc 1: so the model code of a clause of a near handler starts with `resume`, as
+the near rule of the model needs (`near_clauses`). The `resume` needs `k`, so
+the edge from the entry drops nothing there (`lemma_rf_entry`). An edge to node 0 of
+such a block goes to pc 0, so a loop back to node 0 runs the `resume` again
+(`lemma_edge_target`: each edge goes to the instruction of its successor). `e_ann` makes
 the model annotation from the annotation of the mirror.
 
 | Theorem | Statement |
@@ -1932,6 +1938,16 @@ that postcondition.
 | ks5 | Track P kept slots: the first perform of a cancel can be through a stop capability (`spec_aborts_first`, spec and exec). | yes | `eff_refine_link.rs` (task loss) |
 | ks6 | Track P kept slots: `kept_abortable` accepts a value with no `on abort` in a slot that is not kept (exec only). | no | `weft-verified eff_embed.rs` |
 | ks7 | Track P kept slots: `v_clause_ok` allows stop capabilities in a clause (spec only). | yes | `eff_link.rs` (`lemma_instr`) |
+| nr1 | Track P near capabilities: `v_handle_ok` does not need clauses that start with `resume` for a near body (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr2 | Track P near capabilities: `v_call_ok` lets a call call a near block (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Call`), `eff_refine_link.rs` |
+| nr3 | Track P near capabilities: `v_clause_ok` lets a clause be a near block (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr4 | Track P near capabilities: `v_near_cap` holds for each capability of a near block, not only the last one (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Perform`) |
+| nr5 | Track P near capabilities: `v_near_clauses` does not need a `resume` at node 0 of each clause (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr6 | Track P near capabilities: `instr_ok` spares a value at a once perform through any capability of a near block (exec only). | no | `weft-verified eff_embed.rs` |
+| nr7 | Track P near capabilities: `spec_eff_ok` lets `main` be near (spec only). | yes | `eff_link.rs` (`lemma_eff_check`) |
+| nr8 | Track P near capabilities: `near_clauses` does not look at node 0 of a clause (exec only). | no | `weft-verified eff_embed.rs` |
+| nr9 | Track P near capabilities: `e_code` keeps `goto 1` at pc 0 of a block that starts with `resume` (link only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
+| nr10 | Track P near capabilities: `e_targets` sends an edge to node 0 of a block that starts with `resume` to pc 1, after the `resume` (link only). | yes | `eff_link.rs` (`lemma_edge_target`) |
 
 ## What stays only tested
 

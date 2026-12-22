@@ -4,6 +4,7 @@ use vstd::prelude::*;
 use super::model::*;
 use super::checker::*;
 use super::scope::*;
+use super::near::*;
 
 verus! {
 
@@ -204,7 +205,7 @@ pub proof fn lemma_a_cancel(prog: Prog, s: State, s2: State)
     let f = tf(s);
     match instr_at(prog, f) {
         Instr::Perform { cap, op } => {
-            let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_cancel(s, j);
+            let j = choose|j: int| #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_cancel(s, j);
             lemma_a_prefix(prog, s, s2, j);
         },
         _ => {},
@@ -950,7 +951,7 @@ pub proof fn lemma_a_perform(prog: Prog, s: State, s2: State)
     match instr_at(prog, tf(s)) {
         Instr::Perform { cap, op } => {
             let j = choose|j: int|
-                #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                #[trigger] perform_ok_dyn(prog, s, cap, op, j) && !near_at(prog, s, cap, op, j) && s2 == do_perform(
                     prog,
                     s,
                     tf(s).env[cap as int],
@@ -982,6 +983,8 @@ pub proof fn lemma_a_step(prog: Prog, s: State, s2: State)
         lemma_a_handle(prog, s, s2);
     } else if step_perform(prog, s, s2) {
         lemma_a_perform(prog, s, s2);
+    } else if step_near(prog, s, s2) {
+        lemma_a_near(prog, s, s2);
     } else if step_cancel(prog, s, s2) {
         lemma_a_cancel(prog, s, s2);
     } else if step_resume(prog, s, s2) {

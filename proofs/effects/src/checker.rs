@@ -36,6 +36,11 @@
 //! * Escape rule (d): a handle body cannot return its own capability.
 //! * No-continuation rule (W0504): a clause of a `fail` operation cannot
 //!   resume (`Resume` needs a clause whose mode is not `Fail`).
+//! * Near rule (track P, "near capabilities"): a handled body with
+//!   `Sig::near` has a handler whose clauses each start with `resume`, for
+//!   `once` operations only. A perform through its own capability from the
+//!   body does not abort, so it needs no abort rule. No call starts such a
+//!   body, and no clause is near.
 //! * Capture rule (plan stage F16): `Capture` gives the continuation to a
 //!   value. It needs `k`, as `Resume` does, and consumes a `once` `k`. It
 //!   is not a suspension point.
@@ -99,6 +104,23 @@ pub open spec fn abort_rule(sig: Sig, ss: SS, own: bool) -> bool {
     } else {
         all_abortable(ss)
     }
+}
+
+/// Capability parameter `cap` of a block with signature `sig` is its own
+/// near capability: the block is the handled body of a handler whose
+/// clauses resume first, and `cap` is the capability of that handler (the
+/// last parameter). A perform through it from the block does not abort.
+pub open spec fn near_cap(sig: Sig, cap: int) -> bool {
+    sig.near && cap + 1 == sig.caps.len()
+}
+
+/// The clauses `clauses` of a handler resume first: each one starts with
+/// `resume`. Only a `once` operation of such a handler is near
+/// (`near_at`): the rules of `fail` and `multi` performs do not change.
+pub open spec fn near_clauses(prog: Prog, clauses: Seq<BlockId>) -> bool {
+    forall|o: int|
+        0 <= o < clauses.len() ==> prog.blocks[#[trigger] clauses[o]].code.len() > 0
+            && prog.blocks[clauses[o]].code[0] is Resume
 }
 
 /// Block `b` cannot be captured: no instruction passes up a capability.
@@ -214,6 +236,7 @@ pub open spec fn clause_sig_ok(prog: Prog, env: Seq<EffId>, eff: EffId, clauses:
             &&& sig.kmode == Some(prog.effs[eff][o])
             &&& sig.lins == Seq::<bool>::empty()
             &&& sig.stops == Seq::<bool>::empty()
+            &&& !sig.near
         }
 }
 
@@ -273,6 +296,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
         Instr::Call { block, caps, moves } => {
             &&& prog.blocks.contains_key(block)
             &&& prog.blocks[block].sig.kmode is None
+            &&& !prog.blocks[block].sig.near
             &&& stops_ok(prog.blocks[block].sig)
             &&& caps.len() == prog.blocks[block].sig.caps.len()
             &&& forall|j: int|
@@ -304,6 +328,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
                 0 <= o < clauses.len() ==> #[trigger] inert(prog, clauses[o])
             &&& prog.blocks[body].sig.caps == ss.env.push(eff)
             &&& prog.blocks[body].sig.kmode is None
+            &&& prog.blocks[body].sig.near ==> near_clauses(prog, clauses)
             &&& moves.len() == prog.blocks[body].sig.lins.len()
             &&& moves.no_duplicates()
             &&& forall|j: int|
@@ -316,12 +341,13 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
         },
         // (a) a capability for the effect is in scope; (c) and multi rule at
         // the perform (a kept value needs no `on abort` at a perform through
-        // a stop capability)
+        // a stop capability, and no value needs it at a perform through the
+        // own near capability: such a perform does not abort)
         Instr::Perform { cap, op } => {
             &&& cap < ss.env.len()
             &&& prog.effs.contains_key(ss.env[cap as int])
             &&& op < prog.effs[ss.env[cap as int]].len()
-            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Once ==> abort_rule(sig, ss, is_stop(sig, cap as int))
+            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Once && !near_cap(sig, cap as int) ==> abort_rule(sig, ss, is_stop(sig, cap as int))
             &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Fail ==> abort_rule(sig, ss, is_stop(sig, cap as int))
             &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Multi ==> all_many(sig, ss)
         },
@@ -409,6 +435,7 @@ pub open spec fn check(prog: Prog) -> bool {
         rups: None,
         kept: Seq::empty(),
         stops: Seq::empty(),
+        near: false,
     })
     &&& forall|b: BlockId| prog.blocks.contains_key(b) ==> #[trigger] block_ok(prog, b)
 }

@@ -889,12 +889,12 @@ fn each_fault_of_a_place_is_an_error() {
 /// captured reference in another body as built"): 56 "no version fits the
 /// binding", 34 "a closure value that captures a reference with more
 /// places" and 1 "a change of a place with no reference to it". The count
-/// is now 28, each "a value that a local handler spares": a linear value in
-/// a handled body, or in a clause after its `resume`. These need a change
-/// of the effects model: its `perform` can abort (a clause that returns
-/// with no `resume`, or a cancellation) also when each clause of the
-/// handler resumes first.
-const GAP_BODIES: usize = 28;
+/// was then 28, each "a value that a local handler spares": a linear value
+/// in a handled body, or in a clause after its `resume`. The near
+/// capabilities of the effects model (`Sig::near` in `proofs/effects`: a
+/// perform through the handler of a body whose clauses resume first does
+/// not abort) close them. The count is now 0.
+const GAP_BODIES: usize = 0;
 
 /// The proof coverage of the cases: each body with no proof whose function
 /// the checker accepts is in the gap. The count must not grow.

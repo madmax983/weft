@@ -18147,6 +18147,57 @@ sketch:
 - Then `GAP_BODIES` in `ref_values.rs` and the floors of
   `proof_coverage.rs` go to their exact counts.
 
+### Near capabilities in the effects model, as built (track P)
+
+The design of the step above, with the atomic step. No new language rule,
+and no change of `spec/weft.dl`: the checker spares the values already
+(`spared_at`), and the model now has the same semantics as the interpreter.
+
+- Model (`proofs/effects/src/model.rs`). `Sig::near`: the block is the
+  handled body of a handler whose clauses resume first, and its last
+  capability is the capability of that handler. `near_at`: a perform of a
+  `once` operation from a `near` block through its last capability, with
+  the handler frame right below the block, and a clause that starts with
+  `resume`. Such a perform has no `step_perform` and no `step_cancel`. It
+  has one step `step_near` (`do_near`: the perform, then the `resume` at
+  pc 0 of the clause). So no state has a fresh continuation that holds a
+  value with no `on abort`.
+- Checker (`checker.rs`). `Perform`: no abort rule at a `once` perform
+  through the last capability of a `near` block (`near_cap`). `Handle`: a
+  `near` body needs clauses that start with `resume` (`near_clauses`).
+  `Call`: the callee is not `near`. A clause is not `near`, and `main` is
+  not `near`. The operations of the effect can have any mode: only a
+  `once` perform is near. (A mutation that removed the rule "each
+  operation is `once`" of the sketch changed no proof, so the model does
+  not have that rule.)
+- Invariant `inv_n` (`near.rs`): a `near` frame is right above the handler
+  frame of its last capability, and that handler has clauses that start
+  with `resume`, on the stack and in each continuation. With it,
+  `lemma_near_of_cap` gives `near_at` at each perform that the checker
+  spares. `inv_a` of the new step is the composition of the perform and the
+  resume; `inv_b` and `inv_c` have a direct proof. E2 (`resumes`), E4
+  (`resolves_near`) and `progress` have the new step. Guards: `near_ex.rs`.
+  The crate gives 255 verified (228 before).
+- Exec and link. `EffSig::near` in `crates/weft-verified/src/eff_embed.rs`
+  with the same rules (`v_near_clauses`, `v_near_cap`; 1090 verified). In
+  `eff_link.rs`, a block whose node 0 is `resume` has the `resume` at pc 0
+  of the model code, so the clause starts with `resume` (`lemma_rf_entry`).
+  An edge to node 0 of such a block goes to pc 0, so a loop back to node 0
+  runs the `resume` again (`lemma_edge_target`; 1914 verified).
+- Mirror (`crates/weft-sema/src/factgen/eff_embed.rs`). A frame of a
+  handler whose clauses resume first with `once` operations has `near`
+  (not when its own capability is a stop capability). A node of the frame
+  that suspends only to that handler is a `Perform` through the own
+  capability, not a call of a stub, and its abort edges give no `A`.
+  `eff_refines` decides as before: a value that the handler does not spare
+  needs an abort point, so the body stays out.
+- Mutations: `nr1` to `nr8` (`proofs/effects`) and `nr1` to `nr9`
+  (`proofs/link`), and `nr10` for the edges to node 0.
+
+Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
+counts of `proof_coverage.rs` do not change (no corpus body had this
+reason).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
