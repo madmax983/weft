@@ -2154,7 +2154,8 @@ Trials with `sorry`: upvar locals in handled bodies +4 bodies, in clause bodies 
 - Yield: 607 bodies in the program fragment (225 with a call), 864 scalar, on the 179
   accepted programs of `cargo xtask ir-corpus`. The commit before has 602 (224) on the same
   programs; its note says 589 because it used an older set of 176 programs. H1 gives 4 and
-  H2 gives 1.
+  H2 gives 1. With U5g.7 part 3
+  (13 more) the count is 620 (230 with a call).
 
 #### Next after R3: spawned closures with captures (plan, 2026-12-19)
 
@@ -3322,6 +3323,45 @@ unwinding of its frames on top of the pad frame (an `UnwCtx` level), and after
 `UnwindExit` the clause mark has a dropped continuation with no frames. This is the
 work that U5g.6b deferred. A body of `interrupt_clause_value.wf` also has a local that
 is not `unwL`.
+
+**Design of U5g.7 part 3 (2026-12-22): the pad of a clause that sleeps.** Each of the
+13 calls has the pad `[UnwindKont kl, Dead kl]`, then `Dead`s and `UnwindExit` (`kl` is
+the continuation local of the clause). The sleep is in the entry block (block 0), after
+`Live` statements only. When an outer timeout fires during the sleep:
+1. `unwindFrame` of the clause frame `G` pushes `G1` (chain mode, the pad block, statement
+   0) on the unwinding `.unwind (.clause k :: W1)`. A new shape `UnwTP` keeps the virtual
+   state of `UnwTF` with `G1` in place of `G`. `UnwTF` becomes `UnwTF0 ∨ UnwTP`.
+2. `UnwindKont kl` reads `.kont k`, drops `k` and pushes `.unwind r.frames [] (.deliver ())
+   false []` on `G1`. After this step no continuation is fresh, and the stack is an
+   unwinding of `UnwT` or `UnwTH` with an inner level (`UnwCtx.inner`). The rest of the
+   pad, the inner unwinding and the clause mark (now dropped, with no frames) are steps
+   of the present proof.
+3. Step 2 needs the fact that the cell of `kl` holds `.kont k` (`KontCell`). No present
+   invariant says which continuation the cell names. `FreshInv` gets a conjunct: at the
+   entry block 0, after `Live` statements of other locals only, `KontCell` holds. The
+   clause entry gives it; a `Live` step keeps it; other steps leave block 0 forward or
+   stay out of it, so the premise is false. `SleepF` carries `KontCell`.
+4. `SleepPre` gets a second form: block 0 is the entry, its statements are `Live`s of
+   other locals, and the pad block starts with `UnwindKont kl`. No `unwL` condition: the
+   frame `G1` is a frame of `FrameU` (`TmOk` gives `Abortable` for each body), and its
+   linear cells go to the abort list at `UnwindExit` as in other pads.
+5. Checks, mutations, yield (target 602), docs.
+
+**As built (U5g.7 part 3, 2026-12-22).** As in the design, with these changes. The
+second form of `SleepPre` is `SleepPad` (`Stack.lean`): the call ends block 0, the
+statements of the block are `Live` statements of other locals, the arguments are
+constants (so the read of the arguments does not change the cell of the continuation
+local, `safe_mapM_const`), and the pad starts with `UnwindKont` of the continuation
+local. Its check is `sleepPadB` in `sleepPreB`. `FreshInv` has the conjunct
+`LivePre bd f → KontCell bd s f k` (`fresh_live_kont` for the `Live` step; the clause
+entry gives it, `clause_entry`). `fresh_tail` gives `KontFresh` (the cell holds each
+fresh continuation), and `SleepF` keeps it in `PadS`. `PadFresh.lean`: `UnwTF0` (the old
+`UnwTF`) has `DropG ∨ PadG` for the frame `G`; `unwTF_stepP` takes `G` to its pad
+(`UnwTP`, with the virtual state `vP`); `unwTP_step` runs `UnwindKont`
+(`run_unwindKont_fresh`) and gives `UnwT` or `UnwTH` with an inner level
+(`UnwCtx.inner`): the frames of the virtual state go in another order with the clause
+mark (`framesU_perm`). `UnwTF` is `UnwTF0 ∨ UnwTP`. Mutations `mvq` to `mvt`; `mvo`
+and `mvp` have new texts. Yield: 602 (223 with a call), 13 more.
 
 ### 4.4s Plan: `sim.run` (stage S)
 

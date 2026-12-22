@@ -306,6 +306,12 @@ def clauseState (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) (cb : Bo
   { allocState (allocState P.2 .moved) (.kont k) with
     frames := .code (cFrame b cb henv kl P) :: .clause k :: .code g :: fs }
 
+/-- The cell of the continuation local of body `bd` in frame `f` holds the continuation
+`k` (U5g.7 part 3). -/
+def KontCell (bd : Body) (s : State) (f : Frame) (k : Nat) : Prop :=
+  ∃ (kl : LocalId) (t : Bool) (a : Addr), bd.kont = some (kl, t) ∧
+    f.cells[kl]? = some (some a) ∧ s.heap[a]? = some (some (.kont k))
+
 /-- The entry of a clause body with no lent cell gives its frame the frame invariant with
 the cells and the values at the entry (`cEntryC0`, `cEntryI0`); only new cells are its cells, and the
 old cells keep their values. -/
@@ -324,7 +330,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     (∀ a : Addr, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧ R.kept.getD a false = s.kept.getD a false ∧
       R.capture.getD a false = s.capture.getD a false) ∧
     (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) ∧
-    R.lins = s.lins ∧ R.conts = s.conts := by
+    R.lins = s.lins ∧ R.conts = s.conts ∧ KontCell cb R G k := by
   intro R G
   have he := clause_entryBase hok
   have hw := withTop_same s g fs dest next hfr hp
@@ -378,7 +384,11 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
       R.capture = S.capture.push false := by
     rw [hS']; exact ⟨rfl, rfl, rfl⟩
   refine ⟨by rw [eR, eG]; exact M, by rw [hRS.1]; simp; omega, fun a ha => ?_,
-    fun l a hl => ?_, ?_, ?_⟩
+    fun l a hl => ?_, ?_, ?_, ?_⟩
+  rotate_right
+  · obtain ⟨t, ht⟩ := hok.kont
+    refine ⟨kl, t, S.heap.size, ht, by rw [eG]; exact hcell, ?_⟩
+    rw [hRS.1]; simp
   · obtain ⟨e1, e2, e3⟩ := h4 a ha
     have haS : a < S.heap.size := Nat.lt_of_lt_of_le ha h3
     refine ⟨by rw [hRS.1, ← e1]; simp [Array.getElem?_push, Nat.ne_of_lt haS], ?_, ?_⟩
@@ -486,9 +496,9 @@ theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List
     (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) →
       (l ∉ G.lent ∧ s.heap.size ≤ a) ∨
         (l ∈ G.lent ∧ ∃ x : LocalId, g0.cells[x]? = some (some a))) ∧
-    R.lins = s.lins ∧ R.conts = s.conts := by
+    R.lins = s.lins ∧ R.conts = s.conts ∧ KontCell cb R G k := by
   intro R G
-  obtain ⟨E1, E2, E3, E4, E5, E6⟩ := clause_entry env tys s g fs dest next b cb kl henv args k
+  obtain ⟨E1, E2, E3, E4, E5, E6, E7⟩ := clause_entry env tys s g fs dest next b cb kl henv args k
     hfr hp hok hlen hty hks hown hL hlt hk
   obtain ⟨w, hw, hwc⟩ := hbl
   have hsz : (argCells cb args s).1.size = cb.locals.size := argCells_size cb args s
@@ -529,7 +539,22 @@ theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List
       · rename_i e; exact e ▸ upOf_none hok.retUp
       exact upOf_of_parsOf (argCells_par hl)⟩)
     ⟨w, by simp only [clauseState, List.tail_cons]; exact List.mem_cons_of_mem _ hw, hwc⟩ hni
-  exact ⟨B, E2, E3, hcells, E5, E6⟩
+  refine ⟨B, E2, E3, hcells, E5, E6, ?_⟩
+  -- The continuation local is not an upvar local, so it keeps its cell.
+  obtain ⟨kl', t, a, hk', hc, hh⟩ := E7
+  obtain ⟨t', ht'⟩ := hok.kont
+  rw [ht'] at hk'; cases hk'
+  refine ⟨kl, t, a, ht', ?_, hh⟩
+  show (lendAll _ _).cells[kl]? = _
+  rw [lendAll_cells _ _ (fun p hp => by
+    obtain ⟨x, hx, -⟩ := sitePairs_mem hp
+    simp only [cFrame, Array.size_set!, hsz]; exact upOf_lt hx)]
+  cases hl : (sitePairs cb g0).reverse.lookup kl with
+  | none => exact hc
+  | some a' =>
+    obtain ⟨p, q, e, -⟩ := List.lookup_eq_some_iff.mp hl
+    obtain ⟨x, hx, -⟩ := sitePairs_mem (List.mem_reverse.mp (e ▸ List.mem_append_right p (List.mem_cons_self ..)))
+    rw [upOf_none hok.klUp] at hx; cases hx
 
 /-- A local with a cell at the entry of a clause body is the continuation local, an upvar
 local, or a local with a cell at the entry of the body with no continuation local. -/

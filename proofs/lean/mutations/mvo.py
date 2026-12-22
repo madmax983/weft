@@ -4,11 +4,13 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 p = root / "Weft/Safety/Stack.lean"
 s = p.read_text()
-old = "    b < nn ∧ P nn ∧ (∀ l, unwL tys bd l = true) ∧ NoSpawnE env"
+old = '    b < nn ∧ P nn ∧ NoSpawnE env'
 assert s.count(old) == 1
-p.write_text(s.replace(old, "    nn = nn ∧ P nn ∧ (∀ l, unwL tys bd l = true) ∧ NoSpawnE env"))
+s = s.replace(old, '    nn = nn ∧ P nn ∧ NoSpawnE env')
+p.write_text(s)
 p = root / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = "      sleepB_sound h.2 hd h.1, hlt, hP, allUnwLB_sound hl, noSpawnEB_sound hns⟩"
+old = '      sleepB_sound h.2 hd h.1, hlt, hP, noSpawnEB_sound hns⟩'
 assert s.count(old) == 1
-p.write_text(s.replace(old, "      sleepB_sound h.2 hd h.1, (fun _ => rfl) hlt, hP, allUnwLB_sound hl, noSpawnEB_sound hns⟩"))
+s = s.replace(old, '      sleepB_sound h.2 hd h.1, (fun _ => rfl) hlt, hP, noSpawnEB_sound hns⟩')
+p.write_text(s)
