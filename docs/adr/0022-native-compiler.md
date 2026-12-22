@@ -3,7 +3,8 @@
 Status: proposed. Date: 2026-12-22. Plan: `docs/plan/native-compiler.md`.
 
 This is a design only. No stage starts before gate 1a of Phase 1 passes. The section
-"Open choices" lists what Mark decides.
+"Open choices" lists what Mark still decides. He chose the back end on 2026-12-22: LLVM from
+the start.
 
 ## Context
 
@@ -52,7 +53,7 @@ each one breaks a simple way to compile Weft:
 | T7 | A closure that counts is copied with `let g = f`. | `f` and `g` share the counter. | Closures are plain data, but they own shared cells. |
 | T8 | A `u64` over 2^63 - 1. | The run stops with an overflow. | The interpreter does not have the full `u64`. The compiler must not copy this. |
 | T9 | `rec<T>` calls `rec<Option<T>>`. | It runs. | One copy of the code for each type never ends. |
-| T10 | One of two tasks reads past the end of a `Vec`. | The whole program stops. | See open choice 3. |
+| T10 | One of two tasks reads past the end of a `Vec`. | The whole program stops. | See open choice 2. |
 
 ## Decision
 
@@ -65,7 +66,7 @@ flowchart LR
     CHK -- "accepted" --> LOW["lowering"]
     IR --> LOW
     LOW --> LIR["LIR"]
-    LIR --> BE["back end"]
+    LIR --> BE["LLVM"]
     BE --> OBJ["object file"]
     RT["weft-rt"] --> LINK["linker"]
     OBJ --> LINK
@@ -245,7 +246,28 @@ native code. Output, exit code and the order of `on abort` must be equal. A test
 runtime fills freed memory with a pattern, never reuses it at once, and counts what is
 left at the end. It finds a wrong drop that prints the right output.
 
-### 8. Foreign code
+### 8. The back end: LLVM
+
+Mark decided this on 2026-12-22. Compiled code is fast from the first version. The price
+is a large C++ dependency and slower builds.
+
+- `weft-codegen` writes LLVM IR as text and runs `clang` on it. `clang` also calls the
+  linker. So our crates link no C++ code and need no `unsafe`. The user installs LLVM, and
+  `weft build` checks its version and says what is missing.
+- A development build uses `-O0`, a release build `-O2`.
+- LLVM has UB of its own, and Weft allows things that Rust forbids. So the output has
+  these rules:
+  - No `noalias` on a reference, unless its mode is `uniq`: Weft code can change a value
+    through two references.
+  - Arithmetic uses the operations that report an overflow. No `nsw`, `nuw` or
+    `inbounds`, unless a check comes before it.
+  - No `mustprogress`: an endless loop is a legal Weft program.
+  - Compiled code gets thread-local data only through a call into `weft-rt` that LLVM
+    cannot inline. A task can wake on another worker, and LLVM would keep the old address.
+- The LIR stays between Weft and LLVM. The proof of section 7 ends there, and a second
+  back end can still come later.
+
+### 9. Foreign code
 
 This keeps the Rust interop design possible (ADR 0023 is in work). It does not decide it.
 
@@ -264,17 +286,10 @@ This keeps the Rust interop design possible (ADR 0023 is in work). It does not d
 
 Each one has a recommendation.
 
-1. **The back end.** Recommended: Cranelift first, LLVM later for release builds.
-   Cranelift is a set of Rust crates, so `weft build` works after `cargo install`, on
-   Windows too, and it compiles fast. Its code is slower: a 2020 study found about a
-   factor of two on some programs ([LWN](https://lwn.net/Articles/964735)). We
-   found no newer number that we trust, so stage N9 measures it on `examples/ecs`. The
-   other option is LLVM from the start: faster code at once, but a large C++ dependency
-   to install, and slower builds. The LIR does not depend on the choice.
-2. **How far the proof goes.** Recommended: section 7, with a validator in Lean for each
+1. **How far the proof goes.** Recommended: section 7, with a validator in Lean for each
    program, and a trusted back end. A smaller option is tests only. A larger one is a
    back end that is proved too, as in CompCert. That is a large project of its own.
-3. **What a failed check does.** Today an overflow or a bad index stops the whole program,
+2. **What a failed check does.** Today an overflow or a bad index stops the whole program,
    with no cleanup (T10). In an HTTP service, one bad request stops the server.
    Recommended: keep this for the first compiler, because the IR and the proofs say so,
    and decide on a change before the HTTP stage. The change would be that a fault aborts
@@ -286,14 +301,18 @@ only; Linux x86-64 first, then Windows x86-64, then ARM.
 
 ## Options that we did not take
 
+- **Cranelift first, LLVM later.** This was the recommendation. Cranelift is a set of Rust
+  crates, so a user installs nothing more, and it compiles fast. Its code is slower: a 2020
+  study found about a factor of two on some programs
+  ([LWN](https://lwn.net/Articles/964735)). Mark chose LLVM from the start.
+- **LLVM as a library.** The bindings would put C++ and `unsafe` into the compiler, and
+  tie each build of `weft` to one LLVM. Text is slower to write and parse. We can change
+  this later without a change of the LIR.
 - **Compile to C or to Rust.** C needs a C compiler on each machine, and signed overflow
   and aliasing are UB there, so each operation needs care. Rust would reject our
   aliasing references or need raw pointers everywhere, and it compiles slowly.
 - **Continuation-passing style for all code.** It makes `multi` simple. But each call
   pays, the back ends optimize it badly, and a debugger shows no stack.
-- **Stack switching inside Cranelift.** It exists for WebAssembly, only on x86-64 Linux,
-  and is [not complete](https://docs.wasmtime.dev/stability-wasm-proposals.html). A small
-  assembly function in `weft-rt` works with each back end.
 - **WebAssembly first.** The [stack switching
   proposal](https://docs.wasmtime.dev/stability-wasm-proposals.html) is not finished.
   With stage N8 we do not need it.
@@ -308,6 +327,6 @@ only; Linux x86-64 first, then Windows x86-64, then ARM.
   form that it does not know, as W0708 does for the facts.
 - A program can pass `weft check` and fail `weft build`: no end of types (T9), and `multi`
   handlers until stage N8.
-- The trust base grows by the back end, the linker, `weft-rt` and the operating system.
+- The trust base grows by LLVM, the linker, `weft-rt` and the operating system.
 - ADR 0021 wants its contract design to end before the LIR is fixed, so that contracts
   can go through it or be removed on purpose.

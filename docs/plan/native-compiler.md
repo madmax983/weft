@@ -9,14 +9,14 @@ gate 1a of Phase 1.
 | --- | --- | --- | --- |
 | N0 | Changes of the interpreter and the Lean machine: the full `u64`; the scheduler policy in a crate of its own, with a quantum that counts back edges and performs | The corpus, the fact oracle and the Lean differential test are green | Mark accepts ADR 0022 |
 | N1 | `weft-lir`: types with layouts, one copy of the code for each set of types, the drop code, a verifier, a printer, the JSON form | Each accepted corpus program with no handler and no task lowers and passes the verifier. T9 gives an error. | gate 1a, N0 |
-| N2 | `weft-codegen` and `weft build`: scalars, structs, enums, `Vec`, `Box`, `Rc`, `String`, closures, checks, `print` | Each program of N1 gives the output and the exit code of the interpreter. No freed memory is read and nothing is left at the end. | N1 |
+| N2 | `weft-codegen` (LLVM IR as text, then `clang`) and `weft build`: scalars, structs, enums, `Vec`, `Box`, `Rc`, `String`, closures, checks, `print` | Each program of N1 gives the output and the exit code of the interpreter. No freed memory is read and nothing is left at the end. | N1 |
 | N3 | Handler environments, in-place clauses, abort branches, `on abort` | The accepted `clause_values` programs with only in-place clauses agree. T1 to T3 agree. | N2 |
 | N4 | `weft-rt`: stacks, one worker, tasks, scopes, `fork`, timers, cancel; general `once` clauses | The rest of the accepted `once` programs agree. T4 agrees. | N3, ADR 0025 settled |
 | N5 | Many workers: stealing, pinned tasks, preemption, the pool for `blocking` calls | A stress test under a race detector is clean. A pinned task never moves. | N4 |
 | N6 | `sim.run` in native code | Interpreter and native code give the same trace for the same seed | N4 |
 | N7 | I/O: io_uring, then IOCP and kqueue; HTTP/1.1; the simulated network | **The Phase 2 gate:** an HTTP service runs, and its simulation tests pass | N5, N6 |
 | N8 | Frames that can be copied: `multi` handlers, then stackless tasks | T5 agrees. The memory of a shallow parked task is measured before and after. | N4 |
-| N9 | Speed: direct handler arguments, unique closures on the stack, fewer checks, LLVM for release builds | `examples/ecs` against its Rust controls, with the numbers in the repository | N5 |
+| N9 | Speed: direct handler arguments, unique closures on the stack, fewer checks | `examples/ecs` against its Rust controls, with the numbers in the repository | N5 |
 
 N7 needs the final interface of the root handlers. ADR 0025 (proposed, PR 364) would change
 `Clock`, add `Zones` and make `Duration` signed nanoseconds. It must be settled before N4
@@ -68,6 +68,8 @@ Two things to settle in NV0:
 | A drop is lost or runs twice, with the right output | The test heap, and the count in the validator |
 | Stack switching on Windows: the thread keeps stack limits of its own, and its stacks grow in another way | A prototype in N4, before the interface of the stacks is fixed |
 | The worker of a task changes at a suspension, and compiled code keeps the old one | Compiled code never holds a pointer to a worker across a call that can suspend |
-| Cranelift code is too slow for the claims of the language | N9 measures. The LIR lets LLVM come earlier. |
+| LLVM uses a promise that Weft does not keep (aliasing, overflow, thread-local data) | The rules of section 8 of the ADR, a test for each one, and each differential test at `-O0` and `-O2` |
+| LLVM is hard to install, above all on Windows, or its version changes the text form | `weft build` checks the version. CI tests each version that we support. |
+| Builds are slow | Measure in N2. One object file for each module, and a cache. |
 | The size of a program grows with one copy for each set of types | Measure in N1. Share the copies whose layouts are equal. |
 | A stack for each task costs too much memory | Measure in N4. N8 has the answer. |
