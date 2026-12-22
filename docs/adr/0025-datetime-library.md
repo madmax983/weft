@@ -5,7 +5,8 @@ Status: proposed. Date: 2026-12-22.
 What Mark asked for: a datetime library as good as
 [jiff](https://docs.rs/jiff/latest/jiff/) in the standard library, which plugs straight
 into the simulator, so that a test can simulate the time. The rest of this ADR is a
-proposal. Nothing is implemented. Section "Open choices" lists what Mark decides.
+proposal. Nothing is implemented. Section "Choices" lists what Mark
+decided and what is open.
 
 In this ADR, "simulation" is deterministic simulation testing. "Daylight saving" is the
 change of the clocks. We do not write "DST", because it can mean both.
@@ -297,12 +298,12 @@ change costs more. The other stages can wait for their place on the roadmap.
 A stage is done when it agrees with jiff on the tests of section 9 and has tests that run in
 the simulator.
 
-## Open choices
+## Choices
 
-1. **Private fields (L1).** Recommended: a field is private to its module unless it has
-   `pub`, as in Rust. This is a new language rule: some programs that pass today would stop.
-   It also starts the work of ADR 0011 (abstract places). The other option is to make only
-   whole types opaque.
+1. **Private fields (L1).** Decided by Mark on 2026-12-22: a field is private to its
+   module unless it has `pub`, as in Rust. This is a new language rule, so some programs
+   that pass today will need `pub`. It gets its own ADR, with the abstract places of
+   ADR 0011.
 2. **The zone rules in a real run (section 8).** Recommended: the operating system first,
    then the version in the program. The other option is only the version in the program: each
    run is then the same everywhere, but a change of a law needs a new build.
