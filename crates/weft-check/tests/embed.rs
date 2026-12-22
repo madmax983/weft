@@ -5458,3 +5458,67 @@ fn main() {{ closure(); clause() }}
         }
     }
 }
+
+/// Two captured references that one clause body gives new values
+/// (`split_rebinds` for each of them). The facts do not kill them at the
+/// `perform`, so only the new node after the `perform` ends each version. Mutation: a read of either version after the
+/// call is `Unbound`.
+#[test]
+fn each_version_of_two_rebound_references_ends_after_the_run() {
+    let src = "effect Tick { fn tick() }
+fn two() {
+    let v = [1, 2]
+    let w = [3, 4]
+    let r = &v[0]
+    let q = &w[0]
+    let r2 = r
+    let q2 = q
+    handle Tick { fn tick() { { let y = [7, 8]
+    r = &y[0]
+    q = &y[1] }
+    resume(()) } } in { tick() }
+    print(r2)
+    print(q2)
+}
+fn main() { two() }
+";
+    let (_, codes) = mirrors_of(src);
+    assert!(codes.is_empty(), "{codes:?}");
+    let (m, rc, graph, r) = one_mirror(src, "two").unwrap_or_else(|e| panic!("`two` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r));
+    assert!(rc_ok(&m, &rc));
+    let mapped: BTreeSet<usize> = r.var_of.iter().flatten().copied().collect();
+    let versions: Vec<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Copy { src, .. } if !mapped.contains(&src) => Some(src),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(versions.len(), 2, "two versions: {versions:?}");
+    // The last read: the call with one argument at the end of the body.
+    let read = (0..m.nodes.len())
+        .rev()
+        .find(|&n| {
+            matches!(&m.nodes[n].instr, EmbedInstr::Call { args }
+                if args.len() == 1 && !versions.contains(&args[0].0))
+        })
+        .expect("a read after the call");
+    for &w in &versions {
+        let mut bad = one_mirror(src, "two").expect("in").0;
+        bad.nodes[read].instr = EmbedInstr::Call {
+            args: vec![(w, false)],
+        };
+        bad.nodes[read].uses.push(w);
+        assert!(
+            embed_errors(&bad)
+                .iter()
+                .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == w)),
+            "a read of version {w} after the call: {:?}",
+            embed_errors(&bad)
+        );
+    }
+}

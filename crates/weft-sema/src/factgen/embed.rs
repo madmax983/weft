@@ -5703,8 +5703,16 @@ fn one_body_with(
                 Some((n, next))
             })
             .collect();
+        // The end nodes of the versions, for each edge (`split_rebinds`).
+        let mut made = BTreeMap::new();
         for &i in &split {
-            split_rebinds(&mut out, (&mut groups, &mut clos), i, (&runs, &rc_borrows));
+            split_rebinds(
+                &mut out,
+                (&mut groups, &mut clos),
+                i,
+                (&runs, &rc_borrows),
+                &mut made,
+            );
         }
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
@@ -7800,6 +7808,10 @@ type Edges = (usize, Vec<usize>);
 ///   reads it after that is an `Unbound` error of the mirror: the mirror
 ///   does not know the value that the other island gives.
 ///
+/// `made` gives the end node of each edge `(n, s)` that a call for another
+/// variable put in. Such an edge gets no new node: the end node of the
+/// edge ends this version too.
+///
 /// The new nodes kill only the version, which is not a variable of the
 /// facts: `ir_refine::refines` permits them. The variable `i` keeps the
 /// facts for the refinement, and no instruction reads or binds it. It gets
@@ -7811,6 +7823,7 @@ fn split_rebinds(
     (groups, clos): (&mut Vec<Vec<EmbedGroup>>, &mut Vec<VarKind>),
     i: usize,
     (runs, rc_borrows): (&[Edges], &[(usize, usize)]),
+    made: &mut BTreeMap<(usize, usize), usize>,
 ) {
     let w = groups.len();
     groups.push(copy_groups(groups.get(i).map_or(&[][..], Vec::as_slice)));
@@ -7929,13 +7942,24 @@ fn split_rebinds(
         }
     }
     // The ends of the version: a new node on each edge out of these nodes.
+    // An edge that has an end node of another version already (`made`)
+    // gets no second node: that node ends this version too.
     for (n, next) in ends {
         for s in next {
+            if let Some(&k) = made.get(&(n, s)) {
+                if let Some(d) = out.get_mut(k) {
+                    if !d.kill.contains(&w) {
+                        d.kill.push(w);
+                    }
+                }
+                continue;
+            }
             let k = out.len();
             let Some(d) = out.get_mut(n) else { continue };
             if !d.succs.contains(&s) {
                 continue;
             }
+            made.insert((n, s), k);
             for x in &mut d.succs {
                 if *x == s {
                     *x = k;
