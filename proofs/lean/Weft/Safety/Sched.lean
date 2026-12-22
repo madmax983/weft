@@ -96,7 +96,8 @@ no cancel, no simulation, a handle that the unwinder did not end (a `join` consu
 handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
 program where not each body is `Abortable` (so no `Fail` aborts a child). -/
 def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
-  t.handle ≠ .aborted ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B) ∧
+  t.handle ≠ .aborted ∧ t.cancel = false ∧ (t.sim = none ∧ t.simWorker = 0) ∧
+    (t.scope = none ∨ ¬ AllAbort env tys B) ∧
     ResFits env tys B t
 
 /-- `UnwInvR` with `FramesUS`. -/

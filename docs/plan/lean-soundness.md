@@ -3209,6 +3209,19 @@ Steps:
    workers, a closure of the fragment with no parameters, like `TimeoutCall` without
    `TmOk`); `simB`, `simB_sound`; mutations; yield (target 578); docs.
 
+**Design of S2 (2026-12-22).** The field `simWorker` of a task record is 0 in each state
+that a run reaches: the first task has 0, a spawned task takes the value of its parent,
+`enqueue` writes `simWorker % n` (0 again), `sim.run` saves the value in its mark
+(`outer = 0`) and writes 0, and the end of the mark writes `outer` back. So the writes of
+`sim.run` and of the end of its mark change no task record, and the steps keep `Steady`
+(but the call adds a record to `sims`). The invariant: `TaskOkN` gets `t.simWorker = 0`,
+`RecEq` keeps `simWorker`, and the mark cases (`Chain`, `MarkList`, `MarkU`) have
+`outer = 0` and `si < sims.size`. The step lemmas get `t.simWorker = 0` for the record of
+the running task from `task_step`. Parts: S2a the field in `TaskOkN` and `RecEq`; S2b the
+mark cases and `chain_keep` (`sims.size` does not get smaller); S2c the call
+(`Sim.lean`, outcome `SimAdd`, the scheduler takes it like `TimerAdd`); S2d the end of
+the mark by a return and by an unwinding.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

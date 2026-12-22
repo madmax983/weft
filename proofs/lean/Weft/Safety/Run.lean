@@ -107,7 +107,7 @@ theorem safe_forIn_loop {α β} (xs : List α) (b : β) (I Q : β → State → 
 
 /-- The fields of the task that the scheduler of one task needs. -/
 def TaskOk (t : Weft.Sem.Task) : Prop :=
-  t.handle = .live ∧ t.cancel = false ∧ t.wake = none ∧ t.sim = none ∧ t.scope = none
+  t.handle = .live ∧ t.cancel = false ∧ t.wake = none ∧ (t.sim = none ∧ t.simWorker = 0) ∧ t.scope = none
 
 /-- Each task in a run queue is task 0. -/
 def QAll0 (s : State) : Prop :=
@@ -592,7 +592,7 @@ suspended with the value `()`, and its stack waits for the result of `sleep`. -/
 def WokenC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ t : Weft.Sem.Task, s.tasks = #[t] ∧ t.handle = .live ∧ t.cancel = false ∧
-    t.wake = some .unit ∧ t.sim = none ∧ t.scope = none ∧ t.st = .ready ∧
+    t.wake = some .unit ∧ (t.sim = none ∧ t.simWorker = 0) ∧ t.scope = none ∧ t.st = .ready ∧
     t.suspended = true ∧ s.cur = 0 ∧ s.sims = #[] ∧ s.expired = [] ∧ QAll0 s ∧
     0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepInv env tys B ann s
 
@@ -859,7 +859,7 @@ theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hst : ({ t with st := .blocked, wait := some .sleep, suspended := true } : Weft.Sem.Task).st
     = .blocked := rfl
   have hsim : ({ t with st := .blocked, wait := some .sleep, suspended := true } : Weft.Sem.Task).sim
-    = none := hO.ok.2.2.2.1
+    = none := hO.ok.2.2.2.1.1
   unfold schedRound isDone pick advanceToNextTimer
   simp only [Safe, run_bind, run_get, sleptState, hO.timers, insTimer_nil, hO.tasks, hO.cur, modify_one, get0_one, hcand,
     hO.sims, Option.map_some, Option.getD_some, run_pure, hb, Bool.false_eq_true, ↓reduceIte,
