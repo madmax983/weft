@@ -393,6 +393,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (by rw [hs'f]; exact List.mem_cons_of_mem _ hw)
   have hct : s.conts.size ≤ s'.conts.size := by rw [hs'c, dropConts_size]; exact Nat.le_refl _
+  have hsz : s.sims.size ≤ s'.sims.size := Nat.le_of_eq (by
+    rw [← hs']; show _ = (endState _ _).sims.size; rw [endState_eq]; rfl)
   have hW' : Waits env tys B ann s' g fs f.body :=
     waits_keep g fs _ hwg hh hkc hks hown' hsub (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct hs'sc
   have hC' : Chain env tys B ann s' g.body g.henv fs := by
@@ -429,7 +431,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [e]; exact hx
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc⟩,
+      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz⟩,
       hmf⟩
     rotate_right
     · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
@@ -659,7 +661,8 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwD env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s) :
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     UnwD env tys B ann s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   have hU' : UnwInvR env (.deliver v) (.code g :: fs) s' := by

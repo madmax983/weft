@@ -1543,6 +1543,23 @@ def lateTimeout : M Bool := do
     return true
   | _ => return false
 
+/-- `lateTimeout` at a `resume`: only a live mark in the top frames, above the `back`
+frames that were on the stack before the resume, can time out. These are the frames that
+the resume put back (ADR 0010). A mark below them did not leave the stack: its deadline
+holds at the next check (`late_timeout_from`). -/
+def lateTimeoutFrom (back : Nat) : M Bool := do
+  let st ← get
+  if st.expired.isEmpty then return false
+  let isExp (f : SFrame) : Bool := match f with
+    | .timeout x _ => st.expired.contains x
+    | _ => false
+  let n := st.frames.length - back
+  match outerMark isExp (st.frames.take n) with
+  | some (pre, .timeout id h, rest) =>
+    modify fun s => lateState s pre id h (rest ++ st.frames.drop n)
+    return true
+  | _ => return false
+
 /-- A child of scope `sid` failed: the frames of the scope unwind, then `fail(msg)`
 runs with the handlers of the scope (`scope_fail_unwind`). -/
 def scopeFailUnwind (sid : Nat) : M Bool := do
@@ -1955,10 +1972,12 @@ def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
     else do
       modify fun s => { s with conts := s.conts.set! k { r with st := .resumed, frames := [] } }
       pure r.frames
+  let back := (← get).frames.length
   modify fun s => { s with frames := frames ++ s.frames }
   deliver env v
-  -- A deadline that passed while the block was in the continuation holds now.
-  let _ ← lateTimeout
+  -- A deadline that passed while the block was in the continuation holds now. Only a
+  -- block that the resume put back times out here.
+  let _ ← lateTimeoutFrom back
 
 /-- Performs `fail(msg)` with the handlers `henv` (`fail`). -/
 def failWith (env : Env) (msg : String) (henv : HEnv) : M Unit := do

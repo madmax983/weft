@@ -3129,6 +3129,140 @@ the run is the run of `root_step` (`root_frame`, now shared by both). Checks: `r
 `m9x`, `mue` follow the new check. Yield: 816 scalar, 562 program (203 with a call). The
 full plan steps above (a fresh clause in a chain, suspension) stay open.
 
+**Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
+with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
+`clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and
+`perform_local.wf` (5 bodies: a clause performs an operation that an outer handler takes).
+The second needs nested continuations (U5g.2, later). This design is the first.
+
+The run: the root `Fail` aborts the task, so the unwinding holds `code f :: clause k :: W1`
+with `k` fresh. The frame `f` is at the `perform` block, and that block has a pad. The pad
+frame `f'` (`chain = true`) goes on top, and its first statement is `UnwindKont kl`: it
+drops `k` and pushes `.unwind P [] (.deliver ()) false []` with the parked frames `P` of
+`k`. After that step no continuation is fresh. The inner unwinding unwinds `P` (each frame
+of `P` can push its own pad, and that pad can push its own inner unwinding), gives a unit
+to `f'`, `f'` ends its cleanup (`UnwindExit`), and the outer unwinding goes on with the
+clause mark of the dropped `k` (`unwindFrame` ends it) and `W1`.
+
+Steps:
+1. U5g.6a, nested unwindings: `UnwAt` becomes a list of levels. A level is a chain frame
+   `g` (a pad) with an unwinding on top of it that gives a unit back to `g`, of any depth.
+   The logical frames `W` are the frames of each level, from the top, in order. The cases
+   of today are the depths 0 and 1. Each step lemma of `UnwindInv.lean` takes the top
+   level. An inner unwinding can hold frames (`pre = false`, abort list empty).
+2. U5g.6b, the pad of a fresh clause: `UnwTF` gets the case of the pad frame on top of the
+   unwinding of `clause k :: W1` before its first statement. The `UnwindKont` step goes to
+   `UnwInvR` with two levels (`k` is now dropped). The check: the first statement of the
+   pad of each block of a clause body that can abort is `UnwindKont` of the kont local
+   (`padKontB`).
+3. U5g.6c, the source: `RetT` takes a block that performs `Fail` with `FailRoot`.
+   `stack_fresh_fail`: the abort from `FreshInv` gives `UnwTF` with the kind `.finish r`
+   (the virtual state then has `UnwF`).
+4. Mutations, yield (target 565), docs.
+
+**Pause of U5g.6 (2026-12-22).** Step U5g.6a is in progress: `UnwCtx` (nested unwindings
+of any depth) compiles in `UnwindInv.lean`. The on-abort functions, the case `.unwind`
+of `Chain`, the one-level view `flatU` and the shape lemmas of the scheduler still take
+the depth 1 only. The 3 bodies of `clause_abort.wf` need on abort at depth 2. That is
+several days of work for 3 bodies, so stage S (below) comes first. The work in progress
+is in the project files (`track-m/u5g6a-nested-unw-wip.patch`).
+
+### 4.4s Plan: `sim.run` (stage S)
+
+A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
+578 programs (16 bodies more than 562), in 6 programs: `sim_workers.wf`,
+`sim_run.wf` (IR golden), `sim_tasks.wf`, `sim_lexical.wf`, `sim.wf` and
+`timeout_advance.wf`. The bodies spawn tasks in the simulation, sleep, read
+`Clock.now`, and run a simulation in a spawned task. Two simulations can run at one time.
+
+The machine: `sim.run(seed, workers, body)` pushes a new record on `sims` (empty queues,
+one queue for each worker, 1 to 1024), sets `simWorker := 0` on the current task, and
+pushes `.sim si outer` and the code frame of the body. A return through the mark pops it
+and sets back `simWorker := outer` (`deliver`). An unwinding does the same
+(`unwindFrame`). A task is in a simulation when a `.sim si` frame is on its stack, or
+when its record has `sim = some si` (a task that a body in the simulation spawns).
+`enqueue` puts a task of a simulation in a queue of that simulation. `pick` chooses
+among the global queues and each simulation that has a ready task, and then a queue of
+that simulation by its own seed. `schedRound` takes the head off that queue.
+
+Today `SchedN` has `sims = #[]`, `TaskOkN` has `t.sim = none`, the lemmas of `enqueue`
+take `simIn (StackOf s j) = none`, and `Chain` has no case for a `.sim` frame.
+
+Steps:
+1. S1, the queues of the simulations (no change of the machine). `qAll` holds the
+   entries of the global queues and of the queues of each simulation. `SchedN.sims`
+   becomes `SimsOk`: each simulation has at least one queue. Each task names only
+   simulations that exist: `t.sim = some si → si < sims.size`, and the same for the
+   `.sim` frames of its stack (`SimIds`). `run_enqueue` takes the simulation case:
+   the task goes into a queue of the simulation, and `QInv` stays. `pick_safe` and the
+   removal of the head take the simulation case. A step keeps `SimsOk` and `SimIds`
+   when it keeps `sims` or only adds records with queues.
+2. S2, the frame. `Chain` gets the case `.sim si outer :: .code g` (like the timeout
+   mark: `g` waits for the result at the call of `sim.run`, `si < sims.size`). The
+   steps: the call (`stack_sim`), the return through the mark (`stack_sim_ret`), and the
+   unwinding through the mark. The outcome of the call and of the return changes the
+   task record (`simWorker`) and `sims` (a new record): a new outcome `SimStep`, which
+   the scheduler takes like `TimerAdd`.
+3. S3, the tasks of a simulation: `spawnTask` sets `sim := simOf parent`; the root
+   handler of `Clock.now` reads the start of the simulation.
+4. S4, the check: `ProgFrag.call` gets a 4th case `SimCall` (constant `Int` seed and
+   workers, a closure of the fragment with no parameters, like `TimeoutCall` without
+   `TmOk`); `simB`, `simB_sound`; mutations; yield (target 578); docs.
+
+**Design of S2 (2026-12-22).** The field `simWorker` of a task record is 0 in each state
+that a run reaches: the first task has 0, a spawned task takes the value of its parent,
+`enqueue` writes `simWorker % n` (0 again), `sim.run` saves the value in its mark
+(`outer = 0`) and writes 0, and the end of the mark writes `outer` back. So the writes of
+`sim.run` and of the end of its mark change no task record, and the steps keep `Steady`
+(but the call adds a record to `sims`). The invariant: `TaskOkN` gets `t.simWorker = 0`,
+`RecEq` keeps `simWorker`, and the mark cases (`Chain`, `MarkList`, `MarkU`) have
+`outer = 0` and `si < sims.size`. The step lemmas get `t.simWorker = 0` for the record of
+the running task from `task_step`. Parts: S2a the field in `TaskOkN` and `RecEq`; S2b the
+mark cases and `chain_keep` (`sims.size` does not get smaller); S2c the call
+(`Sim.lean`, outcome `SimAdd`, the scheduler takes it like `TimerAdd`); S2d the end of
+the mark by a return and by an unwinding.
+
+**As built (stage S, 2026-12-22).**
+- S1: `qAll` holds the entries of the global queues and of the queues of each
+  simulation (`simQ`); `SchedN.sims` is `SimsOk`; `pick_safe` has the simulation case.
+  `enqState`, `run_enqueueS` and `enqS_qAll` are the general `enqueue`; `enqG` is the old
+  global case.
+- S2: `TaskOkN` has `t.simWorker = 0`. `Chain` has the case `.sim si 0 :: .code g` (`g`
+  waits at a call of `sim.run`, `si < sims.size`), `MarkList` has the `sim` case, and
+  `chain_keep` takes `sims.size ≤` (the tactic `sims_le`). `Sim.lean` has the call:
+  `call_step_sim`, `stack_sim_call`, `sim_step` (outcome `SimAdd`, which the scheduler takes
+  like `TimerAdd`: `SimsGrow`, `SimAdd.vstep`). `deliver_sim` is the return through the
+  mark.
+- S3: the key of `enqueue` (`enqKey`) is the simulation of the nearest `sim` mark of the
+  stack, else the simulation of the record. Each `sim` mark of a stack names a simulation
+  (`SimBD`, `simIn_lt`), and each record names no simulation or one of the first
+  `sims.size` (`TaskOkN env tys B n t` has `SimTo n t.sim`). A preempt, a wake by a timer
+  and the wakes at the end of a task use `enqState` (`SimLt`, `WakeOk`, `NoBlocked`). A
+  `spawn` gives the new record the simulation of the parent (`pSim`, `run_simOf`); the
+  new task goes into the queue of that simulation (`spawn_key`, `spawnState_fr`).
+  `Clock.now` in a simulation needed no change: `safe_rootOp_root` takes any result of
+  `simOf`.
+- S4: `ProgFrag.call` has a 4th case `SimCall`; `simB` and `simB_sound`; `stack_step0`
+  takes `¬ AtSimC` (`task_step` takes the call first). The first-cut facts
+  `Waits.notSim` and the `ProgFrag` part of `chain_noSim` are gone. Mutations `mvd`
+  (no bound on `t.sim`), `mve`, `mvf` (a `Bool` seed or number of workers), `mvg` (`simB`
+  with no check of the closures), `mvh` (the world of one task with `sim.run`); `m10o`
+  updated. Yield: 578 bodies in the program fragment (213 with a call), was 562.
+- Not yet: an unwinding through a `sim` mark (`Abortable` keeps `NoSimTerm`, so a body
+  that can abort does not call `sim.run`).
+
+**Machine change (late timeout at a resume, 2026-12-22).** Track P found a hole: at a
+`resume` the interpreter timed out an expired block anywhere in the live stack, also a
+block below a local handler whose clause only resumes. Its unwinding aborted a linear value
+that the checker spares (`spared_at`). Now a resume times out only a block that it puts
+back (ADR 0010; interpreter `late_timeout_from`). The Lean machine has the same change:
+`resume` calls `lateTimeoutFrom back`, where `back` is the number of frames before the
+resume. It searches only the top frames. `checkInterrupt` and the end of an unwinding keep
+`lateTimeout`. `LateFire` lost the conjunct "no expired mark below the fired mark", because
+a mark below the resumed frames can now be expired. No proof used that conjunct.
+`safe_lateTimeoutFromF` is the safety lemma of the resume. `diff-run` cannot run the
+program of the hole (`timeout_local_resume.wf`), because it uses the native `advance`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

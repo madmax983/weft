@@ -7,7 +7,7 @@ frame and stops the task with its result.
 -/
 import Weft.Safety.Sched
 import Weft.Safety.Wait
-import Weft.Safety.Timeout
+import Weft.Safety.Sim
 
 namespace Weft.Safety
 
@@ -45,10 +45,61 @@ theorem allM_isDone_keep (xs : List Nat) (s : State) :
 
 /-! ## The wake of the tasks that wait (`wakeWaiters`) -/
 
+/-- The simulation of task `j` with record `t` (`sim_of`): the nearest `sim` frame of
+its stack, else the simulation of its spawn site (stage S). -/
+def enqKey (s : State) (j : Nat) (t : Weft.Sem.Task) : Option Nat :=
+  (simIn (StackOf s j)).orElse fun _ => t.sim
+
+/-- The worker of the queue that `enqueue` takes (stage S). -/
+def enqW (s : State) (j : Nat) (t : Weft.Sem.Task) : Nat :=
+  match enqKey s j t with
+  | some si => t.simWorker % max ((s.sims[si]?.map (·.queues.size)).getD 0) 1
+  | none => t.worker % max s.queues.size 1
+
+/-- The record of the task after `enqueue`: it keeps its worker. -/
+def enqRec (s : State) (j : Nat) (t : Weft.Sem.Task) (x : Weft.Sem.Task) : Weft.Sem.Task :=
+  match enqKey s j t with
+  | some _ => { x with simWorker := enqW s j t }
+  | none => { x with worker := enqW s j t }
+
+/-- The global queues after `enqueue`. -/
+def enqQs (s : State) (j : Nat) (t : Weft.Sem.Task) : Array (List Nat) :=
+  match enqKey s j t with
+  | some _ => s.queues
+  | none => s.queues.set! (enqW s j t) (s.queues.getD (enqW s j t) [] ++ [j])
+
+/-- The simulations after `enqueue`. -/
+def enqSims (s : State) (j : Nat) (t : Weft.Sem.Task) : Array SimSt :=
+  match enqKey s j t with
+  | some si => match s.sims[si]? with
+    | some sm => s.sims.set! si
+        { sm with queues := sm.queues.set! (enqW s j t) (sm.queues.getD (enqW s j t) [] ++ [j]) }
+    | none => s.sims
+  | none => s.sims
+
+/-- The state after `enqueue j` of the task with record `t`. -/
 def enqState (s : State) (j : Nat) (t : Weft.Sem.Task) : State :=
-  { s with queues := s.queues.set! (t.worker % max s.queues.size 1)
-             (s.queues.getD (t.worker % max s.queues.size 1) [] ++ [j]),
-           tasks := s.tasks.modify j fun x => { x with worker := t.worker % max s.queues.size 1 } }
+  { s with queues := enqQs s j t, sims := enqSims s j t, tasks := s.tasks.modify j (enqRec s j t) }
+
+theorem enqKey_none {s : State} {j : Nat} {t : Weft.Sem.Task} (hc : simIn (StackOf s j) = none)
+    (hsim : t.sim = none) : enqKey s j t = none := by
+  simp [enqKey, hc, hsim]
+
+section
+variable (s : State) (j : Nat) (t x : Weft.Sem.Task)
+@[simp] theorem enqRec_frames : (enqRec s j t x).frames = x.frames := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_st : (enqRec s j t x).st = x.st := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_scope : (enqRec s j t x).scope = x.scope := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_result : (enqRec s j t x).result = x.result := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_handle : (enqRec s j t x).handle = x.handle := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_cancel : (enqRec s j t x).cancel = x.cancel := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_wake : (enqRec s j t x).wake = x.wake := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_wait : (enqRec s j t x).wait = x.wait := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_waitSeq : (enqRec s j t x).waitSeq = x.waitSeq := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_suspended : (enqRec s j t x).suspended = x.suspended := by
+  unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_sim : (enqRec s j t x).sim = x.sim := by unfold enqRec; split <;> rfl
+end
 
 theorem run_framesOf (s : State) (j : Nat) :
     StateT.run (ExceptT.run (framesOf j)) s = (.ok (StackOf s j), s) := by
@@ -57,12 +108,54 @@ theorem run_framesOf (s : State) (j : Nat) :
   · simp [run_bind, run_get, e]; rfl
   · simp [run_bind, run_get, e]; rfl
 
-theorem run_enqueue (s : State) (j : Nat) (t : Weft.Sem.Task) (ht : s.tasks[j]? = some t)
-    (hsim : t.sim = none) (hc : simIn (StackOf s j) = none) :
+/-- `enqueue` (stage S): the task goes into a queue of its simulation, or into a global
+queue. A simulation that a task names exists. -/
+theorem run_enqueueS (s : State) (j : Nat) (t : Weft.Sem.Task) (ht : s.tasks[j]? = some t)
+    (hk : ∀ si, enqKey s j t = some si → si < s.sims.size) :
     StateT.run (ExceptT.run (enqueue j)) s = (.ok (), enqState s j t) := by
   unfold enqueue taskOf simOf setTask
-  simp only [run_bind, run_get, ht, run_pure, run_framesOf, hc, Option.bind_some, hsim, run_modify]
-  rfl
+  simp only [run_bind, run_get, ht, run_pure, run_framesOf]
+  cases hc : simIn (StackOf s j) with
+  | some si =>
+    have e : enqKey s j t = some si := by simp [enqKey, hc]
+    obtain ⟨sm, hsm⟩ : ∃ sm, s.sims[si]? = some sm :=
+      ⟨_, Array.getElem?_eq_getElem (hk si e)⟩
+    simp only [run_bind, run_get, run_pure, hsm, run_modify]
+    simp only [enqState, enqQs, enqSims, enqW, e, hsm, Option.map_some, Option.getD_some]
+    congr 3; funext x; simp only [enqRec, enqW, e, hsm, Option.map_some, Option.getD_some]
+  | none =>
+    simp only [run_bind, run_get, run_pure, ht, Option.bind_some]
+    cases hsim : t.sim with
+    | none =>
+      have e : enqKey s j t = none := enqKey_none hc hsim
+      simp only [run_bind, run_get, run_modify]
+      simp only [enqState, enqQs, enqSims, enqW, e]
+      congr 3; funext x; simp only [enqRec, enqW, e]
+    | some si =>
+      have e : enqKey s j t = some si := by simp [enqKey, hc, hsim]
+      obtain ⟨sm, hsm⟩ : ∃ sm, s.sims[si]? = some sm :=
+        ⟨_, Array.getElem?_eq_getElem (hk si e)⟩
+      simp only [run_bind, run_get, hsm, run_modify]
+      simp only [enqState, enqQs, enqSims, enqW, e, hsm, Option.map_some, Option.getD_some]
+      congr 3; funext x; simp only [enqRec, enqW, e, hsm, Option.map_some, Option.getD_some]
+
+/-- The state after `enqueue j` of a task with no simulation: an entry in a global queue. -/
+def enqG (s : State) (j : Nat) (t : Weft.Sem.Task) : State :=
+  { s with queues := s.queues.set! (t.worker % max s.queues.size 1)
+             (s.queues.getD (t.worker % max s.queues.size 1) [] ++ [j]),
+           tasks := s.tasks.modify j fun x => { x with worker := t.worker % max s.queues.size 1 } }
+
+theorem enqState_none {s : State} {j : Nat} {t : Weft.Sem.Task} (e : enqKey s j t = none) :
+    enqState s j t = enqG s j t := by
+  simp only [enqState, enqG, enqQs, enqSims, enqW, e]
+  congr 2; funext x; simp only [enqRec, enqW, e]
+
+/-- `enqueue` of a task with no simulation. -/
+theorem run_enqueue (s : State) (j : Nat) (t : Weft.Sem.Task) (ht : s.tasks[j]? = some t)
+    (hsim : t.sim = none) (hc : simIn (StackOf s j) = none) :
+    StateT.run (ExceptT.run (enqueue j)) s = (.ok (), enqG s j t) := by
+  have e := enqKey_none hc hsim
+  rw [run_enqueueS s j t ht (fun si h => by rw [e] at h; cases h), enqState_none e]
 
 theorem stackOf_modify (s : State) (j k : Nat) (g : Weft.Sem.Task → Weft.Sem.Task)
     (hg : ∀ x, (g x).frames = x.frames) :
@@ -77,8 +170,17 @@ theorem stackOf_modify (s : State) (j k : Nat) (g : Weft.Sem.Task → Weft.Sem.T
     · rfl
 
 theorem stackOf_enq (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
-    StackOf (enqState s j t) k = StackOf s k :=
+    StackOf (enqG s j t) k = StackOf s k :=
   stackOf_modify { s with queues := _ } j k _ fun _ => rfl
+
+theorem stackOf_enqS (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
+    StackOf (enqState s j t) k = StackOf s k :=
+  stackOf_modify { s with queues := _, sims := _ } j k _ fun x => enqRec_frames s j t x
+
+/-- Each `sim` mark that `simIn` finds on the stack of task `j` names a simulation
+(stage S). -/
+def SimLt (s : State) (j : Nat) : Prop :=
+  ∀ si, simIn (StackOf s j) = some si → si < s.sims.size
 
 theorem run_ite_yield (X : Bool) (A B : List Nat) (s : State) :
     StateT.run (ExceptT.run ((if X = true then pure (ForInStep.yield A) else pure (ForInStep.yield B)) :
@@ -128,16 +230,16 @@ inductive WakeRun : State → List Nat → State → Prop where
       WakeRun (enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) L s' →
       WakeRun s (j :: L) s'
 
-/-- The blocked tasks have no simulation: `enqueue` puts them in a run queue of the
-scheduler. -/
+/-- The blocked tasks name no simulation in their records, and the `sim` marks of their
+stacks name simulations: `enqueue` puts them in a run queue (stage S). -/
 def WakeOk (s : State) : Prop :=
   ∀ (j : Nat) (t : Weft.Sem.Task), s.tasks[j]? = some t → t.st = .blocked →
-    t.sim = none ∧ simIn (StackOf s j) = none
+    SimTo s.sims.size t.sim ∧ SimLt s j
 
 theorem enqState_tasks (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
-    (enqState s j t).tasks[k]? =
+    (enqG s j t).tasks[k]? =
       (s.tasks[k]?).map fun x => if j = k then { x with worker := t.worker % max s.queues.size 1 } else x := by
-  simp only [enqState, Array.getElem?_modify]
+  simp only [enqG, Array.getElem?_modify]
   split
   · rfl
   · cases s.tasks[k]? <;> simp_all
@@ -146,12 +248,39 @@ theorem enqState_tasks (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
 theorem wake_tasks (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
     (enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)).tasks[k]? =
       (s.tasks[k]?).map fun x => if j = k then
-        { wokeTaskN x with worker := (wokeTaskN t).worker % max s.queues.size 1 } else x := by
-  rw [enqState_tasks]
-  simp only [Array.getElem?_modify]
+        enqRec { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t) (wokeTaskN x) else x := by
+  simp only [enqState, Array.getElem?_modify]
   split
   · rename_i e; subst e; cases s.tasks[j]? <;> simp
   · cases s.tasks[k]? <;> simp
+
+theorem enqS_qsize0 (s : State) (j : Nat) (t : Weft.Sem.Task) :
+    (enqState s j t).queues.size = s.queues.size := by
+  show (enqQs s j t).size = _
+  unfold enqQs
+  split
+  · rfl
+  · simp
+
+theorem enqSims_size (s : State) (j : Nat) (t : Weft.Sem.Task) :
+    (enqState s j t).sims.size = s.sims.size := by
+  show (enqSims s j t).size = _
+  unfold enqSims
+  split
+  · split <;> simp
+  · rfl
+
+/-- `enqueue j` reads the stack of task `j`, the run queues and the simulations. -/
+theorem enq_congrS {s s' : State} {j : Nat} (t : Weft.Sem.Task) (hstk : StackOf s' j = StackOf s j)
+    (hq : s'.queues = s.queues) (hsm : s'.sims = s.sims) :
+    enqRec s' j t = enqRec s j t ∧ enqQs s' j t = enqQs s j t ∧ enqSims s' j t = enqSims s j t := by
+  have hk : enqKey s' j t = enqKey s j t := by unfold enqKey; rw [hstk]
+  have hw : enqW s' j t = enqW s j t := by unfold enqW; rw [hk, hq, hsm]
+  exact ⟨funext fun x => by unfold enqRec; rw [hk, hw], by unfold enqQs; rw [hk, hw, hq],
+    by unfold enqSims; rw [hk, hw, hsm]⟩
+
+macro_rules
+  | `(tactic| sims_le) => `(tactic| (apply Nat.le_of_eq; simp only [enqSims_size]; done))
 
 theorem wakeOk_wake {s : State} (h : WakeOk s) (j : Nat) (t : Weft.Sem.Task) :
     WakeOk (enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) := by
@@ -159,15 +288,16 @@ theorem wakeOk_wake {s : State} (h : WakeOk s) (j : Nat) (t : Weft.Sem.Task) :
   rw [wake_tasks] at hk
   have hS : StackOf (enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) k =
       StackOf s k := by
-    rw [stackOf_enq]; exact stackOf_modify _ _ _ _ fun _ => rfl
-  rw [hS]
+    rw [stackOf_enqS]; exact stackOf_modify _ _ _ _ fun _ => rfl
+  unfold SimLt
+  rw [hS, enqSims_size]
   cases hk' : s.tasks[k]? with
   | none => rw [hk'] at hk; cases hk
   | some y =>
     rw [hk'] at hk
     by_cases e : j = k
     · subst e; simp only [Option.map_some, ↓reduceIte, Option.some.injEq] at hk
-      subst hk; cases hb
+      subst hk; simp [wokeTaskN] at hb
     · simp only [Option.map_some, e, ↓reduceIte, Option.some.injEq] at hk
       subst hk; exact h k _ hk' hb
 
@@ -190,9 +320,15 @@ theorem wakeLoop_safe : ∀ (L : List Nat) (s : State), WakeOk s →
         simp only [run_bind, run_get, ht, run_pure, hb', Bool.false_eq_true, ↓reduceIte,
           run_modify]
         obtain ⟨hsim, hc⟩ := hok j t ht hb
-        rw [run_enqueue _ j (wokeTaskN t) (by simp [Array.getElem?_modify, ht]; rfl) hsim
-          (by rw [stackOf_modify]; exact hc; intro; rfl)]
-        rfl
+        refine run_enqueueS { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)
+          (by simp [Array.getElem?_modify, ht]) fun si e => ?_
+        unfold enqKey at e
+        have e1 : StackOf { s with tasks := s.tasks.modify j wokeTaskN } j = StackOf s j :=
+          stackOf_modify s j j _ (fun _ => rfl)
+        rw [e1] at e
+        cases hs : simIn (StackOf s j) with
+        | some x => rw [hs] at e; cases e; exact hc _ hs
+        | none => rw [hs] at e; simp only [Option.orElse, wokeTaskN] at e; exact hsim si e
       unfold Safe
       simp only [run_bind, e, run_pure]
       exact safe_mono _ _ _ _ (wakeLoop_safe L _ (wakeOk_wake hok j t) fun k hk => by
@@ -267,7 +403,7 @@ structure WakeEq (s s' : State) : Prop where
   nextId : s'.nextId = s.nextId
   frames : s'.frames = s.frames
   cur : s'.cur = s.cur
-  sims : s'.sims = s.sims
+  simsz : s'.sims.size = s.sims.size
   timers : s'.timers = s.timers
   scopes : s'.scopes = s.scopes
   steps : s'.steps = s.steps
@@ -287,11 +423,12 @@ theorem WakeRun.eq {s s' : State} {L : List Nat} (h : WakeRun s L s') : WakeEq s
       rfl, fun _ => rfl, fun _ => rfl⟩
   | skip _ _ _ _ ih => exact ih
   | @wake s0 _ j _ t _ _ _ ih =>
-    refine ⟨ih.heap, ih.kept, ih.capture, ih.lins, ih.conts, ih.nextId, ih.frames, ih.cur, ih.sims,
+    refine ⟨ih.heap, ih.kept, ih.capture, ih.lins, ih.conts, ih.nextId, ih.frames, ih.cur,
+      by rw [ih.simsz, enqSims_size],
       ih.timers, ih.scopes, ih.steps, ih.sched, ih.expired, ih.flow, ?_, ?_, fun k => ?_,
       fun k => ?_⟩
     · rw [ih.size]; simp [enqState]
-    · rw [ih.qsize]; simp [enqState]
+    · rw [ih.qsize, enqS_qsize0]
     · rw [ih.tf k, wake_tasks]
       cases s0.tasks[k]? with
       | none => rfl
@@ -306,14 +443,14 @@ blocked task has no simulation (M10 part 3: `wakeWaiters` at the end of a task p
 in a run queue). -/
 def NoBlocked (s : State) : Prop :=
   ∀ (i : Nat) (t : Weft.Sem.Task), s.tasks[i]? = some t → t.st = .blocked →
-    i ≠ s.cur ∧ t.sim = none ∧ simIn (StackOf s i) = none
+    i ≠ s.cur ∧ SimTo s.sims.size t.sim ∧ SimLt s i
 
 theorem NoBlocked.congr {s s' : State} (h : NoBlocked s) (ht : s'.tasks = s.tasks)
-    (hc : s'.cur = s.cur) : NoBlocked s' := by
+    (hc : s'.cur = s.cur) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : NoBlocked s' := by
   intro i t hi hb
   obtain ⟨h1, h2, h3⟩ := h i t (ht ▸ hi) hb
-  refine ⟨hc ▸ h1, h2, ?_⟩
-  rw [stackOf_ne (hc ▸ h1), ht, ← stackOf_ne h1]; exact h3
+  refine ⟨hc ▸ h1, h2.mono hsz, fun si hs => Nat.lt_of_lt_of_le (h3 si ?_) hsz⟩
+  rw [stackOf_ne (hc ▸ h1), ht, ← stackOf_ne h1] at hs; exact hs
 
 /-- The running task after its end with result `r`. -/
 def doneTask (r : TaskRes) (x : Weft.Sem.Task) : Weft.Sem.Task :=
@@ -333,6 +470,7 @@ theorem wakeOk_done {s : State} (h : NoBlocked s) (r : TaskRes) : WakeOk (doneSt
   · simp only [e, ↓reduceIte] at hj
     obtain ⟨h1, h2, h3⟩ := h j t hj hb
     refine ⟨h2, ?_⟩
+    unfold SimLt
     rw [show StackOf (doneState s r) j = StackOf s j from by
       unfold StackOf doneState; simp only [Ne.symm e, e, ↓reduceIte, Array.getElem?_modify]]
     exact h3
@@ -391,6 +529,13 @@ theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
   rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1,
     taskFrames_modify_cur]
 
+/-- The end of the task does not change the number of simulations (stage S). -/
+theorem Ended.simsz {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
+    s'.sims.size = s.sims.size := by
+  obtain ⟨r, D, s3, -, -, hDv, -, hW, rfl⟩ := h
+  simp only [endView, Prod.mk.injEq] at hDv
+  exact hW.eq.simsz.trans (by rw [hDv.2.2.1])
+
 /-- With one task, the end of the task wakes no task. -/
 theorem Ended.solo {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') (hs : s.tasks.size = 1)
     (hc : s.cur = 0) :
@@ -432,7 +577,8 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   · rw [hn]; exact hbg.2.2.1
   · obtain ⟨r0, hr0, h1, h2, h3⟩ := hbg.2.2.2.1 j hj
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2, h3⟩
-  · exact hbg.2.2.2.2.trans (ScopesKeep.of_eqT hsco hcur hTK)
+  · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
+      by rw [hE.simsz]; exact hbg.2.2.2.2.2⟩
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [hli]; done) | (apply linsUp_of_eq; rw [hli]; rfl) | (rw [hli]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
@@ -642,6 +788,9 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPcur : s2.cur = s.cur := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
     rw [endState_eq]; rfl
+  have hPsm : s2.sims = s.sims := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).sims = _
+    rw [endState_eq]; rfl
   have hncP : contFrames s2 = [] := by
     unfold contFrames at hnc ⊢; rw [hPct]; exact hnc
   have htP : taskFrames s2 = taskFrames s := by
@@ -675,7 +824,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur⟩
+      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm])⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -702,7 +851,8 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
-    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _⟩
+    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _,
+      Nat.le_refl _⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>
@@ -742,12 +892,20 @@ def Timed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
   (StackInv0 env tys B ann s ∧ AtTimeoutC env tys B ann s) ∧
     (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ TimerAdd s s') ∧ OthersStep s s'
 
+/-- A step at a call of `sim.run` (stage S): the stack after it is of the fragment, and
+the step adds a simulation (`SimAdd`). -/
+def Simmed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s s' : State) : Prop :=
+  (StackInv0 env tys B ann s ∧ AtSimC env tys B ann s) ∧
+    (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ SimAdd s s') ∧ OthersStep s s'
+
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
 of the fragment again, the task has ended with no frame, or the task sleeps. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
+    (hsw : t.simWorker = 0)
     (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk s)
     (hnb : NoBlocked s) (hO : Others s)
@@ -759,11 +917,16 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s' ∨
             UnwTH env tys B ann s')) ∨
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
-        Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' := by
+        Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' ∨
+          Simmed env tys B ann s s' := by
+  by_cases hsm : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSimC env tys B ann s
+  · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsm
+    exact safe_mono _ s _ _ (sim_step env tys B ann hP s h0 hnf hat t ht hsw hO) fun _ _ h =>
+      .inr (.inr (.inr (.inr (.inr ⟨⟨h0, hat⟩, h⟩))))
   by_cases htc : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTimeoutC env tys B ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := htc
     exact safe_mono _ s _ _ (timeout_step env tys B ann hP s h0 hnf hat hO) fun _ _ h =>
-      .inr (.inr (.inr (.inr ⟨⟨h0, hat⟩, h⟩)))
+      .inr (.inr (.inr (.inr (.inl ⟨⟨h0, hat⟩, h⟩))))
   by_cases hsl : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSleep env tys ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
     refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hso hO) ?_
@@ -829,9 +992,10 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa)
       hnb (stackInv_own hsI).1
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
-  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hca hso
+  exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
-    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩) hcT)
+    (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
+    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩) hcT)
     fun _ _ h => Or.inl h
 
 end Weft.Safety

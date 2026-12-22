@@ -671,6 +671,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hscR1 : ScopesKeep s1 R :=
       (ScopesKeep.of_view hSn.2.1).trans (ScopesKeep.of_view hRS.2.2.1)
     have hscR : ScopesKeep s R := _hcm1.scopesLe.trans hscR1
+    have hszR : s.sims.size ≤ R.sims.size := by
+      rw [sims_of_view hRS.2.2.1, sims_of_view hSn.2.1]; exact _hcm1.simsLe
     have hrtR : RootOf R = RootOf s := by
       rw [rootOf_of_view hRS.2.2.1, rootOf_of_view hSn.2.1, _hcm1.rootOf]
     have hold : ∀ a, a < s1.heap.size → R.heap[a]? = s1.heap[a]? ∧
@@ -799,7 +801,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
-        hcdR, hscR⟩, hmf⟩
+        hcdR, hscR, hszR⟩, hmf⟩
       rw [hRf, hcfR] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -1050,6 +1052,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hRl : R.lins = s.lins := E5.trans hSl
   have hRx : R.expired = s.expired := congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv
   have hscR : ScopesKeep s R := ScopesKeep.of_view hRv
+  have hszR : s.sims.size ≤ R.sims.size := Nat.le_of_eq (by rw [sims_of_view hRv])
   have hrtR : RootOf R = RootOf s := rootOf_of_view hRv
   have hold : ∀ a, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧
       R.kept.getD a false = s.kept.getD a false ∧
@@ -1114,7 +1117,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
-      hcdR, hscR⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
+      hcdR, hscR, hszR⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl⟩
     · rcases hRW w hw with rfl | rfl | hw'
@@ -1290,7 +1293,7 @@ theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hb] at hb'; cases hb'
   obtain ⟨hw, -, hhe, -, hc'⟩ := hc
   refine safe_mono _ s _ _ (stack_return env tys B ann hP s f g rest bd [.timeout id th]
-    (.inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩
+    (.inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))) hfr hB hb hat ⟨hw, hc'⟩
     (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO) ?_
   rintro _ s' ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
   exact ⟨⟨⟨h1, id, h2⟩, h3⟩, h4⟩
@@ -1302,12 +1305,14 @@ tasks (M10 part 2). -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hsw : t.simWorker = 0)
+    (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
     (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
+    (hnsm : StackInv0 env tys B ann s → NoFresh s → ¬ AtSimC env tys B ann s)
     (hcT : UnwTH env tys B ann s → t.cancel = false) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
@@ -1352,7 +1357,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .ofT (.inl h)
       · exact .ofT (.inr h)
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hso (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr hor) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
@@ -1381,7 +1386,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
           (Nat.le_of_eq hL.nextId.symm)
         obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
-        obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := hL
+        obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
         exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
           ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)

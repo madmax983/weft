@@ -179,6 +179,9 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPx : P.expired = s.expired := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).expired = _
     rw [endState_eq]; rfl
+  have hPz : s.sims.size ≤ P.sims.size := Nat.le_of_eq (by
+    show _ = (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).sims.size
+    rw [endState_eq]; rfl)
   have hPsc : ScopesKeep s P :=
     ScopesKeep.of_eq (by show (endState _ _).scopes = _; rw [endState_eq]; rfl)
       (by show (endState _ _).cur = _; rw [endState_eq]; rfl)
@@ -253,7 +256,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun w hw l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
       by rw [hPk], linKeepAt_of_eq hPl⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-        fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc⟩, ?_⟩
+        fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz⟩, ?_⟩
     · rw [hncP, List.append_nil] at hw
       exact .inl ⟨w, by rw [hnc, List.append_nil]; exact hsubm w hw, l', hx⟩
     · refine markFrom_flat (fun w hw => .inr (.inr ?_)) (fun x hx => .inl (by rw [hPx]; exact hx))

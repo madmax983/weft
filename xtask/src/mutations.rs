@@ -154,6 +154,7 @@ pub fn lean_with(root: &Path, given: &[String], exe: &Path) -> Result<()> {
         if let Some(log) = patch(&script, &d)? {
             println!("{n}: PATCH DOES NOT APPLY: {log}");
             t.bad += 1;
+            remove_row(&d)?;
             continue;
         }
         let mut cmd = sh::cmd(exe)
@@ -179,8 +180,15 @@ pub fn lean_with(root: &Path, given: &[String], exe: &Path) -> Result<()> {
             println!("{}", text::tail(&out, 20));
             t.bad += 1;
         }
+        remove_row(&d)?;
     }
     t.finish("not caught")
+}
+
+/// Removes the copy of the tree of one row. Each copy holds the whole Lean
+/// build, so the copies of all rows do not fit on the disk of a CI runner.
+fn remove_row(d: &Path) -> Result<()> {
+    std::fs::remove_dir_all(d).with_context(|| format!("remove {}", d.display()))
 }
 
 /// The first `N verified, M errors` of a Verus log, and `M`.
@@ -673,7 +681,7 @@ mod tests {
             let check = script(
                 root.path(),
                 "check",
-                "if [ -e \"$3/BROKEN\" ]; then echo 'error: build failed'; exit 1; fi\nif [ \"$FAKE_FAIL\" = 1 ]; then echo 'env seen' >&2; exit 1; fi\n",
+                "if [ \"$(ls \"$(dirname \"$3\")\" | wc -l)\" -ne 1 ]; then echo 'copy of an earlier row left'; exit 1; fi\nif [ -e \"$3/BROKEN\" ]; then echo 'error: build failed'; exit 1; fi\nif [ \"$FAKE_FAIL\" = 1 ]; then echo 'env seen' >&2; exit 1; fi\n",
             )?;
             lean_with(root.path(), &["m1".into(), "m2".into()], &check)?;
             let err = lean_with(root.path(), &[], &check)

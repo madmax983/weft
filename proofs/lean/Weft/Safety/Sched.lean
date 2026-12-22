@@ -24,7 +24,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
-    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
+    (hsz : S.sims.size ≤ S'.sims.size := by sims_le) :
     SleepInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩ := h
@@ -62,6 +63,27 @@ theorem sleepInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr]
   exact chain_code' f ws hc
 
+/-- Each `sim` mark of a sleeping stack of the fragment names a simulation (stage S). -/
+theorem sleepInv0_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv0 env tys B ann s) :
+    SimBD s.sims.size s.frames := by
+  obtain ⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, -, -, -, -, -, -, -, -, -, -, -, -, -, hc,
+    -⟩ := h
+  rw [hfr]
+  refine simBD_cons ?_ rfl (chain_simB _ ws _ _ (Nat.le_refl _) hc)
+  intro _ _ e; cases e
+
+/-- No frame of a sleeping stack of the fragment is a `sim` mark when the state has no simulation (stage S). -/
+theorem sleepInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (hz : s.sims.size = 0) (h : SleepInv0 env tys B ann s) :
+    NoSimD s.frames := by
+  obtain ⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, -, -, -, -, -, -, -, -, -, -, -, -, -, hc,
+    -⟩ := h
+  rw [hfr]
+  refine noSimD_cons ?_ rfl (chain_noSim hz _ ws _ _ (Nat.le_refl _) hc)
+  intro _ _ e; cases e
+
 theorem sleepInv0_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv0 env tys B ann s) :
     UnwFlat s.frames :=
@@ -82,8 +104,9 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   sleepInv0_keep h hfr
     (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact sleepInv0_flat h)) hks
-    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.sw i)
+    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
+    (by simpa [swState] using hbg.2.2.2.2.2)
 
 /-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
 no scope, it has no result (it runs, or a `join` took the result), or its result is a value
@@ -91,15 +114,30 @@ of each shape of a task handle. -/
 def ResFits (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
   t.scope = none ∨ t.result = none ∨ ∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v
 
+/-- The simulation `o` of a task record is one of the first `n` simulations, or the record
+names no simulation (stage S: a task that a body of `sim.run` spawns names the
+simulation). -/
+def SimTo (n : Nat) (o : Option Nat) : Prop := ∀ si, o = some si → si < n
+
+theorem SimTo.none (n : Nat) : SimTo n none := fun _ e => by cases e
+
+theorem SimTo.mono {n m : Nat} {o : Option Nat} (h : SimTo n o) (hm : n ≤ m) : SimTo m o :=
+  fun si e => Nat.lt_of_lt_of_le (h si e) hm
+
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
-no cancel, no simulation, a handle that the unwinder did not end (a `join` consumes the
+no cancel, a simulation of the first `n` (stage S), a handle that the unwinder did not end (a `join` consumes the
 handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
 program where not each body is `Abortable` (so no `Fail` aborts a child). -/
-def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
-  t.handle ≠ .aborted ∧ t.cancel = false ∧ t.sim = none ∧ (t.scope = none ∨ ¬ AllAbort env tys B) ∧
+def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (n : Nat) (t : Weft.Sem.Task) : Prop :=
+  t.handle ≠ .aborted ∧ t.cancel = false ∧ (SimTo n t.sim ∧ t.simWorker = 0) ∧
+    (t.scope = none ∨ ¬ AllAbort env tys B) ∧
     ResFits env tys B t
 
 /-- `UnwInvR` with `FramesUS`. -/
+theorem TaskOkN.mono {env : Env} {tys : Tys} {B : BodyId → Prop} {n m : Nat} {t : Weft.Sem.Task}
+    (h : TaskOkN env tys B n t) (hm : n ≤ m) : TaskOkN env tys B m t :=
+  ⟨h.1, h.2.1, ⟨h.2.2.1.1.mono hm, h.2.2.1.2⟩, h.2.2.2⟩
+
 def UnwInvRS (env : Env) (after : After) (rest : List SFrame) (s : State) : Prop :=
   ∃ W, UnwAt env after rest s.frames W ∧ FramesUS env s W
 
@@ -212,7 +250,8 @@ theorem wc_move {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hl : S'.lins = S.lins) (hcs : ContsSame S S') (hn : S.nextId ≤ S'.nextId)
     (hsc : ScopesKeep S S')
     (hrt : RootOf S' = RootOf S ∨ RootOf S' = lastBody (.code g :: fs)) (hown : OwnInv S')
-    (hsub : ∀ w ∈ SFrame.code g :: fs, w ∈ S'.frames ∨ w ∈ contFrames S') :
+    (hsub : ∀ w ∈ SFrame.code g :: fs, w ∈ S'.frames ∨ w ∈ contFrames S')
+    (hsz : S.sims.size ≤ S'.sims.size := by sims_le) :
     Waits env tys B ann S' g fs b ∧ Chain env tys B ann S' g.body g.henv fs := by
   obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hW.pos
   have hks : S'.kept.size ≤ S'.heap.size := by rw [hk, hh]; exact hinv.ksz
@@ -309,14 +348,15 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hOK w (hflat w hw) l a ha).2.2⟩) hbg.2.1,
     waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
-      (hbg.2.2.2.2.sw i),
+      (hbg.2.2.2.2.1.sw i),
     hat, ?_, htm, hty⟩
   exact chain_keep fs g.body g.henv hC
     (fun w hw l a ha => ⟨(hh w (List.mem_cons_of_mem _ hw) l a ha).1,
       (hh w (List.mem_cons_of_mem _ hw) l a ha).2.1⟩) hbg.1 hks hown'
     (fun w hw => .inl (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => (hh w (List.mem_cons_of_mem _ hw) l a ha).2.2) hbg.2.1 hbg.2.2.1
-    hbg.2.2.2.1 (hbg.2.2.2.2.sw i) (fun h => h.of_eq hro)
+    hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i) (fun h => h.of_eq hro)
+    (by simpa [atG, swState] using hbg.2.2.2.2.2)
 
 
 /-- The wake value of a sleeper that is ready (U5b.2c): the unit of its timer, or no value
@@ -357,7 +397,7 @@ def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
 /-- The invariant of task `j`, which does not run. -/
 def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) (j : Nat) : Prop :=
-  ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B t ∧ TaskSt env tys B ann (TaskView s j) t
+  ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B s.sims.size t ∧ TaskSt env tys B ann (TaskView s j) t
 
 /-- A step of the running task keeps the invariant of each other task: the task
 records of the other tasks do not change, their cells keep their values
@@ -376,7 +416,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   have htm : (s'.tasks[j]?).map (·.frames) = (s.tasks[j]?).map (·.frames) := by rw [htk]
   have hfr : (swState s' j).frames = (swState s j).frames := by
     rw [swState_frames _ hj', swState_frames _ hj, htm]
-  refine ⟨t, htk.trans ht, hok, ?_⟩
+  refine ⟨t, htk.trans ht, hok.mono hbg.2.2.2.2.2, ?_⟩
   rw [hv] at hst; rw [hv']
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4⟩

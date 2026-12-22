@@ -95,6 +95,10 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .sim _ _ :: .code g :: ws, b, _, ⟨hw0, hsm, _⟩, _, _, _ => by
+    exfalso
+    obtain ⟨bd, blk, fn, ty, d, args, dest, caps, n, u, hbd, hblk, hk, hd, hsf⟩ := hsm
+    exact (hab _ _ hw0.inB hbd).2.2.2.2 _ blk fn ty args dest caps n u d hblk hk hd hsf
   | .handle _ _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
@@ -128,7 +132,14 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .timeout _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .timeout _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .timeout _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
-  | .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
 
 
@@ -263,6 +274,13 @@ theorem unwF_congr {env : Env} {s s' : State} (h : UnwF env s)
   obtain ⟨r, ⟨W, hA, hU⟩, hks⟩ := h
   exact ⟨r, ⟨W, by rw [hf]; exact hA, framesU_keepC hU hh hk hcp hl hct⟩, by rw [hk, hh]; exact hks⟩
 
+/-- The frames of an unwinding are no `sim` marks. -/
+theorem FramesU.noSim {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
+    ∀ w ∈ W, ∀ si o, w ≠ .sim si o := by
+  intro w hw si o e
+  subst e
+  rcases h.each _ hw with ⟨_, e, -⟩ | ⟨_, _, _, e⟩ | ⟨_, _, e, -⟩ | ⟨_, _, e⟩ <;> cases e
+
 /-- The frames of an unwinding are code frames and marks. -/
 theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
     AllCode W := fun w hw => by
@@ -270,7 +288,7 @@ theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env 
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
-  · exact .inr (.inr (.inr (.inr ⟨id, th, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
 
 /-- The state after `abortTask r`: one unwinding of all the frames, that ends the task
 with `r`. -/
@@ -375,7 +393,7 @@ theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem allCode_noUnwind {fs : List SFrame} (hc : AllCode fs) : fs.any isUnwind = false := by
   rw [List.any_eq_false]
   intro x hx
-  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ <;>
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ <;>
     simp [isUnwind]
 
 /-- `checkInterrupt` in a cancelled task with no unwinding aborts the task (U4a). -/

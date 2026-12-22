@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '      noScopeB bd && noSpawnB bd\n'
+old = '      noScopeB bd && noSpawnB bd && noSimB env bd\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '      noScopeB bd && true\n'))
+p.write_text(s.replace(old, '      noScopeB bd && true && noSimB env bd\n'))

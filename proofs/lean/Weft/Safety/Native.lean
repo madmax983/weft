@@ -284,12 +284,46 @@ theorem deliver_clause (env : Env) (s : State) (k : Nat) (r : ContRec) (g : Fram
   rw [hdf]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
+/-- The write of the `simWorker` that a task record has already does not change the
+records. -/
+theorem modify_simWorker' (ts : Array Weft.Sem.Task) (c : Nat) (t : Weft.Sem.Task)
+    (ht : ts[c]? = some t) :
+    ts.modify c (fun x => { x with simWorker := t.simWorker }) = ts := by
+  apply Array.ext_getElem?
+  intro k
+  rw [Array.getElem?_modify]
+  by_cases e : c = k
+  · subst e
+    rw [ht]
+    simp only [↓reduceIte, Option.map_some]
+  · simp [e]
+
+/-- A value that comes to a `sim` mark goes to the frame below it (stage S). The task
+gets back its simulated worker `o`, which it has already. -/
+theorem deliver_sim (env : Env) (s : State) (si o : Nat) (g : Frame)
+    (rest : List SFrame) (v : Val) (hfr : s.frames = .sim si o :: .code g :: rest)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hsw : t.simWorker = o) :
+    StateT.run (ExceptT.run (deliver env v)) s =
+      StateT.run (ExceptT.run (deliver env v)) { s with frames := .code g :: rest } := by
+  unfold deliver
+  rw [deepFuel_succ]
+  conv => lhs; unfold deliver.go
+  simp only [run_bind, run_get, hfr]
+  rw [run_pop _ _ _ hfr]
+  unfold setTask
+  simp only [run_modify]
+  subst hsw
+  rw [modify_simWorker' s.tasks s.cur t ht]
+  exact deliver_go_code env _ g rest v rfl 99998 99999
+
 /-- The frames between a frame that returns and the frame that waits for it (M9):
 none, one `handle` mark, the clause mark of a continuation that has resumed, a `scope`
-mark, or a timeout mark (U5a). -/
+mark, a timeout mark (U5a), or a `sim` mark of worker 0 of a task with worker 0
+(stage S). -/
 def MarkList (s : State) (ms : List SFrame) : Prop :=
   ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
-    (∃ sid, ms = [.scope sid]) ∨ ∃ id h, ms = [.timeout id h]
+    (∃ sid, ms = [.scope sid]) ∨ (∃ id h, ms = [.timeout id h]) ∨
+    ∃ si, ms = [.sim si 0] ∧ ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0
 
 /-- The change of the timers when a value goes through the marks `ms` (U5a). -/
 def tmDelM : List SFrame → State → State
@@ -316,6 +350,10 @@ theorem tmDelM_scopes (ms : List SFrame) (s : State) : ScopesKeep s (tmDelM ms s
   split <;> exact ScopesKeep.refl s
 
 theorem tmDelM_nextId (ms : List SFrame) (s : State) : (tmDelM ms s).nextId = s.nextId := by
+  unfold tmDelM
+  split <;> rfl
+
+theorem tmDelM_sims (ms : List SFrame) (s : State) : (tmDelM ms s).sims = s.sims := by
   unfold tmDelM
   split <;> rfl
 
@@ -384,7 +422,14 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
         StateT.run (ExceptT.run (deliver env v)) S ∧ Calm (tmDelM ms s2) S ∧ S.heap = s2.heap ∧
       S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
-    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩ |
+      ⟨si, rfl, t, ht, hsw⟩
+    rotate_right
+    · have ht2 : s2.tasks[s2.cur]? = some t := by
+        show (endState s1 _).tasks[(endState s1 _).cur]? = _
+        rw [endState_eq]; exact ht
+      exact ⟨s2, deliver_sim env _ si 0 g rest v rfl t ht2 hsw, calm_same rfl rfl, rfl, rfl, rfl, rfl,
+        rfl⟩
     · exact ⟨s2, rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     · exact ⟨s2, deliver_handle env _ i c o g rest v rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
     rotate_left

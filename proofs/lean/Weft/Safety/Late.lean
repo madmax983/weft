@@ -40,7 +40,8 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
   | succ n ih =>
     intro ws hl b H hc e id j hm hj
     rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
-      ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩⟩ | ⟨W, ab, af, p, k, rest, rfl, hB, -⟩
+      ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩ | ⟨si, so, rfl, -, hHe, -, -⟩⟩ |
+      ⟨W, ab, af, p, k, rest, rfl, hB, -⟩
     rotate_right
     · rw [hB.1] at hm; cases hm
     · simp at hj
@@ -96,6 +97,13 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
         ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
       exact ⟨.timeout tid th :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2],
         noU_cons rfl (noU_cons rfl hQu), rest⟩
+    · simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hj
+      obtain ⟨j1, hj1, rfl⟩ := Option.map_eq_some_iff.mp hj
+      obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp hj1
+      obtain ⟨Q, c, o, g', fs', hid, hd, e1, e2, hQu, rest⟩ :=
+        ih fs (by simp at hl; omega) g.body g.henv hc' e id j' (hHe ▸ hm) hj'
+      exact ⟨.sim si so :: .code g :: Q, c, o, g', fs', hid, hd, by rw [e1]; rfl, by simp [e2],
+        noU_cons rfl (noU_cons rfl hQu), rest⟩
 
 /-- No handler of the chain below the top frame takes an effect that no handler of the
 program takes. -/
@@ -145,7 +153,7 @@ theorem chain_mark {env : Env} {tys : Tys} {B : BodyId → Prop}
           AtTimeout env g :=
       fun p' e hp hl => chain_mark n fs g.body g.henv (by omega) hcf p' id h rest e hp
     rcases hcase with ⟨rfl, -⟩ | ⟨i, c, o, rfl, -⟩ | ⟨k, rfl, -, -⟩ | ⟨sid, rfl, -, -⟩ |
-      ⟨id', th, rfl, hat, -, hth⟩
+      ⟨id', th, rfl, hat, -, hth⟩ | ⟨si, so, rfl, -⟩
     · rcases pre with _ | ⟨x, pre⟩
       · simp at hws
       · simp only [List.cons_append, List.cons.injEq] at hws
@@ -206,7 +214,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
   have hmL := markFrom_late hL
   have hLn := hL.nextId
-  obtain ⟨id, h, pre, rest, hSf, hpre, -, hnl, rfl⟩ := hL
+  obtain ⟨id, h, pre, rest, hSf, hpre, -, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
   · simp at hSf
   simp only [List.cons_append, List.cons.injEq] at hSf
@@ -436,7 +444,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     intro msg
     refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], false, rfl, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _⟩, ?_⟩
+        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _⟩, ?_⟩
     · rw [List.append_nil]
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha
@@ -528,7 +536,8 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwTH env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
-    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s) :
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     UnwTH env tys B ann s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   have hU' : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s' := by
@@ -644,9 +653,9 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           have hML := hMF.trans (markFrom_late hL) hBG.2.2.1 (Nat.le_of_eq hL.nextId.symm)
           obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h0 hnf2 hO2 hL
           have hne : s.expired ≠ [] := by
-            obtain ⟨_, _, _, _, -, -, hid, -, -⟩ := hL
+            obtain ⟨_, _, _, _, -, -, hid, -⟩ := hL
             intro e; rw [hv2.2.2.2.2.2.2.2.2, e] at hid; cases hid
-          obtain ⟨_, _, _, _, -, -, -, -, rfl⟩ := hL
+          obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
           have hO4 := hO2.step' hOS'.1 hOS'.2.1 rfl
           exact .inr (.inr ⟨⟨⟨hT, hS.trans hst.steady⟩, hOK, hO4, hBG, hML⟩, hne⟩)
       · -- A cancelled task aborts (U4a).

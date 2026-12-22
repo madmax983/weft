@@ -68,6 +68,7 @@ import Weft.Safety.Switch
 import Weft.Safety.Perform
 import Weft.Safety.Sleep
 import Weft.Safety.Timeout
+import Weft.Safety.Sim
 import Weft.Safety.Sched
 import Weft.Safety.ProgCheck
 import Weft.Safety.Task
