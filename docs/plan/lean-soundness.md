@@ -3311,6 +3311,22 @@ the continuation local of the clause). The sleep is in the entry block (block 0)
    linear cells go to the abort list at `UnwindExit` as in other pads.
 5. Checks, mutations, yield (target 602), docs.
 
+**As built (U5g.7 part 3, 2026-12-22).** As in the design, with these changes. The
+second form of `SleepPre` is `SleepPad` (`Stack.lean`): the call ends block 0, the
+statements of the block are `Live` statements of other locals, the arguments are
+constants (so the read of the arguments does not change the cell of the continuation
+local, `safe_mapM_const`), and the pad starts with `UnwindKont` of the continuation
+local. Its check is `sleepPadB` in `sleepPreB`. `FreshInv` has the conjunct
+`LivePre bd f → KontCell bd s f k` (`fresh_live_kont` for the `Live` step; the clause
+entry gives it, `clause_entry`). `fresh_tail` gives `KontFresh` (the cell holds each
+fresh continuation), and `SleepF` keeps it in `PadS`. `PadFresh.lean`: `UnwTF0` (the old
+`UnwTF`) has `DropG ∨ PadG` for the frame `G`; `unwTF_stepP` takes `G` to its pad
+(`UnwTP`, with the virtual state `vP`); `unwTP_step` runs `UnwindKont`
+(`run_unwindKont_fresh`) and gives `UnwT` or `UnwTH` with an inner level
+(`UnwCtx.inner`): the frames of the virtual state go in another order with the clause
+mark (`framesU_perm`). `UnwTF` is `UnwTF0 ∨ UnwTP`. Mutations `mvq` to `mvt`; `mvo`
+and `mvp` have new texts. Yield: 602 (223 with a call), 13 more.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
