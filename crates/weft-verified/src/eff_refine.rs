@@ -1047,6 +1047,15 @@ fn scan(p: &EffProg, b: usize, first: usize, len: usize, s: usize, what: Find) -
                 s as nat,
                 what,
             ) && spec_kept(p@.blocks[b as int], first as int, j, s as nat),
+        !r ==> !exists|j: int|
+            0 <= j < len && #[trigger] spec_found(
+                p@,
+                p@.blocks[b as int].sig,
+                p@.blocks[b as int].nodes[first + j].ann,
+                p@.blocks[b as int].nodes[first + j].instr,
+                s as nat,
+                what,
+            ) && spec_kept(p@.blocks[b as int], first as int, j, s as nat),
 {
     let blk = &p.blocks[b];
     let ghost vb = p@.blocks[b as int];
@@ -1062,6 +1071,15 @@ fn scan(p: &EffProg, b: usize, first: usize, len: usize, s: usize, what: Find) -
             vb == p@.blocks[b as int],
             blk@ == vb,
             spec_kept(vb, first as int, j as int, s as nat),
+            forall|j2: int|
+                0 <= j2 < j ==> !#[trigger] spec_found(
+                    p@,
+                    vb.sig,
+                    vb.nodes[first + j2].ann,
+                    vb.nodes[first + j2].instr,
+                    s as nat,
+                    what,
+                ),
         decreases len - j,
     {
         let nd = &blk.nodes[first + j];
@@ -1075,7 +1093,21 @@ fn scan(p: &EffProg, b: usize, first: usize, len: usize, s: usize, what: Find) -
             assert(spec_found(p@, vb.sig, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat, what));
             return true;
         }
+        assert(!spec_found(p@, vb.sig, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat, what));
         if removes(&nd.instr, s) {
+            proof {
+                assert forall|j2: int|
+                    0 <= j2 < len && #[trigger] spec_found(
+                        p@,
+                        vb.sig,
+                        vb.nodes[first + j2].ann,
+                        vb.nodes[first + j2].instr,
+                        s as nat,
+                        what,
+                    ) implies !spec_kept(vb, first as int, j2, s as nat) by {
+                    assert(spec_removes(vb.nodes[first + j].instr, s as nat));
+                }
+            }
             return false;
         }
         proof {
@@ -1302,6 +1334,7 @@ fn live_ok(
         spec_chain_ok(p@.blocks[b as int], first as int, len as int),
     ensures
         res ==> forall|v: int| #[trigger] spec_live_ok(f, p@, *r, n as int, v),
+        !res ==> !forall|v: int| #[trigger] spec_live_ok(f, p@, *r, n as int, v),
 {
     let Some(at) = &r.node_of[n] else {
         return false;
@@ -1370,6 +1403,7 @@ fn live_ok(
             assert(oa == crate::flows_linear::spec_has_on_abort(f, vi));
         }
         let direct = !se && !rb && !ow && (!ma || ends || uw || oa || sp);
+        assert(direct == spec_direct(f, vi, n as int));
         let slot = if v < slots.len() {
             slots[v]
         } else {
@@ -1380,32 +1414,74 @@ fn live_ok(
             Some(s) => {
                 if holds_item(at.pre.as_slice(), v) {
                     if !direct {
+                        proof {
+                            assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                        }
                         return false;
                     }
                 } else {
                     if s >= a0.lin.len() || se {
+                        proof {
+                            assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                        }
                         return false;
                     }
                     match a0.lin[s] {
                         Some(x) => {
                             if x != oa {
+                                proof {
+                                    assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                                }
                                 return false;
                             }
                         },
                         None => {
+                            proof {
+                                assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                            }
                             return false;
                         },
                     }
                     if (rb || ow) && !scan(p, b, first, len, s, Find::Acquire) {
+                        proof {
+                            assert forall|j: int|
+                                0 <= j < len && #[trigger] spec_is_acquire(vb.nodes[first + j].instr, s as nat) implies !spec_kept(
+                                vb,
+                                first as int,
+                                j,
+                                s as nat,
+                            ) by {
+                                assert(spec_found(p@, vb.sig, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat, Find::Acquire));
+                            }
+                            assert(!spec_acquire_kept(vb, first as int, len as int, s as nat));
+                            assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                        }
                         return false;
                     }
                     if ma && !ends && !uw && !sp && !scan(p, b, first, len, s, Find::Abort) {
+                        proof {
+                            assert forall|j: int|
+                                0 <= j < len && #[trigger] spec_abort_point(
+                                    p@,
+                                    vb.sig,
+                                    vb.nodes[first + j].ann,
+                                    vb.nodes[first + j].instr,
+                                    s as nat,
+                                ) implies !spec_kept(vb, first as int, j, s as nat) by {
+                                assert(spec_found(p@, vb.sig, vb.nodes[first + j].ann, vb.nodes[first + j].instr, s as nat, Find::Abort));
+                            }
+                            assert(!spec_aborts_at(p@, vb, first as int, len as int, s as nat));
+                            assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                        }
                         return false;
                     }
                 }
             },
             None => {
                 if !direct {
+                    proof {
+                        assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                    }
                     return false;
                 }
             },
