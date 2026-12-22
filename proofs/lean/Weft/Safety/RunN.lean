@@ -223,12 +223,29 @@ theorem perm_modify_tail (t : Nat) (q : List Nat) : ∀ (L : List (List Nat)) (w
     simp only [List.flatten_cons, List.modify_succ_cons]
     exact (List.Perm.append_left x (perm_modify_tail t q L w h)).trans List.perm_middle
 
-/-- The entries of all run queues. -/
-def qAll (s : State) : List Nat := s.queues.toList.flatten
+/-- One part of a flattened list loses its front (stage S). -/
+theorem perm_set_cons (t : Nat) : ∀ (M : List (List Nat)) (i : Nat) (x y : List Nat),
+    M[i]? = some x → x.Perm (t :: y) → M.flatten.Perm (t :: (M.set i y).flatten)
+  | [], _, _, _, h, _ => by simp at h
+  | z :: M, 0, x, y, h, hp => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp only [List.flatten_cons, List.set_cons_zero]
+    exact hp.append_right _
+  | z :: M, i + 1, x, y, h, hp => by
+    simp only [List.getElem?_cons_succ] at h
+    simp only [List.flatten_cons, List.set_cons_succ]
+    exact (List.Perm.append_left z (perm_set_cons t M i x y h hp)).trans List.perm_middle
 
-theorem mem_qAll {s : State} {x : Nat} :
-    x ∈ qAll s ↔ ∃ (w : Nat) (q : List Nat), s.queues[w]? = some q ∧ x ∈ q := by
-  unfold qAll
+/-- The entries of the run queues of the simulations (stage S). -/
+def simQ (ss : Array SimSt) : List Nat := (ss.toList.map fun sm => sm.queues.toList.flatten).flatten
+
+/-- The entries of all run queues: the global queues, then the queues of each
+simulation (stage S). -/
+def qAll (s : State) : List Nat := s.queues.toList.flatten ++ simQ s.sims
+
+theorem mem_flat_queues {qs : Array (List Nat)} {x : Nat} :
+    x ∈ qs.toList.flatten ↔ ∃ (w : Nat) (q : List Nat), qs[w]? = some q ∧ x ∈ q := by
   simp only [List.mem_flatten, Array.mem_toList_iff]
   constructor
   · rintro ⟨q, hq, hx⟩
@@ -236,6 +253,82 @@ theorem mem_qAll {s : State} {x : Nat} :
     exact ⟨w, q, by rw [Array.getElem?_eq_getElem hw, e], hx⟩
   · rintro ⟨w, q, hq, hx⟩
     exact ⟨q, Array.mem_of_getElem? hq, hx⟩
+
+theorem mem_simQ {ss : Array SimSt} {x : Nat} :
+    x ∈ simQ ss ↔ ∃ (si : Nat) (sm : SimSt) (w : Nat) (q : List Nat), ss[si]? = some sm ∧
+      sm.queues[w]? = some q ∧ x ∈ q := by
+  unfold simQ
+  simp only [List.mem_flatten, List.mem_map, Array.mem_toList_iff]
+  constructor
+  · rintro ⟨_, ⟨sm, hsm, rfl⟩, hx⟩
+    obtain ⟨si, hsi, e⟩ := Array.getElem_of_mem hsm
+    obtain ⟨w, q, hq, hx⟩ := mem_flat_queues.mp hx
+    exact ⟨si, sm, w, q, by rw [Array.getElem?_eq_getElem hsi, e], hq, hx⟩
+  · rintro ⟨si, sm, w, q, hsm, hq, hx⟩
+    exact ⟨_, ⟨sm, Array.mem_of_getElem? hsm, rfl⟩, mem_flat_queues.mpr ⟨w, q, hq, hx⟩⟩
+
+theorem mem_qAll {s : State} {x : Nat} :
+    x ∈ qAll s ↔ (∃ (w : Nat) (q : List Nat), s.queues[w]? = some q ∧ x ∈ q) ∨
+      ∃ (si : Nat) (sm : SimSt) (w : Nat) (q : List Nat), s.sims[si]? = some sm ∧
+        sm.queues[w]? = some q ∧ x ∈ q := by
+  unfold qAll
+  rw [List.mem_append, mem_flat_queues, mem_simQ]
+
+/-- `qAll` depends only on the queues (stage S). -/
+theorem qAll_congr {s s' : State} (hq : s'.queues = s.queues)
+    (hsm : s'.sims.map (·.queues) = s.sims.map (·.queues)) : qAll s' = qAll s := by
+  unfold qAll simQ
+  rw [hq]
+  congr 2
+  have := congrArg Array.toList hsm
+  simp only [Array.toList_map] at this
+  have e : ∀ ss : Array SimSt, ss.toList.map (fun sm => sm.queues.toList.flatten) =
+      (ss.toList.map (·.queues)).map fun qs => qs.toList.flatten := fun ss => by
+    simp [List.map_map]
+  rw [e, e, this]
+
+/-- Each simulation has a queue (stage S): `enqueue` puts a task of a simulation in one
+of its queues. -/
+def SimsOk (ss : Array SimSt) : Prop := ∀ sm ∈ ss, 0 < sm.queues.size
+
+theorem simsOk_nil : SimsOk #[] := fun _ hm => by cases hm; contradiction
+
+/-- The state of the simulations after a pick: one record changes (stage S). -/
+theorem pick_sims_eq (ss : Array SimSt) (si : Nat) (sm : SimSt) (w : Nat) (r2 : UInt64) :
+    ((ss.set! si { sm with sched := r2 }).modify si fun sm =>
+      { sm with queues := sm.queues.modify w List.tail }) =
+      ss.set! si { sm with sched := r2, queues := sm.queues.modify w List.tail } := by
+  apply Array.ext
+  · simp
+  · intro k h1 h2
+    simp only [Array.set!_eq_setIfInBounds, Array.getElem_modify]
+    by_cases hk : si = k
+    · subst hk; simp
+    · rw [Array.getElem_setIfInBounds, Array.getElem_setIfInBounds] <;> simp_all
+
+theorem simsOk_set {ss : Array SimSt} (h : SimsOk ss) (i : Nat) (a : SimSt)
+    (ha : 0 < a.queues.size) : SimsOk (ss.set! i a) := fun x hx => by
+  obtain ⟨k, hk, e⟩ := Array.getElem_of_mem hx
+  simp only [Array.set!_eq_setIfInBounds] at hk e
+  rw [Array.getElem_setIfInBounds] at e
+  · split at e
+    · subst e; exact ha
+    · rw [← e]; exact h _ (Array.getElem_mem _)
+  · simpa using hk
+
+/-- The pick of the front of a queue of a simulation (stage S). -/
+theorem simQ_pick (ss : Array SimSt) (si : Nat) (sm : SimSt) (w t : Nat) (q : List Nat) (r2 : UInt64)
+    (hsm : ss[si]? = some sm) (hq : sm.queues[w]? = some (t :: q)) :
+    (simQ ss).Perm (t :: simQ ((ss.set! si { sm with sched := r2 }).modify si fun sm =>
+      { sm with queues := sm.queues.modify w List.tail })) := by
+  rw [pick_sims_eq]
+  unfold simQ
+  simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
+  refine perm_set_cons t _ si (sm.queues.toList.flatten) _ ?_ ?_
+  · rw [List.getElem?_map, Array.getElem?_toList, hsm]; rfl
+  · simp only [Array.toList_modify]
+    exact perm_modify_tail t q _ w (by rw [Array.getElem?_toList]; exact hq)
+
 
 /-- The run queues: each entry is a ready task, no task is in them twice, and each ready
 task is in them. -/
@@ -358,7 +451,7 @@ task has the invariant of its state. -/
 structure SchedN (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop where
   cur : s.cur < s.tasks.size
-  sims : s.sims = #[]
+  sims : SimsOk s.sims
   qsize : 0 < s.queues.size
   nf : NoFresh s
   sep : Sep s
@@ -376,7 +469,7 @@ structure SchedN (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId →
 structure SchedN0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop where
   cur : s.cur < s.tasks.size
-  sims : s.sims = #[]
+  sims : SimsOk s.sims
   qsize : 0 < s.queues.size
   nf : NoFresh s
   sep : Sep s
@@ -401,7 +494,7 @@ def wokeTask (v : Val) (x : Weft.Sem.Task) : Weft.Sem.Task :=
 theorem run_wake (s : State) (j : Nat) (t : Weft.Sem.Task) (v : Val) (ht : s.tasks[j]? = some t)
     (hst : t.st = .blocked) (hsim : t.sim = none) (hc : simIn (StackOf s j) = none) :
     StateT.run (ExceptT.run (wake j (some v))) s =
-      (.ok (), enqState { s with tasks := s.tasks.modify j (wokeTask v) } j (wokeTask v t)) := by
+      (.ok (), enqG { s with tasks := s.tasks.modify j (wokeTask v) } j (wokeTask v t)) := by
   have hb : (t.st != TState.blocked) = false := by rw [hst]; rfl
   unfold wake taskOf setTask
   simp only [run_bind, run_get, ht, run_pure, hb, Bool.false_eq_true, ↓reduceIte, run_modify]
@@ -664,31 +757,33 @@ theorem rootOf_tasks {s s' : State} (hc : s'.cur = s.cur)
     RootOf s' = RootOf s := by
   unfold RootOf; rw [hc, ht]
 
-theorem enqState_seq (s : State) (j : Nat) (t : Weft.Sem.Task) : SchedEq s (enqState s j t) :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [enqState],
+theorem enqState_seq (s : State) (j : Nat) (t : Weft.Sem.Task) : SchedEq s (enqG s j t) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [enqG],
     stackOf_tasks rfl rfl (tf_modify _ _ _ fun _ => rfl), rfl,
       .inl (rootOf_tasks rfl (tf_modify _ _ _ fun _ => rfl)), ts_modify _ _ _ fun _ => rfl, rfl⟩
 
 theorem enqState_task (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
-    (enqState s j t).tasks[k]? =
+    (enqG s j t).tasks[k]? =
       (s.tasks[k]?).map fun x => if j = k then { x with worker := t.worker % max s.queues.size 1 } else x := by
-  simp only [enqState, Array.getElem?_modify]
+  simp only [enqG, Array.getElem?_modify]
   split
   · rfl
   · cases s.tasks[k]? <;> simp_all
 
 theorem qAll_enq (s : State) (j : Nat) (t : Weft.Sem.Task) (hq : 0 < s.queues.size) :
-    (qAll (enqState s j t)).Perm (qAll s ++ [j]) := by
+    (qAll (enqG s j t)).Perm (qAll s ++ [j]) := by
   have hw : t.worker % max s.queues.size 1 < s.queues.toList.length := by
     simp only [Array.length_toList]
     exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by omega)) (by omega)
-  unfold qAll enqState
+  unfold qAll enqG
   simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, Array.getD_eq_getD_getElem?]
   have e : (s.queues[t.worker % max s.queues.size 1]?).getD [] =
       s.queues.toList[t.worker % max s.queues.size 1] := by
     rw [Array.getElem?_eq_getElem (by simpa using hw)]; simp
   rw [e]
-  exact perm_set_append j _ _ hw
+  refine ((perm_set_append j _ _ hw).append_right _).trans ?_
+  rw [List.append_assoc, List.append_assoc]
+  exact List.Perm.append_left _ List.perm_append_comm
 
 /-- The frames of a stack that waits for the result of `sleep` are code frames. -/
 theorem sleep_code0 {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -699,7 +794,7 @@ theorem sleep_code0 {env : Env} {tys : Tys} {B : BodyId → Prop}
 /-- The state of task `j` after its timer woke it. -/
 abbrev wokeState' (s : State) (rest : List ((Nat × Nat) × Timer)) (j : Nat) (t : Weft.Sem.Task) :
     State :=
-  enqState { s with timers := rest, tasks := s.tasks.modify j (wokeTask .unit) } j (wokeTask .unit t)
+  enqG { s with timers := rest, tasks := s.tasks.modify j (wokeTask .unit) } j (wokeTask .unit t)
 
 theorem wokeState'_task (s : State) (rest : List ((Nat × Nat) × Timer)) (j : Nat)
     (t : Weft.Sem.Task) (ht : s.tasks[j]? = some t) (k : Nat) :
@@ -795,7 +890,7 @@ theorem sched_wake {env : Env} {tys : Tys} {B : BodyId → Prop}
         refine ⟨{ wokeTask .unit t with worker := (wokeTask .unit t).worker % max s.queues.size 1 }, by rw [hT]; simp, fun e => ?_⟩
         simp [wokeTask] at e
       · exact ⟨tc, by rw [hT]; simp [ej, htc], id⟩
-  refine ⟨⟨e.cur ▸ e.size ▸ hS.cur, hS.sims, by simpa [enqState] using hS.qsize,
+  refine ⟨⟨e.cur ▸ e.size ▸ hS.cur, hS.sims, by simpa [enqG] using hS.qsize,
     noFresh_seq hS.nf e, e.sep hS.sep, e.ownF hS.own, by rw [e.kept, e.heap]; exact hS.ksz,
     fun k hk => ?_, ⟨fun x hx => ?_, ?_, fun k t' hk ht' => ?_⟩, ⟨hw, fun k t' hk ht' hsk => ?_,
       hfr⟩, fun x sc e => hS.scopes x sc e, hhd⟩, fun hsr k t' hk hr => ?_⟩
@@ -838,8 +933,8 @@ theorem SchedN.congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (htm : TmInv s') (hsm : s'.sims = s.sims) (_hx : s'.expired = s.expired)
     (hsc : s'.scopes = s.scopes) :
     SchedN env tys B ann s' := by
-  have hqa : qAll s' = qAll s := by unfold qAll; rw [hq]
-  refine ⟨e.cur ▸ e.size ▸ hS.cur, hsm.trans hS.sims, hq ▸ hS.qsize,
+  have hqa : qAll s' = qAll s := qAll_congr hq (by rw [hsm])
+  refine ⟨e.cur ▸ e.size ▸ hS.cur, hsm ▸ hS.sims, hq ▸ hS.qsize,
     noFresh_seq hS.nf e, e.sep hS.sep, e.ownF hS.own, by rw [e.kept, e.heap]; exact hS.ksz,
     fun k hk => taskInv_rec (hS.task k (e.size ▸ hk)) (e.view hS.cur k) fun t1 h1 =>
       ⟨t1, by rw [ht]; exact h1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
@@ -967,39 +1062,89 @@ theorem tv_rec (S : State) (j k : Nat) (t : Weft.Sem.Task) (h : S.tasks[k]? = so
     · exact ⟨{ t with frames := S.frames }, by rw [h]; rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
     · exact ⟨t, h, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
-/-- `pick` with no simulation: no task when the queues are empty, or the front of a
-queue. -/
-theorem pick_safe (s : State) (hsims : s.sims = #[]) :
-    Safe pick s fun r s' => (r = none ∧ candidates s.queues = [] ∧ s' = s) ∨
-      ∃ w t q, r = some (none, w, t) ∧ s.queues[w]? = some (t :: q) ∧
-        s' = { s with sched := (below s.sched (candidates s.queues).length).1 } := by
+/-- `pick` (stage S): no task when no queue has one, the front of a global queue, or the
+front of a queue of a simulation. -/
+theorem pick_safe (s : State) :
+    Safe pick s fun r s' =>
+      (r = none ∧ candidates s.queues = [] ∧
+        (∀ (si : Nat) (sm : SimSt), s.sims[si]? = some sm → candidates sm.queues = []) ∧ s' = s) ∨
+      (∃ w t q, r = some (none, w, t) ∧ s.queues[w]? = some (t :: q) ∧
+        ∃ r1 : UInt64, s' = { s with sched := r1 }) ∨
+      ∃ si sm w t q, r = some (some si, w, t) ∧ s.sims[si]? = some sm ∧
+        sm.queues[w]? = some (t :: q) ∧
+        ∃ r1 r2 : UInt64, s' = { s with sched := r1, sims := s.sims.set! si { sm with sched := r2 } } := by
   unfold pick
-  simp only [Safe, run_bind, run_get, hsims, List.size_toArray, List.length_nil,
-    List.range_zero, List.filter_nil, Nat.add_zero]
-  by_cases hne : candidates s.queues = []
-  · simp only [hne, List.length_nil, beq_self_eq_true, ↓reduceIte, run_pure]
-    simp
-  have hpos : 0 < (candidates s.queues).length := List.length_pos_iff.mpr hne
+  simp only [Safe, run_bind, run_get]
+  generalize hS : (List.range s.sims.size).filter (fun si =>
+    !(candidates ((s.sims[si]?.map (·.queues)).getD #[])).isEmpty) = L
+  by_cases h0 : (candidates s.queues).length + L.length = 0
+  · have hc : candidates s.queues = [] := List.eq_nil_of_length_eq_zero (by omega)
+    have hL : L = [] := List.eq_nil_of_length_eq_zero (by omega)
+    simp only [h0, beq_self_eq_true, ↓reduceIte, run_pure]
+    refine .inl ⟨by trivial, hc, fun si sm hsm => ?_, by trivial⟩
+    have hsi : si < s.sims.size := lt_of_getElem? hsm
+    have hn : si ∉ L := by rw [hL]; simp
+    cases hce : candidates sm.queues with
+    | nil => rfl
+    | cons p ps =>
+      exfalso; apply hn; rw [← hS]
+      simp only [List.mem_filter, List.mem_range, hsi, hsm, hce, true_and, Option.map_some,
+        Option.getD_some, List.isEmpty_cons, Bool.not_false]
+  have hpos : 0 < (candidates s.queues).length + L.length := Nat.pos_of_ne_zero h0
   have hlt := below_lt s.sched _ hpos
-  have h0 : ((candidates s.queues).length == 0) = false := by simp; omega
-  obtain ⟨p, hp⟩ : ∃ p, (candidates s.queues)[(below s.sched (candidates s.queues).length).2]? =
-      some p := ⟨_, List.getElem?_eq_getElem hlt⟩
-  obtain ⟨q', hq', hh⟩ := mem_candidates s.queues p (List.mem_of_getElem? hp)
-  obtain ⟨w', t'⟩ := p
-  simp only [h0, Bool.false_eq_true, ↓reduceIte, run_bind, run_modify, hp, run_pure]
-  cases q' with
-  | nil => cases hh
-  | cons x q =>
-    simp only [List.head?_cons, Option.some.injEq] at hh
-    subst hh
-    exact .inr ⟨w', x, q, rfl, hq', by rw [hsims]⟩
+  have hb : ((candidates s.queues).length + L.length == 0) = false := beq_false_of_ne h0
+  simp only [hb, Bool.false_eq_true, ↓reduceIte]
+  generalize hi : below s.sched ((candidates s.queues).length + L.length) = bi at hlt
+  obtain ⟨r1, i⟩ := bi
+  dsimp only at hlt ⊢
+  cases hci : (candidates s.queues)[i]? with
+  | some p =>
+    obtain ⟨w', t'⟩ := p
+    obtain ⟨q', hq', hh⟩ := mem_candidates s.queues (w', t') (List.mem_of_getElem? hci)
+    cases q' with
+    | nil => cases hh
+    | cons x q =>
+      simp only [List.head?_cons, Option.some.injEq] at hh
+      subst hh
+      exact .inr (.inl ⟨w', x, q, rfl, hq', r1, rfl⟩)
+  | none =>
+    have hge : (candidates s.queues).length ≤ i := by
+      rcases Nat.lt_or_ge i (candidates s.queues).length with h | h
+      · rw [List.getElem?_eq_getElem h] at hci; cases hci
+      · exact h
+    have hiL : i - (candidates s.queues).length < L.length := by omega
+    obtain ⟨si, hsi⟩ : ∃ si, L[i - (candidates s.queues).length]? = some si :=
+      ⟨_, List.getElem?_eq_getElem hiL⟩
+    have hmem : si ∈ L := List.mem_of_getElem? hsi
+    rw [← hS] at hmem
+    simp only [List.mem_filter, List.mem_range] at hmem
+    obtain ⟨hsz, hne⟩ := hmem
+    obtain ⟨sm, hsm⟩ : ∃ sm, s.sims[si]? = some sm := ⟨_, Array.getElem?_eq_getElem hsz⟩
+    simp only [hsm, Option.map_some, Option.getD_some, Bool.not_eq_true',
+      List.isEmpty_eq_false_iff] at hne
+    simp only [hsi, run_bind, run_get, hsm, run_modify]
+    have hpos2 : 0 < (candidates sm.queues).length := List.length_pos_iff.mpr hne
+    have hlt2 := below_lt sm.sched _ hpos2
+    generalize hj : below sm.sched (candidates sm.queues).length = bj at hlt2
+    obtain ⟨r2, j⟩ := bj
+    dsimp only at hlt2 ⊢
+    obtain ⟨p, hp⟩ : ∃ p, (candidates sm.queues)[j]? = some p := ⟨_, List.getElem?_eq_getElem hlt2⟩
+    obtain ⟨w', t'⟩ := p
+    simp only [hp, run_pure]
+    obtain ⟨q', hq', hh⟩ := mem_candidates sm.queues (w', t') (List.mem_of_getElem? hp)
+    cases q' with
+    | nil => cases hh
+    | cons x q =>
+      simp only [List.head?_cons, Option.some.injEq] at hh
+      subst hh
+      exact .inr (.inr ⟨si, sm, w', x, q, rfl, hsm, hq', r1, r2, rfl⟩)
 
 /-- The scheduler facts while task `s.cur` runs a quantum (M10 part 2), all but its
 stack: the other tasks have their invariants. -/
 structure RunBase (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop where
   cur : s.cur < s.tasks.size
-  sims : s.sims = #[]
+  sims : SimsOk s.sims
   qsize : 0 < s.queues.size
   sep : Sep s
   oth : Others s
@@ -1045,14 +1190,14 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hwk : t.wake = none) (hst : t.st = .running)
     (hkk : (StackInv0 env tys B ann s ∧ NoFresh s ∧ PreMoveS env tys s) ∨ UnwT env tys B s ∨
       UnwTH env tys B ann s) :
-    SchedN env tys B ann (enqState { s with tasks := s.tasks.modify s.cur readyTask } s.cur
+    SchedN env tys B ann (enqG { s with tasks := s.tasks.modify s.cur readyTask } s.cur
       (readyTask t)) := by
   have hnf : NoFresh s := by
     rcases hkk with ⟨-, h, -⟩ | ⟨_, _, hU, -⟩ | ⟨_, _, _, hU, -⟩
     · exact h
     · exact unwInvR_nf hU
     · exact unwInvR_nf hU
-  let R := enqState { s with tasks := s.tasks.modify s.cur readyTask } s.cur (readyTask t)
+  let R := enqG { s with tasks := s.tasks.modify s.cur readyTask } s.cur (readyTask t)
   have e : SchedEq s R :=
     SchedEq.trans (s2 := { s with tasks := s.tasks.modify s.cur readyTask })
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp, stackOf_tasks rfl rfl (tf_modify _ _ _ fun _ => rfl), rfl,
@@ -1062,7 +1207,7 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
       some { readyTask t with worker := (readyTask t).worker % max s.queues.size 1 }
       else s.tasks[k]? := by
     intro k
-    show (enqState _ _ _).tasks[k]? = _
+    show (enqG _ _ _).tasks[k]? = _
     rw [enqState_task]
     simp only [Array.getElem?_modify]
     split
@@ -1075,7 +1220,7 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hq1 : qAll { s with tasks := s.tasks.modify s.cur readyTask } = qAll s := rfl
   rw [hq1] at hP
   have hown := stackInv_own hR.stk
-  refine ⟨e.cur ▸ e.size ▸ hR.cur, hR.sims, by simpa [R, enqState] using hR.qsize,
+  refine ⟨e.cur ▸ e.size ▸ hR.cur, hR.sims, by simpa [R, enqG] using hR.qsize,
     noFresh_seq hnf e, e.sep hR.sep, e.ownF (stackInv_ownF hR.stk), by rw [e.kept, e.heap]; exact hown.2,
     fun k hk => ?_, ⟨fun x hx => ?_, ?_, fun k t' hk ht' => ?_⟩, ?_,
     fun x sc e => hR.scopes x sc e, ?_⟩
@@ -1102,7 +1247,7 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
       · exact ⟨tc, by simp [ej, htc], id⟩
   · by_cases ejk : s.cur = k
     · subst ejk
-      have hv : TaskView R s.cur = R := by simp [TaskView, R, enqState]
+      have hv : TaskView R s.cur = R := by simp [TaskView, R, enqG]
       refine ⟨{ readyTask t with worker := (readyTask t).worker % max s.queues.size 1 },
         by rw [hT]; simp, hok, ?_⟩
       rcases hkk with ⟨h0, -, hpm⟩ | hU | hU
@@ -1140,8 +1285,8 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact List.mem_append_left _ (hR.q.cover k t' hk ht')
 
 theorem QInv.congr {s s' : State} (h : QInv s) (ht : s'.tasks = s.tasks)
-    (hq : s'.queues = s.queues) : QInv s' := by
-  have hqa : qAll s' = qAll s := by unfold qAll; rw [hq]
+    (hq : s'.queues = s.queues) (hsm : s'.sims = s.sims) : QInv s' := by
+  have hqa : qAll s' = qAll s := qAll_congr hq (by rw [hsm])
   exact ⟨fun x hx => by rw [ht]; exact h.ready x (hqa ▸ hx), hqa ▸ h.nodup,
     fun k t hk hr => hqa ▸ h.cover k t (ht ▸ hk) hr⟩
 
@@ -1162,7 +1307,7 @@ theorem RunInv.ticked {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact ⟨⟨h.cur, h.sims, h.qsize, e.sep h.sep, h.oth,
     fun j hj hjc => taskInv_rec (h.task j hj hjc) (e.view h.cur j) fun t1 h1 =>
       ⟨t1, h1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
-    h.q.congr rfl rfl, h.tm.congr rfl rfl, h.scopes, WaitHeld.congr h.held rfl rfl, t, ht, hok, hsus,
+    h.q.congr rfl rfl rfl, h.tm.congr rfl rfl, h.scopes, WaitHeld.congr h.held rfl rfl, t, ht, hok, hsus,
     hwk, hst⟩,
     stackInv_congr h.stk rfl rfl rfl rfl, .inl rfl⟩
 
@@ -1231,7 +1376,7 @@ theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
       hbg.2.2.1, hO',
     fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
       (by rw [htk]) hOK hbg hmf h.sep.2.2 hown hks,
-    h.q.congr htk hq, hsd.tm h.tm, ScopesUp.ok hsd.scopes (Nat.le_of_eq (by rw [htk])) h.scopes,
+    h.q.congr htk hq hsm, hsd.tm h.tm, ScopesUp.ok hsd.scopes (Nat.le_of_eq (by rw [htk])) h.scopes,
     WaitHeld.mono h.held (fun x sc e => scopesUp_get hsd.scopes e)
       (fun _ t' _ hi hb hw _ => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
     t, by rw [htk, hcur]; exact ht, hok, hsus, hwk, hst⟩
@@ -1309,7 +1454,7 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcq : s.cur ∉ qAll s := fun hm => by
     obtain ⟨t1, ht1, hr⟩ := h.q.ready _ hm
     rw [ht] at ht1; cases ht1; rw [hst] at hr; cases hr
-  have hqa : qAll s' = qAll s := by unfold qAll; rw [hq]
+  have hqa : qAll s' = qAll s := qAll_congr hq (by rw [hsm])
   have hnu' : ∀ w ∈ s'.frames, isUnwind w = false := by rw [hfr]; intro w hw; cases hw
   have hmf0 : MarkFrom s s' :=
     markFrom_of (fun x th h => by rw [hfr, hnf.frames] at h; cases h) (fun x hx => .inl (hex ▸ hx))
@@ -1365,8 +1510,8 @@ theorem WakeRun.transport {X Y : State} {L : List Nat} (h : WakeRun X L Y) (X' :
   | skip t h1 h2 _ ih => exact .skip t (ht ▸ h1) h2 (ih X' ht hq)
   | @wake X0 Y0 j L t h1 h2 _ ih =>
     refine .wake t (ht ▸ h1) h2 ?_
-    have := ih (enqState { X' with tasks := X'.tasks.modify j wokeTaskN } j (wokeTaskN t))
-      (by simp [enqState, ht, hq]) (by simp [enqState, ht, hq])
+    have := ih (enqG { X' with tasks := X'.tasks.modify j wokeTaskN } j (wokeTaskN t))
+      (by simp [enqG, ht, hq]) (by simp [enqG, ht, hq])
     exact this
 
 /-- The wake of a task that waits for a scope keeps `SchedN0`: the task is ready. -/
@@ -1374,7 +1519,7 @@ theorem wake_sched0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (hS : SchedN0 env tys B ann s) (j : Nat)
     (t : Weft.Sem.Task) (ht : s.tasks[j]? = some t) (hst : t.st = .blocked)
     (hsl : t.wait ≠ some .sleep ∨ WokeVal (TaskView s j) none) :
-    SchedN0 env tys B ann (enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) := by
+    SchedN0 env tys B ann (enqG { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) := by
   obtain ⟨t0, ht0, hok, hst0⟩ := hS.task j (lt_of_getElem? ht)
   rw [ht] at ht0; cases ht0
   have hw5 : t.wake = none ∧ ((StackInv0 env tys B ann (TaskView s j) ∧
@@ -1392,7 +1537,7 @@ theorem wake_sched0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact ⟨h4, .inl ⟨h5, h6, h7⟩⟩
     · rw [hst] at h1; cases h1
     · rw [hst] at h1; cases h1
-  let R := enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)
+  let R := enqG { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)
   have e : SchedEq s R :=
     SchedEq.trans (s2 := { s with tasks := s.tasks.modify j wokeTaskN })
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp, stackOf_tasks rfl rfl (tf_modify _ _ _ fun _ => rfl), rfl,
@@ -1402,7 +1547,7 @@ theorem wake_sched0 {env : Env} {tys : Tys} {B : BodyId → Prop}
       some { wokeTaskN t with worker := (wokeTaskN t).worker % max s.queues.size 1 }
       else s.tasks[k]? := by
     intro k
-    show (enqState _ _ _).tasks[k]? = _
+    show (enqG _ _ _).tasks[k]? = _
     rw [wake_tasks]
     split
     · rename_i e; subst e; simp [ht]
@@ -1413,7 +1558,7 @@ theorem wake_sched0 {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hP := qAll_enq { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t) hS.qsize
   have hq1 : qAll { s with tasks := s.tasks.modify j wokeTaskN } = qAll s := rfl
   rw [hq1] at hP
-  refine ⟨e.cur ▸ e.size ▸ hS.cur, hS.sims, by simpa [R, enqState] using hS.qsize,
+  refine ⟨e.cur ▸ e.size ▸ hS.cur, hS.sims, by simpa [R, enqG] using hS.qsize,
     noFresh_seq hS.nf e, e.sep hS.sep, e.ownF hS.own, by rw [e.kept, e.heap]; exact hS.ksz,
     fun k hk => ?_, ⟨fun x hx => ?_, ?_, fun k t' hk ht' => ?_⟩, ?_, fun x sc e => hS.scopes x sc e⟩
   · by_cases ejk : j = k
@@ -1479,7 +1624,7 @@ a run queue, and it keeps its wake value. -/
 theorem run_wakeN (s : State) (j : Nat) (t : Weft.Sem.Task) (ht : s.tasks[j]? = some t)
     (hb : t.st = .blocked) (hsim : t.sim = none) (hc : simIn (StackOf s j) = none) :
     StateT.run (ExceptT.run (wake j none)) s =
-      (.ok (), enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) := by
+      (.ok (), enqG { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) := by
   have hb' : (t.st != TState.blocked) = false := by rw [hb]; rfl
   unfold wake taskOf setTask
   simp only [run_bind, run_get, ht, run_pure, hb', Bool.false_eq_true, ↓reduceIte, run_modify]
@@ -1706,7 +1851,7 @@ theorem wakeRun_blocked {X Y : State} {L : List Nat} (hW : WakeRun X L Y) :
           rcases List.mem_cons.mp hm with e' | hm
           · exact e e'.symm
           · exact hn hm
-    · have hc1 : (enqState { X0 with tasks := X0.tasks.modify j wokeTaskN } j (wokeTaskN t)).tasks[c]? =
+    · have hc1 : (enqG { X0 with tasks := X0.tasks.modify j wokeTaskN } j (wokeTaskN t)).tasks[c]? =
           some (if j = c then wokeW X0 t tc else tc) := by
         rw [wake_tasks, hc]; rfl
       obtain ⟨tc', h3, h4⟩ := ih.2 c _ hc1
@@ -1844,8 +1989,8 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨t1, ht1, hr⟩ := h.q.ready _ hm
     rw [ht] at ht1; cases ht1; rw [hst] at hr; cases hr
   have hqa : qAll (sleptState W t.waitSeq ms) = qAll s := by
-    show W.queues.toList.flatten = _; rw [hq]; rfl
-  refine ⟨⟨e.cur ▸ e.size ▸ hcW, hsm.trans h.sims, hq ▸ h.qsize,
+    exact qAll_congr hq (by rw [show (sleptState W t.waitSeq ms).sims = W.sims from rfl, hsm])
+  refine ⟨⟨e.cur ▸ e.size ▸ hcW, hsm ▸ h.sims, hq ▸ h.qsize,
     noFresh_seq hnfW e, e.sep hsepW, e.ownF (OwnInvF.of_own' hown.1 hflW), by rw [e.kept, e.heap]; exact hown.2,
     fun j hj => ?_, ⟨fun x hx => ?_, hqa ▸ h.q.nodup, fun k t' hk hr => ?_⟩,
     ⟨fun x hx => ?_, fun k t' hk hb _ => ?_, fun k0 j' seq v hm => ?_⟩,
@@ -2284,8 +2429,8 @@ theorem RecMap.back {s s' : State} {g : Nat → Weft.Sem.Task → Weft.Sem.Task}
   | some u => rw [hu] at hk; cases hk; exact ⟨u, rfl, rfl⟩
 
 theorem QInv.map {s s' : State} {g : Nat → Weft.Sem.Task → Weft.Sem.Task} (h : QInv s)
-    (hm : RecMap s s' g) (hq : s'.queues = s.queues) : QInv s' := by
-  have hqa : qAll s' = qAll s := by unfold qAll; rw [hq]
+    (hm : RecMap s s' g) (hq : s'.queues = s.queues) (hsm : s'.sims = s.sims) : QInv s' := by
+  have hqa : qAll s' = qAll s := qAll_congr hq (by rw [hsm])
   refine ⟨fun y hy => ?_, hqa ▸ h.nodup, fun k t' hk hr => ?_⟩
   · obtain ⟨u, hu, hr⟩ := h.ready y (hqa ▸ hy)
     exact ⟨g y u, by rw [hm.get, hu]; rfl, (hm.st y u).trans hr⟩
@@ -2339,7 +2484,7 @@ theorem runInv_join {env : Env} {tys : Tys} {B : BodyId → Prop}
     unfold Others at hO ⊢
     rw [e.taskFrames]; exact hO
   refine ⟨⟨e.cur ▸ e.size ▸ hR.cur, hR.sims, hR.qsize, e.sep hR.sep, hO,
-    fun j hj hjc => ?_, hR.q.map hm rfl, hR.tm.map hm rfl, hR.scopes, hR.held.map hm rfl,
+    fun j hj hjc => ?_, hR.q.map hm rfl rfl, hR.tm.map hm rfl, hR.scopes, hR.held.map hm rfl,
     u, hu', hok, hsus, hwk, hst⟩, .inl ⟨stackInv0_seq h0 e, noFresh_seq hnf e⟩, ?_⟩
   · by_cases ejt : j = t
     · subst ejt
@@ -2571,7 +2716,7 @@ structure Popped (S P : State) (c : Nat) : Prop where
   seq : SchedEq S P
   tasks : P.tasks = S.tasks
   timers : P.timers = S.timers
-  sims : P.sims = S.sims
+  sims : SimsOk P.sims
   expired : P.expired = S.expired
   qsize : P.queues.size = S.queues.size
   perm : (qAll S).Perm (c :: qAll P)
@@ -2620,11 +2765,11 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     hS.nf k r (by rw [← hp.seq.conts, ← tv_conts P c, ← e.conts]; exact hk)
   have hsep : Sep X := sep_of hS.sep (SchedN.lt hS) hstk (by rw [e.heap, tv_heap, hp.seq.heap])
     (Nat.le_of_eq (by rw [e.nextId, tv_nextId, hp.seq.nextId])) hnf.frames
-  have hqa : qAll X = qAll P := by unfold qAll; rw [hq]
+  have hqa : qAll X = qAll P := qAll_congr hq (by rw [hsm])
   have hnd := List.nodup_cons.mp (hp.perm.nodup_iff.mp hS.q.nodup)
   have hcrun : ∀ t', X.tasks[c]? = some t' → t'.st = .running := by
     intro t' h'; rw [ht] at h'; cases h'; exact hst
-  refine ⟨⟨hcl, hsm.trans (hp.sims.trans hS.sims),
+  refine ⟨⟨hcl, hsm ▸ hp.sims,
     by rw [hq, hp.qsize]; exact hS.qsize, hsep, hsep.others hnf.frames,
     fun j hj hjc => ?_, ⟨fun x hx => ?_, hqa ▸ hnd.2, fun j t' hj hr => ?_⟩,
     ?_, fun x sc e => hS.scopes x sc (hp.scopes ▸ hsc ▸ e), ?_, t, by rw [hcX]; exact ht, hok, hsus,
@@ -2896,10 +3041,13 @@ a timer can wake a task. -/
 theorem SchedN.live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (hS : SchedN env tys B ann s)
     (t : Weft.Sem.Task) (ht : s.tasks[0]? = some t) (hd : t.st ≠ .done)
-    (hc : candidates s.queues = []) (htm : s.timers = []) : False := by
+    (hc : candidates s.queues = [])
+    (hcs : ∀ (si : Nat) (sm : SimSt), s.sims[si]? = some sm → candidates sm.queues = [])
+    (htm : s.timers = []) : False := by
   have hq : ∀ x ∈ qAll s, False := fun x hx => by
-    obtain ⟨w, q, hq, hx⟩ := mem_qAll.mp hx
-    exact candidates_ne s.queues w q hq x hx hc
+    rcases mem_qAll.mp hx with ⟨w, q, hq, hx⟩ | ⟨si, sm, w, q, hsm, hq, hx⟩
+    · exact candidates_ne s.queues w q hq x hx hc
+    · exact candidates_ne sm.queues w q hq x hx (hcs si sm hsm)
   -- The task of the largest number that is not done: it does not wait for a scope, since
   -- the children of a scope have larger numbers than its owner.
   have key : ∀ (n j : Nat) (t : Weft.Sem.Task), s.tasks.size - j ≤ n → s.tasks[j]? = some t →
@@ -2952,28 +3100,44 @@ theorem schedRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hs1]
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte]
-    refine safe_bind _ _ S _ _ (pick_safe S hS.sims) ?_
-    rintro r s2 (⟨hr0, hc, hs2⟩ | ⟨w, t, q, hr0, hq, hs2⟩) <;> subst hr0 <;> rw [hs2]
+    refine safe_bind _ _ S _ _ (pick_safe S) ?_
+    rintro r s2 (⟨hr0, hc, hcs, hs2⟩ | ⟨w, t, q, hr0, hq, r1, hs2⟩ |
+      ⟨si, sm, w, t, q, hr0, hsm, hq, r1, r2, hs2⟩) <;> subst hr0 <;> rw [hs2]
     · have hsr : SusRd S := fun k t hk hr => by
-        obtain ⟨w, q, hq, hx⟩ := mem_qAll.mp (hS.q.cover k t hk hr)
-        exact (candidates_ne S.queues w q hq k hx hc).elim
+        rcases mem_qAll.mp (hS.q.cover k t hk hr) with ⟨w, q, hq, hx⟩ | ⟨si, sm, w, q, hsm, hq, hx⟩
+        · exact (candidates_ne S.queues w q hq k hx hc).elim
+        · exact (candidates_ne sm.queues w q hq k hx (hcs si sm hsm)).elim
       refine safe_bind _ _ S _ _ (sched_advance S hS hsr) ?_
       rintro r s3 ⟨h3, hr⟩
       cases r
-      · exact (hS.live t0 ht0 (hb rfl) hc (hr rfl)).elim
+      · exact (hS.live t0 ht0 (hb rfl) hc hcs (hr rfl)).elim
       · exact safe_pure _ _ _ h3
     · dsimp only
-      let P : State := { S with sched := (below S.sched (candidates S.queues).length).1, queues := S.queues.modify w List.tail }
+      let P : State := { S with sched := r1, queues := S.queues.modify w List.tail }
       refine safe_bind _ _ _ _ (fun _ s => s = P) (safe_modify _ _ _ rfl) ?_
       rintro _ s3 hs3
       rw [hs3]
       refine safe_bind _ _ _ _ _ (runQuantumN env tys B ann hP fuel S P t hS ?_)
         fun _ s4 h4 => safe_pure _ _ _ h4
-      refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, .inl rfl, fun _ => rfl, rfl⟩, rfl, rfl, rfl, rfl,
+      refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, .inl rfl, fun _ => rfl, rfl⟩, rfl, rfl, hS.sims, rfl,
         by simp [P], ?_, rfl⟩
       unfold qAll
       simp only [P, Array.toList_modify]
-      exact perm_modify_tail t q S.queues.toList w (by rw [Array.getElem?_toList]; exact hq)
+      exact (perm_modify_tail t q S.queues.toList w (by rw [Array.getElem?_toList]; exact hq)).append_right _
+    · dsimp only
+      let P : State := { S with sched := r1, sims := ((S.sims.set! si { sm with sched := r2 }).modify si
+        (fun sm => { sm with queues := sm.queues.modify w List.tail })) }
+      refine safe_bind _ _ _ _ (fun _ s => s = P) (safe_modify _ _ _ rfl) ?_
+      rintro _ s3 hs3
+      rw [hs3]
+      refine safe_bind _ _ _ _ _ (runQuantumN env tys B ann hP fuel S P t hS ?_)
+        fun _ s4 h4 => safe_pure _ _ _ h4
+      have hpos : 0 < sm.queues.size := hS.sims sm (Array.mem_of_getElem? hsm)
+      refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, .inl rfl, fun _ => rfl, rfl⟩, rfl, rfl,
+        by simp only [P]; rw [pick_sims_eq]; exact simsOk_set hS.sims si _ (by simpa using hpos), rfl,
+        rfl, ?_, rfl⟩
+      unfold qAll
+      exact (List.Perm.append_left _ (simQ_pick S.sims si sm w t q r2 hsm hq)).trans List.perm_middle
   · exact safe_pure _ _ _ hS
 
 /-- The run of the scheduler keeps `SchedN`. -/
@@ -3009,7 +3173,7 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hc, stackOf_cur]; exact simIn_shape (stack_code (.inl ⟨h0, hnf⟩))
   unfold Safe
   rw [run_enqueue S 0 t ht0 hok.2.2.2.1 hsim]
-  show SchedN env tys B ann (enqState S 0 t)
+  show SchedN env tys B ann (enqG S 0 t)
   have e := enqState_seq S 0 t
   have hown := stackInv_own (.inl ⟨h0, hnf⟩ : StackInv env tys B ann S)
   have hemp : ∀ j, j ≠ 0 → StackOf S j = [] := by
@@ -3029,28 +3193,29 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [hj, ← hc, stackOf_cur] at hx; exact htm0 x ⟨_, hx⟩
       · rw [hemp j hj] at hx; cases hx
   have hqa0 : qAll S = [] := List.eq_nil_iff_forall_not_mem.mpr fun x hx => by
-    obtain ⟨w, q, hq, hx⟩ := mem_qAll.mp hx
-    rw [hQ w q hq] at hx; cases hx
+    rcases mem_qAll.mp hx with ⟨w, q, hq, hx⟩ | ⟨si, sm, w, q, hsm, -, -⟩
+    · rw [hQ w q hq] at hx; cases hx
+    · rw [hsims] at hsm; simp at hsm
   have hP := qAll_enq S 0 t hqs
   rw [hqa0, List.nil_append] at hP
   let t' : Weft.Sem.Task := { t with worker := t.worker % max S.queues.size 1 }
-  have hT : ∀ k, (enqState S 0 t).tasks[k]? = if k = 0 then some t' else none := by
+  have hT : ∀ k, (enqG S 0 t).tasks[k]? = if k = 0 then some t' else none := by
     intro k
     rw [enqState_task, ht]
     rcases k with _ | k
     · simp [t']
     · simp
-  have hsz : (enqState S 0 t).tasks.size = 1 := by rw [e.size, ht]; rfl
-  have hv : TaskView (enqState S 0 t) 0 = enqState S 0 t := tv_self (e.cur.trans hc)
-  refine ⟨by rw [hsz, e.cur, hc]; exact Nat.one_pos, hsims,
-    by simpa [enqState] using hqs, noFresh_seq hnf e, e.sep hsep,
+  have hsz : (enqG S 0 t).tasks.size = 1 := by rw [e.size, ht]; rfl
+  have hv : TaskView (enqG S 0 t) 0 = enqG S 0 t := tv_self (e.cur.trans hc)
+  refine ⟨by rw [hsz, e.cur, hc]; exact Nat.one_pos, by rw [show (enqG S 0 t).sims = S.sims from rfl, hsims]; exact simsOk_nil,
+    by simpa [enqG] using hqs, noFresh_seq hnf e, e.sep hsep,
     e.ownF (stackInv_ownF (.inl ⟨h0, hnf⟩)),
     by rw [e.kept, e.heap]; exact hown.2, fun j hj => ?_,
     ⟨fun x hx => ?_, hP.nodup_iff.mpr (List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩), fun j t1 hj _ => ?_⟩,
     ⟨fun x hx => ?_, fun j t1 hj hb _ => ?_, fun k0 j seq v hm => ?_⟩, fun x sc e => hsco x sc e,
     ⟨fun i t1 _ hi hb _ => ?_, fun i t1 _ hi hb _ => ?_⟩⟩
   rotate_right 3
-  · have : (enqState S 0 t).timers = [] := htm
+  · have : (enqG S 0 t).timers = [] := htm
     rw [this] at hm; cases hm
   · rw [hT] at hi; split at hi
     · cases hi
@@ -3079,7 +3244,7 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
       · cases hj
     subst hj0
     exact hP.mem_iff.mpr (List.mem_singleton_self 0)
-  · have : (enqState S 0 t).timers = [] := htm
+  · have : (enqG S 0 t).timers = [] := htm
     rw [this] at hx; cases hx
   · rw [hT] at hj; split at hj
     · cases hj

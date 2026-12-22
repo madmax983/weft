@@ -27,7 +27,7 @@ def addChild (t : Nat) (sc : ScopeRec) : ScopeRec := { sc with children := sc.ch
 is a child of the scope `sid`, and the task handles `ds` are dropped: `[P.tasks.size]` for a
 `spawn` with no handle local, `[]` for a `spawn` that stores the handle in a local. -/
 def spawnState (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) : State :=
-  let E := enqState { P with tasks := P.tasks.push (spawnRec fr sid pt) } P.tasks.size
+  let E := enqG { P with tasks := P.tasks.push (spawnRec fr sid pt) } P.tasks.size
     (spawnRec fr sid pt)
   { E with scopes := E.scopes.modify sid (addChild P.tasks.size), droppedTasks := ds ++ E.droppedTasks }
 
@@ -54,7 +54,7 @@ or the flow. -/
 theorem gotoSt_spawn (env : Env) (Q : State) (f : Frame) (b : BlockId) (G : Frame) (sid : Nat)
     (pt : Weft.Sem.Task) (ds : List Nat) :
     gotoSt env (spawnState Q G sid pt ds) f b = spawnState (gotoSt env Q f b) G sid pt ds := by
-  unfold gotoSt spawnState enqState withTop
+  unfold gotoSt spawnState enqG withTop
   split <;> split <;> simp_all
 
 
@@ -290,7 +290,7 @@ theorem spawn_dest_comm (Q0 : State) (G : Frame) (sid : Nat) (pt : Weft.Sem.Task
   have hd : (dropTask Q0 old).heap.size = Q0.heap.size := by unfold dropTask; split <;> rfl
   rw [← storeCell_alloc _ _ _ _ (by rw [hd]; exact ha)]
   unfold dropTask
-  split <;> simp [spawnState, enqState, storeCell, allocState]
+  split <;> simp [spawnState, enqG, storeCell, allocState]
 /-- The run of `spawnTask` for a closure with no capture: the new task is number
 `Q0.tasks.size`. -/
 theorem run_spawnTask (env : Env) (Q0 : State) (sid : Nat) (c : ClosureId) (h : HEnv)
@@ -375,10 +375,10 @@ theorem run_spawn_dest (env : Env) (bd : Body) (s : State) (f : Frame) (site : S
     (spawnFrame d.body cb h (storeCell s ax .moved)) sid pt [] = S1
   have htS : TopIs S1 f := by
     obtain ⟨fs, hfs⟩ := ht
-    exact ⟨fs, by rw [← hS1e]; simp [spawnState, enqState, allocState, storeCell, hfs]⟩
+    exact ⟨fs, by rw [← hS1e]; simp [spawnState, enqG, allocState, storeCell, hfs]⟩
   have hS : S1.heap[al]? = some (some old) := by
     rw [← hS1e]
-    simp only [spawnState, enqState, allocState, storeCell, Array.set!_eq_setIfInBounds]
+    simp only [spawnState, enqG, allocState, storeCell, Array.set!_eq_setIfInBounds]
     rw [Array.getElem?_push]
     simp [Nat.ne_of_lt (by simpa using hal), Ne.symm hne, hold]
   have hS' : (dropTask S1 old).heap[al]? = some (some old) := by rw [dropTask_heap]; exact hS
@@ -410,7 +410,7 @@ theorem spawnState_tasks (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Tas
 
 theorem spawnState_size (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) :
     (spawnState P fr sid pt ds).tasks.size = P.tasks.size + 1 := by
-  simp [spawnState, enqState]
+  simp [spawnState, enqG]
 
 /-- The parts of the state that a `spawn` does not change, and its scopes. -/
 theorem spawnState_eqs (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (ds : List Nat) :
@@ -419,7 +419,7 @@ theorem spawnState_eqs (P : State) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task)
       S.conts = P.conts ∧ S.lins = P.lins ∧ S.nextId = P.nextId ∧ S.cur = P.cur ∧
       S.timers = P.timers ∧ S.sims = P.sims ∧ S.expired = P.expired ∧ S.flow = P.flow ∧
       S.queues.size = P.queues.size ∧ S.scopes = P.scopes.modify sid (addChild P.tasks.size) := by
-  simp [spawnState, enqState]
+  simp [spawnState, enqG]
 
 /-- The stacks after a `spawn`: the new task has its first frame, and each other task
 has its stack. -/
@@ -771,7 +771,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hrun]
   have htopQ : TopIs Q f := hinvQ.top
   have htopS : TopIs (spawnState Q (spawnFrame d.body cb f.henv Q1) sid pt ds) f := by
-    obtain ⟨fs, hfs⟩ := htopQ; exact ⟨fs, by simp [spawnState, enqState, hfs]⟩
+    obtain ⟨fs, hfs⟩ := htopQ; exact ⟨fs, by simp [spawnState, enqG, hfs]⟩
   rw [run_goto env _ f n htopS hnr, gotoSt_spawn]
   -- The goto of the parent.
   have hinvG := hinvQ
