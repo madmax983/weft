@@ -115,7 +115,7 @@ when the private fields change:
 | --- | --- |
 | Two exported places are separate | The default. The compiler checks it in the module of the type. |
 | One is inside the other | `pub place first_entry in entries = ..`. The compiler checks it. |
-| A change of the whole value ends references into the place | The compiler finds it from the private path, and documentation shows it. |
+| A change of an outer place ends references into an inner place | The compiler finds it from the private paths, and documentation shows it. It does this for each pair of names where one contains the other: the whole value, `pub` fields and exported places. |
 
 If two exported places overlap and the type does not say so, the error is at the type, not at
 a caller. `basket publish` (ADR 0024) treats a change of one of these facts as a change of the
