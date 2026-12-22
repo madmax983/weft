@@ -163,10 +163,10 @@ use weft_sema::Options;
 /// while its parameter points into it, has 28 bodies). The glue of the
 /// writes into a variant payload and of the results through an `Rc` handle
 /// brought in one more: 5319. The floor was stale: the exact count after
-/// program 284 is 5343. Program 285 (a local handler with a `multi`
+/// program 294 is 5427. Program 297 (a local handler with a `multi`
 /// operation and a clause that stops an abort) brings in its 27 bodies:
-/// 5370.
-const BORROWING_BODIES: usize = 5370;
+/// 5454.
+const BORROWING_BODIES: usize = 5454;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -221,12 +221,12 @@ const BORROWING_BODIES: usize = 5370;
 /// runs at `Main` and the runs of a handler that does not serve each
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5509 (program 283 has
-/// 29 bodies). The floor was stale: the exact count after program 284 is
-/// 5525. A `multi` operation of a local handler whose clause can stop an
+/// 29 bodies). The floor was stale: the exact count after program 294 is
+/// 5613. A `multi` operation of a local handler whose clause can stop an
 /// abort copies only the frames of its handled body (the effect
-/// `EFF_MIXED` of the mirror, `proofs/effects/src/mixed.rs`): program 285
-/// brings in 26 of its 27 bodies (`body_copy`, W0503, is out): 5551.
-const EFFECTS_BODIES: usize = 5551;
+/// `EFF_MIXED` of the mirror, `proofs/effects/src/mixed.rs`): program 297
+/// brings in 26 of its 27 bodies (`body_copy`, W0503, is out): 5639.
+const EFFECTS_BODIES: usize = 5639;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -241,9 +241,9 @@ const EFFECTS_BODIES: usize = 5551;
 /// `270_rerun_clause_copy` (W0503 at a copied `resume`) add one. The bad
 /// cases of program 273 of the order of the operations at a call add two
 /// (216 is the exact count; the floor was 215 before). The exact count
-/// after the programs 274 to 283 is 222. The exact count after program 285
-/// is 230.
-const EFFECTS_BY_MODEL: usize = 230;
+/// after the programs 274 to 283 is 222. The exact count after program 297
+/// is 233.
+const EFFECTS_BY_MODEL: usize = 233;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
@@ -338,9 +338,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// runs at `Main` and the runs of a handler that does not serve each
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5025 (program 283 has
-/// 28 bodies). The floor was stale: the exact count after program 284 is
-/// 5041. Program 285 brings in 26 more (as for `EFFECTS_BODIES`): 5067.
-const PROVED_BODIES: usize = 5067;
+/// 28 bodies). The floor was stale: the exact count after program 294 is
+/// 5118. Program 297 brings in 26 more (as for `EFFECTS_BODIES`): 5144.
+const PROVED_BODIES: usize = 5144;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -406,9 +406,9 @@ const PROVED_BODIES: usize = 5067;
 /// the clean cases and callees of program 273 of the later runs at `Main`
 /// (five more). The count after the programs 274 to 283 is 2490 (program
 /// 283 has 16 functions). The floor was stale: the exact count after
-/// program 284 is 2501. Program 285 brings in 14 more (all but `body_copy`):
-/// 2515.
-const PROVED_FUNCTIONS: usize = 2515;
+/// program 294 is 2553. Program 297 brings in 14 more (all but `body_copy`):
+/// 2567.
+const PROVED_FUNCTIONS: usize = 2567;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

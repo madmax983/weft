@@ -18256,7 +18256,7 @@ The crate gives 262 verified (255 before). The exec checker
 (`crates/weft-verified/src/eff_embed.rs`) and `proofs/link` do not
 change: they take any effect table.
 
-Tests: program 285 (`tests/programs/285_multi_stop_spare.wf`, 26 of 27
+Tests: program 297 (`tests/programs/297_multi_stop_spare.wf`, 26 of 27
 bodies proved; `body_copy` has W0503); the `multi_cases` of
 `clause_values.rs` with a clause that returns (16 programs more); the test
 `a_value_that_a_local_copy_spares_is_in_the_fragment` and the mutation

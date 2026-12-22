@@ -1296,7 +1296,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             on_facts == 0,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
-        // Program 285 (`body_before`) gives the first local copy.
+        // Program 297 (`body_before`) gives the first local copy.
         let floors = [456, 5415, 999, 160, 37, 22, 1, 29, 0, 0, 0, 0, 1];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");

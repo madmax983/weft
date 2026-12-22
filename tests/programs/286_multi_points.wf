@@ -1,0 +1,37 @@
+// `multi_at` marks the nodes that can resume more than once: a perform through
+// the capability of a handler whose clause resumes twice, and a `resume` of such
+// a clause (also when the handled body never performs the operation). A perform
+// through another capability is no `multi` point.
+
+effect Choice { multi fn choose() -> bool }
+effect Ping { fn ping() }
+
+fn needs_uniq(es: &[u64] @ uniq) / mut(es) {}
+
+// The handler of `Choice` resumes twice; the handler of `Ping` once. Only the
+// `multi` operation can copy the `@ uniq` reference.
+fn once_op_beside_multi(es: &[u64] @ uniq) / mut(es) {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        handle Ping { fn ping() { resume(()) } } in {
+            ping()
+            needs_uniq(es)
+            let b = choose()
+        }
+    }
+}
+
+fn main() {}
+
+// The clause resumes twice, so its first `resume` is a `multi` point for the
+// values of the clause, also when the handled body never performs `choose`.
+fn clause_resumes_twice(es: &[u64] @ uniq) / mut(es) {
+    handle Choice {
+        fn choose() {
+            resume(true)   //~ W0503
+            needs_uniq(es)
+            resume(false)
+        }
+    } in {
+        print(1)
+    }
+}
