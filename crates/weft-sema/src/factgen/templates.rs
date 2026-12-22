@@ -1312,7 +1312,8 @@ pub fn assign(
         // the variants that the `Switch` after the test selects (stage
         // C1.4): a `match` is a chain of tests, one for each arm.
         Rvalue::Discriminant(q) => {
-            let (a, _) = em.access(st, q, true)?;
+            let (mut a, _) = em.access(st, q, true)?;
+            tag_there(em, st, q, &mut a.vars)?;
             em.apply(n, kernel::read(&a));
             let vars = em.vars;
             match selected_variants(em, place).as_deref() {
@@ -1561,8 +1562,25 @@ fn part(
         }
     }
     let s = em.s_var(k);
-    if let Some(s) = s {
-        em.facts.uses.push((s, n));
+    // The variable of the moves of the value: `S` of the local, or `E` of a
+    // `ByMove` capture for a write below the capture. `root` is the move
+    // path of that variable.
+    let (mover, root) = match super::alpha::env_capture(em.p, em.body, place) {
+        Some((c, ck, weft_ir::CaptureMode::ByMove)) => {
+            let cb = em.p.closures.get(c.index()).map_or(em.body, |d| d.body);
+            (
+                em.vars.get(&VarKey::E(cb, ck)),
+                path.get(..1).unwrap_or(&[]),
+            )
+        }
+        _ => (s, &[][..]),
+    };
+    if let Some(m) = mover {
+        match refill(em, st, k, place, root, path) {
+            Refill::Use => em.facts.uses.push((m, n)),
+            Refill::Part => {}
+            Refill::Whole => em.facts.rebound_at.push((m, n)),
+        }
     }
     let tests = em.tests_of(place)?;
     em.facts.uses.extend(tests.into_iter().map(|w| (w, n)));
@@ -1615,6 +1633,118 @@ fn part(
         }
     }
     Ok(())
+}
+
+/// What a new value of a part does to the variable of the moves of its
+/// value ([`refill`]).
+enum Refill {
+    /// The write uses the variable: the value can have no value there
+    /// (W0302 if it moved).
+    Use,
+    /// The write goes into a value that is there, but another part can
+    /// have no value: the variable stays as it is.
+    Part,
+    /// The write gives a value to each part that can have no value: the
+    /// value is whole again (`rebound_at`).
+    Whole,
+}
+
+/// What the new value of the part `path` of the local with key `k` does to
+/// the variable of the moves of the value at move path `root` (`S` of the
+/// local, or `E` of a `ByMove` capture). The state `st` is the state before
+/// the write.
+///
+/// The write is not a use if the value is there above `path`: a part moved
+/// out at or below `path` gets a new value. If no hole stays after the
+/// write, the value is whole again. This applies only to a value of plain
+/// shape (no linear, `once`, `!Move` part, no reference, function value or
+/// `Rc` handle), to a value with a hole, and to a local of this body or, in a
+/// handled body or a clause, of a body around it (not of the maker of a
+/// closure: a closure can run at another time, so its state does not
+/// show the moves of the maker): the
+/// other cases keep the use (a part move is a move of the whole value,
+/// `docs/ir.md` 6.3).
+fn refill(
+    em: &mut Em<'_>,
+    st: &State,
+    k: Key,
+    place: &Place,
+    root: &[PathStep],
+    path: &[PathStep],
+) -> Refill {
+    let holes = st.holes_below(k, root);
+    if holes.is_empty() || !st.holds_above(k, path) || !plain_root(em, k, place, root) {
+        return Refill::Use;
+    }
+    let rel = path.get(root.len()..).unwrap_or(&[]);
+    if st.must_reach(k, root) && holes.iter().all(|h| is_prefix(rel, h)) {
+        Refill::Whole
+    } else {
+        Refill::Part
+    }
+}
+
+/// The test of the variant of `q` reads only the tag of the value. If a part
+/// below `q` moved out (a payload) and the value is there at `q`, the test
+/// is not a use of the moved value: removes `S` of the local (or `E` of a
+/// `ByMove` capture) from `vars`, with the conditions of [`refill`].
+fn tag_there(em: &mut Em<'_>, st: &State, q: &Place, vars: &mut Vec<VarId>) -> R {
+    let Some((k, path)) = transfer::move_path(em.p, em.body, q)? else {
+        return Ok(());
+    };
+    if q.proj.len() != path.len() {
+        return Ok(());
+    }
+    let (mover, root) = match super::alpha::env_capture(em.p, em.body, q) {
+        Some((c, ck, weft_ir::CaptureMode::ByMove)) => {
+            let cb = em.p.closures.get(c.index()).map_or(em.body, |d| d.body);
+            (
+                em.vars.get(&VarKey::E(cb, ck)),
+                path.get(..1).unwrap_or(&[]).to_vec(),
+            )
+        }
+        _ => (em.s_var(k), Vec::new()),
+    };
+    let Some(m) = mover else {
+        return Ok(());
+    };
+    let holes = st.holes_below(k, &root);
+    let rel = path.get(root.len()..).unwrap_or(&[]);
+    let below = !holes.is_empty()
+        && holes
+            .iter()
+            .all(|h| h.len() > rel.len() && is_prefix(rel, h));
+    if below && st.must_reach(k, &path) && plain_root(em, k, q, &root) {
+        vars.retain(|&v| v != m);
+    }
+    Ok(())
+}
+
+/// True if the value at move path `root` of the local with key `k` (the base
+/// local of `place`) is a value of plain shape, of a local that the state of
+/// this body follows (the conditions of [`refill`]).
+fn plain_root(em: &mut Em<'_>, k: Key, place: &Place, root: &[PathStep]) -> bool {
+    if k.0 != em.body && em.p.closure_of(em.body).is_some() {
+        return false;
+    }
+    let base = Place {
+        local: place.local,
+        proj: place.proj.get(..root.len()).unwrap_or(&[]).to_vec(),
+    };
+    em.place_ty(&base).is_some_and(|t| {
+        let pr = ir_props(em.tys, t);
+        let fns = crate::props::ir_has_fns(em.tys, t);
+        let shaped = [
+            pr.linear,
+            pr.once,
+            pr.immovable,
+            pr.callable,
+            pr.generic,
+            pr.holds_refs,
+            fns,
+        ];
+        !shaped.contains(&true) && transfer::rc_inners(em.tys, t).is_empty()
+    })
 }
 
 /// The destination of an `Assign` is an element of a local (an index or
