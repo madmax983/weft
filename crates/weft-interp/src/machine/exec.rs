@@ -864,7 +864,7 @@ impl super::Machine<'_, '_> {
                 let (p, tr) = self.pop_loc()?;
                 let (p, tr) = self.resolve(p, tr)?;
                 let (_, lo, hi, _) = self.elems_of(&p, tr)?;
-                self.push(Value::Int(i64::from(hi - lo)))?;
+                self.push(Value::Int(i128::from(hi - lo)))?;
             }
             Op::Tag => {
                 let (p, _) = self.pop_loc()?;
@@ -874,7 +874,7 @@ impl super::Machine<'_, '_> {
                     Value::Moved => return Err(self.fault("a value is used after it was moved")),
                     _ => return Err(self.fault("internal: a variant is needed here")),
                 };
-                self.push(Value::Int(i64::from(tag)))?;
+                self.push(Value::Int(i128::from(tag)))?;
             }
             Op::ClosureIs(codes) => {
                 let (p, _) = self.pop_loc()?;
@@ -1078,15 +1078,13 @@ impl super::Machine<'_, '_> {
         })
     }
 
-    /// Faults if integer `v` does not fit in type `it`. A `u64` or a `usize`
-    /// holds at most `i64::MAX` here: a larger value faults as an overflow of
-    /// the arithmetic before.
+    /// Faults if integer `v` does not fit in type `it`.
     fn check_int(&self, it: IntTy, v: &Value) -> R<()> {
         let Value::Int(i) = v else {
             return Ok(());
         };
         let (min, max) = it.range();
-        let i = i128::from(*i);
+        let i = *i;
         if i < min {
             return Err(self.fault(format!(
                 "integer underflow: {i} does not fit in `{}`",
@@ -1148,7 +1146,7 @@ impl super::Machine<'_, '_> {
         }
     }
 
-    pub(crate) fn int_of(&self, v: Value) -> R<i64> {
+    pub(crate) fn int_of(&self, v: Value) -> R<i128> {
         match self.deref_value(v)? {
             Value::Int(i) => Ok(i),
             _ => Err(self.fault("an integer is needed here")),

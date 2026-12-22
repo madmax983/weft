@@ -482,11 +482,10 @@ def intTyRange : IntTy → Int × Int
   | .I8 => (-128, 127) | .I16 => (-32768, 32767) | .I32 => (-2147483648, 2147483647)
   | .I64 => (-9223372036854775808, 9223372036854775807)
 
-/-- The integer `i` of type `t`, or a fault if it does not fit. The interpreter keeps
-an integer in an `i64`, so `i` must fit an `i64` too. -/
+/-- The integer `i` of type `t`, or a fault if it does not fit (`Op::CheckInt`). -/
 def checkInt (t : Option IntTy) (i : Int) : M Val :=
   let r := (t.map intTyRange).getD (intTyRange .I64)
-  if i < -9223372036854775808 || i > 9223372036854775807 || i < r.1 || i > r.2 then
+  if i < r.1 || i > r.2 then
     fault "integer overflow"
   else pure (.int i)
 

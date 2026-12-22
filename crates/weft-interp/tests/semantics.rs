@@ -1376,7 +1376,7 @@ mod ir_ops {
     }
 
     /// The ops that put a struct `name { x: x }` into slot `slot`.
-    fn make(name: &str, x: i64, slot: u32) -> Vec<Op> {
+    fn make(name: &str, x: i128, slot: u32) -> Vec<Op> {
         vec![
             Op::Int(x),
             Op::MakeStruct {

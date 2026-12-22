@@ -727,6 +727,28 @@ pub enum BinOp {
     Or,
 }
 
+impl BinOp {
+    /// The operator as the source writes it, such as `<=`.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+            Self::And => "&&",
+            Self::Or => "||",
+        }
+    }
+}
+
 /// A call argument, optionally named: `seed: 42`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arg {

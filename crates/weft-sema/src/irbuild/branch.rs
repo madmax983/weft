@@ -11,7 +11,7 @@
 use weft_ir::{Operand, Place, Rvalue, TempKind, TermKind};
 use weft_syntax::ast::{self, Expr};
 
-use super::{Builder, ScopeKind, R};
+use super::{Builder, ScopeKind, R, RET};
 
 impl Builder<'_> {
     /// Lowers `if` into `dest` (`docs/ir.md` 5.12):
@@ -75,6 +75,13 @@ impl Builder<'_> {
     /// ```
     ///
     /// `a || b` skips `b` on `1`.
+    ///
+    /// Into `_0`, the value goes through a temporary: `b` can abort, and a
+    /// chain finishes `_0` only when the frame has its value (V16).
+    ///
+    /// ```text
+    /// _0 = a && b  =>  t = a && b; _0 = move t
+    /// ```
     pub(super) fn and_or_into(
         &mut self,
         and: bool,
@@ -83,8 +90,15 @@ impl Builder<'_> {
         e: &Expr,
         dest: Place,
     ) -> R<()> {
-        self.into(lhs, dest.clone())?;
         let origin = self.origin(e.span, Some(e.id));
+        if dest.local == RET {
+            let ty = self.ty(e)?;
+            let t = Place::local(self.temp(ty, TempKind::Operand, origin));
+            self.and_or_into(and, lhs, rhs, e, t.clone())?;
+            self.assign(dest, Rvalue::Use(Operand::Move(t)), origin);
+            return Ok(());
+        }
+        self.into(lhs, dest.clone())?;
         let (b, done) = (self.new_block(), self.new_block());
         self.terminate(
             TermKind::Switch {

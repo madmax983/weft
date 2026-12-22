@@ -1,0 +1,6 @@
+// expect-error: integer overflow: 18446744073709551616 does not fit in `u64`
+fn main() {
+    let max: u64 = 18446744073709551615
+    print(max - 1 + 1)
+    print(max + 1)
+}

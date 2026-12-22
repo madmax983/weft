@@ -3,11 +3,11 @@
 //! The order of the work follows the statements of the old lowering.
 
 use weft_syntax::ast::{
-    self, AssignOp, Block, ExprKind, Pattern, PatternKind, Span, Stmt, StmtKind,
+    self, AssignOp, BinOp, Block, ExprKind, Pattern, PatternKind, Span, Stmt, StmtKind,
 };
 use weft_syntax::diag::Code;
 
-use super::{Jump, LoopFrame, Place, Tc, Val};
+use super::{Jump, LoopFrame, Oper, Place, Tc, Val};
 use crate::program::{elem_step, AdtKind};
 use crate::thir::{Binder, DerefKind};
 use crate::types::Ty;
@@ -230,7 +230,7 @@ impl Tc<'_> {
                 // `assigned_places` looks at the place of a field again.
                 self.field_again(target);
             }
-            self.arith(&lv.ty, &v.ty, value.span);
+            self.arith(Oper::assign(op), &lv.ty, &v.ty, value.span);
         }
         if op == AssignOp::Assign && lv.through_ref {
             self.field_again(target);
@@ -257,7 +257,7 @@ impl Tc<'_> {
         if op == AssignOp::Assign {
             self.unify(&lt, &v.ty, value.span);
         } else {
-            self.arith(&lt, &v.ty, value.span);
+            self.arith(Oper::assign(op), &lt, &v.ty, value.span);
         }
         self.live = true;
         self.assign_local(l, &v);
@@ -276,21 +276,58 @@ impl Tc<'_> {
         self.rec.int_op(value.id, &t);
     }
 
-    pub(super) fn arith(&mut self, a: &Ty, b: &Ty, span: Span) {
+    /// Unifies the operand types of the arithmetic operator `op`, and checks
+    /// that `op` takes them.
+    pub(super) fn arith(&mut self, op: Oper, a: &Ty, b: &Ty, span: Span) {
         let a = self.deref_ty(a);
         let b = self.deref_ty(b);
         self.unify(&a, &b, span);
-        let r = self.inf.shallow(&a);
-        let ok = matches!(r, Ty::Int(_) | Ty::IntVar(_) | Ty::Error | Ty::Var(_))
-            || matches!(r, Ty::Adt(x, _) if Some(x) == self.b.duration || Some(x) == self.b.string);
-        if !ok {
-            let shown = self.show(&r);
-            self.err(
-                Code::W0102,
-                format!("arithmetic needs integers, found `{shown}`"),
-                span,
-            );
+        self.operands(op, &a, span);
+    }
+
+    /// Checks that operator `op` takes operands of type `t`. An operand of a
+    /// closure can have a type that the body gives only later: the end of the
+    /// body checks it ([`Tc::check_late_ops`]).
+    pub(super) fn operands(&mut self, op: Oper, t: &Ty, span: Span) {
+        let t = self.deref_ty(t);
+        if matches!(t, Ty::Var(_)) {
+            self.late_ops.push((op, t, span));
+        } else {
+            self.check_operands(op, &t, span);
         }
+    }
+
+    /// Reports W0102 if operator `op` does not take operands of type `t`. The
+    /// types are those that the interpreter has a result for: integers for
+    /// each operator, a `Duration` for `+`, `-` and an order, and a `String`
+    /// for `+` and an order.
+    pub(super) fn check_operands(&mut self, op: Oper, t: &Ty, span: Span) {
+        let (duration, string) = match *t {
+            Ty::Int(_) | Ty::IntVar(_) | Ty::Error | Ty::Var(_) => return,
+            Ty::Never if op.is_order() => return,
+            Ty::Adt(x, _) => (Some(x) == self.b.duration, Some(x) == self.b.string),
+            _ => (false, false),
+        };
+        let fits = match op {
+            Oper::Bin(BinOp::Add) => duration || string,
+            Oper::Bin(BinOp::Sub) => duration,
+            _ => op.is_order() && (duration || string),
+        };
+        if fits {
+            return;
+        }
+        let shown = self.show(t);
+        let msg = if op.is_order() {
+            format!(
+                "`{}` needs integers, `Duration`s or `String`s, found `{shown}`",
+                op.text()
+            )
+        } else if duration || string {
+            format!("`{}` cannot apply to `{shown}`", op.text())
+        } else {
+            format!("arithmetic needs integers, found `{shown}`")
+        };
+        self.err(Code::W0102, msg, span);
     }
 
     // -----------------------------------------------------------------------

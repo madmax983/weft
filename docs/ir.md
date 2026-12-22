@@ -1232,7 +1232,9 @@ a && b  =>  t := <a>; Switch(copy t) [false: done, true: bbB];  bbB: t = <b>; Go
 
 The temporaries of the condition belong to the statement around the `if`. A condition
 that is a place or a constant is the operand of the `Switch` itself (no code runs
-between). `a && b` and `a || b` write `dest` itself and switch on `copy dest`. Each
+between). `a && b` and `a || b` write `dest` itself and switch on `copy dest`. But if
+`dest` is `_0`, `t` is a temporary and `_0 = move t` comes at `done`: `b` can abort, and
+a cleanup chain finishes `_0` only when the frame has its value (V16). Each
 branch has a `Stmt` scope of its own: its temporaries end before the join. With no
 `else`, the value of the `then` block is dropped (its tail place moves, 5.4) and `dest`
 gets `()`. The value of
@@ -1369,6 +1371,11 @@ invalidates the borrow: W0301 (N1 of `docs/plan/core-ir-inputs/semantics.md`, pr
 
 - `a - b`, `a * b`, `a / b`, `a % b` and the comparisons are the same as `+` and `==`.
   `/` and `%` by zero, and an overflow, are faults that stop the run (5.33).
+- The type pass gives W0102 for an operand type that has no such operator. Integers have
+  each operator. A `Duration` has `+`, `-` and the order (`<`, `<=`, `>`, `>=`). A
+  `String` has `+` and the order. Each type has `==` and `!=`. A type parameter has no
+  other operator. The type of a closure parameter can come after the operator, so the end
+  of the body checks it (`Tc::check_late_ops`).
 - An interpolation `{e}` in a string is a read position, as `print` is: a place of
   another type than plain data is borrowed where it is written (`t := &p`), and `Concat`
   reads through the borrow. The interpreter compiles each part to `ToStr`. The value is
