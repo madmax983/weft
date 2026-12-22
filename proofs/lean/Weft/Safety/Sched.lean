@@ -63,6 +63,16 @@ theorem sleepInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr]
   exact chain_code' f ws hc
 
+/-- Each `sim` mark of a sleeping stack of the fragment names a simulation (stage S). -/
+theorem sleepInv0_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv0 env tys B ann s) :
+    SimBD s.sims.size s.frames := by
+  obtain ⟨f, ws, _, _, _, _, _, _, _, _, _, _, _, hfr, -, -, -, -, -, -, -, -, -, -, -, -, -, hc,
+    -⟩ := h
+  rw [hfr]
+  refine simBD_cons ?_ rfl (chain_simB _ ws _ _ (Nat.le_refl _) hc)
+  intro _ _ e; cases e
+
 /-- No frame of a sleeping stack of the fragment is a `sim` mark (stage S, first cut). -/
 theorem sleepInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}

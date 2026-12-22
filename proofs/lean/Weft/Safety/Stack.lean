@@ -4701,6 +4701,74 @@ theorem noSimD_cons {w : SFrame} {fs : List SFrame} (hw : ∀ si o, w ≠ .sim s
     · subst e; simp [isUnwind] at hu
     · exact h _ (mem_flatU.mpr (.inr ⟨_, _, _, _, _, hu', hx'⟩)) si o rfl
 
+/-- Each `sim` mark of `fs`, also in an unwinding, names a simulation below `n`
+(stage S). -/
+def SimBD (n : Nat) (fs : List SFrame) : Prop :=
+  ∀ w ∈ flatU fs, ∀ si o, w = .sim si o → si < n
+
+theorem SimBD.of_noSim {n : Nat} {fs : List SFrame} (h : NoSimD fs) : SimBD n fs :=
+  fun w hw si o e => absurd e (h w hw si o)
+
+theorem SimBD.mono {n m : Nat} {fs : List SFrame} (h : SimBD n fs) (hle : n ≤ m) : SimBD m fs :=
+  fun w hw si o e => Nat.lt_of_lt_of_le (h w hw si o e) hle
+
+theorem simBD_cons {n : Nat} {w : SFrame} {fs : List SFrame}
+    (hw : ∀ si o, w = .sim si o → si < n) (hu : isUnwind w = false) (h : SimBD n fs) :
+    SimBD n (w :: fs) := by
+  intro x hx si o e
+  subst e
+  rcases mem_flatU.mp hx with hx | ⟨fs', ds, a, p, xs, hu', hx'⟩
+  · rcases List.mem_cons.mp hx with e | hx
+    · exact hw si o e.symm
+    · exact h _ (mem_flatU_self hx) si o rfl
+  · rcases List.mem_cons.mp hu' with e | hu'
+    · subst e; simp [isUnwind] at hu
+    · exact h _ (mem_flatU.mpr (.inr ⟨_, _, _, _, _, hu', hx'⟩)) si o rfl
+
+/-- Each `sim` mark of a chain names a simulation of the state (stage S). -/
+theorem chain_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} :
+    ∀ (n : Nat) (ws : List SFrame) (b : BodyId) (he : HEnv), ws.length ≤ n →
+      Chain env tys B ann s b he ws → SimBD s.sims.size ws := by
+  intro n
+  induction n with
+  | zero =>
+    intro ws b he hn _
+    rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hn)]
+    intro w hw; simp [flatU] at hw
+  | succ n ih =>
+    intro ws b he hn hc
+    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', hcase⟩ | ⟨W, ab, af, p, k, rest, rfl, hB, -⟩
+    · intro w hw; simp [flatU] at hw
+    · have hlen : fs.length + 1 ≤ ws.length := by
+        rcases hcase with ⟨rfl, -⟩ | ⟨_, _, _, rfl, -⟩ | ⟨_, rfl, -⟩ | ⟨_, rfl, -⟩ |
+          ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp
+      have ihf := ih fs g.body g.henv (by omega) hc'
+      rcases hcase with ⟨rfl, -⟩ | ⟨i, c, o, rfl, -⟩ | ⟨k, rfl, -⟩ | ⟨sid, rfl, -⟩ |
+          ⟨id, th, rfl, -⟩ | ⟨si, o, rfl, hat, -, -, hsi⟩
+      rotate_right
+      · refine simBD_cons ?_ rfl (simBD_cons ?_ rfl ihf)
+        · intro _ _ e; cases e; exact hsi
+        · intro _ _ e; cases e
+      · refine simBD_cons ?_ rfl ihf
+        intro _ _ e; cases e
+      all_goals
+        refine simBD_cons ?_ rfl (simBD_cons ?_ rfl ihf) <;> intro _ _ e <;> cases e
+    · intro w hw0 si o e
+      exfalso
+      subst e
+      have hU := hB.2.2.2.2.2.1
+      rcases mem_flatU.mp hw0 with hw0 | ⟨fs, ds, a, p', xs, hx, hw1⟩
+      · rcases List.mem_cons.mp hw0 with e | hw0
+        · cases e
+        · exact hU.noSim _ (List.mem_append_right _
+            (mem_unwList_of_flat (mem_flatU_self hw0) rfl)) si o rfl
+      · rcases List.mem_cons.mp hx with e | hx
+        · cases e
+          exact hU.noSim _ (List.mem_append_left _ hw1) si o rfl
+        · exact hU.noSim _ (List.mem_append_right _
+            (mem_unwList_of_flat (mem_flatU.mpr (.inr ⟨fs, ds, a, p', xs, hx, hw1⟩)) rfl)) si o rfl
+
 /-- The frames of a chain of the fragment are no `sim` marks (stage S, first cut: the
 fragment has no call of `sim.run`, or the state has no simulation). -/
 theorem chain_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}

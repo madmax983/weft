@@ -163,6 +163,15 @@ theorem stackInv0_code {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hfr]
   exact chain_code' f ws hc
 
+/-- Each `sim` mark of a stack of the fragment names a simulation (stage S). -/
+theorem stackInv0_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv0 env tys B ann s) :
+    SimBD s.sims.size s.frames := by
+  obtain ⟨f, ws, _, hfr, -, -, -, -, hc, -⟩ := h
+  rw [hfr]
+  refine simBD_cons ?_ rfl (chain_simB _ ws _ _ (Nat.le_refl _) hc)
+  intro _ _ e; cases e
+
 /-- No frame of a stack of the fragment is a `sim` mark (stage S, first cut). -/
 theorem stackInv0_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}

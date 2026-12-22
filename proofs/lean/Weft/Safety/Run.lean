@@ -297,6 +297,79 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl ⟨g, rfl⟩
     · exact chain_code_nl hcg (fun hl => hwg.not_leaf hl) w hw
 
+/-- The simulation that `simIn` finds in frames with no unwinding is a mark of them. -/
+theorem simIn_code_mem (m : Nat) (fs : List SFrame) (h : AllCode fs) (si : Nat)
+    (hs : simIn.go m fs = some si) : ∃ o, SFrame.sim si o ∈ fs := by
+  induction fs generalizing m with
+  | nil => cases m <;> simp [simIn.go] at hs
+  | cons w fs ih =>
+    cases m with
+    | zero => simp [simIn.go] at hs
+    | succ m =>
+      have ih' := ih m (fun w hw => h w (List.mem_cons_of_mem _ hw))
+      rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ |
+          ⟨id, th, rfl⟩ | ⟨si', so, rfl⟩
+      rotate_right
+      · simp only [simIn.go] at hs; cases hs; exact ⟨so, List.mem_cons_self ..⟩
+      all_goals
+        simp only [simIn.go] at hs
+        obtain ⟨o, ho⟩ := ih' hs
+        exact ⟨o, List.mem_cons_of_mem _ ho⟩
+
+/-- The simulation that `simIn` finds in frames whose unwindings hold code frames and marks
+is a mark of the frames or of an unwinding of them. -/
+theorem simIn_flat_mem (m : Nat) (fs : List SFrame) (h : UnwFlat fs) (si : Nat)
+    (hs : simIn.go m fs = some si) : ∃ o, SFrame.sim si o ∈ flatU fs := by
+  induction fs generalizing m with
+  | nil => cases m <;> simp [simIn.go] at hs
+  | cons w fs ih =>
+    cases m with
+    | zero => simp [simIn.go] at hs
+    | succ m =>
+      have hf : UnwFlat fs := fun W ab af p k hu => h W ab af p k (List.mem_cons_of_mem _ hu)
+      have up : ∀ {x}, x ∈ flatU fs → x ∈ flatU (w :: fs) := fun hx => by
+        rcases mem_flatU.mp hx with hx | ⟨a, b, c, d, e, hu, hx⟩
+        · exact mem_flatU_self (List.mem_cons_of_mem _ hx)
+        · exact mem_flatU.mpr (.inr ⟨a, b, c, d, e, List.mem_cons_of_mem _ hu, hx⟩)
+      cases w
+      case sim si' so =>
+        simp only [simIn.go] at hs; cases hs
+        exact ⟨so, mem_flatU_self (List.mem_cons_self ..)⟩
+      case unwind W ab af p k =>
+        simp only [simIn.go] at hs
+        cases hW : simIn.go m W with
+        | some x =>
+          rw [hW] at hs; simp only [Option.orElse] at hs; cases hs
+          obtain ⟨o, ho⟩ := simIn_code_mem m W (h W ab af p k (List.mem_cons_self ..)) _ hW
+          exact ⟨o, mem_flatU.mpr (.inr ⟨W, ab, af, p, k, List.mem_cons_self .., ho⟩)⟩
+        | none =>
+          rw [hW] at hs; simp only [Option.orElse] at hs
+          obtain ⟨o, ho⟩ := ih m hf hs
+          exact ⟨o, up ho⟩
+      all_goals
+        simp only [simIn.go] at hs
+        obtain ⟨o, ho⟩ := ih m hf hs
+        exact ⟨o, up ho⟩
+
+/-- `simIn` of frames with a bound on their marks finds a simulation below the bound. -/
+theorem simIn_lt {n m : Nat} {fs : List SFrame} (h : UnwFlat fs) (hb : SimBD n fs) {si : Nat}
+    (hs : simIn.go m fs = some si) : si < n := by
+  obtain ⟨o, ho⟩ := simIn_flat_mem m fs h si hs
+  exact hb _ ho si o rfl
+
+/-- Each `sim` mark of a stack of the fragment names a simulation (stage S). -/
+theorem stack_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s) :
+    SimBD s.sims.size s.frames := by
+  rcases h with ⟨h, -⟩ | h
+  · exact stackInv0_simB h
+  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
+      -, -, hcg, -⟩ := h
+    rw [hfr, hws]
+    refine simBD_cons ?_ rfl (simBD_cons ?_ rfl (simBD_cons ?_ rfl
+      (chain_simB _ fs _ _ (Nat.le_refl _) hcg))) <;> intro _ _ e <;> cases e
+
 /-- No frame of a stack of the fragment is a `sim` mark (stage S, first cut). -/
 theorem stack_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
