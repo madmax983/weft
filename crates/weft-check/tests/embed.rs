@@ -5301,3 +5301,224 @@ fn main() { payload(true); result(); whole() }
         }
     }
 }
+
+/// A captured reference that a closure body or a clause body gives a new
+/// value (`docs/plan/core-ir.md` 6, "New values of a captured reference in
+/// another body as built").
+///
+/// - `closure`: `r2 = r`, then `apply(|| { let y = ..; r = &y[0] })`. The
+///   facts give `r` the places of the closure body too, so the copy into
+///   `r2` has fewer places than `r`. The body reads a version of `r` with
+///   the groups of its bindings in the body.
+/// - `clause`: the same with a clause of a local handler.
+/// - `captured`: the closure value captures `r` with one group, not with
+///   the places of the closure body.
+/// - `again`: a new value of `r` in the body after the call, then a read.
+/// - Mutation of `closure`: a read of the version after the call. The
+///   other body can give `r` a value there, so the version is unbound and
+///   the check of the embedding fails.
+/// - Mutation of `closure`: the version with one more group (a group of
+///   another local). The copy into `r2` then does not cover the groups of
+///   its source.
+/// - Each bad case (a read of `r` after the other body gives it a new
+///   value) is W0301.
+#[test]
+fn a_new_value_of_a_captured_reference_in_another_body_is_in_the_fragment() {
+    let head = "fn apply(f: fn()) { f() }
+effect Tick { fn tick() }
+";
+    let src = format!(
+        "{head}fn closure() {{
+    let v = [1, 2]
+    let r = &v[0]
+    let r2 = r
+    apply(|| {{ {{ let y = [7, 8]
+    r = &y[0] }} }})
+    print(r2)
+}}
+fn clause() {{
+    let v = [1, 2]
+    let r = &v[0]
+    let r2 = r
+    handle Tick {{ fn tick() {{ {{ let y = [7, 8]
+    r = &y[0] }}
+    resume(()) }} }} in {{ tick() }}
+    print(r2)
+}}
+fn captured() {{
+    let v = [1, 2]
+    let r = &v[0]
+    apply(|| {{ {{ let y = [7, 8]
+    r = &y[0] }} }})
+}}
+fn again() {{
+    let k = 4
+    let v = [1, 2]
+    let r = &v[0]
+    apply(|| {{ {{ let y = [7, 8]
+    r = &y[0] }} }})
+    r = &k
+    print(r)
+}}
+fn main() {{ closure(); clause(); captured(); again() }}
+"
+    );
+    let (_, codes) = mirrors_of(&src);
+    assert!(codes.is_empty(), "{codes:?}");
+    for name in ["closure", "clause", "captured", "again"] {
+        let (m, rc, graph, r) =
+            one_mirror(&src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        assert!(rc_ok(&m, &rc), "{name}");
+    }
+    // The version: the reference variable that the copy into `r2` reads.
+    let (m, _, _, r) = one_mirror(&src, "closure").expect("in");
+    let mapped: BTreeSet<usize> = r.var_of.iter().flatten().copied().collect();
+    let (copy, w) = (0..m.nodes.len())
+        .find_map(|n| match m.nodes[n].instr {
+            EmbedInstr::Copy { src, .. } if !mapped.contains(&src) => Some((n, src)),
+            _ => None,
+        })
+        .expect("a copy of the version");
+    // The read of `r2`: a call with one argument, after the call of `apply`.
+    let read = (0..m.nodes.len())
+        .rev()
+        .find(|&n| matches!(&m.nodes[n].instr, EmbedInstr::Call { args } if args.len() == 1 && args[0].0 != w))
+        .expect("the read of r2");
+    let mut bad = one_mirror(&src, "closure").expect("in").0;
+    bad.nodes[read].instr = EmbedInstr::Call {
+        args: vec![(w, false)],
+    };
+    bad.nodes[read].uses.push(w);
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == w)),
+        "a read of the version after the call: {:?}",
+        embed_errors(&bad)
+    );
+    // The version with one more group: a group of another local, as the
+    // facts give `r` the places of the closure body.
+    let mut bad = one_mirror(&src, "closure").expect("in").0;
+    let g = bad.groups[w].first().expect("a group of the version");
+    let other = EmbedGroup {
+        root: (g.root + 1) % bad.nl,
+        path: Vec::new(),
+        wild: false,
+    };
+    bad.groups[w].push(other);
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Group { node } if *node == copy)),
+        "a copy of the version with more groups: {:?}",
+        embed_errors(&bad)
+    );
+    // The bad cases: a read of `r` after the other body gives it a value.
+    let bad = format!(
+        "{head}fn closure() {{
+    let v = [1, 2]
+    let r = &v[0]
+    apply(|| {{ {{ let y = [7, 8]
+    r = &y[0] }} }})
+    print(r)
+}}
+fn clause() {{
+    let v = [1, 2]
+    let r = &v[0]
+    handle Tick {{ fn tick() {{ {{ let y = [7, 8]
+    r = &y[0] }}
+    resume(()) }} }} in {{ tick() }}
+    print(r)
+}}
+fn main() {{ closure(); clause() }}
+"
+    );
+    let (_, codes) = mirrors_of(&bad);
+    assert_eq!(
+        codes.iter().filter(|c| *c == "W0301").count(),
+        2,
+        "{codes:?}"
+    );
+    for name in ["closure", "clause"] {
+        if let Ok((m, rc, _, _)) = one_mirror(&bad, name) {
+            assert!(
+                !embed_errors(&m).is_empty() || !accepts(&m) || !rc_ok(&m, &rc),
+                "{name}: the bad mirror holds"
+            );
+        }
+    }
+}
+
+/// Two captured references that one clause body gives new values
+/// (`split_rebinds` for each of them). The facts do not kill them at the
+/// `perform`, so only the new node after the `perform` ends each version. Mutation: a read of either version after the
+/// call is `Unbound`.
+#[test]
+fn each_version_of_two_rebound_references_ends_after_the_run() {
+    let src = "effect Tick { fn tick() }
+fn two() {
+    let v = [1, 2]
+    let w = [3, 4]
+    let r = &v[0]
+    let q = &w[0]
+    let r2 = r
+    let q2 = q
+    handle Tick { fn tick() { { let y = [7, 8]
+    r = &y[0]
+    q = &y[1] }
+    resume(()) } } in { tick() }
+    print(r2)
+    print(q2)
+}
+fn main() { two() }
+";
+    let (_, codes) = mirrors_of(src);
+    assert!(codes.is_empty(), "{codes:?}");
+    let (m, rc, graph, r) = one_mirror(src, "two").unwrap_or_else(|e| panic!("`two` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r));
+    assert!(rc_ok(&m, &rc));
+    let mapped: BTreeSet<usize> = r.var_of.iter().flatten().copied().collect();
+    let versions: Vec<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Copy { src, .. } if !mapped.contains(&src) => Some(src),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(versions.len(), 2, "two versions: {versions:?}");
+    // The last read: the call with one argument at the end of the body.
+    let read = (0..m.nodes.len())
+        .rev()
+        .find(|&n| {
+            matches!(&m.nodes[n].instr, EmbedInstr::Call { args }
+                if args.len() == 1 && !versions.contains(&args[0].0))
+        })
+        .expect("a read after the call");
+    for &w in &versions {
+        let mut bad = one_mirror(src, "two").expect("in").0;
+        bad.nodes[read].instr = EmbedInstr::Call {
+            args: vec![(w, false)],
+        };
+        bad.nodes[read].uses.push(w);
+        assert!(
+            embed_errors(&bad)
+                .iter()
+                .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == w)),
+            "a read of version {w} after the call: {:?}",
+            embed_errors(&bad)
+        );
+    }
+}

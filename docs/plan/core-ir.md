@@ -18023,6 +18023,81 @@ captures a reference with more places", 28 "a value that a local handler
 spares" and 1 "a change of a place with no reference to it". No body
 enters the gap. These need more proof models.
 
+### New values of a captured reference in another body as built (track P)
+
+The next 91 bodies of the proof gap of `ref_values.rs` were glue gaps
+too. The fix is in `factgen/embed.rs` only. No model change, no new
+theorem, no Verus change. The checker verdicts do not change.
+
+The cause: a closure body or a clause body gives a captured reference
+`r` a new value (`apply(|| { let y = [7, 8]; r = &y[0] })`). The facts
+have one variable for `r` in all the bodies of the component, so its
+places are also the places of the other body (`y[]`, and the wildcard
+place of the closure value). B1m gives a variable one set of groups. So
+in the body of `r`:
+
+- a copy `r2 = r` before the call has fewer places than `r`, and no
+  version fits the binding (56 bodies);
+- a closure value that captures `r` captures a reference with more places
+  (34 bodies);
+- with an `Rc` owner, the same body is out of the retry of B1rc (1 body).
+
+The facts also kill `r` at the `Ret` node of the call that runs the
+closure, and that node uses `r` (the run of the closure value). A kill
+that binds nothing is an end of the variable, so the mirror had an
+`Unbound` error there.
+
+The retry `Retry::rebinds` (`split_rebinds`): each reference variable
+that a node of another island binds, with no binding at the entry of the
+body, gets a version. The version is a new mirror variable. The
+instructions of the body read and bind the version, not the variable.
+Its groups are the groups that its bindings in the body give (a `Borrow`,
+a `BorrowPath`, or the source of a `Copy`, a `Child` or a `Load`; with
+the handle place of a borrow through an `Rc` handle). It has the facts
+of the variable at each node, but:
+
+- at a node that kills the variable with no binding and that reads it,
+  the version is not killed: a new node right after the node ends it;
+- a new node after each terminator that can run code of another island
+  ends it (`runs_code`): a call with an argument root of a function value,
+  of a stored value, of an `rc` group, of a clause or of a task, a node
+  that runs a closure value, a `perform`, a `resume`, a task node, and
+  each phase of a `handle` or a `scope` after its start.
+
+So a read of the version after the other body can give `r` its value is
+an `Unbound` error of the verified `embed_errors`: the mirror does not
+claim to know that value. The variable of the facts keeps the facts for
+the refinement and gets the groups of the version. No instruction reads
+or binds it. The new nodes kill only the version, which is not a
+variable of the facts, so `refines` permits them. A copy from a variable
+with a version needs no destination group for each group of the facts
+(`VarView::split`): `embed_errors` checks the groups on the mirror.
+
+Each mirror must still pass `embed_errors`, `accepts`, `rc_ok` and
+`refines`, so a wrong encoding puts the body out of the fragment, never
+into a wrong proof.
+
+Test: `a_new_value_of_a_captured_reference_in_another_body_is_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`): a closure and a clause that give
+`r` a new value after a copy, a closure value that captures `r`, and a
+new value of `r` after the call. Mutations: a read of the version after
+the call is `Unbound`; one more group of the version breaks the group
+check of the copy. The bad twins (a read of `r` after the other body
+gives it a value) are W0301.
+
+The proof gap of `ref_values.rs` goes from 119 to 28 bodies
+(`GAP_BODIES`), each "a value that a local handler spares": a linear
+value that moves into a handled body whose handler only resumes
+(`handle Tick { fn tick() { resume(()) } } in { tick(); rollback(x) }`),
+or that a clause consumes after its `resume`. The checker spares the
+value at the `perform` (`spared_at`): the clause resumes first, so the
+abort does not reach it. The effects model does not know that: each
+`perform` can abort (`step_cancel`, and a clause that returns with no
+`resume`), so the abort rule needs `on abort` for each live linear value
+of the handled body. To close them, the model needs handlers whose
+clauses resume first, with no cancellation at a `perform` to such a
+handler. That is a change of the semantics of the model, not glue.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

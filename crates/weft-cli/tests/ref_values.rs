@@ -836,14 +836,18 @@ fn each_fault_of_a_place_is_an_error() {
 /// value (246) and of the references into an `Rc` object from a call, a
 /// `resume`, a closure or a reference to a field (186) closes 432 of them
 /// (`docs/plan/core-ir.md` 6, "Writes into a variant payload and results
-/// through an `Rc` handle as built"). The count is now 119. By reason: 56
-/// "no version fits the binding" (a new value of `r` in a closure or in a
-/// clause), 34 "a closure value that captures a reference with more
-/// places" (a new value of `r` in a closure), 28 "a value that a local
-/// handler spares" (a linear value in a handled body, or in a clause after
-/// its `resume`) and 1 "a change of a place with no reference to it". These
-/// need more proof models, not only glue.
-const GAP_BODIES: usize = 119;
+/// through an `Rc` handle as built"). The count is then 119. A version of
+/// a captured reference that a closure body or a clause body gives a new
+/// value closes 91 more (`docs/plan/core-ir.md` 6, "New values of a
+/// captured reference in another body as built"): 56 "no version fits the
+/// binding", 34 "a closure value that captures a reference with more
+/// places" and 1 "a change of a place with no reference to it". The count
+/// is now 28, each "a value that a local handler spares": a linear value in
+/// a handled body, or in a clause after its `resume`. These need a change
+/// of the effects model: its `perform` can abort (a clause that returns
+/// with no `resume`, or a cancellation) also when each clause of the
+/// handler resumes first.
+const GAP_BODIES: usize = 28;
 
 /// The proof coverage of the cases: each body with no proof whose function
 /// the checker accepts is in the gap. The count must not grow.
