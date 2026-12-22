@@ -163,10 +163,73 @@ def Abortable (env : Env) (tys : Tys) (bd : Body) : Prop :=
   LightBody bd ∧ (∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l) ∧ NoScopeTerm bd ∧
     NoSpawnTerm bd
 
-/-- Each body of `B` is `Abortable` (M10 part 3). A `Fail` that no handler takes needs
-it (`FailOk`), and then no body of `B` makes a scope, so no task is a child of a scope. -/
+/-- Body `b` is the body of a clause of handler `hd` (M9). -/
+def ClauseOf (hd : HandlerDecl) (b : BodyId) : Prop := ∃ op, (op, b) ∈ hd.clauses.toList
+
+/-- A terminator of the kind `k` in body `gb` (text `bd`) makes a frame of body `b` above the
+frame of `gb` (stage X): a call of an item or of a function value, a native call that gets
+the function value, a `handle`, a `resume` or a `Scope`. -/
+def TermEdge (env : Env) (tys : Tys) (bd : Body) (gb : BodyId) (k : TermKind) (b : BodyId) :
+    Prop :=
+  (∃ fn ty args dest caps n u d, k = .Call (.Fn fn ty) args dest caps n u ∧
+    env.prog.fns[fn]? = some d ∧ (d.body = some b ∨ (d.body = none ∧
+      ∃ x src, .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b))) ∨
+  (∃ x args dest caps n u src, k = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps n u ∧
+    src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
+  (∃ h hd dest n u, k = .Handle h dest n u ∧ env.prog.handlers[h]? = some hd ∧
+    (hd.handled = b ∨ ClauseOf hd b)) ∨
+  (∃ (kont : Place) (arg : Operand) (dest : Place) (n : BlockId) (u : Option BlockId)
+      (h : HandlerId) (hd : HandlerDecl), k = .Resume kont arg dest n u ∧ env.prog.handlers[h]? = some hd ∧
+    (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb) ∨
+  ∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b
+
+/-- A terminator of the kind `k` in a body with text `bd` runs body `b` above a mark that an
+interrupt can end, or in a new task (stage X): the body of a `Scope`, the body that a
+`with_timeout` gets, or the body that a `spawn` starts. -/
+def RootTerm (env : Env) (tys : Tys) (bd : Body) (k : TermKind) (b : BodyId) : Prop :=
+  (∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b) ∨
+  (∃ fn ty args dest caps n u d x src, k = .Call (.Fn fn ty) args dest caps n u ∧
+    env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = some .WithTimeout ∧
+    .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
+  ∃ site y x dest n src, k = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n ∧
+    src ∈ srcsOf tys bd x ∧ SrcBody env src b
+
+/-- The bodies whose frames can have an interrupt from below (stage X): the bodies of
+`RootTerm` and each body whose frame a frame of such a body can wait for (`TermEdge`). -/
+inductive Inner (env : Env) (tys : Tys) (B : BodyId → Prop) : BodyId → Prop
+  | root {b b' : BodyId} {bd : Body} {j : BlockId} {blk : Block} : B b →
+      env.prog.bodies[b]? = some bd → bd.blocks[j]? = some blk →
+      RootTerm env tys bd blk.term.kind b' → Inner env tys B b'
+  | step {b b' : BodyId} {bd : Body} {j : BlockId} {blk : Block} : Inner env tys B b →
+      env.prog.bodies[b]? = some bd → bd.blocks[j]? = some blk →
+      TermEdge env tys bd b blk.term.kind b' → Inner env tys B b'
+
+/-- The effect that `failWith` finds: the first effect whose identity is `Fail`. -/
+def failEff (env : Env) : Option EffectId :=
+  (List.range env.tys.effects.size).find? fun e =>
+    (env.tys.effects[e]?.map (·.identity)) == some "Fail"
+
+/-- No body of `B` ends a block with a `Scope` or a `Spawn` terminator (stage X). -/
+def NoScopes (env : Env) (B : BodyId → Prop) : Prop :=
+  ∀ b bd, B b → env.prog.bodies[b]? = some bd → NoScopeTerm bd ∧ NoSpawnTerm bd
+
+/-- The rule of stage X for the programs with a scope: no clause body of a handler of
+`Fail` is of `Inner`. Then such a clause runs only where no mark below it can end and
+where the task is not a child, so no interrupt can come while its continuation is
+fresh. -/
+def InnerOk (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
+  NoScopes env B ∨ ∀ (hid : HandlerId) (hd : HandlerDecl) (e : EffectId) (b : BodyId),
+    env.prog.handlers[hid]? = some hd → failEff env = some e → hd.effect = e → ClauseOf hd b →
+    ¬ Inner env tys B b
+
+/-- Each body of `B` is `Abortable` (M10 part 3), and the program has the rule `InnerOk`
+(stage X). A `Fail` that no handler takes needs it (`FailOk`). -/
 def AllAbort (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
-  ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd
+  (∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd) ∧ InnerOk env tys B
+
+/-- The first cut: a body that can abort makes no scope and spawns no task. -/
+theorem AllAbort.noScopes {env : Env} {tys : Tys} {B : BodyId → Prop} (h : AllAbort env tys B) :
+    NoScopes env B := fun b bd hB hb => (h.1 b bd hB hb).2.2
 
 /-- Frame `g` is at a block that ends with a `Scope` terminator (M10 part 2). -/
 def AtScope (env : Env) (g : Frame) : Prop :=
@@ -233,8 +296,7 @@ body of `B` is `Abortable`, and the return local of `bd` is plain (M9 step D par
 a clause body of this form returns while its continuation is fresh, so the parked frames
 of the continuation unwind. -/
 def RetAbort (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) : Prop :=
-  RetT env bd ∧
-    (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable env tys bd') ∧
+  RetT env bd ∧ AllAbort env tys B ∧
     plainL tys bd bd.ret = true
 
 /-- A `perform` of the standard effect `Fail` (M9 step D part 3): no handler of the
@@ -245,7 +307,7 @@ def FailOk (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : Eff
     (ks : List VTy) : Prop :=
   isStd env e = true ∧ d.name = "Fail" ∧
     (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e) ∧
-    adtsInL tys ks = true ∧ ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd
+    adtsInL tys ks = true ∧ AllAbort env tys B
 
 /-- A `perform` of the standard effect `Fail` in a program with handlers of `Fail`
 (stage U3): a handler that the search finds takes it as an operation of a user effect, and
@@ -253,11 +315,6 @@ with no handler on the stack the root handler aborts the task, as for `FailOk`. 
 def FailRoot (env : Env) (tys : Tys) (B : BodyId → Prop) (e : EffectId) (d : EffectDecl)
     (ks : List VTy) : Prop :=
   isStd env e = true ∧ d.name = "Fail" ∧ adtsInL tys ks = true ∧ AllAbort env tys B
-
-/-- The effect that `failWith` finds: the first effect whose identity is `Fail`. -/
-def failEff (env : Env) : Option EffectId :=
-  (List.range env.tys.effects.size).find? fun e =>
-    (env.tys.effects[e]?.map (·.identity)) == some "Fail"
 
 /-- The operation `fail` of effect `e`, as `failWith` finds it. -/
 def failOp (env : Env) (e : EffectId) : OpIdx :=
@@ -491,9 +548,6 @@ def CalleeOf (env : Env) (callee : Callee) : Prop :=
   (∃ fn ty, callee = .Fn fn ty ∧ ∀ d, env.prog.fns[fn]? = some d → d.body = none →
     d.intrinsic ≠ none) ∨ ∃ x, callee = .Value (.Copy ⟨x, #[]⟩)
 
-/-- Body `b` is the body of a clause of handler `hd` (M9). -/
-def ClauseOf (hd : HandlerDecl) (b : BodyId) : Prop := ∃ op, (op, b) ∈ hd.clauses.toList
-
 /-- The terminator `k` of a frame that waits for the result of body `b` in local `l`,
 then goes on at block `n`: a call of the fragment with the arguments `args`, or a
 `handle` whose handled body is `b` (M9, with no arguments). -/
@@ -507,44 +561,6 @@ def WTerm (env : Env) (b gb : BodyId) (k : TermKind) (args : Array Operand) (l :
     env.prog.handlers[h]? = some hd ∧ (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb) ∨
   (∃ sc sd u, k = .Scope sc ⟨l, #[]⟩ n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b ∧
     args = #[])
-
-/-- A terminator of the kind `k` in body `gb` (text `bd`) makes a frame of body `b` above the
-frame of `gb` (stage X): a call of an item or of a function value, a native call that gets
-the function value, a `handle`, a `resume` or a `Scope`. -/
-def TermEdge (env : Env) (tys : Tys) (bd : Body) (gb : BodyId) (k : TermKind) (b : BodyId) :
-    Prop :=
-  (∃ fn ty args dest caps n u d, k = .Call (.Fn fn ty) args dest caps n u ∧
-    env.prog.fns[fn]? = some d ∧ (d.body = some b ∨ (d.body = none ∧
-      ∃ x src, .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b))) ∨
-  (∃ x args dest caps n u src, k = .Call (.Value (.Copy ⟨x, #[]⟩)) args dest caps n u ∧
-    src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
-  (∃ h hd dest n u, k = .Handle h dest n u ∧ env.prog.handlers[h]? = some hd ∧
-    (hd.handled = b ∨ ClauseOf hd b)) ∨
-  (∃ (kont : Place) (arg : Operand) (dest : Place) (n : BlockId) (u : Option BlockId)
-      (h : HandlerId) (hd : HandlerDecl), k = .Resume kont arg dest n u ∧ env.prog.handlers[h]? = some hd ∧
-    (hd.handled = b ∨ ClauseOf hd b) ∧ ClauseOf hd gb) ∨
-  ∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b
-
-/-- A terminator of the kind `k` in a body with text `bd` runs body `b` above a mark that an
-interrupt can end, or in a new task (stage X): the body of a `Scope`, the body that a
-`with_timeout` gets, or the body that a `spawn` starts. -/
-def RootTerm (env : Env) (tys : Tys) (bd : Body) (k : TermKind) (b : BodyId) : Prop :=
-  (∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b) ∨
-  (∃ fn ty args dest caps n u d x src, k = .Call (.Fn fn ty) args dest caps n u ∧
-    env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = some .WithTimeout ∧
-    .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
-  ∃ site y x dest n src, k = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n ∧
-    src ∈ srcsOf tys bd x ∧ SrcBody env src b
-
-/-- The bodies whose frames can have an interrupt from below (stage X): the bodies of
-`RootTerm` and each body whose frame a frame of such a body can wait for (`TermEdge`). -/
-inductive Inner (env : Env) (tys : Tys) (B : BodyId → Prop) : BodyId → Prop
-  | root {b b' : BodyId} {bd : Body} {j : BlockId} {blk : Block} : B b →
-      env.prog.bodies[b]? = some bd → bd.blocks[j]? = some blk →
-      RootTerm env tys bd blk.term.kind b' → Inner env tys B b'
-  | step {b b' : BodyId} {bd : Body} {j : BlockId} {blk : Block} : Inner env tys B b →
-      env.prog.bodies[b]? = some bd → bd.blocks[j]? = some blk →
-      TermEdge env tys bd b blk.term.kind b' → Inner env tys B b'
 
 /-- The views of frame `f` of body `bd` with the frames `fs` below it (M7 part 2): the
 values of the view cells (`ViewVals`), and each view cell is a cell of a frame of `fs`,
@@ -5268,13 +5284,18 @@ theorem safe_lateTimeoutFromF (b : Nat) (s : State) :
 unwinding are code frames and marks (U5f.2b: also the frame of an `on abort` function on
 its unwinding): no UB; it changes nothing, or a timeout fires (U5b). -/
 theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
-    (hcn : t.cancel = false) (hc : AllCode (s.frames.takeWhile (fun w => !isUnwind w)))
+    (hcn : t.cancel = true → s.frames.any isUnwind = true)
+    (hc : AllCode (s.frames.takeWhile (fun w => !isUnwind w)))
     (hso : ScopesOk s) :
     Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ LateFire s s') := by
   have hdf : StateT.run (ExceptT.run (defers s.cur)) s = (.ok (s.frames.any isUnwind), s) := by
     unfold defers framesOf; simp only [run_bind, run_get, beq_self_eq_true, ↓reduceIte, run_pure]
+  have hcn' : (t.cancel && !(s.frames.any isUnwind)) = false := by
+    cases h : t.cancel
+    · rfl
+    · rw [hcn h]; rfl
   unfold checkInterrupt taskOf
-  simp only [Safe, run_bind, run_get, ht, run_pure, hdf, hcn, Bool.false_and, Bool.false_eq_true,
+  simp only [Safe, run_bind, run_get, ht, run_pure, hdf, hcn', Bool.false_eq_true,
     ↓reduceIte]
   have h := safe_lateTimeoutF s
   unfold Safe at h
@@ -5306,7 +5327,7 @@ theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur
 theorem safe_checkInterruptF (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (hcn : t.cancel = false) (hc : AllCode s.frames) (hso : ScopesOk s) :
     Safe checkInterrupt s fun r s' => (r = false ∧ s' = s ∧ NoLate s) ∨ (r = true ∧ LateFire s s') :=
-  safe_checkInterruptL s t ht hcn (fun w hw => hc w ((List.takeWhile_sublist _).subset hw)) hso
+  safe_checkInterruptL s t ht (fun h => by rw [hcn] at h; cases h) (fun w hw => hc w ((List.takeWhile_sublist _).subset hw)) hso
 
 /-- Two frames with the same cells. -/
 def SameCells (x y : SFrame) : Prop :=

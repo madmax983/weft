@@ -906,11 +906,11 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hsw : t.simWorker = 0)
-    (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hca : t.cancel = true → AllAbort env tys B)
+    (hsc : t.scope = none ∨ ¬ NoScopes env B)
+    (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
     (hso : ScopesOk s)
     (hnb : NoBlocked s) (hO : Others s)
-    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s))
-    (hcT : UnwTH env tys B ann s → t.cancel = false) :
+    (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s)) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
@@ -919,6 +919,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
         Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' ∨
           Simmed env tys B ann s s' := by
+  have hca : t.cancel = true → AllAbort env tys B := fun h => (hcs h).1
   by_cases hsm : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSimC env tys B ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsm
     exact safe_mono _ s _ _ (sim_step env tys B ann hP s h0 hnf hat t ht hsw hO) fun _ _ h =>
@@ -989,13 +990,13 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [hfr] at hfr'; simp at hfr'
       · exact haa
       · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
-    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa)
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa.noScopes)
       hnb (stackInv_own hsI).1
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
-    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩) hcT)
+    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩) hcs hsc)
     fun _ _ h => Or.inl h
 
 end Weft.Safety

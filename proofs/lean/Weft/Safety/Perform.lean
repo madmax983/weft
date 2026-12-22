@@ -1055,7 +1055,8 @@ timeout case of the parked frame). With no handler on the stack, `unwT_end`. -/
 theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : UnwTH env tys B ann s) (he : UnwTEnd s) (t : Weft.Sem.Task)
-    (ht : s.tasks[s.cur]? = some t) (hcn : t.cancel = false) (hso : ScopesOk s) (hO : Others s)
+    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
+    (hsc : t.scope = none ∨ ¬ NoScopes env B) (hso : ScopesOk s) (hO : Others s)
     (hH : TmH env tys B) :
     Safe (step env) s fun _ s' =>
       ((((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∨
@@ -1133,6 +1134,19 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The frame `g` waits at the `handle`.
   have hWg := hWc cl.body ⟨cl.op, mem_plainClauses hcm⟩
   obtain ⟨-, -, -, -, -, lg, ng, -, -, -, -, -, -, -, -, hgp, -, -, -, -⟩ := hWg.pos
+  -- A child task has no `Fail` handler on its stack (`InnerOk`), so it has no cancel here.
+  have hcn : t.cancel = false := by
+    cases ec : t.cancel
+    · rfl
+    obtain ⟨haa, hs⟩ := hca ec
+    have hch : IsChild s := fun x hx => by rw [ht] at hx; cases hx; exact hs
+    have hg := chain_inner _ fs' (Nat.le_refl _) _ _ hcg
+      (fun w hw => hAC.noU w (List.mem_cons_of_mem _ (List.mem_append_right _
+        (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))) (.inr hch)
+    rcases haa.2 with h | h
+    · exact absurd h (hsc.resolve_left hs)
+    · exact absurd (hWg.inner_step hg) (h hid' hd' e cl.body hh hfe heff
+        ⟨cl.op, mem_plainClauses hcm⟩)
   -- The state after the `perform` and the entry of the clause frame.
   generalize hSd : performState S0 (Q.length + 1) = S at hrun
   have hSf : S.frames = .code g :: fs' := by rw [← hSd]; exact hdr
@@ -1327,7 +1341,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hF0 : Q ++ SFrame.handle id' (plainClauses hd') o' :: SFrame.code g :: fs' =
       (Q ++ [SFrame.handle id' (plainClauses hd') o']) ++ SFrame.code g :: fs' := by simp
   have hGU : FrameU env R G :=
-    frameInv_U E1 (hGb ▸ hok.body) (hra.2.1 cl.body cbb hBc hok.body)
+    frameInv_U E1 (hGb ▸ hok.body) (hra.2.1.1 cl.body cbb hBc hok.body)
       (hP.body _ (hGb ▸ hBc)).choose_spec.2.2 (by rw [← hG]; rfl)
   have hGd : DropG env R G := by
     rw [← hR, ← hG]
@@ -1439,7 +1453,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
     (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
     (hnsm : StackInv0 env tys B ann s → NoFresh s → ¬ AtSimC env tys B ann s)
-    (hcT : UnwTH env tys B ann s → t.cancel = false) :
+    (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
+    (hsc : t.scope = none ∨ ¬ NoScopes env B) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
@@ -1569,7 +1584,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · obtain ⟨-, -, -, -, -, -, -, -, htm, -⟩ := id hTH
-      refine safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht (hcT hTH) hso hO htm.tmH) ?_
+      refine safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht hcs hsc hso hO htm.tmH) ?_
       rintro _ _ ⟨h | h, hOS⟩
       · exact ⟨⟨h.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
           h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.2⟩

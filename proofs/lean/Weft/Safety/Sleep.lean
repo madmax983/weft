@@ -318,6 +318,18 @@ theorem late_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     hinv, hc, hd, -, -, -, hfo⟩ := h
   exact late_here hP hfr hB hb hr hfo hc hd hnf hO hinv hty hL
 
+/-- A cancel aborts a task that sleeps, at the start of its quantum (stage X). -/
+theorem abort_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) (haa : AllAbort env tys B)
+    {s : State} (h : SleepInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) (r : TaskRes)
+    (hac : ∀ w ∈ s.frames, isUnwind w = false) :
+    ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
+      OthersStep s (abortedState s r) := by
+  obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, -, -, -, -, -, -, -, -, -,
+    hinv, hc, hd, -, -, -, hfo⟩ := h
+  exact abort_here hP haa hfr hB hb hr hfo hc hd hnf hO hinv r
+    (fun w hw => hac w (by rw [hfr]; exact List.mem_cons_of_mem _ hw))
+
 /-- The stack while the task sleeps, with no fresh continuation. -/
 def SleepInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=

@@ -419,23 +419,6 @@ theorem simIn_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape
     (hn : NoSimD fs) : simIn.go deepFuel fs = none :=
   simIn_flat _ fs (h.elim AllCode.flat OnAbShape.flat) hn
 
-/-- The unwindings of the stack of `UnwAt` hold code frames and marks. -/
-theorem unwAt_flat {env : Env} {after : After} {rest fr W : List SFrame}
-    (h : UnwAt env after rest fr W) (hac : AllCode W) : UnwFlat fr := by
-  obtain ⟨-, hi⟩ := h.memU hac.noU
-  exact fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx)
-
-/-- Each `sim` mark of the stack of `UnwAt` names a simulation below a bound of the `sim`
-marks of its frames (stage X1). -/
-theorem unwAt_simB {env : Env} {after : After} {rest fr W : List SFrame} {n : Nat}
-    (h : UnwAt env after rest fr W) (hac : AllCode W)
-    (hn : ∀ w ∈ W, ∀ si o, w = .sim si o → si < n) : SimBD n fr := by
-  obtain ⟨hm, -⟩ := h.memU hac.noU
-  intro w hw si o e
-  rcases hm w hw with hw | hu
-  · exact hn w hw si o e
-  · subst e; cases hu
-
 /-- An unwinding has unwindings of code frames and marks, and its `sim` marks name
 simulations of the state (stage X1). -/
 theorem unwInvR_simB {env : Env} {after : After} {rest : List SFrame} {s : State}
@@ -613,7 +596,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
-        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1)) ?_
+        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by

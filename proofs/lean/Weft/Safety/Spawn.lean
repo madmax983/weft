@@ -653,7 +653,7 @@ def Spawned (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cell
     StackInv0 env tys B ann (swState s' P.tasks.size) ∧
     PreMoveS env tys (swState s' P.tasks.size) ∧ OwnInv s' ∧
     (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a ∧ a < P.heap.size) ∧
-    (∀ a, IsCell P a → a < s.heap.size) ∧ ¬ AllAbort env tys B
+    (∀ a, IsCell P a → a < s.heap.size) ∧ ¬ NoScopes env B
 
 /-- A step at a `spawn` of the fragment: no UB, and the facts of `Spawned`. -/
 theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -915,6 +915,6 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
             rw [ePcur, show Q.cur = s.cur from hQ1cur] at hj
             exact mem_taskFrames.mpr ⟨j, hj, x, hx, hwx⟩), l, hl⟩)
   · intro haa
-    exact (haa f.body bd hB hb).2.2.2 f.block blk _ _ _ _ _ hblk hkd
+    exact (haa f.body bd hB hb).2 f.block blk _ _ _ _ _ hblk hkd
 
 end Weft.Safety

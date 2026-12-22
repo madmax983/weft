@@ -1178,15 +1178,26 @@ theorem retTB_sound {env : Env} {cb : Body} (h : retTB env cb = true) : RetT env
     rw [hk] at e; cases e; exact h1.2
   · cases h1
 
+/-- The check of `AllAbort`. -/
+def allAbortB (env : Env) (tys : Tys) (bs : List BodyId) : Bool :=
+  bs.all (abortB env tys)
+
+theorem allAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId}
+    (h : allAbortB env tys bs = true) : AllAbort env tys (· ∈ bs) := by
+  simp only [allAbortB, List.all_eq_true] at h
+  have hab : ∀ b bd, b ∈ bs → env.prog.bodies[b]? = some bd → Abortable env tys bd :=
+    fun b _ hB hb => abortB_sound (h b hB) hb
+  exact ⟨hab, .inl fun b bd hB hb => (hab b bd hB hb).2.2⟩
+
 /-- The check of `RetAbort` (M9 step D part 4, U5g). -/
 def retAbortB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
-  retTB env cb && bs.all (abortB env tys) && plainL tys cb cb.ret
+  retTB env cb && allAbortB env tys bs && plainL tys cb cb.ret
 
 theorem retAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
     (h : retAbortB env tys bs cb = true) : RetAbort env tys (· ∈ bs) cb := by
-  simp only [retAbortB, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [retAbortB, Bool.and_eq_true] at h
   obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  exact ⟨retTB_sound h1, fun b bd hB hb => abortB_sound (h2 b hB) hb, h3⟩
+  exact ⟨retTB_sound h1, allAbortB_sound h2, h3⟩
 
 /-- The check of a clause of a handler for a `perform` (M9 step B.2): a body of `bs` of
 `ClauseOk` with parameters of the shapes `ks`, whose entry block ends with a `resume`
@@ -1225,14 +1236,14 @@ theorem performClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {ks : Li
 /-- The check of `FailRoot` (stage U3). -/
 def failRootB (env : Env) (tys : Tys) (bs : List BodyId) (e : EffectId) (d : EffectDecl)
     (ks : List VTy) : Bool :=
-  isStd env e && d.name == "Fail" && adtsInL tys ks && bs.all (abortB env tys)
+  isStd env e && d.name == "Fail" && adtsInL tys ks && allAbortB env tys bs
 
 theorem failRootB_sound {env : Env} {tys : Tys} {bs : List BodyId} {e : EffectId}
     {d : EffectDecl} {ks : List VTy} (h : failRootB env tys bs e d ks = true) :
     FailRoot env tys (· ∈ bs) e d ks := by
-  simp only [failRootB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  simp only [failRootB, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨⟨hstd, hn⟩, ha⟩, hab⟩ := h
-  exact ⟨hstd, hn, ha, fun b bd hB hb => abortB_sound (hab b hB) hb⟩
+  exact ⟨hstd, hn, ha, allAbortB_sound hab⟩
 
 /-- The check of `RootKind`. -/
 def rootKindB (d : EffectDecl) (op : OpIdx) : VTy → Bool
@@ -1298,14 +1309,14 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
 def failB (env : Env) (tys : Tys) (bs : List BodyId) (e : EffectId) (d : EffectDecl)
     (ks : List VTy) : Bool :=
   isStd env e && d.name == "Fail" && env.prog.handlers.toList.all (fun hd => hd.effect != e) &&
-    adtsInL tys ks && bs.all (abortB env tys)
+    adtsInL tys ks && allAbortB env tys bs
 
 theorem failB_sound {env : Env} {tys : Tys} {bs : List BodyId} {e : EffectId} {d : EffectDecl}
     {ks : List VTy} (h : failB env tys bs e d ks = true) : FailOk env tys (· ∈ bs) e d ks := by
   simp only [failB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨⟨⟨⟨hstd, hn⟩, hh⟩, ha⟩, hab⟩ := h
   exact ⟨hstd, hn, fun hid hd hg => hh hd (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hg)),
-    ha, fun b bd hB hb => abortB_sound (hab b hB) hb⟩
+    ha, allAbortB_sound hab⟩
 
 /-- The check of `RootOk`. -/
 def rootB (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (op : OpIdx)
@@ -1495,7 +1506,7 @@ theorem tmClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {b : BodyId}
 
 /-- The check of `TmOk` (U5d, U5e). -/
 def tmOkB (env : Env) (tys : Tys) (bs : List BodyId) : Bool :=
-  bs.all (abortB env tys) && match failEff env with
+  allAbortB env tys bs && match failEff env with
     | some e => match env.tys.effects[e]? with
       | some d => isStd env e && d.name == "Fail" && match d.ops[failOp env e]? with
         | some od => !od.multi && env.prog.handlers.toList.all fun hd => hd.effect != e ||
@@ -1506,9 +1517,9 @@ def tmOkB (env : Env) (tys : Tys) (bs : List BodyId) : Bool :=
 
 theorem tmOkB_sound {env : Env} {tys : Tys} {bs : List BodyId} (h : tmOkB env tys bs = true) :
     TmOk env tys (· ∈ bs) := by
-  simp only [tmOkB, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [tmOkB, Bool.and_eq_true] at h
   obtain ⟨hab, hf⟩ := h
-  refine ⟨fun b bd hB hb => abortB_sound (hab b hB) hb, fun e he => ?_, fun e he hid hd hg hde => ?_⟩
+  refine ⟨allAbortB_sound hab, fun e he => ?_, fun e he hid hd hg hde => ?_⟩
   · rw [he] at hf
     simp only at hf
     split at hf

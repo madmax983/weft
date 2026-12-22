@@ -199,7 +199,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hb] at hb'; cases hb'
     rw [hblk] at hblk'; cases hblk'
     exact e
-  have hab : (∀ b bd', B b → env.prog.bodies[b]? = some bd' → Abortable env tys bd') ∧
+  have hab : AllAbort env tys B ∧
       plainL tys bd bd.ret = true := by
     rcases hra with ⟨P, hPb, hPre⟩ | ⟨-, hab⟩
     · exfalso
@@ -268,14 +268,14 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact hd.sublist (List.Sublist.cons_cons _ (List.Sublist.cons _ (List.Sublist.refl _)))
   have hdf := (List.pairwise_cons.mp hd2).1
   have hfU : FrameU env s f :=
-    frameInv_U hinv he (hab _ _ hB he) (hP.body _ hB).choose_spec.2.2 hfo
+    frameInv_U hinv he (hab.1 _ _ hB he) (hP.body _ hB).choose_spec.2.2 hfo
   have hWU : ∀ w ∈ W, (∃ g', w = .code g' ∧ FrameU env s g') ∨ MarkU s w := by
     intro w hw
     simp only [W, hrf, List.cons_append, List.mem_cons, List.append_assoc,
       List.mem_append] at hw
     rcases hw with rfl | hw
     · obtain ⟨hB0, hfo0, bd0, _, _, hb0, hinv0⟩ := parkedT_inv hpk
-      refine .inl ⟨f0, rfl, frameU_keep (frameInv_U hinv0 hb0 (hab _ _ hB0 hb0)
+      refine .inl ⟨f0, rfl, frameU_keep (frameInv_U hinv0 hb0 (hab.1 _ _ hB0 hb0)
         (hP.body _ hB0).choose_spec.2.2 hfo0) fun _ _ _ => keeps_refl _ _⟩
     · refine chain_U hP hab _ f0.body f0.henv hcq (fun x hx => ?_) w ?_
       · rcases List.mem_append.mp hx with hx | hx

@@ -19,6 +19,122 @@ theorem noU_cons {x : SFrame} {Q : List SFrame} (hx : isUnwind x = false)
   · exact hx
   · exact h w hw
 
+/-- A mark whose end is an interrupt of the frames above it (stage X): a scope mark (its
+scope can fail) or a timeout mark. -/
+def IntMark (w : SFrame) : Prop := (∃ sid, w = .scope sid) ∨ ∃ id h, w = .timeout id h
+
+/-- A frame that waits at a `Scope`: the body above its mark is of `Inner`. -/
+theorem Waits.inner_scope {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : Waits env tys B ann s g fs b) (hat : AtScope env g) : Inner env tys B b := by
+  obtain ⟨bd, blk, sc, d, n, u, hb, hblk, hk⟩ := hat
+  have he := h.edge bd blk hb hblk
+  rw [hk] at he
+  refine .root (j := g.block) h.inB hb hblk (hk ▸ .inl ?_)
+  rcases he with ⟨_, _, _, _, _, _, _, _, e, -⟩ | ⟨_, _, _, _, _, _, _, e, -⟩ | ⟨_, _, _, _, _, e, -⟩ |
+    ⟨_, _, _, _, _, _, _, e, -⟩ | ⟨sc', sd, dest, n', u', e, hsd, hb'⟩
+  · cases e
+  · cases e
+  · cases e
+  · cases e
+  · exact ⟨sc', sd, dest, n', u', e, hsd, hb'⟩
+
+/-- A frame that waits at a call of `with_timeout`: the body above its mark is of
+`Inner`. -/
+theorem Waits.inner_timeout {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : Waits env tys B ann s g fs b) (hat : AtTimeout env g) : Inner env tys B b := by
+  obtain ⟨bd, blk, fn, ty, d, args, dest, caps, n, u, hb, hblk, hk, hd, hdb, hi⟩ := hat
+  have he := h.edge bd blk hb hblk
+  rw [hk] at he
+  refine .root (j := g.block) h.inB hb hblk (hk ▸ .inr (.inl ?_))
+  rcases he with ⟨_, _, _, _, _, _, _, d', e, hd', hc⟩ | ⟨_, _, _, _, _, _, _, e, -⟩ |
+    ⟨_, _, _, _, _, e, -⟩ | ⟨_, _, _, _, _, _, _, e, -⟩ | ⟨_, _, _, _, _, e, -⟩
+  · cases e
+    rw [hd] at hd'; cases hd'
+    rcases hc with hc | ⟨-, x, src, hm, hsm, hsb⟩
+    · rw [hdb] at hc; cases hc
+    · exact ⟨_, _, _, _, _, _, _, d, x, src, rfl, hd, hdb, hi, hm, hsm, hsb⟩
+  · cases e
+  · cases e
+  · cases e
+  · cases e
+
+/-- The body above a frame of `Inner` that waits is of `Inner`. -/
+theorem Waits.inner_step {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : Waits env tys B ann s g fs b) (hi : Inner env tys B g.body) : Inner env tys B b := by
+  obtain ⟨bd, blk, -, -, -, -, -, -, hb, hblk, -⟩ := h.pos
+  exact .step hi hb hblk (h.edge bd blk hb hblk)
+
+/-- The task that runs is a child of a scope (stage X). -/
+def IsChild (s : State) : Prop := ∀ x, s.tasks[s.cur]? = some x → x.scope ≠ none
+
+/-- A body above a mark of `IntMark`, or a body of a child task, is of `Inner` (stage X). -/
+theorem chain_inner {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} :
+    ∀ (n : Nat) (ws : List SFrame), ws.length ≤ n → ∀ (b : BodyId) (h : HEnv),
+      Chain env tys B ann s b h ws → NoU ws → ((∃ w ∈ ws, IntMark w) ∨ IsChild s) →
+      Inner env tys B b := by
+  intro n
+  induction n with
+  | zero =>
+    intro ws hn b h hc _ hi
+    rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hn)] at hc hi
+    obtain ⟨-, ⟨x, hx, hs⟩ | ⟨_, -, -, h⟩⟩ := hc
+    · rcases hi with ⟨w, hw, -⟩ | hi
+      · cases hw
+      · exact absurd hs (hi x hx)
+    · exact h
+  | succ n ih =>
+    intro ws hn b h hc hnu hi
+    unfold Chain at hc
+    split at hc
+    · obtain ⟨-, ⟨x, hx, hs⟩ | ⟨_, -, -, h⟩⟩ := hc
+      · rcases hi with ⟨w, hw, -⟩ | hi
+        · cases hw
+        · exact absurd hs (hi x hx)
+      · exact h
+    · rename_i g fs
+      obtain ⟨hw, -, hc'⟩ := hc
+      refine hw.inner_step (ih fs (by simp at hn; omega) _ _ hc' hnu.tail (hi.imp ?_ id))
+      rintro ⟨w, hw, hm⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      · exact ⟨w, hw, hm⟩
+    · rename_i i c o g fs
+      obtain ⟨hm0, hc'⟩ := hc
+      refine hm0.waits.inner_step (ih fs (by simp at hn; omega) _ _ hc' hnu.tail.tail (hi.imp ?_ id))
+      rintro ⟨w, hw, hm⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      · exact ⟨w, hw, hm⟩
+    · rename_i k g fs
+      obtain ⟨hw, -, -, hc'⟩ := hc
+      refine hw.inner_step (ih fs (by simp at hn; omega) _ _ hc' hnu.tail.tail (hi.imp ?_ id))
+      rintro ⟨w, hw, hm⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      · exact ⟨w, hw, hm⟩
+    · exact hc.1.inner_scope hc.2.1
+    · exact hc.1.inner_timeout hc.2.1.1
+    · rename_i si o g fs
+      obtain ⟨hw, -, -, -, -, hc'⟩ := hc
+      refine hw.inner_step (ih fs (by simp at hn; omega) _ _ hc' hnu.tail.tail (hi.imp ?_ id))
+      rintro ⟨w, hw, hm⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      rcases List.mem_cons.mp hw with rfl | hw
+      · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
+      · exact ⟨w, hw, hm⟩
+    · exact absurd (hnu _ (List.mem_cons_self ..)) (by simp [isUnwind])
+    · exact absurd (hnu _ (List.mem_cons_self ..)) (by simp [isUnwind])
+    · exact hc.elim
+
 /-- The first mark with id `id` in a chain whose handlers hold `(e, id)`: it is the mark
 of a handler of effect `e` (`MarkOk`), above a frame `g` that waits for each clause body
 of the handler. -/

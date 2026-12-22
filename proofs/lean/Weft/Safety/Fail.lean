@@ -55,15 +55,15 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
 /-- A frame that waits is a frame of an unwinding. -/
 theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} {g : Frame} {fs : List SFrame} {b : BodyId} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
+    (hab : AllAbort env tys B)
     (h : Waits env tys B ann s g fs b) : FrameU env s g := by
   obtain ⟨bd, _, _, _, _, _, _, _, hbd, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
-  have hU := frameInv_U hinv hbd (hab _ _ h.inB hbd) (hP.body _ h.inB).choose_spec.2.2 h.owned
+  have hU := frameInv_U hinv hbd (hab.1 _ _ h.inB hbd) (hP.body _ h.inB).choose_spec.2.2 h.owned
   exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct, hU.lent⟩
 
 theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd) :
+    (hab : AllAbort env tys B) :
     (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
       Chain env tys B ann s b he ws → (∀ w ∈ ws, isUnwind w = false) →
       ∀ w ∈ ws, (∃ g, w = .code g ∧ FrameU env s g) ∨ MarkU s w
@@ -88,7 +88,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
   | .scope _ :: .code g :: ws, b, _, ⟨hw0, hsc, _, hc⟩, hac, w, hw => by
     exfalso
     obtain ⟨bd, blk, sc, d, n, u, hbd, hblk, hk⟩ := hsc
-    exact (hab _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
+    exact (hab.1 _ _ hw0.inB hbd).2.2.1 _ blk sc d n u hblk hk
   | .timeout id th :: .code g :: ws, b, _, ⟨hw0, _, _, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inr (.inl ⟨id, th, rfl⟩)))
@@ -154,7 +154,7 @@ theorem MarkU.keep {s s' : State} {w : SFrame} (h : MarkU s w) (hc : ContsSame s
 frames of an unwinding when each body of the fragment is `Abortable`. -/
 theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
+    (hab : AllAbort env tys B)
     {s s1 : State} {f g : Frame} {ws : List SFrame} {bd : Body} {c i : Cells} {O : Addr → Prop}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws)
     (hc : Chain env tys B ann s f.body f.henv ws)
@@ -305,7 +305,7 @@ def abortedState (s : State) (r : TaskRes) : State :=
 keeps the view of the scheduler and the cells of the other tasks (U4a). -/
 theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
-    (hab : ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd)
+    (hab : AllAbort env tys B)
     {s s1 : State} {f : Frame} {ws : List SFrame} {bd : Body} {c i c1 i1 : Cells}
     (hfr : s.frames = .code f :: ws) (hs1f : s1.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
@@ -352,7 +352,7 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       · exact .inl ⟨w', by rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_left _ hw'), l', hl'⟩
     · have hw' : w ∈ contFrames s1 := hw
       rw [hc1] at hw'; cases hw'
-  have hfU := frameInv_U hinv1 hb (hab _ _ hB hb) hr hfo
+  have hfU := frameInv_U hinv1 hb (hab.1 _ _ hB hb) hr hfo
   have hgU : FrameU env s1 { f with pending := p } :=
     ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent⟩
   rw [List.append_nil]
