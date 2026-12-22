@@ -3418,7 +3418,18 @@ During the migration the move and linear facts use `S(l)` of the whole local, as
 encoding does today: a move of a part `l.q` emits `moved_at(S(l), n)`, `moved_part(α(l.q),
 n)`, and `rest_linear(S(l), n)` if another part of `l` can hold a linear value. So W0302
 and W0601 keep their meaning; a variable for each move path for moves is an option after
-the migration (section 11). Flags: `linear`, `has_on_abort`, `once_var`, `immovable` and
+the migration (section 11). A new value of a part (`l.q = v`) is a use of `S(l)`, with
+one exception (`templates::refill`). The value is of plain shape (no linear, `once` or
+`!Move` part, no reference, function value or `Rc` handle); `l` is a local of the body,
+or the body is a handled body or a clause and `l` is a local of a body around it (not in
+a closure body); the state has a hole in `l`; and the state says that a path above `l.q`
+has a value and no hole is above `l.q`. Then the write is not a use. If each hole is at
+or below `l.q` and the whole value has a value on each path, the write gives
+`rebound_at(S(l), n)`: the value is whole again. The same holds for `E` of a `ByMove`
+capture and a write below the capture (a write below the capture uses `E` in the other
+cases). The test of the variant of a value whose payload moved out reads only the tag:
+with the same conditions, it does not use `S(l)` (`templates::tag_there`).
+Flags: `linear`, `has_on_abort`, `once_var`, `immovable` and
 `nonportable` come from the props of the type of the move path, joined with the modes of
 the closures that the analysis says it can hold (V061). `immovable` is off for an
 `in_place` local and for a value that `into` builds in its destination (5.36).

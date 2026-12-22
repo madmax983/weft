@@ -878,6 +878,26 @@ impl State {
             .collect()
     }
 
+    /// True if a new value of the move path `path` of local `key` goes into
+    /// a value that is there: a path above `path` got a value on each path
+    /// to this point, and no hole is above `path`. A hole at or below
+    /// `path` can be there.
+    pub fn holds_above(&self, key: Key, path: &[PathStep]) -> bool {
+        self.must
+            .of(key)
+            .any(|p| p.len() < path.len() && is_prefix(p, path))
+            && !self
+                .holes
+                .of(key)
+                .any(|h| h.len() < path.len() && is_prefix(h, path))
+    }
+
+    /// True if the move path `root` of local `key`, or a path above it, got
+    /// a value on each path to this point.
+    pub fn must_reach(&self, key: Key, root: &[PathStep]) -> bool {
+        self.must.of(key).any(|p| is_prefix(p, root))
+    }
+
     /// True if local `key` can hold a value, or a value of a part.
     pub fn may_hold(&self, key: Key) -> bool {
         self.may.of(key).next().is_some()
