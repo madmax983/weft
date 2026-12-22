@@ -521,3 +521,16 @@ Weft.Safety.safe_failWith_none
 Weft.Safety.fail_live
 Weft.Safety.fail_live_sc
 Weft.Safety.fail_live_moved
+Weft.Safety.fresh_live_kont
+Weft.Safety.framesU_perm
+Weft.Safety.unwInvR_padTop
+Weft.Safety.run_unwindKont_fresh
+Weft.Safety.unwTP_step
+Weft.Safety.unwTF_stepP
+Weft.Safety.clW_vP
+Weft.Safety.unwTP_congr
+Weft.Safety.unwTH_of_inv
+Weft.Safety.padS_congr
+Weft.Safety.safe_mapM_const
+Weft.Safety.sleepPadB_sound
+Weft.Safety.unwTF0_congr

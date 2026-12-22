@@ -21,7 +21,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := h
+    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
@@ -43,7 +43,9 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hra, hwg',
     hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
-    hoth', hpk', hcq', hcl0⟩
+    hoth', hpk', hcq', hcl0, hQu, fun hl => by
+      obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc hl
+      exact ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩⟩
 
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -280,7 +282,15 @@ theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OwnInvF s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTP_parts h
+    refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
+      (Nat.le_of_eq (by simp [vP, inlK]))
+    rcases isCell_clW.mp ha with hc | hc
+    · exact isCell_clW.mpr (.inl (((clW_vP hfr hk hac hr a).2).mp hc))
+    · exact isCell_clW.mpr (.inr hc)
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK]))
   rcases isCell_clW.mp ha with hc | hc
@@ -289,7 +299,11 @@ theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OthersF s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTP_parts h
+    exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vP hfr hk hac hr a).2).mp hc
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vOf hfr hk hac hr a).2).mp hc
 
 /-- `OwnInv` of a stack of the fragment, with the frames of its unwinding (U5b.2a). -/

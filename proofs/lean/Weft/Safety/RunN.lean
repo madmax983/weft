@@ -4150,7 +4150,7 @@ an unwinding with a fresh continuation has no scope in its frames (`UnwTF`). -/
 theorem noWait_or {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     NoWait s ∨ UnwI env tys B ann s := by
-  rcases h with ⟨⟨f, ws, bd, hf, -⟩, -⟩ | hf | h | h | h | h | h
+  rcases h with ⟨⟨f, ws, bd, hf, -⟩, -⟩ | hf | h | h | h | h | h | h
   · exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hf, -⟩ := hf
     exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
@@ -4167,6 +4167,8 @@ theorem noWait_or {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact ⟨(fun e => by cases e), (fun _ _ _ e => by cases e), (fun _ _ e => by cases e)⟩
     · exact ⟨fun _ => noPend_of_nil (childrenIn_fresh hk (vOf_framesU hv) hnk hnw hnc),
         (fun _ _ _ e => by cases e), (fun _ _ e => by cases e)⟩
+  · obtain ⟨_, _, _, _, _, _, hf, -⟩ := h
+    exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
 
 /-- The state in the loop of a quantum of task `c`: the task runs, or the quantum ended
 with a `sleep` or with the end of the task. -/
