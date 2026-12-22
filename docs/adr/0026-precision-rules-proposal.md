@@ -1,6 +1,6 @@
 # ADR 0026: Four new rules for precision (proposal)
 
-Status: Proposed. Date: 2026-12-22. Decider: Mark.
+Status: Accepted (Mark, 2026-12-22): groups 1, 2 and 3 rejected as proposed; group 4 accepted. Date: 2026-12-22. Decider: Mark.
 
 ## Context
 
