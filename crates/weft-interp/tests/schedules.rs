@@ -149,3 +149,78 @@ fn the_order_does_not_depend_on_the_workers() {
         }
     }
 }
+
+/// Runs the tests of `src` with a seed and gives their lines in order.
+fn test_lines(src: &str, seed: u64) -> Vec<String> {
+    let c = weft_check::check_source("t", src, Options::default());
+    let ts = run_tests(&c, &opts(seed, 4)).unwrap();
+    assert!(ts.iter().all(|t| t.passed), "{ts:?}");
+    ts.iter()
+        .flat_map(|t| t.outcome.stdout.lines())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Each simulation has its own clock: an advance in one simulation does not
+/// move the clock of another one, end its sleeps or pass its deadlines, and
+/// the same holds for the clock of the run (ADR 0010).
+#[test]
+fn an_advance_moves_only_the_clock_of_its_simulation() {
+    let src = r#"
+fn sleeper(name: String) / clock {
+    let t = Clock.now()
+    sleep(1.ms)
+    print("{name} {t} {Clock.now()}")
+}
+fn bounded() / clock {
+    handle Fail { fn fail(m) { print("timed out: {m}") } } in {
+        with_timeout(5.ms) { sleep(1.ms); print("in time") }
+    }
+}
+test "two simulations and the run" { scope { s =>
+    s.spawn(|| sim.run(seed: 1) { sim.clock.advance(30.s); sleep(1.ms); print("a {Clock.now()}") })
+    s.spawn(|| sim.run(seed: 2) { sleeper("b") })
+    s.spawn(|| sim.run(seed: 3) { bounded() })
+    s.spawn(|| sleeper("run"))
+} }
+"#;
+    let want = ["a 30001ms", "b 0s 1ms", "in time", "run 0s 1ms"];
+    for seed in 0..60 {
+        let mut got = test_lines(src, seed);
+        got.sort();
+        assert_eq!(got, want, "seed {seed}");
+    }
+}
+
+/// An advance ends the sleeps of its simulation in the order of their
+/// deadlines, and moves the later ones closer.
+#[test]
+fn an_advance_fires_the_timers_of_its_simulation_in_order() {
+    let src = r#"
+test "t" { sim.run(seed: 1) { scope { s =>
+    s.spawn(|| { sleep(3.ms); print("3 at {Clock.now()}") })
+    s.spawn(|| { sleep(2.ms); print("2 at {Clock.now()}") })
+    s.spawn(|| { sleep(50.ms); print("50 at {Clock.now()}") })
+    sleep(1.ms)
+    sim.clock.advance(20.ms)
+} } }
+"#;
+    for seed in 0..60 {
+        let mut got = test_lines(src, seed);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got.pop().unwrap(), "50 at 50ms", "seed {seed}");
+        got.sort();
+        assert_eq!(got, ["2 at 21ms", "3 at 21ms"], "seed {seed}");
+    }
+}
+
+/// A `with_timeout` outside a simulation uses the clock outside it.
+#[test]
+fn an_advance_does_not_pass_a_deadline_outside_its_simulation() {
+    let src = r#"test "t" {
+    handle Fail { fn fail(m) { print("timed out: {m}") } } in {
+        with_timeout(5.ms) { sim.run(seed: 1) { sim.clock.advance(30.s); sleep(1.ms); print("done") } }
+    }
+}"#;
+    assert_eq!(test_lines(src, 0), ["done"]);
+}

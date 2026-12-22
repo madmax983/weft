@@ -180,8 +180,10 @@ pub type SimId = usize;
 /// on `--workers` or on the tasks outside it.
 #[derive(Clone, Debug)]
 pub struct SimState {
-    /// The virtual time when the simulation started.
-    pub start: u64,
+    /// The time of the machine when the simulation started.
+    start: u64,
+    /// The time that `sim.clock.advance` added to the clock of the simulation.
+    skew: u64,
     /// The current partition. Phase 1 does not simulate the network: nothing
     /// reads it.
     pub partition: Option<(Vec<u64>, Vec<u64>)>,
@@ -306,7 +308,15 @@ pub struct LinRec {
     pub l: Linear,
 }
 
-/// A timer.
+/// A timer, and the simulation whose clock it uses: `None` is the clock of the
+/// run.
+#[derive(Clone, Debug)]
+struct TimerRec {
+    sim: Option<SimId>,
+    timer: Timer,
+}
+
+/// What a timer does.
 #[derive(Clone, Debug)]
 pub enum Timer {
     /// Wakes a sleeping task.
@@ -352,7 +362,10 @@ pub struct Machine<'r, 'a> {
     pub(crate) scopes: Vec<ScopeRec>,
     pub(crate) conts: Vec<ContRec>,
     pub(crate) lins: Vec<LinRec>,
-    timers: BTreeMap<(u64, u64), Timer>,
+    timers: BTreeMap<(u64, u64), TimerRec>,
+    /// The time that `sim.clock.advance` outside a simulation added to the
+    /// clock of the run.
+    skew: u64,
     timer_seq: u64,
     /// The `with_timeout` blocks whose deadline passed, by the id of the
     /// timeout. Each id belongs to the task of its block. The block times out
@@ -424,6 +437,7 @@ impl<'r, 'a> Machine<'r, 'a> {
             conts: Vec::new(),
             lins: Vec::new(),
             timers: BTreeMap::new(),
+            skew: 0,
             timer_seq: 0,
             expired: BTreeSet::new(),
             now: 0,
@@ -847,8 +861,24 @@ impl<'r, 'a> Machine<'r, 'a> {
     // Timers
     // -----------------------------------------------------------------------
 
-    /// Adds a timer.
-    pub(crate) fn add_timer(&mut self, at: u64, t: Timer) {
+    /// Returns the time on the clock of simulation `sim`, or of the run
+    /// (`None`). Each clock has its own `sim.clock.advance` (ADR 0010).
+    pub(crate) fn clock(&self, sim: Option<SimId>) -> u64 {
+        let (start, skew) = match sim.and_then(|s| self.sims.get(s)) {
+            Some(s) => (s.start, s.skew),
+            None => (0, self.skew),
+        };
+        self.now.saturating_sub(start).saturating_add(skew)
+    }
+
+    /// Adds a timer on the clock of the code that the current task runs. It
+    /// fires after `d` milliseconds.
+    pub(crate) fn add_timer(&mut self, d: u64, timer: Timer) {
+        let sim = self.sim_of(self.cur);
+        self.insert_timer(self.now.saturating_add(d), TimerRec { sim, timer });
+    }
+
+    fn insert_timer(&mut self, at: u64, t: TimerRec) {
         self.timer_seq += 1;
         self.timers.insert((at, self.timer_seq), t);
     }
@@ -856,71 +886,64 @@ impl<'r, 'a> Machine<'r, 'a> {
     /// Removes the timer of a timeout.
     pub(crate) fn remove_timeout(&mut self, id: u64) {
         self.timers
-            .retain(|_, t| !matches!(t, Timer::Timeout { id: x, .. } if *x == id));
+            .retain(|_, t| !matches!(t.timer, Timer::Timeout { id: x, .. } if x == id));
         self.expired.remove(&id);
     }
 
     /// Gives a copy of a `with_timeout` block (a `multi` resume) timeout `new`
-    /// with the deadline of timeout `old`. Each copy times out on its own.
+    /// with the deadline and the clock of timeout `old`. Each copy times out on
+    /// its own.
     pub(crate) fn copy_timeout(&mut self, old: u64, new: u64) {
-        let deadline = self.timers.iter().find_map(|(&(at, _), t)| match t {
-            Timer::Timeout { task, id } if *id == old => Some((at, *task)),
+        let deadline = self.timers.iter().find_map(|(&(at, _), t)| match t.timer {
+            Timer::Timeout { task, id } if id == old => Some((at, t.sim, task)),
             _ => None,
         });
-        if let Some((at, task)) = deadline {
-            self.add_timer(at, Timer::Timeout { task, id: new });
+        if let Some((at, sim, task)) = deadline {
+            let timer = Timer::Timeout { task, id: new };
+            self.insert_timer(at, TimerRec { sim, timer });
         }
         if self.expired.contains(&old) {
             self.expired.insert(new);
         }
     }
 
-    /// Fires every timer that is due.
-    pub(crate) fn fire_timers(&mut self) {
-        loop {
-            let Some((&key, _)) = self.timers.iter().next() else {
-                return;
-            };
-            if key.0 > self.now {
-                return;
-            }
-            let Some(timer) = self.timers.remove(&key) else {
-                return;
-            };
-            match timer {
-                Timer::Wake { task, seq, value } => {
-                    let ok = self
-                        .tasks
-                        .get(task)
-                        .is_some_and(|t| t.state == TState::Blocked && t.wait_seq == seq);
-                    if ok {
-                        self.wake(task, Some(value));
-                    }
+    /// Does what a timer does at its time.
+    fn fire(&mut self, timer: Timer) {
+        match timer {
+            Timer::Wake { task, seq, value } => {
+                let ok = self
+                    .tasks
+                    .get(task)
+                    .is_some_and(|t| t.state == TState::Blocked && t.wait_seq == seq);
+                if ok {
+                    self.wake(task, Some(value));
                 }
-                Timer::Timeout { task, id } => {
-                    if self.is_done(task) {
-                        continue;
-                    }
-                    // The deadline holds at the next check of the task while
-                    // the frame is on its stack. A frame in a continuation
-                    // waits for the resume that puts it back, and a frame
-                    // below an unwinding waits for its end (`live_base`).
-                    self.expired.insert(id);
-                    let base = self.live_base(task);
-                    let has = self.tasks[task]
-                        .frames
-                        .iter()
-                        .rposition(|f| matches!(f, Frame::Timeout { id: x, .. } if *x == id))
-                        .is_some_and(|i| i >= base);
-                    if has && self.tasks[task].state == TState::Blocked {
-                        self.wake(task, None);
-                    }
+            }
+            Timer::Timeout { task, id } => {
+                if self.is_done(task) {
+                    return;
+                }
+                // The deadline holds at the next check of the task while
+                // the frame is on its stack. A frame in a continuation
+                // waits for the resume that puts it back, and a frame
+                // below an unwinding waits for its end (`live_base`).
+                self.expired.insert(id);
+                let base = self.live_base(task);
+                let has = self.tasks[task]
+                    .frames
+                    .iter()
+                    .rposition(|f| matches!(f, Frame::Timeout { id: x, .. } if *x == id))
+                    .is_some_and(|i| i >= base);
+                if has && self.tasks[task].state == TState::Blocked {
+                    self.wake(task, None);
                 }
             }
         }
     }
 
-    /// Moves the virtual clock to the next timer. Returns false if there is none.
+    /// Moves the time of the machine to the next timer, and fires each timer
+    /// that is due. Each clock moves by the same time. Returns false if there
+    /// is no timer.
     fn advance_to_next_timer(&mut self) -> bool {
         let Some((&(at, _), _)) = self.timers.iter().next() else {
             return false;
@@ -929,8 +952,41 @@ impl<'r, 'a> Machine<'r, 'a> {
             self.now = at;
             self.trace.push(TraceEvent::Advance { now: at });
         }
-        self.fire_timers();
+        while let Some(e) = self.timers.first_entry() {
+            if e.key().0 > self.now {
+                break;
+            }
+            let t = e.remove();
+            self.fire(t.timer);
+        }
         true
+    }
+
+    /// `sim.clock.advance(d)`: moves only the clock of simulation `sim` (or of
+    /// the run). The time of the machine stays, so each timer of this clock
+    /// comes `d` closer, and the timers of the other clocks do not change.
+    pub(crate) fn advance_clock(&mut self, sim: Option<SimId>, d: u64) {
+        let skew = match sim.and_then(|s| self.sims.get_mut(s)) {
+            Some(s) => &mut s.skew,
+            None => &mut self.skew,
+        };
+        *skew = skew.saturating_add(d);
+        self.trace.push(TraceEvent::Advance {
+            now: self.clock(sim),
+        });
+        let mut due = Vec::new();
+        for ((at, seq), t) in std::mem::take(&mut self.timers) {
+            if t.sim != sim {
+                self.timers.insert((at, seq), t);
+            } else if at <= self.now.saturating_add(d) {
+                due.push(t.timer);
+            } else {
+                self.timers.insert((at - d, seq), t);
+            }
+        }
+        for t in due {
+            self.fire(t);
+        }
     }
 
     // -----------------------------------------------------------------------

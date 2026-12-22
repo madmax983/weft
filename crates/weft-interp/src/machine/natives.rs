@@ -330,8 +330,7 @@ impl super::Machine<'_, '_> {
                 let body = next();
                 let id = self.fresh_id();
                 let task = self.cur;
-                let at = self.now.saturating_add(d);
-                self.add_timer(at, Timer::Timeout { task, id });
+                self.add_timer(d, Timer::Timeout { task, id });
                 self.task().frames.push(Frame::Timeout { id, henv });
                 return self.call_closure(body, Vec::new());
             }
@@ -384,9 +383,7 @@ impl super::Machine<'_, '_> {
             }
             Native::SimAdvance => {
                 let d = self.dur_arg(next())?;
-                self.now = self.now.saturating_add(d);
-                self.trace.push(TraceEvent::Advance { now: self.now });
-                self.fire_timers();
+                self.advance_clock(self.sim_of(self.cur), d);
                 Value::Unit
             }
             Native::UserExtern { blocking } => {
@@ -427,9 +424,8 @@ impl super::Machine<'_, '_> {
             thread,
         });
         let seq = self.wait_seq();
-        let at = self.now.saturating_add(1);
         self.add_timer(
-            at,
+            1,
             Timer::Wake {
                 task,
                 seq,

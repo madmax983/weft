@@ -15,6 +15,7 @@ open Weft.IR Weft.Sem
 new id is the old `nextId` (U5a). -/
 def tmAdd (s : State) (ms : Nat) : State :=
   { s with nextId := s.nextId + 1, timerSeq := s.timerSeq + 1,
+           timeoutSims := (s.nextId, curSim s) :: s.timeoutSims,
            timers := insTimer s.timers (s.now + ms, s.timerSeq + 1) (.timeout s.cur s.nextId) }
 
 /-- The frames of the state `W` with the waiting frame `g` and a timeout mark `id` on it. -/
@@ -176,6 +177,7 @@ with a timeout mark between them and the timer of the mark (U5a). -/
 def tmCall (S : State) (G g : Frame) (fs : List SFrame) (W : State) (ms : Nat) : State :=
   { S with frames := .code G :: .timeout W.nextId g.henv :: .code g :: fs,
            nextId := W.nextId + 1, timerSeq := W.timerSeq + 1,
+           timeoutSims := (W.nextId, curSim W) :: W.timeoutSims,
            timers := insTimer W.timers (W.now + ms, W.timerSeq + 1) (.timeout W.cur W.nextId) }
 
 /-- The state after a call of `with_timeout` is the state after a call of the closure

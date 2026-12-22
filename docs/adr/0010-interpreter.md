@@ -96,6 +96,15 @@ Status: accepted. Date: 2026-10-18.
   also when a spawned task enters it or two simulations run at one time, and a failing
   seed replays (`crates/weft-interp/tests/programs/sim_workers.wf`). The same seed
   gives the same trace.
+- Each simulation has its own clock, and the run has one too. The machine has one time
+  (`Machine::now`), which moves to the next timer when no task is ready. A clock is this
+  time since the start of its simulation, plus what `sim.clock.advance` added to it
+  (`SimState::skew`). An advance leaves the time of the machine as it is, and brings each
+  timer of its own clock closer. A sleep and a deadline of `with_timeout` use the clock
+  of the code that starts them. So an advance in a simulation does not move the clock of
+  another simulation or of the run, and does not pass a deadline outside it. Before
+  2026-12-22 an advance moved the time of the machine, so a simulation could depend on
+  another one that ran at the same time (`crates/weft-interp/tests/programs/sim_clocks.wf`).
 - The result of each arithmetic expression and compound assignment must fit in the
   integer type that semantic analysis gives it (`FnFacts::int_ops`, review round 2,
   RR14). So `a - b` on `u64` faults with an underflow where it is computed, also in a

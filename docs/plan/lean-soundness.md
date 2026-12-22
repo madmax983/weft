@@ -3188,6 +3188,11 @@ that simulation by its own seed. `schedRound` takes the task out of that queue. 
 `dequeue`; ADR 0010). `QInv` does not use the order of a queue, so the proof needed only
 `perm_modify_dequeue` in place of the lemma for the head (mutation mwa).
 
+Each simulation has its own clock (`SimSt.skew`, `State.skew`, `advanceClock`; ADR
+0010). `timeoutSims` names the clock of each `with_timeout` block. `advanceClock` is only
+in `sim.clock.advance`, which the program fragment does not have, so no invariant is
+about it yet. `diff-run` compares it with the interpreter (`sim_clocks.wf`).
+
 Today `SchedN` has `sims = #[]`, `TaskOkN` has `t.sim = none`, the lemmas of `enqueue`
 take `simIn (StackOf s j) = none`, and `Chain` has no case for a `.sim` frame.
 
