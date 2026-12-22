@@ -18181,8 +18181,9 @@ and no change of `spec/weft.dl`: the checker spares the values already
 - Exec and link. `EffSig::near` in `crates/weft-verified/src/eff_embed.rs`
   with the same rules (`v_near_clauses`, `v_near_cap`; 1090 verified). In
   `eff_link.rs`, a block whose node 0 is `resume` has the `resume` at pc 0
-  of the model code, so the clause starts with `resume` (`lemma_rf_entry`;
-  1913 verified).
+  of the model code, so the clause starts with `resume` (`lemma_rf_entry`).
+  An edge to node 0 of such a block goes to pc 0, so a loop back to node 0
+  runs the `resume` again (`lemma_edge_target`; 1914 verified).
 - Mirror (`crates/weft-sema/src/factgen/eff_embed.rs`). A frame of a
   handler whose clauses resume first with `once` operations has `near`
   (not when its own capability is a stop capability). A node of the frame
@@ -18191,7 +18192,7 @@ and no change of `spec/weft.dl`: the checker spares the values already
   `eff_refines` decides as before: a value that the handler does not spare
   needs an abort point, so the body stays out.
 - Mutations: `nr1` to `nr8` (`proofs/effects`) and `nr1` to `nr9`
-  (`proofs/link`).
+  (`proofs/link`), and `nr10` for the edges to node 0.
 
 Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
 counts of `proof_coverage.rs` do not change (no corpus body had this

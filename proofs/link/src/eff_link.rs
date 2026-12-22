@@ -90,12 +90,14 @@ pub open spec fn e_instr(i: VInstr) -> Instr {
     }
 }
 
-/// The targets of the `goto` after node `n`.
-pub open spec fn e_targets(nd: VNode, n: int) -> Seq<nat> {
+/// The targets of the `goto` after node `n`: the pc of the instruction of
+/// each successor. In a block that starts with `resume`, an edge to node 0
+/// goes to pc 0, so the edge runs the `resume` again.
+pub open spec fn e_targets(b: VBlock, nd: VNode, n: int) -> Seq<nat> {
     if nd.instr is Return {
         seq![(2 * n + 1) as nat]
     } else {
-        nd.succ.map_values(|m: nat| (2 * m + 1) as nat)
+        nd.succ.map_values(|m: nat| if m == 0 && v_resume_first(b) { 0nat } else { (2 * m + 1) as nat })
     }
 }
 
@@ -118,7 +120,7 @@ pub open spec fn e_code(b: VBlock) -> Seq<Instr> {
             } else if pc % 2 == 1 {
                 e_instr(b.nodes[(pc - 1) / 2].instr)
             } else {
-                Instr::Goto { targets: e_targets(b.nodes[(pc - 2) / 2], (pc - 2) / 2) }
+                Instr::Goto { targets: e_targets(b, b.nodes[(pc - 2) / 2], (pc - 2) / 2) }
             },
     )
 }
@@ -374,8 +376,8 @@ pub proof fn lemma_quiet_body(p: VProg, b: nat)
                 let nd = vb.nodes[n];
                 lemma_code_at(vb, n);
                 if nd.instr is Perform {
-                    assert(code[pc + 1] == (Instr::Goto { targets: e_targets(nd, n) }));
-                    let ts = e_targets(nd, n);
+                    assert(code[pc + 1] == (Instr::Goto { targets: e_targets(vb, nd, n) }));
+                    let ts = e_targets(vb, nd, n);
                     assert forall|i: int| 0 <= i < ts.len() implies #[trigger] ts[i] < code.len() && code[ts[i] as int] is Return by {
                         let m = nd.succ[i] as int;
                         assert(ts[i] == 2 * m + 1);
@@ -543,13 +545,30 @@ pub proof fn lemma_code_at(b: VBlock, n: int)
     ensures
         !(n == 0 && v_resume_first(b)) ==> e_code(b)[2 * n + 1] == e_instr(b.nodes[n].instr),
         n == 0 && v_resume_first(b) ==> e_code(b)[0] == Instr::Resume && e_code(b)[1] == (Instr::Goto { targets: seq![2nat] }),
-        e_code(b)[2 * n + 2] == (Instr::Goto { targets: e_targets(b.nodes[n], n) }),
+        e_code(b)[2 * n + 2] == (Instr::Goto { targets: e_targets(b, b.nodes[n], n) }),
         e_code(b).len() == 2 * b.nodes.len() + 2,
 {
     assert((2 * n + 1) % 2 == 1);
     assert((2 * n + 1 - 1) / 2 == n);
     assert((2 * n + 2) % 2 == 0);
     assert((2 * n + 2 - 2) / 2 == n);
+}
+
+/// The embedding is faithful on the edges: each target of the `goto` after
+/// node `n` is the pc of the instruction of its successor. (A block that
+/// starts with `resume` has that instruction at pc 0, not at pc 1.)
+pub proof fn lemma_edge_target(b: VBlock, n: int, i: int)
+    requires
+        0 <= n < b.nodes.len(),
+        !(b.nodes[n].instr is Return),
+        0 <= i < b.nodes[n].succ.len(),
+        b.nodes[n].succ[i] < b.nodes.len(),
+    ensures
+        e_targets(b, b.nodes[n], n)[i] < e_code(b).len(),
+        e_code(b)[e_targets(b, b.nodes[n], n)[i] as int] == e_instr(b.nodes[b.nodes[n].succ[i] as int].instr),
+{
+    let m = b.nodes[n].succ[i] as int;
+    lemma_code_at(b, m);
 }
 
 /// The annotation at the pcs of node `n`.
@@ -675,13 +694,17 @@ pub proof fn lemma_ann_ok(p: VProg, bi: nat)
                     assert(post(pr, blk.sig, e_ss(nd.ann), e_instr(nd.instr)) == e_ss(nd.ann));
                 } else {
                     let m = nd.succ[i] as int;
-                    assert(blk.code[pc]->Goto_targets[i] == 2 * m + 1);
                     lemma_ann_at(p, b, m);
                     lemma_post(p, b.sig, nd.ann, nd.instr);
-                    // For `m == 0` in a block that starts with `resume`,
-                    // the target is pc 1, after the `resume`: its state
-                    // has the `env` and `lin` of node 0, and less `k`.
                     lemma_flows(v_post(p, b.sig, nd.ann, nd.instr), b.nodes[m].ann);
+                    if m == 0 && rf {
+                        // The edge goes to pc 0, the `resume`: its state is
+                        // `entry`, the state of node 0.
+                        assert(blk.code[pc]->Goto_targets[i] == 0);
+                        lemma_rf_entry(p, b);
+                    } else {
+                        assert(blk.code[pc]->Goto_targets[i] == 2 * m + 1);
+                    }
                 }
             }
         }
