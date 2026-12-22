@@ -190,14 +190,41 @@ theorem safe_rootOp (env : Env) (e : EffectId) (op : OpIdx) (vs : List Val) (s :
   simp only [run_bind, hd, hstd, Bool.not_false, ↓reduceIte]
   trivial
 
-/-- The top frame is at a `perform` that the root handler takes (`RootOk`, M9). -/
+/-- A `perform` whose result the root handler can give (M9): an operation of a standard
+effect, with the result in a whole local of the kind of the value of the root handler.
+`RootOk` adds that no handler of the program takes the effect. -/
+def RootD (env : Env) (tys : Tys) (bd : Body) (e : EffectId) (d : EffectDecl) (op : OpIdx)
+    (dest : Place) : Prop :=
+  isStd env e = true ∧ ∃ l k, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some k ∧ RootKind d op k
+
+theorem RootOk.d {env : Env} {tys : Tys} {bd : Body} {e : EffectId} {d : EffectDecl}
+    {op : OpIdx} {dest : Place} (h : RootOk env tys bd e d op dest) :
+    RootD env tys bd e d op dest :=
+  ⟨h.1, h.2.2⟩
+
+/-- The search for a handler does not read the top code frame. -/
+theorem findH_code {ws : List SFrame} {g g' : Frame} {e : EffectId} {op : OpIdx} :
+    ∀ H, findH (.code g :: ws) e op H = findH (.code g' :: ws) e op H
+  | [] => rfl
+  | (e', h) :: hs => by
+    have ih := findH_code (ws := ws) (g := g) (g' := g') (e := e) (op := op) hs
+    unfold findH
+    simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte, ih]
+    cases ws.findIdx? (isMark h) with
+    | none => rfl
+    | some i => simp only [Option.map_some, List.getElem?_cons_succ]
+
+/-- The top frame is at a `perform` that the root handler takes (M9): no handler on the
+stack takes the operation (`findH`), and the root handler gives a value of the kind of the
+result (`RootD`). -/
 def RootAt (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : State) : Prop :=
   ∃ f ws bd blk cap op args dest n u i0 e d, s.frames = .code f :: ws ∧
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Perform cap op args dest n u ∧
     (ann f.body).2[f.block]? = some (some i0) ∧
     CapAt tys bd (i0.run (stmtsInit blk blk.stmts.size)) cap e ∧
-    env.tys.effects[e]? = some d ∧ RootOk env tys bd e d op dest
+    env.tys.effects[e]? = some d ∧ RootD env tys bd e d op dest ∧
+    ∀ g, findH (.code g :: ws) e op f.henv = none
 
 /-- The run of a `perform` that the root handler takes, from the end of a block of the
 top frame (M9, U5g): the root handler faults, or the frame goes on at the next block of
@@ -213,9 +240,8 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hkd : blk.term.kind = .Perform cap op args dest n u)
     (hi0' : (ann f.body).2[f.block]? = some (some i0'))
     (hcapR : CapAt tys bd (i0'.run (stmtsInit blk blk.stmts.size)) cap e)
-    (hdR : env.tys.effects[e]? = some d) (hRo : RootOk env tys bd e d op dest)
-    (hfh : ∀ g, (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
-      hd.effect ≠ e) → findH (.code g :: ws) e op f.henv = none)
+    (hdR : env.tys.effects[e]? = some d) (hRo : RootD env tys bd e d op dest)
+    (hfh : ∀ g, findH (.code g :: ws) e op f.henv = none)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' =>
       ((∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
@@ -235,7 +261,7 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hee := capAt_unique hcapR hcap
   subst hee
   rw [hdR] at hdE; cases hdE
-  obtain ⟨hstd, hnoh, l, k, rfl, hkl, hrk⟩ := hRo
+  obtain ⟨hstd, l, k, rfl, hkl, hrk⟩ := hRo
   -- The run of the terminator up to the arguments: the load of the capability, if any.
   obtain ⟨via, hrun, hinvC⟩ : ∃ via : Option Nat,
       StateT.run (ExceptT.run (execTerm env bd (.Perform cap op args ⟨l, #[]⟩ n u))) s =
@@ -260,7 +286,7 @@ theorem root_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hW : (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }).frames =
       .code { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } :: ws := by
     unfold withTop; rw [hs1f]
-  have hfh := hfh { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } hnoh
+  have hfh := hfh { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }
   have hcm1 : Calm s s1 := hft.2.2.2.1
   have hsv := hcm1.1
   simp only [schedView, Prod.mk.injEq] at hsv
@@ -290,7 +316,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hnc := hnf.frames
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, i0', e, d, hfr', hb', hblk, hst, hkd,
-    hi0', hcapR, hdR, hRo⟩ := hR
+    hi0', hcapR, hdR, hRo, hfh⟩ := hR
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
   injection e1.1 with e3
@@ -300,8 +326,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
       rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry ?_
   exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
-    dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo
-    (fun g hn => findH_noHandler hc e op g hn) t ht) fun _ _ h => h.1
+    dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h => h.1
 
 /-- A frame that is not a handler mark does not change the search for a handler
 (U5g). -/
@@ -367,7 +392,7 @@ theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hb] at hb'; cases hb'
       rw [hblk] at hblk'; cases hblk'
       exact hlt)
-  obtain ⟨cap, op, args, dest, n, u, e, d, hkd, hce, hdR, hstd, hnF⟩ := hrT
+  obtain ⟨cap, op, args, dest, n, u, e, d, hkd, hce, hdR, hstd, hnF, hnoh⟩ := hrT
   obtain ⟨e', ks, d', hcap, -, hdE, hcase⟩ :=
     hP.perform f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 cap op args dest n u hkd
   have htys := hat.tyEq
@@ -375,9 +400,10 @@ theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
   cases hce
   rw [hdR] at hdE; cases hdE
   have hRo : RootOk env tys bd e d op dest := by
-    rcases hcase with ⟨-, -, -, -, -, -, -, hs' | hFR, -⟩ | hFO | hRo
+    rcases hcase with ⟨l, vk, -, rfl, hkl, -, -, hs' | hFR | hSR, -⟩ | hFO | hRo
     · rw [hstd] at hs'; cases hs'
     · exact absurd hFR.2.1 hnF
+    · exact ⟨hstd, hnoh, l, vk, rfl, hkl, hSR.2⟩
     · exact absurd hFO.2.1 hnF
     · exact hRo
   -- The clause frame is not at the entry with `resume`: it is a clause of `RetAbort`, and
@@ -396,11 +422,11 @@ theorem stack_fresh_root (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hpre := entry_lite hP hB hb hblk hle fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
     rw [hkd] at hk'; cases hk'
   have hstep := root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args dest n u
-    i0 e d hblk hst hkd hi0 hcap hdR hRo
-    (fun g' hn => by
+    i0 e d hblk hst hkd hi0 hcap hdR hRo.d
+    (fun g' => by
       rw [hws, hhe]
       exact findH_cons_none (fun _ => rfl) _ (findH_cons_none (fun _ => rfl) _
-        (findH_noHandler hcg e op g hn)))
+        (findH_noHandler hcg e op g hRo.2.1)))
     t ht
   refine safe_mono _ s _ _ hstep ?_
   rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv⟩, hftP⟩, hfl⟩
@@ -543,7 +569,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- A `perform` that the root handler takes is not a step of this theorem.
   replace hbr := hbr.imp_right fun h => h.resolve_right fun hRo =>
     hnr ⟨f, ws, bd, blk, cap, op, args, dest, n, u, i0, e, d, hfr, hb, hblk, hst, hkd, hi0, hcap,
-      hdE, hRo⟩
+      hdE, hRo.d, fun g => findH_noHandler hc e op g hRo.2.1⟩
   -- The run of the terminator up to the arguments: the load of the capability, if any.
   obtain ⟨via, hrun, hinvC⟩ : ∃ via : Option Nat,
       StateT.run (ExceptT.run (execTerm env bd (.Perform cap op args dest n u))) s =
@@ -585,8 +611,15 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     unfold perform findHandler Safe
     simp only [run_bind, run_get, run_pure, hfh]
     have hcase : isStd env e = false ∨ FailRoot env tys B e d ks := by
-      rcases hbr with ⟨-, -, -, -, -, -, -, hstd, -⟩ | hF
-      · exact hstd
+      rcases hbr with ⟨l, vk, -, hdl, hkl, -, -, hstd | hFR | hSR, -⟩ | hF
+      · exact .inl hstd
+      · exact .inr hFR
+      · -- No handler on the stack takes the operation: the root handler takes it, a step of
+        -- `root_step`.
+        subst hdl
+        exact (hnr ⟨f, ws, bd, blk, cap, op, args, ⟨l, #[]⟩, n, u, i0, e, d, hfr, hb, hblk, hst,
+          hkd, hi0, hcap, hdE, ⟨hSR.1, l, vk, rfl, hkl, hSR.2⟩, fun g => by
+            rw [← hfh, hs2f]; exact findH_code _⟩).elim
       · exact .inr ⟨hF.1, hF.2.1, hF.2.2.2.1, hF.2.2.2.2⟩
     rcases hcase with hstd | ⟨hstd, hn, hadt, hab⟩
     · exact safe_rootOp env e op vs s2 _ d hdE hstd

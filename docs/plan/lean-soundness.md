@@ -3204,6 +3204,22 @@ bodies in the scalar fragment (was 816) and 580 in the program fragment (was 578
 only a closure with no capture. The next stage is a `spawn` of a closure whose captures
 are all `Cap` captures.
 
+**Correction and as built (standard effects with handlers, 2026-12-22).** A trial of the
+`spawn` of a closure with `Cap` captures gave no body: those children fail into the
+handlers of their parent scope (a `fail` of a child, ADR 0010), and the clauses of these
+handlers and the abort of a body with a scope are not done. So that stage waits. Trials of
+other stages: the abort of a body with a scope, a spawn or a simulation (`abortB`), +1; a
+`perform` of a standard effect that a handler of the program can take, +6. The second one
+is done. `ProgFrag.perform` has a 3rd case for the user path: a standard effect whose root
+handler gives a value of the kind of the result (`RootKind`). If a handler on the stack
+takes the operation, the clause runs as for a user effect. If not, the step is a step of
+`root_step`: `RootAt` now holds the run-time fact that `findH` finds no handler
+(`findH_code`), and `RootD` (`RootOk` without the check of the handlers of the program).
+`RootT` (a root `perform` in a fresh clause or an `on abort` function) now needs that no
+handler of the program takes the effect, because there a clause can not run. Mutations
+`mvk` (no `RootKind`) and `mvl` (`RootT` with no check of the handlers); `m9h`, `m9i` and
+`muz` are moved to the new text. Yield: 586 bodies in the program fragment (was 580).
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

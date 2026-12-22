@@ -492,3 +492,5 @@ Weft.Safety.spawn_key
 Weft.Safety.simB_sound
 Weft.Safety.perform_cap_run
 Weft.Safety.run_perform_env
+Weft.Safety.findH_code
+Weft.Safety.RootOk.d

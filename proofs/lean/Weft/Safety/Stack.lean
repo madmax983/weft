@@ -403,7 +403,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   stage U3), a `perform` of `Fail` in a program with no handler of `Fail` (`FailOk`, M9
   step D part 3), or a `perform` that the root handler takes (`RootOk`).
   For an effect that is not a standard effect, the result goes to a whole local of a
-  shape `vk`. Each clause of a handler of the effect for the operation has a body of `B`
+  shape `vk`. A standard effect can have handlers too, if the root handler gives a value
+  of the shape `vk` (`RootKind`) when no handler on the stack takes the operation. Each clause of a handler of the effect for the operation has a body of `B`
   of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
   with a `resume` of an argument of the shape `vk` (`ResumeAt`). -/
   perform : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
@@ -414,7 +415,9 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) args.toList =
         some ks ∧ env.tys.effects[e]? = some d ∧
       ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-        od.multi = false ∧ (isStd env e = false ∨ FailRoot env tys B e d ks) ∧
+        od.multi = false ∧
+          (isStd env e = false ∨ FailRoot env tys B e d ks ∨
+            (isStd env e = true ∧ RootKind d op vk)) ∧
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
@@ -4879,7 +4882,7 @@ theorem not_onAbT_fail {env : Env} {tys : Tys} {bd : Body} {i : Cells} {cap : Ca
     {e : EffectId} {d : EffectDecl} (htys : env.tys = tys) (hcap : CapAt tys bd i cap e)
     (hd : env.tys.effects[e]? = some d) (hn : d.name = "Fail") :
     ¬ OnAbT env bd (.Perform cap op args dest n u) := by
-  rintro (h | ⟨cap', _, _, _, _, _, e', d', e1, hce, hd', -, hn'⟩ | ⟨_, _, _, _, _, _, _, _, e1, -⟩)
+  rintro (h | ⟨cap', _, _, _, _, _, e', d', e1, hce, hd', -, hn', -⟩ | ⟨_, _, _, _, _, _, _, _, e1, -⟩)
   · rcases h with h | h | h | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
   · injection e1 with e2; subst e2
     rw [htys, capE_of_capAt hcap] at hce; cases hce
