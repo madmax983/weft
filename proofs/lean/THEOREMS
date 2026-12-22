@@ -497,3 +497,11 @@ Weft.Safety.jump_at
 Weft.Safety.resumeRB_sound
 Weft.Safety.ResumeAt.r
 Weft.Safety.stack_fresh_fwd
+Weft.Safety.lend_site
+Weft.Safety.mem_siteClauses
+Weft.Safety.ClausesOk.keep
+Weft.Safety.clause_entryL
+Weft.Safety.clausesB_sound
+Weft.Safety.clauseOkB_sound
+Weft.Safety.handledB_sound
+Weft.Safety.tmClauseB_sound

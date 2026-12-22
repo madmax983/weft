@@ -239,14 +239,6 @@ site frame `f` for the upvar locals (step R2). -/
 def sFrame (b : BodyId) (cb : Body) (henv : HEnv) (scL : LocalId) (n : Nat) (f : Frame) : Frame :=
   lendAll (sFrame0 b cb henv scL n) (sitePairs cb f)
 
-theorem lendAll_eq (g : Frame) (ps : List (LocalId × Addr)) :
-    lendAll g ps = { g with cells := (lendAll g ps).cells, lent := (lendAll g ps).lent } := by
-  induction ps generalizing g with
-  | nil => rfl
-  | cons p ps ih =>
-    simp only [lendAll, List.foldl_cons] at ih ⊢
-    rw [ih]; rfl
-
 /-- Frame `g` with the cells `c` and the lent locals `l`. -/
 def withCL (g : Frame) (c : Array (Option Addr)) (l : List LocalId) : Frame :=
   { g with cells := c, lent := l }
@@ -410,17 +402,6 @@ theorem run_scope {tys : Tys} (env : Env) (bd : Body) (sc : ScopeId) (dest : Pla
 
 /-! ## The entry of a scope body -/
 
-theorem envViews_plain {cb : Body} (h : ∀ l, isEnvL cb l = false) (caps : Array Addr) :
-    envViews cb caps = [] := by
-  unfold envViews
-  have : ∀ (xs : List Nat) (acc : List (LocalId × Array Addr)),
-      xs.foldl (fun vs l => if isEnvL cb l = true then (l, caps) :: vs else vs) acc = acc := by
-    intro xs; induction xs with
-    | nil => intro acc; rfl
-    | cons x xs ih => intro acc; simp only [List.foldl_cons, h x]; exact ih acc
-  exact this _ _
-
-
 /-- Body `cb` with no parameter: the scope body without its scope capability local as a
 parameter. -/
 def noPars (cb : Body) : Body := { cb with params := #[] }
@@ -461,45 +442,6 @@ theorem entryI_noPars_none {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} 
     · simp [parsOf, noPars] at hp
     · exact hne hp
 
-/-- The upvar locals of `cb`, the first local first. -/
-def upLocals (cb : Body) : List LocalId :=
-  (List.range cb.locals.size).filter fun l => (upOf cb l).isSome
-
-/-- The `live` operations of the upvar locals of `cb`, in the order of `lendAll`. -/
-def upOps (cb : Body) : List CellOp := (upLocals cb).reverse.map .live
-
-theorem lendOps_sitePairs (cb : Body) (f : Frame) : lendOps (sitePairs cb f) = upOps cb := by
-  rw [lendOps, upOps, upLocals, ← pairsA_fst, sitePairs_eq, List.map_reverse, List.map_reverse,
-    List.map_map]
-  rfl
-
-theorem has_lives (u : Cells) (j : LocalId) :
-    ∀ xs : List LocalId, (∀ l ∈ xs, l < u.size) →
-    (u.run (xs.map .live)).has j = (decide (j ∈ xs) || u.has j) := by
-  intro xs
-  induction xs generalizing u with
-  | nil => intro _; simp; rfl
-  | cons x xs ih =>
-    intro hlt
-    have hx : x < u.size := hlt x (List.mem_cons_self ..)
-    have e : u.run ((x :: xs).map .live) = (u.run [.live x]).run (xs.map .live) := rfl
-    rw [e, ih _ (fun l hl => by rw [size_run]; exact hlt l (List.mem_cons_of_mem _ hl)),
-      has_live u x j hx]
-    by_cases h1 : x = j
-    · subst h1; simp
-    · simp [h1, Ne.symm h1]
-
-theorem has_upOps (cb : Body) (u : Cells) (hu : u.size = cb.locals.size) (j : LocalId) :
-    (u.run (upOps cb)).has j = ((upOf cb j).isSome || u.has j) := by
-  rw [upOps, has_lives u j _ (fun l hl => by
-    have := (List.mem_filter.mp (List.mem_reverse.mp hl)).1
-    rw [hu]; exact List.mem_range.mp this)]
-  congr 1
-  simp only [upLocals, List.mem_reverse, List.mem_filter, List.mem_range]
-  cases h : upOf cb j with
-  | none => simp
-  | some x => simp [upOf_lt h]
-
 /-- The cells at the entry of a scope body with no lent cell: the cells of the analysis
 with the scope capability local. -/
 def sEntryC0 (cb : Body) (scL : LocalId) : Cells := (entryC (noPars cb)).run [.live scL]
@@ -515,51 +457,6 @@ def sEntryC (cb : Body) (scL : LocalId) : Cells := (sEntryC0 cb scL).run (upOps 
 /-- The values at the entry of a scope body: the scope capability local and the upvar
 locals (step R2). -/
 def sEntryI (cb : Body) (scL : LocalId) : Cells := (sEntryI0 cb scL).run (upOps cb)
-
-/-- The site conditions of the lent cells of a scope body `cb` at a `Scope` of frame `f`
-in state `s`: each source local has a cell and no view, the sources are distinct, and the
-cell of a source has a value of the kind of the upvar local. -/
-structure LendOk (tys : Tys) (cb : Body) (s : State) (f : Frame) : Prop where
-  site : SiteOk cb f
-  src : ∀ l₁ l₂ x, upOf cb l₁ = some x → upOf cb l₂ = some x → l₁ = l₂
-  val : ∀ l x a, upOf cb l = some x → f.cells[x]? = some (some a) →
-    ∃ k v, kindOf tys cb l = some k ∧ s.heap[a]? = some (some v) ∧ ValOk k v
-  distinct : ∀ (x₁ x₂ : LocalId) (a : Addr), f.cells[x₁]? = some (some a) →
-    f.cells[x₂]? = some (some a) → x₁ = x₂
-
-/-- The checked conditions on the upvar locals of a scope body `cb` at a `Scope` of body
-`bd` with the values `i` (step R2): each source local has a value of the kind of the upvar
-local and is not an environment local, and no two upvar locals have the
-same source. -/
-structure UpSite (tys : Tys) (bd cb : Body) (i : Cells) : Prop where
-  init : ∀ l x, upOf cb l = some x → i.has x = true
-  kind : ∀ l x, upOf cb l = some x → ∃ k, kindOf tys bd x = some k ∧ kindOf tys cb l = some k
-  env : ∀ l x, upOf cb l = some x → isEnvL bd x = false
-  src : ∀ l₁ l₂ x, upOf cb l₁ = some x → upOf cb l₂ = some x → l₁ = l₂
-
-/-- The checked conditions and the frame invariant of the site give `LendOk`. -/
-theorem lendOk_of_site {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f) (hu : UpSite tys bd cb i) :
-    LendOk tys cb s f := by
-  have hval : ∀ l x, upOf cb l = some x → ∃ a v k, f.cells[x]? = some (some a) ∧
-      s.heap[a]? = some (some v) ∧ kindOf tys bd x = some k ∧ kindOf tys cb l = some k ∧
-      ValOk k v := by
-    intro l x hx
-    obtain ⟨k, hk, hk'⟩ := hu.kind l x hx
-    obtain ⟨a, v, k', ha, hv, hk2, hvk⟩ := hinv.init x (hu.init l x hx) (refKindOf_of_kind hk)
-      (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
-      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
-    rw [hk] at hk2; cases hk2
-    exact ⟨a, v, k, ha, hv, hk, hk', hvk⟩
-  refine ⟨fun l x hx => ⟨?_, ?_⟩, hu.src, fun l x a hx ha => ?_, hinv.distinct⟩
-  · cases e : f.views.lookup x with
-    | none => rfl
-    | some caps => have := hvw.keys x caps e; rw [hu.env l x hx] at this; cases this
-  · obtain ⟨a, -, -, ha, -⟩ := hval l x hx
-    exact ⟨a, ha⟩
-  · obtain ⟨a', v, k, ha', hv, -, hk', hvk⟩ := hval l x hx
-    rw [ha] at ha'; cases ha'
-    exact ⟨k, v, hk', hv, hvk⟩
 
 /-- A `Scope` terminator (`run_scope`) gives the frame of the scope body the frame
 invariant with the cells and the values at the entry (`sEntryC`, `sEntryI`); only new
@@ -671,23 +568,6 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
     refine ⟨by rw [hRh]; simp [Array.getElem?_push, Nat.ne_of_lt ha,
       Nat.ne_of_lt (Nat.lt_succ_of_lt ha)], ?_⟩
     rw [hRk, getD_push_false, getD_push_false]
-  -- The pairs of the site.
-  have hpair : ∀ p ∈ ps, ∃ x, upOf cb p.1 = some x ∧ f.cells[x]? = some (some p.2) := by
-    intro p hp
-    rw [← hps] at hp
-    obtain ⟨x, hx, e⟩ := sitePairs_mem hp
-    obtain ⟨-, a, ha⟩ := hlend.site p.1 x hx
-    exact ⟨x, hx, by rw [e, siteCell_eq ha]; exact ha⟩
-  have hn1 : (ps.map Prod.fst).Nodup := by rw [← hps]; exact sitePairs_nodup1 cb f
-  have hn2 : (ps.map Prod.snd).Nodup := by
-    have h1 := List.pairwise_map.mp hn1
-    refine List.pairwise_map.mpr (h1.imp_of_mem fun {p q} hp hq hne e => hne ?_)
-    obtain ⟨x, hx, hxa⟩ := hpair p hp
-    obtain ⟨y, hy, hya⟩ := hpair q hq
-    rw [e] at hxa
-    have := hlend.distinct x y _ hxa hya
-    subst this
-    exact hlend.src _ _ _ hx hy
   have hni : ∀ r : LocalId, (sEntryI0 cb scL).has r = true →
       (refKindOf tys cb r).isSome = false ∧ (vrefOf tys cb r).isSome = false ∧
       fnOf tys cb r = false := by
@@ -703,63 +583,29 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
     subst hr'
     exact ⟨by rw [refKindOf_of_scp hok.kind]; rfl, by rw [vrefOf_of_scp hok.kind]; rfl,
       fnOf_of_scp hok.kind⟩
-  have B := bindAll_inv (tys := tys) (bd := cb) ps R1 G1 _ _ M hn1 hn2 (fun p hp => ?_) hni
-  · have hops : lendOps ps = upOps cb := by rw [← hps]; exact lendOps_sitePairs cb f
-    rw [hops] at B
-    refine ⟨by rw [eR, eG]; exact B, by simp [R, G, scopeState, allocState], hsz,
-      fun a ha => ⟨(hold a ha).1, (hold a ha).2, ?_⟩, fun l a hl => ?_,
-      by simp [R, scopeState, allocState]⟩
-    · simp only [R, scopeState, allocState]
-      rw [getD_push_false, getD_push_false]
-    · have hsz1 : ∀ p ∈ ps, p.1 < G1.cells.size := fun p hp => by
-        obtain ⟨x, hx, -⟩ := hpair p hp
-        rw [eG1]; simp [sFrame0]; exact upOf_lt hx
-      have hlent : ∀ l, l ∈ G.lent → (upOf cb l).isSome = true := fun l hm => by
-        rw [eG, lendAll_lent, hG1l, List.append_nil, ← hps, sitePairs_lent, lentOf_siteBinds] at hm
-        exact (List.mem_filter.mp hm).2
-      rw [eG, lendAll_cells _ _ hsz1] at hl
-      have hlk := sitePairs_reverse_lookup cb f l
-      rw [hps] at hlk
-      cases hq : ps.reverse.lookup l with
-      | some b =>
-        simp only [hq, Option.some.injEq] at hl
-        rw [hq] at hlk
-        split at hlk
-        · cases hu : upOf cb l with
-          | none => rw [hu] at hlk; cases hlk
-          | some x =>
-            rw [hu] at hlk
-            simp only [Option.map_some, Option.some.injEq] at hlk
-            obtain ⟨-, c, hc⟩ := hlend.site l x hu
-            rw [siteCell_eq hc] at hlk
-            subst hlk; subst hl
-            refine .inr ⟨?_, x, hc⟩
-            rw [eG, lendAll_lent, hG1l, List.append_nil, ← hps, sitePairs_lent, lentOf_siteBinds]
-            rename_i hln
-            exact List.mem_filter.mpr ⟨List.mem_range.mpr hln, by simp [hu]⟩
-        · cases hlk
-      | none =>
-        simp only [hq] at hl
-        refine .inl ⟨fun hm => ?_, hG1new l a hl⟩
-        obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hlent l hm)
-        rw [hq, ite_eq_left (upOf_lt hx), hx] at hlk
-        cases hlk
-  · obtain ⟨x, hx, hxa⟩ := hpair p hp
-    have halt : p.2 < s.heap.size := hlt p.2 (.inl ⟨.code f, by rw [hfr]; exact List.mem_cons_self ..,
-      x, (cellOf_code f x p.2).mpr hxa⟩)
-    obtain ⟨k, v, hk, hv, hvk⟩ := hlend.val p.1 x p.2 hx hxa
-    have hpl := upOf_lt hx
-    have hne1 : p.1 ≠ scL := fun e => by rw [e, hok.scUp] at hx; cases hx
-    have hne2 : p.1 ≠ cb.ret := fun e => by
-      have := upvarL_of_upOf hx; rw [e, hok.retUp] at this; cases this
-    refine ⟨by simp only [size_run, size_entryI]; exact hpl, fun b hb => ?_,
-      upvarL_of_upOf hx, isEnvL_of_upOf hx,
-      ⟨k, v, hk, by rw [hR1h, (hold _ halt).1]; exact hv, hvk⟩,
-      fun j hj => absurd (hG1new j _ hj) (Nat.not_le.mpr halt),
-      ⟨.code f1, by simp [R1], x, (cellOf_code f1 x p.2).mpr hxa⟩⟩
-    rw [hG1c, cells_set _ _ _ _ (by simp [hok.scLt]), ite_eq_right (Ne.symm hne1),
-      cells_set _ _ _ _ (by simp [hok.ret]), ite_eq_right (Ne.symm hne2)] at hb
-    simp [Array.getElem?_replicate] at hb
+  obtain ⟨B, hcells⟩ := lend_site (s := s) (f := f) (R1 := R1) M hlend
+    (fun a ha => by rw [hR1h]; exact (hold a ha).1)
+    (fun x a hx => hlt a (.inl ⟨.code f, by rw [hfr]; exact List.mem_cons_self .., x,
+      (cellOf_code f x a).mpr hx⟩))
+    hG1l (by simp only [size_run, size_entryI]; rfl)
+    (fun l a hl => ⟨hG1new l a hl, by
+      cases hu : upOf cb l with
+      | none => rfl
+      | some x =>
+        have hne1 : l ≠ scL := fun e => by rw [e, hok.scUp] at hu; cases hu
+        have hne2 : l ≠ cb.ret := fun e => by
+          have := upvarL_of_upOf hu; rw [e, hok.retUp] at this; cases this
+        rw [hG1c, cells_set _ _ _ _ (by simp [hok.scLt]), ite_eq_right (Ne.symm hne1),
+          cells_set _ _ _ _ (by simp [hok.ret]), ite_eq_right (Ne.symm hne2)] at hl
+        simp [Array.getElem?_replicate] at hl⟩)
+    ⟨.code f1, by simp [R1], fun x a hx => (cellOf_code f1 x a).mpr hx⟩ hni
+  rw [hps] at B hcells
+  refine ⟨by rw [eR, eG]; exact B, by simp [R, G, scopeState, allocState], hsz,
+    fun a ha => ⟨(hold a ha).1, (hold a ha).2, ?_⟩, fun l a hl => ?_,
+    by simp [R, scopeState, allocState]⟩
+  · simp only [R, scopeState, allocState]
+    rw [getD_push_false, getD_push_false]
+  · rw [eG] at hl ⊢; exact hcells l a hl
 
 /-- A local with a cell at the entry of a scope body is its result, its scope capability
 local or an upvar local. -/

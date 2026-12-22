@@ -2119,7 +2119,42 @@ As built (R2 and R3, 2026-12-19): a scope body can have upvar locals.
   upvar locals stop at a closure (`s.spawn(|| ..)`, 17 bodies), before the upvar locals.
 - R4 (handled bodies with upvar locals) is not done: `weftir upv` shows that each such
   handled body stops at another item first (callee out, closure, scope body), so R4
-  gives no body now.
+  gives no body now. (Done later: see "As built (H1 and
+  H2)".)
+
+#### As built (H1 and H2: upvar locals in handled bodies and clause bodies, 2026-12-22)
+
+Trials with `sorry`: upvar locals in handled bodies +4 bodies, in clause bodies too +5.
+
+- **H1, handled bodies.** `lend_site` (`SiteBinds.lean`) is the common part of a scope entry
+  and a `handle`: a new frame with its own new cells takes the cells of the site frame for
+  its upvar locals and keeps `FrameInv`. `hFrame` is now `lendAll (hFrame0 ..)
+  (sitePairs cb f)`. `HandledOk` allows a plain or an upvar local, a foreign local must be
+  an upvar local, and the result local and the capability local are not upvar locals.
+  `ProgFrag.handle` has `UpSite` for the handled body, and `handleB` checks it (`upSiteB`)
+  with the values at the terminator.
+- **H2, clause bodies.** The machine stores the binds of a clause in the `handle` mark, and
+  uses them at the `perform`. `siteClauses env hd g0` is the clause list that a `handle` in
+  frame `g0` makes. `MarkOk` has `ClausesOk` in place of `c = plainClauses hd`: some frame
+  `g0` made the clauses, its cells have good values for each clause body (`LendOk`), and
+  they are cells of a frame `w` below the mark. The frame `w` is not always the frame
+  directly below: a `resume` puts the mark on the frame of the clause, and the frame of the
+  `handle` stays lower in the stack. `LendOk` is on cells, so each step that keeps the
+  values of the frames below keeps it (`ClausesOk.keep`).
+- `clause_entryL` gives the clause frame `cFrameL` (`cFrame` with lent cells). Each cell of
+  the frame is an own new cell or a lent cell of a frame below. `stack_perform` uses both
+  cases: a lent cell is in a frame that waits, and `Disj` looks at own cells only.
+- `ClauseOk` allows upvar locals as `HandledOk` does; the continuation local is not one.
+- **Limits.** Upvar locals are read only, as in scope bodies. A clause that takes the
+  `fail` of a timeout has no upvar local (`TmH`, `tmClauseB`): the frame of that clause is
+  built after an unwinding (`UnwTF`), with new cells only.
+- Mutations: `m9ua` and `m9ub` (handled body: site, result local), `m9b` and `m9uc` (clause
+  body: site, continuation local), `m9ud` (the clause of a timeout), `m9ue` (the frame of
+  the `handle` is not below the mark). `mup` is moved to the new text.
+- Yield: 607 bodies in the program fragment (225 with a call), 864 scalar, on the 179
+  accepted programs of `cargo xtask ir-corpus`. The commit before has 602 (224) on the same
+  programs; its note says 589 because it used an older set of 176 programs. H1 gives 4 and
+  H2 gives 1.
 
 #### Next after R3: spawned closures with captures (plan, 2026-12-19)
 

@@ -29,7 +29,8 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
       (e, id) ∈ H → ws.findIdx? (isMark id) = some j →
       ∃ Q c o g fs hid hd, ws = Q ++ .handle id c o :: .code g :: fs ∧ Q.length = j ∧
         (∀ w ∈ Q, isUnwind w = false) ∧
-        env.prog.handlers[hid]? = some hd ∧ HandleSite env B ann hid ∧ c = plainClauses hd ∧
+        env.prog.handlers[hid]? = some hd ∧ HandleSite env B ann hid ∧
+        ClausesOk env tys s hd c (.code g :: fs) ∧
         hd.effect = e ∧ o = g.henv ∧ id < s.nextId ∧ (∀ p ∈ o, p.2 < id) ∧
         (∀ b', ClauseOf hd b' → Waits env tys B ann s g fs b') ∧
         Chain env tys B ann s g.body g.henv fs := by
