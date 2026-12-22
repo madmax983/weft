@@ -1,0 +1,23 @@
+// A change at M invalidates a reference below M only if an unstable step
+// follows M on the way to the reference (`crosses_unstable`). A change of a
+// whole element keeps the memory of its fields; a push can move the buffer.
+
+struct P { x: u64, y: u64 }
+
+// A new value of an element keeps the memory of its fields: a reference to a
+// field of an element stays valid (a stable step follows the change).
+fn reset(p: &P) / mut(p) { p.x = 0 }
+fn set_element(v: &Vec<P>) / mut(v[]) {
+    let r = &v[0].x
+    reset(&v[1])
+    print(r)
+}
+
+// A push can move the buffer: the reference is invalid.
+fn push_element(v: &Vec<P>) / mut(v) {
+    let r = &v[0].x
+    v.push(P { x: 1, y: 2 })
+    print(r)   //~ W0301
+}
+
+fn main() {}

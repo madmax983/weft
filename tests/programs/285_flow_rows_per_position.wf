@@ -1,0 +1,30 @@
+// W0705 at a receiving position compares the value with the row of that
+// position at that node (`flow_effect_outside(P, K, E) :- fn_flow_effect(P, K, E),
+// !flow_effect(P, K, E)`). The row of a position of another node, or of another
+// field of the same struct, does not count.
+
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+
+struct A { f: fn(u64) / Aux }
+struct T { f: fn(u64) / Tick }
+struct Q { a: fn(u64) / Aux, b: fn(u64) / Tick }
+
+fn work(n: u64) { tick() }
+fn both(n: u64) { tick(); aux() }
+fn helper(n: u64) / Aux { aux() }
+
+fn two_nodes() {
+    let t = T { f: both }   //~ W0705
+    let a = A { f: work }   //~ W0705
+}
+
+fn two_fields() {
+    let q = Q { a: work, b: both }   //~ W0705 W0705
+}
+
+fn own_rows() {
+    let q = Q { a: helper, b: work }
+}
+
+fn main() {}

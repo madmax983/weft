@@ -1,0 +1,91 @@
+// A one-place wildcard reference, such as the result of one call, names one
+// place below its base. Two such references can name the same place. So a
+// change through one of them invalidates the other one, and a reference into
+// the base of the first. A change and a reference inside the same one-place
+// place do not use these rules (`same_one`).
+
+struct Entity { hp: u64, kids: Vec<u64> }
+struct World { entities: Vec<Entity>, score: u64 }
+
+fn find(v: &Vec<Entity>) -> Option<&Entity> { Some(&v[0]) }
+fn find_in(w: &World) -> Option<&Entity> { Some(&w.entities[0]) }
+
+// `b` is one place below `world`; `a` is another place below `world.entities`.
+// They can be the same place, so a write through `a` invalidates `b`.
+fn two_results(world: &World) / mut(world..) {
+    match find_in(world) {
+        Some(b) => match find(&world.entities) {
+            Some(a) => {
+                a.hp = 1
+                print(b.hp)   //~ W0301
+            }
+            None => {}
+        }
+        None => {}
+    }
+}
+
+// `e` and `f` can point to any place below `world`, so a write through `e`
+// invalidates `f`. The one-place result `a` does not make them one place.
+fn two_wild(world: &World, e: &Entity in world.., f: &Entity in world..) / mut(world..) {
+    match find(&world.entities) {
+        Some(a) => print(a.hp),
+        None => {}
+    }
+    e.hp = 1
+    print(f.hp)   //~ W0301
+}
+
+fn main() {}
+
+// A function value can write through `a`, so the call invalidates `b`.
+fn lend_one(world: &World, g: fn(&Entity)) / mut(world..) {
+    match find_in(world) {
+        Some(b) => match find(&world.entities) {
+            Some(a) => {
+                g(a)
+                print(b.hp)   //~ W0301
+            }
+            None => {}
+        }
+        None => {}
+    }
+}
+
+// `a` is one place below `world.entities`, and `r` is a plain reference into
+// `world.entities`. A write or a lend through `a` invalidates `r`.
+fn write_one_plain(world: &World) / mut(world..) {
+    let r = &world.entities[0]
+    match find(&world.entities) {
+        Some(a) => {
+            a.hp = 1
+            print(r.hp)   //~ W0301
+        }
+        None => {}
+    }
+}
+
+fn lend_one_plain(world: &World, g: fn(&Entity)) / mut(world..) {
+    let r = &world.entities[0]
+    match find(&world.entities) {
+        Some(a) => {
+            g(a)
+            print(r.hp)   //~ W0301
+        }
+        None => {}
+    }
+}
+
+fn take(v: Vec<Entity>) {}
+
+// A move of a part below `w` frees what the one-place reference `b` can point to.
+fn move_part() {
+    let w = World { entities: Vec.new(), score: 0 }
+    match find_in(&w) {
+        Some(b) => {
+            take(w.entities)
+            print(b.hp)   //~ W0301
+        }
+        None => {}
+    }
+}
