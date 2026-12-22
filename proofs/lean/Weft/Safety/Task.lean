@@ -876,10 +876,11 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     e2.lins, e2.conts, e2.nextId⟩ hOK hbg hown hks hnf⟩
 
 /-- The step from `s` to `s'` blocked the task at a call of `sleep` (M10 part 1): the
-state `W` before the block has the stack `SleepInv` and the view of the scheduler of `s`. -/
+state `W` before the block has the stack `SleepInv`, or `SleepF` in a clause whose
+continuation is fresh (U5g.7 part 2), and the view of the scheduler of `s`. -/
 def Slept (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
-  ∃ W ms t, SleepInv env tys B ann W ∧ s.tasks[s.cur]? = some t ∧
+  ∃ W ms t, SleepAny env tys B ann W ∧ s.tasks[s.cur]? = some t ∧
     s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W
 
 /-- A step at a call of `with_timeout` (U5d): the stack after it is of the fragment, and
@@ -903,7 +904,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hsw : t.simWorker = 0)
-    (hsc : t.scope = none ∨ ¬ NoScopes env B)
+    (hsc : t.scope = none ∨ (¬ NoScopes env B ∧ ¬ NoSpawnE env))
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
     (hso : ScopesOk s) (hkw : NoWait s)
     (hnb : NoBlocked s) (hO : Others s)
@@ -929,10 +930,24 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsl
     refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hso hO) ?_
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h | h)
-    · exact .inr (.inr (.inl ⟨W, ms, t, hW, ht, rfl, hv⟩))
+    · exact .inr (.inr (.inl ⟨W, ms, t, .inl hW, ht, rfl, hv⟩))
     · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
         .inl h.1.2.2⟩
     · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+  -- A `sleep` in a clause whose continuation is fresh (U5g.7 part 2).
+  by_cases hfz : FreshInv env tys B ann s ∧ AtSleepT env s ∧
+      ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+        bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
+  · obtain ⟨hf, hat, hk0⟩ := hfz
+    refine safe_mono _ s _ _ (sleep_fresh_step env tys B ann hP s hf hat hk0 t ht
+      (fun hn => by
+        cases hcn : t.cancel
+        · rfl
+        · exact ((hcs hcn).2 (hsc.resolve_right fun h => h.2 hn)).elim) hso hO) ?_
+    rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
+    · exact .inr (.inr (.inl ⟨W, ms, t, .inr hW, ht, rfl, hv⟩))
+    · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inr (.inr h.1.1))))), h.1.2.steady⟩,
+        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
@@ -987,13 +1002,15 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [hfr] at hfr'; simp at hfr'
       · exact haa
       · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
-    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h haa.noScopes)
+    exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht (hsc.resolve_right fun h => h.1 haa.noScopes)
       hnb (stackInv_own hsI).1
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
     (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
-    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩) hcs hsc hkw)
+    (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩)
+    (fun hf ha => Classical.byContradiction fun hn => hfz ⟨hf, ha, hn⟩) hcs
+    (hsc.imp id And.left) hkw)
     fun _ _ h => Or.inl h
 
 end Weft.Safety

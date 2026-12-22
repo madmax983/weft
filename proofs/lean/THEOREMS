@@ -500,3 +500,11 @@ Weft.Safety.UnwI.tail
 Weft.Safety.kids_step
 Weft.Safety.noWait_or
 Weft.Safety.childrenIn_fresh
+Weft.Safety.sleep_fresh_pre
+Weft.Safety.sleep_fresh_step
+Weft.Safety.sleep_wakeF
+Weft.Safety.late_sleepF
+Weft.Safety.sleepAny_wake
+Weft.Safety.not_stackInv0_sleepF
+Weft.Safety.sleepPreB_sound
+Weft.Safety.noSpawnEB_sound
