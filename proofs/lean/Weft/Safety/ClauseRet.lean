@@ -251,7 +251,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by simp)
   -- The frame that waits at the `handle`.
   have hwg0 := hwg
-  obtain ⟨hvg, hBg, hwog, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, htkg, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hwg0
   rw [he] at hb; cases hb
   have hpr := hpr0
@@ -511,7 +511,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ w ∈ s'.frames, isUnwind w = false) ∧ CalmP s s') ∧
       OthersStep s s') ∧ PreMoveS env tys s' := by
   have hfsU := (chain_code_nl hC fun hl => hW.not_leaf hl).noU
-  obtain ⟨hvg, hBg, hwog, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, htkg, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
   rw [hp] at hpg; cases hpg
@@ -628,7 +628,9 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg w hw, (List.pairwise_cons.mp hd).2⟩
   · refine ⟨views_keep (hvg bdg hbd) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
-      fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcm.nextId, hwog⟩
+      fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcm.nextId, hwog,
+      topKont_ret htkg hbd hblkg hwt rfl rfl rfl fun y x hy hx =>
+        hsh x fun e => hy (hinvg.distinct y l x hx (e ▸ hbc))⟩
 
 /-- The real state of an unwinding on the frames `rest` has the ownership invariant. -/
 theorem unwInvR_own {env : Env} {after : After} {rest : List SFrame} {s : State}

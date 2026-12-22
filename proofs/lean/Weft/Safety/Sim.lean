@@ -427,7 +427,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsz : s.sims.size ≤ T.sims.size := Nat.le_trans hcs.simsLe hTz
   have hChain : Chain env tys B ann T G.body G.henv
       (.sim s1.sims.size 0 :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
-    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[sv, wv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
+    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term hb hblk (by rw [hk]; simp [RegionTerm]),
+      bd, blk, c0, i0, #[sv, wv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩⟩, rfl, hch,
       hGb ▸ hen.body, hro, hinvW⟩,
@@ -527,7 +528,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [he'] at he; cases he; cases hnv'
   refine ⟨G, .sim s1.sims.size 0 :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
     cb, hTfr, hGb ▸ hBc, hGb ▸ hen.body, hAt, by rw [← hGdef]; rfl, hChain, hDisj, hViews, hPre,
-    fun p hp => ?_, by rw [← hGdef]; rfl⟩
+    fun p hp => ?_, by rw [← hGdef]; rfl, topKont_of_ne fun _ _ h => by simp at h⟩
   rw [hGh] at hp
   exact Nat.lt_of_lt_of_le (hid p hp) hnid
 
@@ -547,7 +548,7 @@ theorem sim_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ SimAdd s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0, hfr, hb, hblk, hst, hk, hi0, htc⟩ := hat
-  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo⟩ := h0
+  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, -⟩ := h0
   rw [hfr] at hfr'; cases hfr'
   rw [hb] at hb'; cases hb'
   obtain ⟨blk', c0, i0', hblk', hc0, hi0', -⟩ := hat.pos

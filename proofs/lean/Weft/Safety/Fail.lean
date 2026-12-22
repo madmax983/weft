@@ -384,7 +384,7 @@ theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hac : ∀ w ∈ s.frames, isUnwind w = false) :
     ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
       OthersStep s (abortedState s r) := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨-, hnr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := hat
   exact abort_here hP haa hfr hB hb hnr hfo hc hd hnf hO hinv r
     (fun w hw => hac w (by rw [hfr]; exact List.mem_cons_of_mem _ hw))

@@ -467,7 +467,8 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     .inr (fun l c hl j hj e he' => by
       have hc := envViews_caps _ _ _ _ hl
       subst hc
-      exact absurd hj (by simp)), fun q hq => by simp [G, entryFrame] at hq, rfl⟩,
+      exact absurd hj (by simp)), fun q hq => by simp [G, entryFrame] at hq, rfl,
+      topKont_of_ne fun _ _ h => by simp [ws] at h⟩,
     hnf.keep hcalm.conts⟩, ⟨hcalm.1, hcalm.2.1⟩⟩, ?_⟩
   · exact at_entry env tys cb _ _ S G he.body he.reg htys hfc rfl rfl he.entry
       (fun t ht => hP.envFree ob cb hB he.body _ t (.inl ht))

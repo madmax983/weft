@@ -103,6 +103,52 @@ theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     rw [run_usesOnly i _ (usesOnly_opInit _ k h')]
     exact ⟨hv, hinv, foot_refl f _⟩
 
+/-- The read of an operand of the fragment that does not move local `kl` keeps the value
+of the cell of `kl` (MM-d1). -/
+theorem opKindM_keepCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (o : Operand) (k : VTy) (h : opKindM tys bd i o = some k)
+    (kl : LocalId) (a : Addr) (ha : f.cells[kl]? = some (some a))
+    (hm : ∀ p, o = .Move p → p.local ≠ kl) :
+    Safe (readOperand o) s fun _ s' => s'.heap[a]? = s.heap[a]? := by
+  cases o with
+  | Move p =>
+    obtain ⟨l, proj⟩ := p
+    have hlk : l ≠ kl := hm _ rfl
+    simp only [opKindM] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨⟨⟨⟨hp, hi⟩, hfree⟩, hkp⟩, hup⟩ := hc
+      have hp' : proj = #[] := by simpa using hp
+      subst hp'
+      obtain ⟨b, v, k', hb, hv, -, -, -, -⟩ :=
+        move_inv (O := fun _ => True) hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) (ownOf_of_kind h) (fnOf_of_kind h) (kontOf_of_kind h) (scpOf_of_kind h) (tskOf_of_kind h) hfree (by simpa using hkp) (by simpa using hup)
+      unfold Safe
+      rw [run_readOperand_move s f l b v hinv.top (plain_of_inv hinv hb) hv]
+      show (storeCell s b .moved).heap[a]? = s.heap[a]?
+      rw [storeCell_heap]
+      have hne : ¬ (b = a ∧ b < s.heap.size) := fun ⟨e, _⟩ =>
+        hlk (hinv.distinct l kl a (e ▸ hb) ha)
+      simp only [hne, ↓reduceIte]
+    · cases h
+  | Copy p =>
+    have h' : opKind tys bd i (.Copy p) = some k := h
+    exact safe_mono _ s _ _ (opKind_safe hinv _ k h') fun v s' ⟨hs, _⟩ => by subst hs; rfl
+  | Const cst =>
+    have h' : opKind tys bd i (.Const cst) = some k := h
+    exact safe_mono _ s _ _ (opKind_safe hinv _ k h') fun v s' ⟨hs, _⟩ => by subst hs; rfl
+
+/-- `opKindM_keepCell` under a guard `P`. -/
+theorem opKindM_keepCellIf {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (o : Operand) (k : VTy) (h : opKindM tys bd i o = some k)
+    (kl : LocalId) (a : Addr) (ha : f.cells[kl]? = some (some a)) (P : Prop)
+    (hm : P → ∀ p, o = .Move p → p.local ≠ kl) :
+    Safe (readOperand o) s fun _ s' => P → s'.heap[a]? = s.heap[a]? := by
+  by_cases hP : P
+  · exact safe_mono _ s _ _ (opKindM_keepCell hinv o k h kl a ha (hm hP)) fun _ _ h' _ => h'
+  · exact safe_mono _ s _ _ (opKindM_step (O := fun _ => True) hinv o k h)
+      fun _ _ _ hp => absurd hp hP
+
 /-- Operands of the fragment, read from left to right. -/
 theorem opsKindM_step {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
     ∀ (os : List Operand) (i : Cells) (s : State) (ks : List VTy),

@@ -83,11 +83,11 @@ theorem regionStmtB_sound {tys : Tys} {bd : Body} {k : StmtKind} (h : regionStmt
 
 /-- A terminator of a resume region. -/
 def RegionTerm : TermKind → Prop
-  | .Goto _ | .Switch .. | .Resume .. => True
+  | .Goto _ | .Resume .. => True
   | _ => False
 
 def regionTermB : TermKind → Bool
-  | .Goto _ | .Switch .. | .Resume .. => true
+  | .Goto _ | .Resume .. => true
   | _ => false
 
 theorem regionTermB_sound {k : TermKind} (h : regionTermB k = true) : RegionTerm k := by
@@ -95,17 +95,18 @@ theorem regionTermB_sound {k : TermKind} (h : regionTermB k = true) : RegionTerm
 
 /-- The rule for the continuation local of body `bd` (MM-d1). A `resume` reads the
 continuation local and writes another local; it is in the resume region. The region
-is closed: a block with a normal successor in it is in it. A block of the region is
+is closed: a block with a successor in it is in it. A block of the region is
 not a cleanup block, its statements are `RegionStmt`, and its terminator is a jump or
 a `resume`. -/
 structure KontRule (tys : Tys) (bd : Body) : Prop where
   kont : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
     ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u →
-    ∃ kl t, bd.kont = some (kl, t) ∧ kont = ⟨kl, #[]⟩ ∧ dest.local ≠ kl
+    ∃ kl t, bd.kont = some (kl, t) ∧ kont = ⟨kl, #[]⟩ ∧ dest.local ≠ kl ∧
+      ∀ p, arg = .Move p → p.local ≠ kl
   res : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
     ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u → b ∈ resumeRegion bd
   closed : ∀ (b : BlockId) (blk : Block) (b' : BlockId), bd.blocks[b]? = some blk →
-    b' ∈ blk.term.kind.normalSuccs → b' ∈ resumeRegion bd → b ∈ resumeRegion bd
+    b' ∈ blk.term.kind.succs → b' ∈ resumeRegion bd → b ∈ resumeRegion bd
   inR : ∀ (b : BlockId) (blk : Block), b ∈ resumeRegion bd → bd.blocks[b]? = some blk →
     blk.cleanup = false ∧ RegionTerm blk.term.kind ∧
       ∀ (j : Nat) (hj : j < blk.stmts.size), RegionStmt tys bd blk.stmts[j].kind
@@ -117,12 +118,15 @@ def kontRuleB (tys : Tys) (bd : Body) : Bool :=
     match bd.blocks[b]? with
     | some blk =>
       (match blk.term.kind with
-        | .Resume ⟨kl', pk⟩ _ dest _ _ =>
+        | .Resume ⟨kl', pk⟩ arg dest _ _ =>
           pk.isEmpty && R.contains b && (match bd.kont with
-            | some (kl, _) => kl' == kl && dest.local != kl
+            | some (kl, _) => kl' == kl && dest.local != kl &&
+              (match arg with
+                | .Move p => p.local != kl
+                | _ => true)
             | none => false)
         | _ => true) &&
-      (blk.term.kind.normalSuccs.all fun b' => !R.contains b' || R.contains b) &&
+      (blk.term.kind.succs.all fun b' => !R.contains b' || R.contains b) &&
       (!R.contains b || (!blk.cleanup && regionTermB blk.term.kind &&
         blk.stmts.toList.all fun st => regionStmtB tys bd st.kind))
     | none => true
@@ -144,9 +148,12 @@ theorem kontRuleB_sound {tys : Tys} {bd : Body} (h : kontRuleB tys bd = true) : 
     | some p =>
       obtain ⟨kl, t⟩ := p
       simp only [e, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at h3
-      refine ⟨kl, t, rfl, ?_, h3.2⟩
-      simp only [Array.isEmpty_iff] at hpk
-      rw [hpk, h3.1]
+      refine ⟨kl, t, rfl, ?_, h3.1.2, fun p hp => ?_⟩
+      · simp only [Array.isEmpty_iff] at hpk
+        rw [hpk, h3.1.1]
+      · have h4 := h3.2
+        rw [hp] at h4
+        simpa using h4
   · have h1 := hb b blk hblk
     simp only [hk, Bool.and_eq_true] at h1
     exact List.contains_iff_mem.mp h1.1.1.1.2

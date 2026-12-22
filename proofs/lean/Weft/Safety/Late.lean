@@ -347,7 +347,7 @@ theorem late_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s : State} (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) {S' : State}
     (hL : LateFire s S') :
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨-, hnr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, hty⟩ := hat
   exact late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv hty hL
 

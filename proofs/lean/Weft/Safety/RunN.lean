@@ -3739,7 +3739,8 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
         subst this
-        exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp, rfl⟩, ?_⟩
+        exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp, rfl,
+          topKont_of_ne fun _ _ h => by simp at h⟩, ?_⟩
     rotate_right
     · exact NoFresh.keep (fun k r h => by simp [startState] at h)
         ((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl)

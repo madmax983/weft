@@ -270,7 +270,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
       (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have h0' := h0
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨f', ws', bd', blk, task, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hj
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -390,7 +390,8 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hftQ : FootP f O S0 Q :=
     footP_retask hfp s.tasks hRT.symm.taskFrames hRS.taskFrames
   have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw hpm' hid hfo hO
-    hfrag.entry Q ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
+    hfrag.entry Q (fun _ _ hgb hm => topKont_moved hb hgb hm fun hK _ =>
+      notRegion_of_term hb hblk (by rw [hkd]; simp [RegionTerm]) hK) ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
       footP_trans hftK hftQ⟩
   obtain ⟨xs, hxs⟩ := hatQ.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have hpmQ : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by

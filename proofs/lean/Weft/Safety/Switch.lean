@@ -289,7 +289,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size) :
     StackInv0 env tys B ann S' := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo⟩ := h
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo, htk⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
   have hws : ∀ w ∈ ws, w ∈ S.frames := fun w hw => by
     rw [hfr]; exact List.mem_cons_of_mem _ hw
@@ -303,7 +303,8 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (rootFits_re hC (hfr ▸ hro)) hsz,
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
-      hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo⟩
+      hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo,
+      topKont_keep htk fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).1⟩
   · refine inv_keep hinv ⟨ws, hfr'.trans hfr⟩
       (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])

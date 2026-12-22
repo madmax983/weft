@@ -326,7 +326,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, i0', e, d, hfr', hb', hblk, hst, hkd,
     hi0', hcapR, hdR, hRo, hfh⟩ := hR
   rw [hfr] at hfr'
@@ -336,7 +336,8 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hb] at hb'; cases hb'
   refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
-      rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry ?_
+      rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry
+    (.inl fun hK _ => notRegion_of_term hb hblk (by rw [hkd]; simp [RegionTerm]) hK) ?_
   exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
     dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h =>
     ⟨h.1.1.imp fun _ h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩, h.1.2⟩
@@ -617,7 +618,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∧ OthersStep s s' := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hap
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -1428,7 +1429,7 @@ theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((StackInv0 env tys B ann s' ∧ ∃ id, CalmP (tmDel s id) s') ∧ OthersStep s s') ∧
         FlowPM env tys s s' := by
   obtain ⟨f, id, th, g, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ := ht
-  obtain ⟨f', ws, bd', hfr', hB, hb', hat, -, hc, hd, -, -, hid, -⟩ := h0
+  obtain ⟨f', ws, bd', hfr', hB, hb', hat, -, hc, hd, -, -, hid, -, -⟩ := h0
   rw [hfr] at hfr'; cases hfr'
   rw [hb] at hb'; cases hb'
   obtain ⟨hw, -, hhe, -, hc'⟩ := hc
@@ -1483,7 +1484,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hsct : AtScopeT env s
     · obtain ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ := hsct
-      obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo⟩ := h0
+      obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, -⟩ := h0
       rw [hfr] at hfr'; cases hfr'
       rw [hb] at hb'; cases hb'
       exact safe_mono _ s _ _ (stack_scope env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
