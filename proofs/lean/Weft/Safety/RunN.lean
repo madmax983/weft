@@ -175,7 +175,7 @@ theorem stackInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem unwTS_seq {env : Env} {tys : Tys} {B : BodyId → Prop} {S S' : State}
     (h : UnwTS env tys B S) (e : SchedEq S S') : UnwTS env tys B S' :=
   h.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]), linKeepAt_of_eq e.lins⟩)
-    (Nat.le_of_eq (by rw [e.conts]))
+    (Nat.le_of_eq (by rw [e.conts])) (Nat.le_of_eq e.simsz.symm)
 
 theorem unwTHS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : UnwTHS env tys B ann S)
@@ -190,7 +190,7 @@ theorem unwTHS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by simpa [atG] using Nat.le_of_eq e.simsz.symm)
   exact ⟨g, fs, b, hU.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]),
       linKeepAt_of_eq e.lins⟩)
-    (Nat.le_of_eq (by rw [e.conts])), hW', hat, hC', htm, hty⟩
+    (Nat.le_of_eq (by rw [e.conts])) (Nat.le_of_eq e.simsz.symm), hW', hat, hC', htm, hty⟩
 
 theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepInv0 env tys B ann S)
@@ -1366,12 +1366,6 @@ theorem unwInvR_nf {env : Env} {after : After} {rest : List SFrame} {s : State}
   obtain ⟨W, -, hU⟩ := h
   exact hU.nf
 
-/-- No `sim` frame in an unwinding (U5b.2a). -/
-theorem unwInvR_simIn {env : Env} {after : After} {rest : List SFrame} {s : State}
-    (h : UnwInvR env after rest s) : simIn s.frames = none := by
-  obtain ⟨W, hA, hU⟩ := h
-  exact unwAt_sim hA (FramesU.code hU) (FramesU.noSim hU)
-
 /-- The record of the running task after a preempt. -/
 def readyTask (x : Weft.Sem.Task) : Weft.Sem.Task := { x with st := .ready }
 
@@ -1949,7 +1943,7 @@ theorem taskSt_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
   · exact .inr (.inr (.inr (.inl ⟨h1, h2, h3⟩)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4, stackInv0_congr h5 rfl rfl rfl rfl rfl hcs, h6.frames rfl, h7⟩))))
   · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3,
-      h4.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, linKeepAt_of_eq rfl⟩) (Nat.le_refl _)⟩)))))
+      h4.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, linKeepAt_of_eq rfl⟩) (Nat.le_refl _) (Nat.le_refl _)⟩)))))
 
 /-- More expired ids keep the scheduler invariant when each ready task is suspended. -/
 theorem SchedN.exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
@@ -2945,8 +2939,8 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       intro si hs
       rcases hpre with ⟨-, h0, hnf, -⟩ | ⟨-, ⟨_, _, hU, -⟩ | ⟨_, _, _, hU, -⟩⟩
       · exact simIn_lt (stack_flat (s := s) (.inl ⟨h0, hnf⟩)) (stackInv0_simB (s := s) h0) hs
-      · rw [unwInvR_simIn (s := s) hU] at hs; cases hs
-      · rw [unwInvR_simIn (s := s) hU] at hs; cases hs
+      · exact simIn_lt (unwInvR_simB (s := s) hU).1 (unwInvR_simB (s := s) hU).2 hs
+      · exact simIn_lt (unwInvR_simB (s := s) hU).1 (unwInvR_simB (s := s) hU).2 hs
     have ht1 : S1.tasks[s.cur]? = some (readyTask t) := by
       simp [S1, Array.getElem?_modify, ht]
     have hk1 : ∀ si, enqKey S1 s.cur (readyTask t) = some si → si < S1.sims.size := by

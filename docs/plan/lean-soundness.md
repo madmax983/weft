@@ -3320,6 +3320,14 @@ no `Scope` keeps `UnwTF` as it is.
 
 `Abortable` in the check loses a limit only when the step that proves it is done.
 
+**As built (X1, 2026-12-22).** `MarkU` has the case `.sim si 0` with `si < sims.size`, and
+`Abortable` lost `NoSimTerm`. The step of the unwinder at a `sim` mark writes the worker 0
+to a record that has the worker 0 (`unw_stepA`, which now takes `simWorker = 0`). The
+simulation that `simIn` finds in an unwinding is a simulation of the state
+(`unwInvR_simB`, `unwTF_simB`); before, it found none. The frame rules of the frames of an
+unwinding take `sims.size ≤ sims'.size`. Mutations mxa (new) and muc (changed). Yield +0, as
+in the trials: 602 bodies.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

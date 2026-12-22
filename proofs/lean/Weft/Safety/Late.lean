@@ -359,7 +359,7 @@ def UnwTEnd (s : State) : Prop :=
 holds after it (U5b). -/
 theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (h : UnwT env tys B s) (he : ¬ UnwTEnd s)
-    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨hh, rest, hU, hks, htm, hfh, hne⟩ := h
@@ -374,7 +374,7 @@ theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
 after it (U5e). -/
 theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwTH env tys B ann s)
-    (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
@@ -537,7 +537,7 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     UnwTH env tys B ann s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   have hU' : UnwInvR env (.fail "timeout" g.henv) (.code g :: fs) s' := by
-    exact unwInvR_keepC hU hh hk hcp hf hl hct
+    exact unwInvR_keepC hU hh hk hcp hf hl hct hsz
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (unwInvR_rest hU' w hw)
@@ -556,10 +556,11 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem unwT_congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
     (h : UnwT env tys B s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
-    (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s') :
+    (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     UnwT env tys B s' := by
   obtain ⟨h0, rest, hU, hks, hto, hfd, hne⟩ := h
-  exact ⟨h0, rest, unwInvR_keepC hU hh hk hcp hf hl hct, by rw [hk, hh]; exact hks, hto, hfd, hne⟩
+  exact ⟨h0, rest, unwInvR_keepC hU hh hk hcp hf hl hct hsz, by rw [hk, hh]; exact hks, hto, hfd, hne⟩
 
 /-- The end of an unwinding to a clause frame that waits (`UnwD`): the value goes to the
 frame, and `checkInterrupt` runs. The stack is `StackInv0` again, or a cancelled task

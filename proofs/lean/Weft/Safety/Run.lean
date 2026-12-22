@@ -419,16 +419,36 @@ theorem simIn_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape
     (hn : NoSimD fs) : simIn.go deepFuel fs = none :=
   simIn_flat _ fs (h.elim AllCode.flat OnAbShape.flat) hn
 
-/-- The stack of an unwinding of `UnwAt` has no simulation frame. -/
-theorem unwAt_sim {env : Env} {after : After} {rest fr W : List SFrame}
-    (h : UnwAt env after rest fr W) (hac : AllCode W) (hn : ∀ w ∈ W, ∀ si o, w ≠ .sim si o) :
-    simIn.go deepFuel fr = none := by
-  obtain ⟨hm, hi⟩ := h.memU hac.noU
-  refine simIn_flat _ fr (fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx))
-    (fun w hw si o e => ?_)
+/-- The unwindings of the stack of `UnwAt` hold code frames and marks. -/
+theorem unwAt_flat {env : Env} {after : After} {rest fr W : List SFrame}
+    (h : UnwAt env after rest fr W) (hac : AllCode W) : UnwFlat fr := by
+  obtain ⟨-, hi⟩ := h.memU hac.noU
+  exact fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx)
+
+/-- Each `sim` mark of the stack of `UnwAt` names a simulation below a bound of the `sim`
+marks of its frames (stage X1). -/
+theorem unwAt_simB {env : Env} {after : After} {rest fr W : List SFrame} {n : Nat}
+    (h : UnwAt env after rest fr W) (hac : AllCode W)
+    (hn : ∀ w ∈ W, ∀ si o, w = .sim si o → si < n) : SimBD n fr := by
+  obtain ⟨hm, -⟩ := h.memU hac.noU
+  intro w hw si o e
   rcases hm w hw with hw | hu
   · exact hn w hw si o e
   · subst e; cases hu
+
+/-- An unwinding has unwindings of code frames and marks, and its `sim` marks name
+simulations of the state (stage X1). -/
+theorem unwInvR_simB {env : Env} {after : After} {rest : List SFrame} {s : State}
+    (h : UnwInvR env after rest s) : UnwFlat s.frames ∧ SimBD s.sims.size s.frames := by
+  obtain ⟨W, hA, hU⟩ := h
+  exact ⟨unwAt_flat hA (FramesU.code hU), unwAt_simB hA (FramesU.code hU) (FramesU.simLt hU)⟩
+
+/-- Frames with `sim` marks below the bound 0 have no simulation. -/
+theorem simIn_zero {m : Nat} {fs : List SFrame} (h : UnwFlat fs) (hb : SimBD 0 fs) :
+    simIn.go m fs = none := by
+  cases e : simIn.go m fs with
+  | none => rfl
+  | some si => exact absurd (simIn_lt h hb e) (Nat.not_lt_zero _)
 
 /-- The frames of the stack of an unwinding of `UnwAt` above its unwinding are code
 frames. -/
@@ -477,10 +497,10 @@ theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
   exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vOf hfr hk hac hr a).2).mp hc
 
-/-- No frame of a stack of `UnwTF` is a simulation frame. -/
-theorem unwTF_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
+/-- The `sim` marks of a stack of `UnwTF` name simulations of the state (stage X1). -/
+theorem unwTF_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
-    simIn.go deepFuel s.frames = none := by
+    UnwFlat s.frames ∧ SimBD s.sims.size s.frames := by
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTF_parts h
   obtain ⟨⟨hX, -⟩, hW⟩ := allCode_app.mp hac |>.imp_left allCode_app.mp
   have hS : AllCode (X ++ SFrame.clause k :: W1) := fun w hw => by
@@ -489,15 +509,25 @@ theorem unwTF_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     · rcases List.mem_cons.mp h with rfl | h
       · exact .inr (.inr (.inl ⟨k, rfl⟩))
       · exact hW w h
-  have hSn : ∀ w ∈ X ++ SFrame.clause k :: W1, ∀ si o, w ≠ .sim si o := fun w hw => by
-    rcases List.mem_append.mp hw with h | h
-    · exact hns w (by simp [h])
-    · rcases List.mem_cons.mp h with rfl | h
-      · intro _ _ e; cases e
+  have hSn : ∀ w ∈ X ++ SFrame.clause k :: W1, ∀ si o, w = .sim si o → si < s.sims.size :=
+    fun w hw => by
+      rcases List.mem_append.mp hw with h | h
       · exact hns w (by simp [h])
-  rw [hfr, show deepFuel = 99999 + 1 from rfl]
-  simp only [simIn.go, simIn_code _ _ hS hSn, simIn_code _ _ hr (fun w hw => hns w (by simp [hw]))]
-  rfl
+      · rcases List.mem_cons.mp h with rfl | h
+        · intro _ _ e; cases e
+        · exact hns w (by simp [h])
+  rw [hfr]
+  refine ⟨fun W' ab af p k' hw => ?_, fun w hw si o e => ?_⟩
+  · rcases List.mem_cons.mp hw with e | hw
+    · cases e; exact hS
+    · exact absurd (hr.noU _ hw) (by simp [isUnwind])
+  · rcases mem_flatU.mp hw with hw | ⟨W', ab, af, p, xs, hu, hm⟩
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · cases e
+      · exact hns w (by simp [hw]) si o e
+    · rcases List.mem_cons.mp hu with e' | hu
+      · cases e'; exact hSn w hm si o e
+      · exact absurd (hr.noU _ hu) (by simp [isUnwind])
 
 /-- `OwnInv` of a stack of the fragment, with the frames of its unwinding (U5b.2a). -/
 theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -534,8 +564,10 @@ theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact simIn_shape (stack_code (.inl h)) (stack_noSim hz (.inl h))
   · exact simIn_shape (stack_code (.inr h)) (stack_noSim hz (.inr h))
   rotate_right
-  · exact unwTF_sim h
-  all_goals exact unwAt_sim hA (FramesU.code hU) (FramesU.noSim hU)
+  · exact simIn_zero (unwTF_simB h).1 (hz ▸ (unwTF_simB h).2)
+  all_goals
+    have hB := unwInvR_simB ⟨W, hA, hU⟩
+    exact simIn_zero hB.1 (hz ▸ hB.2)
 
 /-- The frames of a stack of the fragment above its unwinding are code frames and marks. -/
 theorem stack_live {env : Env} {tys : Tys} {B : BodyId → Prop}

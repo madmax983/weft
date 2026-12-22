@@ -85,7 +85,7 @@ theorem framesUS_cell_unw {env : Env} {s : State} {W rest : List SFrame} {ab : L
       exact ⟨_, List.mem_cons_self .., l', hl'⟩
     · obtain ⟨w', hw'', l', hl'⟩ := cellOf_unwList hw' ha
       exact ⟨w', List.mem_cons_of_mem _ hw'', l', hl'⟩
-  · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> simp [SFrame.cellOf] at ha
+  · rw [hm.no_cell] at ha; cases ha
 
 /-- The `Return` of the frame of an `on abort` function (U5f.3): no UB, and the unwinding
 below it goes on with its invariant. -/
@@ -255,6 +255,8 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [show (storeCell s a .moved).capture = s.capture from rfl] at h2
       rw [h2] at hx; cases hx
   have hks : P.kept.size ≤ P.heap.size := by rw [hPk, hPs]; exact hinv.ksz
+  have hPsz : s.sims.size ≤ P.sims.size := by
+    show _ ≤ (endState _ _).sims.size; rw [endState_eq]; exact Nat.le_refl _
   -- The frames of the unwinding and below it.
   have hcu := framesUS_cell_unw (ab := ab) (af := af) (p := true) (k := []) hUS
   have hFU : FramesU env P (W ++ unwList rest) := by
@@ -267,7 +269,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
           (fun _ _ _ => linKeepAt_of_eq hPl)⟩
         obtain ⟨w', hw', l'', hl''⟩ := hcu _ hw l' x ((cellOf_code g' l' x).mpr hx)
         exact hPw w' (List.mem_append_left _ hw') l'' x hl''
-      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)))
+      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)) hPsz)
     · have hOP : Others P := by
         refine hO.step (fun w hw l' x hx => .inl ⟨w, ?_, l', hx⟩) htP (Nat.le_of_eq hPs.symm)
         rw [hncP, List.append_nil] at hw
@@ -363,7 +365,7 @@ theorem pairwise_unwind {env : Env} {s : State} {W rest : List SFrame}
   rcases hU.each w (List.mem_append_left _ hw) with ⟨g, rfl, hg⟩ | hm
   · have hnl : l' ∉ g.lent := by rw [hg.lent_nil]; simp
     exact hWr _ hw y hy l' l₂ a (ownCell_code hnl ((cellOf_code g l' a).mp hl')) h₂
-  · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> cases hl'
+  · rw [hm.no_cell] at hl'; cases hl'
 
 /-! ## The frame of an `on abort` function (U5f.4c) -/
 
@@ -521,7 +523,7 @@ theorem FramesU.noU {env : Env} {s : State} {W : List SFrame} (h : FramesU env s
   intro w hw
   rcases h.each w hw with ⟨g, rfl, -⟩ | hm
   · rfl
-  · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> rfl
+  · exact hm.noU
 
 /-- `FramesUS` of a suffix. -/
 theorem FramesUS.suffix {env : Env} {s : State} (A : List SFrame) {X : List SFrame}
@@ -635,8 +637,7 @@ theorem unw_onab (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases hFU.each w hw with ⟨g, rfl, hg⟩ | hm
       · exact ⟨l, ownCell_of_cellOf ha (fun f e => by cases e; rw [hg.lent_nil]; simp)
           ⟨g, rfl⟩⟩
-      · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;>
-          simp [SFrame.cellOf] at ha
+      · rw [hm.no_cell] at ha; cases ha
     obtain ⟨-, hR2, hfsR⟩ := List.pairwise_append.mp hFU.disj
     have hd : List.Pairwise Disj (.unwind fs more af1 true [] :: Y) := by
       refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_,

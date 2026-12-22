@@ -28,7 +28,8 @@ def inlK (s : State) (k : Nat) (r : ContRec) (fr : List SFrame) : State :=
 of a continuation with no frames. -/
 def NoKids (s : State) (w : SFrame) : Prop :=
   (∃ f, w = .code f) ∨ (∃ i c o, w = .handle i c o) ∨
-    (∃ j r, w = .clause j ∧ s.conts[j]? = some r ∧ r.frames = []) ∨ ∃ id h, w = .timeout id h
+    (∃ j r, w = .clause j ∧ s.conts[j]? = some r ∧ r.frames = []) ∨
+    (∃ id h, w = .timeout id h) ∨ ∃ si o, w = .sim si o
 
 /-- `childrenIn` of frames of `NoKids` finds no task. -/
 theorem run_childrenIn_nk (n : Nat) (fs : List SFrame) (s : State)
@@ -45,7 +46,9 @@ theorem run_childrenIn_nk (n : Nat) (fs : List SFrame) (s : State)
     rw [this]; rfl
   · intro a ys t ⟨rfl, h⟩
     rcases h a (List.mem_cons_self ..) with ⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, hk, hr⟩ |
-      ⟨id, h', rfl⟩
+      ⟨id, h', rfl⟩ | ⟨si, o, rfl⟩
+    rotate_right
+    · rfl
     · rfl
     · rfl
     · simp only [run_bind, run_get, hk, Option.map_some, hr, Option.getD_some, childrenIn_go_nil,
@@ -72,12 +75,13 @@ theorem run_childrenIn_k (n : Nat) (fs : List SFrame) (s : State) (k : Nat) (r :
     rw [this]; rfl
   · intro a ys t ⟨rfl, h⟩
     rcases h a (List.mem_cons_self ..) with
-      (⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj, hr'⟩ | ⟨id, h', rfl⟩) | rfl
+      (⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj, hr'⟩ | ⟨id, h', rfl⟩ | ⟨si, o, rfl⟩) | rfl
     · rfl
     · rfl
     · simp only [run_bind, run_get, hj, Option.map_some, hr', Option.getD_some, childrenIn_go_nil,
         List.append_nil]
       rfl
+    · rfl
     · rfl
     · simp only [run_bind, run_get, hk, Option.map_some, Option.getD_some]
       rw [run_childrenIn_nk n r.frames _ hr]
@@ -393,13 +397,15 @@ frame of `NoKids` in the state. -/
 theorem noKids_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List SFrame}
     (hU : FramesU env (inlK s k r fr) W) {w : SFrame} (hw : w ∈ W) (hne : w ≠ .clause k) :
     NoKids s w := by
-  rcases hU.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj⟩ | ⟨id, th, rfl⟩
+  rcases hU.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj⟩ | ⟨id, th, rfl⟩ |
+    ⟨si, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · have e : j ≠ k := fun e => hne (by rw [e])
     exact .inr (.inr (.inl ⟨j, r', rfl, by rw [← inlK_ne (fr := fr) (r := r) e]; exact hj,
       (hU.nf j r' hj).2.1⟩))
-  · exact .inr (.inr (.inr ⟨id, th, rfl⟩))
+  · exact .inr (.inr (.inr (.inl ⟨id, th, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨si, 0, rfl⟩)))
 
 /-- The drop of the frame `G` of `UnwTF`: the state after the step has `UnwTF` with no
 frame above the clause mark. The step is a step of the virtual state (`unwT_step`,
@@ -412,7 +418,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnw : SFrame.clause k ∉ W1) (hG : DropG env s G)
     (hv : UnwT env tys B (vOf s [.code G] W1 rest h pre k r) ∨
       UnwTH env tys B ann (vOf s [.code G] W1 rest h pre k r))
-    (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwTF env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨bd, hb, hpad, hfo, hnl⟩ := hG
@@ -420,7 +426,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hGU : FrameU env (vOf s [.code G] W1 rest h pre k r) G := by
     rcases hU.each (.code G) (List.mem_cons_self ..) with ⟨f, hf, hfu⟩ | hm
     · cases hf; exact hfu
-    · rcases hm with ⟨_, _, _, e⟩ | ⟨_, _, e, _⟩ | ⟨_, _, e⟩ <;> cases e
+    · exact absurd hm MarkU.not_code
   have hfd : (ownList s bd G).flatMap (foundAt s) = [] := by
     rw [List.flatMap_eq_nil_iff]
     intro a ha
@@ -648,11 +654,15 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
         rw [hSh]
         exact (hold a (hlt _ hw l a ((cellOf_code f l a).mpr ha))).1
       · refine .inr ?_
-        rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm
+        rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm | ⟨si, rfl, hsi⟩
         · exact .inl hm
         · have e : j ≠ s.conts.size := Nat.ne_of_lt (lt_of_getElem? hj)
           exact .inr (.inl ⟨j, r', rfl, by rw [hV0c j e]; exact hj⟩)
-        · exact .inr (.inr hm)
+        · exact .inr (.inr (.inl hm))
+        · exact .inr (.inr (.inr ⟨si, rfl, by
+            show si < S'.sims.size
+            rw [hS']; show si < R.sims.size
+            rw [sims_of_view hRv]; exact hsi⟩))
     · intro j r' hj
       by_cases e : j = s.conts.size
       · subst e
@@ -697,9 +707,10 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     subst e
     rcases hFU.each _ hw with ⟨f, e, -⟩ | hm
     · cases e
-    · rcases hm with ⟨_, _, _, e⟩ | ⟨j, r', e, hj⟩ | ⟨_, _, e⟩
+    · rcases hm with ⟨_, _, _, e⟩ | ⟨j, r', e, hj⟩ | ⟨_, _, e⟩ | ⟨_, e, _⟩
       · cases e
       · cases e; exact Nat.lt_irrefl _ (lt_of_getElem? hj)
+      · cases e
       · cases e
   have hpre' : ∀ x ∈ F0 ++ .code g :: P, isUnwind x = false := by
     intro x hx
@@ -987,12 +998,12 @@ theorem unwTF_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
     ∃ (X W1 rest : List SFrame) (hh : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
       s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" hh) pre [] :: rest ∧
       s.conts[k]? = some r ∧ AllCode (X ++ r.frames ++ W1) ∧ AllCode rest ∧
-      (∀ w ∈ X ++ r.frames ++ W1 ++ rest, ∀ si o, w ≠ .sim si o) ∧
+      (∀ w ∈ X ++ r.frames ++ W1 ++ rest, ∀ si o, w = .sim si o → si < s.sims.size) ∧
       (∃ after rest0, UnwInvR env after rest0 (vOf s X W1 rest hh pre k r)) ∧
       s.kept.size ≤ s.heap.size := by
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, -, -, -, -, hv⟩ := h
   have hac := (vOf_framesU hv).code
-  have hns := (vOf_framesU hv).noSim
+  have hns := (vOf_framesU hv).simLt
   obtain ⟨h1, h2⟩ := allCode_app.mp hac
   have hks : s.kept.size ≤ s.heap.size := by
     rcases hv with ⟨_, _, _, hks, -⟩ | ⟨_, _, _, _, _, _, _, hks, -⟩ <;> exact hks

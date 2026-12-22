@@ -497,3 +497,5 @@ Weft.Safety.jump_at
 Weft.Safety.resumeRB_sound
 Weft.Safety.ResumeAt.r
 Weft.Safety.stack_fresh_fwd
+Weft.Safety.unwInvR_simB
+Weft.Safety.unwTF_simB

@@ -191,9 +191,10 @@ theorem UnwTS.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
     (h : UnwTS env tys B s) (hfr' : s'.frames = s.frames)
     (hk : ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps s s' a ∧ LinKeepAt s s' a)
-    (hc : s.conts.size ≤ s'.conts.size) : UnwTS env tys B s' := by
+    (hc : s.conts.size ≤ s'.conts.size) (hsz : s.sims.size ≤ s'.sims.size) :
+    UnwTS env tys B s' := by
   obtain ⟨h0, rest, ⟨W, hA, hU⟩, hto, hfd, hne⟩ := h
-  exact ⟨h0, rest, ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc⟩, hto,
+  exact ⟨h0, rest, ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc hsz⟩, hto,
     hfd, hne⟩
 
 /-- The frame rule for the stack of a task preempted in an unwinding (as
@@ -204,7 +205,7 @@ theorem unwTS_sw {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {i
     (hOK : OthersKept s s') (hbg : BgKeep s s') : UnwTS env tys B (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
-  refine h.keep hfr (fun w hw l a ha => ?_) hbg.2.1
+  refine h.keep hfr (fun w hw l a ha => ?_) hbg.2.1 hbg.2.2.2.2.2
   have hm : w ∈ taskFrames s := by
     rw [swState_frames _ hi] at hw
     cases ht : s.tasks[i]? with
@@ -236,9 +237,10 @@ theorem UnwInvRS.keep {env : Env} {after : After} {rest : List SFrame} {s s' : S
     (h : UnwInvRS env after rest s) (hfr' : s'.frames = s.frames)
     (hk : ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps s s' a ∧ LinKeepAt s s' a)
-    (hc : s.conts.size ≤ s'.conts.size) : UnwInvRS env after rest s' := by
+    (hc : s.conts.size ≤ s'.conts.size) (hsz : s.sims.size ≤ s'.sims.size) :
+    UnwInvRS env after rest s' := by
   obtain ⟨W, hA, hU⟩ := h
-  exact ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc⟩
+  exact ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc hsz⟩
 
 /-- `Waits` and `Chain` of a frame and the frames below it move to a state with the same
 heap and the same facts of the rest of the state, where the frames are frames of the
@@ -345,7 +347,7 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     show RootOf (swState s' i) = RootOf (swState s i)
     rw [rootOf_sw, rootOf_sw, hfr]
   refine ⟨g, fs, b, hU.keep hfr (fun w hw l a ha => ⟨(hOK w (hflat w hw) l a ha).1,
-      (hOK w (hflat w hw) l a ha).2.2⟩) hbg.2.1,
+      (hOK w (hflat w hw) l a ha).2.2⟩) hbg.2.1 hbg.2.2.2.2.2,
     waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
       (hbg.2.2.2.2.1.sw i),

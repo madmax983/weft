@@ -111,12 +111,8 @@ theorem run_clause_return (env : Env) (cb : Body) (s : State) (f g : Frame) (k :
 
 
 theorem MarkU.size {s s' : State} {w : SFrame} (h : MarkU s w)
-    (hz : s'.conts.size = s.conts.size) : MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩ | hm
-  · exact .inl hm
-  · have hlt : k < s'.conts.size := hz ▸ lt_of_getElem? hr
-    exact .inr (.inl ⟨k, s'.conts[k], hw, Array.getElem?_eq_getElem hlt⟩)
-  · exact .inr (.inr hm)
+    (hz : s'.conts.size = s.conts.size) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    MarkU s' w := h.keepSz (Nat.le_of_eq hz.symm) hsz
 
 /-- A frame of an unwinding keeps `FrameU` when one cell `a` gets the value `.moved` and
 the other cells keep their values. -/
@@ -365,8 +361,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; show RootOf (endState _ _) = _; unfold RootOf; rw [endState_eq]; rfl
   have hs't : taskFrames s' = taskFrames s := by
     rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
+  have hs'sz : S1.sims.size ≤ s'.sims.size := by
+    rw [← hs']; show _ ≤ (endState _ _).sims.size; rw [endState_eq]; exact Nat.le_refl _
   have hFU : FramesU env s' W :=
-    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't
+    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't hs'sz
   obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1 he
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw
@@ -625,7 +623,7 @@ def UnwDEnd (s : State) : Prop :=
 after it. -/
 theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
-    (he : ¬ UnwDEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (he : ¬ UnwDEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' =>
       (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
@@ -671,7 +669,7 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   have hU' : UnwInvR env (.deliver v) (.code g :: fs) s' := by
     obtain ⟨W, hA, hFU⟩ := hU
-    exact ⟨W, by rw [hf]; exact hA, framesU_keepC hFU hh hk hcp hl hct⟩
+    exact ⟨W, by rw [hf]; exact hA, framesU_keepC hFU hh hk hcp hl hct hsz⟩
   have hown' := unwInvR_own hU'
   have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ s'.frames ∨ w ∈ contFrames s' :=
     fun w hw => .inl (unwInvR_rest hU' w hw)
