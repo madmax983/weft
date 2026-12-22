@@ -3129,6 +3129,37 @@ the run is the run of `root_step` (`root_frame`, now shared by both). Checks: `r
 `m9x`, `mue` follow the new check. Yield: 816 scalar, 562 program (203 with a call). The
 full plan steps above (a fresh clause in a chain, suspension) stay open.
 
+**Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
+with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
+`clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and
+`perform_local.wf` (5 bodies: a clause performs an operation that an outer handler takes).
+The second needs nested continuations (U5g.2, later). This design is the first.
+
+The run: the root `Fail` aborts the task, so the unwinding holds `code f :: clause k :: W1`
+with `k` fresh. The frame `f` is at the `perform` block, and that block has a pad. The pad
+frame `f'` (`chain = true`) goes on top, and its first statement is `UnwindKont kl`: it
+drops `k` and pushes `.unwind P [] (.deliver ()) false []` with the parked frames `P` of
+`k`. After that step no continuation is fresh. The inner unwinding unwinds `P` (each frame
+of `P` can push its own pad, and that pad can push its own inner unwinding), gives a unit
+to `f'`, `f'` ends its cleanup (`UnwindExit`), and the outer unwinding goes on with the
+clause mark of the dropped `k` (`unwindFrame` ends it) and `W1`.
+
+Steps:
+1. U5g.6a, nested unwindings: `UnwAt` becomes a list of levels. A level is a chain frame
+   `g` (a pad) with an unwinding on top of it that gives a unit back to `g`, of any depth.
+   The logical frames `W` are the frames of each level, from the top, in order. The cases
+   of today are the depths 0 and 1. Each step lemma of `UnwindInv.lean` takes the top
+   level. An inner unwinding can hold frames (`pre = false`, abort list empty).
+2. U5g.6b, the pad of a fresh clause: `UnwTF` gets the case of the pad frame on top of the
+   unwinding of `clause k :: W1` before its first statement. The `UnwindKont` step goes to
+   `UnwInvR` with two levels (`k` is now dropped). The check: the first statement of the
+   pad of each block of a clause body that can abort is `UnwindKont` of the kont local
+   (`padKontB`).
+3. U5g.6c, the source: `RetT` takes a block that performs `Fail` with `FailRoot`.
+   `stack_fresh_fail`: the abort from `FreshInv` gives `UnwTF` with the kind `.finish r`
+   (the virtual state then has `UnwF`).
+4. Mutations, yield (target 565), docs.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
