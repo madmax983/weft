@@ -194,8 +194,8 @@ contract.*
 - **Rust-owned state** is what an opaque Rust value holds behind a `Cell`, a `Mutex` or a
   similar type, and the statics of Rust. Safe Rust can change it through `&`. The machine
   gives it no Weft place, and each Rust call can change it. Weft code reaches it only
-  through a block. A result `&T in d..` never points into state that `&` can change, or
-  Rust would reject the block. Two tasks can share such a value only if it is `Sync`. A
+  through a block. A result `&T in d..` stays valid until something mutates or frees `d`,
+  because the borrow rules of Rust give this also for types with such state. Two tasks can share such a value only if it is `Sync`. A
   twin has no such state in its Weft fields.
 - The rules of section 5 go into `spec/weft.dl`, and the proof shows that they give Rust
   what Rust needs: no write by Weft to a `&` operand, and no other access to a `&mut`
