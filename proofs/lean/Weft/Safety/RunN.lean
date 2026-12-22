@@ -96,6 +96,10 @@ theorem tv_nextId : (TaskView S j).nextId = S.nextId := by unfold TaskView; spli
 theorem tv_scopes : (TaskView S j).scopes = S.scopes := by unfold TaskView; split <;> rfl
 theorem tv_expired : (TaskView S j).expired = S.expired := by unfold TaskView; split <;> rfl
 theorem tv_sims : (TaskView S j).sims = S.sims := by unfold TaskView; split <;> rfl
+theorem SchedEq.tvLe {s s' : State} {k : Nat} (h : SchedEq (TaskView s k) (TaskView s' k)) :
+    s.sims.size ≤ s'.sims.size := by
+  have := h.simsz; rw [tv_sims, tv_sims] at this; exact Nat.le_of_eq this.symm
+
 theorem tv_cur : (TaskView S j).cur = j := by
   unfold TaskView; split
   · rename_i e; exact e.symm
@@ -302,6 +306,25 @@ theorem simsOk_nil : SimsOk #[] := fun _ hm => by cases hm; contradiction
 all empty (`sim.run`, stage S). -/
 def SimsGrow (ss ss' : Array SimSt) : Prop :=
   ss' = ss ∨ ∃ sm : SimSt, ss' = ss.push sm ∧ 0 < sm.queues.size ∧ ∀ q ∈ sm.queues.toList, q = []
+
+theorem SimsGrow.le {ss ss' : Array SimSt} (h : SimsGrow ss ss') : ss.size ≤ ss'.size := by
+  rcases h with rfl | ⟨sm, rfl, -, -⟩
+  · exact Nat.le_refl _
+  · rw [Array.size_push]; exact Nat.le_succ _
+
+/-- An equation of two arrays of simulations from a hypothesis. -/
+syntax "sims_hyp" : tactic
+macro_rules
+  | `(tactic| sims_hyp) => `(tactic| first | assumption | (apply Eq.symm; assumption))
+
+macro_rules
+  | `(tactic| sims_le) => `(tactic| first
+    | exact SchedEq.tvLe ‹_›
+    | exact SimsGrow.le ‹_›
+    | (apply Nat.le_of_eq; simp only [enqSims_size]; done)
+    | (apply Nat.le_of_eq; simp only [enqSims_size]; congr 1; sims_hyp)
+    | (apply Nat.le_of_eq; congr 1; sims_hyp)
+    | (apply Nat.le_of_eq; sims_hyp))
 
 theorem SimsGrow.ok {ss ss' : Array SimSt} (h : SimsGrow ss ss') (ho : SimsOk ss) : SimsOk ss' := by
   rcases h with rfl | ⟨sm, rfl, hz, -⟩
@@ -731,7 +754,7 @@ theorem taskInv_rec {env : Env} {tys : Tys} {B : BodyId → Prop}
     TaskInv env tys B ann s' k := by
   obtain ⟨t, ht0, ⟨o1, o2, o3, o4, o5⟩, hst⟩ := h
   obtain ⟨t', ht', hr⟩ := ht t ht0
-  refine ⟨t', ht', ⟨hr.handle ▸ o1, hr.cancel ▸ o2, ⟨hr.sim ▸ o3.1, hr.simWorker ▸ o3.2⟩, hr.scope ▸ o4,
+  refine ⟨t', ht', ⟨hr.handle ▸ o1, hr.cancel ▸ o2, ⟨hr.sim ▸ o3.1.mono (by sims_le), hr.simWorker ▸ o3.2⟩, hr.scope ▸ o4,
     by unfold ResFits; rw [hr.scope, hr.result]; exact o5⟩, ?_⟩
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4⟩
@@ -919,9 +942,9 @@ theorem enqRec_simWorker (s : State) (j : Nat) (t x : Weft.Sem.Task) (ht : t.sim
   · simp [ht]
   · exact hx
 
-theorem TaskOkN.enqRec {env : Env} {tys : Tys} {B : BodyId → Prop} {t : Weft.Sem.Task}
-    (h : TaskOkN env tys B t) (s : State) (j : Nat) :
-    TaskOkN env tys B (Weft.Safety.enqRec s j t t) := by
+theorem TaskOkN.enqRec {env : Env} {tys : Tys} {B : BodyId → Prop} {n : Nat} {t : Weft.Sem.Task}
+    (h : TaskOkN env tys B n t) (s : State) (j : Nat) :
+    TaskOkN env tys B n (Weft.Safety.enqRec s j t t) := by
   obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := h
   refine ⟨by simpa using h1, by simpa using h2, ⟨by simpa using h3, enqRec_simWorker s j t t h4 h4⟩,
     by simpa using h5, ?_⟩
@@ -930,14 +953,14 @@ theorem TaskOkN.enqRec {env : Env} {tys : Tys} {B : BodyId → Prop} {t : Weft.S
 
 /-- The key of `enqueue` of task `j` names a simulation when the frames of `j` have a bound
 on their marks and the record names no simulation (stage S). -/
-theorem enqKey_lt {s : State} {j : Nat} {t : Weft.Sem.Task} (hsim : t.sim = none)
+theorem enqKey_lt {s : State} {j : Nat} {t : Weft.Sem.Task} (hsim : SimTo s.sims.size t.sim)
     (hf : UnwFlat (StackOf s j)) (hb : SimBD s.sims.size (StackOf s j)) :
     ∀ si, enqKey s j t = some si → si < s.sims.size := by
   intro si e
   unfold enqKey at e
   cases hc : simIn (StackOf s j) with
   | some x => rw [hc] at e; cases e; exact simIn_lt hf hb hc
-  | none => rw [hc, Option.orElse, hsim] at e; cases e
+  | none => rw [hc, Option.orElse] at e; exact hsim si e
 
 /-- The frames of a stack that waits for the result of `sleep` are code frames. -/
 theorem sleep_code0 {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1072,7 +1095,7 @@ theorem sched_wake {env : Env} {tys : Tys} {B : BodyId → Prop}
       refine ⟨{ wokeTask .unit t with worker := A, simWorker := B },
         by rw [hT]; simp, ?_, .inr (.inl ⟨rfl, hasl.1, .inl rfl, sleepInv0_seq hasl.2 (e.view hS.cur j)⟩)⟩
       obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := hok
-      exact ⟨h1, h2, ⟨h3, hB h4⟩, h5, h6⟩
+      exact ⟨h1, h2, ⟨h3.mono (by sims_le), hB h4⟩, h5, h6⟩
     · refine taskInv_rec (hS.task k (e.size ▸ hk)) (e.view hS.cur k) fun t1 ht1 => ⟨t1, ?_, ⟨rfl, rfl, rfl,
         rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [hT]; simp [ejk, ht1]
@@ -1324,7 +1347,7 @@ structure RunBase (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId �
   /-- No scope has a failure (M10 part 3). -/
   scopes : ScopesOk s
   held : WaitHeld s
-  run : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ TaskOkN env tys B t ∧ t.suspended = false ∧
+  run : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ TaskOkN env tys B s.sims.size t ∧ t.suspended = false ∧
     t.wake = none ∧ t.st = .running
 
 /-- The invariant while task `s.cur` runs: also its stack is a stack of the fragment. A
@@ -1356,7 +1379,7 @@ def readyTask (x : Weft.Sem.Task) : Weft.Sem.Task := { x with st := .ready }
 queue. -/
 theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (s : State) (hR : RunInv env tys B ann s)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hok : TaskOkN env tys B t)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hok : TaskOkN env tys B s.sims.size t)
     (hwk : t.wake = none) (hst : t.st = .running)
     (hkk : (StackInv0 env tys B ann s ∧ NoFresh s ∧ PreMoveS env tys s) ∨ UnwT env tys B s ∨
       UnwTH env tys B ann s)
@@ -1425,7 +1448,7 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
       have hv : TaskView R s.cur = R := by simp [TaskView, R, enqState]
       refine ⟨{ readyTask t with worker := A, simWorker := B }, by rw [hT]; simp, ?_, ?_⟩
       · obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := hok
-        exact ⟨h1, h2, ⟨h3, hB h4 h4⟩, h5, h6⟩
+        exact ⟨h1, h2, ⟨h3.mono (by sims_le), hB h4 h4⟩, h5, h6⟩
       rcases hkk with ⟨h0, -, hpm⟩ | hU | hU
       · refine .inl ⟨rfl, hwk, ?_, ?_, fun hs => ?_⟩
         · rw [hv]; exact stackInv0_seq h0 e
@@ -1577,7 +1600,7 @@ theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
     h.q.congrQ htk hq hsm.simQ_eq, hsd.tm h.tm, ScopesUp.ok hsd.scopes (Nat.le_of_eq (by rw [htk])) h.scopes,
     WaitHeld.mono h.held (fun x sc e => scopesUp_get hsd.scopes e)
       (fun _ t' _ hi hb hw _ => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
-    t, by rw [htk, hcur]; exact ht, hok, hsus, hwk, hst⟩
+    t, by rw [htk, hcur]; exact ht, hok.mono (by sims_le), hsus, hwk, hst⟩
 
 /-- `RunBase` after a step of the running task that keeps the scheduler view. -/
 theorem runBase_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1672,7 +1695,7 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
   · by_cases ej : j = s'.cur
     · subst ej
       have hv : TaskView s' s'.cur = s' := by simp [TaskView]
-      refine ⟨doneTask r t, by rw [hT, hcur]; simp, ⟨hok.1, hok.2.1, hok.2.2.1, hok.2.2.2.1, ?_⟩, ?_⟩
+      refine ⟨doneTask r t, by rw [hT, hcur]; simp, ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1.mono (by sims_le), hok.2.2.1.2⟩, hok.2.2.2.1, ?_⟩, ?_⟩
       · rcases hrf with ⟨x, hx, hsc⟩ | hf
         · rw [ht] at hx; cases hx; exact .inl hsc
         · exact .inr (.inr fun k hk => by
@@ -1800,7 +1823,7 @@ theorem wake_sched0 {env : Env} {tys : Tys} {B : BodyId → Prop}
       refine ⟨{ wokeTaskN t with worker := A, simWorker := B' },
         by rw [hT]; simp, ?_, ?_⟩
       · obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := hok
-        exact ⟨h1, h2, ⟨h3, hB h4 h4⟩, h5, h6⟩
+        exact ⟨h1, h2, ⟨h3.mono (by sims_le), hB h4 h4⟩, h5, h6⟩
       rcases hw5.2 with ⟨h5, h6, h7⟩ | ⟨h3, hv, h5⟩
       · exact .inl ⟨rfl, hw5.1, stackInv0_seq h5 (e.view hS.cur j), h6.frames (e.view hS.cur j).frames,
           fun _ => by rw [(e.view hS.cur j).frames]; exact h7⟩
@@ -2272,7 +2295,7 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     · subst ej
       have hvv : TaskView (sleptState W t.waitSeq ms) W.cur = sleptState W t.waitSeq ms := by
         simp [TaskView, sleptState]
-      refine ⟨sleptTask t, by rw [hT]; simp, hok, ?_⟩
+      refine ⟨sleptTask t, by rw [hT]; simp, hok.mono (by sims_le), ?_⟩
       rw [hvv]
       exact .inr (.inr (.inl ⟨rfl, rfl, rfl, hwk, sleepInv0_seq hW e⟩))
     · have hj' : j < W.tasks.size := by rw [← e.size]; exact hj
@@ -2462,35 +2485,40 @@ after its step, `G` the first frame of the new task. The cells of `G` are new, a
 cell of `P` is an address below them. -/
 theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {P : State} {G : Frame} {sid : Nat} {pt : Weft.Sem.Task}
-    {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunBase env tys B ann P)
+    {so : Option Nat} {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunBase env tys B ann P)
     (hks : P.kept.size ≤ P.heap.size) (hfl : P.flow = .cont ∨ P.flow = .preempt)
     (h0 : StackInv0 env tys B ann (pushT P (vRec sid))) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
     (hsc : P.scopes[sid]? = some sc) (how : sc.owner = P.cur)
-    (h0n : StackInv0 env tys B ann (swState (spawnState P G sid pt ds) P.tasks.size))
-    (hpmn : PreMoveS env tys (swState (spawnState P G sid pt ds) P.tasks.size))
-    (hown : OwnInv (spawnState P G sid pt ds))
+    (h0n : StackInv0 env tys B ann (swState (spawnState P G sid pt so ds) P.tasks.size))
+    (hpmn : PreMoveS env tys (swState (spawnState P G sid pt so ds) P.tasks.size))
+    (hown : OwnInv (spawnState P G sid pt so ds))
     (hG : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → H ≤ a ∧ a < P.heap.size)
-    (hlt : ∀ a, IsCell P a → a < H) (hna : ¬ AllAbort env tys B) (hpw : pt.simWorker = 0) :
-    RunInv env tys B ann (spawnState P G sid pt ds) := by
+    (hlt : ∀ a, IsCell P a → a < H) (hna : ¬ AllAbort env tys B) (hpw : pt.simWorker = 0)
+    (hso : SimTo P.sims.size so) :
+    RunInv env tys B ann (spawnState P G sid pt so ds) := by
   have hc : P.cur < P.tasks.size := hR.cur
   have hct : P.cur ≠ P.tasks.size := Nat.ne_of_lt hc
   obtain ⟨eh, ek, ecp, efr, ect, eli, eid, ecur, etm, esm, eex, efl, eqs, esc⟩ :=
-    spawnState_eqs P G sid pt ds
-  have hsz := spawnState_size P G sid pt ds
-  have htS : ∀ j, j ≠ P.tasks.size → (spawnState P G sid pt ds).tasks[j]? = P.tasks[j]? :=
+    spawnState_eqs P G sid pt so ds
+  have hsz := spawnState_size P G sid pt so ds
+  have htS : ∀ j, j ≠ P.tasks.size → (spawnState P G sid pt so ds).tasks[j]? = P.tasks[j]? :=
     fun j hj => by rw [spawnState_tasks, ite_eq_right hj]
-  have htt : (spawnState P G sid pt ds).tasks[P.tasks.size]? = some (spawnRecW P G sid pt) := by
+  have htt : (spawnState P G sid pt so ds).tasks[P.tasks.size]? = some (spawnRecW P G sid pt so) := by
     rw [spawnState_tasks]; simp
-  have hstk := stackOf_spawn P G sid pt ds hc
-  have hq : (qAll (spawnState P G sid pt ds)).Perm (qAll P ++ [P.tasks.size]) :=
-    qAll_enq { P with tasks := P.tasks.push (spawnRec G sid pt) } P.tasks.size (spawnRec G sid pt)
-      hR.qsize
-  have hrd : (spawnRecW P G sid pt).st = .ready := rfl
-  have hok' : TaskOkN env tys B (spawnRecW P G sid pt) := ⟨(fun e => by cases e), rfl, ⟨rfl, hpw⟩, .inr hna, .inr (.inl rfl)⟩
-  have hwk' : (spawnRecW P G sid pt).wake = none := rfl
-  have hrS : RootOf (spawnState P G sid pt ds) = RootOf P := by
+  have hstk := stackOf_spawn P G sid pt so ds hc
+  have hq : (qAll (spawnState P G sid pt so ds)).Perm (qAll P ++ [P.tasks.size]) :=
+    enqS_qAll (spawnPre P G sid pt so) P.tasks.size (spawnRec G sid pt so) hR.qsize
+      (fun si e => by rw [spawn_key P G sid pt so hc] at e; exact hso si e) hR.sims
+  have hsimsS : SimsOk (spawnState P G sid pt so ds).sims := enqS_simsOk _ _ _ hR.sims
+  have hrd : (spawnRecW P G sid pt so).st = .ready := by simp [spawnRecW, spawnRec]
+  have hok' : TaskOkN env tys B P.sims.size (spawnRecW P G sid pt so) :=
+    ⟨by simp [spawnRecW, spawnRec], by simp [spawnRecW, spawnRec],
+      ⟨fun si e => hso si (by simpa [spawnRecW, spawnRec] using e), enqRec_simWorker _ _ _ _ hpw hpw⟩,
+      .inr hna, .inr (.inl (by simp [spawnRecW, spawnRec]))⟩
+  have hwk' : (spawnRecW P G sid pt so).wake = none := by simp [spawnRecW, spawnRec]
+  have hrS : RootOf (spawnState P G sid pt so ds) = RootOf P := by
     unfold RootOf; rw [ecur, htS P.cur hct]
-  have hskv : ScopesKeep (pushT P (vRec sid)) (spawnState P G sid pt ds) := by
+  have hskv : ScopesKeep (pushT P (vRec sid)) (spawnState P G sid pt so ds) := by
     refine ⟨by rw [esc]; simp [pushT], ecur, fun x sc0 hx => ?_, fun j x hx => ?_⟩
     · by_cases e : sid = x
       · exact ⟨addChild P.tasks.size sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl⟩
@@ -2499,12 +2527,12 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
       split at hx
       · rename_i e
         cases hx
-        exact ⟨spawnRecW P G sid pt, by rw [e]; exact htt, rfl⟩
+        exact ⟨spawnRecW P G sid pt so, by rw [e]; exact htt, by simp [spawnRecW, spawnRec, vRec]⟩
       · rename_i e
         exact ⟨x, by rw [htS j e]; exact hx, rfl⟩
-  have hrv : RootOf (spawnState P G sid pt ds) = RootOf (pushT P (vRec sid)) :=
+  have hrv : RootOf (spawnState P G sid pt so ds) = RootOf (pushT P (vRec sid)) :=
     hrS.trans (rootOf_pushT _ hc).symm
-  generalize spawnState P G sid pt ds = S at *
+  generalize spawnState P G sid pt so ds = S at *
   generalize hT : P.tasks.size = t at *
   have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
     fun j x hx => by rw [← hT]; exact Nat.ne_of_lt (lt_of_getElem? hx)
@@ -2539,7 +2567,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hbg : BgKeep P S :=
     ⟨fun a hca => ⟨keeps_of_eq (by rw [eh]), by rw [ecp]; exact hca⟩,
       by rw [ect]; exact Nat.le_refl _, by rw [eid]; exact Nat.le_refl _, hcd, hsk,
-      Nat.le_of_eq (by rw [esm])⟩
+      Nat.le_of_eq esm.symm⟩
   have hS0 : StackInv0 env tys B ann S :=
     stackInv0_keep h0 hpm efr
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]; rfl), by rw [ek]; rfl, linKeepAt_of_eq eli⟩)
@@ -2549,8 +2577,8 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcf : contFrames S = contFrames P := by unfold contFrames; rw [ect]
   obtain ⟨pr, hpr, hokr, hsusr, hwkr, hstr⟩ := hR.run
   have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
-  refine ⟨⟨hcS, esm ▸ hR.sims, eqs ▸ hR.qsize, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    pr, by rw [ecur, htS _ hct]; exact hpr, hokr, hsusr, hwkr, hstr⟩,
+  refine ⟨⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
     .inl ⟨hS0, hnfS⟩, ?_⟩
   · -- Sep
     refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw l a ha => ?_,
@@ -2588,7 +2616,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     by_cases ej : j = t
     · rw [ej] at hjc ⊢
       have hv : TaskView S t = swState S t := by simp [TaskView, hjc]
-      refine ⟨_, htt, hok', .inl ⟨hrd, hwk', by rw [hv]; exact h0n, by rw [hv]; exact hpmn,
+      refine ⟨_, htt, hok'.mono (by sims_le), .inl ⟨hrd, hwk', by rw [hv]; exact h0n, by rw [hv]; exact hpmn,
         fun _ w hw => ?_⟩⟩
       have hw2 : w ∈ flatU (StackOf S t) := by
         rw [← taskView_frames]; exact mem_flatU_self hw
@@ -2805,7 +2833,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     · -- A `spawn` (M10 part 3).
       refine safe_bind _ _ _ _ _ (spawn_step env tys B ann hP (tick s) hsp.1.1 hsp.1.2 hsp.2 t ht
         hok.2.2.1.1 hR1.oth) ?_
-      rintro _ s' ⟨P, G, sid, pt, ds, rfl, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
+      rintro _ s' ⟨P, G, sid, pt, so, ds, rfl, hso, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
         hG, hlt, hna⟩
       have hnfP := hsp.1.2.keep hcm.conts
       have hownv := stackInv_own (.inl ⟨h0P, hnfP⟩)
@@ -2824,9 +2852,9 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hR' := runInv_spawn hRP hownv.2 hflP h0P hnfP hpmP (by rw [hscP]; exact hsc)
         (by rw [hv.2.1]; exact how) h0n hpmn hown hG hlt hna
         (by have e : (tick s).tasks[(tick s).cur]? = s.tasks[s.cur]? := rfl
-            rw [e, ht] at hpt; cases hpt; exact hok.2.2.1.2)
+            rw [e, ht] at hpt; cases hpt; exact hok.2.2.1.2) (hso.mono hcm.simsLe)
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', by
-        rw [(spawnState_eqs P G sid pt ds).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
+        rw [(spawnState_eqs P G sid pt so ds).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
     by_cases hjn : (StackInv0 env tys B ann (tick s) ∧ NoFresh (tick s)) ∧ AtJoin env (tick s)
     · -- A `join` (M10 part 3, step 3f).
       have hrf : ∀ (j : Nat) (x : Weft.Sem.Task), (tick s).cur < j → (tick s).tasks[j]? = some x →
@@ -2928,8 +2956,8 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       | some x => rw [hc] at e; cases e; exact hsim _ hc
       | none =>
         rw [hc] at e
-        simp only [Option.orElse, readyTask, hok.2.2.1.1] at e
-        cases e
+        simp only [Option.orElse, readyTask] at e
+        exact hok.2.2.1.1 si e
     have hb : (t.st == TState.running) = true := by rw [hst]; rfl
     have eq : S1 = { s with tasks := s.tasks.modify s.cur readyTask } := by
       simp only [S1, ← hfl]
@@ -3015,7 +3043,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hq : X.queues = P.queues) (htm : X.timers = P.timers) (hsm : X.sims = P.sims)
     (_hex : X.expired = P.expired) (hsc : X.scopes = P.scopes)
     (hoth : ∀ j, j ≠ c → X.tasks[j]? = (TaskView P c).tasks[j]?)
-    (t : Weft.Sem.Task) (ht : X.tasks[c]? = some t) (hok : TaskOkN env tys B t)
+    (t : Weft.Sem.Task) (ht : X.tasks[c]? = some t) (hok : TaskOkN env tys B S.sims.size t)
     (hsus : t.suspended = false) (hwk : t.wake = none) (hst : t.st = .running)
     (hws : ∀ t0 : Weft.Sem.Task, S.tasks[c]? = some t0 → t.waitSeq = t0.waitSeq ∧ t0.st ≠ .blocked) :
     RunBase env tys B ann X ∧ NoFresh X := by
@@ -3047,7 +3075,8 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨⟨hcl, hsm ▸ hp.sims,
     by rw [hq, hp.qsize]; exact hS.qsize, hsep, hsep.others hnf.frames,
     fun j hj hjc => ?_, ⟨fun x hx => ?_, hqa ▸ hnd.2, fun j t' hj hr => ?_⟩,
-    ?_, fun x sc e => hS.scopes x sc (hp.scopes ▸ hsc ▸ e), ?_, t, by rw [hcX]; exact ht, hok, hsus,
+    ?_, fun x sc e => hS.scopes x sc (hp.scopes ▸ hsc ▸ e), ?_, t, by rw [hcX]; exact ht,
+    hok.mono (by rw [hsm]; exact Nat.le_of_eq hp.seq.simsz.symm), hsus,
     hwk, hst⟩, hnf⟩
   rotate_left 3
   · refine TmInv.mono hS.tm (htm.trans hp.timers) (fun k t' hk => ?_) fun k t0 hk => ?_
@@ -3125,7 +3154,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hc] at ht1; cases ht1
   obtain ⟨tv, htv, hre⟩ := tv_rec P c c tc (by rw [hp.tasks]; exact hc)
   have eSV : SchedEq (TaskView S c) (TaskView P c) := hp.seq.view hS.cur c
-  have hok' : TaskOkN env tys B tv := ⟨hre.handle ▸ hok.1, hre.cancel ▸ hok.2.1, ⟨hre.sim ▸ hok.2.2.1.1, hre.simWorker ▸ hok.2.2.1.2⟩,
+  have hok' : TaskOkN env tys B S.sims.size tv := ⟨hre.handle ▸ hok.1, hre.cancel ▸ hok.2.1, ⟨hre.sim ▸ hok.2.2.1.1, hre.simWorker ▸ hok.2.2.1.2⟩,
     hre.scope ▸ hok.2.2.2.1, by unfold ResFits; rw [hre.scope, hre.result]; exact hok.2.2.2.2⟩
   rcases hst with ⟨-, h3, h4, -⟩ | ⟨-, h2, h3, h4⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, h2, h3, h4⟩ |
     ⟨-, h2, h3, h4⟩
@@ -3512,7 +3541,8 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hj0
     obtain ⟨o1, o2, o3, o4, o5⟩ := hok
     refine ⟨t', by rw [hT]; rfl, ⟨(fun e => by rw [show t'.handle = t.handle from rfl, o1] at e; cases e),
-      o2, o4, .inl o5, .inl o5⟩, .inl ⟨hst, o3, ?_, ?_, fun _ => ?_⟩⟩
+      o2, ⟨fun si e => (by rw [show t'.sim = t.sim from rfl, o4.1] at e; cases e), o4.2⟩, .inl o5,
+      .inl o5⟩, .inl ⟨hst, o3, ?_, ?_, fun _ => ?_⟩⟩
     · rw [hv]; exact stackInv0_seq h0 e
     · rw [hv]; exact hpm.frames e.frames
     · rw [hv, e.frames]; exact hnu

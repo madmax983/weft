@@ -234,7 +234,7 @@ inductive WakeRun : State → List Nat → State → Prop where
 stacks name simulations: `enqueue` puts them in a run queue (stage S). -/
 def WakeOk (s : State) : Prop :=
   ∀ (j : Nat) (t : Weft.Sem.Task), s.tasks[j]? = some t → t.st = .blocked →
-    t.sim = none ∧ SimLt s j
+    SimTo s.sims.size t.sim ∧ SimLt s j
 
 theorem enqState_tasks (s : State) (j : Nat) (t : Weft.Sem.Task) (k : Nat) :
     (enqG s j t).tasks[k]? =
@@ -269,6 +269,18 @@ theorem enqSims_size (s : State) (j : Nat) (t : Weft.Sem.Task) :
   split
   · split <;> simp
   · rfl
+
+/-- `enqueue j` reads the stack of task `j`, the run queues and the simulations. -/
+theorem enq_congrS {s s' : State} {j : Nat} (t : Weft.Sem.Task) (hstk : StackOf s' j = StackOf s j)
+    (hq : s'.queues = s.queues) (hsm : s'.sims = s.sims) :
+    enqRec s' j t = enqRec s j t ∧ enqQs s' j t = enqQs s j t ∧ enqSims s' j t = enqSims s j t := by
+  have hk : enqKey s' j t = enqKey s j t := by unfold enqKey; rw [hstk]
+  have hw : enqW s' j t = enqW s j t := by unfold enqW; rw [hk, hq, hsm]
+  exact ⟨funext fun x => by unfold enqRec; rw [hk, hw], by unfold enqQs; rw [hk, hw, hq],
+    by unfold enqSims; rw [hk, hw, hsm]⟩
+
+macro_rules
+  | `(tactic| sims_le) => `(tactic| (apply Nat.le_of_eq; simp only [enqSims_size]; done))
 
 theorem wakeOk_wake {s : State} (h : WakeOk s) (j : Nat) (t : Weft.Sem.Task) :
     WakeOk (enqState { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t)) := by
@@ -316,7 +328,7 @@ theorem wakeLoop_safe : ∀ (L : List Nat) (s : State), WakeOk s →
         rw [e1] at e
         cases hs : simIn (StackOf s j) with
         | some x => rw [hs] at e; cases e; exact hc _ hs
-        | none => rw [hs] at e; simp [Option.orElse, wokeTaskN, hsim] at e
+        | none => rw [hs] at e; simp only [Option.orElse, wokeTaskN] at e; exact hsim si e
       unfold Safe
       simp only [run_bind, e, run_pure]
       exact safe_mono _ _ _ _ (wakeLoop_safe L _ (wakeOk_wake hok j t) fun k hk => by
@@ -431,13 +443,13 @@ blocked task has no simulation (M10 part 3: `wakeWaiters` at the end of a task p
 in a run queue). -/
 def NoBlocked (s : State) : Prop :=
   ∀ (i : Nat) (t : Weft.Sem.Task), s.tasks[i]? = some t → t.st = .blocked →
-    i ≠ s.cur ∧ t.sim = none ∧ SimLt s i
+    i ≠ s.cur ∧ SimTo s.sims.size t.sim ∧ SimLt s i
 
 theorem NoBlocked.congr {s s' : State} (h : NoBlocked s) (ht : s'.tasks = s.tasks)
     (hc : s'.cur = s.cur) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) : NoBlocked s' := by
   intro i t hi hb
   obtain ⟨h1, h2, h3⟩ := h i t (ht ▸ hi) hb
-  refine ⟨hc ▸ h1, h2, fun si hs => Nat.lt_of_lt_of_le (h3 si ?_) hsz⟩
+  refine ⟨hc ▸ h1, h2.mono hsz, fun si hs => Nat.lt_of_lt_of_le (h3 si ?_) hsz⟩
   rw [stackOf_ne (hc ▸ h1), ht, ← stackOf_ne h1] at hs; exact hs
 
 /-- The running task after its end with result `r`. -/

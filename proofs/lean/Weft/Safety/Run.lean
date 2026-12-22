@@ -536,13 +536,13 @@ theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
 /-- No frame of a stack of the fragment is a simulation frame (M9 step D part 3: an
 unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (hP : ProgFrag env tys B ann)
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (hz : s.sims.size = 0)
     (h : StackInv env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
   rcases h.u with h | h | ⟨⟨r, ⟨W, hA, hU⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨W, hA, hU⟩, -⟩ |
       ⟨_, _, ⟨W, hA, hU⟩, -⟩ | h
-  · exact simIn_shape (stack_code (.inl h)) (stack_noSim (.inl hP) (.inl h))
-  · exact simIn_shape (stack_code (.inr h)) (stack_noSim (.inl hP) (.inr h))
+  · exact simIn_shape (stack_code (.inl h)) (stack_noSim (.inr hz) (.inl h))
+  · exact simIn_shape (stack_code (.inr h)) (stack_noSim (.inr hz) (.inr h))
   rotate_right
   · exact unwTF_sim h
   all_goals exact unwAt_sim hA (FramesU.code hU) (FramesU.noSim hU)
@@ -639,7 +639,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · -- The task is preempted: it goes back to its run queue.
     unfold quantumRound enqueue taskOf setTask simOf framesOf simIn
     have h0 : (#[t] : Array Weft.Sem.Task)[0]? = some t := rfl
-    have hsim := stack_sim hP hS
+    have hsim := stack_sim (by rw [hO.sims]; rfl) hS
     obtain ⟨-, -, -, hsm, -⟩ := hO.ok
     have hb : (TState.running == TState.running) = true := rfl
     have hc : ((0 : Nat) == s.cur) = true := by rw [hO.cur]; rfl
@@ -1089,10 +1089,10 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (t : Weft.Sem.Task)
     (ht : s.tasks = #[t]) (hok : TaskOk t) (hst : t.st = .ready) (hc : s.cur = 0)
     (hsims : s.sims = #[]) (hexp : s.expired = []) (hQ : QEmpty s) (hqs : 0 < s.queues.size)
-    (htm : s.timers = []) (hso : ScopesOk s) (hP : ProgFrag env tys B ann)
+    (htm : s.timers = []) (hso : ScopesOk s)
     (hS : StackInv env tys B ann s) :
     Safe (enqueue 0) s fun _ s' => Queued env tys B ann s' := by
-  have hsim := stack_sim hP hS
+  have hsim := stack_sim (by rw [hsims]; rfl) hS
   obtain ⟨h1, h2, h3, hsm, h5⟩ := hok
   have hc' : ((0 : Nat) == s.cur) = true := by rw [hc]; rfl
   unfold enqueue taskOf setTask simOf framesOf simIn

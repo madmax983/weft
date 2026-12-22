@@ -673,6 +673,9 @@ macro_rules
     | (apply Nat.le_of_eq; simp (config := { zetaDelta := true }) [allocState, freeState, storeCell]; done)
     | (apply Nat.le_of_eq; simp_all; done))
 macro_rules
+  | `(tactic| sims_le) => `(tactic|
+    (apply Nat.le_of_eq; congr 1; first | assumption | (apply Eq.symm; assumption)))
+macro_rules
   | `(tactic| sims_le) => `(tactic| exact Calm.simsLe ‹_›)
 macro_rules
   | `(tactic| sims_le) => `(tactic| exact CalmP.simsLe ‹_›)
