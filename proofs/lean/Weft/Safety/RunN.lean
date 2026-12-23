@@ -230,9 +230,9 @@ theorem Sep.templO {s : State} (h : Sep s) : TemplSepO s := by
   unfold otherTaskFrames at hw'
   obtain ⟨i, -, hi⟩ := List.mem_flatMap.mp hw'
   by_cases e : i = s.cur
-  · rw [if_pos e] at hi; cases hi
-  · rw [if_neg e] at hi
-    exact (h.2.2.2 w hw).2.1 i w' (by unfold StackOf; rw [if_neg e]; exact hi)
+  · simp only [e, ↓reduceIte] at hi; cases hi
+  · simp only [e, ↓reduceIte] at hi
+    exact (h.2.2.2 w hw).2.1 i w' (by unfold StackOf; simp only [e, ↓reduceIte]; exact hi)
 
 /-- `NoFresh` or `FreshSl` in a state with the same view. -/
 theorem TemplsOk.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
