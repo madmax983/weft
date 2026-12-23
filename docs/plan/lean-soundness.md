@@ -3545,7 +3545,7 @@ Steps:
    leaves `templFrames`, and the other cells keep their values.
 5. MM-f: `ProgFrag.perform` accepts a `multi` operation with a flat template.
 
-#### Status of MM (2026-12-23): paused after MM-e2
+#### Status of MM (2026-12-23)
 
 Done: MM-e1 (`Settled`, `TemplDrop`, `TemplsOk` carried by the step lemmas and the
 scheduler) and MM-e2 (`TemplRec`: the copy shape, the copied cells are all different,
@@ -3572,7 +3572,12 @@ Two gaps stop MM-e3. Each is a large step:
 Then the first `resume` needs a copy of the proof of the `once` case (about 500 lines)
 with the copied frames, and a later `resume` needs the `Parked` facts of the template
 in `TemplsOk`. The estimate is two weeks for 4 bodies (flat templates) to 16 bodies.
-Track M takes other stages first. The yield trial is in the survey of 2026-12-22.
+A new survey found no cheaper stage (the open buckets are as hard, or other threads
+work on them), so MM goes on.
+
+Gap 1 is closed: `FrameInv.flatv` says that each cell of a local of a flat shape holds
+a value with no address (`FlatV`). `flatv_storeCell` and `flatv_keep` give it after a
+store and after a step that keeps the cells. The change touched 16 files.
 
 ### 4.4s Plan: `sim.run` (stage S)
 

@@ -1017,6 +1017,19 @@ theorem ArgR.tskVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId}
   · rw [tskOf_of_fn hfl] at htk; cases htk
   · rw [tskOf_of_own hk] at htk; cases htk
 
+/-- The value of a cell of a new frame of a local of a flat shape has no address. -/
+theorem ArgR.flatv {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
+    (h : ArgR tys cb s H l v) {k : VTy} (hk0 : kindOf tys cb l = some k) (hf : k.flat) :
+    AddrFree flatDepth v := by
+  rcases h with ⟨-, rfl⟩ | ⟨k', hk, hv⟩ | ⟨k', b, ps, w, hr, -⟩ | ⟨e, b, he, -⟩ | ⟨hfl, -⟩ |
+      ⟨k', hk, -⟩
+  · exact addrFree_moved _
+  · rw [hk0] at hk; cases hk; exact addrFree_of_flat hf hv
+  · rw [kindOf_of_ref hr] at hk0; cases hk0
+  · rw [kindOf_of_vec he] at hk0; cases hk0
+  · rw [kindOf_of_fn hfl] at hk0; cases hk0
+  · rw [kindOf_of_own hk] at hk0; cases hk0
+
 /-- The new frame of a call of a body of the fragment keeps the frame invariant with
 the cells and the values at the entry, and only new cells are its cells. The values of
 the arguments are loose: the new cells own their buffers. -/
@@ -1141,7 +1154,11 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro l a t htk ha hv
       obtain ⟨-, v, hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
-      exact absurd rfl (hq.notTask t))⟩, fun _ h => nomatch h⟩, hfr, ?_, ?_, ?_⟩
+      exact absurd rfl (hq.notTask t))⟩, (fun _ h => nomatch h),
+    fun l a v k ha hv hk hf => by
+      obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
+      rw [hv] at hv'; cases hv'
+      exact hq.flatv hk hf⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
@@ -1416,7 +1433,14 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     by rw [hSk]; exact (hP2.old a ha).2, hP2.oldc a ha⟩, fun l a h => (hcell l a h).1,
     by show (allocState (argCells cb vs s).2 .moved).lins = s.lins
        simp only [allocState, argCells, foldl_argStep_lins]⟩
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb vs s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ h => nomatch h⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb vs s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ h => nomatch h),
+    fun l a v k ha hv hk hf => by
+      obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
+      rw [hv] at hv'; cases hv'
+      rcases hq with ⟨-, rfl⟩ | ⟨k', hk', hvk⟩ | ⟨k', hk', -⟩
+      · exact addrFree_moved _
+      · rw [hk] at hk'; cases hk'; exact addrFree_of_flat hf hvk
+      · rw [kindOf_of_own hk'] at hk; cases hk⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, ?_⟩

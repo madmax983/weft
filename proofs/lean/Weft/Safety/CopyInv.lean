@@ -68,7 +68,10 @@ theorem FrameInv.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i
       (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.2] at ht; cases ht),
       (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.2] at ht; cases ht),
       (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.2] at ht; cases ht)⟩,
-    (fun l hl => by rw [hln] at hl; cases hl)⟩
+    (fun l hl => by rw [hln] at hl; cases hl), (fun l a v k ha hv hk hf => by
+      obtain ⟨x, hx, rfl⟩ := hc' l a ha
+      rw [(hcp l x hx).1] at hv
+      exact h.flatv l x v k hx hv hk hf)⟩
   · obtain ⟨x, hx, rfl⟩ := hc' l a ha
     obtain ⟨hk0, v, hv, hcv⟩ := h.live l x hx
     obtain ⟨e1, e2⟩ := hcp l x hx

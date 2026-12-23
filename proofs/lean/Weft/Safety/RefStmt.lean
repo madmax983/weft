@@ -59,7 +59,9 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     tsksAt_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (tskOf_of_ref hk))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
       (by obtain ⟨_, b, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; intro _ e; cases e)
-      (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (tskOf_of_ref hk)), h.lent⟩
+      (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (tskOf_of_ref hk)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' _ => by
+      obtain ⟨k, -, -, -, -, hk, -⟩ := hv; rw [kindOf_of_ref hk] at hk'; cases hk'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

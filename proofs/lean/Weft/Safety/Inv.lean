@@ -770,6 +770,10 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
   /-- Each local with a cell of the site is an upvar local (`Frame.lent`), and a frame
   below owns its cell. -/
   lent : ∀ l ∈ f.lent, upvarL bd l = true ∧ LentOk s f l
+  /-- Each cell of a local of a flat shape holds a value with no address (stage MM): a
+  copy of a template keeps the value. -/
+  flatv : ∀ (l : LocalId) (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) →
+    s.heap[a]? = some (some v) → kindOf tys bd l = some k → k.flat → AddrFree flatDepth v
 
 /-- A local that is not an upvar local is not lent: the frame owns its cell. -/
 theorem FrameInv.notLent {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -1543,6 +1547,43 @@ theorem owns_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' :
   have : a ≠ a' := fun e => hne (hinv.distinct l' l a' ha' (by rw [← e]; exact ha))
   simp only [this, ↓reduceIte]; exact hb
 
+/-- The cells of a frame of a flat shape hold values with no address (`FrameInv.flatv`). -/
+def FlatV (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop :=
+  ∀ (l : LocalId) (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) →
+    s.heap[a]? = some (some v) → kindOf tys bd l = some k → k.flat → AddrFree flatDepth v
+
+theorem addrFree_moved (n : Nat) : AddrFree n .moved := by cases n <;> trivial
+
+/-- A store into the cell of local `l` of a value with no address (if the shape of `l`
+is flat) keeps `FlatV`. -/
+theorem flatv_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    {l : LocalId} {a : Addr} {r : Val}
+    (hinv : FrameInv tys bd s f c i) (ha : f.cells[l]? = some (some a)) (hasz : a < s.heap.size)
+    (hr : ∀ k : VTy, kindOf tys bd l = some k → k.flat → AddrFree flatDepth r) :
+    FlatV tys bd (storeCell s a r) f := by
+  intro l' a' v k ha' hv hk hf
+  rw [heap_storeCell s a a' r hasz] at hv
+  by_cases e : a = a'
+  · subst e
+    have := hinv.distinct l' l a ha' ha
+    subst this
+    simp only [↓reduceIte, Option.some.injEq] at hv
+    subst hv
+    exact hr k hk hf
+  · simp only [e, ↓reduceIte] at hv
+    exact hinv.flatv l' a' v k ha' hv hk hf
+
+/-- A state where the cells of the frame keep their values or their flat shapes keeps
+`FlatV`. -/
+theorem flatv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i)
+    (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → Keeps s s' a) :
+    FlatV tys bd s' f := by
+  intro l a v k ha hv hk hf
+  rcases hh l a ha with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
+  · exact hinv.flatv l a v k ha (e ▸ hv) hk hf
+  · rw [h2] at hv; cases hv; exact addrFree_of_flat hf' hv'
+
 /-- A store to the cell `a` of local `l` keeps the continuation locals (M9). -/
 theorem kontsAt_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' : Cells}
     {l : LocalId} {a : Addr} {r : Val}
@@ -1897,7 +1938,9 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     tsksAt_storeCell hinv ha hasz (.inl (tskOf_of_kind hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (flat_of_valOk hr (kindOf_depth hk)).notTask (.inl (tskOf_of_kind hk)), hinv.lent⟩
+      (flat_of_valOk hr (kindOf_depth hk)).notTask (.inl (tskOf_of_kind hk)), hinv.lent,
+    flatv_storeCell hinv ha hasz fun k' hk' hf' => by
+      rw [hk] at hk'; cases hk'; exact addrFree_of_flat hf' hr⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -1983,7 +2026,7 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     ?_, ?_, lent_mono hinv.lent (TailSub.of_eq (by
       rw [tail_withTop']; simp [allocState])) rfl (fun j hj => by
         have hne : l ≠ j := fun e => hnl (e ▸ hj)
-        simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne, ↓reduceIte])⟩
+        simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne, ↓reduceIte]), ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     rw [heap_withTop, kept_withTop]
@@ -2227,6 +2270,22 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
         rw [Array.getElem?_push] at hb
         simp only [Nat.ne_of_lt (addr_lt hinv ha'), ↓reduceIte] at hb
         exact (hinv.tsks.res l' a' t hkl ha' hb).keep (ScopesKeep.of_eq (scopes_withTop _ _) (cur_withTop _ _))
+  · intro l' a' v k ha' hv hk hf
+    change (f.cells.set! l (some s.heap.size))[l']? = some (some a') at ha'
+    rw [cells_set _ _ _ _ hl] at ha'
+    rw [heap_withTop] at hv
+    simp only [allocState] at hv
+    by_cases he : l = l'
+    · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
+      subst ha'
+      rw [Array.getElem?_push] at hv
+      simp only [↓reduceIte, Option.some.injEq] at hv
+      subst hv; exact addrFree_moved _
+    · simp only [he, ↓reduceIte] at ha'
+      have hlt := hN l' a' ha'
+      rw [Array.getElem?_push] at hv
+      simp only [Nat.ne_of_lt hlt, ↓reduceIte] at hv
+      exact hinv.flatv l' a' v k ha' hv hk hf
 
 end Weft.Safety
 
@@ -2281,7 +2340,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], hDo, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     lent_mono hinv.lent (TailSub.of_eq (by rw [tail_withTop', hDf])) rfl (fun j hj => by
         have hne : l ≠ j := fun e => hinv.notLent hu (e ▸ hj)
-        simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne, ↓reduceIte])⟩
+        simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne, ↓reduceIte]), ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     by_cases he : l = l'
@@ -2505,6 +2564,15 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       rw [heap_withTop, hDh _ (Ne.symm hne) (hnb l' a' ha')] at hb
       exact (hinv.tsks.res l' a' t hkl ha' hb).keep
         (hDsc.trans (ScopesKeep.of_eq (scopes_withTop _ _) (cur_withTop _ _)))
+  · intro l' a' v k ha' hv hk hf
+    change (f.cells.set! l none)[l']? = some (some a') at ha'
+    rw [cells_set _ _ _ _ hl] at ha'
+    by_cases he : l = l'
+    · simp [he] at ha'
+    · simp only [he, ↓reduceIte] at ha'
+      have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
+      rw [heap_withTop, hDh _ (Ne.symm hne) (hnb l' a' ha')] at hv
+      exact hinv.flatv l' a' v k ha' hv hk hf
 
 /-- A cell of a frame of `FrameInv` holds no task handle. -/
 theorem FrameInv.notTask {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -3007,7 +3075,8 @@ theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       rw [has_kill i l l' hisz] at hl'; simpa [Ne.symm hne] using hl'),
     tsksAt_storeCell hinv ha hasz (.inr (by rw [has_kill i l l hisz]; simp)) (fun l' hl' hne => by
       rw [has_kill i l l' hisz] at hl'; simpa [Ne.symm hne] using hl') flat_moved.notTask
-      (.inr flat_moved), hinv.lent⟩
+      (.inr flat_moved), hinv.lent,
+      flatv_storeCell hinv ha hasz fun _ _ _ => addrFree_moved _⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -3162,7 +3231,8 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [has_kill i r l' hisz] at hl'; simpa [Ne.symm hne] using hl'),
     tsksAt_storeCell hinv ha hasz (.inr (by rw [has_kill i r r hisz]; simp)) (fun l' hl' hne => by
       rw [has_kill i r l' hisz] at hl'; simpa [Ne.symm hne] using hl') flat_moved.notTask
-      (.inr flat_moved), hinv.lent⟩
+      (.inr flat_moved), hinv.lent,
+      flatv_storeCell hinv ha hasz fun _ _ _ => addrFree_moved _⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -3247,7 +3317,9 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_kind hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (flat_of_valOk hr (kindOf_depth hk)).notTask (.inl (tskOf_of_kind hk)), h.lent⟩
+      (flat_of_valOk hr (kindOf_depth hk)).notTask (.inl (tskOf_of_kind hk)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' hf' => by
+      rw [hk] at hk'; cases hk'; exact addrFree_of_flat hf' hr⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -3345,7 +3417,8 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
     h.konts.keep (fun _ hl _ => hl) (fun _ _ _ => rfl) (fun l a _ _ ha => (hh l a ha).1) hct,
     h.scps.keep (fun _ hl _ => hl) (fun _ _ _ => rfl) (fun l a _ _ ha => (hh l a ha).1) hsc,
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => rfl) (fun l a _ ha => (hh l a ha).1)
-      (fun _ _ hc => hc) hsc, lent_mono h.lent htl rfl (fun _ _ => rfl)⟩
+      (fun _ _ hc => hc) hsc, lent_mono h.lent htl rfl (fun _ _ => rfl),
+    flatv_keep h fun l a ha => (hh l a ha).1⟩
   · intro l a ha
     obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
     exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_cellVal (hh l a ha).1 hv hf⟩

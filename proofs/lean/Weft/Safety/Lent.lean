@@ -53,7 +53,7 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hkd := kindOf_depth hk
   refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.cells rfl rfl (fun l' a' ha' _ => ?_), ?_, ?_,
     ?_, ?_, ?_, by rw [hH, hK]; exact hinv.ksz, by simp [lendCell, size_run, hinv.fsz],
-    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hC] at ha'
     by_cases he : l = l'
     · subst he; exact .inr henv
@@ -178,6 +178,17 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     · obtain ⟨hu', b, hb, hw⟩ := hinv.lent j hj
       have hne : l ≠ j := fun e => hnone b (e ▸ hb)
       exact ⟨hu', b, by rw [hC]; simp [hne, hb], by rw [tail_withTop']; exact hw⟩
+  · intro l' a' v' k' ha' hv' hk' hf'
+    rw [hC] at ha'
+    rw [hH] at hv'
+    by_cases he : l = l'
+    · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
+      subst ha' he
+      rw [hv] at hv'; cases hv'
+      rw [hk] at hk'; cases hk'
+      exact addrFree_of_flat hf' hvk
+    · simp only [he, ↓reduceIte] at ha'
+      exact hinv.flatv l' a' v' k' ha' hv' hk' hf'
 
 /-- The frame `f` with the lent cells `ps` (one `lendCell` for each pair, in order). -/
 def lendAll (f : Frame) (ps : List (LocalId × Addr)) : Frame :=

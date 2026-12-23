@@ -94,7 +94,8 @@ theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (fun hv => by rw [vecOf_of_scp hk] at hv; cases hv),
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_scp hk)) hi, ?_,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_scp hk)) hi (fun _ e => by cases e)
-      (.inl (tskOf_of_scp hk)), h.lent⟩
+      (.inl (tskOf_of_scp hk)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' _ => by rw [kindOf_of_scp hk] at hk'; cases hk'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -429,7 +430,7 @@ def noPars (cb : Body) : Body := { cb with params := #[] }
 theorem inv_noPars {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noPars cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
 
 /-- The scope body with no parameter is a body of `EntryBase` in the environment where it
 is the body of the scope. -/

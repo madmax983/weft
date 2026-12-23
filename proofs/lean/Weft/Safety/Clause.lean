@@ -163,7 +163,9 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       (fun hv => by rw [vecOf_of_kont hk] at hv; cases hv), ?_,
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_kont hk)) hi,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_kont hk)) hi (fun _ e => by cases e)
-      (.inl (tskOf_of_kont hk)), h.lent⟩
+      (.inl (tskOf_of_kont hk)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' _ => by
+      rw [kindOf_of_kont hk] at hk'; cases hk'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -210,7 +212,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noKont cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
 
 /-- The clause body with no continuation local is a body of `EntryOk` in the environment
 where it is body `b`. -/

@@ -531,7 +531,7 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
-    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl)⟩
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -645,7 +645,10 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     simpa [Ne.symm ne] using hx
   · have ne : x ≠ l := fun e' => by subst e'; rw [tskOf_of_own hk] at hkx; cases hkx
     exact keeps_of_eq (hcell x a ha ne)
-
+  · intro x a v k' hx hv hk' hf
+    by_cases ne : x = l
+    · subst ne; rw [kindOf_of_own hk] at hk'; cases hk'
+    · rw [hcell x a hx ne] at hv; exact h.flatv x a v k' hx hv hk' hf
 
 theorem treeBufs_of_loose1 {s : State} {v : Val} (hL : Loose s [v]) :
     ∃ bx, treeBufs s.heap treeDepth v = some bx ∧ bx.Nodup ∧
