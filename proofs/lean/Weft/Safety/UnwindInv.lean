@@ -679,7 +679,36 @@ def CodeOrHandle (s : State) (w : SFrame) : Prop := (∃ f, w = .code f) ∨ Mar
 theorem childrenIn_go_nil (n : Nat) (s : State) :
     StateT.run (ExceptT.run (childrenIn.go (n + 1) [])) s = (.ok [], s) := rfl
 
-/-- Code frames and marks of continuations with no frames have no child task. -/
+/-- Code frames and handler marks have no child task (stage MM: the frames of a template). -/
+theorem run_childrenIn_ch (n : Nat) (fs : List SFrame) (s : State)
+    (hfs : ∀ w ∈ fs, (∃ f, w = .code f) ∨ ∃ i c o, w = .handle i c o) :
+    StateT.run (ExceptT.run (childrenIn.go (n + 1) fs)) s = (.ok [], s) := by
+  unfold childrenIn.go
+  simp only [run_bind]
+  rw [run_forIn_rest_acc _ _ _ (fun _ t => t)
+    (fun ys t => t = s ∧ ∀ w ∈ ys, (∃ f, w = .code f) ∨ ∃ i c o, w = .handle i c o) ?_ ?_ s
+    ⟨rfl, hfs⟩]
+  · have : ∀ (xs : List SFrame) (t : State), xs.foldl (fun s _ => s) t = t := by
+      intro xs; induction xs with
+      | nil => intro t; rfl
+      | cons _ _ ih => intro t; exact ih t
+    rw [this]; rfl
+  · intro a ys t ⟨rfl, h⟩
+    rcases h a (List.mem_cons_self ..) with ⟨f, rfl⟩ | ⟨i, c, o, rfl⟩
+    · rfl
+    · rfl
+  · intro a ys t ⟨ht, h⟩
+    exact ⟨ht, fun w hw => h w (List.mem_cons_of_mem _ hw)⟩
+
+/-- The frames of a template of the first cut are code frames and handler marks. -/
+theorem CopyShape.ch {env : Env} {fs : List SFrame} (h : CopyShape env fs) :
+    ∀ w ∈ fs, (∃ f, w = .code f) ∨ ∃ i c o, w = .handle i c o := fun w hw => by
+  rcases h w hw with ⟨cf, _, rfl, -⟩ | ⟨i, cls, o, rfl, -⟩
+  · exact .inl ⟨cf, rfl⟩
+  · exact .inr ⟨i, cls, o, rfl⟩
+
+/-- Code frames and marks of continuations whose frames are of a template have no child
+task. -/
 theorem run_childrenIn_nil {env : Env} (fs : List SFrame) (s : State)
     (hfs : ∀ w ∈ fs, CodeOrHandle s w) (hnf : NoFresh s) (hTd : TemplDrop env s) : StateT.run (ExceptT.run (childrenIn fs)) s = (.ok [], s) := by
   unfold childrenIn
@@ -700,9 +729,9 @@ theorem run_childrenIn_nil {env : Env} (fs : List SFrame) (s : State)
     · rfl
     rotate_right
     · rfl
-    · have hr := hTd.nil hk (hnf k r hk).1
-      simp only [run_bind, run_get, hk, Option.map_some, hr, Option.getD_some, childrenIn_go_nil,
-        List.append_nil]
+    · have hr := (hTd.1.rec_of hk (hnf k r hk).1).1.ch
+      simp only [run_bind, run_get, hk, Option.map_some, Option.getD_some]
+      rw [show (99999 : Nat) = 99998 + 1 from rfl, run_childrenIn_ch _ r.frames _ hr]
       rfl
   · intro a ys t ⟨ht, h⟩
     exact ⟨ht, fun w hw => h w (List.mem_cons_of_mem _ hw)⟩
@@ -1299,6 +1328,158 @@ theorem restKeep_abortCell {env : Env} {s : State} {g : Frame} {V rest : List SF
   · show (s.heap.set! a (some .moved)).size = s.heap.size
     simp
 
+/-- The unwinding of the clause mark of a continuation that is not fresh, with a template
+of the first cut: the continuation is dropped, and its template drops (stage MM). -/
+theorem run_unwindFrame_clauseT (env : Env) (s : State) (k : Nat) (r : ContRec)
+    (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hsh : CopyShape env r.frames)
+    (hv : ∀ a ∈ dropCells env r.frames, ∀ v, s.heap[a]? = some (some v) → AddrFree flatDepth v) :
+    ∃ t', StateT.run (ExceptT.run (unwindFrame env (.clause k))) s = (.ok (), t') ∧
+      DropKeep (endRecS s k r) (dropCells env r.frames) t' := by
+  have hlt : k < s.conts.size := lt_of_getElem? hk
+  obtain ⟨t', h1, h2⟩ := run_dropFrames_flat env (endRecS s k r) r.frames hsh hv
+  refine ⟨t', ?_, h2⟩
+  unfold unwindFrame takeFrames dropNow endCont
+  simp only [run_bind, run_get, hk, run_modify]
+  have h2 : (s.conts.set! k { r with frames := [] })[k]? = some { r with frames := [] } := by
+    simp [Array.set!_eq_setIfInBounds, hlt]
+  have hb : (({ r with frames := [] } : ContRec).st == .fresh) = false := by
+    cases h : r.st <;> first | rfl | exact absurd h hst
+  simp only [h2, hb, Bool.false_eq_true, ↓reduceIte, run_pure]
+  simp only [run_bind, run_get, h2, run_modify]
+  rw [← h1]
+  simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds_setIfInBounds]
+  rfl
+
+/-- The facts of the drop of the template of record `k` in an unwinding: the state `t`
+after the drop has the same records as `endRecS s k r`, and only the heap changes. A
+changed address is a cell of the template, and it is no cell of the frames `W` of the
+unwinding, of a frame that stays, or of a continuation. -/
+theorem dropT_cells {env : Env} {s t : State} {W : List SFrame} {k : Nat} {r : ContRec}
+    (h : FramesU env s W) (hF : TemplFacts env s) (hk : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) (hd : DropKeep (endRecS s k r) (dropCells env r.frames) t) :
+    ∀ x : Addr, t.heap[x]? ≠ s.heap[x]? →
+      (∃ w0 ∈ taskFrames s, ∃ l0 : LocalId, w0.cellOf l0 = some x) ∧
+      (∀ w ∈ W ++ contFrames s, ∀ l : LocalId, w.cellOf l ≠ some x) ∧
+      ∀ w ∈ taskFrames (endRecS s k r), ∀ l : LocalId, w.cellOf l ≠ some x := by
+  intro x hx
+  have hxS : x ∈ dropCells env r.frames := by
+    by_cases hm : x ∈ dropCells env r.frames
+    · exact hm
+    · exact absurd (hd.out x hm) hx
+  obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells hxS
+  have hw0T : w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hk hst hw0)
+  refine ⟨⟨w0, hw0T, l0, hl0⟩, fun w hw l => (h.ot w0 hw0T l0 x hl0).2 w hw l,
+    dropT_notLeft hF hk hst (templFr_dropRec r) hw0 hl0⟩
+
+
+/-- The frames of an unwinding keep `FramesU` after the drop of the template of record
+`k` (stage MM). -/
+theorem framesU_dropT {env : Env} {s t : State} {W : List SFrame} {k : Nat} {r : ContRec}
+    (h : FramesU env s W) (hF : TemplFacts env s) (hk : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) (hd : DropKeep (endRecS s k r) (dropCells env r.frames) t) :
+    FramesU env t W := by
+  have hD := dropT_cells h hF hk hst hd
+  have hr := hd.rest
+  have eC : t.conts = (endRecS s k r).conts := by rw [hr]
+  have eK : t.kept = s.kept := by rw [hr]
+  have eP : t.capture = s.capture := by rw [hr]
+  have eL : t.lins = s.lins := by rw [hr]
+  have eF : t.frames = s.frames := by rw [hr]
+  have eT : t.tasks = s.tasks := by rw [hr]
+  have eU : t.cur = s.cur := by rw [hr]
+  have hsz : t.heap.size = s.heap.size := hd.size
+  have hcs : ContsSameD s t := by
+    obtain ⟨c1, c2, -⟩ := contsSameD_endRec (s := s) hk hst
+    refine ⟨by rw [eC]; exact c1, fun j r0 hj => ?_, ?_⟩
+    · rw [eC]; exact c2 j r0 hj
+    · unfold otherTaskFrames; rw [eT, eU]
+  have hcf : contFrames t = contFrames s := hcs.frames
+  have htk : ∀ w ∈ taskFrames t, w ∈ taskFrames s := hcs.task
+  have htk' : taskFrames t = taskFrames (endRecS s k r) := by
+    unfold taskFrames otherTaskFrames templFrames; rw [eT, eU, eC]
+  -- A cell of a frame of `W` keeps its value.
+  have hW : ∀ w ∈ W, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → t.heap[a]? = s.heap[a]? := by
+    intro w hw l a ha
+    by_cases e : t.heap[a]? = s.heap[a]?
+    · exact e
+    · exact absurd ha ((hD a e).2.1 w (List.mem_append_left _ hw) l)
+  refine ⟨?_, h.disj, fun w hw => ?_, h.nf.keepD hcs, fun w hw l a ha => ?_, h.lentIn⟩
+  · refine own_change (s := virt s W) (s' := virt t W) h.own (fun a ha => ?_) eK eP hsz
+      (fun x hx => ?_) (linsUp_of_eq eL) (by rw [hcs.size]; exact Nat.le_refl _)
+    · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
+      · exact .inl ⟨w, hw, l, hl⟩
+      · refine .inr ⟨w, ?_, l, hl⟩
+        have hw' : w ∈ contFrames t ++ taskFrames t := hw
+        show w ∈ contFrames s ++ taskFrames s
+        rcases List.mem_append.mp hw' with hw' | hw'
+        · exact List.mem_append_left _ (hcf ▸ hw')
+        · exact List.mem_append_right _ (htk w hw')
+    · obtain ⟨⟨w0, hw0, l0, hl0⟩, hno, hnt⟩ := hD x hx
+      have hw0' : w0 ∈ contFrames s ++ taskFrames s := List.mem_append_right _ hw0
+      refine ⟨fun hc => ?_, .inl (.inr ⟨w0, hw0', l0, hl0⟩)⟩
+      rcases hc with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
+      · exact hno w (List.mem_append_left _ hw) l hl
+      · have hw' : w ∈ contFrames t ++ taskFrames t := hw
+        rcases List.mem_append.mp hw' with hw' | hw'
+        · exact hno w (List.mem_append_right _ (hcf ▸ hw')) l hl
+        · exact hnt w (htk' ▸ hw') l hl
+  · rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
+    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
+      obtain ⟨v, hv, hn, hln⟩ := hf.cells l a ha
+      refine ⟨v, ?_, cellU_of_eq hn eL, hln⟩
+      rw [hW _ hw l a ((cellOf_code f l a).mpr ha)]; exact hv
+    · rcases hm with hm | ⟨j, r0, rfl, hj⟩ | hm
+      · exact .inr (.inl hm)
+      · obtain ⟨r', hr', -⟩ := hcs.2.1 j r0 hj
+        exact .inr (.inr (.inl ⟨j, r', rfl, hr'⟩))
+      · exact .inr (.inr (.inr hm))
+  · obtain ⟨hlt, hno⟩ := h.ot w (htk w hw) l a ha
+    refine ⟨hsz ▸ hlt, fun w' hw' l' => ?_⟩
+    have hw2 : w' ∈ W ++ contFrames s := by
+      rcases List.mem_append.mp hw' with hw' | hw'
+      · exact List.mem_append_left _ hw'
+      · exact List.mem_append_right _ (hcf ▸ hw')
+    exact hno w' hw2 l'
+
+
+/-- The drop of the template of record `k` in an unwinding keeps the frames `R` of the
+unwinding (stage MM). -/
+theorem restKeep_dropT {env : Env} {s t : State} {W R : List SFrame} {k : Nat} {r : ContRec}
+    (h : FramesU env s W) (hF : TemplFacts env s) (hk : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) (hd : DropKeep (endRecS s k r) (dropCells env r.frames) t)
+    (hR : ∀ w ∈ R, w ∈ W) : RestKeep R s t := by
+  have hD := dropT_cells h hF hk hst hd
+  have hr := hd.rest
+  have eC : t.conts = (endRecS s k r).conts := by rw [hr]
+  have eK : t.kept = s.kept := by rw [hr]
+  have eP : t.capture = s.capture := by rw [hr]
+  have eL : t.lins = s.lins := by rw [hr]
+  have eN : t.nextId = s.nextId := by rw [hr]
+  have eT : t.tasks = s.tasks := by rw [hr]
+  have eU : t.cur = s.cur := by rw [hr]
+  have hcs : ContsSameD s t := by
+    obtain ⟨c1, c2, -⟩ := contsSameD_endRec (s := s) hk hst
+    refine ⟨by rw [eC]; exact c1, fun j r0 hj => ?_, ?_⟩
+    · rw [eC]; exact c2 j r0 hj
+    · unfold otherTaskFrames; rw [eT, eU]
+  have htk' : taskFrames t = taskFrames (endRecS s k r) := by
+    unfold taskFrames otherTaskFrames templFrames; rw [eT, eU, eC]
+  refine ⟨fun w hw l a ha => ?_, fun a ha => ?_, eK, eP, restLins_eq eL, hcs, eN, hd.size,
+    fun w _ hw' l a ha => ?_⟩
+  · by_cases e : t.heap[a]? = s.heap[a]?
+    · exact e
+    · exact absurd ha ((hD a e).2.1 w (List.mem_append_left _ (hR w hw)) l)
+  · by_cases e : t.heap[a]? = s.heap[a]?
+    · exact e
+    · exfalso
+      obtain ⟨w0, hw0, l0, hl0⟩ := (hD a e).1
+      have hc : IsCell (virt s W) a := .inr ⟨w0, List.mem_append_right _ hw0, l0, hl0⟩
+      have hcf : s.capture.getD a false = false := h.own.capC a hc
+      rw [hcf] at ha; cases ha
+  · by_cases e : t.heap[a]? = s.heap[a]?
+    · exact e
+    · exact absurd ha ((hD a e).2.2 w (htk' ▸ hw') l)
+
 /-- A step that changes only the abort list (and the flags) of the unwinding under the top
 frames keeps the timeout marks. -/
 theorem markFrom_ab {s s' : State} {X fs rest : List SFrame} {ds ds' : List Val} {a : After}
@@ -1541,24 +1722,22 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
       fun _ _ => rfl, rfl, rfl, restLins_eq rfl, contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
   · unfold Safe
     have hr := h.nf k r hk
-    rw [run_unwindFrame_clause env { s with frames := .unwind more [] af true [] :: Y } k r hk
-      (hTd.nil hk hr.1) hr.1]
-    refine ⟨unwInvR_top rfl hY abVs_nil (.inl rfl) ?_, Still.d ⟨rfl, rfl⟩,
-      markFrom_pop (pre := []) hfr rfl (by simp)
-        (by rw [(noFresh_drop h1.nf hk).frames, h.nf.frames]) (fun x hx => .inl hx),
-      fun _ _ _ _ _ => rfl, fun _ _ => rfl,
-      rfl, rfl, restLins_eq rfl, (contsSame_dropCont (s := { s with frames := .unwind more [] af true [] :: Y })
-        hk hr.1).toD rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
-    refine framesU_conts (framesU_tail h1) rfl rfl rfl rfl (noFresh_drop h1.nf hk) ?_
-      (taskFrames_conts_set (s := { s with frames := Y }) hk (templFr_drop hr.1))
-    intro j r' hj
-    show ∃ r'', (s.conts.set! k { r with st := .dropped })[j]? = some r''
-    simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
-    split
-    · split
-      · exact ⟨_, rfl⟩
-      · rename_i e hn; subst e; exact absurd (lt_of_getElem? hj) hn
-    · exact ⟨r', hj⟩
+    -- The template of the record drops (stage MM). In the first cut it has no frames.
+    have hF0 : TemplFacts env { s with frames := .unwind more [] af true [] :: Y } := hTd.1
+    have hR := hF0.rec_of hk hr.1
+    obtain ⟨t, hrun, hd⟩ := run_unwindFrame_clauseT env { s with frames := .unwind more [] af true [] :: Y }
+      k r hk hr.1 hR.1 hR.2.2
+    rw [hrun]
+    have hU := framesU_tail h1
+    have ht := hd.rest
+    have eF : t.frames = .unwind more [] af true [] :: Y := by rw [ht]
+    have eE : t.expired = s.expired := by rw [ht]
+    have hRK : RestKeep R { s with frames := .unwind more [] af true [] :: Y } t :=
+      restKeep_dropT hU hF0 hk hr.1 hd (fun w hw => List.mem_append_right _ hw)
+    have hcf : contFrames t = contFrames s := hRK.2.2.2.2.2.1.frames
+    exact ⟨unwInvR_top eF hY abVs_nil (.inl rfl) (framesU_dropT hU hF0 hk hr.1 hd),
+      Still.d ⟨by rw [ht]; rfl, by rw [ht]⟩,
+      markFrom_pop (pre := []) hfr eF (by simp) hcf (fun x hx => .inl (eE ▸ hx)), hRK⟩
 
 
 /-- A step of a frame in chain mode on an unwinding: no UB, and the invariant of the

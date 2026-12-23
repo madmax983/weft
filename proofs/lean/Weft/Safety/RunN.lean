@@ -227,7 +227,7 @@ theorem SleepAny0.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem TemplsOk.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : TemplsOk env tys B ann S)
     (e : SchedEq S S') : TemplsOk env tys B ann S' := by
-  refine ⟨?_, by unfold TemplDrop; rw [templFrames_of_conts e.conts]; exact h.2.1,
+  refine ⟨?_, .of_nil (by rw [templFrames_of_conts e.conts]; exact h.2.1.2),
     by rw [templFrames_of_conts e.conts]; exact h.2.2⟩
   rw [templFrames_of_conts e.conts]; exact h.1.congr e.heap
 
@@ -2674,7 +2674,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨pr, hpr, hokr, hsusr, hwkr, hstr⟩ := hR.run
   have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
   refine ⟨⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_,
-    .of_nil (by rw [templFrames_of_conts ect]; exact hR.templ.toD),
+    .of_nil (by rw [templFrames_of_conts ect]; exact hR.templ.toD.2),
     ?_, ?_, ?_, ?_, ?_, fun hn => absurd hn hns,
     pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
     .inl ⟨hS0, hnfS⟩, ?_⟩
@@ -3193,7 +3193,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact nf_seq (.inr hfs) (hp.seq.trans e)
   have hTX : TemplsOk env tys B ann X := .of_nil (by
     rw [templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))]
-    exact hS.templ.toD)
+    exact hS.templ.toD.2)
   have htmX : templFrames X = templFrames S :=
     templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))
   have hsep : Sep X ∧ Others X := by
@@ -3208,7 +3208,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
         fun j hj w hw l a ha => ?_, hS.sep.2.2.1.of_same hstk hnX ?_ ?_,
         hS.sep.2.2.2.of_same hstk htmX (by unfold contFrames; rw [e.conts, tv_conts, hp.seq.conts])
           (by rw [e.heap, tv_heap, hp.seq.heap])⟩,
-        others_nil ((taskFrames_size_one hfs.1 hc0).trans hTX.toD)⟩
+        others_nil ((taskFrames_size_one hfs.1 hc0).trans hTX.toD.2)⟩
       · have hj1 : X.tasks[j]? = none := Array.getElem?_eq_none (by rw [hfs.1]; omega)
         have : StackOf X j = [] := by simp [StackOf, hj, hj1]
         rw [this] at hw; cases hw

@@ -28,7 +28,9 @@ def inlK (s : State) (k : Nat) (r : ContRec) (fr : List SFrame) : State :=
 of a continuation with no frames. -/
 def NoKids (s : State) (w : SFrame) : Prop :=
   (∃ f, w = .code f) ∨ (∃ i c o, w = .handle i c o) ∨
-    (∃ j r, w = .clause j ∧ s.conts[j]? = some r ∧ r.frames = []) ∨ ∃ id h, w = .timeout id h
+    (∃ j r, w = .clause j ∧ s.conts[j]? = some r ∧
+      ∀ x ∈ r.frames, (∃ f, x = .code f) ∨ ∃ i c o, x = .handle i c o) ∨
+    ∃ id h, w = .timeout id h
 
 /-- `childrenIn` of frames of `NoKids` finds no task. -/
 theorem run_childrenIn_nk (n : Nat) (fs : List SFrame) (s : State)
@@ -48,8 +50,8 @@ theorem run_childrenIn_nk (n : Nat) (fs : List SFrame) (s : State)
       ⟨id, h', rfl⟩
     · rfl
     · rfl
-    · simp only [run_bind, run_get, hk, Option.map_some, hr, Option.getD_some, childrenIn_go_nil,
-        List.append_nil]
+    · simp only [run_bind, run_get, hk, Option.map_some, Option.getD_some]
+      rw [run_childrenIn_ch _ r.frames _ hr]
       rfl
     · rfl
   · intro a ys t ⟨ht, h⟩
@@ -75,8 +77,8 @@ theorem run_childrenIn_k (n : Nat) (fs : List SFrame) (s : State) (k : Nat) (r :
       (⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj, hr'⟩ | ⟨id, h', rfl⟩) | rfl
     · rfl
     · rfl
-    · simp only [run_bind, run_get, hj, Option.map_some, hr', Option.getD_some, childrenIn_go_nil,
-        List.append_nil]
+    · simp only [run_bind, run_get, hj, Option.map_some, Option.getD_some]
+      rw [run_childrenIn_ch _ r'.frames _ hr']
       rfl
     · rfl
     · simp only [run_bind, run_get, hk, Option.map_some, Option.getD_some]
@@ -178,7 +180,7 @@ theorem templFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
 theorem TemplDrop.inlK {env : Env} {s : State} (h : TemplDrop env s) {k : Nat} {r : ContRec}
     {fr : List SFrame} (hk : s.conts[k]? = some r) (hst : r.st = .fresh) :
     TemplDrop env (inlK s k r fr) := by
-  unfold TemplDrop at h ⊢; rw [templFrames_inlK hk hst, h]
+  exact .of_nil (by rw [templFrames_inlK hk hst]; exact h.2)
 
 theorem taskFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) : taskFrames (inlK s k r fr) = taskFrames s :=
@@ -433,7 +435,7 @@ theorem noKids_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · have e : j ≠ k := fun e => hne (by rw [e])
     have hj' : s.conts[j]? = some r' := by rw [← inlK_ne (fr := fr) (r := r) e]; exact hj
-    exact .inr (.inr (.inl ⟨j, r', rfl, hj', hTd.nil hj' (hU.nf j r' hj).1⟩))
+    exact .inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.1.rec_of hj' (hU.nf j r' hj).1).1.ch⟩))
   · exact .inr (.inr (.inr ⟨id, th, rfl⟩))
 
 /-- The drop of the frame `G` of `UnwTF`: the state after the step has `UnwTF` with no

@@ -1263,11 +1263,6 @@ theorem NoFresh.keepD {s s' : State} (h : NoFresh s) (hc : ContsSameD s s') : No
   rw [hk] at hr''; cases hr''
   exact Settled.keepD (h k _ (Array.getElem?_eq_getElem hlt)) hs
 
-/-- The facts of the templates of the `multi` continuations that a drop of a template
-needs (stage MM). First cut of MM-e1: there is no template. -/
-def TemplDrop (_env : Env) (s : State) : Prop :=
-  templFrames s = []
-
 /-- Each frame of a template of `s'` is a frame of a template of `s` or a frame of a
 fresh continuation of `s` (stage MM): a step makes a template only of the frames of a
 continuation. -/
@@ -1285,6 +1280,108 @@ def TemplRec (env : Env) (s : State) (fs : List SFrame) : Prop :=
   CopyShape env fs ∧ (ownedOf env s fs).Nodup ∧
     ∀ a ∈ dropCells env fs, ∀ v, s.heap[a]? = some (some v) → AddrFree flatDepth v
 
+/-- The facts of the templates that the end of a clause needs (stage MM): the flat facts
+(`TemplRec`), the frames of the templates have no cell in common, and they have no cell
+in common with the frames of the other tasks. -/
+def TemplFacts (env : Env) (s : State) : Prop :=
+  TemplRec env s (templFrames s) ∧ (templFrames s).Pairwise DisjR ∧
+    ∀ w ∈ templFrames s, ∀ w' ∈ otherTaskFrames s, DisjR w w'
+
+/-- No frames are good frames of templates. -/
+theorem templRec_nil (env : Env) (s : State) : TemplRec env s [] :=
+  ⟨(fun _ h => by cases h), List.nodup_nil, (fun _ h => by cases h)⟩
+
+theorem TemplFacts.of_nil {env : Env} {s : State} (h : templFrames s = []) : TemplFacts env s := by
+  unfold TemplFacts; rw [h]
+  exact ⟨templRec_nil env s, List.Pairwise.nil, fun _ hw => by cases hw⟩
+
+/-- The facts of the templates of the `multi` continuations that a drop of a template
+needs (stage MM): `TemplFacts`. First cut: there is no template. -/
+def TemplDrop (env : Env) (s : State) : Prop :=
+  TemplFacts env s ∧ templFrames s = []
+
+theorem TemplDrop.of_nil {env : Env} {s : State} (h : templFrames s = []) : TemplDrop env s :=
+  ⟨.of_nil h, h⟩
+
+/-- The templates of a state with one record changed: the frames before it, its template,
+and the frames after it. -/
+theorem templFrames_split (c : Array ContRec) (k : Nat) (hk : k < c.size) (r' : ContRec) :
+    ∃ A C : List SFrame, c.toList.flatMap templFr = A ++ templFr c[k] ++ C ∧
+      (c.set! k r').toList.flatMap templFr = A ++ templFr r' ++ C := by
+  refine ⟨(c.toList.take k).flatMap templFr, (c.toList.drop (k+1)).flatMap templFr, ?_, ?_⟩
+  · conv => lhs; rw [← List.take_append_drop k c.toList]
+    rw [List.drop_eq_getElem_cons (by simpa using hk)]
+    simp
+  · rw [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.set_eq_take_append_cons_drop]
+    simp [hk]
+
+/-- After the drop of the template of record `k`, a cell of that template is no cell of
+the frames of the other tasks or of the other templates. -/
+theorem dropT_notLeft {env : Env} {s : State} {k : Nat} {r r' : ContRec} (hF : TemplFacts env s)
+    (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hr' : templFr r' = [])
+    {w0 : SFrame} (hw0 : w0 ∈ r.frames) {l0 : LocalId} {x : Addr} (hx : w0.cellOf l0 = some x) :
+    ∀ w ∈ taskFrames { s with conts := s.conts.set! k r' }, ∀ l : LocalId, w.cellOf l ≠ some x := by
+  have hlt : k < s.conts.size := lt_of_getElem? hk
+  have hrk : s.conts[k] = r := by
+    rw [Array.getElem?_eq_getElem hlt] at hk; cases hk; rfl
+  obtain ⟨A, C, e1, e2⟩ := templFrames_split s.conts k hlt r'
+  rw [hrk] at e1
+  have hT : templFr r = r.frames := by
+    unfold templFr
+    cases e : r.st with
+    | fresh => exact absurd e hst
+    | _ => rfl
+  rw [hT] at e1; rw [hr', List.append_nil] at e2
+  have h1 : templFrames s = A ++ r.frames ++ C := e1
+  have h2 : templFrames { s with conts := s.conts.set! k r' } = A ++ C := e2
+  intro w hw l hl
+  unfold taskFrames at hw
+  rcases List.mem_append.mp hw with hw | hw
+  · exact hF.2.2 w0 (by rw [h1]; simp [hw0]) w hw l0 l x hx hl
+  · rw [h2] at hw
+    have hp := hF.2.1
+    rw [h1, List.pairwise_append, List.pairwise_append] at hp
+    rcases List.mem_append.mp hw with hw | hw
+    · exact hp.1.2.2 w hw w0 hw0 l l0 x hl hx
+    · exact hp.2.2 w0 (List.mem_append_right _ hw0) w hw l0 l x hx hl
+
+
+/-- The record of a template that the end of a clause drops (stage MM). -/
+abbrev dropRec (r : ContRec) : ContRec := { r with frames := [], st := .dropped }
+
+/-- The state after the end of the record `k`, before its template drops. -/
+abbrev endRecS (s : State) (k : Nat) (r : ContRec) : State :=
+  { s with conts := s.conts.set! k (dropRec r) }
+
+theorem templFr_dropRec (r : ContRec) : templFr (dropRec r) = [] := by
+  unfold templFr; rfl
+
+/-- The end of a record that is not fresh keeps the records up to `ContsSameD`. -/
+theorem contsSameD_endRec {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) : ContsSameD s (endRecS s k r) := by
+  refine ⟨by simp, fun j r0 hj => ?_, rfl⟩
+  simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+  split
+  · rename_i e; subst e
+    rw [hk] at hj; cases hj
+    simp only [lt_of_getElem? hk, ↓reduceIte]
+    exact ⟨_, rfl, .inr ⟨hst, rfl, rfl, rfl⟩⟩
+  · exact ⟨r0, hj, .inl (contSame_refl r0)⟩
+
+/-- A frame of the template of a record that is not fresh is a frame of a template. -/
+theorem mem_templFrames_of {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) {w : SFrame} (hw : w ∈ r.frames) : w ∈ templFrames s := by
+  have hmem : r ∈ s.conts.toList := by
+    obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
+    rw [← e]; exact Array.getElem_mem_toList hlt
+  unfold templFrames
+  refine List.mem_flatMap.mpr ⟨r, hmem, ?_⟩
+  unfold templFr
+  cases e : r.st with
+  | fresh => exact absurd e hst
+  | _ => exact hw
+
+
 /-- The program has a `multi` operation (stage MM). -/
 def HasMulti (env : Env) : Prop :=
   ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
@@ -1301,15 +1398,11 @@ theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s) :
     TemplDrop env s := h.2.1
 
-/-- No frames are good frames of templates. -/
-theorem templRec_nil (env : Env) (s : State) : TemplRec env s [] :=
-  ⟨(fun _ h => by cases h), List.nodup_nil, (fun _ h => by cases h)⟩
-
 /-- With no template, `TemplsOk` holds. -/
 theorem TemplsOk.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsOk env tys B ann s :=
-  ⟨by rw [h]; exact templRec_nil env s, h, fun hne => absurd h hne⟩
+  ⟨by rw [h]; exact templRec_nil env s, .of_nil h, fun hne => absurd h hne⟩
 
 /-- A cell that a drop of frames can free is a cell of one of the frames. -/
 theorem mem_dropCells {env : Env} {fs : List SFrame} {a : Addr} (h : a ∈ dropCells env fs) :
@@ -1406,6 +1499,25 @@ theorem TemplRec.congr {env : Env} {s s' : State} {fs : List SFrame} (h : TemplR
     (hh : s'.heap = s.heap) : TemplRec env s' fs :=
   h.keep fun _ _ _ a _ => keeps_of_eq (by rw [hh])
 
+/-- The template of a record that is not fresh has the facts of `TemplRec`. -/
+theorem TemplFacts.rec_of {env : Env} {s : State} (h : TemplFacts env s) {k : Nat} {r : ContRec}
+    (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) : TemplRec env s r.frames := by
+  have hlt : k < s.conts.size := lt_of_getElem? hk
+  have hrk : s.conts[k] = r := by
+    rw [Array.getElem?_eq_getElem hlt] at hk; cases hk; rfl
+  obtain ⟨A, C, e1, -⟩ := templFrames_split s.conts k hlt r
+  rw [hrk] at e1
+  have hT : templFr r = r.frames := by
+    unfold templFr
+    cases e : r.st with
+    | fresh => exact absurd e hst
+    | _ => rfl
+  rw [hT] at e1
+  have h1 : templFrames s = A ++ r.frames ++ C := e1
+  refine h.1.sub ?_
+  rw [h1]
+  exact (List.sublist_append_right A r.frames).trans (List.sublist_append_left _ C)
+
 /-- With `TemplDrop` (first cut), a settled `multi` record is dropped. -/
 theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
     {r : ContRec} (hk : s.conts[k]? = some r) (hS : Settled r) (hm : r.multi = true) :
@@ -1425,7 +1537,7 @@ theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat
       cases e : r.st with
       | fresh => exact absurd e hS.1
       | _ => exact hw
-    unfold TemplDrop at h; rw [h] at this; cases this
+    rw [h.2] at this; cases this
 
 /-- With `TemplDrop` (first cut), a record that is not fresh holds no frames. -/
 theorem TemplDrop.nil {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
@@ -1441,7 +1553,7 @@ theorem TemplDrop.nil {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
     cases e : r.st with
     | fresh => exact absurd e hst
     | _ => exact hw
-  unfold TemplDrop at h; rw [h] at this; cases this
+  rw [h.2] at this; cases this
 
 theorem NoFresh.frames {s : State} (h : NoFresh s) : contFrames s = [] := by
   unfold contFrames
@@ -2551,7 +2663,7 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
   have e := hbg.2.2.2.2.2.2
-  refine ⟨?_, by unfold TemplDrop; rw [e]; exact h.2.1, by rw [e]; exact h.2.2⟩
+  refine ⟨?_, .of_nil (by rw [e]; exact h.2.1.2), by rw [e]; exact h.2.2⟩
   rw [e]
   exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw)
     (List.mem_append_right _ (e ▸ hw)) l a hl).1
@@ -2576,9 +2688,8 @@ theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
   have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2
   refine ⟨(h.1.sub e).keep fun w hw l a hl => (hok w (List.mem_append_right _ (e.subset hw))
       (List.mem_append_right _ hw) l a hl).1, ?_, fun hne => h.2.2 fun h0 => ?_⟩
-  · have h1 : templFrames s = [] := h.2.1
-    show templFrames s' = []
-    rw [h1] at e; exact List.sublist_nil.mp e
+  · have h1 : templFrames s = [] := h.2.1.2
+    rw [h1] at e; exact .of_nil (List.sublist_nil.mp e)
   · rw [h0] at e; exact hne (List.sublist_nil.mp e)
 
 /-- The facts on the templates after a step of the running task (stage MM): the
