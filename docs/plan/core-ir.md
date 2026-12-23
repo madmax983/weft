@@ -18198,6 +18198,41 @@ Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
 counts of `proof_coverage.rs` do not change (no corpus body had this
 reason).
 
+### The variables of the stores through a reference as built (track P)
+
+The inventory of the trusted base is in `docs/plan/trusted-base.md`. Its item T9 was the
+choice of the mirror variable of a store through a reference (`StoreRoot::Via` of
+`factgen::stores::to_verified`). A wrong choice can give a wrong proof: the IR trace then
+has no store into the root that the IR writes.
+
+- **The check (`crates/weft-verified/src/ir_stores.rs`).** `via_ok` decides
+  `spec_via_ok`: each row of `mutates_at` names a place of the facts, each `Via` store is
+  at a node of the mirror, and its variable has a group of each root that the facts change
+  at a node of the facts that the map of the body gives the node of the store
+  (`spec_facts_change`). `change_roots` makes the list of these roots for each mirror node
+  in one pass over the rows. `weft_check::proof` runs `via_ok` after `stores_ok`. On a
+  failure the body is out ("a store through a reference can change a root that its
+  variable of the mirror does not have").
+- **The link (`proofs/link/src/stores_link.rs`).** A fact trace (`is_fact_trace`) is an IR
+  trace in which a `Via` store changes only the cells of the roots that the facts change at
+  its node. `thm_fact_trace_ir_trace`: with `spec_via_ok`, each fact trace is an IR trace.
+  `thm_glue_w0301_via` is `thm_glue_w0301_stores` for the fact traces. Vacuity guard:
+  `ex_via_ok_not_vacuous`. So the premise of the runs of the IR at such a store is a
+  premise on the facts (part of `facts_ok`), not on the glue.
+- **A bug that the check found.** `put_o` of `165_store_through_held_ref` writes
+  `(*(*out)[0]).o`. The first step follows the reference in `out`, but the second step
+  follows the reference that `*out` holds, so the write changes the root of the `H`
+  values, not the root of the groups of `out`. The glue gave `Via` with the variable of
+  `out`. Now the glue gives `Any` for a place with a second step through a reference, a
+  `Box` or an `Rc`. The mirror of `put_o` has no load of that root, so no proof was wrong
+  in the corpus, and no body leaves the fragment.
+
+Test: `the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change`
+(`crates/weft-check/tests/ir_stores.rs`): `via_ok` accepts each mirror (13 `Via` stores),
+and it refuses each list in which a `Via` store gets another variable whose groups do not
+have a root that the facts change at the node (18 lists). Mutations `vi1` to `vi7`
+(`proofs/link/README.md`). Coverage does not change.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
