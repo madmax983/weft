@@ -76,3 +76,5 @@ pinned@da2f2525:drop  facts: a task that starts a child runs closure code (a sco
 pinned@da2f2525:free0.1  facts: as drop: each T with spawns_in(T, _) is pinned by another rule
 pinned@da2f2525:free1.0  facts: as drop: each T with spawns_in(T, _) is pinned by another rule
 embedded_effect@a79f6094:del0  facts: lib.rs sets no_runtime only as `started && opts.no_runtime`, so no_runtime() implies started()
+moved@5ebfe88d:free2.0  facts: renews_at(V, P) is only at a node P of a call with more than one run of a clause (handlers::project, renew) whose only predecessor is the Main node of the call, which has the same moved_at rows of each other variable W, so moved(W, Q) still comes from the Main node by rule 228 (P does not rebind W); a check of the 2196 renews_at rows of the clause_values programs and the 6 rows of the corpus found no exception
+overwritten@8b56762c:free2.0  facts: as moved@5ebfe88d:free2.0: the Main node before P has the same overwrites rows of each other variable W, so overwritten(W, Main) gives the W0601 of the same call (the same line and marker)

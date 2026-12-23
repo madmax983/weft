@@ -44,6 +44,7 @@ pub enum Rel {
     Owner,
     MovedPart,
     RestLinear,
+    RenewsAt,
     ReleasesAt,
     Linear,
     HasOnAbort,
@@ -299,7 +300,7 @@ pub const fn row_of(r: Rel) -> Row {
         // `docs/ir.md` 6.7: a projection only of a capture or an upvar that each
         // path to `Return` gives a whole new value (F3-11).
         Rel::ReboundAt => row(Template, Kill, Ok(P::Rebinds)),
-        Rel::EmptyAt | Rel::UnwoundAt => row(Template, Kill, LOCAL),
+        Rel::EmptyAt | Rel::UnwoundAt | Rel::RenewsAt => row(Template, Kill, LOCAL),
         Rel::SparedAt => row(
             Template,
             Kill,
@@ -335,6 +336,7 @@ pub const ALL: &[Rel] = &[
     Rel::Owner,
     Rel::MovedPart,
     Rel::RestLinear,
+    Rel::RenewsAt,
     Rel::ReleasesAt,
     Rel::Linear,
     Rel::HasOnAbort,
