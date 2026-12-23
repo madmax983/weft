@@ -340,18 +340,18 @@ theorem inlK_ne {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat}
 
 /-- A clause that is done in `s` is done in `inlK`, when `k` is fresh in `s`. -/
 theorem clauseDone_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
-    (hk : s.conts[k]? = some r) (hst : r.st = .fresh) {j : Nat} (h : ClauseDone s j) :
-    ClauseDone (inlK s k r fr) j := by
-  obtain ⟨r', hr', h1⟩ := h
+    (hk : s.conts[k]? = some r) (hst : r.st = .fresh) {j : Nat} {h0 : HEnv}
+    (h : ClauseDone s j h0) : ClauseDone (inlK s k r fr) j h0 := by
+  obtain ⟨r', hr', h1, h2⟩ := h
   by_cases e : j = k
   · subst e; rw [hk] at hr'; cases hr'; exact absurd hst h1
-  · exact ⟨r', by rw [inlK_ne e]; exact hr', h1⟩
+  · exact ⟨r', by rw [inlK_ne e]; exact hr', h1, h2⟩
 
 /-- A clause that is done in `inlK` is done in `s`, for each record but `k`. -/
 theorem clauseDone_of_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat}
-    (e : j ≠ k) (h : ClauseDone (inlK s k r fr) j) : ClauseDone s j := by
-  obtain ⟨r', hr', h1⟩ := h
-  exact ⟨r', by rw [← inlK_ne (fr := fr) (r := r) e]; exact hr', h1⟩
+    {h0 : HEnv} (e : j ≠ k) (h : ClauseDone (inlK s k r fr) j h0) : ClauseDone s j h0 := by
+  obtain ⟨r', hr', h1, h2⟩ := h
+  exact ⟨r', by rw [← inlK_ne (fr := fr) (r := r) e]; exact hr', h1, h2⟩
 
 /-- The drop of the clause mark of `UnwTF` (no frame `G` above it): the state after the
 step is the virtual state, with `UnwT` or `UnwTH` (U5f.6c). -/
@@ -372,7 +372,7 @@ theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
       (List.mem_append_right _ hw)))
   refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
-      fun j hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
+      fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
       templFrames_inlK hk hst⟩, fun x => ⟨fun hx => ?_,
       fun _ hx hn => absurd hx hn⟩⟩
   have hfr' : s.frames = .unwind ([] ++ .clause k :: W1) [] (.fail "timeout" h) true [] :: rest :=
@@ -559,7 +559,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hk, hst, hnk, hnw, .inl ⟨rfl, rfl⟩, hpost.1⟩,
     hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
       (by rw [taskFrames_inlK (show S1.conts[k]? = some r from hk) hst]; exact hw'),
-    ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j hj => hj,
+    ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j _ hj => hj,
       ScopesKeep.of_view rfl, Nat.le_refl _, templFrames_of_conts rfl⟩, hmf⟩
 
 /-- The frames of the continuations after a push of `rec` on continuations with no frames
@@ -791,9 +791,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hsc : ScopesKeep s V0 := hStill.scopesLe
     have hrt : RootOf V0 = RootOf s := by
       show RootOf S' = _; rw [hS']; exact rootOf_of_view (s' := R) hRv
-    have hcs : ∀ j, ClauseDone s j → ClauseDone V0 j := by
-      rintro j ⟨r', hr', h1⟩
-      exact ⟨r', by rw [hV0c j (Nat.ne_of_lt (lt_of_getElem? hr'))]; exact hr', h1⟩
+    have hcs : ∀ j h, ClauseDone s j h → ClauseDone V0 j h := by
+      rintro j h0 ⟨r', hr', h1, h2⟩
+      exact ⟨r', by rw [hV0c j (Nat.ne_of_lt (lt_of_getElem? hr'))]; exact hr', h1, h2⟩
     have hnid : s.nextId ≤ V0.nextId := by
       show s.nextId ≤ S'.nextId; rw [hLn, hRn]; exact Nat.le_refl _
     exact .inr ⟨g2, fs2, b', hU2,

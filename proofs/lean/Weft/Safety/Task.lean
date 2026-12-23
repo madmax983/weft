@@ -566,7 +566,7 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     EndKeep s s' := by
   obtain ⟨hE, hh, hk, hcp, hli, hct, hn⟩ := hE
   obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
-  refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_, ?_⟩, ?_, ?_,
+  refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j _ hj => ?_, ?_⟩, ?_, ?_,
     fun k r h => hnf k r (by rw [← hct]; exact h)⟩
   · obtain ⟨h1, h2, h3⟩ := hOK w hw (htf w hw) l a ha
     refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e⟩
@@ -576,8 +576,8 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · rw [hct]; exact hbg.2.1
   · rw [hn]; exact hbg.2.2.1
-  · obtain ⟨r0, hr0, h1⟩ := hbg.2.2.2.1 j hj
-    exact ⟨r0, by rw [hct]; exact hr0, h1⟩
+  · obtain ⟨r0, hr0, h1, h2⟩ := hbg.2.2.2.1 j _ hj
+    exact ⟨r0, by rw [hct]; exact hr0, h1, h2⟩
   · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
       by rw [hE.simsz]; exact hbg.2.2.2.2.2.1,
       (templFrames_of_conts hct).trans hbg.2.2.2.2.2.2⟩
@@ -826,7 +826,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm]),
+      fun j _ hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm]),
       templFrames_of_conts hPct⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
@@ -835,8 +835,8 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     · have hc' := hown1.capB y c (hcl1 y hy) hm
       have hcs : (storeCell s a .moved).capture = s.capture := rfl
       rw [hcs, hc] at hc'; cases hc'
-    · obtain ⟨r0, hr0, h1⟩ := hj
-      exact ⟨r0, by rw [hPct]; exact hr0, h1⟩
+    · obtain ⟨r0, hr0, h1, h2⟩ := hj
+      exact ⟨r0, by rw [hPct]; exact hr0, h1, h2⟩
   refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
     (hnb.congr ht2 hc2)) ?_
   rintro _ s' ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩
@@ -855,7 +855,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
-    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _,
+    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _,
       Nat.le_refl _, rfl⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =

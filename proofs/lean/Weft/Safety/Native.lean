@@ -210,10 +210,17 @@ theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
+/-- The template of record `r` (stage MM) has the shape of the frames of a `perform`:
+the frame at the `perform`, frames that wait, and the `handle` mark of the operation,
+whose outer handlers are `h`. A record with no frames has no template. -/
+def TemplO (r : ContRec) (h : HEnv) : Prop :=
+  r.frames = [] ∨ ∃ f0 Q i c, r.frames = .code f0 :: (Q ++ [.handle i c h])
+
 /-- Continuation `k` of `s` has resumed or is dropped (M9): the end of its clause drops
-it, and its template if it has one (stage MM). -/
-def ClauseDone (s : State) (k : Nat) : Prop :=
-  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh
+it, and its template if it has one (stage MM). The template ends with a `handle` mark
+whose outer handlers are `h`, the handlers of the clause frame. -/
+def ClauseDone (s : State) (k : Nat) (h : HEnv) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ TemplO r h
 
 /-- `ClauseDone`, and the continuation holds no frame: the end of its clause only drops
 it. -/
@@ -221,26 +228,26 @@ def ClauseNil (s : State) (k : Nat) : Prop :=
   ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = []
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSame`. -/
-theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
-    ClauseDone s' k := by
-  obtain ⟨r, hr, hst⟩ := h
-  obtain ⟨r', hr', -, -, hs'⟩ := hc.2.1 k r hr
-  refine ⟨r', hr', ?_⟩
+theorem ClauseDone.keep {s s' : State} {k : Nat} {h : HEnv} (hd : ClauseDone s k h)
+    (hc : ContsSame s s') : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
   · intro h; cases h
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSameD`. -/
-theorem ClauseDone.keepD {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSameD s s') :
-    ClauseDone s' k := by
-  obtain ⟨r, hr, hst⟩ := h
+theorem ClauseDone.keepD {s s' : State} {k : Nat} {h : HEnv} (hd : ClauseDone s k h)
+    (hc : ContsSameD s s') : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
   obtain ⟨r', hr', hs'⟩ := hc.2.1 k r hr
-  rcases hs' with ⟨-, -, hs'⟩ | ⟨-, hd, -, -⟩
-  · refine ⟨r', hr', ?_⟩
+  rcases hs' with ⟨ef, -, hs'⟩ | ⟨-, hd, -, hf⟩
+  · refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
     rcases hs' with e | ⟨-, e⟩ <;> rw [e]
     · exact hst
     · intro h; cases h
-  · exact ⟨r', hr', by rw [hd]; exact (fun h => by cases h)⟩
+  · exact ⟨r', hr', by rw [hd]; exact (fun h => by cases h), .inl hf⟩
 
 /-- The state after the end of the clause of continuation `k` (M9): the continuation
 is dropped. -/

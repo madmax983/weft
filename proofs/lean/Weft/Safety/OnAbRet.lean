@@ -280,7 +280,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
       by rw [hPk], linKeepAt_of_eq hPl⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-        fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templFrames_of_conts hPct⟩, ?_⟩
+        fun j _ hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templFrames_of_conts hPct⟩, ?_⟩
     · rw [hncP, List.append_nil] at hw
       exact .inl ⟨w, by rw [hnc, List.append_nil]; exact hsubm w hw, l', hx⟩
     · refine markFrom_flat (fun w hw => .inr (.inr ?_)) (fun x hx => .inl (by rw [hPx]; exact hx))
@@ -328,7 +328,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
-        (fun j hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
+        (fun j _ hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
     rcases hdl with ⟨v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
       ⟨rfl, hatg, htm⟩
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
@@ -461,7 +461,7 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     chain_keep ws ob [] (hC ob hB hlf) hbelow hcapk hG.ksz hG.own
       (fun w hw => .inl (by rw [hSf]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hlins) (Nat.le_of_eq hcalm.conts.size.symm) hcalm.nextId
-      (fun _ h => h.keep hcalm.conts) hcalm.scopesLe (fun h => h.of_eq (rootOf_of_view hcalm.1))
+      (fun _ _ h => h.keep hcalm.conts) hcalm.scopesLe (fun h => h.of_eq (rootOf_of_view hcalm.1))
   have hfc := (frag_unique hP ob cb hB he.body).1
   refine ⟨⟨⟨⟨G, ws, cb, hSf, hB, he.body, ?_, rfl, hC', ?_, ?_,
     .inr (fun l c hl j hj e he' => by

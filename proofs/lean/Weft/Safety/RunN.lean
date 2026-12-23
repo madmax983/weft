@@ -201,7 +201,7 @@ theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]), by rw [e.kept], linKeepAt_of_eq e.lins⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [e.heap]), by rw [e.capture]; exact hc⟩)
     (e.own hinv.own) (by rw [e.kept, e.heap]; exact hinv.ksz) (Nat.le_of_eq (by rw [e.conts]))
-    (Nat.le_of_eq e.nextId.symm) (fun _ hc => hc.keep e.contsSame)
+    (Nat.le_of_eq e.nextId.symm) (fun _ _ hc => hc.keep e.contsSame)
     (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm)
 
 theorem noFresh_seq {S S' : State} (h : NoFresh S) (e : SchedEq S S') : NoFresh S' :=
@@ -2022,7 +2022,7 @@ theorem taskSt_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
         (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩)
         (fun _ hc => ⟨keeps_of_eq rfl, hc⟩)
         (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩) hinv.ksz (Nat.le_refl _) (Nat.le_refl _)
-        (fun _ hc => hc.keep ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩)
+        (fun _ _ hc => hc.keep ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩)
         (ScopesKeep.of_eqT rfl rfl (.of_map fun _ => rfl)) (.inl rfl)
   have hsl' : ∀ {S : State}, SleepAny0 env tys B ann S →
       SleepAny0 env tys B ann { S with expired := E } :=
@@ -2652,8 +2652,8 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [List.mem_singleton.mp hw'] at ha
     exact hG l a ((cellOf_code G l a).mp ha)
   have hks' : S.kept.size ≤ S.heap.size := by rw [ek, eh]; exact hks
-  have hcd : ∀ j, ClauseDone P j → ClauseDone S j :=
-    fun j hj => by unfold ClauseDone at hj ⊢; rw [ect]; exact hj
+  have hcd : ∀ j h, ClauseDone P j h → ClauseDone S j h :=
+    fun j _ hj => by unfold ClauseDone at hj ⊢; rw [ect]; exact hj
   have hsk : ScopesKeep P S :=
     ⟨by rw [esc]; simp, ecur, fun x sc0 hx => by
       by_cases e : sid = x

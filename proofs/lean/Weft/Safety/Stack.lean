@@ -1037,7 +1037,7 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     MarkOk env B ann s h i c o g.henv b (Waits env tys B ann s g fs) ∧
       Chain env tys B ann s g.body g.henv fs
   | b, h, .clause k :: .code g :: fs =>
-    Waits env tys B ann s g fs b ∧ ClauseDone s k ∧ h = g.henv ∧
+    Waits env tys B ann s g fs b ∧ ClauseDone s k h ∧ h = g.henv ∧
       Chain env tys B ann s g.body g.henv fs ∧ ClauseBody env b
   | b, h, .scope _ :: .code g :: fs =>
     Waits env tys B ann s g fs b ∧ AtScope env g ∧ h = g.henv ∧
@@ -1900,7 +1900,7 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       lin_keep) →
     (hct : s.conts.size ≤ s'.conts.size := by conts_le) →
     (hnid : s.nextId ≤ s'.nextId := by nid_le) →
-    (hcs : ∀ j, ClauseDone s j → ClauseDone s' j := by exact fun _ h => h.keep (by conts_same)) →
+    (hcs : ∀ j h, ClauseDone s j h → ClauseDone s' j h := by exact fun _ _ h => h.keep (by conts_same)) →
     (hsco : ScopesKeep s s' := by scopes_le) →
     (hrf : RootFits s (botBody b ws) → RootFits s' (botBody b ws) := by root_keep) →
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le) →
@@ -1924,7 +1924,7 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       hcs, hsco, hrf, hsz =>
     ⟨waits_keep g ws _ hw (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco, hcs k hcd, he,
+        (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco, hcs k _ hcd, he,
       chain_keep ws g.body g.henv hc
         (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
         hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -2219,7 +2219,7 @@ theorem chain_cases {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
       ((ws = .code g :: fs ∧ he = g.henv) ∨
         (∃ i c o, ws = .handle i c o :: .code g :: fs ∧
           MarkOk env B ann s he i c o g.henv b (Waits env tys B ann s g fs)) ∨
-        (∃ k, ws = .clause k :: .code g :: fs ∧ ClauseDone s k ∧ he = g.henv ∧ ClauseBody env b) ∨
+        (∃ k, ws = .clause k :: .code g :: fs ∧ ClauseDone s k he ∧ he = g.henv ∧ ClauseBody env b) ∨
         (∃ sid, ws = .scope sid :: .code g :: fs ∧ AtScope env g ∧ he = g.henv) ∨
         (∃ id th, ws = .timeout id th :: .code g :: fs ∧ (AtTimeout env g ∧ TmOk env tys B) ∧
           he = g.henv ∧ th = g.henv) ∨
@@ -2647,7 +2647,7 @@ done stays done, and the facts `T` on the templates. -/
 def BgKeepG (T : State → State → Prop) (s s' : State) : Prop :=
   (∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true) ∧
   s.conts.size ≤ s'.conts.size ∧ s.nextId ≤ s'.nextId ∧
-  (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s' ∧ s.sims.size ≤ s'.sims.size ∧
+  (∀ j h, ClauseDone s j h → ClauseDone s' j h) ∧ ScopesKeep s s' ∧ s.sims.size ≤ s'.sims.size ∧
   T s s'
 
 /-- The step keeps the templates of the `multi` continuations (stage MM). -/
@@ -3086,7 +3086,7 @@ theorem foot_captureP {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr �
 theorem bgKeep_of_calmP {s s' : State}
     (hkc : ∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true)
     (hcm : CalmP s s') : BgKeep s s' :=
-  ⟨hkc, Nat.le_of_eq hcm.conts.size.symm, hcm.nextId, fun _ h => h.keep hcm.conts, hcm.scopesLe,
+  ⟨hkc, Nat.le_of_eq hcm.conts.size.symm, hcm.nextId, fun _ _ h => h.keep hcm.conts, hcm.scopesLe,
     hcm.simsLe, hcm.conts.templ⟩
 
 theorem bgKeep_of_calm {s s' : State}
@@ -3098,7 +3098,7 @@ theorem bgKeep_of_footP {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr 
     (hown : OwnInv s) (hfr : s.frames = .code f :: ws)
     (hO : ∀ b, O b → s.capture.getD b false = false) (hft : FootP f O s s') : BgKeep s s' :=
   ⟨foot_captureP hown hfr hO hft, Nat.le_of_eq hft.2.2.2.1.conts.size.symm,
-    hft.2.2.2.1.nextId, fun _ h => h.keep hft.2.2.2.1.conts, hft.2.2.2.1.scopesLe,
+    hft.2.2.2.1.nextId, fun _ _ h => h.keep hft.2.2.2.1.conts, hft.2.2.2.1.scopesLe,
     hft.2.2.2.1.simsLe, hft.2.2.2.1.conts.templ⟩
 
 theorem foot_capture {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr → Prop}
@@ -3391,14 +3391,14 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hgL w hw)) (fun w hw => hlk w (hgL w hw)) hct hsco,
     chain_keep fs g.body g.henv hcg (fun w hw => hh w (hfL w hw)) hkc hks hown
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco (rootFits_re hcg hrt),
+      (fun _ _ h => h.keep hcs) hsco (rootFits_re hcg hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
     hpk.imp (fun ⟨hpk, hi⟩ => ⟨parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
         fun p hp => Nat.lt_of_lt_of_le (hi p hp) hnid⟩)
       (fun ⟨⟨b0, hw0⟩, hx⟩ => ⟨⟨b0, waits_keep f0 _ b0 hw0 hh hkc hks hown hsub hlk hct hsco⟩, hx⟩),
     chain_keep _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco (rootFits_re hcq (hrt.imp id fun e => by
+      (fun _ _ h => h.keep hcs) hsco (rootFits_re hcq (hrt.imp id fun e => by
         rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
           (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))⟩
   · rcases hr3 with e | ⟨hne, -⟩
@@ -5069,7 +5069,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hfr]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templ⟩, hmf⟩
+    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templ⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -5414,7 +5414,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw _ l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
-        fun _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz]), templFrames_of_conts hRc⟩,
+        fun _ _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz]), templFrames_of_conts hRc⟩,
       markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcs.frames (congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv)⟩
     · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
       exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
@@ -5503,7 +5503,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
             (tskOf_of_scp hok.kind) l' hk' hne') h1
   · exact chain_keep _ f.body f.henv hc hbelow hcapk hks h1.own (fun w hw => .inl (hsub w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq h6) (by first | (apply linsUp_of_eq; rw [hRc]; done) | (apply linsUp_of_eq; rw [hRc]; rfl) | (rw [hRc]; exact Nat.le_refl _))
-      (by first | (apply linsUp_of_eq; rw [hRn]; done) | (apply linsUp_of_eq; rw [hRn]; rfl) | (rw [hRn]; exact Nat.le_refl _)) (fun _ h => h.keep hcs) hsco
+      (by first | (apply linsUp_of_eq; rw [hRn]; done) | (apply linsUp_of_eq; rw [hRn]; rfl) | (rw [hRn]; exact Nat.le_refl _)) (fun _ _ h => h.keep hcs) hsco
       (fun h => h.of_eq (by have e := rootOf_of_view hRv; exact e))
   · -- No two frames have a cell in common.
     rw [h2]
@@ -6394,12 +6394,15 @@ theorem noFresh_resume {s : State} {k : Nat} {r : ContRec} (hm : r.multi = false
     · exact hoth j r' hj h
 
 /-- A clause mark that is done stays done over a `resume` of another continuation. -/
-theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} (hk : ¬ ClauseDone s k)
-    (h : ClauseDone s j) : ClauseDone (resumeState s k r) j := by
+theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} {h0 : HEnv}
+    (hk : ∀ r0, s.conts[k]? = some r0 → r0.st = .fresh)
+    (h : ClauseDone s j h0) : ClauseDone (resumeState s k r) j h0 := by
   by_cases e : j = k
-  · subst e; exact absurd h hk
-  · obtain ⟨r0, hr0, h1⟩ := h
-    refine ⟨r0, ?_, h1⟩
+  · subst e
+    obtain ⟨r0, hr0, h1, -⟩ := h
+    exact absurd (hk r0 hr0) h1
+  · obtain ⟨r0, hr0, h1, h2⟩ := h
+    refine ⟨r0, ?_, h1, h2⟩
     rw [resumeState_conts]
     simp [e, hr0]
 
@@ -6640,13 +6643,12 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     first | exact rootOf_of_view h3sv | exact (rootOf_of_view h3sv).symm
   have hnid3 : s.nextId ≤ s3.nextId := by rw [h3nid]; exact _hcm1.nextId
   have hsz3 : s.sims.size ≤ s3.sims.size := by rw [sims_of_view h3sv]; exact _hcm1.simsLe
-  have hcd3 : ∀ j, ClauseDone s j → ClauseDone s3 j := by
-    intro j hj
+  have hcd3 : ∀ j h, ClauseDone s j h → ClauseDone s3 j h := by
+    intro j h0 hj
     rw [← hS3]
-    refine clauseDone_resume ?_ (hj.keep hcs2)
-    rintro ⟨r0, hr0, hne⟩
+    refine clauseDone_resume (fun r0 hr0 => ?_) (hj.keep hcs2)
     rw [hk''] at hr0; cases hr0
-    exact hne hst''
+    exact hst''
   -- The cells of the old lists keep their values.
   have hbelow : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (x : LocalId)
       (a : Addr), w.cellOf x = some a →
@@ -6689,8 +6691,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     hown3 (fun w hw => .inl (hL3 w (hQL w hw))) (fun w hw => hlk3 w (hQL w hw)) hct3 hnid3 hcd3 hsc3
     (fun h => h.of_eq hrt3)
   -- The clause frame waits at the `resume` for the handled body.
-  have hcdk : ClauseDone s3 k' := by
-    refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp⟩
+  have hcdk : ClauseDone s3 k' f1.henv := by
+    refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp, .inl rfl⟩
     rw [← hS3, resumeState_conts]
     have hlt3 : k' < ({ s1 with frames := .code f1 :: ws } : State).conts.size :=
       lt_of_getElem? hk''
@@ -6904,7 +6906,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s s4 := by
     refine ⟨othersKept_of_foot hfr hO hnotO hft (fun a _ ⟨w, hw, y, hy⟩ => ?_) (by rw [hli, h3lins]),
       fun w hw y a hy => ?_, ⟨fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
-      Nat.le_trans hnid3 hcm.nextId, fun j hj => (hcd3 j hj).keep hcm.conts,
+      Nat.le_trans hnid3 hcm.nextId, fun j h0 hj => (hcd3 j h0 hj).keep hcm.conts,
       hsc3.trans hcm.scopesLe, Nat.le_trans hsz3 hcm.simsLe,
       hcm.conts.templ.trans (by rw [← hS3, templFrames_resumeState hk'' hst'']; exact _hcm1.conts.templ)⟩,
       hmf⟩
@@ -6956,7 +6958,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   · exact chain_keep _ f0.body f0.henv hch3 hkx hkc4 h4.ksz h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hli) (Nat.le_of_eq hcm.conts.size.symm) hcm.nextId
-      (fun _ h => h.keep hcm.conts)
+      (fun _ _ h => h.keep hcm.conts)
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdf0 w hw, (List.pairwise_cons.mp hd3).2⟩
   · exact views_keep (viewsOk_mono (hvw0 bd0 hb0) hmem3) rfl (fun x a hx => .inl ⟨x, hx⟩)

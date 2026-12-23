@@ -813,7 +813,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (by rw [hexp]; exact hx)
   have hOS : OthersKept s s' ∧ CellsFrom s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
     refine ⟨fun w hw hw' l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmD.1.symm, hcmN,
-      fun _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templ⟩, hmf⟩
+      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templ⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -860,7 +860,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact h4
   · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hlk := fun _ _ _ _ _ => linKeepAt_of_eq hli) (hct := Nat.le_of_eq hcmD.1.symm)
-      (hnid := hcmN) (hcs := fun _ h => h.keepD hcmD) (hsco := hcmS)
+      (hnid := hcmN) (hcs := fun _ _ h => h.keepD hcmD) (hsco := hcmS)
       (hrf := fun h => RootFits.of_eq h (rootOf_of_view hview)) (hsz := hcmZ)
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
@@ -883,7 +883,7 @@ theorem stack_clause_retT (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨f', ws, bd', hfr', hB, hb', hat, -, hc, hd, -, -, hid, -, -⟩ := h0
   rw [hfr] at hfr'; cases hfr'
   rw [hb] at hb'; cases hb'
-  obtain ⟨hw, ⟨r, hr, hrs⟩, hhe, hc', -⟩ := hc
+  obtain ⟨hw, ⟨r, hr, hrs, -⟩, hhe, hc', -⟩ := hc
   exact stack_returnT env tys B ann hP s f g rest bd k r hr hrs hTF hfr hB hb hat ⟨hw, hc'⟩
     (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnf.frames hO
 

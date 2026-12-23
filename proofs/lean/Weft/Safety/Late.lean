@@ -323,7 +323,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     ?_, hks', htm, hty⟩
   exact chain_keep fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-    (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ h => h.keep hcm1.conts)
+    (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ _ h => h.keep hcm1.conts)
     hScS (fun h => h.of_eq hcm1.rootOf)
 
 /-- A timeout that fires before a step of the top frame changes the state (U5b). -/
@@ -399,7 +399,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
-    (fun _ h => h.keepD hcs) hS.scopesLe
+    (fun _ _ h => h.keepD hcs) hS.scopesLe
 
 /-- `checkInterrupt` with an unwinding on top does nothing: the unwinding defers the
 interrupts, and no frame is live. -/
@@ -441,7 +441,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     intro msg
     refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _, rfl⟩, ?_⟩
+        Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _, Nat.le_refl _, rfl⟩, ?_⟩
     · rw [List.append_nil]
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha
@@ -551,7 +551,7 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+    (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
 
 /-- `UnwT` does not depend on the parts of the state that the scheduler changes. -/
 theorem unwT_congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
@@ -608,7 +608,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       chain_keep fs' g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
         (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hks hFU'.own
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq rfl)
-        (Nat.le_refl _) (Nat.le_refl _) (fun _ h => h.keep (contsSame_of_eq rfl))
+        (Nat.le_refl _) (Nat.le_refl _) (fun _ _ h => h.keep (contsSame_of_eq rfl))
     refine safe_bind _ _ _ _ _ (deliver_waits env tys B ann hP _ g fs' b bd l n k v rfl hW1 hC1 hid
       hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
     rintro _ s2 ⟨⟨⟨⟨h0, hnu2⟩, hcm⟩, hOS⟩, hpm2⟩

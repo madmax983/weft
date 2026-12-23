@@ -433,10 +433,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
       (fun h => h.of_eq hs'r)
-    rintro j ⟨r', hr', hst'⟩
+    rintro j h0 ⟨r', hr', hst', hto⟩
     have hjk : k ≠ j := by
       rintro rfl; rw [hk] at hr'; cases hr'; exact hst' hrst
-    refine ⟨r', ?_, hst'⟩
+    refine ⟨r', ?_, hst', hto⟩
     rw [hs'c, dropConts_get]
     simp only [hjk, false_and, ↓reduceIte]
     exact hr'
@@ -462,10 +462,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [e]; exact hx
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz,
+      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j h0 hj => ?_, hs'sc, hsz,
         templFrames_dropConts hk hrst hs'c⟩, hmf⟩
     rotate_right
-    · obtain ⟨r', hr', hst'⟩ := hj
+    · obtain ⟨r', hr', hst', hto⟩ := hj
       unfold ClauseDone
       rw [hs'c, dropConts_get]
       by_cases e : k = j
@@ -473,9 +473,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hk] at hr'; cases hr'
         have hlt := lt_of_getElem? hk
         simp only [true_and, hlt, ↓reduceIte]
-        exact ⟨_, rfl, by simp⟩
+        exact ⟨_, rfl, by simp, by first | exact .inl rfl | simp [TemplO]⟩
       · simp only [e, false_and, ↓reduceIte]
-        exact ⟨r', hr', hst'⟩
+        exact ⟨r', hr', hst', hto⟩
     · rw [hs'h, keep_endState_ot bd hFU1 w (by rw [htS1]; exact hw) l' x hx]
       exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
         (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret
@@ -680,7 +680,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
-    (fun _ h => h.keepD hcs) hS.scopesLe
+    (fun _ _ h => h.keepD hcs) hS.scopesLe
 
 /-- `checkInterrupt` of a cancelled task with no unwinding: no UB, and the task aborts
 (U4a). -/
@@ -715,6 +715,6 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+    (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
 
 end Weft.Safety

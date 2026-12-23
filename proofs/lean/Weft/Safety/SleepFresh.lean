@@ -540,7 +540,7 @@ done. -/
 theorem chain_clauseDone {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} : ∀ (n : Nat) (ws : List SFrame) (b : BodyId)
     (he : HEnv), ws.length ≤ n → Chain env tys B ann s b he ws →
-    (∀ w ∈ ws, isUnwind w = false) → ∀ j, SFrame.clause j ∈ ws → ClauseDone s j
+    (∀ w ∈ ws, isUnwind w = false) → ∀ j, SFrame.clause j ∈ ws → ∃ h, ClauseDone s j h
   | 0, ws, _, _, hn, _, _, j, hj => by
     have : ws.length = 0 := Nat.le_zero.mp hn
     rw [List.length_eq_zero_iff.mp this] at hj; cases hj
@@ -568,7 +568,7 @@ theorem chain_clauseDone {env : Env} {tys : Tys} {B : BodyId → Prop}
         · exact ih hj
       · simp only [List.mem_cons] at hj
         rcases hj with e | e | hj
-        · cases e; exact hcd
+        · cases e; exact ⟨_, hcd⟩
         · cases e
         · exact ih hj
       · simp only [List.mem_cons] at hj
@@ -768,11 +768,11 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hsc : ScopesKeep W V0 := hStill.scopesLe
     have hrt : RootOf V0 = RootOf W := by
       show RootOf S' = _; rw [hS']; rfl
-    have hcs : ∀ j, ClauseDone W j → ClauseDone V0 j := by
-      rintro j ⟨r', hr', h1⟩
+    have hcs : ∀ j h, ClauseDone W j h → ClauseDone V0 j h := by
+      rintro j h0 ⟨r', hr', h1, h2⟩
       by_cases e : j = k
       · subst e; rw [hk] at hr'; cases hr'; exact absurd hrst h1
-      · exact ⟨r', by rw [hV0c j e]; exact hr', h1⟩
+      · exact ⟨r', by rw [hV0c j e]; exact hr', h1, h2⟩
     have hnid : W.nextId ≤ V0.nextId := by
       show W.nextId ≤ S'.nextId; rw [hLn]; exact Nat.le_refl _
     exact .inr ⟨g2, fs2, b', hU2,
@@ -785,7 +785,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   -- The clause mark `k` is not in the chain below the handler.
   have hnotk : SFrame.clause k ∉ Q ++ .handle i c o :: .code g :: (P ++ .timeout id h :: rest) :=
     fun hm => by
-      obtain ⟨r', hr', h1⟩ := chain_clauseDone _ _ f0.body f0.henv (Nat.le_refl _) hcq hacQ k hm
+      obtain ⟨_, r', hr', h1, -⟩ := chain_clauseDone _ _ f0.body f0.henv (Nat.le_refl _) hcq hacQ k hm
       rw [hk] at hr'; cases hr'; exact h1 hrst
   have hnk : SFrame.clause k ∉ r.frames := by
     intro hm
@@ -838,10 +838,10 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
         simp [hw]
     · exact ⟨w, List.mem_append_right _ hw, l', ha⟩
   · refine ⟨fun a hca => ⟨keeps_of_eq (by rw [hSh]), by rw [hScp]; exact hca⟩,
-      Nat.le_of_eq (by rw [hSc]), Nat.le_of_eq hLn.symm, fun j hj => ?_, hStill.scopesLe,
+      Nat.le_of_eq (by rw [hSc]), Nat.le_of_eq hLn.symm, fun j _ hj => ?_, hStill.scopesLe,
       Nat.le_of_eq (by rw [hS']), templFrames_of_conts hSc⟩
-    obtain ⟨r', hr', h1⟩ := hj
-    exact ⟨r', by rw [hSc]; exact hr', h1⟩
+    obtain ⟨r', hr', h1, h2⟩ := hj
+    exact ⟨r', by rw [hSc]; exact hr', h1, h2⟩
   · exact hmL
 
 /-- `StillD` through a state with the same view. -/

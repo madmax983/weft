@@ -23,7 +23,7 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       Keeps S S' a ∧ S'.capture.getD a false = true)
     (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
-    (hcd : ∀ j, ClauseDone S j → ClauseDone S' j) (hsco : ScopesKeep S S')
+    (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size := by sims_le) :
     SleepInv0 env tys B ann S' := by
@@ -258,7 +258,7 @@ theorem wc_move {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks hown
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct hn
-    (fun _ h => h.keep hcs) hsc (rootFits_re hC hrt)
+    (fun _ _ h => h.keep hcs) hsc (rootFits_re hC hrt)
 
 /-- The bottom frame of the stack of an unwinding is the bottom frame of `rest`. -/
 theorem UnwInvRS.last {env : Env} {after : After} {w : SFrame} {rest : List SFrame}
@@ -424,7 +424,7 @@ theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨-, rfl⟩ := List.cons.inj hfr'
   have hu : ∀ w ∈ ws, isUnwind w = false := fun w hw =>
     hac.noU w (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
-  obtain ⟨r', hr', h1⟩ := chain_clauseDone _ _ _ _ (Nat.le_refl _) hc hu k
+  obtain ⟨_, r', hr', h1, -⟩ := chain_clauseDone _ _ _ _ (Nat.le_refl _) hc hu k
     (by rw [hws]; exact List.mem_cons_self ..)
   rw [hk] at hr'; cases hr'; exact h1 hrst
 

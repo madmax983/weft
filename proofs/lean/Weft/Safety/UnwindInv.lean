@@ -1907,7 +1907,7 @@ theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s')
     (hst : StillD s s') : BgKeepS s s' :=
   ⟨fun a ha => ⟨keeps_of_eq (h.2.1 a ha), by rw [h.2.2.2.1]; exact ha⟩,
     Nat.le_of_eq h.2.2.2.2.2.1.size.symm, Nat.le_of_eq h.2.2.2.2.2.2.1.symm,
-    fun _ hj => hj.keepD h.2.2.2.2.2.1, hst.scopesLe,
+    fun _ _ hj => hj.keepD h.2.2.2.2.2.1, hst.scopesLe,
     hst.simsLe, h.2.2.2.2.2.1.templ⟩
 
 /-- In an unwinding the cells of the other tasks are addresses of the heap and no cells

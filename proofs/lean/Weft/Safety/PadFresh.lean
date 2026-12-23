@@ -184,7 +184,7 @@ theorem unwTH_of_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+    (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
 
 /-- The step of `UnwindKont` at the pad of `UnwTP`: it drops `k` and puts the frames of
 `k` in an inner unwinding on the pad frame. No continuation is fresh after the step, and
@@ -240,7 +240,7 @@ theorem unwTP_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hrun]
   refine ⟨⟨?_, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
-      fun j hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
+      fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
       templFrames_inlK hk hst⟩, ?_⟩
   · rcases hv with hT | hH
     · obtain ⟨hh, rest', hU, hks, hto, hfd, hne'⟩ := hT
@@ -398,7 +398,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
       (by rw [taskFrames_inlK hkS hst]; exact hw'),
     ⟨hpost.2.2.2.2.1, by rw [← hS1]; exact Nat.le_refl _,
-      by rw [← hS1]; exact Nat.le_refl _, fun j hj => by rw [← hS1]; exact hj,
+      by rw [← hS1]; exact Nat.le_refl _, fun j _ hj => by rw [← hS1]; exact hj,
       ScopesKeep.of_view (by rw [← hS1]; rfl), by rw [← hS1]; exact Nat.le_refl _,
       by rw [← hS1]; rfl⟩, hmf⟩
 

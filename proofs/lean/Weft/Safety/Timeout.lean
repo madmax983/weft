@@ -331,7 +331,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨othersKept_of_foot hfr hO (fun _ _ h => h) hft
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
       (by rw [hTl, hlS]), ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
-        Nat.le_trans hcm1.nextId (by rw [hTn]; exact Nat.le_succ _), fun _ h => h.keep hcT,
+        Nat.le_trans hcm1.nextId (by rw [hTn]; exact Nat.le_succ _), fun _ _ h => h.keep hcT,
         hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz, hcT.templ⟩,
       markFrom_mark hfr hTfr hcm1.nextId (by rw [hTn]; exact Nat.lt_succ_self _) (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩
     intro w hw l' a ha
@@ -424,7 +424,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 (by rw [hTl, hlS])
           (List.mem_append_left _ hw) ha (hlt w hw l' a ha)
           (fun j hnj hj => hdf w hw j l' a (ownCell_code hnj hj) ha) (fun h => h))
-        (Nat.le_of_eq hcT.1.symm) hnid (fun _ h => h.keep hcT) (hcs.scopesLe.trans hTsc)
+        (Nat.le_of_eq hcT.1.symm) hnid (fun _ _ h => h.keep hcT) (hcs.scopesLe.trans hTsc)
         (fun h => RootFits.of_eq h (by rw [← hT]; exact hcs.rootOf))
   -- No two frames have a cell in common.
   have hDisj : List.Pairwise Disj T.frames := by
