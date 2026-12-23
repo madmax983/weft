@@ -223,11 +223,22 @@ theorem SleepAny0.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     (e : SchedEq S S') : SleepAny0 env tys B ann S' :=
   h.imp (fun h => sleepInv0_seq h e) fun h => sleepF_seq h e
 
+/-- `Sep` gives `TemplSepO`: the templates have no cell in common with the frames of the
+other tasks. -/
+theorem Sep.templO {s : State} (h : Sep s) : TemplSepO s := by
+  intro w hw w' hw'
+  unfold otherTaskFrames at hw'
+  obtain ⟨i, -, hi⟩ := List.mem_flatMap.mp hw'
+  by_cases e : i = s.cur
+  · rw [if_pos e] at hi; cases hi
+  · rw [if_neg e] at hi
+    exact (h.2.2.2 w hw).2.1 i w' (by unfold StackOf; rw [if_neg e]; exact hi)
+
 /-- `NoFresh` or `FreshSl` in a state with the same view. -/
 theorem TemplsOk.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : TemplsOk env tys B ann S)
     (e : SchedEq S S') : TemplsOk env tys B ann S' := by
-  refine ⟨?_, .of_nil (by rw [templFrames_of_conts e.conts]; exact h.2.1.2),
+  refine ⟨?_, by rw [templFrames_of_conts e.conts]; exact h.2.1,
     by rw [templFrames_of_conts e.conts]; exact h.2.2.1,
     h.2.2.2.keep (.of_conts e.conts) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [e.heap]), by rw [e.kept]⟩)
       (Nat.le_of_eq e.nextId.symm)⟩
@@ -2676,7 +2687,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨pr, hpr, hokr, hsusr, hwkr, hstr⟩ := hR.run
   have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
   refine ⟨⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_,
-    .of_nil (by rw [templFrames_of_conts ect]; exact hR.templ.toD.2),
+    .of_nil (by rw [templFrames_of_conts ect]; exact hR.templ.2.1.2),
     ?_, ?_, ?_, ?_, ?_, fun hn => absurd hn hns,
     pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
     .inl ⟨hS0, hnfS⟩, ?_⟩
@@ -3015,7 +3026,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP (tick s) (stackInv_congr hS rfl rfl rfl rfl) t ht
       (linSt_bne hok.1) hok.2.2.1.2 hok.2.2.2.1 (fun h => by rw [hok.2.1] at h; cases h) hR1.scopes
-      hR1.noBlocked hR1.oth hR1.templ
+      hR1.noBlocked hR1.oth hR1.templ hR1.sep.templO
       (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩)) (fun _ => hok.2.1)
       (fun _ => hok.2.1)) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg, hmf⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
@@ -3195,7 +3206,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact nf_seq (.inr hfs) (hp.seq.trans e)
   have hTX : TemplsOk env tys B ann X := .of_nil (by
     rw [templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))]
-    exact hS.templ.toD.2)
+    exact hS.templ.2.1.2)
   have htmX : templFrames X = templFrames S :=
     templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))
   have hsep : Sep X ∧ Others X := by
@@ -3210,7 +3221,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
         fun j hj w hw l a ha => ?_, hS.sep.2.2.1.of_same hstk hnX ?_ ?_,
         hS.sep.2.2.2.of_same hstk htmX (by unfold contFrames; rw [e.conts, tv_conts, hp.seq.conts])
           (by rw [e.heap, tv_heap, hp.seq.heap])⟩,
-        others_nil ((taskFrames_size_one hfs.1 hc0).trans hTX.toD.2)⟩
+        others_nil ((taskFrames_size_one hfs.1 hc0).trans hTX.2.1.2)⟩
       · have hj1 : X.tasks[j]? = none := Array.getElem?_eq_none (by rw [hfs.1]; omega)
         have : StackOf X j = [] := by simp [StackOf, hj, hj1]
         rw [this] at hw; cases hw

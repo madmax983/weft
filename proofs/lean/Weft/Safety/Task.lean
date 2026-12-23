@@ -913,7 +913,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsw : t.simWorker = 0)
     (hsc : t.scope = none ∨ ¬ AllAbort env tys B) (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk s)
-    (hnb : NoBlocked s) (hO : Others s) (hT : TemplsOk env tys B ann s)
+    (hnb : NoBlocked s) (hO : Others s) (hT : TemplsOk env tys B ann s) (hTS : TemplSepO s)
     (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s))
     (hcT : UnwTH env tys B ann s → t.cancel = false)
     (hcF : FreshInv env tys B ann s → t.cancel = false) :
@@ -1010,7 +1010,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       hnb (stackInv_own hsI).1
       (stackInv_own hsI).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
-    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO hT (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
+    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO hT hTS (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
     (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩)
     (fun hf ha => Classical.byContradiction fun hn => hfz ⟨hf, ha, hn⟩) hcT)

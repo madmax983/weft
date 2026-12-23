@@ -1580,18 +1580,27 @@ template has a `multi` operation, and each template has the facts of its frames
 (`TemplsP`). -/
 def TemplsOk (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  TemplRec env s (templFrames s) ∧ TemplDrop env s ∧ (templFrames s ≠ [] → HasMulti env) ∧
-    TemplsP env tys B ann s
+  TemplRec env s (templFrames s) ∧ ((templFrames s).Pairwise DisjR ∧ templFrames s = []) ∧
+    (templFrames s ≠ [] → HasMulti env) ∧ TemplsP env tys B ann s
+
+/-- The frames of the templates have no cell in common with the frames of the other
+tasks (stage MM). `Sep` gives it (`SepT`). -/
+def TemplSepO (s : State) : Prop :=
+  ∀ w ∈ templFrames s, ∀ w' ∈ otherTaskFrames s, DisjR w w'
+
+theorem TemplSepO.of_nil {s : State} (h : templFrames s = []) : TemplSepO s := by
+  intro w hw; rw [h] at hw; cases hw
 
 theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s) :
-    TemplDrop env s := h.2.1
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s)
+    (hS : TemplSepO s) : TemplDrop env s := ⟨⟨h.1, h.2.1.1, hS⟩, h.2.1.2⟩
 
 /-- With no template, `TemplsOk` holds. -/
 theorem TemplsOk.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsOk env tys B ann s :=
-  ⟨by rw [h]; exact templRec_nil env s, .of_nil h, fun hne => absurd h hne, .of_nil h⟩
+  ⟨by rw [h]; exact templRec_nil env s, ⟨by rw [h]; exact List.Pairwise.nil, h⟩,
+    fun hne => absurd h hne, .of_nil h⟩
 
 /-- A cell that a drop of frames can free is a cell of one of the frames. -/
 theorem mem_dropCells {env : Env} {fs : List SFrame} {a : Addr} (h : a ∈ dropCells env fs) :
@@ -2880,7 +2889,7 @@ theorem TemplsOk.congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hc : s'.conts = s.conts)
     (hn : s'.nextId = s.nextId) : TemplsOk env tys B ann s' := by
-  refine ⟨?_, .of_nil (by rw [templFrames_of_conts hc]; exact h.2.1.2),
+  refine ⟨?_, by rw [templFrames_of_conts hc]; exact h.2.1,
     by rw [templFrames_of_conts hc]; exact h.2.2.1,
     h.2.2.2.keep (.of_conts hc) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (Nat.le_of_eq hn.symm)⟩
@@ -2891,7 +2900,7 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
   have e := hbg.2.2.2.2.2.2.1
-  refine ⟨?_, .of_nil (by rw [e]; exact h.2.1.2), by rw [e]; exact h.2.2.1,
+  refine ⟨?_, by rw [e]; exact h.2.1, by rw [e]; exact h.2.2.1,
     h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
       let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
       ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
@@ -2924,8 +2933,7 @@ theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
     h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
       let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
       ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
-  · have h1 : templFrames s = [] := h.2.1.2
-    rw [h1] at e; exact .of_nil (List.sublist_nil.mp e)
+  · exact ⟨h.2.1.1.sublist e, List.sublist_nil.mp (h.2.1.2 ▸ e)⟩
   · rw [h0] at e; exact hne (List.sublist_nil.mp e)
 
 /-- The facts on the templates after a step of the running task (stage MM): the
@@ -6657,7 +6665,7 @@ theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
   cases hm : (withTop s1 { f with pending := some ⟨dest, some n⟩ }).conts[k].multi
   · exact .inl rfl
   · refine .inr ?_
-    have hd := hT.toD.dropped hr0 (hnf k r0 hr0) (by rw [← e2, hm])
+    have hd := settled_dropped_nil hT.2.1.2 hr0 (hnf k r0 hr0) (by rw [← e2, hm])
     rcases e3 with e | ⟨-, e⟩
     · rw [e, hd]
     · exact e

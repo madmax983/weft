@@ -634,6 +634,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
         (others_nil ((taskFrames_one (s := tick s) hO.tasks hO.cur).trans hO.templ)) (.of_nil hO.templ)
+        (.of_nil hO.templ)
         (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1) (fun _ => hO.ok.2.1)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
