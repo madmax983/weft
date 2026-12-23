@@ -158,4 +158,83 @@ theorem chainT_copy {env : Env} {tys : Tys} {B : BodyId → Prop}
   | .sim .. :: _, _, _, hc, _, _, _, _ => hc.elim
   | .unwind .. :: _, _, _, hc, _, _, _, _ => hc.elim
 
+theorem NoLin.linId {v : Val} (h : NoLin v) : linIdOf v = none := by
+  cases v with
+  | strct a vs l => exact (by simpa [NoLin, NoLinD, flatDepth] using h : l = none ∧ _).1
+  | _ => rfl
+
+/-- The value of a cell of a local of a flat shape has no linear part. -/
+theorem cellVal_noLin {tys : Tys} {bd : Body} {l : LocalId} {v : Val} {k : VTy}
+    (h : CellVal tys bd l v) (hk : kindOf tys bd l = some k) : NoLin v := by
+  rcases h with h | ⟨hv, -⟩ | ⟨k', ho, -⟩ | ⟨hf, -⟩ | ⟨ht, -⟩
+  · exact h
+  · rw [vecOf_of_kind hk] at hv; cases hv
+  · rw [ownOf_of_kind hk] at ho; cases ho
+  · rw [fnOf_of_kind hk] at hf; cases hf
+  · rw [tskOf_of_kind hk] at ht; cases ht
+
+/-- A cell at or above the old heap size after a copy is a new cell: it holds the value
+of a copied cell. -/
+theorem copyOut_new {s s1 : State} {xs : List Addr} (hco : CopyOut s s1 xs) {a : Addr}
+    {v : Val} (ha : s.heap.size ≤ a) (hv : s1.heap[a]? = some (some v)) :
+    ∃ (j : Nat) (hj : j < xs.length), a = s.heap.size + j ∧ s.heap[xs[j]]? = some (some v) := by
+  have hlt : a < s.heap.size + xs.length := by
+    rw [← hco.size]; exact (Array.getElem?_eq_some_iff.mp hv).1
+  have ha' : (s.heap.size : Nat) ≤ (a : Nat) := ha
+  have e : s.heap.size + (a - s.heap.size) = a := Nat.add_sub_cancel' ha'
+  have hj : a - s.heap.size < xs.length := Nat.sub_lt_left_of_lt_add ha' hlt
+  refine ⟨a - s.heap.size, hj, e.symm, ?_⟩
+  rw [← hco.new _ hj, e]
+  exact hv
+
+/-- `OwnInv` after a copy of cells whose values have no linear part: the new cells own no
+buffer and hold no linear id. -/
+theorem own_copyNew {s s1 S : State} {xs : List Addr} (h : OwnInv s) (hco : CopyOut s s1 xs)
+    (hxc : ∀ x ∈ xs, IsCell s x)
+    (hxv : ∀ x ∈ xs, ∀ v, s.heap[x]? = some (some v) → NoLin v)
+    (hh : S.heap = s1.heap) (hk : S.kept = s1.kept) (hcp : S.capture = s1.capture)
+    (hl : S.lins = s.lins) (hcz : s.conts.size ≤ S.conts.size)
+    (hc : ∀ a, IsCell S a → IsCell s a ∨ s.heap.size ≤ a) : OwnInv S := by
+  have new : ∀ a v, s.heap.size ≤ a → S.heap[a]? = some (some v) →
+      ∃ (j : Nat) (hj : j < xs.length), a = s.heap.size + j ∧ s.heap[xs[j]]? = some (some v) ∧
+        NoLin v := by
+    intro a v ha hv
+    rw [hh] at hv
+    obtain ⟨j, hj, e, hx⟩ := copyOut_new hco ha hv
+    exact ⟨j, hj, e, hx, hxv _ (List.getElem_mem hj) v hx⟩
+  have hcs : S.capture.size = s.heap.size + xs.length := by
+    rw [hcp, hco.flags.2, h.csz]
+  refine own_extend h (by rw [hh, hco.size]; omega) (fun a ha => ?_) (fun a ha v hv => ?_) hc
+    (fun a ha => ?_) (fun a ha => by rw [hcp]; exact hco.capOld a ha)
+    (by rw [hcs, hh, hco.size]) (fun a n ha hge hn => ?_) (linsUp_of_eq hl)
+    (fun a k ha hv => ?_) hcz
+  · rw [hh, hk]; exact ⟨hco.old a ha, hco.keptOld a ha⟩
+  · obtain ⟨-, -, -, -, hn⟩ := new a v ha hv
+    exact hn.flat
+  · rcases Nat.lt_or_ge a s.heap.size with hlt | hge
+    · rw [hcp, hco.capOld a hlt]
+      exact h.capC a ((hc a ha).resolve_right (Nat.not_le.mpr hlt))
+    · rcases Nat.lt_or_ge a (s.heap.size + xs.length) with hlt2 | hge2
+      · cases e : S.capture.getD a false with
+        | false => rfl
+        | true =>
+          have ha' : (s.heap.size : Nat) ≤ (a : Nat) := hge
+          rw [hcp, ← Nat.add_sub_cancel' ha'] at e
+          have := hco.capNew _ (Nat.sub_lt_left_of_lt_add ha' hlt2) e
+          rw [h.capC _ (hxc _ (List.getElem_mem _))] at this
+          cases this
+      · have hle : S.capture.size ≤ a := by rw [hcs]; exact hge2
+        simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none hle]
+  · cases e : S.heap[a]? with
+    | none => simp [cellId, e] at hn
+    | some o =>
+      cases o with
+      | none => simp [cellId, e] at hn
+      | some v =>
+        obtain ⟨-, -, -, -, hnl⟩ := new a v hge e
+        rw [cellId_some e, hnl.linId] at hn
+        cases hn
+  · obtain ⟨j, hj, -, hx, -⟩ := new a _ ha hv
+    exact Nat.lt_of_lt_of_le (h.kont _ k (hxc _ (List.getElem_mem hj)) hx) hcz
+
 end Weft.Safety

@@ -234,6 +234,17 @@ theorem copyFold_size (xs : List Addr) (t : State) :
   | nil => rfl
   | cons x xs ih => rw [List.foldl_cons, ih, copyStep_size]; simp; omega
 
+/-- Each step of the copy adds one flag to the `kept` and `capture` tables. -/
+theorem copyFold_flags (xs : List Addr) (t : State) :
+    (xs.foldl (fun t c => copyStep c t) t).kept.size = t.kept.size + xs.length ∧
+      (xs.foldl (fun t c => copyStep c t) t).capture.size = t.capture.size + xs.length := by
+  induction xs generalizing t with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons x xs ih =>
+    rw [List.foldl_cons, (ih _).1, (ih _).2]
+    simp only [copyStep, allocState, Array.size_set!, Array.size_push, List.length_cons]
+    omega
+
 theorem copyFold_heap (xs : List Addr) (t : State) (a : Addr) :
     (xs.foldl (fun t c => copyStep c t) t).heap[a]? =
       if a < t.heap.size then t.heap[a]?
@@ -414,6 +425,8 @@ structure CopyOut (s s' : State) (xs : List Addr) : Prop where
   capNew : ∀ (j : Nat) (hj : j < xs.length), s'.capture.getD (s.heap.size + j) false = true →
     s.capture.getD xs[j] false = true
   rest : ∃ h st k c, s' = { s with heap := h, strong := st, kept := k, capture := c }
+  /-- The copy adds one `kept` flag and one `capture` flag for each new cell. -/
+  flags : s'.kept.size = s.kept.size + xs.length ∧ s'.capture.size = s.capture.size + xs.length
 
 theorem copyOwn_mem {env : Env} {s : State} {w : SFrame} {a : Addr} (h : a ∈ copyOwn env s w) :
     ∃ v, s.heap[a]? = some (some v) := by
@@ -539,7 +552,10 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
   rw [hA] at hk hc eA
   rw [eh]
   refine ⟨?_, fun a ha => ?_, fun j hj => ?_, fun a ha => hk.1 a ha, fun j hj h' => hk.2 j hj h',
-    fun a ha => hc.1 a ha, fun j hj h' => hc.2 j hj h', ⟨h, A.strong, A.kept, A.capture, ?_⟩⟩
+    fun a ha => hc.1 a ha, fun j hj h' => hc.2 j hj h', ⟨h, A.strong, A.kept, A.capture, ?_⟩,
+    ?_⟩
+  rotate_right
+  · rw [← hA]; exact copyFold_flags xs s
   · show h.size = _
     have e1 : ({ A with heap := h } : State).heap.size = A.heap.size := by rw [← eh]; exact f1
     rw [← hAsz]; exact e1
