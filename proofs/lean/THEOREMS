@@ -427,7 +427,14 @@ Weft.Safety.ownAssignOk_sound
 Weft.Safety.valOk_own_notTask
 Weft.Safety.ownD_tree_swap
 Weft.Safety.get_vec_tree
-Weft.Safety.valOk_vecPath
+Weft.Safety.valOk_heavyPath
+Weft.Safety.heavyPath_append
+Weft.Safety.heavyPart_own
+Weft.Safety.vecIn_target
+Weft.Safety.vref_part
+Weft.Safety.vref_rv_step
+Weft.Safety.vrefArg_safe
+Weft.Safety.vrefArgOf_sound
 Weft.Safety.keeps_vecIn
 Weft.Safety.run_callFn_timeout
 Weft.Safety.call_step_timeout
@@ -551,3 +558,9 @@ Weft.Safety.innerOkB_sound
 Weft.Safety.noScopesB_sound
 Weft.Safety.noKidsEB_sound
 Weft.Safety.allAbortB_sound
+Weft.Safety.valOk_rng
+Weft.Safety.vref_cell
+Weft.Safety.heavyPlace_safe
+Weft.Safety.elems_safe
+Weft.Safety.bounds_safe
+Weft.Safety.iterNext_run

@@ -492,7 +492,7 @@ pub fn effect_names(prog: &crate::Program, module: crate::ModId, facts: &mut FnF
         .map(|(_, e)| e.as_str())
         .chain(facts.declared_effect.iter().map(String::as_str))
         .chain(facts.clause_performs.iter().map(|(_, e)| e.as_str()))
-        .chain(facts.handlers.iter().map(|h| h.effect.as_str()))
+        .chain(facts.handlers.iter().map(|h| h.rec.effect.as_str()))
         .chain(facts.fn_arg_effect.iter().map(|(_, _, e)| e.as_str()))
         .chain(facts.param_effect.iter().map(|(_, _, e)| e.as_str()))
         .chain(facts.fn_flow_effect.iter().map(|(_, _, e)| e.as_str()))

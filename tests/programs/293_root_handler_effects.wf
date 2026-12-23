@@ -1,0 +1,26 @@
+// weft: library
+// W0801 looks at the effect of each handler and at what its own clauses
+// perform (`forwards(H) :- handler(H, E), clause_performs(H, E)`). A clause that
+// performs another effect does not forward, and a handler of a user effect is no
+// root handler of a standard effect.
+effect Tell { fn tell(m: String) }
+
+// The clause performs another effect, not `Log`: the handler does not forward.
+fn swallow_but_tell() / log, Tell {
+    handle Log { fn info(m) { tell(m); resume(()) } } in log.info("x")   //~ W0801
+}
+
+// The same with a local handler of `Tell` outside: it handles what the clause
+// performs, but it is no handler of `Log`.
+fn swallow_into_local() / log {
+    handle Tell { fn tell(m) { resume(()) } } in {
+        handle Log { fn info(m) { tell(m); resume(()) } } in log.info("x")   //~ W0801
+    }
+}
+
+// Clean: a handler of a user effect in a library is no root handler of a
+// standard effect, also beside a use of a standard effect.
+fn own_effect() / Tell, log {
+    log.info("y")
+    handle Tell { fn tell(m) { resume(()) } } in tell("x")
+}

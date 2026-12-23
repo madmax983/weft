@@ -911,9 +911,9 @@ fn abort_unhandled(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         let starts = f.moved_at.contains(&(var, first))
             && f.spawned_at.iter().any(|&(t, p)| {
                 p == first
-                    && f.captures
-                        .iter()
-                        .any(|&(u, x)| u == t && f.var(x).linear && !f.var(x).has_on_abort)
+                    && f.captures.iter().any(|&(u, x)| {
+                        u == t && f.var(x).flags.linear && !f.var(x).flags.has_on_abort
+                    })
             });
         // The end of a scope aborts if a task of the scope failed.
         let how = if starts {
@@ -1052,7 +1052,7 @@ fn live_across_multi(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
             at.span,
         )
         .note_at(decl_note(info), info.span);
-        if info.immovable {
+        if info.flags.immovable {
             d = d.note(
                 "a `!Move` value keeps its address, and each resume runs with a copy of the value",
             );
@@ -1330,7 +1330,7 @@ fn root_handler_in_lib(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 Code::W0801,
                 format!(
                     "a library installs a root handler for {}; only binaries and tests can",
-                    effect_text(f, &info.effect, named_effects(f))
+                    effect_text(f, &info.rec.effect, named_effects(f))
                 ),
                 info.span,
             )
@@ -1766,7 +1766,7 @@ fn named_effects(f: &FnFacts) -> impl Iterator<Item = &str> {
     f.declared_effect
         .iter()
         .chain(f.escapes_at.iter().map(|(_, e)| e))
-        .chain(f.handlers.iter().map(|h| &h.effect))
+        .chain(f.handlers.iter().map(|h| &h.rec.effect))
         .chain(f.clause_performs.iter().map(|(_, e)| e))
         .map(String::as_str)
 }

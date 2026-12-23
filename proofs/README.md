@@ -15,6 +15,9 @@ Do not add progress lines here.
 The exec core that the checker and the interpreter run is in `crates/weft-verified`.
 It is verified too. See `crates/weft-verified/README.md`.
 
+The code between a source program and a proved verdict that is not proved yet (the
+trusted base) is listed in `docs/plan/trusted-base.md`.
+
 The pinned Verus revision is in `VERUS_VERSION`. The Lean toolchain is in
 `lean/lean-toolchain`.
 

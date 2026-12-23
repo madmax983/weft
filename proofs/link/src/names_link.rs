@@ -125,8 +125,9 @@ pub fn ex_effect_names_not_vacuous() {
     fa.push((NodeId(3), 0, name1('b')));
     let mut pe: Vec<(NodeId, u32, String)> = Vec::new();
     pe.push((NodeId(3), 0, name1('a')));
-    let mut handlers: Vec<THandler> = Vec::new();
-    handlers.push(THandler { effect: &b, sim_root: false });
+    let h0 = THandler { effect: b, sim_root: false };
+    let mut handlers: Vec<&THandler> = Vec::new();
+    handlers.push(&h0);
     let cp: Vec<(HandlerId, String)> = Vec::new();
     let sims: Vec<NodeId> = Vec::new();
     let none3: Vec<(NodeId, u32, String)> = Vec::new();

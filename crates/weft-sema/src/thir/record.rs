@@ -483,10 +483,10 @@ pub fn build(
             continue;
         };
         let x = values.entry(*binder).or_default();
-        x.linear |= info.linear;
-        x.no_on_abort |= info.linear && !info.has_on_abort;
-        x.once |= info.once;
-        x.nonportable |= info.nonportable;
+        x.linear |= info.flags.linear;
+        x.no_on_abort |= info.flags.linear && !info.flags.has_on_abort;
+        x.once |= info.flags.once;
+        x.nonportable |= info.flags.nonportable;
     }
     for (binder, (name, ts)) in binders {
         let key = match binder {
