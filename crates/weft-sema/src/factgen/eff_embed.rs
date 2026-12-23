@@ -9,7 +9,8 @@
 //! - three effects: `A` with one `once` operation, `M` with one `multi`
 //!   operation and `F` with one `fail` operation (no continuation, W0504);
 //! - the block of the body. Its capabilities are `A` if a node of the body
-//!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`). A
+//!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`:
+//!   a `perform` of a `once` operation has `performs_once_at`). A
 //!   clause body has the mode of its continuation: `fail` for a clause of
 //!   `Fail.fail`, else the `once` flag of the continuation variable. The
 //!   check rejects a clause of `fail` that resumes, as the type pass does
@@ -663,7 +664,10 @@ impl Index {
             }
             out
         };
-        // `multi_at` of the spec: the input facts and its three rules.
+        // `multi_at` of the spec: the input facts and its three rules. A
+        // `perform` of a `once` operation (`performs_once_at`) copies no
+        // frame, also when another clause of the handler can resume more
+        // than once (`clause_multi`).
         let clause_multi = |c| f.clause_multi.contains(&c);
         let body_multi = |c| f.body_multi.contains(&c);
         let multi = flags(
