@@ -399,10 +399,16 @@ fn target(
 /// - A store of a value that can hold a reference (`refs`), an `Alloc` and
 ///   a `Free` into a root of the facts give that root.
 /// - A store through a reference in a local of the body (the first step of
-///   the place follows the reference) gives the mirror variable of that
-///   local that the node uses: the store hits a root of the groups of that
+///   the place follows the reference, and no other step follows a
+///   reference, a `Box` or an `Rc`) gives the mirror variable of that local
+///   that the node uses: the store hits a root of the groups of that
 ///   variable, as a `Write` of the mirror does. If the node uses no such
-///   variable, or more than one, the store can write each root.
+///   variable, or more than one, the store can write each root. A place
+///   with a second such step (`(*(*out)[0]).o`) writes the target of a
+///   reference that the first target holds, not a root of the groups of the
+///   variable, so it can write each root. The verified
+///   `ir_stores::via_ok` checks each such variable against the places that
+///   the facts change at the node.
 /// - Other stores through a value of a local, and a copy of frames, can
 ///   write each root.
 /// - A store of a value with no reference does not change the reference
@@ -421,6 +427,11 @@ pub fn to_verified(
             return StoreRoot::Any;
         };
         if !matches!(place.proj.first(), Some(Proj::Deref(DerefKind::Ref)))
+            || place
+                .proj
+                .iter()
+                .skip(1)
+                .any(|x| matches!(x, Proj::Deref(_)))
             || super::alpha::copy_env_capture(p, *b, place).is_some()
             || super::alpha::env_capture(p, *b, place).is_some()
             || super::alpha::owner_local(p, *b, place.local).ok() != Some(own)

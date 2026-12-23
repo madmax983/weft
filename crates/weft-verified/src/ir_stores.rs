@@ -29,9 +29,18 @@
 //! A root that no load reads is not checked: no load reads its cell, so no
 //! run reads the value in it (`thm_ir_trace_slot_trace` of `proofs/link`).
 //!
+//! [`via_ok`] gives true only when `spec_via_ok` holds: each store through a
+//! variable of the mirror ([`StoreRoot::Via`]) can write each root that the
+//! facts change at its node (`mutates_at` at a node of the facts that the
+//! map of the body gives that mirror node). The glue chooses the variable.
+//! With this check, a wrong choice can not hide a change that the facts
+//! state (`thm_fact_trace_ir_trace` of `proofs/link`).
+//!
 //! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
+use crate::copies::FactRows;
 use crate::ir_embed::{EmbedBody, EmbedInstr};
+use crate::ir_refine::Refinement;
 use vstd::prelude::*;
 
 verus! {
@@ -414,6 +423,219 @@ pub fn stores_ok(b: &EmbedBody, homes: &[Option<usize>], stores: &[IrStore]) -> 
             }
         }
         n += 1;
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// The variable of a store through a reference against the facts
+// ---------------------------------------------------------------------------
+
+/// Row `k` of `mutates_at` changes a place of the root `x` at a node of the
+/// facts that the map gives the mirror node `n`.
+pub open spec fn spec_change_row(rows: FactRows, map: Refinement, k: int, n: int, x: usize) -> bool {
+    let f = rows.mutates_at@[k].0;
+    let m = rows.mutates_at@[k].1;
+    &&& f < map.node_of@.len()
+    &&& map.node_of@[f as int] == Some(n as usize)
+    &&& m < rows.places@.len()
+    &&& rows.places@[m as int].root == x
+}
+
+/// The facts change a place of the root `x` at a node of the facts that the
+/// map gives the mirror node `n`.
+pub open spec fn spec_facts_change(rows: FactRows, map: Refinement, n: int, x: usize) -> bool {
+    exists|k: int| 0 <= k < rows.mutates_at@.len() && #[trigger] spec_change_row(rows, map, k, n, x)
+}
+
+/// Store `s` writes through a variable of the mirror.
+pub open spec fn spec_is_via(s: IrStore) -> bool {
+    s.to is Via
+}
+
+/// The variables of the stores through a reference fit the facts: each
+/// place of `mutates_at` is a place of the facts, each such store is at a
+/// node of the mirror, and it can write each root that the facts change at
+/// its node.
+pub open spec fn spec_via_ok(b: EmbedBody, rows: FactRows, map: Refinement, stores: Seq<IrStore>) -> bool {
+    &&& forall|k: int| 0 <= k < rows.mutates_at@.len() ==> (#[trigger] rows.mutates_at@[k]).1 < rows.places@.len()
+    &&& forall|i: int| 0 <= i < stores.len() && #[trigger] spec_is_via(stores[i]) ==> stores[i].node < b.nodes@.len()
+    &&& forall|i: int, x: usize|
+        0 <= i < stores.len() && spec_is_via(stores[i]) && #[trigger] spec_facts_change(rows, map, stores[i].node as int, x)
+            ==> spec_hits(b, stores[i], x)
+}
+
+/// The roots that the facts change at each of the `nn` mirror nodes
+/// (`spec_facts_change`). `None` exactly when a row of `mutates_at` names a
+/// place that is not a place of the facts.
+fn change_roots(nn: usize, rows: &FactRows, map: &Refinement) -> (r: Option<Vec<Vec<usize>>>)
+    ensures
+        r is Some <==> forall|k: int| 0 <= k < rows.mutates_at@.len() ==> (#[trigger] rows.mutates_at@[k]).1 < rows.places@.len(),
+        r is Some ==> r->Some_0@.len() == nn,
+        r is Some ==> forall|n: int, x: usize|
+            0 <= n < nn ==> (#[trigger] r->Some_0@[n]@.contains(x) <==> spec_facts_change(*rows, *map, n, x)),
+{
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut n: usize = 0;
+    while n < nn
+        invariant
+            n <= nn,
+            out@.len() == n,
+            forall|a: int| 0 <= a < n ==> (#[trigger] out@[a]@).len() == 0,
+        decreases nn - n,
+    {
+        out.push(Vec::new());
+        n += 1;
+    }
+    let mut k: usize = 0;
+    while k < rows.mutates_at.len()
+        invariant
+            k <= rows.mutates_at@.len(),
+            out@.len() == nn,
+            forall|j: int| 0 <= j < k ==> (#[trigger] rows.mutates_at@[j]).1 < rows.places@.len(),
+            forall|a: int, x: usize|
+                0 <= a < nn ==> (#[trigger] out@[a]@.contains(x) <==> exists|j: int|
+                    0 <= j < k && #[trigger] spec_change_row(*rows, *map, j, a, x)),
+        decreases rows.mutates_at.len() - k,
+    {
+        let (f, m) = rows.mutates_at[k];
+        if m >= rows.places.len() {
+            proof {
+                assert(!(rows.mutates_at@[k as int].1 < rows.places@.len()));
+            }
+            return None;
+        }
+        let ghost old_out = out@;
+        let mut at: Option<usize> = None;
+        if f < map.node_of.len() {
+            if let Some(q) = map.node_of[f] {
+                if q < nn {
+                    at = Some(q);
+                }
+            }
+        }
+        let x = rows.places[m].root;
+        if let Some(q) = at {
+            out[q].push(x);
+        }
+        proof {
+            assert forall|a: int, y: usize| 0 <= a < nn implies (#[trigger] out@[a]@.contains(y) <==> exists|j: int|
+                0 <= j < k + 1 && #[trigger] spec_change_row(*rows, *map, j, a, y)) by {
+                let here = spec_change_row(*rows, *map, k as int, a, y);
+                if here {
+                    assert(at == Some(a as usize));
+                }
+                if at == Some(a as usize) {
+                    assert(out@[a]@ == old_out[a]@.push(x));
+                    if out@[a]@.contains(y) && !old_out[a]@.contains(y) {
+                        let i = choose|i: int| 0 <= i < out@[a]@.len() && out@[a]@[i] == y;
+                        assert(i == old_out[a]@.len());
+                        assert(here);
+                    }
+                    if old_out[a]@.contains(y) {
+                        let i = choose|i: int| 0 <= i < old_out[a]@.len() && old_out[a]@[i] == y;
+                        assert(out@[a]@[i] == y);
+                    }
+                    if here {
+                        assert(out@[a]@[old_out[a]@.len() as int] == y);
+                    }
+                } else {
+                    assert(out@[a]@ == old_out[a]@);
+                }
+                if exists|j: int| 0 <= j < k + 1 && #[trigger] spec_change_row(*rows, *map, j, a, y) {
+                    let j = choose|j: int| 0 <= j < k + 1 && #[trigger] spec_change_row(*rows, *map, j, a, y);
+                    if j < k {
+                        assert(exists|j2: int| 0 <= j2 < k && #[trigger] spec_change_row(*rows, *map, j2, a, y));
+                    }
+                }
+                if exists|j: int| 0 <= j < k && #[trigger] spec_change_row(*rows, *map, j, a, y) {
+                    let j = choose|j: int| 0 <= j < k && #[trigger] spec_change_row(*rows, *map, j, a, y);
+                    assert(0 <= j < k + 1 && spec_change_row(*rows, *map, j, a, y));
+                }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|a: int, x: usize| 0 <= a < nn implies (#[trigger] out@[a]@.contains(x) <==> spec_facts_change(*rows, *map, a, x)) by {
+            if spec_facts_change(*rows, *map, a, x) {
+                let j = choose|j: int| 0 <= j < rows.mutates_at@.len() && #[trigger] spec_change_row(*rows, *map, j, a, x);
+                assert(0 <= j < k && spec_change_row(*rows, *map, j, a, x));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The check of the variables of the stores through a reference against
+/// the facts.
+///
+/// True exactly when `spec_via_ok` holds. `map` is the map of the body
+/// (`ir_refine::Refinement`) and `rows` the rows of the facts.
+pub fn via_ok(b: &EmbedBody, rows: &FactRows, map: &Refinement, stores: &[IrStore]) -> (r: bool)
+    ensures
+        r == spec_via_ok(*b, *rows, *map, stores@),
+{
+    let Some(ch) = change_roots(b.nodes.len(), rows, map) else {
+        return false;
+    };
+    let mut i: usize = 0;
+    while i < stores.len()
+        invariant
+            i <= stores@.len(),
+            ch@.len() == b.nodes@.len(),
+            forall|n: int, x: usize|
+                0 <= n < b.nodes@.len() ==> (#[trigger] ch@[n]@.contains(x) <==> spec_facts_change(*rows, *map, n, x)),
+            forall|j: int| 0 <= j < i && #[trigger] spec_is_via(stores@[j]) ==> stores@[j].node < b.nodes@.len(),
+            forall|j: int, x: usize|
+                0 <= j < i && spec_is_via(stores@[j]) && #[trigger] spec_facts_change(*rows, *map, stores@[j].node as int, x)
+                    ==> spec_hits(*b, stores@[j], x),
+        decreases stores.len() - i,
+    {
+        let s = stores[i];
+        if let StoreRoot::Via(_) = s.to {
+            if s.node >= ch.len() {
+                proof {
+                    assert(spec_is_via(stores@[i as int]));
+                }
+                return false;
+            }
+            let xs = &ch[s.node];
+            let mut j: usize = 0;
+            while j < xs.len()
+                invariant
+                    i < stores@.len(),
+                    s == stores@[i as int],
+                    s.to is Via,
+                    s.node < b.nodes@.len(),
+                    ch@.len() == b.nodes@.len(),
+                    forall|n: int, x: usize|
+                        0 <= n < b.nodes@.len() ==> (#[trigger] ch@[n]@.contains(x) <==> spec_facts_change(*rows, *map, n, x)),
+                    xs@ == ch@[s.node as int]@,
+                    j <= xs@.len(),
+                    forall|t: int| 0 <= t < j ==> #[trigger] spec_hits(*b, s, xs@[t]),
+                decreases xs.len() - j,
+            {
+                if !hits(b, &s, xs[j]) {
+                    proof {
+                        let x = xs@[j as int];
+                        assert(ch@[s.node as int]@.contains(x));
+                        assert(spec_facts_change(*rows, *map, s.node as int, x));
+                        assert(spec_is_via(stores@[i as int]));
+                    }
+                    return false;
+                }
+                j += 1;
+            }
+            proof {
+                assert forall|x: usize| #[trigger] spec_facts_change(*rows, *map, s.node as int, x) implies spec_hits(*b, s, x) by {
+                    assert(ch@[s.node as int]@.contains(x));
+                    let t = choose|t: int| 0 <= t < xs@.len() && xs@[t] == x;
+                    assert(spec_hits(*b, s, xs@[t]));
+                }
+            };
+        }
+        i += 1;
     }
     true
 }
