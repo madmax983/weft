@@ -156,8 +156,9 @@ theorem keyKind_some {k : Option VTy} (h : keyKind k = true) :
   | some .int, _ => exact ⟨_, rfl, Or.inl rfl⟩
   | some .bool, _ => exact ⟨_, rfl, Or.inr rfl⟩
 
-/-- A terminator of the fragment in init state `i`: a `Goto`, or a `Switch` on an
-integer or a bool of the fragment (a copy, or a move of a whole local). -/
+/-- A terminator of the fragment in init state `i`: a `Goto`, a `Switch` on an integer or a
+bool of the fragment (a copy, or a move of a whole local), a `ScopeWait` on a scope local, an
+`Unreachable`, or the next step of a range iterator (stage O6). -/
 def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Goto _ => true
   | .Switch on _ _ => keyKind (opKindM tys bd i on)

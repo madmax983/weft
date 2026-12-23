@@ -525,3 +525,9 @@ Weft.Safety.padS_congr
 Weft.Safety.safe_mapM_const
 Weft.Safety.sleepPadB_sound
 Weft.Safety.unwTF0_congr
+Weft.Safety.valOk_rng
+Weft.Safety.vref_cell
+Weft.Safety.heavyPlace_safe
+Weft.Safety.elems_safe
+Weft.Safety.bounds_safe
+Weft.Safety.iterNext_run
