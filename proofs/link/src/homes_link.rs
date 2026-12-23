@@ -13,23 +13,31 @@
 //! Now the glue reads the owner rows of the facts (`owner(Rt, V)`), and the
 //! verified check `ir_held::homes_owned` (`spec_homes_owned`) checks each
 //! pair: its home is `Some(x)` exactly when the facts own its variable at
-//! the root `x` (`spec_owned`). A pair with no home makes no claim, so the
-//! verified `ir_held::named_pairs` keeps the pairs with a home, and the
-//! verified `ir_held::mirror_homes` makes the homes from them.
+//! the root `x` (`spec_owned`). The verified `ir_held::mirror_homes` makes
+//! the homes from all the pairs: a pair with no home is a claim too (the
+//! facts do not own its variable, so its mirror variable has no home).
+//! Each version of a local has the owner row of the local (the fact
+//! generator adds the owner rows before `Holders::finish`), so the
+//! versions of one mirror variable agree.
 //!
-//! * `thm_homes_owned`: with these checks, a mirror variable of a variable
-//!   of the facts that the facts own at `x` has the home `x`, and a mirror
-//!   variable with the home `x` has a variable of the facts that the facts
-//!   own at `x`, or it is a new parameter of the glue with the root `x` of
-//!   the sources of its loads (`owned_home`). So the premise "the homes are
-//!   the homes of the variables of the facts" is no premise now: the
-//!   checks decide it from the owner rows.
+//! * `thm_homes_owned`: with these checks, the mirror variable of each
+//!   pair has the home `x` exactly when the facts own the variable of the
+//!   facts of the pair at `x`. So a mirror variable of a variable of the
+//!   facts with no owner row has no home. A mirror variable with the home
+//!   `x` has a variable of the facts that the facts own at `x`, or it is a
+//!   new parameter of the glue with the root `x` of the sources of its
+//!   loads (`owned_home`). So the premise "the homes are the homes of the
+//!   variables of the facts" is no premise now: the checks decide it from
+//!   the owner rows.
 //! * `thm_glue_w0301_owned`: `thm_glue_w0301_via` with these checks.
 //! * `ex_homes_owned_not_vacuous`: a vacuity guard. Variable 0 of the facts
-//!   is owned at the root 0 and variable 1 has no owner; both map to mirror
-//!   variable 0. The pairs `(0, Some(0))` and `(0, None)` pass the check,
-//!   and mirror variable 0 gets the home 0. Another root, no home for
-//!   variable 0, or a home for variable 1 fails the check.
+//!   is owned at the root 0 and variable 1 has no owner. With mirror
+//!   variables 0 and 1, the pairs `(0, Some(0))` and `(1, None)` pass the
+//!   checks: mirror variable 0 gets the home 0, and mirror variable 1 gets
+//!   no home. With one mirror variable for both, the pairs `(0, Some(0))`
+//!   and `(0, None)` pass `homes_owned`, but `mirror_homes` refuses them.
+//!   Another root, no home for variable 0, or a home for variable 1 fails
+//!   `homes_owned`.
 //!
 //! What stays glue: the owner rows against the IR (T1). They are facts of
 //! the checker (`frees_at` reads them), so a wrong owner row is a wrong
@@ -43,8 +51,7 @@ use vstd::prelude::*;
 use crate::ir_embed::{EmbedBody, EmbedInstr, EmbedNode, spec_embed_ok, spec_bound_ok, spec_accepts};
 use crate::ir_held::{
     spec_held_ok, spec_home_is, spec_homes_of, spec_named, spec_fresh_root, spec_owned, spec_owner_row,
-    spec_home_owned, spec_homes_owned, spec_named_of, spec_has_pair, spec_pairs_agree, homes_owned, named_pairs,
-    mirror_homes,
+    spec_home_owned, spec_homes_owned, spec_pairs_agree, homes_owned, mirror_homes,
 };
 use crate::ir_stores::{IrStore, spec_stores_ok, spec_via_ok};
 use crate::copies::{FactRows, RowPlace};
@@ -59,29 +66,29 @@ use crate::stores_link::{is_fact_trace, thm_glue_w0301_via};
 verus! {
 /// Mirror variable `w` has the home `x` as the facts say: a variable of the
 /// facts of `w` (a pair of `w`) is owned at the root `x` (`spec_owned`), or
-/// `w` is a new parameter of the glue that no pair with a home names, with
-/// the root `x` of the sources of its loads (`spec_fresh_root`).
+/// `w` is a new parameter of the glue that no pair names, with the root `x`
+/// of the sources of its loads (`spec_fresh_root`).
 pub open spec fn owned_home(
     b: EmbedBody,
     rows: FactRows,
     vars: Seq<usize>,
     pairs: Seq<(usize, Option<usize>)>,
-    named: Seq<(usize, Option<usize>)>,
     w: usize,
     x: usize,
 ) -> bool {
     ||| exists|i: int| 0 <= i < pairs.len() && pairs[i].0 == w && #[trigger] spec_owned(rows, vars[i], x)
-    ||| !spec_named(named, w) && spec_fresh_root(b, w, x)
+    ||| !spec_named(pairs, w) && spec_fresh_root(b, w, x)
 }
 
 /// **The homes are the owner roots of the facts.** If the verified check
 /// `ir_held::homes_owned` accepts the pairs of the glue
-/// (`spec_homes_owned`), `named` has the pairs with a home
-/// (`ir_held::named_pairs`), and the homes come from `named`
+/// (`spec_homes_owned`) and the homes come from all the pairs
 /// (`ir_held::mirror_homes`, `spec_homes_of`), then:
 ///
-/// - a mirror variable of a variable of the facts that the facts own at
-///   the root `x` has the home `x`;
+/// - the mirror variable of each pair has the home `x` exactly when the
+///   facts own the variable of the facts of the pair at the root `x`. So a
+///   mirror variable of a variable of the facts with no owner row has no
+///   home;
 /// - a mirror variable with the home `x` has a variable of the facts that
 ///   the facts own at `x`, or it is a new parameter of the glue with the
 ///   root `x` (`owned_home`).
@@ -94,41 +101,37 @@ pub proof fn thm_homes_owned(
     rows: FactRows,
     vars: Seq<usize>,
     pairs: Seq<(usize, Option<usize>)>,
-    named: Seq<(usize, Option<usize>)>,
     homes: Seq<Option<usize>>,
 )
     requires
         spec_homes_owned(rows, vars, pairs),
-        spec_named_of(pairs, named),
-        spec_homes_of(b, named, homes),
+        spec_homes_of(b, pairs, homes),
     ensures
         forall|i: int, x: usize|
-            0 <= i < pairs.len() && #[trigger] spec_owned(rows, vars[i], x) ==> spec_home_is(homes, pairs[i].0, x),
-        forall|w: usize, x: usize| #[trigger] spec_home_is(homes, w, x) ==> owned_home(b, rows, vars, pairs, named, w, x),
+            #![trigger spec_home_is(homes, pairs[i].0, x)]
+            #![trigger spec_owned(rows, vars[i], x)]
+            0 <= i < pairs.len() ==> (spec_home_is(homes, pairs[i].0, x) <==> spec_owned(rows, vars[i], x)),
+        forall|w: usize, x: usize| #[trigger] spec_home_is(homes, w, x) ==> owned_home(b, rows, vars, pairs, w, x),
 {
     assert forall|i: int, x: usize|
-        0 <= i < pairs.len() && #[trigger] spec_owned(rows, vars[i], x) implies spec_home_is(homes, pairs[i].0, x) by {
+        #![trigger spec_home_is(homes, pairs[i].0, x)]
+        #![trigger spec_owned(rows, vars[i], x)]
+        0 <= i < pairs.len() implies (spec_home_is(homes, pairs[i].0, x) <==> spec_owned(rows, vars[i], x)) by {
         assert(spec_home_owned(rows, vars[i], pairs[i].1));
-        assert(pairs[i].1 == Some(x));
-        assert(spec_has_pair(named, pairs[i]));
-        let k = choose|k: int| 0 <= k < named.len() && #[trigger] named[k] == pairs[i];
-        assert(named[k].0 < homes.len() && homes[named[k].0 as int] == named[k].1);
+        assert(pairs[i].0 < homes.len() && homes[pairs[i].0 as int] == pairs[i].1);
     }
     assert forall|w: usize, x: usize| #[trigger] spec_home_is(homes, w, x) implies owned_home(
         b,
         rows,
         vars,
         pairs,
-        named,
         w,
         x,
     ) by {
-        if spec_named(named, w) {
-            let k = choose|k: int| 0 <= k < named.len() && #[trigger] named[k].0 == w;
-            assert(homes[named[k].0 as int] == named[k].1);
-            assert(named[k].1 == Some(x));
-            assert(spec_has_pair(pairs, named[k]));
-            let i = choose|i: int| 0 <= i < pairs.len() && #[trigger] pairs[i] == named[k];
+        if spec_named(pairs, w) {
+            let i = choose|i: int| 0 <= i < pairs.len() && #[trigger] pairs[i].0 == w;
+            assert(homes[pairs[i].0 as int] == pairs[i].1);
+            assert(pairs[i].1 == Some(x));
             assert(spec_home_owned(rows, vars[i], pairs[i].1));
             assert(spec_owned(rows, vars[i], x));
         } else {
@@ -140,8 +143,7 @@ pub proof fn thm_homes_owned(
 /// **The W0301 certificate with the homes of the facts.**
 /// `thm_glue_w0301_via` with the homes of the owner rows: if the verified
 /// check `ir_held::homes_owned` accepts the pairs of the glue and the homes
-/// come from the pairs with a home (`ir_held::named_pairs`,
-/// `ir_held::mirror_homes`), then, with the checks of `thm_glue_w0301_via`,
+/// come from all the pairs (`ir_held::mirror_homes`), then, with the checks of `thm_glue_w0301_via`,
 /// the facts of the checker have no W0301 error at a node of the body or
 /// at a node in no body, no fact trace of the mirror has UB, and the homes
 /// of the traces are the owner roots of the facts (`thm_homes_owned`).
@@ -153,7 +155,6 @@ pub proof fn thm_glue_w0301_owned(
     unb: spec_fn(int, int) -> bool,
     vars: Seq<usize>,
     pairs: Seq<(usize, Option<usize>)>,
-    named: Seq<(usize, Option<usize>)>,
     homes: Seq<Option<usize>>,
     rows: FactRows,
     st: Seq<IrStore>,
@@ -169,8 +170,7 @@ pub proof fn thm_glue_w0301_owned(
         spec_bound_ok(b, unb),
         spec_accepts(b),
         spec_homes_owned(rows, vars, pairs),
-        spec_named_of(pairs, named),
-        spec_homes_of(b, named, homes),
+        spec_homes_of(b, pairs, homes),
         spec_held_ok(b, homes),
         spec_stores_ok(b, homes, st),
         spec_via_ok(b, rows, r, st),
@@ -182,11 +182,13 @@ pub proof fn thm_glue_w0301_owned(
         forall|v: usize, n: int| spec_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_f_error(f, v, n),
         forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], embed(b)[path[k] as int].instr),
         forall|i: int, x: usize|
-            0 <= i < pairs.len() && #[trigger] spec_owned(rows, vars[i], x) ==> spec_home_is(homes, pairs[i].0, x),
-        forall|w: usize, x: usize| #[trigger] spec_home_is(homes, w, x) ==> owned_home(b, rows, vars, pairs, named, w, x),
+            #![trigger spec_home_is(homes, pairs[i].0, x)]
+            #![trigger spec_owned(rows, vars[i], x)]
+            0 <= i < pairs.len() ==> (spec_home_is(homes, pairs[i].0, x) <==> spec_owned(rows, vars[i], x)),
+        forall|w: usize, x: usize| #[trigger] spec_home_is(homes, w, x) ==> owned_home(b, rows, vars, pairs, w, x),
 {
-    thm_homes_owned(b, rows, vars, pairs, named, homes);
-    thm_glue_w0301_via(f, b, r, cover, unb, named, homes, rows, st, ss0, path, trace, cells);
+    thm_homes_owned(b, rows, vars, pairs, homes);
+    thm_glue_w0301_via(f, b, r, cover, unb, pairs, homes, rows, st, ss0, path, trace, cells);
 }
 
 /// The rows of the guard `ex_homes_owned_not_vacuous`: one place, of the
@@ -250,36 +252,38 @@ fn ex_owner_rows() -> (r: FactRows)
     r
 }
 
-/// Two pairs of mirror variable 0: variable 0 of the facts with the home
-/// `h0` and variable 1 of the facts with the home `h1`.
-fn ex_owner_pairs(h0: Option<usize>, h1: Option<usize>) -> (r: (Vec<usize>, Vec<(usize, Option<usize>)>))
+/// Two pairs: variable 0 of the facts with mirror variable 0 and the home
+/// `h0`, and variable 1 of the facts with mirror variable `w1` and the home
+/// `h1`.
+fn ex_owner_pairs(w1: usize, h0: Option<usize>, h1: Option<usize>) -> (r: (Vec<usize>, Vec<(usize, Option<usize>)>))
     ensures
         r.0@ == seq![0usize, 1usize],
-        r.1@ == seq![(0usize, h0), (0usize, h1)],
+        r.1@ == seq![(0usize, h0), (w1, h1)],
 {
     let mut vars: Vec<usize> = Vec::new();
     vars.push(0);
     vars.push(1);
     let mut pairs: Vec<(usize, Option<usize>)> = Vec::new();
     pairs.push((0, h0));
-    pairs.push((0, h1));
+    pairs.push((w1, h1));
     proof {
         assert(vars@ =~= seq![0usize, 1usize]);
-        assert(pairs@ =~= seq![(0usize, h0), (0usize, h1)]);
+        assert(pairs@ =~= seq![(0usize, h0), (w1, h1)]);
     }
     (vars, pairs)
 }
 
 /// Vacuity guard. The facts own variable 0 at the root 0 and do not own
-/// variable 1. Both are versions of one local with mirror variable 0. The
-/// pairs `(0, Some(0))` and `(0, None)` pass the check, the pairs with a
-/// home agree, and mirror variable 0 gets the home 0 (`thm_homes_owned`).
-/// The check fails with another root for variable 0, with no home for
-/// variable 0, and with a home for variable 1.
+/// variable 1. With mirror variables 0 and 1, the pairs `(0, Some(0))` and
+/// `(1, None)` pass the checks: mirror variable 0 gets the home 0 and
+/// mirror variable 1 gets no home (`thm_homes_owned`). With one mirror
+/// variable for both (a version with an owner row and a version with no
+/// owner row), the pairs `(0, Some(0))` and `(0, None)` pass
+/// `homes_owned`, but `mirror_homes` refuses them: the pair with no home is
+/// a claim too. `homes_owned` fails with another root for variable 0, with
+/// no home for variable 0, and with a home for variable 1.
 pub fn ex_homes_owned_not_vacuous() {
     let rows = ex_owner_rows();
-    let (vars, pairs) = ex_owner_pairs(Some(0), None);
-    let ok = homes_owned(&rows, vars.as_slice(), pairs.as_slice());
     proof {
         assert(spec_owner_row(rows, 0, 0, 0));
         assert(spec_owned(rows, 0, 0));
@@ -295,31 +299,47 @@ pub fn ex_homes_owned_not_vacuous() {
             }
         }
         assert(spec_home_owned(rows, 1, None));
+    }
+    let (vars, pairs) = ex_owner_pairs(1, Some(0), None);
+    let ok = homes_owned(&rows, vars.as_slice(), pairs.as_slice());
+    proof {
         assert(spec_homes_owned(rows, vars@, pairs@));
         assert(ok);
     }
-    let named = named_pairs(pairs.as_slice());
     let mut nodes: Vec<EmbedNode> = Vec::new();
     nodes.push(ex_node(EmbedInstr::Nop, None));
-    let b = EmbedBody { nodes, groups: ex_groups(1), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
-    let homes = mirror_homes(&b, named.as_slice());
+    let b = EmbedBody { nodes, groups: ex_groups(2), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let homes = mirror_homes(&b, pairs.as_slice());
     proof {
         let p = pairs@;
-        let nm = named@;
-        assert forall|k: int| 0 <= k < nm.len() implies #[trigger] nm[k] == (0usize, Some(0usize)) by {
-            assert(spec_has_pair(p, nm[k]));
-            let i = choose|i: int| 0 <= i < p.len() && #[trigger] p[i] == nm[k];
-            assert(i == 0);
-        }
-        assert(spec_pairs_agree(b, nm));
+        assert(spec_pairs_agree(b, p));
         assert(homes is Some);
         let h = homes->0@;
-        thm_homes_owned(b, rows, vars@, p, nm, h);
+        thm_homes_owned(b, rows, vars@, p, h);
         assert(spec_owned(rows, vars@[0], 0));
+        assert(spec_home_is(h, p[0].0, 0));
         assert(spec_home_is(h, 0, 0));
+        assert(h[1] is None) by {
+            if h[1] is Some {
+                assert(spec_home_is(h, p[1].0, h[1]->0));
+                assert(spec_owned(rows, vars@[1], h[1]->0));
+            }
+        }
+    }
+    // One mirror variable for an owned and a not owned variable of the facts.
+    let (vars0, mixed) = ex_owner_pairs(0, Some(0), None);
+    let ok_mixed = homes_owned(&rows, vars0.as_slice(), mixed.as_slice());
+    let no_homes = mirror_homes(&b, mixed.as_slice());
+    proof {
+        assert(spec_homes_owned(rows, vars0@, mixed@));
+        assert(ok_mixed);
+        let p = mixed@;
+        assert(p[0].0 == p[1].0 && p[0].1 != p[1].1);
+        assert(!spec_pairs_agree(b, p));
+        assert(no_homes is None);
     }
     // Another root for variable 0.
-    let (vars1, wrong) = ex_owner_pairs(Some(1), None);
+    let (vars1, wrong) = ex_owner_pairs(0, Some(1), None);
     let bad = homes_owned(&rows, vars1.as_slice(), wrong.as_slice());
     proof {
         assert(spec_owner_row(rows, 0, 0, 0));
@@ -328,7 +348,7 @@ pub fn ex_homes_owned_not_vacuous() {
         assert(!bad);
     }
     // No home for variable 0, which the facts own.
-    let (vars2, lost) = ex_owner_pairs(None, None);
+    let (vars2, lost) = ex_owner_pairs(0, None, None);
     let bad_lost = homes_owned(&rows, vars2.as_slice(), lost.as_slice());
     proof {
         assert(spec_owner_row(rows, 0, 0, 0));
@@ -337,7 +357,7 @@ pub fn ex_homes_owned_not_vacuous() {
         assert(!bad_lost);
     }
     // A home for variable 1, which the facts do not own.
-    let (vars3, more) = ex_owner_pairs(Some(0), Some(0));
+    let (vars3, more) = ex_owner_pairs(0, Some(0), Some(0));
     let bad_more = homes_owned(&rows, vars3.as_slice(), more.as_slice());
     proof {
         assert forall|x: usize| !#[trigger] spec_owned(rows, 1, x) by {
