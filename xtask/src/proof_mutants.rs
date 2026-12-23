@@ -896,13 +896,13 @@ fn users_in(src: &Path, dir: &str, func: Option<&str>) -> Result<Vec<String>> {
     for e in std::fs::read_dir(src).with_context(|| format!("read {}", src.display()))? {
         let e = e?;
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".rs") && e.path().is_file() {
+        if Path::new(&name).extension().is_some_and(|x| x == "rs") && e.path().is_file() {
             names.push(name);
         }
     }
     names.sort();
     for name in names {
-        let text = fs::read_string(&src.join(&name))?;
+        let text = fs::read_string(src.join(&name))?;
         if names_word(&text, func) {
             if let Some(m) = module_of(dir, &format!("{dir}/{name}")) {
                 out.push(m);
@@ -999,33 +999,32 @@ fn run_one(
     std::fs::write(&path, changed).with_context(|| format!("write {}", path.display()))?;
     let end = check.check(root, t, (file, site.kind, Some(&site.func)), d)?;
     let line = format!("{}:{}", file, site.line);
-    let mut n = n.lock().map_err(|_| anyhow!("a job of the run failed"))?;
-    match end {
-        End::Killed(by) => {
-            n.killed += 1;
-            println!("{}: killed by {by} ({line})", site.id);
-        }
-        End::Invalid => {
-            n.invalid += 1;
-            println!("{}: invalid, does not compile ({line})", site.id);
-        }
-        End::Survived => {
-            n.survived += 1;
-            let known = ledger.get(&site.id);
-            if known.is_none() {
-                n.new += 1;
+    let known = ledger.get(&site.id);
+    let msg = match &end {
+        End::Killed(by) => format!("{}: killed by {by} ({line})", site.id),
+        End::Invalid => format!("{}: invalid, does not compile ({line})", site.id),
+        End::Survived => format!(
+            "{}: {} ({line}: `{}`)",
+            site.id,
+            known.map_or_else(
+                || "SURVIVES (new)".to_owned(),
+                |r| format!("survives, in the ledger: {r}")
+            ),
+            site.new.trim()
+        ),
+    };
+    {
+        let mut c = n.lock().map_err(|_| anyhow!("a job of the run failed"))?;
+        match end {
+            End::Killed(_) => c.killed += 1,
+            End::Invalid => c.invalid += 1,
+            End::Survived => {
+                c.survived += 1;
+                c.new += usize::from(known.is_none());
             }
-            println!(
-                "{}: {} ({line}: `{}`)",
-                site.id,
-                known.map_or_else(
-                    || "SURVIVES (new)".to_owned(),
-                    |r| format!("survives, in the ledger: {r}")
-                ),
-                site.new.trim()
-            );
         }
     }
+    println!("{msg}");
     Ok(())
 }
 

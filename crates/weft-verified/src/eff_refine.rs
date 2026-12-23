@@ -1426,21 +1426,18 @@ fn live_ok(
                         }
                         return false;
                     }
-                    match a0.lin[s] {
-                        Some(x) => {
-                            if x != oa {
-                                proof {
-                                    assert(!spec_live_ok(f, p@, *r, n as int, vi));
-                                }
-                                return false;
-                            }
-                        },
-                        None => {
+                    if let Some(x) = a0.lin[s] {
+                        if x != oa {
                             proof {
                                 assert(!spec_live_ok(f, p@, *r, n as int, vi));
                             }
                             return false;
-                        },
+                        }
+                    } else {
+                        proof {
+                            assert(!spec_live_ok(f, p@, *r, n as int, vi));
+                        }
+                        return false;
                     }
                     if (rb || ow) && !scan(p, b, first, len, s, Find::Acquire) {
                         proof {

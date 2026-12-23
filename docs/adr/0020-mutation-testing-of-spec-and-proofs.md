@@ -66,8 +66,11 @@ Two questions had no test:
   that no proof reads. Both are findings.
 - Verus verifies an exec function alone (a caller reads only its `ensures`), so a
   mutant of exec code verifies only the module of its file (`--verify-module`, about
-  25 s). A mutant of a spec function verifies its crate, then the link (about 3
-  minutes). A Lean mutant runs `cargo xtask lean-verify` on a copy with the build.
+  25 s). A mutant of a spec function first verifies its module and the modules that
+  name the function (in its crate, then in the link), then its crate, then the link
+  (about 3 minutes when it survives). A killed mutant stops at the first error.
+  `--jobs N` runs N mutants at the same time, each in its own copy. `--skip-base`
+  does not verify the source with no mutant first. A Lean mutant runs `cargo xtask lean-verify` on a copy with the build.
   Killed: the prover gives errors. Invalid: the change does not compile (no error
   count); it does not count. Survived: the proofs pass.
 - The names (`FILE:FN:OP@HASH`) do not change when other lines change. The ledger
@@ -100,6 +103,19 @@ Two questions had no test:
 - The first sample of the proof mutants (8 of `crates/weft-verified`) killed 7. The
   survivor strengthens `window::spec_slot`, a premise that no proof connects to the
   fact generator (the module says so). It is in the ledger.
+- A run over the code of PRs #345 to #360 (kept slots, near capabilities, the `resume`
+  at pc 0 of the link, `unwound_at`) ran 443 proof mutants: 401 killed, 10 invalid, 32
+  survive. Of the 49 first survivors, the changes below kill 17. `eff_check` was
+  proved sound only (a stricter check verified too); now its result is `Ok` exactly
+  when `spec_eff_ok` holds, and `eff_refine::live_ok` and `scan` are complete too. Two
+  theorem parts got a consumer (`e4_handle_before`, the `resume` examples of E2), and
+  `releasable` got vacuity guards (`example_release_needs_kept`,
+  `example_release_needs_stop`). The 32 survivors are in the ledger: 26 are equivalent
+  (11 of them are the `near` flag of an example block, where it changes no rule and no
+  step), and the others are two properties with no consumer, two stronger properties
+  that are still true, a free choice of the model and a test object. The spec mutants
+  gave the same result as before (754 of 813 killed, 59 in the ledger). No survivor
+  showed a hole in the checker.
 - The hand-written mutation tables stay. They document the mistakes that each theorem
   must catch, with the expected error count. The generated mutants measure what the
   tables do not.

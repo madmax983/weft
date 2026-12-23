@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 63 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1917 verified, 0 errors
+verification results:: 1928 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889. Track P, near capabilities (`Sig::near`: a perform through the handler of a body whose clauses resume first does not abort), adds `effects/src/near.rs` (`inv_n`, 20 lemmas) and `lemma_resumes_facts` of the effects model, `near_clauses` with its loop to `eff_embed`, and `lemma_rf_entry` to `eff_link`, to 1913. Review of PR #359: an edge to node 0 of a block that starts with `resume` goes to pc 0, so it runs the `resume` again (`e_targets`), and `lemma_edge_target` proves that each edge goes to the instruction of its successor, to 1914. The complete `eff_check` (`lemma_post_some`, `lemma_rets_wf` in `eff_embed`) and `e4_handle_before` of the effects model bring the count to 1917.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889. Track P, near capabilities (`Sig::near`: a perform through the handler of a body whose clauses resume first does not abort), adds `effects/src/near.rs` (`inv_n`, 20 lemmas) and `lemma_resumes_facts` of the effects model, `near_clauses` with its loop to `eff_embed`, and `lemma_rf_entry` to `eff_link`, to 1913. Review of PR #359: an edge to node 0 of a block that starts with `resume` goes to pc 0, so it runs the `resume` again (`e_targets`), and `lemma_edge_target` proves that each edge goes to the instruction of its successor, to 1914. Track P, the variables of the stores through a reference (`ir_stores` to 22 with `via_ok`, `stores_link` to 11 with `thm_fact_trace_ir_trace`, `thm_glue_w0301_via` and `ex_via_ok_not_vacuous`), to 1925. The complete `eff_check` (`lemma_post_some`, `lemma_rets_wf` in `eff_embed`) and `e4_handle_before` of the effects model bring the count to 1928.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -101,8 +101,8 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `eff_refine_link` | 12 | L4-glue: `thm_eff_refines_sound`, `thm_eff_body_sound` (with `eff_rest`, all nodes), `thm_eff_moves_sound` (with `eff_moves`: no W0302, W0501, W0502 or W0503 on the facts) and `thm_glue_effects` (a mirror that passes `eff_check` and `eff_refines`, and a body that passes `eff_moves`, give no W0601, W0602, W0501, W0302, W0502 or W0503 error on the facts of the checker), with the vacuity guards `ex_eff_refines_not_vacuous` and `ex_eff_moves_not_vacuous` |
 | `affine_link` | 11 | L4-tokens: `thm_tok_use_sound` and `thm_lin_use_sound` (no W0302 or W0502 of a token or of a linear value with a slot at a node of the body), `thm_tok_copy_sound` (no W0503, all three rules, of a token or of a linear value with a slot at a node of the body), `thm_eff_moves_model` (with `eff_moves_rest`: `spec_eff_moves`), `thm_glue_tokens` (with `thm_glue_effects`: these results on the facts of the checker, and each `Consume` of a run of the embedding finds a live value), with the vacuity guards `ex_tok_not_vacuous`, `ex_lin_use_not_vacuous` and `ex_held_not_vacuous` |
 | `held_link` | 12 | L2-held: `thm_held_slot_trace` (with `held_ok`, each run in which a load reads the cell of its root is a run of the B1 CFG of the mirror) and `thm_glue_w0301_held` (`thm_glue_w0301` for these runs), with `lemma_step_keeps`, `lemma_cell_inv` and the vacuity guard `ex_held_ok_not_vacuous` |
-| `stores_link` | 6 | L2-stores: `thm_ir_trace_slot_trace` (with `stores_ok`, each run in which the cells change only at the stores of the IR is a slot trace) and `thm_glue_w0301_stores` (`thm_glue_w0301_homes` for these runs), with `lemma_cell_next` and the vacuity guards `ex_stores_ok_not_vacuous` and `ex_after_call_not_vacuous` |
-| `ir_stores` | 16 | Included from `crates/weft-verified/src/` (track P, the check `stores_ok` of the stores of the IR against the homes; `weft_check::proof` calls it) |
+| `stores_link` | 11 | L2-stores: `thm_ir_trace_slot_trace` (with `stores_ok`, each run in which the cells change only at the stores of the IR is a slot trace) `thm_glue_w0301_stores` (`thm_glue_w0301_homes` for these runs), `thm_fact_trace_ir_trace` (with `via_ok`, each run in which a store through a reference changes only the roots that the facts change at its node is such a run) and `thm_glue_w0301_via`, with `lemma_cell_next`, `lemma_fact_store_at` and the vacuity guards `ex_stores_ok_not_vacuous`, `ex_after_call_not_vacuous` and `ex_via_ok_not_vacuous` |
+| `ir_stores` | 22 | Included from `crates/weft-verified/src/` (track P, the check `stores_ok` of the stores of the IR against the homes, and the check `via_ok` of the variables of the stores through a reference against the facts; `weft_check::proof` calls them) |
 | `refine_link` | 8 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with `lemma_lfp_closed` and the vacuity guard `ex_refines_not_vacuous` |
 | `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest` and `affine_link::thm_eff_moves_model`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
 | `copies_link` | 7 | L-copies: `thm_copies_w0301_all` and `thm_copies_w0301_pruned` (no W0301 error of the spec on the rows of the checker), `thm_copies_effects_pruned` (no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or `live_across_multi` on the copy of the rows), `lemma_island_mapped`, with the vacuity guards `ex_copies_not_vacuous` and `ex_flow_copy_not_vacuous` |
@@ -149,7 +149,10 @@ which a load reads that cell (`thm_glue_w0301_held`). The homes of the mirror va
 verified (`ir_held::mirror_homes`, `thm_homes_faithful`, `thm_glue_w0301_homes`); the home of
 each variable of the facts stays glue. The cells change only at the stores of the IR that the
 mirror explains (`crates/weft-verified/src/ir_stores.rs`, `link/src/stores_link.rs`,
-`thm_glue_w0301_stores`); the list of the stores and the value of each store stay glue.
+`thm_glue_w0301_stores`); the variable of each store through a reference is checked against
+the places that the facts change at its node (`ir_stores::via_ok`, `thm_glue_w0301_via`); the
+list of the stores and the value of each store stay glue. The inventory of the glue that is
+not proved is in `docs/plan/trusted-base.md`.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
@@ -786,10 +789,31 @@ reads changes only at a store of the list that hits it, or at a node that `spec_
 | `thm_glue_w0301_stores` | `thm_glue_w0301_homes` for the IR traces: with `refines`, `ir_rest`, `embed_errors`, `accepts`, `held_ok`, `stores_ok` and the homes of `mirror_homes`, no W0301 error on the facts of the checker in the body or at a node in no body, and no IR trace of the mirror has UB. |
 | `ex_after_call_not_vacuous` | Vacuity guard: a binding of the version of `o` right after a call with a mutable reference to `o` passes the check with no store. With a `Nop` or a `Write` through the reference before the binding, the check refuses. |
 | `ex_stores_ok_not_vacuous` | Vacuity guard: the check accepts the stores of the guard of `held_link`, and an IR trace of one state meets the hypotheses of `thm_ir_trace_slot_trace`. With the store of the binding lost, with an `Any` store, or with a `Via` store through a reference to the root, at a node that does not change the root, the check refuses. |
+| `lemma_fact_store_at` | With `spec_via_ok`, a store that can write a root as the facts say (`fact_store_at`) can write it as the list says (`spec_store_at`). |
+| `thm_fact_trace_ir_trace` | With `spec_via_ok`, each fact trace is an IR trace. A fact trace (`is_fact_trace`) is an IR trace in which a store through a variable changes only the cells of the roots that the facts change at its node (`spec_facts_change`: a row `mutates_at(f, M)` with `node_of[f]` the node of the store and `M` a place of the root), not the roots of the groups of the variable. |
+| `thm_glue_w0301_via` | `thm_glue_w0301_stores` for the fact traces, with `via_ok`. |
+| `ex_via_ok_not_vacuous` | Vacuity guard: a store through `p` at the node where the facts change root 0 passes `via_ok`, and a fact trace of one state meets the hypotheses of `thm_fact_trace_ir_trace`. When the facts change root 9 there, the check refuses. |
+
+The variables of the stores through a reference (track P, "The variables of the stores
+through a reference as built", `docs/plan/core-ir.md` 6). The glue chooses the mirror
+variable `v` of a `Via` store: the one variable of the local of the reference that the
+node uses. Before, nothing checked that choice, and a wrong choice hides a store into a
+root of the IR from the IR traces. The checker now runs the verified
+`ir_stores::via_ok` on each mirror after `stores_ok`. It decides `spec_via_ok`: `v` has a
+group of each root that the facts change at the node. So the premise of the runs of the
+IR for such a store is now a premise on the facts (a write through a reference changes
+only places of `mutates_at` at its node, part of `facts_ok`), not on the glue. The check
+found a wrong choice in the corpus: `put_o` of `165_store_through_held_ref` writes
+`(*(*out)[0]).o`, through the reference that `*out` holds, and the glue gave the variable
+of `out`. Now the glue gives `Any` for a place with a second step through a reference;
+the mirror of `put_o` has no load of that root, so no body leaves the fragment.
 
 Not validated: the list of the stores is complete (the corpus test `ir_stores` compares it
-with the bindings of the facts and with α), the mirror variable of the reference of a `Via`
-store, and at a store the value of the binding is the value that the IR writes (L2-glue).
+with the bindings of the facts and with α), and at a store the value of the binding is the
+value that the IR writes (L2-glue). The mirror variable of the reference of a `Via` store
+is checked against the facts (`via_ok`); the map from the nodes of the mirror to the nodes
+of the facts is the node table of the fact generator, which also gives the IR location of
+each store.
 Right after a call that changes a root, the value of the binding is the value that the call
 left in the cell: the glue gives a choice of a copy of the old value and of each reference
 argument whose groups the binding has (`factgen::embed::call_stores`), as the checker gives
@@ -1568,8 +1592,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 346 mutations make
-the link fail. For 153 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 363 mutations make
+the link fail. For 163 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1906,6 +1930,13 @@ that postcondition.
 | ac3 | IR stores exec: `after_call` accepts the entry node (exec only). | no | `weft-verified ir_stores.rs` |
 | ac4 | IR stores link: in an IR trace, a binding right after a call does not put its value into the cell (`ir_cell_next`). | yes | `stores_link.rs` (`lemma_cell_next`) |
 | is8 | Held link: `lemma_cell_inv` does not ask that a load reads the root. | yes | `held_link.rs` (`lemma_cell_inv`) |
+| vi1 | Store variables exec: `via_ok` does not check that a store through a variable hits each root that the facts change (exec only). | no | `weft-verified ir_stores.rs` |
+| vi2 | Store variables exec: `change_roots` records no root that the facts change (exec only). | no | `weft-verified ir_stores.rs` |
+| vi3 | Store variables exec: `via_ok` accepts a store through a variable at a node that is not in the mirror (exec only). | no | `weft-verified ir_stores.rs` |
+| vi4 | Store variables: `spec_via_ok` and `via_ok` do not need that a store through a variable hits the roots that the facts change (spec and exec). | no | `weft-verified ir_stores.rs`, `stores_link.rs` |
+| vi5 | Store variables spec: `spec_change_row` does not compare the node of the facts with the mirror node. | no | `weft-verified ir_stores.rs` |
+| vi6 | Store variables link: in a fact trace, a store through a variable can write each root (`fact_hits`). | yes | `stores_link.rs` (`lemma_fact_store_at`) |
+| vi7 | Store variables link: `thm_glue_w0301_via` does not ask for `spec_via_ok`. | yes | `stores_link.rs` (`thm_glue_w0301_via`) |
 | sp1 | Spared values: `spec_live_ok` asks for no abort point at a node that can abort, for any value (spec only). | yes | `eff_refine_link.rs` (`lemma_one`) |
 | sp2 | Spared values: `live_ok` skips the abort point of a value with `on abort` instead of a spared value (exec only). | no | `weft-verified eff_refine.rs` |
 | uw1 | W0602: the abort rule ends a value only with a move, not with `unwound_at` (exec only). | no | `weft-verified flows_linear.rs` |

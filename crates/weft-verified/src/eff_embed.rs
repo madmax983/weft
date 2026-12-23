@@ -1400,17 +1400,14 @@ fn moves_ok(a: &EffAnn, moves: &[usize], lins: &[bool]) -> (r: bool)
             return false;
         }
         assert(a@.lin[m as int] == a.lin@[m as int]);
-        match a.lin[m] {
-            Some(f) => {
-                if f != lins[j] {
-                    assert(a@.lin[nats(moves@)[j as int] as int] != Some(lins@[j as int]));
-                    return false;
-                }
-            },
-            None => {
-                assert(!v_live(a@.lin, nats(moves@)[j as int]));
+        if let Some(f) = a.lin[m] {
+            if f != lins[j] {
+                assert(a@.lin[nats(moves@)[j as int] as int] != Some(lins@[j as int]));
                 return false;
-            },
+            }
+        } else {
+            assert(!v_live(a@.lin, nats(moves@)[j as int]));
+            return false;
         }
         let mut i: usize = 0;
         while i < j
@@ -1559,12 +1556,9 @@ fn near_clauses(p: &EffProg, clauses: &[usize]) -> (r: bool)
             return false;
         }
         assert(b.nodes@[0]@ == b@.nodes[0]);
-        match &b.nodes[0].instr {
-            EffInstr::Resume => {},
-            _ => {
-                assert(!v_resume_first(p@.blocks[nats(clauses@)[o as int] as int]));
-                return false;
-            },
+        if !matches!(&b.nodes[0].instr, EffInstr::Resume) {
+            assert(!v_resume_first(p@.blocks[nats(clauses@)[o as int] as int]));
+            return false;
         }
         o += 1;
     }
@@ -1772,16 +1766,15 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 j += 1;
             }
             let own = stops_only(sig, caps.as_slice());
-            match post(p, sig, a, i) {
-                Some(after) => susp_ok(p, sig, &after, cs.caps.as_slice(), own),
-                None => {
-                    proof {
-                        if v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) {
-                            lemma_post_some(p@, sig@, a@, i@);
-                        }
+            if let Some(after) = post(p, sig, a, i) {
+                susp_ok(p, sig, &after, cs.caps.as_slice(), own)
+            } else {
+                proof {
+                    if v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) {
+                        lemma_post_some(p@, sig@, a@, i@);
                     }
-                    false
-                },
+                }
+                false
             }
         },
         EffInstr::Handle { eff, clauses, body, moves } => {
@@ -1862,16 +1855,15 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 }
                 j += 1;
             }
-            match post(p, sig, a, i) {
-                Some(after) => susp_ok(p, sig, &after, a.env.as_slice(), false),
-                None => {
-                    proof {
-                        if v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) {
-                            lemma_post_some(p@, sig@, a@, i@);
-                        }
+            if let Some(after) = post(p, sig, a, i) {
+                susp_ok(p, sig, &after, a.env.as_slice(), false)
+            } else {
+                proof {
+                    if v_rets_wf(p@) && v_instr_ok(p@, sig@, a@, i@) {
+                        lemma_post_some(p@, sig@, a@, i@);
                     }
-                    false
-                },
+                }
+                false
             }
         },
         EffInstr::Perform { cap, op } => {
