@@ -1528,8 +1528,8 @@ each handler with a clause body of the operation has a handled body of the set a
 bodies with no upvar local, and each clause body of the operation resumes with values of
 the kind `vk`. -/
 def multiOkB (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) (vk : VTy) : Bool :=
-  let S := flatSet env tys
-  flatClosedB env tys S &&
+  let S := flatSet env tys (anno env)
+  flatClosedB env tys (anno env) S &&
     env.prog.handlers.toList.all (fun hd =>
       !(hd.clauses.toList.any fun p => p.1 == op && multiClauseB env e op p.2) ||
         (S.contains hd.handled && hd.clauses.toList.all fun p => noUpB env p.2)) &&
@@ -1540,7 +1540,7 @@ theorem multiOkB_sound {env : Env} {tys : Tys} {e : EffectId} {op : OpIdx} {vk :
   simp only [multiOkB, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     List.any_eq_false, List.mem_range] at h
   obtain ⟨⟨hfc, hhd⟩, hra⟩ := h
-  refine ⟨flatSet env tys, flatClosedB_sound hfc, fun hid hd hh hex => ?_, fun b hb => ?_⟩
+  refine ⟨flatSet env tys (anno env), flatClosedB_sound hfc, fun hid hd hh hex => ?_, fun b hb => ?_⟩
   · have hmem : hd ∈ env.prog.handlers.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hh)
     rcases hhd hd hmem with h1 | ⟨h1, h2⟩
     · exfalso

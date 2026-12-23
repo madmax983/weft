@@ -3736,7 +3736,7 @@ that a copy or a drop reads are on the real frames: `TemplRec` (in `TemplFacts` 
 local. So a cell that a copy copies or that a drop can free is an own cell
 (`copyOwn_own`, `mem_dropCells_own`), and the keep lemmas need only own cells
 (`ownedOf_keep`, `TemplRec.keep`). `ParkedF` and `WaitsF` still have `lent = []`, so
-each template has no lent cell yet (`TParked.strip`).
+each template had no lent cell yet (MM-g2b removes this limit).
 
 MM-f. `ProgFrag.perform` has a case for a `multi` operation of an effect that is not a
 standard effect. It needs `MultiOk`: each handler with a clause body of the operation
@@ -3748,6 +3748,38 @@ for it: `chain_flat` gives the flat frames up to the mark, and the clauses of th
 have no binds (`siteBinds_noUp`). The check is `multiOkB` (`multiOkB_sound`) in
 `performUserB`. Yield: 607, the same as before. The `multi` handled bodies of the corpus
 have an upvar `Vec` local and a receiver local, so MM-g2b and MM-g3 are next.
+
+#### As built (MM-g2b and MM-g3, templates with lent cells, 2026-12-23)
+
+A handled body of a flat set can have upvar locals (foreign locals that are lent cells of
+the site frame), receiver locals and calls of native functions that push no frame.
+
+- The receiver invariant: `CellVal` of a receiver local that is not live is `.moved` or
+  a reference (`cellVal_of`, `cellVal_moved`, `cellVal_ref`). So an own receiver cell of a
+  template holds a value that `cpV` can copy (`RefOrFree`).
+- `FlatOk` has the local cases above and `WaitsAt`: where a frame of the body waits at a
+  `perform` or a call, each foreign local has a value and no receiver local has one
+  (`WaitI`). `flatOkB` checks it.
+- `UpLent` is the third part of `EnvOk`: a cell of an upvar local is a lent cell. So a
+  foreign cell of a template frame is lent (`TFr.foreignLent`), and not a cell that the
+  copy copies (`TParked.notOwned`).
+- `FrameF` has the own-cell parts of the frame invariant (with guards for foreign
+  locals), and `LentCell` has the facts of one lent cell. `FrameF.copy` gives the whole
+  frame invariant of a copy: own cells hold the old values through `cpV`, and lent cells
+  keep their address (`cpA_not`).
+- The facts of the lent cells of a template are in the clause case of `Chain`
+  (`LentV`): each lent cell has `LentCell` and is a cell of a frame below the clause
+  mark. `chain_keep` keeps them through `ClauseDone` (`LentV.keepC`).
+- Only the frame right above the `handle` mark can have lent cells: each other frame of
+  a template runs the callee of a call, which is not a handled body (`waits_notHB`,
+  `notHB_foreign`, `chain_lentG`). The first `resume` makes `LentV` from the frame
+  invariants of the parked frames (`Parked.lentCell`, `Waits.lentCell`).
+- Two frames of a template have `DisjO`: no own cell of one is a cell of the other
+  (`pairwise_disjO`). A lent cell can be a cell of two frames.
+- `TemplFrom` lets a template frame have only cells of a frame of a fresh continuation
+  (the frame after `stripF`).
+
+Yield: 613 (multi_choose and 17_multi). New mutations: mga1 to mga4. Lean: 597 theorems.
 
 ### 4.4s Plan: `sim.run` (stage S)
 

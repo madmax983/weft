@@ -4,16 +4,16 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 p = root / "Weft/Safety/CopyInv.lean"
 s = p.read_text()
-old = "    (∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind) ∧ bd.kont = none\n"
+old = "    (∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind) ∧ bd.kont = none ∧\n"
 assert s.count(old) == 1
-s = s.replace(old, "    (∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind) ∧ bd.kont = bd.kont\n")
+s = s.replace(old, "    (∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind) ∧ bd.kont = bd.kont ∧\n")
 p.write_text(s)
 p = root / "Weft/Safety/MultiChain.lean"
 s = p.read_text()
-old = "      (bd.blocks.all fun blk => flatTermB env S blk.term.kind) && bd.kont.isNone\n"
+old = "      (bd.blocks.all fun blk => flatTermB env S blk.term.kind) && bd.kont.isNone &&\n"
 assert s.count(old) == 1
-s = s.replace(old, "      (bd.blocks.all fun blk => flatTermB env S blk.term.kind) && true\n")
-old = "      Option.isNone_iff_eq_none.mp hkn⟩"
+s = s.replace(old, "      (bd.blocks.all fun blk => flatTermB env S blk.term.kind) && true &&\n")
+old = "      Option.isNone_iff_eq_none.mp hkn, waitsAtB_sound hw⟩"
 assert s.count(old) == 1
-s = s.replace(old, "      rfl⟩")
+s = s.replace(old, "      rfl, waitsAtB_sound hw⟩")
 p.write_text(s)

@@ -654,9 +654,10 @@ theorem Sep.step {s s' : State} (h : Sep s) (hO : OthersF s') (hcur : s'.cur = s
     rw [hst j ej] at hw'
     rcases hTF w hw with hw0 | hw0
     · exact (h.2.2.2 w hw0).2.1 j w' hw'
-    · intro l₁ l₂ a h₁ h₂
-      exact (hOs w' (mem_taskFrames_stackOf.mpr (.inl ⟨j, ej, hw'⟩)) l₂ a h₂).2 w
-        (List.mem_append_right _ hw0) l₁ h₁
+    · obtain ⟨w0, hw0, hsub⟩ := hw0
+      intro l₁ l₂ a h₁ h₂
+      exact (hOs w' (mem_taskFrames_stackOf.mpr (.inl ⟨j, ej, hw'⟩)) l₂ a h₂).2 w0
+        (List.mem_append_right _ hw0) l₁ (hsub l₁ a h₁)
   refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw l a ha => ?_,
     h.2.2.1.step hmf hn hcur hst, hST⟩
   · by_cases ej : j = s.cur

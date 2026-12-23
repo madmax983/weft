@@ -157,7 +157,8 @@ theorem framesU_shrink {env : Env} {s s' : State} {g g' : Frame} {fs : List SFra
     rcases List.mem_cons.mp hw with rfl | hw'
     · have hU := h.top
       obtain ⟨bd, hbd, hl, he⟩ := hU.body
-      refine .inl ⟨g', rfl, ⟨⟨bd, hb ▸ hbd, hl, he.cells hc hv fun l a ha _ => .inl (hsub l a ha)⟩,
+      refine .inl ⟨g', rfl, ⟨⟨bd, hb ▸ hbd, hl, he.cells hc hv (fun l a ha _ => .inl (hsub l a ha))
+          (fun l a ha _ => hsub l a ha) (fun l hl => by first | (rw [hle]; exact hl) | (rw [← hle]; exact hl))⟩,
         hb ▸ hU.noRegion, ho ▸ hU.owned, fun l a ha => ?_,
         fun l₁ l₂ a h1 h2 => hU.distinct l₁ l₂ a (hsub _ _ h1) (hsub _ _ h2),
         fun bd' hbd' l hl => hU.lent bd' (hb ▸ hbd') l (hle ▸ hl)⟩⟩
@@ -240,7 +241,7 @@ theorem dead_U {env : Env} {bd : Body} {s : State} {g : Frame} {rest fs : List S
           refine ⟨by rw [(hgU.body.choose_spec.2.2).1]; rfl, ?_, hcl⟩
           by_cases hv : g.views.lookup l = none
           · exact hv
-          · exact absurd hcl (((hgU.body.choose_spec.2.2).2 l hv).2 a)
+          · exact absurd hcl (((hgU.body.choose_spec.2.2).2.1 l hv).2 a)
         obtain ⟨v, hv, hnlv, -⟩ := hgU.cells l a hcl
         have hown := own_real hU hs hr
         have hW : TopIs (virt s (.code g :: fs)) g := ⟨fs, rfl⟩

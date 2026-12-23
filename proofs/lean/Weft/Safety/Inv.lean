@@ -444,25 +444,40 @@ theorem envClear_sub (bd : Body) (c : Cells) : Cells.Sub (envClear bd c) c := by
     simp [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hi, ht]
   rw [envClear_has] at this; simp at this; exact this.1
 
+/-- Local `l` of body `bd` is an upvar local: its cell is a cell of the site. -/
+def upvarL (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]?.map (·.kind) with
+  | some (LocalKind.Upvar _) => true
+  | _ => false
+
+/-- Each upvar local of frame `f` of body `bd` with a cell is lent (`Frame.lent`): its cell
+is a cell of the site (stage MM-g). Only a lend gives a cell to an upvar local. -/
+def UpLent (bd : Body) (f : Frame) : Prop :=
+  ∀ (l : LocalId) (a : Addr), upvarL bd l = true → f.cells[l]? = some (some a) → l ∈ f.lent
+
 /-- The environments of frame `f` of body `bd`: no copy environment, and a local with a
 view is an environment local with no cell (M7 part 1: the frame of a closure body with
-no capture has a view with no cell for its environment local). -/
+no capture has a view with no cell for its environment local). Each upvar local with a
+cell is lent (`UpLent`, stage MM-g). -/
 def EnvOk (bd : Body) (f : Frame) : Prop :=
-  f.copyEnvs = [] ∧ ∀ l, f.views.lookup l ≠ none → isEnvL bd l = true ∧
-    ∀ a, f.cells[l]? ≠ some (some a)
+  f.copyEnvs = [] ∧ (∀ l, f.views.lookup l ≠ none → isEnvL bd l = true ∧
+    ∀ a, f.cells[l]? ≠ some (some a)) ∧ UpLent bd f
 
-theorem EnvOk.nil {bd : Body} {f : Frame} (hc : f.copyEnvs = []) (hv : f.views = []) :
-    EnvOk bd f :=
-  ⟨hc, fun l h => by rw [hv] at h; exact absurd rfl h⟩
+theorem EnvOk.nil {bd : Body} {f : Frame} (hc : f.copyEnvs = []) (hv : f.views = [])
+    (hu : UpLent bd f) : EnvOk bd f :=
+  ⟨hc, fun l h => by rw [hv] at h; exact absurd rfl h, hu⟩
 
-/-- A change of the cells that gives no cell to a local with a view keeps `EnvOk`. -/
+/-- A change of the cells that gives no cell to a local with a view, and no new cell to
+an upvar local, keeps `EnvOk`. -/
 theorem EnvOk.cells {bd : Body} {f g : Frame} (h : EnvOk bd f) (hc : g.copyEnvs = f.copyEnvs)
     (hv : g.views = f.views)
     (hn : ∀ l a, g.cells[l]? = some (some a) → f.views.lookup l ≠ none →
-      f.cells[l]? = some (some a) ∨ isEnvL bd l = false) : EnvOk bd g := by
-  refine ⟨hc ▸ h.1, fun l hl => ?_⟩
+      f.cells[l]? = some (some a) ∨ isEnvL bd l = false)
+    (hup : ∀ l a, g.cells[l]? = some (some a) → upvarL bd l = true → f.cells[l]? = some (some a))
+    (hle : ∀ l ∈ f.lent, l ∈ g.lent) : EnvOk bd g := by
+  refine ⟨hc ▸ h.1, fun l hl => ?_, fun l a hu ha => hle l (h.2.2 l a hu (hup l a ha hu))⟩
   rw [hv] at hl
-  obtain ⟨he, hna⟩ := h.2 l hl
+  obtain ⟨he, hna⟩ := h.2.1 l hl
   refine ⟨he, fun a ha => ?_⟩
   rcases hn l a ha hl with h' | h'
   · exact hna a h'
@@ -667,11 +682,6 @@ def ScpsAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) : Prop :=
       s.heap[a]? = some (some (.scope sid)) ∧
       ∃ sc : Weft.Sem.ScopeRec, s.scopes[sid]? = some sc ∧ sc.owner = s.cur
 
-/-- Local `l` of body `bd` is an upvar local: its cell is a cell of the site. -/
-def upvarL (bd : Body) (l : LocalId) : Bool :=
-  match bd.locals[l]?.map (·.kind) with
-  | some (LocalKind.Upvar _) => true
-  | _ => false
 
 /-- The state `c` with no upvar local: an upvar local gets its cell from the site after
 the frame is made (`bindsFor`, M10). -/
@@ -847,7 +857,7 @@ theorem plain_of_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   ⟨by rw [h.noEnv.1]; rfl, by
     cases hv : f.views.lookup l with
     | none => rfl
-    | some _ => exact absurd hc ((h.noEnv.2 l (by rw [hv]; simp)).2 a), hc⟩
+    | some _ => exact absurd hc ((h.noEnv.2.1 l (by rw [hv]; simp)).2 a), hc⟩
 
 theorem topIs_storeCell (s : State) (f : Frame) (a : Addr) (x : Val) (ht : TopIs s f) :
     TopIs (storeCell s a x) f := ht
@@ -2045,7 +2055,7 @@ theorem addr_lt {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
 theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hi : l < i.size)
     (hfree : freeOf (targets tys bd) i l = true) (henv : isEnvL bd l = false)
-    (hcf : capFree tys bd i l = true) (hnl : l ∉ f.lent) :
+    (hcf : capFree tys bd i l = true) (hnl : l ∉ f.lent) (hu : upvarL bd l = false) :
     FrameInv tys bd (withTop (allocState s .moved) { f with cells := f.cells.set! l (some s.heap.size) })
       { f with cells := f.cells.set! l (some s.heap.size) } (c.run [.live l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := hinv.fsz ▸ hi
@@ -2057,7 +2067,13 @@ theorem live_inv_st (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       rw [cells_set _ _ _ _ hl] at ha'
       by_cases he : l = l'
       · subst he; exact .inr henv
-      · simp only [he, ↓reduceIte] at ha'; exact .inl ha'), ?_, ?_, ?_, ?_, ?_, ?_,
+      · simp only [he, ↓reduceIte] at ha'; exact .inl ha')
+    (fun l' a' ha' hu' => by
+      change (f.cells.set! l (some s.heap.size))[l']? = some (some a') at ha'
+      rw [cells_set _ _ _ _ hl] at ha'
+      by_cases he : l = l'
+      · subst he; rw [hu] at hu'; cases hu'
+      · simp only [he, ↓reduceIte] at ha'; exact ha') (fun _ h => h), ?_, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_live hinv.own hinv.top, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, lent_mono hinv.lent (TailSub.of_eq (by
       rw [tail_withTop']; simp [allocState])) rfl (fun j hj => by
@@ -2346,7 +2362,7 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   have hl : l < f.cells.size := hinv.fsz ▸ hi
   unfold Safe
   rw [run_live env bd s f l hinv.top hl]
-  exact ⟨_, live_inv_st tys bd s f c i l hinv hi hfree henv hcf (hinv.notLent hu)⟩
+  exact ⟨_, live_inv_st tys bd s f c i l hinv hi hfree henv hcf (hinv.notLent hu) hu⟩
 /-- The frame invariant after `Dead l`, from the state `D` where the machine dropped the
 cell `a` of `l` (`dropState`), or kept it (a kept cell, M7 part 2): `D` keeps each
 address that is not `a` and not a buffer of `a`. -/
@@ -2372,7 +2388,13 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       rw [cells_set _ _ _ _ hl] at ha'
       by_cases he : l = l'
       · simp [he] at ha'
-      · simp only [he, ↓reduceIte] at ha'; exact .inl ha'), ?_, ?_, ?_, ?_, ?_, ?_,
+      · simp only [he, ↓reduceIte] at ha'; exact .inl ha')
+    (fun l' a' ha' _ => by
+      change (f.cells.set! l none)[l']? = some (some a') at ha'
+      rw [cells_set _ _ _ _ hl] at ha'
+      by_cases he : l = l'
+      · simp [he] at ha'
+      · simp only [he, ↓reduceIte] at ha'; exact ha') (fun _ h => h), ?_, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], hDo, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     lent_mono hinv.lent (TailSub.of_eq (by rw [tail_withTop', hDf])) rfl (fun j hj => by
         have hne : l ≠ j := fun e => hinv.notLent hu (e ▸ hj)

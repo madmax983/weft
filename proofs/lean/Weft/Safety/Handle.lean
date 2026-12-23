@@ -380,7 +380,7 @@ theorem handled_entryBase {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body}
     EntryBase (envWith env hd.handled (noCaps cb)) hd.handled (noCaps cb) := by
   have hlt : hd.handled < env.prog.bodies.size := lt_of_getElem? hok.body
   refine ⟨?_, fun l hl => ?_, rfl, hok.kont, hok.isEnv _, fun l h => .inr (hok.foreign l h),
-    hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+    hok.ret, fun r hr => hok.reg r hr, hok.entry, hok.retUp⟩
   · simp [envWith, Array.set!_eq_setIfInBounds, hlt]
   · have : l ∈ cb.params.toList := hl
     rw [hok.params] at this; cases this
@@ -471,7 +471,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
   have hI : capL < (entryI (noCaps cb)).size := by rw [size_entryI]; exact hok.capLt
   have L := live_inv_st tys (noCaps cb) S G0 _ _ capL h1 hI
     (by simp [freeOf, entryI_noCaps_none hok]) (hok.isEnv capL)
-    (by simp [capFree, entryI_noCaps_none hok]) (by rw [← hG0]; simp [entryFrame])
+    (by simp [capFree, entryI_noCaps_none hok]) (by rw [← hG0]; simp [entryFrame]) hok.capUp
   have hcl : capL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! capL (some S.heap.size) } : Frame).cells[capL]? =
       some (some S.heap.size) := by

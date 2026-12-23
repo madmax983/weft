@@ -29,6 +29,22 @@ theorem lendCell_cells {f : Frame} {l : LocalId} {a : Addr} (hl : l < f.cells.si
   simp only [lendCell]
   rw [cells_set _ _ _ _ hl]
 
+/-- A lent cell for a local that is not an environment local keeps `EnvOk`. -/
+theorem EnvOk.lend {bd : Body} {f : Frame} {l : LocalId} {a : Addr} (h : EnvOk bd f)
+    (hl : l < f.cells.size) (henv : isEnvL bd l = false) : EnvOk bd (lendCell f l a) := by
+  refine ⟨h.1, fun l' hl' => ?_, fun l' a' hu ha => ?_⟩
+  · obtain ⟨he, hna⟩ := h.2.1 l' hl'
+    refine ⟨he, fun a'' ha'' => ?_⟩
+    rw [lendCell_cells hl] at ha''
+    by_cases e : l = l'
+    · subst e; rw [henv] at he; cases he
+    · simp only [e, ↓reduceIte] at ha''; exact hna a'' ha''
+  · rw [lendCell_cells hl] at ha
+    show l' ∈ l :: f.lent
+    by_cases e : l = l'
+    · subst e; exact List.mem_cons_self ..
+    · simp only [e, ↓reduceIte] at ha; exact List.mem_cons_of_mem _ (h.2.2 l' a' hu ha)
+
 /-- A lent cell for an upvar local `l` with no cell keeps the frame invariant. The cell
 `a` is a cell of a frame below, with a value of the kind of `l`. The
 other locals with a value are not references, receivers or function locals (the frame is
@@ -51,13 +67,9 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hH := heap_withTop s (lendCell f l a)
   have hK := kept_withTop s (lendCell f l a)
   have hkd := kindOf_depth hk
-  refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.cells rfl rfl (fun l' a' ha' _ => ?_), ?_, ?_,
+  refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.lend hl henv, ?_, ?_,
     ?_, ?_, ?_, by rw [hH, hK]; exact hinv.ksz, by simp [lendCell, size_run, hinv.fsz],
     by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [hC] at ha'
-    by_cases he : l = l'
-    · subst he; exact .inr henv
-    · simp only [he, ↓reduceIte] at ha'; exact .inl ha'
   · intro l' a' ha'
     rw [hC] at ha'
     rw [hH, hK]

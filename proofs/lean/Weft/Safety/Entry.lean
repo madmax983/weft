@@ -432,10 +432,13 @@ structure EntryBase (env : Env) (b : BodyId) (cb : Body) : Prop where
   ret : cb.ret < cb.locals.size
   reg : NoRegion env b
   entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
+  /-- The result local is not an upvar local. -/
+  retUp : upvarL cb cb.ret = false
 
 theorem EntryOk.base {env : Env} {b : BodyId} {cb : Body} (h : EntryOk env b cb) :
     EntryBase env b cb :=
-  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, fun l h' => .inl (h.foreign l h'), h.ret, h.reg, h.entry⟩
+  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, fun l h' => .inl (h.foreign l h'), h.ret, h.reg, h.entry,
+    h.noUp _⟩
 
 /-- The cells at the entry of a frame: the cells of the analysis, with no environment
 local. -/
@@ -661,7 +664,18 @@ theorem envOk_entry {env : Env} {b : BodyId} {cb : Body} (henv : HEnv)
     (P : Array (Option Addr) × State) (caps : Array Addr) (he : EntryBase env b cb)
     (hP : ∀ l a, P.1[l]? = some (some a) → l ∈ parsOf cb) (hr : cb.ret < P.1.size) :
     EnvOk cb (entryFrame b cb henv P caps) := by
-  refine ⟨rfl, fun l hl => ⟨envViews_env cb caps l hl, fun a ha => ?_⟩⟩
+  refine ⟨rfl, fun l hl => ⟨envViews_env cb caps l hl, fun a ha => ?_⟩, fun l a hu ha => ?_⟩
+  rotate_left
+  · exfalso
+    change (P.1.set! cb.ret (some P.2.heap.size))[l]? = some (some a) at ha
+    rw [cells_set _ _ _ _ hr] at ha
+    by_cases e : cb.ret = l
+    · subst e; rw [he.retUp] at hu; cases hu
+    · simp only [e, ↓reduceIte] at ha
+      obtain ⟨n, hn⟩ := parsOf_param (hP l a ha)
+      unfold upvarL at hu
+      rw [hn] at hu
+      cases hu
   have hel := envViews_env cb caps l hl
   change (P.1.set! cb.ret (some P.2.heap.size))[l]? = some (some a) at ha
   rw [cells_set _ _ _ _ hr] at ha

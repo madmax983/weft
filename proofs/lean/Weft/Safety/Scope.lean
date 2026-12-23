@@ -421,7 +421,7 @@ theorem scope_entryBase {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {sc
     EntryBase (envWith env sd.body (noPars cb)) sd.body (noPars cb) := by
   have hlt : sd.body < env.prog.bodies.size := lt_of_getElem? hok.body
   refine ⟨?_, fun l hl => by simp [noPars] at hl, hok.caps, hok.kont, hok.isEnv _,
-    fun l h => ?_, hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+    fun l h => ?_, hok.ret, fun r hr => hok.reg r hr, hok.entry, hok.retUp⟩
   · simp [envWith, Array.set!_eq_setIfInBounds, hlt]
   · exact .inr (hok.foreign l h)
 
@@ -494,6 +494,7 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
   have L := live_inv_st tys (noPars cb) S G0 _ _ scL h1 hI
     (by simp [freeOf, entryI_noPars_none hok]) (hok.isEnv scL)
     (by simp [capFree, entryI_noPars_none hok]) (by rw [← hG0]; simp [entryFrame])
+    (by unfold upvarL; first | rw [hok.scK] | simp [noPars, hok.scK])
   have hcl : scL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! scL (some S.heap.size) } : Frame).cells[scL]? =
       some (some S.heap.size) := by

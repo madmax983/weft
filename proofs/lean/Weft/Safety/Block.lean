@@ -48,7 +48,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
     (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq) :
     FrameInv tys bd s' g c i := by
-  refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
+  refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha))
+    (fun l a ha _ => by rw [← hc]; exact ha) (fun l hl => by rw [hle]; exact hl), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk hcp (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha hct))
       (by apply linsUp_of_eq; rw [hli]),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),

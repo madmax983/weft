@@ -240,7 +240,7 @@ theorem clause_entryBase {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : 
     (hok : ClauseOk env tys b cb kl) : EntryBase (envWith env b (noKont cb)) b (noKont cb) := by
   have hlt : b < env.prog.bodies.size := lt_of_getElem? hok.body
   refine ⟨?_, fun l hl => .inl (hok.par l hl), hok.caps, rfl, hok.isEnv _,
-    fun l h => .inr (hok.foreign l h), hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+    fun l h => .inr (hok.foreign l h), hok.ret, fun r hr => hok.reg r hr, hok.entry, hok.retUp⟩
   simp [envWith, Array.set!_eq_setIfInBounds, hlt]
 
 /-- `argCells` does not read the frames. -/
@@ -349,7 +349,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     rw [← hS, ← hG0]; simp only [callState, hw]; rfl
   have hI : kl < (entryI (noKont cb)).size := by rw [size_entryI]; exact hok.klLt
   have L := live_inv_st tys (noKont cb) S G0 _ _ kl h1 hI hok.free
-    (hok.isEnv kl) hok.capf (by rw [← hG0]; simp [entryFrame])
+    (hok.isEnv kl) hok.capf (by rw [← hG0]; simp [entryFrame]) hok.klUp
   have hcl : kl < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! kl (some S.heap.size) } : Frame).cells[kl]? =
       some (some S.heap.size) := by
