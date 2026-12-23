@@ -206,12 +206,15 @@ pub fn prune(facts: &mut FnFacts) {
     let mut flow = vec![false; n];
     for (i, info) in facts.vars.iter().enumerate() {
         let v = VarId(u32::try_from(i).unwrap_or(u32::MAX));
-        let once = info.once || info.immovable;
-        linear[i] = info.linear;
-        multi[i] = info.linear || once;
-        ends[i] = info.linear || owned.contains(&v);
-        flow[i] =
-            info.linear || once || points.contains(&v) || moved.contains(&v) || unset.contains(&v);
+        let once = info.flags.once || info.flags.immovable;
+        linear[i] = info.flags.linear;
+        multi[i] = info.flags.linear || once;
+        ends[i] = info.flags.linear || owned.contains(&v);
+        flow[i] = info.flags.linear
+            || once
+            || points.contains(&v)
+            || moved.contains(&v)
+            || unset.contains(&v);
     }
     // A variable that is not in the table keeps its rows.
     let test = |flags: &[bool], v: VarId| flags.get(v.index()).copied().unwrap_or(true);
@@ -255,7 +258,7 @@ fn share_new_values(facts: &mut FnFacts) -> bool {
     // The variables that each node of one successor gives a new value and
     // nothing else that a rule reads: not `linear` (`live_linear`,
     // `overwritten`).
-    let plain = |v: VarId| facts.vars.get(v.index()).is_some_and(|i| !i.linear);
+    let plain = |v: VarId| facts.vars.get(v.index()).is_some_and(|i| !i.flags.linear);
     let mut sets: Vec<Vec<VarId>> = vec![Vec::new(); n];
     for &(v, x) in &facts.rebound_at {
         let i = x.index();
@@ -415,6 +418,7 @@ fn named_places(facts: &mut FnFacts, f: &mut dyn FnMut(&mut PlaceId)) {
         owner,
         moved_part,
         rest_linear: _,
+        renews_at: _,
         releases_at,
         may_abort: _,
         multi_at: _,
@@ -624,6 +628,7 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         owner: _,
         moved_part,
         rest_linear,
+        renews_at,
         releases_at,
         may_abort,
         multi_at,
@@ -686,6 +691,7 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         unset_at,
         unwound_at,
         rest_linear,
+        renews_at,
         spared_at,
     ] {
         out.extend(rel.iter().map(|x| x.1));
