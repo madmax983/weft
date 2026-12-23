@@ -630,11 +630,16 @@ fn mixed_cases() -> Vec<Case> {
 
 /// The callees of [`multi_cases`]: `mone` or `mtwo` (`c`), and `mone`
 /// and then `mtwo` after each resume, directly or through one more call.
-const MULTI_CALLEES: [(&str, &str); 4] = [
+/// The cases `direct` and `directafter` perform in the handled body itself:
+/// the perform of `mtwo` (a `once` operation) is not a `multi` point
+/// (`performs_once_at`).
+const MULTI_CALLEES: [(&str, &str); 6] = [
     ("either", "workm(c)"),
     ("either2", "workm2(c)"),
     ("after", "workma()"),
     ("after2", "workma2()"),
+    ("direct", "if c { if mone() { print(1) } } else { mtwo() }"),
+    ("directafter", "if mone() { mtwo() }"),
 ];
 
 /// The functions of [`multi_cases`]: an effect with a `multi` operation.
