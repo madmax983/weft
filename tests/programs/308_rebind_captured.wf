@@ -1,0 +1,60 @@
+// A closure body or a clause body that reads a captured reference and then
+// gives it a new value. The first read in the body reads the value of the
+// maker. Before, the mirror of the body did not bind the reference at the
+// entry of the body, because a node of the body binds it. The check of the
+// embedding then found an `Unbound` error, and the proof coverage gave a
+// disagreement where the checker was correct.
+fn once<T>(f: fn() -> T) -> T { f() }
+fn twice(f: fn()) { f(); f() }
+effect Log { fn log(msg: i32) }
+fn work() / Log { log(1) }
+
+fn through_a_param() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let r = once(|| { let q = s; s = &z[0]; q })
+    print(r)
+}
+
+fn directly() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let c = || { let q = s; s = &z[0]; q }
+    let r = c()
+    print(r)
+}
+
+fn through_a_local() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let f = || { let q = s; s = &z[0]; q }
+    let r = once(f)
+    print(r)
+}
+
+fn two_runs() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    twice(|| { let q = s; s = &z[0]; print(q) })
+}
+
+fn in_a_clause() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    handle Log { fn log(msg) { print(s); s = &z[0]; resume(()) } }
+    in work()
+    print(s)
+}
+
+fn main() {
+    through_a_param()
+    directly()
+    through_a_local()
+    two_runs()
+    in_a_clause()
+}
