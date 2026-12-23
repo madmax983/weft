@@ -235,11 +235,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨⟨⟨r', ⟨W0, hA, hFU⟩, hks⟩, hst⟩, hos⟩ :=
     abort_ok hP htm.1 hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft p .cancelled hac
   have hW0 : W0 = (SFrame.code { f with pending := p } :: ws) ++ [] := by
-    rcases hA with ⟨fs0, ab0, pre0, hA, -, -, rfl⟩ | ⟨g0, fs0, hA, -⟩ | ⟨g0, fs0, ab0, hA, -⟩
-    · simp only [abortedState, List.cons.injEq, SFrame.unwind.injEq] at hA
-      rw [← hA.1.1]
-    · simp [abortedState] at hA
-    · simp [abortedState] at hA
+    exact hA.base rfl
   rw [hW0] at hFU
   have hcm1 : Calm s s1 := hft.2.2.2.1
   generalize hS' : ({ { s1 with frames := .code { f with pending := p } :: ws } with
@@ -442,7 +438,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
   have hA : ∀ msg, ((UnwF env (A msg) ∧ AllAbort env tys B) ∧ Still s (A msg)) ∧
       OthersStep s (A msg) := by
     intro msg
-    refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], false, rfl, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
+    refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
         Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _⟩, ?_⟩
     · rw [List.append_nil]
@@ -583,17 +579,13 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   obtain ⟨v', g', fs', pre, hfr, hgch⟩ := he
   obtain ⟨W, hA, hFU⟩ := hU
-  rcases hA with ⟨fs0, ab0, pre', hfr', -, -, rfl⟩ | ⟨g2, fs2, hfr', -⟩ | ⟨g2, fs2, ab2, hfr', -, hC2, -⟩
-  rotate_left
-  · rw [hfr] at hfr'; cases hfr'
-  · rw [hfr] at hfr'
-    have e := (List.cons.inj (List.cons.inj hfr').2).1
-    cases e
-    have e2 := hC2.1
-    rw [hgch] at e2; cases e2
-  rw [hfr] at hfr'
-  simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr'
-  obtain ⟨⟨rfl, -, ⟨⟩, rfl, -⟩, ⟨⟩, rfl⟩ := hfr'
+  obtain ⟨e1, e2, e3, -⟩ := unwAt_end hA hfr (.inr fun g0 ys e => by
+    have e' := (List.cons.inj e).1
+    cases e'; exact hgch)
+  subst e1
+  obtain ⟨e4, rfl⟩ := List.cons.inj e2
+  cases e4
+  cases e3
   have hFU' : FramesU env s (.code g :: fs') := by simpa using hFU
   have hmain : Safe (deliver env v >>= fun _ => (get >>= fun st =>
       if (st.flow != Flow.done) = true then (checkInterrupt >>= fun _ => pure ()) else pure ()) :

@@ -169,7 +169,9 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
   | .Mention p, hst =>
     simp only [stmtFrag, Bool.and_eq_true] at hst
     unfold Safe; rw [(run_noop env hinv p hst.1 hst.2).1]; exact foot_refl f s
-  | .Bounds _ _, hst => cases hst
+  | .Bounds p o, hst =>
+    exact safe_mono _ s _ _ (bounds_safe env hinv p o hst) fun _ s' hs' => by
+      subst hs'; exact foot_refl f _
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (printV_safe env htys hinv hvw ops hst) fun _ s' ⟨o, hs'⟩ => by
@@ -278,7 +280,12 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     have : g = f := topIs_unique hg hinv.top
     subst this
     exact fun l a h => Or.inl ⟨l, h, id⟩
-  | .Bounds _ _, hst => cases hst
+  | .Bounds p o, hst =>
+    refine safe_mono _ s _ _ (bounds_safe env hinv p o hst) fun _ s' hs' g hg => ?_
+    subst hs'
+    have : g = f := topIs_unique hg hinv.top
+    subst this
+    exact fun l a h => Or.inl ⟨l, h, id⟩
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (printV_safe env htys hinv hvw ops hst) fun _ s' ⟨o, hs'⟩ g hg => by

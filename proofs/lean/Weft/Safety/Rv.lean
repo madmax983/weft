@@ -20,8 +20,9 @@ def _root_.Weft.IR.BinOp.arith : BinOp → Bool
 /-- The shape of a place of the fragment in init state `i`: a local with a value, then
 `Field` and `Variant` steps; a local of an owning shape with a value, then steps to a
 part of a flat shape (M6 part 6: a copy of a part with a `Vec` would copy its buffer);
-or (stage M6) a reference local with a value, a dereference, then `Field` and
-`Variant` steps. -/
+(stage M6) a reference local with a value, a dereference, then `Field` and `Variant`
+steps; or (stage O4) the same with a reference to a heavy shape, whose targets have a
+value, to a part of a flat shape. -/
 def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
   if i.has p.local then
     match kindOf tys bd p.local with
@@ -35,6 +36,15 @@ def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
       | none =>
         match refKindOf tys bd p.local, p.proj.toList with
         | some k0, .Deref .Ref :: rest => projKind (.ty k0) rest
+        | none, .Deref .Ref :: rest =>
+          match vrefOf tys bd p.local with
+          | some k0 =>
+            if ((targets tys bd).getD p.local []).all i.has then
+              match projKind (.ty k0) rest with
+              | some k => if k.flat then some k else none
+              | none => none
+            else none
+          | none => none
         | _, _ => none
   else none
 
@@ -92,6 +102,14 @@ def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
     | some (.enm ..) | some .bool | some .int => some .int
     | _ => none
   | .Concat ops => if ops.toList.all (showOk tys bd i) then some .str else none
+  -- The length of a `Vec` in a value of a heavy shape (stage O6).
+  | .Len p =>
+    match heavyPlace tys bd i (elemsPlace p) with
+    | some (.vec _) => some .int
+    | _ => none
+  -- The iterator of a range of integers (stage O6).
+  | .Iter (.Range x y) =>
+    if opKind tys bd i x = some .int ∧ opKind tys bd i y = some .int then some .rng else none
   | _ => none
 
 theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -132,6 +150,30 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
           obtain ⟨x, hx, hxk⟩ := valOk_path qs kr k0 w hwk hpk
           exact readOperand_deref s f l a b qs w x hinv.top (plain_of_inv hinv ha) hv hw hx proj
             rest hps k0 k hxk h
+        · rename_i rest hr hps
+          split at h
+          · rename_i k0 hvr
+            split at h
+            · rename_i ht
+              have ht' := List.all_eq_true.mp ht
+              split at h
+              · rename_i k1 hpk
+                split at h
+                · cases h
+                  obtain ⟨a, v, ha, hv, hra⟩ := hinv.vrefs l hi (by simp [hvr])
+                  obtain ⟨b, qs, rfl, w, hw, -, kr, -, hwk, hph⟩ : ∃ (b : Addr) (qs : List Nat),
+                      v = .ref ⟨b, qs⟩ ∧ VecIn s b qs k0 := by
+                    rcases hra with ⟨k', x, b, qs, hk', hxt, hxe, rfl, hxc⟩ |
+                      ⟨k', b, qs, hk', rfl, hin, -⟩ <;> rw [hvr] at hk' <;> cases hk'
+                    · exact ⟨b, qs, rfl, (vecIn_target hinv hxe (vrefOf_heavy hvr) (ht' x hxt) hxc).2⟩
+                    · exact ⟨b, qs, rfl, hin⟩
+                  obtain ⟨x, hx, hxk⟩ := valOk_heavyPath qs kr k0 w hwk hph
+                  exact readOperand_deref s f l a b qs w x hinv.top (plain_of_inv hinv ha) hv hw hx
+                    proj rest hps k0 k hxk hpk
+                · cases h
+              · cases h
+            · cases h
+          · cases h
         · cases h
       | some k0 =>
         rw [hk0] at h
@@ -300,6 +342,7 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
                     (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
+      | Iter _ => simp only [ht] at h; split at h <;> cases h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
 /-- A type with the shape of an enum is a definition of the table. -/
@@ -348,6 +391,7 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
                 · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
                     (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
+      | Iter _ => simp only [ht] at h; split at h <;> cases h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
 /-- An rvalue of the fragment has no UB, keeps the state and gives a value of its
@@ -509,8 +553,35 @@ theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         subst hs1
         exact safe_pure _ _ _ ⟨rfl, trivial⟩
     · cases h
-  | .Iter _, h => cases h
-  | .Len _, h => cases h
+  | .Iter (.Range x y), h =>
+    simp only [rvKind] at h
+    split at h
+    · rename_i hxy
+      cases h
+      simp only [evalRvalue]
+      refine safe_bind _ _ s _ _ (opKind_safe hinv x .int hxy.1) ?_
+      rintro a s1 ⟨hs1, ha⟩
+      rw [hs1]
+      obtain ⟨m, rfl⟩ := valOk_int.mp ha
+      refine safe_bind _ _ s _ (fun r s' => s' = s ∧ r = m) ⟨rfl, rfl⟩ ?_
+      rintro _ s2 ⟨hs2, rfl⟩
+      rw [hs2]
+      refine safe_bind _ _ s _ _ (opKind_safe hinv y .int hxy.2) ?_
+      rintro b s3 ⟨hs3, hb⟩
+      rw [hs3]
+      obtain ⟨n, rfl⟩ := valOk_int.mp hb
+      exact ⟨rfl, trivial⟩
+    · cases h
+  | .Iter (.Elems _), h => cases h
+  | .Len p, h =>
+    simp only [rvKind] at h
+    split at h <;> cases h
+    rename_i e hp
+    refine (safe_congr _ ((evalPlace (elemsPlace p) >>= load >>= elemsOf) >>= fun r =>
+      pure (Val.int (r.2.2 - r.2.1))) s _ (by simp only [evalRvalue, bind_assoc]; rfl)).mpr ?_
+    refine safe_bind _ _ s _ _ (elems_safe hinv _ e hp) ?_
+    rintro r s' ⟨hs, -⟩
+    exact safe_pure _ _ _ ⟨hs, trivial⟩
   | .ClosureIs _ _, h => cases h
 
 end Weft.Safety
