@@ -2,7 +2,7 @@
 // result points into the places that the value gives back, also when the callee
 // gives it back again, stores it behind a reference or reads a reference
 // behind it. Before, the checker lost these places (the program read a freed
-// cell).
+// cell). A callee that drops the result does not give it back.
 struct G<T> { x: T }
 fn mk_g<T>(x: T) -> G<T> { G { x: x } }
 fn call0<T>(f: fn() -> T) -> T { f() }
@@ -15,6 +15,19 @@ fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
 fn rec<T>(x: T, n: u64) -> T { if n > 0 { rec(x, n - 1) } else { x } }
 fn fill1<T>(v: &Vec<T>, x: T) / mut(v) { v.push(x) }
 fn give(v: Vec<u64>) { }
+fn by_id<T>(f: fn() -> T, x: T) -> T { id(f()) }
+fn by_callee<T>(f: fn() -> T, x: T) -> T { call0(f) }
+fn by_closure<T>(f: fn() -> T, x: T) -> T { let g = || f(); g() }
+fn by_list<T>(f: fn() -> T, x: T) -> T { let b = [f()]; b[0] }
+fn by_capture<T>(f: fn() -> T, x: T) -> T {
+    let y = x
+    let g = || { y = f() }
+    g()
+    y
+}
+fn drops_it<T>(f: fn() -> T, x: T) -> T { f(); x }
+fn drops_a_callee<T>(f: fn() -> T, x: T) -> T { call0(f); id(x) }
+fn id<T>(x: T) -> T { x }
 
 fn closure_gives_it_back() {
     let v = [1, 2]
@@ -248,6 +261,56 @@ fn closure_that_reads_a_moved_vector() {
     x9()   //~ W0302
 }
 
+fn generic_function_gives_it_back_by_id() {
+    let k = 4
+    let v = [1, 2]
+    let y = by_id(|| &v[0], &k)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn generic_function_gives_it_back_by_callee() {
+    let k = 4
+    let v = [1, 2]
+    let y = by_callee(|| &v[0], &k)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn generic_function_gives_it_back_by_closure() {
+    let k = 4
+    let v = [1, 2]
+    let y = by_closure(|| &v[0], &k)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn generic_function_gives_it_back_by_list() {
+    let k = 4
+    let v = [1, 2]
+    let y = by_list(|| &v[0], &k)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn generic_function_gives_it_back_by_capture() {
+    let k = 4
+    let v = [1, 2]
+    let y = by_capture(|| &v[0], &k)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn generic_function_drops_it() {
+    let k = 4
+    let v = [1, 2]
+    let y = drops_it(|| &v[0], &k)
+    let z = drops_a_callee(|| &v[0], &k)
+    v.push(9)
+    print(y)
+    print(z)
+}
+
 fn two_uses_of_the_result() {
     let v = [1, 2]
     let w = &v
@@ -278,6 +341,7 @@ fn object_with_a_closure() {
 }
 
 fn main() {
+    generic_function_drops_it()
     two_uses_of_the_result()
     run_before_the_change()
     object_with_a_closure()

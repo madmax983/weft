@@ -99,6 +99,13 @@ fn a_generic_body_that_holds_a_linear_type_argument_is_w0602_at_the_call() {
     check("holds.wf");
 }
 
+/// A result of a function value of a caller that a task of a generic body
+/// gives back.
+#[test]
+fn a_task_of_a_generic_body_gives_back_the_result_of_a_value() {
+    check("task_gives_result.wf");
+}
+
 /// RR9, V081: the checks of a generic item as a value.
 #[test]
 fn a_generic_item_as_a_value_gets_the_checks_of_a_call() {

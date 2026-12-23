@@ -236,6 +236,7 @@ pub fn summarize(
         changed.ret_places = places;
         changed.ret_linear = ret_linear(ir, tys, fv.returns, entry);
     }
+    changed.ret_given = ret_given(ir, facts, roots, fv.returns, entry);
     // The values that the body puts into the heap slots of interface places
     // (stage F13): the closures there have their effects in the row too.
     for (into, (fns, places, caps)) in
@@ -1828,6 +1829,28 @@ pub fn ret_linear(
             .any(|st| st.value((body, b.ret), &[]).flat().linear)
 }
 
+/// True if `_0` of body `body` can hold what a value that the body runs gives
+/// back (`Ret::given`): a reference of `_0` at a `Return` state of `returns`
+/// points to a place that does not come from a parameter.
+fn ret_given(
+    ir: &weft_ir::Program,
+    facts: &FnFacts,
+    roots: &Roots,
+    returns: &[super::State],
+    body: BodyId,
+) -> bool {
+    let Some(b) = ir.body(body) else {
+        return true;
+    };
+    returns.iter().any(|st| {
+        let v = st.value((body, b.ret), &[]).flat();
+        v.refs.iter().any(|q| {
+            let role = facts.places.get(q.index()).and_then(|i| roots.role(i.root));
+            !matches!(role, Some(Role::Param(..) | Role::Held(..)))
+        })
+    })
+}
+
 /// The interface places that the references of each capture of each closure
 /// of a result point into ([`ret_fns_of`]).
 type CapPlaces = BTreeMap<(weft_ir::ClosureId, u32), std::collections::BTreeSet<IPlace>>;
@@ -2516,11 +2539,18 @@ pub fn closure(
     out.moves = moved_captures(b, decl);
     out.rebinds = rebound_captures(b, decl);
     out.late_muts = late_muts(facts, &out.rebinds, fv.rebind_nodes, &place);
-    // The values that the body puts into interface places, and the result.
+    // The values that the body puts into interface places, and the result. A
+    // result of a value of the interface has no place of its own (`|| f()`
+    // with `f: fn() -> T`).
+    let value_place = |r: PlaceId, frame: bool| -> Option<IPlace> {
+        let root = facts.places.get(r.index()).map(|i| i.root);
+        if root.is_some_and(|x| matches!(roots.role(x), Some(Role::Gret(..)))) {
+            return Some(IPlace::root(IRoot::Given));
+        }
+        closure_place(ir, facts, roots, body, r, frame).map(|x| x.0)
+    };
     let refs_of = |ps: &mut dyn Iterator<Item = PlaceId>| -> Vec<IPlace> {
-        let mut v: Vec<IPlace> = ps
-            .filter_map(|r| closure_place(ir, facts, roots, body, r, true).map(|x| x.0))
-            .collect();
+        let mut v: Vec<IPlace> = ps.filter_map(|r| value_place(r, true)).collect();
         v.sort();
         v.dedup();
         v
@@ -2555,9 +2585,7 @@ pub fn closure(
         }
         let r = st.value((body, b.ret), &[]).flat();
         for x in r.refs {
-            if let Some((ip, _)) = closure_place(ir, facts, roots, body, x, false) {
-                ret.insert(ip);
-            }
+            ret.extend(value_place(x, false));
         }
     }
     let iface = |q: PlaceId| closure_place(ir, facts, roots, body, q, false).map(|x| x.0);

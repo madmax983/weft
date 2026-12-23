@@ -581,8 +581,12 @@ pub fn place_value(
             }
         }
     }
-    if props.holds_refs {
+    // A value of a type parameter can be a result of a function value of the
+    // interface (`let b = [f()]; b[0]` with `f: fn() -> T`): only its places
+    // are of interest there.
+    if props.holds_refs || props.generic {
         let a = alpha(cx, body, st, place)?;
+        let mut held = Vec::new();
         let field = match place.proj.split_last() {
             Some((Proj::Field(f), base)) => {
                 let base = Place {
@@ -597,12 +601,24 @@ pub fn place_value(
             _ => None,
         };
         for &at in &a.places {
-            v.refs
-                .extend(held_at(cx.p, st, cx.facts, cx.roots, at, field)?);
+            held.extend(held_at(cx.p, st, cx.facts, cx.roots, at, field)?);
         }
-        v.refs.extend(handles_held(cx, st, &a.handles)?);
+        held.extend(handles_held(cx, st, &a.handles)?);
+        if !props.holds_refs {
+            held.retain(|&q| is_result(cx, q));
+        }
+        v.refs.extend(held);
     }
     Ok(Tree::leaf(v))
+}
+
+/// True if place `q` is a result of a function value of the interface
+/// ([`Role::Gret`]).
+pub(crate) fn is_result(cx: &Cx<'_>, q: PlaceId) -> bool {
+    cx.facts
+        .places
+        .get(q.index())
+        .is_some_and(|i| matches!(cx.roots.role(i.root), Some(Role::Gret(..))))
 }
 
 /// What the `rc` objects of the handle places `handles` hold, as far as the
@@ -686,7 +702,7 @@ fn copy_env_value(
             v.fns.insert(FnVal::Unknown);
         }
     }
-    if props.holds_refs || fns_ty {
+    if props.holds_refs || fns_ty || props.generic {
         v.refs = whole.refs;
     }
     // A `Kept` capture whose variable is a variable of the frame of the
@@ -720,7 +736,7 @@ fn copy_env_value_of(
 ) -> Result<Option<Tree>, AlphaError> {
     let props = ir_props(cx.tys, t);
     let mut v = AbsVal::of_type(props.linear);
-    if props.holds_refs || fns_ty {
+    if props.holds_refs || fns_ty || props.generic {
         v.refs.clone_from(&whole.refs);
     }
     // The closures that the value can be in this state (plan stage R0z Z3,
@@ -856,10 +872,14 @@ pub fn next_value(
     dest: &Place,
 ) -> Result<Tree, AlphaError> {
     let t = place_ty(cx, body, dest)?;
-    if !ir_props(cx.tys, t).holds_refs {
+    let props = ir_props(cx.tys, t);
+    if !props.holds_refs && !props.generic {
         return Ok(Tree::leaf(AbsVal::plain()));
     }
-    let it = place_value(cx, body, st, iter)?.flat();
+    let mut it = place_value(cx, body, st, iter)?.flat();
+    if !props.holds_refs {
+        it.refs.retain(|&q| is_result(cx, q));
+    }
     let mut v = AbsVal::refs(it.refs);
     v.uniq = it.uniq;
     Ok(Tree::leaf(v))
@@ -7228,7 +7248,8 @@ fn apply_runs(
             // What `g` gives back to the callee (`Sigma::gives`).
             if let Some(a) = own.and_then(|(k, _)| apps.out.get(k)) {
                 let (sum, sg) = (a.summary.clone(), a.sigma.clone());
-                let at = super::apply::ret_places(cx, &sum, &sg)?;
+                let mut at = super::apply::ret_places(cx, &sum, &sg)?;
+                at.extend(sg.result);
                 let behind = super::apply::held_closure(cx, r.st, &at);
                 for (at, held) in [(at, false), (behind, true)] {
                     back.gives.extend(at.into_iter().map(|place| Give {
@@ -7920,6 +7941,18 @@ pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)
     }
 }
 
+/// The place of a result of type `t` of a run of value `fv` with key `g`, in
+/// the facts of body `body` ([`Role::Gret`]).
+fn result_place(cx: &mut Cx<'_>, body: BodyId, fv: &FnVal, g: (u32, bool), t: TyId) -> PlaceId {
+    let name = match fv {
+        FnVal::Param(i) => format!("a result of `{}`", param_name(cx.p, body, *i)),
+        _ => "a result of a capture".to_string(),
+    };
+    let generic = !ir_props(cx.tys, t).holds_refs;
+    let root = cx.roots.gret(cx.facts, g, &name, (generic, t));
+    cx.facts.wildcard(root)
+}
+
 /// [`apply_value`] with no seal of the apps (plan stage R0z O97B).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_value_at(
@@ -8064,19 +8097,21 @@ fn apply_value_at(
                     // fact generator finds where the body holds it across
                     // code of a caller (`factgen::gret`).
                     if let (Some(g), true) = (gret_key(cx.tys, fv, t), depth == 0) {
-                        let name = match fv {
-                            FnVal::Param(i) => {
-                                format!("a result of `{}`", param_name(p, r.body, *i))
-                            }
-                            _ => "a result of a capture".to_string(),
-                        };
-                        let generic = !refs;
-                        let root = cx.roots.gret(cx.facts, g, &name, (generic, t));
-                        v.top.refs.insert(cx.facts.wildcard(root));
+                        v.top.refs.insert(result_place(cx, r.body, fv, g, t));
                     }
                     Some(v)
                 }
-                None => None,
+                None => {
+                    // A callee runs the value and can give the result back
+                    // (`call0(f)`). A value of a type parameter has no other
+                    // place there.
+                    if !ir_props(cx.tys, fn_ret).holds_refs {
+                        if let Some(g) = gret_key(cx.tys, fv, fn_ret) {
+                            sigma.result = Some(result_place(cx, r.body, fv, g, fn_ret));
+                        }
+                    }
+                    None
+                }
             };
             let run = match (fv, given) {
                 (

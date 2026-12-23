@@ -63,6 +63,11 @@ pub enum IRoot {
     Frame,
     /// A place of a caller.
     Caller,
+    /// In a value that a closure body gives back or stores: a result of a
+    /// value of the interface, with a type parameter as its type (`|| f()`
+    /// with `f: fn() -> T`). It names no place: the run node knows what the
+    /// value gives back (`apply::Sigma::gives`).
+    Given,
     /// The `rc` group of a type definition.
     Group(AdtId),
 }
@@ -405,6 +410,10 @@ pub struct Ret {
     /// hold a reference. A one-place result (`&T` or `Option<&T>`) gets a
     /// one-place instance of each wildcard place (ADR 0003).
     pub flows: Vec<IPlace>,
+    /// The result can be (or hold) the result of a value that the body runs.
+    /// `flows` comes from the types: `fn f<T>(g: fn() -> &u64, x: T) -> T {
+    /// g(); x }` never gives back what `g` gives.
+    pub given: bool,
     /// The function values that the result can be (stage F12). The places
     /// that their environments point into are in `places`.
     pub fns: Vec<RetFn>,

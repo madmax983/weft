@@ -142,6 +142,10 @@ pub struct Sigma {
     pub gives: Vec<Give>,
     /// The type of the result of the run, if the node knows it.
     pub ret_ty: Option<TyId>,
+    /// For code of a caller that a callee runs, with a result of a type
+    /// parameter: the place of the result (`Role::Gret`). The result of the
+    /// run node can be this value (`fn call0<T>(f: fn() -> T) -> T { f() }`).
+    pub result: Option<PlaceId>,
     /// For code of a caller: the places that the values that it gets give
     /// back (issue #156). The code lends them, as it lends the places that
     /// it gets.
@@ -1215,6 +1219,7 @@ fn places(
             v.extend(cx.hx.back.get(&s.inst).into_iter().flatten().copied());
             v
         }
+        IRoot::Given => Vec::new(),
         IRoot::Capture(k) => get(&s.captures, k),
         IRoot::CaptureHeld(k) => get(&s.cap_helds, k),
         IRoot::CaptureDeep(k) => get(&s.cap_deeps, k),
@@ -1370,11 +1375,17 @@ pub fn ret_value(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: TyId) -> Result
         .extend(sum.ret.tasks.iter().map(|&s| weft_ir::SpawnId(s)));
     let mut flows = std::collections::BTreeSet::new();
     // A function value can hold references in its environment (stage F12).
-    if props.holds_refs || crate::props::ir_has_fns(cx.tys, ret) {
+    // A value of a type parameter can be a result of a function value of the
+    // interface (`id(f())` with `f: fn() -> T`): only that is of interest.
+    let refs = props.holds_refs || crate::props::ir_has_fns(cx.tys, ret);
+    if refs || props.generic {
         let one = !s.cyclic && one_result(cx.tys, ret);
         for p in &sum.ret.flows {
             flows.extend(places(cx, s, p, Base::Values(one))?);
         }
+    }
+    if !refs {
+        flows.retain(|&q| super::transfer::is_result(cx, q));
     }
     if sum.ret.parts.is_empty() {
         top.refs.extend(flows);
@@ -1456,15 +1467,17 @@ pub fn ret_places(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma) -> Result<Vec<Place
 ///
 /// The result of a value that the callee runs is such a place.
 pub fn from_caller<'p>(ps: impl IntoIterator<Item = &'p IPlace>) -> bool {
-    ps.into_iter().any(|p| p.root == IRoot::Caller)
+    ps.into_iter()
+        .any(|p| matches!(p.root, IRoot::Caller | IRoot::Given))
 }
 
 /// True if the result of `sum` can be the result of a value that the callee
-/// runs: it points into a place of a caller, or it has a type parameter and
-/// flows from the arguments (`fn call0<T>(f: fn() -> T) -> T { f() }`).
+/// runs: it points into a place of a caller, or it has a type parameter,
+/// flows from the arguments, and the body gives back what a value gives
+/// (`fn call0<T>(f: fn() -> T) -> T { f() }`, `Ret::given`).
 fn gives_back(sum: &Summary) -> bool {
     let parts = sum.ret.parts.iter().flat_map(|(_, ps, _)| ps);
-    !sum.ret.flows.is_empty() || from_caller(sum.ret.places.iter().chain(parts))
+    (sum.ret.given && !sum.ret.flows.is_empty()) || from_caller(sum.ret.places.iter().chain(parts))
 }
 
 /// The places that stand for a place of a caller that a value of the run
@@ -1497,7 +1510,7 @@ pub fn add_gives(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: &mut Tree) {
         return;
     }
     let more = with_gives(cx, s, s.ret_ty);
-    let flows = !sum.ret.flows.is_empty();
+    let flows = sum.ret.given && !sum.ret.flows.is_empty();
     if flows || from_caller(&sum.ret.places) {
         ret.top.refs.extend(more.iter().copied());
     }
