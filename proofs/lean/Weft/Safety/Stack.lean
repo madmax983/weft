@@ -6220,8 +6220,8 @@ theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} (hk : ¬ ClauseD
     (h : ClauseDone s j) : ClauseDone (resumeState s k r) j := by
   by_cases e : j = k
   · subst e; exact absurd h hk
-  · obtain ⟨r0, hr0, h1, h2, h3⟩ := h
-    refine ⟨r0, ?_, h1, h2, h3⟩
+  · obtain ⟨r0, hr0, h1, h2⟩ := h
+    refine ⟨r0, ?_, h1, h2⟩
     rw [resumeState_conts]
     simp [e, hr0]
 
@@ -6512,8 +6512,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun h => h.of_eq hrt3)
   -- The clause frame waits at the `resume` for the handled body.
   have hcdk : ClauseDone s3 k' := by
-    refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp, rfl,
-      hr2.trans hrm⟩
+    refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp, rfl⟩
     rw [← hS3, resumeState_conts]
     have hlt3 : k' < ({ s1 with frames := .code f1 :: ws } : State).conts.size :=
       lt_of_getElem? hk''

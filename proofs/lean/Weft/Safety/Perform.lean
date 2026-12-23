@@ -872,9 +872,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRc, Array.size_push, _hcm1.conts.size]; exact Nat.le_succ _
     have hcdR : ∀ j, ClauseDone s j → ClauseDone R j := by
       intro j hj
-      obtain ⟨r0, hr0, h1, h2, h3⟩ := hj.keep _hcm1.conts
+      obtain ⟨r0, hr0, h1, h2⟩ := hj.keep _hcm1.conts
       have hlt' : j < s1.conts.size := lt_of_getElem? hr0
-      refine ⟨r0, ?_, h1, h2, h3⟩
+      refine ⟨r0, ?_, h1, h2⟩
       rw [hRc, Array.getElem?_push]; simp [Nat.ne_of_lt hlt', hr0]
     have hfc := (frag_unique hP cl.body cbb hBc hok.body).1
     have hf1b : f1.body = f.body := by rw [← hf1]
@@ -1249,8 +1249,8 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (.inr (.inr (.inr h)))
   have hctR : s.conts.size ≤ R.conts.size := by rw [hRc']; simp
   have hcdR : ∀ j, ClauseDone s j → ClauseDone R j := by
-    rintro j ⟨r0, hr0, h1, h2, h3⟩
-    refine ⟨r0, ?_, h1, h2, h3⟩
+    rintro j ⟨r0, hr0, h1, h2⟩
+    refine ⟨r0, ?_, h1, h2⟩
     rw [hRc', Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_getElem? hr0), hr0]
   have hfc := (frag_unique hP cl.body cbb hBc hok.body).1
   have hmG : ∀ {w : SFrame}, w ∈ SFrame.code g :: fs' →

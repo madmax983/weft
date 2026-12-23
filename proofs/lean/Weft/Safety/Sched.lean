@@ -424,7 +424,7 @@ theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨-, rfl⟩ := List.cons.inj hfr'
   have hu : ∀ w ∈ ws, isUnwind w = false := fun w hw =>
     hac.noU w (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
-  obtain ⟨r', hr', h1, -, -⟩ := chain_clauseDone _ _ _ _ (Nat.le_refl _) hc hu k
+  obtain ⟨r', hr', h1, -⟩ := chain_clauseDone _ _ _ _ (Nat.le_refl _) hc hu k
     (by rw [hws]; exact List.mem_cons_self ..)
   rw [hk] at hr'; cases hr'; exact h1 hrst
 

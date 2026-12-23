@@ -210,17 +210,17 @@ theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
-/-- Continuation `k` of `s` has resumed or is dropped, it holds no frame, and it is a
-`once` continuation (M9): the end of its clause only drops it. -/
+/-- Continuation `k` of `s` has resumed or is dropped, and it holds no frame (M9): the
+end of its clause only drops it. -/
 def ClauseDone (s : State) (k : Nat) : Prop :=
-  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = [] ∧ r.multi = false
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = []
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSame`. -/
 theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
     ClauseDone s' k := by
-  obtain ⟨r, hr, hst, hfr, hm⟩ := h
-  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2.1 k r hr
-  refine ⟨r', hr', ?_, hf'.trans hfr, hm'.trans hm⟩
+  obtain ⟨r, hr, hst, hfr⟩ := h
+  obtain ⟨r', hr', hf', -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_, hf'.trans hfr⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
   · intro h; cases h
@@ -425,7 +425,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
         StateT.run (ExceptT.run (deliver env v)) S ∧ Calm (tmDelM ms s2) S ∧ S.heap = s2.heap ∧
       S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
-    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩ |
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩ |
       ⟨si, rfl, t, ht, hsw⟩
     rotate_right
     · have ht2 : s2.tasks[s2.cur]? = some t := by

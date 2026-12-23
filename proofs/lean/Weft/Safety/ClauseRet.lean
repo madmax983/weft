@@ -433,10 +433,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
       (fun h => h.of_eq hs'r)
-    rintro j ⟨r', hr', hst', hfr', hm'⟩
+    rintro j ⟨r', hr', hst', hfr'⟩
     have hjk : k ≠ j := by
       rintro rfl; rw [hk] at hr'; cases hr'; exact hst' hrst
-    refine ⟨r', ?_, hst', hfr', hm'⟩
+    refine ⟨r', ?_, hst', hfr'⟩
     rw [hs'c, dropConts_get]
     simp only [hjk, false_and, ↓reduceIte]
     exact hr'
@@ -465,7 +465,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz,
         templFrames_dropConts hk hrst hs'c⟩, hmf⟩
     rotate_right
-    · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
+    · obtain ⟨r', hr', hst', hfr'⟩ := hj
       unfold ClauseDone
       rw [hs'c, dropConts_get]
       by_cases e : k = j
@@ -473,9 +473,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hk] at hr'; cases hr'
         have hlt := lt_of_getElem? hk
         simp only [true_and, hlt, ↓reduceIte]
-        exact ⟨_, rfl, by simp, rfl, hm'⟩
+        exact ⟨_, rfl, by simp, rfl⟩
       · simp only [e, false_and, ↓reduceIte]
-        exact ⟨r', hr', hst', hfr', hm'⟩
+        exact ⟨r', hr', hst', hfr'⟩
     · rw [hs'h, keep_endState_ot bd hFU1 w (by rw [htS1]; exact hw) l' x hx]
       exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
         (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret

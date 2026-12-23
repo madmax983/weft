@@ -769,10 +769,10 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hrt : RootOf V0 = RootOf W := by
       show RootOf S' = _; rw [hS']; rfl
     have hcs : ∀ j, ClauseDone W j → ClauseDone V0 j := by
-      rintro j ⟨r', hr', h1, h2, h3⟩
+      rintro j ⟨r', hr', h1, h2⟩
       by_cases e : j = k
       · subst e; rw [hk] at hr'; cases hr'; exact absurd hrst h1
-      · exact ⟨r', by rw [hV0c j e]; exact hr', h1, h2, h3⟩
+      · exact ⟨r', by rw [hV0c j e]; exact hr', h1, h2⟩
     have hnid : W.nextId ≤ V0.nextId := by
       show W.nextId ≤ S'.nextId; rw [hLn]; exact Nat.le_refl _
     exact .inr ⟨g2, fs2, b', hU2,
@@ -785,7 +785,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   -- The clause mark `k` is not in the chain below the handler.
   have hnotk : SFrame.clause k ∉ Q ++ .handle i c o :: .code g :: (P ++ .timeout id h :: rest) :=
     fun hm => by
-      obtain ⟨r', hr', h1, -, -⟩ := chain_clauseDone _ _ f0.body f0.henv (Nat.le_refl _) hcq hacQ k hm
+      obtain ⟨r', hr', h1, -⟩ := chain_clauseDone _ _ f0.body f0.henv (Nat.le_refl _) hcq hacQ k hm
       rw [hk] at hr'; cases hr'; exact h1 hrst
   have hnk : SFrame.clause k ∉ r.frames := by
     intro hm
@@ -840,8 +840,8 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   · refine ⟨fun a hca => ⟨keeps_of_eq (by rw [hSh]), by rw [hScp]; exact hca⟩,
       Nat.le_of_eq (by rw [hSc]), Nat.le_of_eq hLn.symm, fun j hj => ?_, hStill.scopesLe,
       Nat.le_of_eq (by rw [hS']), templFrames_of_conts hSc⟩
-    obtain ⟨r', hr', h1, h2, h3⟩ := hj
-    exact ⟨r', by rw [hSc]; exact hr', h1, h2, h3⟩
+    obtain ⟨r', hr', h1, h2⟩ := hj
+    exact ⟨r', by rw [hSc]; exact hr', h1, h2⟩
   · exact hmL
 
 /-- `StillD` through a state with the same view. -/
