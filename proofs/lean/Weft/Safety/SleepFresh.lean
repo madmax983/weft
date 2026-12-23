@@ -24,7 +24,8 @@ def FreshTail (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     List.Pairwise Disj (.code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
-    s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
+    s.conts[k]? = some r ∧ r.st = .fresh ∧
+    (r.multi = false ∨ FreshMulti env tys ann f.body vk r.frames) ∧
     r.frames = .code f0 :: (Q ++ [.handle i c o]) ∧ contFrames s = r.frames ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       Settled r') ∧
@@ -151,7 +152,7 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId
       _hcm.scopesLe (.inl _hcm.rootOf)
   refine ⟨k, r', f0, Q, i, c, o, g, fs, hws, ?_, hgb ▸ hwg', hhe.trans hhe0, hcg', hk', hrst',
-    hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
+    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0, hQ⟩
   rw [hcfe]
   refine List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd).2⟩
@@ -537,7 +538,7 @@ theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
         rw [e, hfr, hws, show SFrame.code f :: .clause k :: .code g :: fs =
           [.code f, .clause k] ++ (.code g :: fs) from rfl, lastBody_suffix])
   exact ⟨k, r', f0, Q, i, c, o, g, fs, hws, by rw [hcfe]; exact hd, hwg', hhe, hcg', hk', hrst',
-    hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq', hcl0, hQ⟩
+    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq', hcl0, hQ⟩
 
 /-- `SleepF` does not depend on the parts of the state that the scheduler changes. -/
 theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}

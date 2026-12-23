@@ -591,7 +591,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
     hgv.2.1.trans hfo, ?_, hnext.imp (fun ⟨P, hp, hpr⟩ => ⟨P, hp, by rw [hgb]; exact hpr⟩) id,
     hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
-    hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
+    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0.1, hcl0.2.1,
     fun hl => absurd (hl.1.trans hl.2.1) (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hgblt)),
     fun hm => .inl (fresh_ret hra hblk
@@ -976,7 +976,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact .inl ⟨P, by rw [show G.block = cbb.entry by rw [← hG]; rfl]; exact hp,
             by rw [hGb]; exact hpr⟩
         · exact .inr h), ?_,
-      hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
+      hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7,
       fun _ => .inr E7⟩,
       ?_⟩, hOS⟩
@@ -1293,7 +1293,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
       viewsOk_nil hGv (isEnvL_plain hok.plain), (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
-      by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl,
+      by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl,
       hcfR, ?_, .inr ⟨⟨bT, ?_⟩, hat, hra⟩, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7, fun _ => .inl hra.1⟩,
       ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩⟩, hOS⟩
@@ -1687,17 +1687,6 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1.toS, h.2.2.2⟩,
         .inl h.1.2.flow⟩
 
-/-- With `FreshInv`, each fresh continuation is a continuation of a `once` operation. -/
-theorem fresh_once {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (hf : FreshInv env tys B ann s) :
-    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.multi = false := by
-  obtain ⟨_, _, _, k0, r0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    hk0, _, hrm, _, _, hoth, _⟩ := hf
-  intro k r hk hst
-  by_cases e : k = k0
-  · subst e; rw [hk0] at hk; cases hk; exact hrm
-  · exact absurd hst (hoth k r e hk).1
-
 /-- The main theorem of stage M5 with the facts on the templates (`TemplOut`, stage MM):
 `stack_step_eq` with `BgKeep.out`. -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -1721,8 +1710,32 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
-            UnwT env tys B s' ∨ UnwTH env tys B ann s') :=
-  safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hTS
-    (fun hf _ => fresh_once hf) hnw hnsp hntc hnsm hfsl hcT) fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
+            UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
+  by_cases hmr : FreshInv env tys B ann s ∧ FreshResume env s ∧
+      ∃ (k : Nat) (r : ContRec), s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = true
+  · -- The first `resume` of a fresh `multi` continuation keeps its template (stage MM).
+    obtain ⟨hf, ⟨hk0, hrt, hR⟩, hmk⟩ := hmr
+    refine safe_mono _ s _ _ (stack_resume_multi env tys B ann hP s hf hO hTo hmk hk0 hR
+      (fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inl h⟩)
+      (fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inr h⟩)
+      fun f ws hfr bd blk hb hblk h => hk0 (hfsl hf ⟨f, ws, bd, blk, hfr, hb, hblk, h⟩)) ?_
+    rintro _ s' ⟨s4, h, rfl | hL⟩
+    · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, h.1.2, .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
+    · -- An expired timeout fires after the resume (U5b.2a).
+      have hO4 := h.1.2
+      have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
+        (Nat.le_of_eq hL.nextId.symm)
+      obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
+      obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
+      obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := hO4.2.2.1
+      exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
+        ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl,
+          ⟨b1, b2, b3, b4, b5, b6, b7.congr rfl rfl rfl rfl, b8⟩, hML⟩, .inr (.inr (.inr hT))⟩
+  refine safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hTS
+    (fun hf hfr k r hk hst => ?_) hnw hnsp hntc hnsm hfsl hcT)
+    fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
+  cases e : r.multi
+  · rfl
+  · exact absurd ⟨hf, hfr, k, r, hk, hst, e⟩ hmr
 
 end Weft.Safety

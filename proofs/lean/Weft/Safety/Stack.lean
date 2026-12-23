@@ -1857,6 +1857,16 @@ def KontFresh (bd : Body) (s : State) (f : Frame) : Prop :=
     ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh →
       s.heap[a]? = some (some (.kont k))
 
+/-- The facts of a fresh `multi` continuation (stage MM): the program has a `multi`
+operation, the frames of the record are flat, and each `resume` of the clause body `b`
+gives a value of the kind `vk` of the result of the `perform`. The frames between the
+frame at the `perform` and the `handle` mark are code frames. -/
+def FreshMulti (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (b : BodyId)
+    (vk : VTy) (fs : List SFrame) : Prop :=
+  HasMulti env ∧ FlatTempl env tys fs ∧ ResumeAll env tys (ann b).2 b vk ∧
+    ∀ (f0 : Frame) (Q : List SFrame) (i : Nat) (c : List Clause) (o : HEnv),
+      fs = .code f0 :: (Q ++ [.handle i c o]) → ∀ w ∈ Q, ∃ cf, w = .code cf
+
 /-- The stack while a clause runs with a fresh continuation (M9 step B.2). The top
 frame `f` is the frame of the clause, at a block of its body before the `resume`
 (`PreRes`), or the clause can return while the continuation is fresh (`RetAbort`). Below it are the mark of continuation `k` and the frame `g`
@@ -1880,7 +1890,8 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
-    s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
+    s.conts[k]? = some r ∧ r.st = .fresh ∧
+    (r.multi = false ∨ FreshMulti env tys ann f.body vk r.frames) ∧
     r.frames = .code f0 :: (Q ++ [.handle i c o]) ∧ contFrames s = r.frames ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       Settled r') ∧
@@ -4109,7 +4120,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
     hgv.2.1.trans hfo, ?_, hra.imp (fun ⟨P, hp, hpr⟩ => ⟨P, by rw [hgbl]; exact hp, by rw [hgb]; exact hpr⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
-    hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
+    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0, hQu, fun hl => hkS g' xs hxs hgbl hgst hl, hkM g' xs hxs⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
     rcases entry_lite hP hB hb hblk hle (fun h => absurd h (Nat.ne_of_lt hlt0')) with h | h
