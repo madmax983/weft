@@ -2651,7 +2651,19 @@ def BgKeepG (T : State → State → Prop) (s s' : State) : Prop :=
   T s s'
 
 /-- The step keeps the templates of the `multi` continuations (stage MM). -/
-def TemplEq (s s' : State) : Prop := templFrames s' = templFrames s
+def TemplEq (s s' : State) : Prop := templFrames s' = templFrames s ∧ TemplBack s s'
+
+theorem templEq_of_map {s s' : State}
+    (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) : TemplEq s s' :=
+  ⟨templFrames_eq_of_map h, .of_map h⟩
+
+theorem templEq_of_conts {s s' : State} (h : s'.conts = s.conts) : TemplEq s s' :=
+  ⟨templFrames_of_conts h, .of_conts h⟩
+
+theorem TemplEq.refl (s : State) : TemplEq s s := templEq_of_conts rfl
+
+theorem TemplEq.trans {s s' s'' : State} (h1 : TemplEq s s') (h2 : TemplEq s' s'') :
+    TemplEq s s'' := ⟨h2.1.trans h1.1, h1.2.trans h2.2⟩
 
 /-- `BgKeepG` with the same templates: the facts of most steps. A `resume` of a fresh
 `multi` continuation adds a template, and it gives `BgKeepG` with other facts on the
@@ -2662,7 +2674,7 @@ def BgKeep (s s' : State) : Prop := BgKeepG TemplEq s s'
 theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
-  have e := hbg.2.2.2.2.2.2
+  have e := hbg.2.2.2.2.2.2.1
   refine ⟨?_, .of_nil (by rw [e]; exact h.2.1.2), by rw [e]; exact h.2.2⟩
   rw [e]
   exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw)
@@ -2671,21 +2683,23 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 /-- The templates after the step are a sublist of the templates before it: the end of a
 clause drops a template (stage MM). -/
-def TemplSub (s s' : State) : Prop := (templFrames s').Sublist (templFrames s)
+def TemplSub (s s' : State) : Prop := (templFrames s').Sublist (templFrames s) ∧ TemplBack s s'
 
 /-- `BgKeepG` with `TemplSub`: the facts of the steps that do not resume a `multi`
 continuation (stage MM). -/
 def BgKeepS (s s' : State) : Prop := BgKeepG TemplSub s s'
 
+theorem ContsSameD.templS {s s' : State} (h : ContsSameD s s') : TemplSub s s' := ⟨h.templ, h.tback⟩
+
 theorem BgKeep.toS {s s' : State} (h : BgKeep s s') : BgKeepS s s' :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
-    by unfold TemplSub; rw [h.2.2.2.2.2.2]; exact List.Sublist.refl _⟩
+    ⟨by rw [h.2.2.2.2.2.2.1]; exact List.Sublist.refl _, h.2.2.2.2.2.2.2⟩⟩
 
 /-- A step with `BgKeepS` keeps `TemplsOk`. -/
 theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeepS s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
-  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2
+  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2.1
   refine ⟨(h.1.sub e).keep fun w hw l a hl => (hok w (List.mem_append_right _ (e.subset hw))
       (List.mem_append_right _ hw) l a hl).1, ?_, fun hne => h.2.2 fun h0 => ?_⟩
   · have h1 : templFrames s = [] := h.2.1.2
@@ -2704,13 +2718,13 @@ theorem BgKeep.out {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' :=
   ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keep hbg hok,
-    .inl hbg.2.2.2.2.2.2, .of_eq hbg.2.2.2.2.2.2⟩
+    .inl hbg.2.2.2.2.2.2.1, .of_eq hbg.2.2.2.2.2.2.1⟩
 
 /-- A step with `BgKeepS` gives `BgKeepG` with `TemplOut`. -/
 theorem BgKeepS.out {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
     (hbg : BgKeepS s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' := by
-  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2
+  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2.1
   refine ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keepS hbg hok,
     ?_, fun w hw => .inl (e.subset hw)⟩
   by_cases h0 : templFrames s = []
@@ -2757,7 +2771,9 @@ def OthersStep (s s' : State) : Prop :=
   OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s' ∧ MarkFrom s s'
 
 theorem BgKeep.templ {s s' : State} (h : BgKeep s s') : templFrames s' = templFrames s :=
-  h.2.2.2.2.2.2
+  h.2.2.2.2.2.2.1
+
+theorem ContsSame.templEq {s s' : State} (h : ContsSame s s') : TemplEq s s' := ⟨h.templ, h.tback⟩
 
 theorem OthersStep.templ {s s' : State} (h : OthersStep s s') : templFrames s' = templFrames s :=
   h.2.2.1.templ
@@ -3087,7 +3103,7 @@ theorem bgKeep_of_calmP {s s' : State}
     (hkc : ∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true)
     (hcm : CalmP s s') : BgKeep s s' :=
   ⟨hkc, Nat.le_of_eq hcm.conts.size.symm, hcm.nextId, fun _ _ h => h.keep hcm.conts, hcm.scopesLe,
-    hcm.simsLe, hcm.conts.templ⟩
+    hcm.simsLe, hcm.conts.templEq⟩
 
 theorem bgKeep_of_calm {s s' : State}
     (hkc : ∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true)
@@ -3099,7 +3115,7 @@ theorem bgKeep_of_footP {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr 
     (hO : ∀ b, O b → s.capture.getD b false = false) (hft : FootP f O s s') : BgKeep s s' :=
   ⟨foot_captureP hown hfr hO hft, Nat.le_of_eq hft.2.2.2.1.conts.size.symm,
     hft.2.2.2.1.nextId, fun _ _ h => h.keep hft.2.2.2.1.conts, hft.2.2.2.1.scopesLe,
-    hft.2.2.2.1.simsLe, hft.2.2.2.1.conts.templ⟩
+    hft.2.2.2.1.simsLe, hft.2.2.2.1.conts.templEq⟩
 
 theorem foot_capture {s s' : State} {f : Frame} {ws : List SFrame} {O : Addr → Prop}
     (hown : OwnInv s) (hfr : s.frames = .code f :: ws)
@@ -5069,7 +5085,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hfr]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templ⟩, hmf⟩
+    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templEq⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -5414,7 +5430,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw _ l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
-        fun _ _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz]), templFrames_of_conts hRc⟩,
+        fun _ _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz]), templEq_of_conts hRc⟩,
       markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcs.frames (congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv)⟩
     · obtain ⟨e1, e2, -⟩ := h4 a (hO w hw l' a ha).1
       exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq h6⟩
@@ -5927,6 +5943,11 @@ other tasks. -/
 theorem templFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
     (hst : r.st = .fresh) : templFrames (resumeState s k r) = templFrames s :=
   templFrames_eq_of_map (map_templFr_set _ _ _ fun x hx => by
+    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+
+theorem templEq_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    (hst : r.st = .fresh) : TemplEq s (resumeState s k r) :=
+  templEq_of_map (map_templFr_set _ _ _ fun x hx => by
     rw [hk] at hx; cases hx; unfold templFr; rw [hst])
 
 theorem taskFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
@@ -6908,7 +6929,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun w hw y a hy => ?_, ⟨fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
       Nat.le_trans hnid3 hcm.nextId, fun j h0 hj => (hcd3 j h0 hj).keep hcm.conts,
       hsc3.trans hcm.scopesLe, Nat.le_trans hsz3 hcm.simsLe,
-      hcm.conts.templ.trans (by rw [← hS3, templFrames_resumeState hk'' hst'']; exact _hcm1.conts.templ)⟩,
+      (_hcm1.conts.templEq.trans (by rw [← hS3]; exact templEq_resumeState hk'' hst'')).trans hcm.conts.templEq⟩,
       hmf⟩
 
     · have hba : b ≠ a := fun e => (hO w hw y a hy).2 (.code f0)

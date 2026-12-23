@@ -218,7 +218,7 @@ theorem othersStep_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = 
   obtain ⟨h1, h2, ⟨b1, b2, b3, b4, b5, b6⟩, h6⟩ := h
   exact ⟨fun w hw hw' => h1 w (by rw [taskFrames_pushT _ _ hr]; exact hw)
     (by rw [taskFrames_pushT _ _ hr]; exact hw'), h2,
-    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩, by simpa [pushT, templFrames, TemplEq] using b6⟩,
+    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩, ⟨b6.1, by simpa [pushT, templFrames] using b6.2.1, b6.2.2⟩⟩,
     h6⟩
 
 /-- The first frame of the body of a closure with no capture, from state `s` (as

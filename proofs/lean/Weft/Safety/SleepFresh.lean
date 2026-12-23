@@ -839,7 +839,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact ⟨w, List.mem_append_right _ hw, l', ha⟩
   · refine ⟨fun a hca => ⟨keeps_of_eq (by rw [hSh]), by rw [hScp]; exact hca⟩,
       Nat.le_of_eq (by rw [hSc]), Nat.le_of_eq hLn.symm, fun j _ hj => ?_, hStill.scopesLe,
-      Nat.le_of_eq (by rw [hS']), templFrames_of_conts hSc⟩
+      Nat.le_of_eq (by rw [hS']), templEq_of_conts hSc⟩
     obtain ⟨r', hr', h1, h2⟩ := hj
     exact ⟨r', by rw [hSc]; exact hr', h1, h2⟩
   · exact hmL

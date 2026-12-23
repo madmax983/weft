@@ -1002,6 +1002,46 @@ theorem templFrames_eq_of_map {s s' : State}
     templFrames s' = templFrames s := by
   unfold templFrames; simp only [List.flatMap_def, h]
 
+/-- Each template of `s'` is the template of the same record in `s` (stage MM, MM-e4b):
+a step that does not resume a fresh `multi` continuation makes no new template. -/
+def TemplBack (s s' : State) : Prop :=
+  ∀ (k : Nat) (r' : ContRec), s'.conts[k]? = some r' → templFr r' ≠ [] →
+    ∃ r, s.conts[k]? = some r ∧ templFr r = templFr r'
+
+theorem TemplBack.of_map {s s' : State}
+    (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) : TemplBack s s' := by
+  intro k r' hk _
+  have hlt : k < s'.conts.size := (Array.getElem?_eq_some_iff.mp hk).1
+  have hsz : s'.conts.size = s.conts.size := by
+    have := congrArg List.length h; simpa using this
+  have hlt2 : k < s.conts.size := hsz ▸ hlt
+  refine ⟨s.conts[k], Array.getElem?_eq_getElem hlt2, ?_⟩
+  have e := congrArg (fun L => L[k]?) h
+  simp only [List.getElem?_map, Array.getElem?_toList, hk, Array.getElem?_eq_getElem hlt2,
+    Option.map_some, Option.some.injEq] at e
+  exact e.symm
+
+theorem TemplBack.of_conts {s s' : State} (h : s'.conts = s.conts) : TemplBack s s' :=
+  .of_map (by rw [h])
+
+theorem TemplBack.refl (s : State) : TemplBack s s := .of_conts rfl
+
+theorem TemplBack.trans {s s' s'' : State} (h1 : TemplBack s s') (h2 : TemplBack s' s'') :
+    TemplBack s s'' := by
+  intro k r'' hk hne
+  obtain ⟨r', hr', e'⟩ := h2 k r'' hk hne
+  obtain ⟨r, hr, e⟩ := h1 k r' hr' (by rw [e']; exact hne)
+  exact ⟨r, hr, e.trans e'⟩
+
+/-- A push of a record with no template keeps `TemplBack`. -/
+theorem TemplBack.push {s s' : State} {rec : ContRec} (h : s'.conts = s.conts.push rec)
+    (hr : templFr rec = []) : TemplBack s s' := by
+  intro k r' hk hne
+  rw [h, Array.getElem?_push] at hk
+  split at hk
+  · cases hk; exact absurd hr hne
+  · exact ⟨r', hk, rfl⟩
+
 theorem taskFrames_eq_of_map {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur)
     (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) :
     taskFrames s' = taskFrames s := by
@@ -1137,6 +1177,9 @@ theorem ContsSame.templ {s s' : State} (h : ContsSame s s') : templFrames s' = t
   unfold templFrames
   simp only [List.flatMap_def, h.map _ fun _ _ hs => hs.fr.2]
 
+theorem ContsSame.tback {s s' : State} (h : ContsSame s s') : TemplBack s s' :=
+  .of_map (h.map _ fun _ _ hs => hs.fr.2)
+
 /-- States with the same continuations and other tasks up to `ContsSame` have the same
 parked frames. -/
 theorem ContsSame.park {s s' : State} (h : ContsSame s s') : parkFrames s' = parkFrames s := by
@@ -1218,6 +1261,18 @@ theorem ContsSameD.templ {s s' : State} (h : ContsSameD s s') :
   refine flatten_sublist_of_get _ _ (by simpa using h.1) fun k h1 h2 => ?_
   simp only [List.getElem_map, Array.getElem_toList]
   exact (h.get k (by simpa using h1) (by simpa using h2)).fr.2
+
+/-- Under `ContsSameD` each template of `s'` is the template of the same record in `s`. -/
+theorem ContsSameD.tback {s s' : State} (h : ContsSameD s s') : TemplBack s s' := by
+  intro k r' hk hne
+  have hlt : k < s'.conts.size := (Array.getElem?_eq_some_iff.mp hk).1
+  have hlt2 : k < s.conts.size := h.1 ▸ hlt
+  have hg := h.get k hlt hlt2
+  rw [Array.getElem?_eq_getElem hlt] at hk; cases hk
+  refine ⟨s.conts[k], Array.getElem?_eq_getElem hlt2, ?_⟩
+  rcases hg with hg | ⟨-, hd, -, hf⟩
+  · exact hg.fr.2.symm
+  · exact absurd (by unfold templFr; rw [hd, hf]) hne
 
 /-- Under `ContsSameD` each frame of the other tasks or of a template of `s'` is such a
 frame of `s`. -/

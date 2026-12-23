@@ -176,6 +176,11 @@ theorem templFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
   templFrames_eq_of_map (map_templFr_set _ _ _ fun x hx => by
     rw [hk] at hx; cases hx; unfold templFr; rw [hst])
 
+theorem templEq_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
+    (hk : s.conts[k]? = some r) (hst : r.st = .fresh) : TemplEq s (inlK s k r fr) :=
+  templEq_of_map (map_templFr_set _ _ _ fun x hx => by
+    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+
 /-- `inlK` of a fresh record keeps `TemplDrop`. -/
 theorem TemplDrop.inlK {env : Env} {s : State} (h : TemplDrop env s) {k : Nat} {r : ContRec}
     {fr : List SFrame} (hk : s.conts[k]? = some r) (hst : r.st = .fresh) :
@@ -373,7 +378,7 @@ theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
-      templFrames_inlK hk hst⟩, fun x => ⟨fun hx => ?_,
+      templEq_inlK hk hst⟩, fun x => ⟨fun hx => ?_,
       fun _ hx hn => absurd hx hn⟩⟩
   have hfr' : s.frames = .unwind ([] ++ .clause k :: W1) [] (.fail "timeout" h) true [] :: rest :=
     hfr
@@ -560,7 +565,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
       (by rw [taskFrames_inlK (show S1.conts[k]? = some r from hk) hst]; exact hw'),
     ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j _ hj => hj,
-      ScopesKeep.of_view rfl, Nat.le_refl _, templFrames_of_conts rfl⟩, hmf⟩
+      ScopesKeep.of_view rfl, Nat.le_refl _, templEq_of_conts rfl⟩, hmf⟩
 
 /-- The frames of the continuations after a push of `rec` on continuations with no frames
 are the frames of `rec`. -/
@@ -585,6 +590,10 @@ theorem templFrames_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.
   unfold templFrames
   rw [hRc, Array.toList_push, List.flatMap_append]
   simp [templFr, hst]
+
+theorem templEq_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push rec)
+    (hst : rec.st = .fresh) : TemplEq s R :=
+  ⟨templFrames_push hRc hst, .push hRc (by unfold templFr; rw [hst])⟩
 
 /-- The records of a push: the old records do not change. -/
 theorem push_old {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push rec) {j : Nat}

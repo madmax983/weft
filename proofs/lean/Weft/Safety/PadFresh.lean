@@ -241,7 +241,7 @@ theorem unwTP_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨?_, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
-      templFrames_inlK hk hst⟩, ?_⟩
+      templEq_inlK hk hst⟩, ?_⟩
   · rcases hv with hT | hH
     · obtain ⟨hh, rest', hU, hks, hto, hfd, hne'⟩ := hT
       exact .inl ⟨hh, rest', hInv _ _ hU, hks, hto, hfd, hne'⟩
@@ -400,7 +400,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨hpost.2.2.2.2.1, by rw [← hS1]; exact Nat.le_refl _,
       by rw [← hS1]; exact Nat.le_refl _, fun j _ hj => by rw [← hS1]; exact hj,
       ScopesKeep.of_view (by rw [← hS1]; rfl), by rw [← hS1]; exact Nat.le_refl _,
-      by rw [← hS1]; rfl⟩, hmf⟩
+      by rw [← hS1]; exact .refl _⟩, hmf⟩
 
 /-! ## The two forms of the unwinding of a fresh clause after a timeout -/
 

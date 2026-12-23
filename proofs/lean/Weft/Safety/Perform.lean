@@ -939,7 +939,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hOS : OthersStep s R := by
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl, fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
-        hcdR, hscR, hszR, (templFrames_push hRc rfl).trans _hcm1.conts.templ⟩, hmf⟩
+        hcdR, hscR, hszR, _hcm1.conts.templEq.trans (templEq_push hRc rfl)⟩, hmf⟩
       rw [hRf, hcfR] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -1262,7 +1262,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
   have hOS : OthersStep s R := by
     refine ⟨fun w hw _ l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
-      hcdR, hscR, hszR, templFrames_push hRc' rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
+      hcdR, hscR, hszR, templEq_push hRc' rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl⟩
     · rcases hRW w hw with rfl | rfl | hw'
@@ -1421,7 +1421,7 @@ values, `Others` holds after the step, and the background facts of their stacks
 keep (`BgKeep`). -/
 theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
-  ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.2.2.2.2.2.2), h.2.2.1, h.2.2.2⟩
+  ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.2.2.2.2.2.2.1), h.2.2.1, h.2.2.2⟩
 
 /-- `others_ok` with `BgKeepS` (stage MM). -/
 theorem others_okS {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :

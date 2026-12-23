@@ -163,6 +163,10 @@ theorem templFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.con
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : templFrames s' = templFrames s :=
   templFrames_eq_of_map (by rw [hc]; exact map_templFr_dropConts hr hst)
 
+theorem templEq_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : TemplEq s s' :=
+  templEq_of_map (by rw [hc]; exact map_templFr_dropConts hr hst)
+
 theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) (ht : s'.tasks = s.tasks)
     (hcur : s'.cur = s.cur) : taskFrames s' = taskFrames s :=
@@ -463,7 +467,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s s' := by
     refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
       fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j h0 hj => ?_, hs'sc, hsz,
-        templFrames_dropConts hk hrst hs'c⟩, hmf⟩
+        templEq_dropConts hk hrst hs'c⟩, hmf⟩
     rotate_right
     · obtain ⟨r', hr', hst', hto⟩ := hj
       unfold ClauseDone

@@ -813,7 +813,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (by rw [hexp]; exact hx)
   have hOS : OthersKept s s' ∧ CellsFrom s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
     refine ⟨fun w hw hw' l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmD.1.symm, hcmN,
-      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templ⟩, hmf⟩
+      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templS⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
