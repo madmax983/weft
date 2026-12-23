@@ -27,6 +27,7 @@ fn by_capture<T>(f: fn() -> T, x: T) -> T {
 }
 fn drops_it<T>(f: fn() -> T, x: T) -> T { f(); x }
 fn drops_a_callee<T>(f: fn() -> T, x: T) -> T { call0(f); id(x) }
+fn stores_another(v: &Vec<&u64>, f: fn() -> &u64, x: &u64) / mut(v) { f(); v.push(x) }
 fn id<T>(x: T) -> T { x }
 
 fn closure_gives_it_back() {
@@ -311,6 +312,15 @@ fn generic_function_drops_it() {
     print(z)
 }
 
+fn callee_stores_another_value() {
+    let k = 4
+    let v = [1, 2]
+    let ys = [&k]
+    stores_another(&ys, || &v[0], &k)
+    v.push(9)
+    print(ys[1])
+}
+
 fn two_uses_of_the_result() {
     let v = [1, 2]
     let w = &v
@@ -341,6 +351,7 @@ fn object_with_a_closure() {
 }
 
 fn main() {
+    callee_stores_another_value()
     generic_function_drops_it()
     two_uses_of_the_result()
     run_before_the_change()

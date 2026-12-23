@@ -309,6 +309,9 @@ pub struct Run {
     /// The body reads a place that a result of the run points into (issue
     /// #156). A caller reads the places that its values give back.
     pub ret_read: bool,
+    /// No code of the body uses the result of any run (`f()` as a statement):
+    /// the body cannot store it or give it back.
+    pub ret_dropped: bool,
     /// The interface places behind each position of the run (issue #157):
     /// what the references in the argument point into, at each level. It is
     /// `Held(i)` of the value for position `i`. A body can give a local that

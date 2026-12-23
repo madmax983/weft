@@ -2661,6 +2661,8 @@ pub struct RunOf {
     /// The body reads a place that a result of the run points into
     /// (`Run::ret_read`, issue #156).
     pub ret_read: bool,
+    /// The run node discards the result (`Run::ret_dropped`).
+    pub ret_dropped: bool,
     /// The places behind each position of the run (`Run::held_by_arg`,
     /// issue #157); `None` if they are not known.
     pub held_by_arg: Option<Vec<Vec<PlaceId>>>,
@@ -7245,8 +7247,15 @@ fn apply_runs(
                     }
                 }
             }
+            // A closure that discards the result of `g` (`|| { f(); }`).
+            if let Some((k, first)) = own {
+                if let Some(x) = apps.out.get_mut(k).and_then(|a| a.run.as_mut()) {
+                    x.ret_dropped = run.ret_dropped && (first || x.ret_dropped);
+                }
+            }
             // What `g` gives back to the callee (`Sigma::gives`).
-            if let Some(a) = own.and_then(|(k, _)| apps.out.get(k)) {
+            let gives = own.filter(|_| !run.ret_dropped);
+            if let Some(a) = gives.and_then(|(k, _)| apps.out.get(k)) {
                 let (sum, sg) = (a.summary.clone(), a.sigma.clone());
                 let mut at = super::apply::ret_places(cx, &sum, &sg)?;
                 at.extend(sg.result);
@@ -7941,6 +7950,21 @@ pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)
     }
 }
 
+/// True if the call of block `block` of body `body` discards its result (an
+/// expression statement).
+fn discards(p: &weft_ir::Program, body: BodyId, block: weft_ir::BlockId) -> bool {
+    let Some(b) = p.body(body) else {
+        return false;
+    };
+    let Some(TermKind::Call { dest, .. }) = b.blocks.get(block.index()).map(|x| &x.term.kind)
+    else {
+        return false;
+    };
+    dest.proj.is_empty()
+        && b.local(dest.local)
+            .is_some_and(|d| d.kind == weft_ir::LocalKind::Temp(weft_ir::TempKind::Discarded))
+}
+
 /// The place of a result of type `t` of a run of value `fv` with key `g`, in
 /// the facts of body `body` ([`Role::Gret`]).
 fn result_place(cx: &mut Cx<'_>, body: BodyId, fv: &FnVal, g: (u32, bool), t: TyId) -> PlaceId {
@@ -8111,6 +8135,7 @@ fn apply_value_at(
                 }
                 None => None,
             };
+            let ret_dropped = depth == 0 && discards(cx.p, r.body, r.block);
             let run = match (fv, given) {
                 (
                     FnVal::Param(i)
@@ -8160,6 +8185,7 @@ fn apply_value_at(
                     task_id: None,
                     ret_changed: false,
                     ret_read: false,
+                    ret_dropped,
                 }),
                 (
                     FnVal::Param(i)
@@ -8195,6 +8221,7 @@ fn apply_value_at(
                     task_id: None,
                     ret_changed: false,
                     ret_read: false,
+                    ret_dropped,
                 }),
                 _ => None,
             };

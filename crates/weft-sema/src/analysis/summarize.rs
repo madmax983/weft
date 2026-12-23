@@ -817,6 +817,7 @@ fn runs_of(
             by_arg,
             ret_changed: r.ret_changed && !r.result,
             ret_read: r.ret_read && !r.result,
+            ret_dropped: r.ret_dropped,
             held_by_arg,
         };
         // A second run node of the value runs it again.
