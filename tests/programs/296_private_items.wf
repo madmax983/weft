@@ -1,0 +1,126 @@
+// Each item and each field with no `pub` is private to its module (ADR 0027).
+// The module and the modules inside it can name it. No other code can (W0122).
+mod time {
+    pub struct Date { year: i64, pub month: i64 }
+    pub struct Limits { pub min: i64, pub max: i64 }
+    struct Raw { pub n: i64 }
+    pub struct Slot { d: Box<Date> }
+    enum Era { Old(i64), New }
+    pub enum Kind { Day, Week(i64) }
+    effect Hidden { fn hush() }
+    pub effect Tick { fn tick() }
+
+    pub fn date(year: i64) -> Date { Date { year: year, month: 1 } }
+    pub fn raw() -> Raw { Raw { n: 1 } }
+    pub fn era() -> Era { Old(1) }
+    pub fn slot() -> Slot { Slot { d: Box.new(date(1)) } }
+    pub fn hushed() / Hidden { hush() }
+    fn helper() -> i64 { 1 }
+
+    impl Date {
+        pub fn new(year: i64) -> Date { Date(year, 1) }
+        pub fn year(self) -> i64 { self.year }
+        pub fn next(self) / mut(self.year) { self.year += 1 }
+        fn secret(self) -> i64 { self.year }
+    }
+
+    mod inner {
+        pub fn deep() -> i64 { 1 }
+        // Clean: a module inside sees the private items of each outer module.
+        pub fn peek(d: &Date) -> i64 { d.year + helper() + d.secret() }
+        pub fn make() -> Date { Date { year: 2, month: 2 } }
+    }
+
+    // Clean: the module sees its own private module, but not what is private there.
+    pub fn through() -> i64 { inner.deep() }
+
+    // Clean: the type names its `on abort` function, so it can be private.
+    pub linear struct Tx { id: i64 } on abort = undo
+    fn undo(t: Tx) { let Tx(i) = t }
+
+    pub mod open {
+        pub fn f() -> i64 { helper() }
+        fn g() -> i64 { 1 }
+    }
+    fn outer() -> i64 { open.g() }   //~ W0122
+}
+
+// Another module of the same package has no exception.
+mod other {
+    pub fn call() -> i64 { time.helper() }   //~ W0122
+    pub fn value() { let f = time.helper }   //~ W0122
+}
+
+fn field_read(d: &time.Date) -> i64 { d.year }   //~ W0122
+fn field_write(d: &time.Date) / mut(d) { d.year = 13 }   //~ W0122
+fn field_ref(d: &time.Date) {
+    let r = &d.year   //~ W0122
+    print(r)
+}
+fn field_in_a_box(s: time.Slot) -> i64 { s.d.month }   //~ W0122
+// A literal or a `let` pattern with a path needs a module with a capital letter.
+mod Bank {
+    pub struct Acct { log: i64, pub id: i64 }
+    pub struct Open { pub id: i64 }
+}
+fn literal() { let d = Bank.Acct { log: 1, id: 13 } }   //~ W0122
+// One error: the private field is not also a missing field.
+fn literal_short() { let d = Bank.Acct { id: 13 } }   //~ W0122
+fn literal_open() -> i64 { Bank.Open { id: 13 }.id }
+fn positional() { let d = time.Date(1, 13) }   //~ W0122
+fn take_apart(d: Bank.Acct) { let Bank.Acct(l, i) = d }   //~ W0122
+fn method(d: &time.Date) -> i64 { d.secret() }   //~ W0122
+
+// A private field in a signature: `mut(..)`, `in` and an operation.
+fn row(d: &time.Date) / mut(d.year) { d.next() }   //~ W0122
+fn result(d: &time.Date) -> &i64 in d.year { &d.month }   //~ W0122
+effect Look { fn look(d: &time.Date, r: &i64 in d.year) }   //~ W0122
+
+fn type_name(r: time.Raw) {}   //~ W0122
+fn module_name() -> i64 { time.inner.deep() }   //~ W0122
+fn effect_row() / time.Hidden {}   //~ W0122
+fn effect_handled() {
+    handle time.Hidden { fn hush() { resume(()) } } in print(1)   //~ W0122
+}
+fn effect_perform() { time.Hidden.hush() }   //~ W0122
+
+// The variants of a private enum are private, with a path, bare or in a pattern.
+fn variant_path() { let e = time.Era.Old(1) }   //~ W0122
+fn variant_bare() { let e = Old(1) }   //~ W0122
+fn variant_unit() { let e = New }   //~ W0122
+fn variant_pattern() -> i64 {
+    match time.era() {
+        Old(n) => n,   //~ W0122
+        _ => 0,
+    }
+}
+
+// Clean: `pub` items and fields, and values of private types.
+fn clean() -> i64 {
+    let d = time.Date.new(2026)
+    d.next()
+    d.month = 2
+    let l = time.Limits(min: 1, max: 12)
+    let Bank.Open(id) = Bank.Open(3)
+    let r = time.raw()
+    let k = time.Kind.Week(1)
+    let w = match k {
+        Day => 1,
+        Week(n) => n,
+    }
+    handle time.Tick { fn tick() { resume(()) } } in time.Tick.tick()
+    d.year() + d.month + r.n + l.min + id + w + time.open.f() + time.through()
+}
+
+// Clean: a test sees what its module sees.
+mod tested {
+    struct Inner { n: i64 }
+    test "inside" { assert(Inner { n: 1 }.n == 1) }
+}
+
+// Clean: a bare variant finds the enum that this module can name.
+mod shadow {
+    enum Color { Red }
+}
+enum Paint { Red }
+fn red() -> Paint { Red }

@@ -82,7 +82,7 @@ type Credits = BTreeMap<usize, usize>;
 impl Fip<'_> {
     /// Returns the payload types of a variant, found by name.
     fn payload_types(&self, name: &str) -> Vec<Ty> {
-        let Some(&(adt, vi)) = self.prog.variants.get(name).and_then(|v| v.first()) else {
+        let Some((adt, vi)) = self.prog.variant_named(self.module, name) else {
             return Vec::new();
         };
         match &self.prog.adts[adt].kind {

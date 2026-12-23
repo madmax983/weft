@@ -792,6 +792,7 @@ fn ex_mut_rows(root: usize) -> (r: FactRows)
         points_into: Vec::new(),
         mutates_at,
         performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
         footprint: Vec::new(),
         rebound_at: Vec::new(),
         uses: Vec::new(),

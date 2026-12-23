@@ -1,4 +1,4 @@
-# DESC: The timer of a `sleep` does not wake the task (`fireTimers` compares the wrong wait number): the task waits and no timer can wake it, a deadlock (UB), so `sched_asleep` fails.
+# DESC: The timer of a `sleep` does not wake the task (`fireTimers` compares the wrong wait number): the task waits and no timer can wake it, a deadlock (UB), so the wake of the scheduler proof (`RunN.lean`) fails.
 # EXPECT: error: build failed
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Sem/Machine.lean"

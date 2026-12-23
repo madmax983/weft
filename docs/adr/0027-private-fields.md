@@ -1,10 +1,11 @@
 # ADR 0027: Private fields and exported places
 
-Status: proposed. Date: 2026-12-22.
+Status: accepted, in part. Date: 2026-12-22.
+Stage F1 (`pub` for each item and field, W0122) is built. Stage F2 (exported places) is not.
 
 Mark decided the direction on 2026-12-22: a field of a struct is private to its module
 unless it has `pub`, as in Rust, and so is each other item (function, type, effect and
-module). The rest of this ADR is a proposal. Nothing is implemented.
+module). The rest of this ADR is a proposal.
 
 ## Context
 
@@ -12,7 +13,7 @@ A type often has a rule about its fields: a month is from 1 to 12, a balance is 
 a log. The type can keep this rule only if other code cannot write the fields. The
 datetime library needs this first (ADR 0025, L1), and each other library needs it too.
 
-What `pub` does on `main` today (d35d82a8, each case tested):
+What `pub` did on `main` before stage F1 (d35d82a8, each case tested):
 
 | Item | Another module of the package | Another package |
 | --- | --- | --- |
