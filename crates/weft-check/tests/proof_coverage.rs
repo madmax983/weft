@@ -164,8 +164,10 @@ use weft_sema::Options;
 /// writes into a variant payload and of the results through an `Rc` handle
 /// brought in one more: 5319. The count after the programs 284 to 294 is
 /// 5427. Program 295, the runs of a handler that passes an operation on to
-/// a handler outside it, brings in 43 more: 5470.
-const BORROWING_BODIES: usize = 5470;
+/// a handler outside it, brings in 43 more: 5470. Program 297 (a local
+/// handler with a `multi` operation and a clause that stops an abort) brings
+/// in its 27 bodies: 5497.
+const BORROWING_BODIES: usize = 5497;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -221,8 +223,12 @@ const BORROWING_BODIES: usize = 5470;
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5509 (program 283 has
 /// 29 bodies). The count after the programs 284 to 294 is 5613, and
-/// program 295 brings in 40 more: 5653.
-const EFFECTS_BODIES: usize = 5653;
+/// program 295 brings in 40 more: 5653. A `multi` operation of a local
+/// handler whose clause can stop an abort copies only the frames of its
+/// handled body (the effect `EFF_MIXED` of the mirror,
+/// `proofs/effects/src/mixed.rs`): program 297 brings in 26 of its 27
+/// bodies (`body_copy`, W0503, is out): 5679.
+const EFFECTS_BODIES: usize = 5679;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -335,8 +341,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5025 (program 283 has
 /// 28 bodies). The count after the programs 284 to 294 is 5118, and
-/// program 295 brings in 40 more: 5158.
-const PROVED_BODIES: usize = 5158;
+/// program 295 brings in 40 more: 5158. Program 297 brings in 26 more
+/// (as for `EFFECTS_BODIES`): 5184.
+const PROVED_BODIES: usize = 5184;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -402,8 +409,9 @@ const PROVED_BODIES: usize = 5158;
 /// the clean cases and callees of program 273 of the later runs at `Main`
 /// (five more). The count after the programs 274 to 283 is 2490 (program
 /// 283 has 16 functions). The count after the programs 284 to 294 is
-/// 2553, and program 295 brings in 14 more: 2567.
-const PROVED_FUNCTIONS: usize = 2567;
+/// 2553, and program 295 brings in 14 more: 2567. Program 297 brings in 14
+/// more (all but `body_copy`): 2581.
+const PROVED_FUNCTIONS: usize = 2581;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1247,6 +1255,55 @@ fn a_linear_value_live_on_one_path_into_a_join_gets_the_effects_proof() {
         fn main() { maybe_new(true) }\n";
     let p = fn_proof(src, "maybe_new");
     assert!(p.proved(), "no proof: {:?}", p.first_unproved());
+}
+
+/// The bodies of the programs of the interpreter tests
+/// (`crates/weft-interp/tests/programs`) with no proof whose function the
+/// checker accepts, at the last count: the soundness gap of these
+/// programs. The test of the corpus above does not read them. Two bodies,
+/// both for the borrowing certificate: `multi_heap.wf` `explore` ("a kill
+/// that is not a binding or the end of a version") and `places.wf` `main`
+/// ("a change of a place with no reference to it"). When a change closes a
+/// part of the gap, remove its entry.
+const INTERP_GAP: [(&str, &str); 2] = [("multi_heap.wf", "explore"), ("places.wf", "main")];
+
+#[test]
+fn the_gap_of_the_interpreter_programs_does_not_grow() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("crates/weft-interp/tests/programs"))
+        .expect("the programs exist")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    let mut gap = Vec::new();
+    for path in paths {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        let cov = coverage(&c);
+        for (j, k, class) in cov.classes(&c) {
+            if class.is_gap() {
+                let f = &cov.functions[j];
+                let why: Vec<String> = f.bodies[k]
+                    .unproved()
+                    .map(|(cert, u)| format!("{} {}: {}", cert.name(), u.kind(), u.reason()))
+                    .collect();
+                eprintln!("gap: {name} `{}` body {k}: {}", f.name, why.join("; "));
+                gap.push((name.clone(), f.name.clone()));
+            }
+        }
+    }
+    let known: Vec<(String, String)> = INTERP_GAP
+        .iter()
+        .map(|&(p, f)| (p.to_string(), f.to_string()))
+        .collect();
+    let new: Vec<_> = gap.iter().filter(|g| !known.contains(g)).collect();
+    assert!(new.is_empty(), "new bodies in the gap: {new:?}");
+    assert_eq!(gap.len(), INTERP_GAP.len(), "the gap: {gap:?}");
 }
 
 /// Track P, item T12: the verified `cert::borrowing_cert` computes the
