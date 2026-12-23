@@ -661,7 +661,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           subst e
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨W, ms, t', one_view hO hv.1 hv.2.templ,
             qEmpty_view hqe hv.1, hW, rfl⟩⟩
-        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_steady hqe hc, t, one_steady hO hc (hbg.2.2.2.2.2.2.2.resolve_right hNM),
+        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_steady hqe hc, t, one_steady hO hc (hbg.2.2.2.2.2.2.2.1.resolve_right hNM),
             Or.inl ⟨hst, hS', ?_⟩⟩⟩
           rcases hc.2 with e | e
           · exact Or.inl e

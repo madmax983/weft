@@ -1261,6 +1261,15 @@ needs (stage MM). First cut of MM-e1: there is no template. -/
 def TemplDrop (_env : Env) (s : State) : Prop :=
   templFrames s = []
 
+/-- Each frame of a template of `s'` is a frame of a template of `s` or a frame of a
+fresh continuation of `s` (stage MM): a step makes a template only of the frames of a
+continuation. -/
+def TemplFrom (s s' : State) : Prop :=
+  ∀ w ∈ templFrames s', w ∈ templFrames s ∨ w ∈ contFrames s
+
+theorem TemplFrom.of_eq {s s' : State} (h : templFrames s' = templFrames s) : TemplFrom s s' :=
+  fun _ hw => .inl (h ▸ hw)
+
 /-- The flat facts of the frames `fs` of the templates (stage MM, MM-e2): the frames
 have the shape that a copy (`run_copyFrames_flat`) and a drop (`run_dropFrames_flat`)
 take, the cells that a copy copies are all different, and each cell that a drop can
@@ -2523,17 +2532,18 @@ def HasMulti (env : Env) : Prop :=
     d.ops[op]? = some od ∧ od.multi = true
 
 /-- The facts on the templates after a step of the running task (stage MM): the
-templates are good, and they are the same, or the program has a `multi` operation. -/
+templates are good, they are the same or the program has a `multi` operation, and they
+come from the templates or the continuations before the step (`TemplFrom`). -/
 def TemplOut (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s s' : State) : Prop :=
-  TemplsOk env tys B ann s' ∧ (templFrames s' = templFrames s ∨ HasMulti env)
+  TemplsOk env tys B ann s' ∧ (templFrames s' = templFrames s ∨ HasMulti env) ∧ TemplFrom s s'
 
 /-- A step with `BgKeep` gives `BgKeepG` with `TemplOut`. -/
 theorem BgKeep.out {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' :=
   ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keep hbg hok,
-    .inl hbg.2.2.2.2.2.2⟩
+    .inl hbg.2.2.2.2.2.2, .of_eq hbg.2.2.2.2.2.2⟩
 
 /-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
 def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs
