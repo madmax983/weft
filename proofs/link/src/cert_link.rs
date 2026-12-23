@@ -10,8 +10,9 @@
 //!
 //! * `thm_cert_borrowing_body`: a body with the verdict `Proved` of the
 //!   borrowing certificate has no W0301 error of the facts at a node of the
-//!   body or at a node in no body, and no fact trace of its mirror has UB
-//!   (`stores_link::thm_glue_w0301_via`).
+//!   body or at a node in no body, no fact trace of its mirror has UB, and
+//!   the homes of the traces are the owner roots of the facts
+//!   (`homes_link::thm_glue_w0301_owned`).
 //! * `thm_cert_borrowing_rc`: no run of B1rc of that mirror has UB
 //!   (`rc_link::thm_ir_rc_no_ub_checked`).
 //! * `thm_cert_borrowing_all`: when each body of a component has the
@@ -37,7 +38,9 @@ use crate::flows_multi::spec_live_across_multi;
 use crate::ir_embed::{spec_bound_ok, EmbedBody};
 use crate::ir_refine::{spec_covered, spec_f_error, spec_mapped, Refinement};
 use crate::held_link::{slot_start, Cells};
-use crate::stores_link::{is_fact_trace, thm_glue_w0301_via};
+use crate::stores_link::is_fact_trace;
+use crate::homes_link::{owned_home, thm_glue_w0301_owned};
+use crate::ir_held::{spec_home_is, spec_owned};
 use crate::rc_link::{rc_rr, rc_hg, embed_rb, thm_ir_rc_no_ub_checked};
 use crate::rc::{RState, rc_inv, is_rc_trace};
 use crate::model::{DState, SState, ub};
@@ -56,8 +59,9 @@ verus! {
 /// **A body proved by the borrowing certificate.** If `borrowing_cert`
 /// gives `c` and the verdict `Proved` to body `k`, then the W0301 facts of
 /// the component have no W0301 error at a node of the body or at a node in
-/// no body, and no fact trace of the mirror of the body with its homes, its
-/// map and its stores of the IR has UB.
+/// no body, no fact trace of the mirror of the body with its homes, its
+/// map and its stores of the IR has UB, and the homes are the owner roots
+/// of the facts (`owned_home`).
 pub proof fn thm_cert_borrowing_body(
     rc: FactRows,
     gc: Seq<(usize, usize)>,
@@ -84,6 +88,21 @@ pub proof fn thm_cert_borrowing_body(
         bodies[k].mirror is Some,
         forall|v: usize, n: int| spec_mapped(maps[k], n) || !spec_covered(c.cover@, n) ==> !#[trigger] spec_f_error(c.fc, v, n),
         forall|j: int| 0 <= j < trace.len() ==> !#[trigger] ub(trace[j], embed(bodies[k].mirror->0)[path[j] as int].instr),
+        forall|i: int, x: usize|
+            0 <= i < bodies[k].pairs@.len() && #[trigger] spec_owned(rc, bodies[k].vars@[i], x) ==> spec_home_is(
+                c.homes@[k]@,
+                bodies[k].pairs@[i].0,
+                x,
+            ),
+        forall|w: usize, x: usize| #[trigger] spec_home_is(c.homes@[k]@, w, x) ==> owned_home(
+            bodies[k].mirror->0,
+            rc,
+            bodies[k].vars@,
+            bodies[k].pairs@,
+            c.named@[k]@,
+            w,
+            x,
+        ),
 {
     let b = bodies[k].mirror->0;
     assert(spec_borrow_body(
@@ -93,18 +112,22 @@ pub proof fn thm_cert_borrowing_body(
         b,
         maps[k],
         bodies[k].rc,
+        bodies[k].vars@,
         bodies[k].pairs@,
+        c.named@[k]@,
         c.homes@[k]@,
         bodies[k].stores@,
     ));
     let unb = choose|unb: spec_fn(int, int) -> bool| spec_bound_ok(b, unb);
-    thm_glue_w0301_via(
+    thm_glue_w0301_owned(
         c.fc,
         b,
         maps[k],
         c.cover@,
         unb,
+        bodies[k].vars@,
         bodies[k].pairs@,
+        c.named@[k]@,
         c.homes@[k]@,
         rc,
         bodies[k].stores@,
