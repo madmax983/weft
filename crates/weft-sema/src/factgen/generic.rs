@@ -88,9 +88,9 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         .iter()
         .enumerate()
         .filter(|(_, v)| {
-            v.linear
+            v.flags.linear
                 && (!v.generic.linear.is_empty()
-                    || (v.has_on_abort && !v.generic.on_abort.is_empty()))
+                    || (v.flags.has_on_abort && !v.generic.on_abort.is_empty()))
         })
         .map(|(i, _)| VarId(u32::try_from(i).unwrap_or(u32::MAX)))
         .collect();
@@ -187,8 +187,8 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         if held {
             out.holds.extend(info.generic.linear.iter().copied());
         }
-        info.linear = false;
-        info.has_on_abort = false;
+        info.flags.linear = false;
+        info.flags.has_on_abort = false;
     }
     out
 }
@@ -298,10 +298,10 @@ pub(super) fn linear_var(
         return None;
     }
     let mut info = weft_facts::VarInfo::plain(name, kind, span, tys.show(t));
-    info.linear = true;
-    info.has_on_abort = props.on_abort;
-    info.once = props.once;
-    info.nonportable = props.nonportable;
+    info.flags.linear = true;
+    info.flags.has_on_abort = props.on_abort;
+    info.flags.once = props.once;
+    info.flags.nonportable = props.nonportable;
     if props.on_abort && generic.is_empty() {
         info.generic.on_abort = super::vars::generic_abort(tys, t);
     }
@@ -332,8 +332,8 @@ pub(super) fn held_var(
         return None;
     }
     let mut info = weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, span, tys.show(t));
-    info.once = true;
-    info.nonportable = props.nonportable;
+    info.flags.once = true;
+    info.flags.nonportable = props.nonportable;
     Some(facts.add_var(info))
 }
 

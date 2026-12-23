@@ -109,17 +109,53 @@ pub enum TaskKind {
 }
 
 /// One place of the facts.
-pub struct TPlace<'a> {
+///
+/// It is the record of the place in `weft_facts::FnFacts` itself (`weft_facts::PlaceInfo`), so that no copy
+/// is between the facts and [`Tables`]. The verified checks read `root`,
+/// `parent` and `steps`. The other fields are for the fact generator and
+/// for diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TPlace {
     /// The root.
     pub root: RootId,
     /// The place without its last step. `None` for a root place.
     pub parent: Option<PlaceId>,
     /// All steps from the root.
-    pub steps: &'a [Step],
+    pub steps: Vec<Step>,
+    /// The text form, for example `world.entities[]`.
+    pub display: String,
+    /// The parent of the outermost wildcard step on the path
+    /// (`weft_facts::FnFacts::wild_base`).
+    pub wild_base: Option<PlaceId>,
+    /// The outermost one-place wildcard place at or above the place
+    /// (`weft_facts::FnFacts::one_place_of`).
+    pub one: Option<PlaceId>,
 }
 
-/// The flags of one variable that the verified checks read.
-#[derive(Clone, Copy, Debug)]
+impl TPlace {
+    /// Returns true if the last step is a wildcard step ([`is_wild_step`]).
+    pub fn is_wildcard(&self) -> (r: bool)
+        ensures
+            r == spec_last_is(self.steps@, |s: Step| spec_wild_step(s)),
+    {
+        let n = self.steps.len();
+        n > 0 && is_wild_step(&self.steps[n - 1])
+    }
+
+    /// Returns true if the place is a one-place wildcard place
+    /// ([`is_one_step`]).
+    pub fn is_one_place(&self) -> (r: bool)
+        ensures
+            r == spec_last_is(self.steps@, |s: Step| spec_one_step(s)),
+    {
+        let n = self.steps.len();
+        n > 0 && is_one_step(&self.steps[n - 1])
+    }
+}
+
+/// The flags of one variable that the verified checks read. It is the
+/// field `flags` of the record of the variable in `weft_facts::FnFacts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VarFlags {
     /// `linear(V)`.
     pub linear: bool,
@@ -146,8 +182,9 @@ pub struct Tables<'a> {
     pub tasks: usize,
     /// The count of capabilities that local handlers create.
     pub caps: usize,
-    /// The places.
-    pub places: Vec<TPlace<'a>>,
+    /// The places: the records of `weft_facts::FnFacts::places` by
+    /// reference.
+    pub places: &'a [TPlace],
     /// The flags of each variable.
     pub vars: Vec<VarFlags>,
     /// The kind of each root.

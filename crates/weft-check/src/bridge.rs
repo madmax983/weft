@@ -243,7 +243,7 @@ pub fn each_fact(f: &FnFacts, emit: &mut dyn FnMut(&str, &[Arg])) {
     }
     for (i, h) in e.handlers.iter().enumerate() {
         let id = s(&HandlerId(u32::try_from(i).unwrap_or(0)));
-        emit("handler", &[id.clone(), s(h.effect)]);
+        emit("handler", &[id.clone(), s(&h.effect)]);
         if h.sim_root {
             emit("sim_root", &[id]);
         }

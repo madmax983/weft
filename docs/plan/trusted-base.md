@@ -84,16 +84,29 @@ Each item has one of these risks:
 ### T3. The records of `FnFacts::tables` and `FnFacts::eff_tables`
 
 - **File**: `crates/weft-facts/src/lib.rs` (`tables`, `eff_tables`).
-- **What it does**: it copies the fields of the records (places, variable flags, kinds of
-  the roots and of the tasks, handlers) into the verified tables. The macro `tables!`
+- **What it does**: it gives the verified checks the records of the facts (places,
+  variable flags, kinds of the roots and of the tasks, handlers). The macro `tables!`
   gives each relation the field of the same name.
-- **Risk**: wrong proof, but small. A wrong field (for example `linear` from `once`)
-  gives the verified checks and the spec the same wrong facts, so the agreement tests do
-  not see it.
-- **Status**: open. One line for each field. `crates/weft-check/tests/copies.rs`
-  compares the rows with the bridge.
-- **To close it**: keep the records in the verified types (`VarFlags`, `TPlace`,
-  `RootKind`, `TaskKind`, `THandler`) in `FnFacts` itself, so that no copy is left.
+- **Risk**: wrong proof, but small. Before the fix, a wrong field of a copy (for
+  example `linear` from `once`) gave the verified checks and the spec the same wrong
+  facts, so the agreement tests did not see it.
+- **Status**: closed. `FnFacts` keeps each record in the verified type, and no field
+  is copied:
+  - `FnFacts::places` is a list of `weft_verified::tables::TPlace` (`PlaceInfo` is
+    this type), and `Tables::places` is a reference to this list.
+  - The flags of a variable are the field `VarInfo::flags`, of the verified type
+    `VarFlags`. `Tables::vars` holds the record of each variable as a whole.
+  - The record of a handler is the field `HandlerInfo::rec`, of the verified type
+    `THandler`. `EffTables::handlers` holds a reference to the record of each handler.
+  - The kind of a root and of a task is the field `kind`, of the verified type
+    `RootKind` or `TaskKind`. `Tables::root_kinds` and `Tables::task_kinds` hold it as
+    a whole.
+  The fact generator writes these records, the verified checks read them, and the
+  text of the spec (`bridge::each_fact`) reads the same tables. What is left is the
+  choice of the record field of each info record: each info record has one field of
+  its verified type, so the compiler refuses a wrong field.
+  `crates/weft-check/tests/copies.rs` compares the rows with the bridge, and
+  `crates/weft-check/tests/fact_text.rs` compares the text with the tables (T4).
 
 ### T4. The text of the Datalog facts
 
@@ -103,8 +116,17 @@ Each item has one of these risks:
   the Lean tools.
 - **Risk**: no effect on the verdict. The verified checks read the tables, not the text.
   A bug can make the agreement tests or `tools/spec-agree.sh` wrong.
-- **Status**: open. Tests only.
-- **To close it**: a test that reads the text back into tables and compares them.
+- **Status**: closed by a test. `crates/weft-check/tests/fact_text.rs` reads the text
+  of `bridge::facts_text` back with the Datalog parser
+  (`crates/weft-check/tests/common/read_back.rs`). It reads each id from its prefix
+  and compares each relation with the field of the tables of the same name, for each
+  component of the corpus, before and after the prune step. A relation of the text
+  that the test does not read is a failure too. The flags of the places
+  (`unstable`, `wildcard`, `one_place`, `param_rooted`) and `fork_task` are compared
+  with the steps and the kinds of the tables directly; `step_alias` and `step_within`
+  with the verified `input_facts::step_pairs`. `agreement_random.rs` runs the same
+  comparison on random facts. A swap of two names in `each_fact` (for example the
+  flag of `once_var` from `linear`) fails the test.
 
 ### T5. The home of each variable of the facts (`homes_of`)
 
@@ -304,4 +326,4 @@ Each item has one of these risks:
 ## Order of work
 
 The items with a risk of a wrong proof, from the smallest to the largest: T9 (closed),
-T12 (closed), T5 (narrowed to T1), T8 (partly closed), T3, then T2, T10 and T1. T1 and T2 need a semantics of the IR (track M).
+T12 (closed), T5 (narrowed to T1), T8 (partly closed), T3 (closed), then T2, T10 and T1. T1 and T2 need a semantics of the IR (track M).

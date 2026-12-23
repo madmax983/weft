@@ -230,12 +230,13 @@ pub fn ex_tables_not_vacuous() {
     let e17: Vec<PlaceId> = Vec::new();
     let e18: Vec<(NodeId, u32, PlaceId)> = Vec::new();
     let e19: Vec<(NodeId, u32)> = Vec::new();
+    let e20: Vec<TPlace> = Vec::new();
     let t = Tables {
         nodes: 2,
         roots: 0,
         tasks: 0,
         caps: 0,
-        places: Vec::new(),
+        places: e20.as_slice(),
         vars: Vec::new(),
         root_kinds: Vec::new(),
         task_kinds: Vec::new(),
