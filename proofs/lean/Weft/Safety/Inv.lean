@@ -26,7 +26,7 @@ mutual
 def VTy.uniq : VTy → Bool
   | .int | .bool | .unit | .str | .dur => true
   | .tuple ks | .strct _ ks => uniqs ks
-  | .enm _ _ | .vec _ | .lin _ _ | .cap _ | .kont | .scp | .tsk _ => false
+  | .enm _ _ | .vec _ | .lin _ _ | .cap _ | .kont | .scp | .tsk _ | .rng => false
 def uniqs : List VTy → Bool
   | [] => true
   | k :: ks => k.uniq && uniqs ks
@@ -948,7 +948,7 @@ theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → k'.uni
     | _ => exact h.elim
   | .enm _ _, _, _, hu, _, _, _ | .vec _, _, _, hu, _, _, _ | .lin _ _, _, _, hu, _, _, _
   | .cap _, _, _, hu, _, _, _ | .kont, _, _, hu, _, _, _ | .scp, _, _, hu, _, _, _
-  | .tsk _, _, _, hu, _, _, _ => by
+  | .tsk _, _, _, hu, _, _, _ | .rng, _, _, hu, _, _, _ => by
     simp [VTy.uniq] at hu
 theorem valOks_uniq_unique : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
     uniqs ks' = true → ValOks ks vs → ValOks ks' vs → ks' = ks
@@ -1014,7 +1014,7 @@ theorem valOk_uniq_to : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w 
     | _ => exact h.elim
   | .enm _ _, _, _, hu, _, _, _, _ | .vec _, _, _, hu, _, _, _, _ | .lin _ _, _, _, hu, _, _, _, _
   | .cap _, _, _, hu, _, _, _, _ | .kont, _, _, hu, _, _, _, _ | .scp, _, _, hu, _, _, _, _
-  | .tsk _, _, _, hu, _, _, _, _ => by
+  | .tsk _, _, _, hu, _, _, _, _ | .rng, _, _, hu, _, _, _, _ => by
     simp [VTy.uniq] at hu
 theorem valOks_uniq_to : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
     ValOks ks vs → ValOks ks' vs → ∀ vs', ValOks ks vs' → ValOks ks' vs'
@@ -1118,7 +1118,7 @@ theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.u
         refine ⟨.strct a' (vs.set j y') l, ?_, hl, ha, valOks_set ks vs j ky y' hvs hky hyk'⟩
         simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
       | _ => exact hw.elim
-    | enm _ _ | vec _ | lin _ _ | cap _ | kont | scp | tsk _ => simp [VTy.uniq] at hu
+    | enm _ _ | vec _ | lin _ _ | cap _ | kont | scp | tsk _ | rng => simp [VTy.uniq] at hu
     | int => obtain ⟨_, rfl⟩ := valOk_int.mp hw; simp [Val.get?, Val.part?] at hx
     | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp hw; simp [Val.get?, Val.part?] at hx
     | unit => rw [valOk_unit.mp hw] at hx; simp [Val.get?, Val.part?] at hx
@@ -1342,7 +1342,7 @@ theorem not_data_of_vecPart : ∀ (k : VTy) (n : Nat) (v : Val), k.vecPart = tru
     | succ n => exact not_data_of_vecParts ks n _ hk hv.2 (by simpa only [Data] using hd)
   | .int, _, _, h, _, _ | .bool, _, _, h, _, _ | .unit, _, _, h, _, _ | .str, _, _, h, _, _
   | .dur, _, _, h, _, _ | .cap _, _, _, h, _, _ | .kont, _, _, h, _, _ | .scp, _, _, h, _, _
-  | .tsk _, _, _, h, _, _ | .enm _ _, _, _, h, _, _ => by simp [VTy.vecPart] at h
+  | .tsk _, _, _, h, _, _ | .enm _ _, _, _, h, _, _ | .rng, _, _, h, _, _ => by simp [VTy.vecPart] at h
 theorem not_data_of_vecParts : ∀ (ks : List VTy) (n : Nat) (vs : List Val), vecParts ks = true →
     ValOks ks vs → ¬ ∀ x ∈ vs, Data n x
   | [], _, _, h, _, _ => by simp [vecParts] at h

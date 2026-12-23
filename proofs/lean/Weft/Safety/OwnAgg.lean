@@ -56,6 +56,9 @@ theorem data_tree_nil (h : Array (Option Val)) : ∀ (n d : Nat) (v : Val) (bs :
     | vec b => cases d <;> simp [Data] at hv
     | list xs => cases d <;> simp [Data] at hv
     | task t => cases d <;> simp [Data] at hv
+    | iter x =>
+      obtain ⟨_, _, rfl⟩ := (data_iter _ _).mp hv
+      simp only [treeBufs, Option.some.injEq] at hb; exact hb.symm
     | _ => simp [treeBufs] at hb <;> (first | exact hb | exact hb.symm)
   termination_by n => (n, 0, 0)
 theorem data_treeL_nil (h : Array (Option Val)) : ∀ (n d : Nat) (vs : List Val) (bs : List Addr),
@@ -112,6 +115,10 @@ theorem ownD_tree (h : Array (Option Val)) : ∀ (n d m : Nat) (v : Val) (bs : L
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
       simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
+    | iter x =>
+      cases x with
+      | range _ _ => simp only [treeBufs] at hb ⊢; exact hb
+      | elems _ _ _ => simp [treeBufs] at hb
     | _ => simp only [treeBufs] at hb ⊢; exact hb
   termination_by n => (n, 0, 0)
 theorem ownD_treeL (h : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val) (bs : List Addr),
@@ -181,6 +188,10 @@ theorem ownD_tree_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (v : Val)
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
       simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
+    | iter x =>
+      cases x with
+      | range _ _ => simp only [treeBufs] at hb ⊢; exact hb
+      | elems _ _ _ => simp [treeBufs] at hb
     | _ => simp only [treeBufs] at hb ⊢; exact hb
   termination_by n => (n, 0, 0)
 theorem ownD_treeL_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val)
@@ -227,7 +238,8 @@ mutual
 /-- A value of an owning shape has its parts to the depth of the shape. -/
 theorem ownD_of_valOk : ∀ (k : VTy) (v : Val), k.ownOk = true → ValOk k v → OwnD k.depth v
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
-  | .cap _, v, _, h | .kont, v, _, h | .tsk _, v, _, h | .scp, v, _, h => by
+  | .cap _, v, _, h | .kont, v, _, h | .tsk _, v, _, h | .scp, v, _, h
+  | .rng, v, _, h => by
     cases v <;> first | exact h.elim | simp [OwnD]
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim

@@ -102,6 +102,14 @@ def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
     | some (.enm ..) | some .bool | some .int => some .int
     | _ => none
   | .Concat ops => if ops.toList.all (showOk tys bd i) then some .str else none
+  -- The length of a `Vec` in a value of a heavy shape (stage O6).
+  | .Len p =>
+    match heavyPlace tys bd i (elemsPlace p) with
+    | some (.vec _) => some .int
+    | _ => none
+  -- The iterator of a range of integers (stage O6).
+  | .Iter (.Range x y) =>
+    if opKind tys bd i x = some .int ∧ opKind tys bd i y = some .int then some .rng else none
   | _ => none
 
 theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -334,6 +342,7 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
                     (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
+      | Iter _ => simp only [ht] at h; split at h <;> cases h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
 /-- A type with the shape of an enum is a definition of the table. -/
@@ -382,6 +391,7 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
                 · split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;>
                     (try split at h) <;> (try split at h) <;> simp_all [Option.map_eq_some_iff]
       | Param i => simp [ht] at h
+      | Iter _ => simp only [ht] at h; split at h <;> cases h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
 /-- An rvalue of the fragment has no UB, keeps the state and gives a value of its
@@ -543,8 +553,35 @@ theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         subst hs1
         exact safe_pure _ _ _ ⟨rfl, trivial⟩
     · cases h
-  | .Iter _, h => cases h
-  | .Len _, h => cases h
+  | .Iter (.Range x y), h =>
+    simp only [rvKind] at h
+    split at h
+    · rename_i hxy
+      cases h
+      simp only [evalRvalue]
+      refine safe_bind _ _ s _ _ (opKind_safe hinv x .int hxy.1) ?_
+      rintro a s1 ⟨hs1, ha⟩
+      rw [hs1]
+      obtain ⟨m, rfl⟩ := valOk_int.mp ha
+      refine safe_bind _ _ s _ (fun r s' => s' = s ∧ r = m) ⟨rfl, rfl⟩ ?_
+      rintro _ s2 ⟨hs2, rfl⟩
+      rw [hs2]
+      refine safe_bind _ _ s _ _ (opKind_safe hinv y .int hxy.2) ?_
+      rintro b s3 ⟨hs3, hb⟩
+      rw [hs3]
+      obtain ⟨n, rfl⟩ := valOk_int.mp hb
+      exact ⟨rfl, trivial⟩
+    · cases h
+  | .Iter (.Elems _), h => cases h
+  | .Len p, h =>
+    simp only [rvKind] at h
+    split at h <;> cases h
+    rename_i e hp
+    refine (safe_congr _ ((evalPlace (elemsPlace p) >>= load >>= elemsOf) >>= fun r =>
+      pure (Val.int (r.2.2 - r.2.1))) s _ (by simp only [evalRvalue, bind_assoc]; rfl)).mpr ?_
+    refine safe_bind _ _ s _ _ (elems_safe hinv _ e hp) ?_
+    rintro r s' ⟨hs, -⟩
+    exact safe_pure _ _ _ ⟨hs, trivial⟩
   | .ClosureIs _ _, h => cases h
 
 end Weft.Safety

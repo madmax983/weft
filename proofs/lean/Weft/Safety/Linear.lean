@@ -68,6 +68,7 @@ theorem vtyOf_lin {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
               · simp at h
       | Param i => simp [ht] at h
+      | Iter _ => simp only [ht] at h; split at h <;> cases h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
 /-- The shape of a literal of a linear struct (M8): `T { ops }` with operands of the

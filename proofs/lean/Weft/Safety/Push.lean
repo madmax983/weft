@@ -14,28 +14,6 @@ open Weft.Sem Weft.IR
 
 variable {O : Addr → Prop}
 
-theorem opsOk_append (bd : Body) (u : Cells) (xs ys : List CellOp) :
-    bd.opsOk u (xs ++ ys) = (bd.opsOk u xs && bd.opsOk (u.run xs) ys) := by
-  induction xs generalizing u with
-  | nil => simp [Body.opsOk, Cells.run]
-  | cons x xs ih =>
-    simp only [List.cons_append, Body.opsOk, ih, Bool.and_assoc]
-    rfl
-
-theorem opsOk_uses (bd : Body) (u : Cells) (ops : List CellOp) (hu : UsesOnly ops)
-    (h : bd.opsOk u ops = true) (l : LocalId) (hl : CellOp.use l ∈ ops) : u.has l = true := by
-  induction ops with
-  | nil => cases hl
-  | cons op ops ih =>
-    obtain ⟨j, rfl⟩ := hu op (List.mem_cons_self ..)
-    simp only [Body.opsOk, Body.opOk, Bool.and_eq_true] at h
-    have hst : u.step (.use j) = u := run_usesOnly u [.use j] (fun o ho => by
-      simp at ho; exact ⟨j, ho⟩)
-    rcases List.mem_cons.mp hl with e | hl
-    · cases e; exact h.1
-    · rw [hst] at h
-      exact ih (fun o ho => hu o (List.mem_cons_of_mem _ ho)) h.2 hl
-
 /-- A value with no buffers at the end of a list keeps the buffers of the list. -/
 theorem treeBufsL_snoc (h : Array (Option Val)) (n : Nat) :
     ∀ (xs : List Val) (x : Val) (bs : List Addr), treeBufsL h n xs = some bs →
@@ -190,53 +168,6 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (own_bufStore h.own hb hw hd hab ha hfx).1 fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
       exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
-
-/-- A part of a list of values with buffers has buffers among them. -/
-theorem treeBufsL_part (h : Array (Option Val)) (n : Nat) : ∀ (vs : List Val) (j : Nat)
-    (bs : List Addr) (x : Val), treeBufsL h n vs = some bs → vs[j]? = some x →
-    ∃ bx, treeBufs h n x = some bx ∧ ∀ y ∈ bx, y ∈ bs
-  | [], _, _, _, _, hx => by simp at hx
-  | v :: vs, j, bs, x, hb, hx => by
-    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n v vs bs hb
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
-      subst hx; exact ⟨a, ha, fun y hy => List.mem_append_left _ hy⟩
-    | succ j =>
-      simp only [List.getElem?_cons_succ] at hx
-      obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n vs j b x hb' hx
-      exact ⟨bx, hbx, fun y hy => List.mem_append_right _ (hsub y hy)⟩
-
-/-- A `Vec` at a path of a value with buffers `bs`: its buffer is in `bs` and holds a
-list (stage O5). -/
-theorem get_vec_tree (h : Array (Option Val)) : ∀ (ps : List Nat) (n : Nat) (w : Val)
-    (bs : List Addr) (a : Addr), treeBufs h n w = some bs → w.get? ps = some (.vec a) →
-    a ∈ bs ∧ ∃ vs, h[a]? = some (some (.list vs))
-  | [], n, w, bs, a, hb, hg => by
-    simp only [Val.get?, Option.some.injEq] at hg
-    subst hg
-    cases n with
-    | zero => simp [treeBufs] at hb
-    | succ n =>
-      simp only [treeBufs] at hb
-      split at hb
-      · rename_i xs hx
-        obtain ⟨L, -, rfl⟩ := Option.map_eq_some_iff.mp hb
-        exact ⟨List.mem_cons_self .., xs, hx⟩
-      · cases hb
-  | j :: ps, n, w, bs, a, hb, hg => by
-    cases n with
-    | zero => simp [treeBufs] at hb
-    | succ n =>
-      simp only [Val.get?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hg
-      obtain ⟨x, hx, hg⟩ := hg
-      cases w <;> simp only [Val.part?] at hx <;> (try (cases hx; done))
-      all_goals first
-        | (simp [treeBufs] at hb; done)
-        | (simp only [treeBufs] at hb
-           obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n _ j bs x hb hx
-           obtain ⟨h1, h2⟩ := get_vec_tree h ps n x bx a hbx hg
-           exact ⟨hsub a h1, h2⟩)
 
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :

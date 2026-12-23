@@ -57,7 +57,7 @@ def VTy.heavy (k : VTy) : Prop :=
 instance (k : VTy) : Decidable k.heavy :=
   match k with
   | .vec e => decidable_of_iff (e.flat ∧ e.depth < flatDepth) (by simp [VTy.heavy, VTy.isAgg])
-  | .int | .bool | .unit | .str | .dur | .cap _ | .kont | .scp | .tsk _ | .enm _ _ =>
+  | .int | .bool | .unit | .str | .dur | .cap _ | .kont | .scp | .tsk _ | .enm _ _ | .rng =>
     isFalse (by simp [VTy.heavy, VTy.isAgg])
   | .tuple ks => decidable_of_iff ((VTy.tuple ks).depth ≤ flatDepth ∧ (VTy.tuple ks).ownOk = true ∧
       (VTy.tuple ks).vecPart = true) (by simp [VTy.heavy, VTy.isAgg])
@@ -78,7 +78,7 @@ theorem noVec_of_vecPart : ∀ k : VTy, k.vecPart = true → k.noVec = false
     simp only [VTy.vecPart] at h; simpa [VTy.noVec] using noVecs_of_vecParts ks h
   | .lin _ _, _ => rfl
   | .int, h | .bool, h | .unit, h | .str, h | .dur, h | .cap _, h | .kont, h | .scp, h
-  | .tsk _, h | .enm _ _, h => by simp [VTy.vecPart] at h
+  | .tsk _, h | .enm _ _, h | .rng, h => by simp [VTy.vecPart] at h
 theorem noVecs_of_vecParts : ∀ ks : List VTy, vecParts ks = true → noVecs ks = false
   | [], h => by simp [vecParts] at h
   | k :: ks, h => by

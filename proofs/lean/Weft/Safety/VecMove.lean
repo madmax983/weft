@@ -291,12 +291,6 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   | .Ref _, h | .Binary .., h | .Unary .., h | .Aggregate .., h | .Len _, h
   | .Discriminant _, h | .ClosureIs .., h | .Concat _, h | .Iter _, h => simp [vecRvOk] at h
 
-/-- The heavy root shape of local `x`: its `Vec` shape or its owning shape (stage O4). -/
-def heavyOf (tys : Tys) (bd : Body) (x : LocalId) : Option VTy :=
-  match vecOf tys bd x with
-  | some e => some (.vec e)
-  | none => ownOf tys bd x
-
 /-- The rvalues that a receiver local `r` can take (stages O4 and O5):
 - `&x.ps` of a `Vec` local or an owning local `x` with a value, with `Field` steps `ps` to
   a part of the shape of `r`, where `x` is a target of `r`;
@@ -319,21 +313,6 @@ def vrefRvOk (tys : Tys) (bd : Body) (i : Cells) (r : LocalId) : Rvalue → Bool
     px.isEmpty && i.has x && (vrefOf tys bd r).isSome && vrefOf tys bd x == vrefOf tys bd r &&
       ((targets tys bd).getD x []).all (fun y => ((targets tys bd).getD r []).contains y)
   | _ => false
-
-/-- A local with a heavy root shape and a value has a cell with a value of the shape. -/
-theorem heavy_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) {x : LocalId} {k : VTy} (hx : i.has x = true)
-    (hk : heavyOf tys bd x = some k) :
-    ∃ (a : Addr) (w : Val), f.cells[x]? = some (some a) ∧ s.heap[a]? = some (some w) ∧
-      ValOk k w := by
-  unfold heavyOf at hk
-  split at hk
-  · rename_i e he
-    cases hk
-    obtain ⟨a, b, ha, hv⟩ := hinv.vecs x hx (by simp [he])
-    exact ⟨a, _, ha, hv, trivial⟩
-  · obtain ⟨a, w, ha, hw, hwk, -⟩ := hinv.owns x k hx hk
-    exact ⟨a, w, ha, hw, hwk⟩
 
 /-- A part of a local with a heavy root shape is a `VecPath` of the local. -/
 theorem vecPath_of_heavy {tys : Tys} {bd : Body} {x : LocalId} {k0 k : VTy} {ps : List Nat}
