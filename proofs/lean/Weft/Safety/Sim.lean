@@ -431,7 +431,9 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       bd, blk, c0, i0, #[sv, wv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
-        fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩⟩, rfl, hch,
+        fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩,
+        fun fn' ty' d' bb e hd'' hbb => by
+          cases e; rw [hd'] at hd''; cases hd''; rw [hdb] at hbb; cases hbb⟩, rfl, hch,
       hGb ▸ hen.body, hro, hinvW⟩,
       ⟨bd, blk, fn, ty, d, #[sv, wv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
         hGh, rfl, by rw [hTsm, Array.size_push]; exact Nat.lt_succ_self _, ?_⟩

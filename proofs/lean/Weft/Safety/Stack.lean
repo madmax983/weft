@@ -549,6 +549,10 @@ def CalleeOf (env : Env) (callee : Callee) : Prop :=
   (∃ fn ty, callee = .Fn fn ty ∧ ∀ d, env.prog.fns[fn]? = some d → d.body = none →
     d.intrinsic ≠ none) ∨ ∃ x, callee = .Value (.Copy ⟨x, #[]⟩)
 
+/-- The frame above a call of a function with a body is a frame of that body (stage MM). -/
+def CallBody (env : Env) (callee : Callee) (b : BodyId) : Prop :=
+  ∀ fn ty d bb, callee = .Fn fn ty → env.prog.fns[fn]? = some d → d.body = some bb → b = bb
+
 /-- Body `b` is the body of a clause of handler `hd` (M9). -/
 def ClauseOf (hd : HandlerDecl) (b : BodyId) : Prop := ∃ op, (op, b) ∈ hd.clauses.toList
 
@@ -557,7 +561,8 @@ then goes on at block `n`: a call of the fragment with the arguments `args`, or 
 `handle` whose handled body is `b` (M9, with no arguments). -/
 def WTerm (env : Env) (b gb : BodyId) (k : TermKind) (args : Array Operand) (l : LocalId)
     (n : BlockId) : Prop :=
-  (∃ callee caps u, k = .Call callee args ⟨l, #[]⟩ caps (some n) u ∧ CalleeOf env callee) ∨
+  (∃ callee caps u, k = .Call callee args ⟨l, #[]⟩ caps (some n) u ∧ CalleeOf env callee ∧
+    CallBody env callee b) ∨
   (∃ h hd u, k = .Handle h ⟨l, #[]⟩ n u ∧ env.prog.handlers[h]? = some hd ∧
     (hd.handled = b ∨ ClauseOf hd b) ∧ args = #[]) ∨
   (∃ (kl : LocalId) (arg : Operand) (u : Option BlockId) (h : HandlerId) (hd : HandlerDecl),
@@ -3827,7 +3832,9 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term (n := nn) htk hb hblk (by rw [hk]; simp [RegionTerm])
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl, bd, blk, c0, i0, args, l, nn, cb, hb,
       hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
-        fun d' hd'' hnb => by rw [hd'] at hd''; cases hd''; rw [hdb] at hnb; cases hnb⟩⟩, rfl, hch,
+        fun d' hd'' hnb => by rw [hd'] at hd''; cases hd''; rw [hdb] at hnb; cases hnb⟩,
+        fun fn' ty' d' bb e hd'' hbb => by
+          cases e; rw [hd'] at hd''; cases hd''; rw [hdb] at hbb; cases hbb; exact hGb⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
       exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
@@ -4005,7 +4012,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hGb ▸ fun t ht => hP.envFree cb_id cb hBc he.body _ t (.inr ht)) he.noUp hG
   · refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term (n := nn) htk hb hblk (by rw [hk]; simp [RegionTerm])
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl, bd, blk, c0, i0, args, l, nn, cb, hb, hblk, hc0, hi0,
-      hcl, hend, .inl ⟨.Value (.Copy ⟨x, #[]⟩), caps, u, hk, .inr ⟨x, rfl⟩⟩, rfl, hch,
+      hcl, hend, .inl ⟨.Value (.Copy ⟨x, #[]⟩), caps, u, hk, .inr ⟨x, rfl⟩,
+        fun _ _ _ _ e => by cases e⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
       exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
@@ -4252,7 +4260,7 @@ theorem wterm_facts {env : Env} {b gb : BodyId} {k : TermKind} {args : Array Ope
     UsesOnly k.useOps ∧ CellOp.use l ∈ k.useOps ∧ n ∈ k.succs ∧ n ∈ k.normalSuccs ∧
     ∀ (ret : LocalId) (t : Cells), (t.run (k.initOps ret)).run (k.edgeOps n) =
       (t.run (args.toList.flatMap Operand.initOps)).run (setOps l) := by
-  rcases h with ⟨callee, caps, u, rfl, hcal⟩ | ⟨hh, hd, u, rfl, -, -, rfl⟩ |
+  rcases h with ⟨callee, caps, u, rfl, hcal, -⟩ | ⟨hh, hd, u, rfl, -, -, rfl⟩ |
       ⟨kl, arg, u, hh, hd, rfl, rfl, -, -, -⟩ | ⟨sc, sd, u, rfl, -, -, rfl⟩
   · refine ⟨?_, by simp [TermKind.useOps, Place.useOps], by simp [TermKind.succs, TermKind.normalSuccs],
       by simp [TermKind.normalSuccs], fun ret t => ?_⟩
