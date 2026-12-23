@@ -828,7 +828,7 @@ impl Index {
         let used: BTreeSet<usize> = f.uses.iter().map(|&(v, _)| v.index()).collect();
         let lin_moved = used
             .into_iter()
-            .filter(|&v| f.vars.get(v).is_some_and(|i| i.linear))
+            .filter(|&v| f.vars.get(v).is_some_and(|i| i.flags.linear))
             .map(|v| {
                 let moved = weft_verified::dataflow::propagate(
                     &succ,
@@ -861,7 +861,7 @@ impl Index {
                         u == t
                             && f.vars
                                 .get(x.index())
-                                .is_some_and(|i| i.linear && !i.has_on_abort)
+                                .is_some_and(|i| i.flags.linear && !i.flags.has_on_abort)
                     })
                     .then_some(p)
             })),
@@ -965,7 +965,7 @@ impl Frame {
         let mut v = vec![false; self.slot_of.len()];
         for (&var, &s) in &self.slot_of {
             if let (Some(x), Some(i)) = (v.get_mut(s), f.vars.get(var)) {
-                *x = i.has_on_abort;
+                *x = i.flags.has_on_abort;
             }
         }
         v
@@ -1404,7 +1404,7 @@ fn one_body(
             let Some(info) = f.vars.get(v) else {
                 return Err("a variable out of range");
             };
-            if !info.linear || result.contains(&v) {
+            if !info.flags.linear || result.contains(&v) {
                 continue;
             }
             if !info.generic.is_empty() {
@@ -1621,7 +1621,7 @@ fn one_body(
         (true, []) => return Err("a clause with no continuation"),
         _ => return Err("a continuation outside a clause, or two"),
     };
-    let once = kvar.is_some_and(|k| f.vars.get(k).is_some_and(|i| i.once));
+    let once = kvar.is_some_and(|k| f.vars.get(k).is_some_and(|i| i.flags.once));
     let kmode = kvar.map(|_| {
         if body.fail {
             OpMode::Fail
@@ -2239,7 +2239,7 @@ fn stop_caps(
     let mut toks: Vec<BTreeSet<Tok>> = vec![BTreeSet::new(); fs.list.len()];
     let mut vars = BTreeSet::new();
     for &(x, z, v) in kept {
-        if f.vars.get(v).is_none_or(|i| i.has_on_abort) {
+        if f.vars.get(v).is_none_or(|i| i.flags.has_on_abort) {
             continue;
         }
         let own = fs
@@ -2441,7 +2441,7 @@ fn build_frame(
         .keys()
         .copied()
         .filter(|&v| {
-            f.vars.get(v).is_some_and(|x| x.linear)
+            f.vars.get(v).is_some_and(|x| x.flags.linear)
                 && !f
                     .scope_end
                     .iter()
@@ -2593,7 +2593,7 @@ fn build_frame(
             let once = f
                 .vars
                 .get(v)
-                .is_some_and(|x| x.linear && (x.once || x.immovable));
+                .is_some_and(|x| x.flags.linear && (x.flags.once || x.flags.immovable));
             if !once
                 || !flag(&ix.multi, n)
                 || at(&ix.spared, n).contains(&v)
@@ -3059,7 +3059,10 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
         }
         cand.extend(at(&ix.moved, n));
         for &v in at(&ix.uses, n) {
-            if f.vars.get(v).is_some_and(|i| i.once || i.immovable) {
+            if f.vars
+                .get(v)
+                .is_some_and(|i| i.flags.once || i.flags.immovable)
+            {
                 cand.insert(v);
             }
         }
@@ -3070,7 +3073,7 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
             && !body.own.contains(v)
             && f.vars
                 .get(*v)
-                .is_some_and(|i| !i.linear && i.kind != VarKind::Continuation)
+                .is_some_and(|i| !i.flags.linear && i.kind != VarKind::Continuation)
     });
     if cand.is_empty() {
         return Tokens::default();
@@ -3094,7 +3097,10 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
         let kill = mask(&ix.rebound, v);
         let moved = weft_verified::dataflow::propagate(&succ, &mask(&ix.moved, v), &kill);
         let lout = weft_verified::dataflow::propagate(&pred, &mask(&ix.uses, v), &kill);
-        let once = f.vars.get(v).is_some_and(|i| i.once || i.immovable);
+        let once = f
+            .vars
+            .get(v)
+            .is_some_and(|i| i.flags.once || i.flags.immovable);
         toks.flows.insert(v, TokFlows { moved, lout, once });
     }
     // An edge of the root frame can drop a token, but not make one.
@@ -3152,9 +3158,11 @@ fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
     if !flag(&ix.spawns, p) {
         return Ok(false);
     }
-    let lost = at(&ix.moved, p)
-        .iter()
-        .any(|&v| f.vars.get(v).is_some_and(|i| i.linear && !i.has_on_abort));
+    let lost = at(&ix.moved, p).iter().any(|&v| {
+        f.vars
+            .get(v)
+            .is_some_and(|i| i.flags.linear && !i.flags.has_on_abort)
+    });
     match (lost, flag(&ix.drops, p)) {
         (false, false) => Ok(false),
         (true, true) => Ok(true),

@@ -87,7 +87,7 @@ pub fn place_facts(t: &Tables) -> (r: Vec<PlaceFacts>)
             forall|k: int| 0 <= k < i ==> s_place_facts(*t, k, #[trigger] r@[k]),
         decreases t.places@.len() - i,
     {
-        let steps = t.places[i].steps;
+        let steps = &t.places[i].steps;
         let n = steps.len();
         let f = if n == 0 {
             PlaceFacts { unstable: false, wildcard: false, one_place: false, param_rooted: rooted[i] }
@@ -277,7 +277,7 @@ pub fn step_pairs(t: &Tables) -> (r: Vec<StepPair>)
                 ),
         decreases n - a,
     {
-        let sa = t.places[a].steps;
+        let sa = &t.places[a].steps;
         if sa.len() > 0 {
             let ka = keys[a];
             let lo = lower_bound(&keys, &p, &ka);
@@ -319,7 +319,7 @@ pub fn step_pairs(t: &Tables) -> (r: Vec<StepPair>)
                     proof {
                         assert(keys@[b as int] == ka);
                     }
-                    let sb = t.places[b].steps;
+                    let sb = &t.places[b].steps;
                     let x = &sa[sa.len() - 1];
                     let y = &sb[sb.len() - 1];
                     let al = step_alias(x, y);

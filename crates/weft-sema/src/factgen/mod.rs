@@ -1526,8 +1526,8 @@ pub fn emit_parts(
     // a `multi` resume would copy it (W0503).
     for (i, v) in facts.vars.iter_mut().enumerate() {
         let id = weft_facts::VarId(u32::try_from(i).unwrap_or(u32::MAX));
-        v.uniq = uniq.get(&id).copied().unwrap_or(false);
-        v.once |= v.uniq;
+        v.flags.uniq = uniq.get(&id).copied().unwrap_or(false);
+        v.flags.once |= v.flags.uniq;
     }
     not_many(p, &tys, &unions, &vars, facts);
     sim_blocks(p, &comp, &table, facts);
@@ -6759,8 +6759,9 @@ fn not_many(
         vars.get(&vars::VarKey::S(b, l))
             .or_else(|| vars.get(&vars::VarKey::C(b, l)))
     };
-    let once =
-        |facts: &FnFacts, v: weft_facts::VarId| facts.vars.get(v.index()).is_some_and(|x| x.once);
+    let once = |facts: &FnFacts, v: weft_facts::VarId| {
+        facts.vars.get(v.index()).is_some_and(|x| x.flags.once)
+    };
     for _ in 0..=facts.vars.len() {
         let mut grew = false;
         let not_many_closure = |facts: &FnFacts, c: weft_ir::ClosureId| {
@@ -6796,7 +6797,7 @@ fn not_many(
                 });
                 if holds {
                     if let Some(x) = facts.vars.get_mut(v.index()) {
-                        x.once = true;
+                        x.flags.once = true;
                         grew = true;
                     }
                 }

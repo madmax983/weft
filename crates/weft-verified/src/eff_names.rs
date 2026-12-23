@@ -64,9 +64,14 @@ verus! {
 // ---------------------------------------------------------------------------
 
 /// A `handle` expression: `handler(H, E)` and `sim_root(H)`.
-pub struct THandler<'a> {
+///
+/// It is the field `rec` of the record of the handler in `weft_facts::FnFacts`
+/// (`weft_facts::HandlerInfo`), so that no copy is between the facts and
+/// [`EffTables`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct THandler {
     /// The handled effect.
-    pub effect: &'a String,
+    pub effect: String,
     /// `sim_root(H)`.
     pub sim_root: bool,
 }
@@ -88,7 +93,7 @@ pub struct EffTables<'a> {
     /// `std_effect(E)`.
     pub std_effects: &'a [String],
     /// `handler(H, E)` and `sim_root(H)`: handler `H` is the handler of index `H`.
-    pub handlers: Vec<THandler<'a>>,
+    pub handlers: Vec<&'a THandler>,
     /// `clause_performs(H, E)`.
     pub clause_performs: &'a [(HandlerId, String)],
     /// `sim_run_at(P)`.
@@ -129,7 +134,7 @@ pub open spec fn sn3(s: Seq<(NodeId, u32, String)>) -> Seq<Seq<char>> {
 }
 
 /// The names of the effects of the handlers.
-pub open spec fn snh(s: Seq<THandler>) -> Seq<Seq<char>> {
+pub open spec fn snh(s: Seq<&THandler>) -> Seq<Seq<char>> {
     Seq::new(s.len(), |k: int| s[k].effect@)
 }
 
@@ -637,7 +642,7 @@ fn refs3<'a>(l: &'a [(NodeId, u32, String)]) -> (r: Vec<&'a String>)
 }
 
 /// The names of the effects of the handlers `l`.
-fn refs_h<'a>(l: &Vec<THandler<'a>>) -> (r: Vec<&'a String>)
+fn refs_h<'a>(l: &Vec<&'a THandler>) -> (r: Vec<&'a String>)
     ensures
         svr(r@) == snh(l@),
 {
@@ -650,7 +655,8 @@ fn refs_h<'a>(l: &Vec<THandler<'a>>) -> (r: Vec<&'a String>)
         decreases l@.len() - i,
     {
         let ghost old_r = r@;
-        r.push(l[i].effect);
+        let h: &'a THandler = l[i];
+        r.push(&h.effect);
         proof {
             assert(svr(r@) =~= svr(old_r).push(snh(l@)[i as int]));
             assert(snh(l@).subrange(0, i as int + 1) =~= snh(l@).subrange(0, i as int).push(snh(l@)[i as int]));
@@ -1465,7 +1471,14 @@ mod tests {
         let cp = [(HandlerId(1), s("log"))];
         let fa = [(NodeId(3), 0, s("io")), (NodeId(3), 0, s("log"))];
         let pe = [(NodeId(3), 0, s("io")), (NodeId(3), 1, s("log"))];
-        let log = s("log");
+        let plain = THandler {
+            effect: s("log"),
+            sim_root: false,
+        };
+        let root = THandler {
+            effect: s("log"),
+            sim_root: true,
+        };
         let t = EffTables {
             has_signature: true,
             library: true,
@@ -1474,20 +1487,7 @@ mod tests {
             declared_effect: &declared,
             escapes_at: &escapes,
             std_effects: &std,
-            handlers: vec![
-                THandler {
-                    effect: &log,
-                    sim_root: false,
-                },
-                THandler {
-                    effect: &log,
-                    sim_root: false,
-                },
-                THandler {
-                    effect: &log,
-                    sim_root: true,
-                },
-            ],
+            handlers: vec![&plain, &plain, &root],
             clause_performs: &cp,
             sim_run_at: &[NodeId(4)],
             fn_arg_effect: &fa,

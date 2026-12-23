@@ -166,8 +166,10 @@ use weft_sema::Options;
 /// 5427. Program 295, the runs of a handler that passes an operation on to
 /// a handler outside it, brings in 43 more: 5470. Program 297 (a local
 /// handler with a `multi` operation and a clause that stops an abort) brings
-/// in its 27 bodies: 5497.
-const BORROWING_BODIES: usize = 5497;
+/// in its 27 bodies: 5497. Program 308, a closure body or a
+/// clause body that reads a captured reference and then gives it a new
+/// value, brings in 14 more: 5511.
+const BORROWING_BODIES: usize = 5511;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -227,8 +229,9 @@ const BORROWING_BODIES: usize = 5497;
 /// handler whose clause can stop an abort copies only the frames of its
 /// handled body (the effect `EFF_MIXED` of the mirror,
 /// `proofs/effects/src/mixed.rs`): program 297 brings in 26 of its 27
-/// bodies (`body_copy`, W0503, is out): 5679.
-const EFFECTS_BODIES: usize = 5679;
+/// bodies (`body_copy`, W0503, is out): 5679. Program 308 brings in 14
+/// more: 5693.
+const EFFECTS_BODIES: usize = 5693;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -342,8 +345,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// more. The count after the programs 274 to 283 is 5025 (program 283 has
 /// 28 bodies). The count after the programs 284 to 294 is 5118, and
 /// program 295 brings in 40 more: 5158. Program 297 brings in 26 more
-/// (as for `EFFECTS_BODIES`): 5184.
-const PROVED_BODIES: usize = 5184;
+/// (as for `EFFECTS_BODIES`): 5184. Program 308 brings in 14 more:
+/// 5198.
+const PROVED_BODIES: usize = 5198;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -410,8 +414,9 @@ const PROVED_BODIES: usize = 5184;
 /// (five more). The count after the programs 274 to 283 is 2490 (program
 /// 283 has 16 functions). The count after the programs 284 to 294 is
 /// 2553, and program 295 brings in 14 more: 2567. Program 297 brings in 14
-/// more (all but `body_copy`): 2581.
-const PROVED_FUNCTIONS: usize = 2581;
+/// more (all but `body_copy`): 2581. Program 308 brings in 9 more:
+/// 2590.
+const PROVED_FUNCTIONS: usize = 2590;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
