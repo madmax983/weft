@@ -1,0 +1,1655 @@
+fn f0 rollback(Tx) -> (): b0
+fn f1 begin(u64) -> Tx: b1
+fn f2 eat(Option<Tx>) -> (): b2
+fn f3 tres_first(bool) -> () / main.Tri: b3
+fn f4 tres_mid(bool) -> () / main.Tri: b4
+fn f5 tres_or_duo(bool) -> () / main.Tri: b5
+fn f6 uno_or_tres(bool) -> () / main.Tri: b6
+fn f7 tres_first_fail(bool) -> () / Fail, main.Tri: b7
+fn f8 first_forwarded(bool) -> (): b8
+fn f9 later_forwarded(bool) -> (): b14
+fn f10 later_forwarded_lands(bool) -> (): b20
+fn f11 later_forwarded_new(bool) -> (): b26
+fn f12 first_forwarded_leaks(bool) -> (): b32
+fn f13 later_forwarded_leaks(bool) -> (): b38
+fn f14 first_forwarded_fails(bool) -> (): b44
+fn f15 first_forwarded_lands(bool) -> (): b52
+fn f16 main() -> (): b60
+handler h0 main.Tri: handled b9, site b8, clauses [tres: b10]
+handler h1 main.Tri: handled b11, site b9, clauses [uno: b12, duo: b13]
+handler h2 main.Tri: handled b15, site b14, clauses [tres: b16]
+handler h3 main.Tri: handled b17, site b15, clauses [uno: b18, duo: b19]
+handler h4 main.Tri: handled b21, site b20, clauses [tres: b22]
+handler h5 main.Tri: handled b23, site b21, clauses [uno: b24, duo: b25]
+handler h6 main.Tri: handled b27, site b26, clauses [tres: b28]
+handler h7 main.Tri: handled b29, site b27, clauses [uno: b30, duo: b31]
+handler h8 main.Tri: handled b33, site b32, clauses [tres: b34]
+handler h9 main.Tri: handled b35, site b33, clauses [uno: b36, duo: b37]
+handler h10 main.Tri: handled b39, site b38, clauses [tres: b40]
+handler h11 main.Tri: handled b41, site b39, clauses [uno: b42, duo: b43]
+handler h12 Fail: handled b45, site b44, clauses [fail: b46]
+handler h13 main.Tri: handled b47, site b45, clauses [tres: b48]
+handler h14 main.Tri: handled b49, site b47, clauses [uno: b50, duo: b51]
+handler h15 Fail: handled b53, site b52, clauses [fail: b54]
+handler h16 main.Tri: handled b55, site b53, clauses [tres: b56]
+handler h17 main.Tri: handled b57, site b55, clauses [uno: b58, duo: b59]
+cap_env e0
+cap_env e1: parent e0, main.Tri _1
+cap_env e2: parent e1, main.Tri _1
+cap_env e3: parent e0, main.Tri _1
+cap_env e4: parent e3, main.Tri _1
+cap_env e5: parent e0, main.Tri _1
+cap_env e6: parent e5, main.Tri _1
+cap_env e7: parent e0, main.Tri _1
+cap_env e8: parent e7, main.Tri _1
+cap_env e9: parent e0, main.Tri _1
+cap_env e10: parent e9, main.Tri _1
+cap_env e11: parent e0, main.Tri _1
+cap_env e12: parent e11, main.Tri _1
+cap_env e13: parent e0, Fail _1
+cap_env e14: parent e13, main.Tri _1
+cap_env e15: parent e14, main.Tri _1
+cap_env e16: parent e0, Fail _1
+cap_env e17: parent e16, main.Tri _1
+cap_env e18: parent e17, main.Tri _1
+
+body b0: fn rollback; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Tx (Param(0) `tx`)
+  _2: () (Temp(Discarded))
+  _3: u64 (User `i`)
+  bb0:
+    Live(_2)
+    Print(copy _1.0)
+    _2 = const ()
+    Dead(_2)
+    Live(_3)
+    _3 = copy _1.0
+    Consume(_1)
+    _0 = const ()
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn begin; cap_env e0; unwind_exit bb1
+  _0: Tx (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = Tx { copy _1 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn eat; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Option<Tx> (Param(0) `o`)
+  _2: usize (Temp(Scrutinee))
+  _3: Tx (User `x`)
+  _4: usize (Temp(Scrutinee))
+  bb0:
+    Live(_2)
+    _2 = Discriminant(_1)
+    switch move _2 -> [0: bb1, otherwise: bb6]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = move (_1 as #0).0
+    _0 = call rollback(move _3) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_3)
+    Goto(bb9)
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue((_1 as #0).0, OnAbort(rollback))
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+  bb6:
+    Dead(_2)
+    Goto(bb7)
+  bb7:
+    Live(_4)
+    _4 = Discriminant(_1)
+    switch move _4 -> [1: bb8, otherwise: bb10]
+  bb8:
+    Dead(_4)
+    Consume(_1)
+    _0 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_1)
+    Return
+  bb10:
+    Dead(_4)
+    Goto(bb11)
+  bb11:
+    Unreachable
+
+body b3: fn tres_first; cap_env e0; unwind_exit bb11
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    switch copy _1 -> [1: bb1, otherwise: bb3]
+  bb1:
+    _2 = perform Row(main.Tri).uno() -> [bb2, unwind: bb9]
+  bb2:
+    Goto(bb5)
+  bb3:
+    _2 = perform Row(main.Tri).tres() -> [bb4, unwind: bb9]
+  bb4:
+    Goto(bb5)
+  bb5:
+    Dead(_2)
+    Live(_3)
+    _3 = perform Row(main.Tri).duo() -> [bb6, unwind: bb8]
+  bb6:
+    Dead(_3)
+    _0 = perform Row(main.Tri).duo() -> [bb7, unwind: bb10]
+  bb7:
+    Dead(_1)
+    Return
+  bb8 (cleanup):
+    Dead(_3)
+    Goto(bb10)
+  bb9 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b4: fn tres_mid; cap_env e0; unwind_exit bb11
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = perform Row(main.Tri).uno() -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    switch copy _1 -> [1: bb2, otherwise: bb6]
+  bb2:
+    Live(_4)
+    _4 = perform Row(main.Tri).tres() -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_4)
+    _3 = const ()
+    Goto(bb7)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb10)
+  bb6:
+    _3 = const ()
+    Goto(bb7)
+  bb7:
+    Dead(_3)
+    _0 = perform Row(main.Tri).duo() -> [bb8, unwind: bb10]
+  bb8:
+    Dead(_1)
+    Return
+  bb9 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b5: fn tres_or_duo; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = perform Row(main.Tri).uno() -> [bb1, unwind: bb7]
+  bb1:
+    Dead(_2)
+    switch copy _1 -> [1: bb2, otherwise: bb4]
+  bb2:
+    _0 = perform Row(main.Tri).tres() -> [bb3, unwind: bb8]
+  bb3:
+    Goto(bb6)
+  bb4:
+    _0 = perform Row(main.Tri).duo() -> [bb5, unwind: bb8]
+  bb5:
+    Goto(bb6)
+  bb6:
+    Dead(_1)
+    Return
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b6: fn uno_or_tres; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  bb0:
+    switch copy _1 -> [1: bb1, otherwise: bb3]
+  bb1:
+    _0 = perform Row(main.Tri).uno() -> [bb2, unwind: bb6]
+  bb2:
+    Goto(bb5)
+  bb3:
+    _0 = perform Row(main.Tri).tres() -> [bb4, unwind: bb6]
+  bb4:
+    Goto(bb5)
+  bb5:
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b7: fn tres_first_fail; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    switch copy _1 -> [1: bb1, otherwise: bb3]
+  bb1:
+    _2 = perform Row(main.Tri).uno() -> [bb2, unwind: bb11]
+  bb2:
+    Goto(bb5)
+  bb3:
+    _2 = perform Row(main.Tri).tres() -> [bb4, unwind: bb11]
+  bb4:
+    Goto(bb5)
+  bb5:
+    Dead(_2)
+    Live(_3)
+    _3 = perform Row(main.Tri).duo() -> [bb6, unwind: bb10]
+  bb6:
+    Dead(_3)
+    Live(_4)
+    _4 = perform Row(main.Tri).duo() -> [bb7, unwind: bb9]
+  bb7:
+    Dead(_4)
+    _0 = perform Row(Fail).fail(const "x") -> [bb8, unwind: bb12]
+  bb8:
+    Dead(_1)
+    Return
+  bb9 (cleanup):
+    Dead(_4)
+    Goto(bb12)
+  bb10 (cleanup):
+    Dead(_3)
+    Goto(bb12)
+  bb11 (cleanup):
+    Dead(_2)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+
+body b8: fn first_forwarded; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b9: handled h0; parent b8; cap_env e1; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b10: clause h0 tres; parent b8; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 3i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b11: handled h1; parent b9; cap_env e2; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_first(copy _2) / e2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b12: clause h1 uno; parent b9; cap_env e1; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b13: clause h1 duo; parent b9; cap_env e1; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e1 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b14: fn later_forwarded; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h2 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b15: handled h2; parent b14; cap_env e3; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h3 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b16: clause h2 tres; parent b14; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 3i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b17: handled h3; parent b15; cap_env e4; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_mid(copy _2) / e4 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b18: clause h3 uno; parent b15; cap_env e3; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e3 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b19: clause h3 duo; parent b15; cap_env e3; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b20: fn later_forwarded_lands; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h4 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b21: handled h4; parent b20; cap_env e5; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h5 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b22: clause h4 tres; parent b20; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 3i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b23: handled h5; parent b21; cap_env e6; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_mid(copy _2) / e6 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b24: clause h5 uno; parent b21; cap_env e5; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e5 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b25: clause h5 duo; parent b21; cap_env e5; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b26: fn later_forwarded_new; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = Option<Tx>::None()
+    Live(_3)
+    _3 = handle h6 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = call eat(move _2) / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b27: handled h6; parent b26; cap_env e7; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h7 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b28: clause h6 tres; parent b26; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 3i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b29: handled h7; parent b27; cap_env e8; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_mid(copy _2) / e8 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b30: clause h7 uno; parent b27; cap_env e7; unwind_exit bb11
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  _5: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e7 -> [bb1, unwind: bb8]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    Live(_5)
+    _5 = call begin(const 2u64) / e7 -> [bb2, unwind: bb5]
+  bb2:
+    _4 = Option<Tx>::Some(move _5)
+    _3 = move _4
+    Dead(_5)
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb10)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_5, OnAbort(rollback))
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue((_4 as #0).0, OnAbort(rollback))
+    Dead(_4)
+    Goto(bb10)
+  bb8 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b31: clause h7 duo; parent b27; cap_env e7; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b32: fn first_forwarded_leaks; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h8 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b33: handled h8; parent b32; cap_env e9; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h9 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b34: clause h8 tres; parent b32; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 3i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b35: handled h9; parent b33; cap_env e10; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call uno_or_tres(copy _2) / e10 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b36: clause h9 uno; parent b33; cap_env e9; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e9 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b37: clause h9 duo; parent b33; cap_env e9; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b38: fn later_forwarded_leaks; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h10 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b39: handled h10; parent b38; cap_env e11; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h11 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b40: clause h10 tres; parent b38; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 3i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b41: handled h11; parent b39; cap_env e12; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_or_duo(copy _2) / e12 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b42: clause h11 uno; parent b39; cap_env e11; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b43: clause h11 duo; parent b39; cap_env e11; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e11 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b44: fn first_forwarded_fails; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h12 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b45: handled h12; parent b44; cap_env e13; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h13 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b46: clause h12 fail; parent b44; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b47: handled h13; parent b45; cap_env e14; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = handle h14 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b48: clause h13 tres; parent b45; cap_env e13; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 3i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b49: handled h14; parent b47; cap_env e15; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_first_fail(copy _2) / e15 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b50: clause h14 uno; parent b47; cap_env e14; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b51: clause h14 duo; parent b47; cap_env e14; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e14 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b52: fn first_forwarded_lands; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    _0 = handle h15 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b53: handled h15; parent b52; cap_env e16; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h16 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b54: clause h15 fail; parent b52; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b55: handled h16; parent b53; cap_env e17; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: Option<Tx> (Upvar(_2) `t`)
+  _3: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = handle h17 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b56: clause h16 tres; parent b53; cap_env e16; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 3i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b57: handled h17; parent b55; cap_env e18; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Tri> (Cap(main.Tri) `Tri`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call tres_first_fail(copy _2) / e18 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b58: clause h17 uno; parent b55; cap_env e17; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Print(const 0i64)
+    _2 = const ()
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b59: clause h17 duo; parent b55; cap_env e17; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Option<Tx> (Upvar(_2) `t`)
+  _4: Option<Tx> (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call eat(move _3) / e17 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = Option<Tx>::None()
+    _3 = move _4
+    Dead(_4)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b60: fn main; cap_env e0; unwind_exit bb27
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  _5: () (Temp(Discarded))
+  _6: () (Temp(Discarded))
+  _7: () (Temp(Discarded))
+  _8: () (Temp(Discarded))
+  _9: () (Temp(Discarded))
+  _10: () (Temp(Discarded))
+  _11: () (Temp(Discarded))
+  _12: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = call first_forwarded(const true) / e0 -> [bb1, unwind: bb25]
+  bb1:
+    Dead(_1)
+    Live(_2)
+    _2 = call first_forwarded(const false) / e0 -> [bb2, unwind: bb24]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    _3 = call later_forwarded(const true) / e0 -> [bb3, unwind: bb23]
+  bb3:
+    Dead(_3)
+    Live(_4)
+    _4 = call later_forwarded(const false) / e0 -> [bb4, unwind: bb22]
+  bb4:
+    Dead(_4)
+    Live(_5)
+    _5 = call later_forwarded_lands(const true) / e0 -> [bb5, unwind: bb21]
+  bb5:
+    Dead(_5)
+    Live(_6)
+    _6 = call later_forwarded_lands(const false) / e0 -> [bb6, unwind: bb20]
+  bb6:
+    Dead(_6)
+    Live(_7)
+    _7 = call later_forwarded_new(const true) / e0 -> [bb7, unwind: bb19]
+  bb7:
+    Dead(_7)
+    Live(_8)
+    _8 = call later_forwarded_new(const false) / e0 -> [bb8, unwind: bb18]
+  bb8:
+    Dead(_8)
+    Live(_9)
+    _9 = call first_forwarded_fails(const true) / e0 -> [bb9, unwind: bb17]
+  bb9:
+    Dead(_9)
+    Live(_10)
+    _10 = call first_forwarded_fails(const false) / e0 -> [bb10, unwind: bb16]
+  bb10:
+    Dead(_10)
+    Live(_11)
+    _11 = call first_forwarded_lands(const true) / e0 -> [bb11, unwind: bb15]
+  bb11:
+    Dead(_11)
+    Live(_12)
+    _12 = call first_forwarded_leaks(const true) / e0 -> [bb12, unwind: bb14]
+  bb12:
+    Dead(_12)
+    _0 = call later_forwarded_leaks(const false) / e0 -> [bb13, unwind: bb26]
+  bb13:
+    Return
+  bb14 (cleanup):
+    Dead(_12)
+    Goto(bb26)
+  bb15 (cleanup):
+    Dead(_11)
+    Goto(bb26)
+  bb16 (cleanup):
+    Dead(_10)
+    Goto(bb26)
+  bb17 (cleanup):
+    Dead(_9)
+    Goto(bb26)
+  bb18 (cleanup):
+    Dead(_8)
+    Goto(bb26)
+  bb19 (cleanup):
+    Dead(_7)
+    Goto(bb26)
+  bb20 (cleanup):
+    Dead(_6)
+    Goto(bb26)
+  bb21 (cleanup):
+    Dead(_5)
+    Goto(bb26)
+  bb22 (cleanup):
+    Dead(_4)
+    Goto(bb26)
+  bb23 (cleanup):
+    Dead(_3)
+    Goto(bb26)
+  bb24 (cleanup):
+    Dead(_2)
+    Goto(bb26)
+  bb25 (cleanup):
+    Dead(_1)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_0)
+    Goto(bb27)
+  bb27 (cleanup):
+    UnwindExit

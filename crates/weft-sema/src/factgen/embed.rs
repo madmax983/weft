@@ -4875,6 +4875,19 @@ fn one_body_with(
                 .unwrap_or_default()
                 .into_iter()
                 .partition(|&i| is_clo(i));
+            // The `Ret` node of a call whose callee runs a closure body that
+            // gives a captured closure value `c` a new value (`x = y` in
+            // the body): the facts use the old value of `c` and rebind `c`
+            // there. No code runs at the `Ret` node, so its instruction
+            // does not read `c`: the node ends `c` (the use stays in the
+            // facts of the node). A node of the body that reads `c` after
+            // it is an `Unbound` error: the mirror does not know the new
+            // value.
+            let clos_used: Vec<usize> = if key.is_some_and(|k| k.phase == Phase::Ret) {
+                clos_used.into_iter().filter(|c| !k.contains(c)).collect()
+            } else {
+                clos_used
+            };
             let ms = muts.get(n).map_or(&[][..], Vec::as_slice);
             let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);
             let mut args = Vec::new();
