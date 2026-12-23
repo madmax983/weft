@@ -120,6 +120,7 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         owner: _,
         moved_part: _,
         rest_linear: _,
+        renews_at: _,
         releases_at: _,
         may_abort: _,
         multi_at: _,
@@ -220,6 +221,7 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         ("owner", vec![R::Owner]),
         ("moved_part", vec![R::MovedPart]),
         ("rest_linear", vec![R::RestLinear]),
+        ("renews_at", vec![R::RenewsAt]),
         ("releases_at", vec![R::ReleasesAt]),
         ("may_abort", vec![R::MayAbort]),
         ("multi_at", vec![R::MultiAt]),
@@ -1128,7 +1130,7 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
     for &(n, _) in &f.performs_at {
         add(n, "performs_at");
     }
-    let vn: [(&'static str, &Vec<(VarId, NodeId)>); 10] = [
+    let vn: [(&'static str, &Vec<(VarId, NodeId)>); 11] = [
         ("rebound_at", &f.rebound_at),
         ("uses", &f.uses),
         ("moved_at", &f.moved_at),
@@ -1138,6 +1140,7 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
         ("empty_at", &f.empty_at),
         ("unwound_at", &f.unwound_at),
         ("rest_linear", &f.rest_linear),
+        ("renews_at", &f.renews_at),
         ("spared_at", &f.spared_at),
     ];
     for (name, rel) in vn {
@@ -1190,13 +1193,15 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
 /// The relations that the code of a clause gives to a node that runs it
 /// (plan stage F14, `factgen::handlers::project`), and `spared_at` (`Post`
 /// of a `multi` handler, plan stage F16).
-const CLAUSE_PART: [&str; 17] = [
+const CLAUSE_PART: [&str; 18] = [
     "cfg_edge",
     // A task that the clause starts in a scope of the site (plan stage F19).
     "task",
     "uses",
     "moved_at",
     "rest_linear",
+    // Each run of the clauses at the node renews a value (ADR 0026).
+    "renews_at",
     "overwrites",
     "unset_at",
     "mutates_at",
@@ -1483,6 +1488,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 // ends a value of the site and gives it an empty value
                 // (`factgen::handlers::Settle`, track P), as at `Main`.
                 "unwound_at",
+                // The runs of the clauses at `Ret` move a value of the site
+                // and give it a new value on each path (ADR 0026).
+                "renews_at",
             ],
             &[],
         ),
