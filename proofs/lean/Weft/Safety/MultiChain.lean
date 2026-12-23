@@ -89,7 +89,8 @@ of `S` with no view and no closure cell. -/
 theorem chain_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {S : List BodyId} (hS : FlatClosed env tys S)
     {i : Nat} {c : List Clause} {o : HEnv} {g : Frame} {fs : List SFrame}
-    (hm : ∀ b' h', MarkOk env B ann s h' i c o g.henv b' (Waits env tys B ann s g fs) → b' ∈ S) :
+    (hm : ∀ b' h', MarkOk env tys B ann s h' i c o g.henv b' (Waits env tys B ann s g fs)
+      (.code g :: fs) → b' ∈ S) :
     ∀ (n : Nat) (Q : List SFrame) (b : BodyId) (h : HEnv), Q.length ≤ n →
       (∀ w ∈ Q, isUnwind w = false) →
       Chain env tys B ann s b h (Q ++ .handle i c o :: .code g :: fs) →
