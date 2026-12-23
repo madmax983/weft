@@ -14,7 +14,9 @@ decision procedure (`missing_eq_nil_iff`).
 The templates of this part, on the normal path (abort destination 0):
 
 * T-USE: an operand `copy q` or `move q` at a node uses a variable of the local of `q`;
-  not a later bind of a pattern (`laterBind`).
+  not a later bind of a pattern (`laterBind`). After a copy of another part of the same
+  local by the pattern (`copyBinds`), the fact that this copy moves the variable meets
+  the requirement too: a copy of a `once` closure is a move (`docs/ir.md` 5.22).
 * T-READ: such an operand with no `Deref` in `q` reads a place at or below the root
   of the local of `q` (not a capture operand of a closure aggregate).
 * T-MOVE: `move q` of a whole local whose type is not plain data (`STy.notCopy`)
@@ -124,16 +126,24 @@ def envLocal (bd : Body) (l : Nat) : Bool :=
     | _ => false
   | none => false
 
+/-- T-USE at the nodes `ns` for the variables `vs`: one of the variables has a use at the
+node, or one of the nodes `moved` moved it before (`copyBinds`). -/
+def useReqs (vs ns moved : List Nat) : List Req :=
+  ns.map fun n =>
+    let uses : Req := vs.map fun v => ("uses", [varV v, nodeV n])
+    let before : Req := vs.flatMap fun v => moved.map fun m => ("moved_at", [varV v, nodeV m])
+    uses ++ before
+
 /-- T-USE, T-READ and T-MOVE for operand `o` at the nodes `ns` of body `b`. -/
-def operandReqs (tys : Tys) (bd : Body) (fr : Frame) (b : Nat) (ns : List Nat) (o : Operand) (reads : Bool := true) (uses : Bool := true) :
-    List Req :=
+def operandReqs (tys : Tys) (bd : Body) (fr : Frame) (b : Nat) (ns : List Nat) (o : Operand) (reads : Bool := true) (uses : Bool := true)
+    (moved : List Nat := []) : List Req :=
   match operandPlace o with
   | none => []
   | some (q, mv) =>
     if envLocal bd q.local then [] else
     let vs := fr.varsOf b q.local
     let use : List Req :=
-      if vs.isEmpty || !uses then [] else ns.map fun n => vs.map fun v => ("uses", [varV v, nodeV n])
+      if vs.isEmpty || !uses then [] else useReqs vs ns moved
     let read : List Req :=
       match fr.rootOf b q.local with
       | some r =>
@@ -192,6 +202,24 @@ def laterBind (sts : List Stmt) (j : Nat) (q : Place) : Bool :=
     | some q' => q'.local == q.local && disjoint q.proj q'.proj
     | none => false
 
+/-- The statements before statement `j` that copy another part of the local of `q` for
+the same pattern. A copy of a part that can be a `once` closure moves the part
+(`docs/ir.md` 5.22, stage F12), and the IR keeps `copy`. Only the facts say which copy
+that is (`moved_at` at the node of the copy), so these copies are not in `laterBind`:
+with no such fact, the bind at `j` must have its use. -/
+def copyBinds (sts : List Stmt) (j : Nat) (q : Place) : List Nat :=
+  let run := (sts.take j).reverse.takeWhile fun st => bindStep st.kind
+  if q.proj.isEmpty then [] else
+  (List.range run.length).filterMap fun i =>
+    match run[i]? with
+    | some st =>
+      match st.kind with
+      | .Assign d (.Use (.Copy q')) =>
+        if d.proj.isEmpty && !q'.proj.isEmpty && q'.local == q.local && disjoint q.proj q'.proj
+        then some (j - 1 - i) else none
+      | _ => none
+    | none => none
+
 /-- The requirements of statement `j` of block `blk` of body `b`. -/
 def stmtReqs (tys : Tys) (bd : Body) (fr : Frame) (b blk : Nat) (cleanup : Bool)
     (sts : List Stmt) (j : Nat) (st : Stmt) (nextAt : Nat) : List Req :=
@@ -200,7 +228,11 @@ def stmtReqs (tys : Tys) (bd : Body) (fr : Frame) (b blk : Nat) (cleanup : Bool)
     let later := match st.kind, operandPlace o with
       | .Assign d (.Use _), some (q, _) => d.proj.isEmpty && laterBind sts j q
       | _, _ => false
-    operandReqs tys bd fr b ns o r !later
+    let moved := match st.kind, operandPlace o with
+      | .Assign d (.Use _), some (q, _) =>
+        if d.proj.isEmpty then (copyBinds sts j q).flatMap (fr.mainAt b blk) else []
+      | _, _ => []
+    operandReqs tys bd fr b ns o r !later moved
   let dead : List Req :=
     match st.kind with
     | .Dead l =>
