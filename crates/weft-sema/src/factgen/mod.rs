@@ -1471,6 +1471,21 @@ pub fn emit_parts(
         (&hx, &mut holders),
         clause_stored,
     ));
+    // Each local with a root owns it, and the cell of a local that a closure
+    // captures `ByRef` is owned by `C` of the local. The rows come before
+    // `Holders::finish`, which gives the owner row of a local to each
+    // version of the local: the root of the local holds the value of each
+    // version (`owner(Rt, V)`, `spec/weft.dl`).
+    let owners: Vec<(PlaceId, weft_facts::VarId)> = roots
+        .local_roots()
+        .filter_map(|(k, r)| vars.get(&vars::VarKey::S(k.0, k.1)).map(|v| (r, v)))
+        .chain(
+            roots
+                .cell_roots()
+                .filter_map(|(k, r)| vars.get(&vars::VarKey::C(k.0, k.1)).map(|v| (r, v))),
+        )
+        .collect();
+    facts.owner.extend(owners);
     // The values that callees hold get the abort and the `multi` of their
     // call nodes (follow-up F20.2).
     let held = holders.held().to_vec();
@@ -1492,18 +1507,6 @@ pub fn emit_parts(
     }
     diags.extend(checks::cap_escapes(p, &tys, &escapes));
     diags.extend(checks::w0314(&w0314));
-    // Each local with a root owns it, and the cell of a local that a closure
-    // captures `ByRef` is owned by `C` of the local.
-    let owners: Vec<(PlaceId, weft_facts::VarId)> = roots
-        .local_roots()
-        .filter_map(|(k, r)| vars.get(&vars::VarKey::S(k.0, k.1)).map(|v| (r, v)))
-        .chain(
-            roots
-                .cell_roots()
-                .filter_map(|(k, r)| vars.get(&vars::VarKey::C(k.0, k.1)).map(|v| (r, v))),
-        )
-        .collect();
-    facts.owner.extend(owners);
     // The rest of the handled body at each `resume` of a clause: it needs
     // the owners of the roots.
     handlers::continuations(
