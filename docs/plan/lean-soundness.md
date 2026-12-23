@@ -3629,6 +3629,44 @@ local). `FreshInv` gets the conjunct `HasMulti env → RetT env bd ∨ KontCell 
 `timeout_continuation.wf` (clauses that sleep before the `resume`); this guard loses none.
 Mutations `mmk1`, `mmk2`.
 
+#### As built (MM-e4b, steps 3 to 5, 2026-12-23)
+
+- `KontTop` (the first part of `TopKont`): a frame of a body with a continuation local
+  runs with its `.clause` frame on top. `FlatOk` says that a body of the flat set has no
+  continuation local, so a copied frame keeps `KontTop`.
+- `TemplFor` in the clause case of `Chain`: the template is the frames of a `perform`
+  and a `handle` mark with the outer handlers, the record belongs to a clause of the
+  mark, and the clause body resumes with values of the kind of the parked frame
+  (`ResumeAll`).
+- A later `resume` (`stack_reresume` in `ResumeMulti.lean`): the copy of the template
+  runs as the first `resume` of a fresh record (`run_resume_again`, `copy_runs`,
+  `copy_resume`, `ChainT.markOk`).
+- The first `resume` of a fresh `multi` record (`stack_resume_multi`): the template
+  stays, its copy goes on top of the clause frame, and `TemplsOk` gets the template.
+  `FreshInv` has the conjunct `r.multi = false ∨ FreshMulti ..` (`FreshMulti`: a program
+  with a `multi` operation, a flat template, `ResumeAll`, and code frames between the
+  top frame and the mark). `stack_step` takes this path before `stack_step_eq`.
+- The `deliver` of a value to a parked frame (`deliver_parked`, `DelivOut`).
+
+No producer makes a fresh `multi` record yet: `ProgFrag.perform` still says
+`od.multi = false`. Mutations `mmt1` to `mmt3`.
+
+#### Yield trials of the `multi` perform rule (MM-f, 2026-12-23)
+
+A trial accepts a `multi` `perform` when the flat set holds the handled body of each
+handler of the effect, and each clause of the operation resumes with values of the kind
+of the result (`ResumeAll`). It gives 0 bodies: the handled bodies of the corpus are
+not flat. Most push to a `Vec` of the site through an upvar local (`out.push(pick())` in
+`multi_choose.wf` and `17_multi.wf`), or they capture closures (`multi_closure_caps.wf`)
+or have a timeout mark (`timeout_continuation.wf`). A second trial checks only the
+handlers whose handled body can reach the `perform` (calls, `handle`, `scope`; a call of
+`with_timeout` or `sim.run` can reach each body). It gives 2 bodies.
+
+So the yield of MM needs templates with lent cells: a copy of a frame of a handled body
+shares the upvar cells of the site with the template. The template is parked, so it does
+not use the lent cells while the copy runs. This changes `FlatTempl` (views), `TParked`
+and `Others` over the templates. The estimate is several days for about 9 bodies.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
