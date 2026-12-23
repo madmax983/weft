@@ -944,8 +944,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // The counts are for the effect, not for the handler. An operation
         // with no clause here goes to a handler outside it: a perform of it
         // runs no clause of this handler. If the call can perform such an
-        // operation, a count of performs is no count of runs here: the runs
-        // are not sure, not early and not two.
+        // operation, a count of performs is no count of runs here. The order
+        // of the operations can still tell: if each operation that can be
+        // first has a clause here, the first perform runs a clause here, so
+        // the run at `Main` is sure and early. If each operation that can
+        // follow has a clause here, each perform after the first runs a
+        // clause here, so a callee that performs the effect two times runs
+        // a clause at `Ret` too. Else the runs are not sure, not early and
+        // not two.
         let served = |k: u32| clauses.iter().any(|&(op, _)| op.0 == k);
         let serves_all = match count.order.as_ref() {
             Some(o) => o.all().all(served),
@@ -958,10 +964,25 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             }
         };
         if !serves_all {
-            count.sure = false;
-            count.early = false;
-            count.twice = false;
-            count.twice_early = false;
+            let o = count.order.as_ref();
+            if !o.is_some_and(|o| o.first.iter().all(|&k| served(k))) {
+                count.sure = false;
+                count.early = false;
+            }
+            if !o.is_some_and(|o| o.follow.iter().all(|&k| served(k))) {
+                count.twice = false;
+                count.twice_early = false;
+            }
+            // `twice_early` does not count a perform of the effect as an
+            // abort: it holds only if a perform of each operation that
+            // passes on cannot abort either ([`forwards_quiet`]).
+            if !o.is_some_and(|o| {
+                o.all()
+                    .filter(|&k| !served(k))
+                    .all(|k| forwards_quiet(em, h, &all_hs, k))
+            }) {
+                count.twice_early = false;
+            }
         }
         // A clause that can end with no resume ends the call: the abort to
         // the handler comes after the other runs at the node.
@@ -984,13 +1005,17 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         if let Some(r) = again.filter(|_| !rerun) {
             em.hx.repeat_runs.insert((r, h));
         }
+        // The nodes where a run of the handler can be no run. Only a node
+        // where a clause of the handler runs gets the entry (after the
+        // runs): a handler with no run at a node adds no path there.
+        let mut maybe: Vec<NodeId> = Vec::new();
         if !count.sure {
-            em.hx.maybe_runs.insert((n, h));
+            maybe.push(n);
         }
         // A callee that performs the effect two times on each path that
         // returns runs a clause at `Ret` each time.
         if let Some(r) = nodes.ret.filter(|_| !(once || count.twice && call)) {
-            em.hx.maybe_runs.insert((r, h));
+            maybe.push(r);
         }
         // The order of the operations (track P): the first run (at `Main`)
         // is of an operation that can be first or lead, the run at `Ret` is
@@ -1020,7 +1045,6 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // An abort after the runs at `Ret` goes from `Ret` too
         // ([`ret_aborts`]): a clause of an operation that only follows then
         // need not run at `Main` for the abort.
-        ret_runs += usize::from(again.is_some());
         let to = if aborts
             && again.is_some()
             && (past_only(em, t)
@@ -1078,6 +1102,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             again.is_some()
                 && order.is_some_and(|o| !o.first.contains(&op.0) && o.follow.contains(&op.0))
         };
+        let mut ran_at_ret = false;
         for (op, clause) in clauses {
             if later(op) && runs_at((op, clause), n) {
                 em.hx.later_runs.insert((n, h, clause));
@@ -1087,6 +1112,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 .chain(again)
                 .filter(|&x| runs_at((op, clause), x))
             {
+                ran_at_ret |= at_node != n;
                 em.hx.runs.push(ClauseRun {
                     node: at_node,
                     handler: h,
@@ -1103,8 +1129,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                     given: Some(gv.roots.clone()),
                     maker: false,
                 });
+                if maybe.contains(&at_node) {
+                    em.hx.maybe_runs.insert((at_node, h));
+                }
             }
         }
+        // A handler with no clause that runs at `Ret` (each of its
+        // operations can only be first) has no run there.
+        ret_runs += usize::from(ran_at_ret);
     }
     if let Some(to) = ret_abort {
         if abort_edges_from_ret(em, nodes, &to, only_ret && ret_runs == 1) {
@@ -1184,6 +1216,33 @@ fn ret_aborts(
         }
     }
     (next && !to.is_empty()).then_some(to)
+}
+
+/// True if a perform of operation `k` of the effect of handler `h` at a
+/// call that runs the clauses of handlers `hs` cannot abort, where `h` has
+/// no clause of `k`: a handler of `hs` outside `h` has a clause of `k`, and
+/// each such clause resumes on each path and cannot abort. With no such
+/// handler, the operation goes to a caller.
+fn forwards_quiet(em: &Em<'_>, h: HandlerId, hs: &[HandlerId], k: u32) -> bool {
+    let Some(effect) = em.p.handlers.get(h.index()).map(|d| d.effect) else {
+        return false;
+    };
+    let clauses: Vec<BodyId> = hs
+        .iter()
+        .filter(|&&g| g != h)
+        .filter_map(|g| em.p.handlers.get(g.index()))
+        .filter(|d| d.effect == effect)
+        .flat_map(|d| {
+            d.clauses
+                .iter()
+                .filter(|(op, _)| op.0 == k)
+                .map(|&(_, c)| c)
+        })
+        .collect();
+    !clauses.is_empty()
+        && clauses
+            .iter()
+            .all(|&c| !clause::lands(em.p, c) && !clause_may_abort(em, c))
 }
 
 /// True if each abort of call `t` goes past the function.
