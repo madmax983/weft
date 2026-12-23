@@ -93,6 +93,18 @@
 //!
 //! A body is proved when both certificates hold.
 //!
+//! The verified functions `weft_verified::cert::borrowing_cert` and
+//! `weft_verified::cert::effects_cert` run all the verified checks above,
+//! in order, on the inputs that this module gives them: the rows of the
+//! facts, the gen sets of the checker, the mirrors, the maps and the stores
+//! of the IR. Their postconditions give the hypotheses of the theorems of
+//! `proofs/link` (`cert_link.rs`: `thm_cert_borrowing_body`,
+//! `thm_cert_borrowing_rc`, `thm_cert_borrowing_all`,
+//! `thm_cert_effects_body`, `thm_cert_effects_all`) for each body with the
+//! verdict `Proved`. This module gives a body the status `Ok` only for that
+//! verdict (item T12 of `docs/plan/trusted-base.md`). It only chooses the
+//! kind and the text of the other statuses.
+//!
 //! The certificates cost a second build of the IR and of the facts, so they
 //! run only on request (`weft check --proof-coverage`, `--require-proof`).
 
@@ -101,14 +113,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use weft_facts::{FnFacts, NodeId, VarId, Violations};
 use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
-use weft_verified::eff_embed::{eff_check, EffError};
-use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
-use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
-use weft_verified::ir_embed::{accepts, embed_errors};
-use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes, named_pairs};
-use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
-use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
-use weft_verified::ir_stores::{stores_ok, via_ok};
+use weft_verified::cert::{
+    borrowing_cert, effects_cert, BorrowBody, BorrowFail, BorrowVerdict, EffBody, EffFail,
+    EffVerdict,
+};
+use weft_verified::eff_embed::EffError;
+use weft_verified::ir_refine::FactGraph;
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
@@ -119,12 +129,15 @@ pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the chec
 /// into the slot on each path to the load.
 pub const HELD_FAILS: &str = "a load whose held reference is not the last store into its slot";
 
-/// The reason of a body whose homes are not the owner roots of the facts.
+/// The reason of a body with a home that is not the root of the owner of
+/// its variable of the facts.
 ///
-/// The verified check `ir_held::homes_owned` fails (trusted-base item T5),
-/// or the homes are not the homes that the verified `ir_held::mirror_homes`
-/// gives from the pairs of the glue with a home (`ir_held::named_pairs`).
-pub const HOMES_FAILS: &str = "a home of a variable that is not the root of its owner in the facts";
+/// The verified check `ir_held::homes_owned` fails (trusted-base item T5).
+pub const OWNERS_FAIL: &str = "a home of a variable that is not the root of its owner in the facts";
+
+/// The reason of a body whose pairs of the glue give two homes to one
+/// mirror variable (the verified `ir_held::mirror_homes` fails).
+pub const HOMES_FAIL: &str = "the variables of the facts of a mirror variable have different homes";
 
 /// The reason of a body whose stores of the IR do not fit the mirror (the
 /// verified check `ir_stores::stores_ok`).
@@ -186,7 +199,7 @@ pub const EFF_MOVES_FAILS: &str =
 pub const FLOW_WF_FAILS: &str = "the facts mirror of the flow analyses has an index out of range";
 
 use crate::driver::Checked;
-use crate::rules::{gen_index, invalidated_at, try_check, Report};
+use crate::rules::{invalidated_at, try_check, Report};
 
 /// The reason of the bodies of a component whose gen sets of W0301 are not
 /// the rule `invalidated_at` of the spec on the input relations
@@ -205,17 +218,6 @@ pub const PRUNE_W0301: &str =
 /// (`glue::eff_same_verdict`).
 pub const PRUNE_EFFECTS: &str =
     "the effects verdict of the spec differs before and after the prune step";
-
-/// Checks that the gen sets of `graph` are the rule `invalidated_at` of the
-/// spec on the input relations of `f` (`glue::gens_exact`, verified).
-fn gens_ok(f: &FnFacts, graph: &FactGraph) -> Result<(), Unproved> {
-    let w = gen_index(f).map_err(|e| Unproved::Outside(e.to_string()))?;
-    if gens_exact(&w, graph) {
-        Ok(())
-    } else {
-        Err(Unproved::Outside(GENS_FAIL.into()))
-    }
-}
 
 /// The reason of the bodies of a component with a fact that has an index
 /// out of range, so that a verified copy of the facts fails
@@ -787,6 +789,12 @@ fn one(
 /// The borrowing certificate of each body of component `comp`. `pruned`
 /// is the facts after the prune step, `full` is the report of the checker
 /// on the facts of the component, and `r` the report on the pruned facts.
+///
+/// The verified `weft_verified::cert::borrowing_cert` runs each check. This
+/// function gives it the inputs (the rows, the gen sets of the checker, the
+/// mirrors, the maps and the stores of the IR) and gives each verdict a
+/// status. A body is proved only if its verdict is `Proved`
+/// (`cert_link::thm_cert_borrowing_body` of `proofs/link`).
 fn borrowing(
     prog: &weft_ir::Program,
     comp: &weft_sema::factgen::Component,
@@ -803,6 +811,10 @@ fn borrowing(
         Ok(g) => g,
         Err(e) => return all(Unproved::Outside(e.to_string())),
     };
+    let gen_after = match invalidated_at(pruned) {
+        Ok(g) => g,
+        Err(e) => return all(Unproved::Outside(e.to_string())),
+    };
     if full.violations.error.is_empty() != r.violations.error.is_empty() {
         return all(Unproved::Disagreement(
             "the W0301 verdict of the checker differs before and after the prune step".into(),
@@ -813,34 +825,11 @@ fn borrowing(
         Err(why) => return all(Unproved::Outside(why.into())),
     };
     let rejected = !r.violations.error.is_empty();
+    // The map of each body: a witness, which the verified check
+    // `ir_refine::refines` validates.
     let Some(graph) = fact_graph(&comp.facts, &gen) else {
         return all(Unproved::Outside(ROWS_FAIL.into()));
     };
-    // The gen sets of the checker must be the rule `invalidated_at` of the
-    // spec on the input relations (`glue::gens_exact`, verified).
-    if let Err(u) = gens_ok(&comp.facts, &graph) {
-        return all(u);
-    }
-    // The facts after the prune step, with their own gen sets. They must
-    // have a W0301 error of the spec for the same variables as the facts
-    // before it (`glue::ir_same_verdict`, verified).
-    let after = match invalidated_at(pruned) {
-        Ok(g) => match fact_graph(pruned, &g) {
-            Some(after) => after,
-            None => return all(Unproved::Outside(ROWS_FAIL.into())),
-        },
-        Err(e) => return all(Unproved::Outside(e.to_string())),
-    };
-    if let Err(u) = gens_ok(pruned, &after) {
-        return all(u);
-    }
-    if !ir_same_verdict(&graph, &after) {
-        return all(Unproved::Disagreement(PRUNE_W0301.into()));
-    }
-    // The map of each body. A node is in a body when the map of a body has
-    // a mirror node for it (`glue::ir_cover`, verified). The other nodes
-    // have no mirror node, but they can run: they must have no W0301 error
-    // on the facts.
     let Some(maps) = ms
         .iter()
         .map(|one| weft_sema::factgen::embed::refinement(&graph, one))
@@ -848,68 +837,85 @@ fn borrowing(
     else {
         return all(Unproved::Outside(MAP_FAILS.into()));
     };
-    let cover = ir_cover(graph.nodes.len(), &maps);
-    // The rows of the facts, for the moves of the `Rc` handles (B1rc).
-    let rows = comp.facts.rows();
-    let rest = ir_rest(&graph, &cover);
-    ms.iter()
-        .zip(&maps)
-        .map(|(one, map)| {
-            let m = one
-                .mirror
-                .as_ref()
-                .map_err(|why| Unproved::Outside((*why).into()))?;
-            let errs = embed_errors(m);
-            let stores = ir_stores_of(prog, comp, one);
-            let text = if !errs.is_empty() {
-                format!("the embedding check fails: {errs:?}")
-            } else if !accepts(m) {
-                "the facts of the mirror have a use of an invalid reference".to_string()
-            } else if !rc_ok(m, &one.rc) {
+    // The inputs of each body, and the reason of a body with no mirror.
+    let mut outside: Vec<Option<&'static str>> = Vec::with_capacity(ms.len());
+    let mut bodies = Vec::with_capacity(ms.len());
+    for one in ms {
+        let stores = ir_stores_of(prog, comp, &one);
+        let (mirror, why) = match one.mirror {
+            Ok(m) => (Some(m), None),
+            Err(why) => (None, Some(why)),
+        };
+        outside.push(why);
+        bodies.push(BorrowBody {
+            mirror,
+            rc: one.rc,
+            pairs: one.pairs,
+            vars: one.home_vars,
+            stores,
+        });
+    }
+    let pairs = |g: &BTreeSet<(VarId, NodeId)>| -> Vec<(usize, usize)> {
+        g.iter().map(|&(v, n)| (v.index(), n.index())).collect()
+    };
+    let cert = match borrowing_cert(
+        &comp.facts.rows(),
+        &pairs(&gen),
+        &pruned.rows(),
+        &pairs(&gen_after),
+        &bodies,
+        &maps,
+    ) {
+        Ok(cert) => cert,
+        Err(BorrowFail::Rows) => return all(Unproved::Outside(ROWS_FAIL.into())),
+        Err(BorrowFail::Maps) => return all(Unproved::Outside(MAP_FAILS.into())),
+        Err(BorrowFail::Gens) => return all(Unproved::Outside(GENS_FAIL.into())),
+        Err(BorrowFail::Prune) => return all(Unproved::Disagreement(PRUNE_W0301.into())),
+    };
+    cert.verdicts
+        .into_iter()
+        .zip(outside)
+        .map(|(v, why)| {
+            let text = match v {
+                BorrowVerdict::Proved => return Ok(()),
+                BorrowVerdict::NoMirror => {
+                    return Err(Unproved::Outside(
+                        why.unwrap_or("the body has no mirror").into(),
+                    ))
+                }
+                BorrowVerdict::Embed(errs) => format!("the embedding check fails: {errs:?}"),
+                BorrowVerdict::Accepts => {
+                    "the facts of the mirror have a use of an invalid reference".to_string()
+                }
                 // B1rc: a borrow through an `Rc` handle needs the
                 // conditions of `ir_rc::rc_ok` (theorem `thm_ir_rc_no_ub`).
-                return Err(Unproved::Outside(RC_FAILS.into()));
-            } else if !rc_moves_ok(m, &rows, map, &one.rc) {
-                // B1rc has no move of a handle, except at a call that
-                // can take the object away (`ir_rc::rc_moves_ok`, theorem
-                // `thm_ir_rc_no_ub_checked`).
-                return Err(Unproved::Outside(RC_MOVED.into()));
-            } else if !refines(&graph, m, map) {
+                BorrowVerdict::Rc => return Err(Unproved::Outside(RC_FAILS.into())),
+                // B1rc has no move of a handle, except at a call that can
+                // take the object away (`ir_rc::rc_moves_ok`).
+                BorrowVerdict::RcMoved => return Err(Unproved::Outside(RC_MOVED.into())),
                 // Translation validation: the mirror must say at least what
-                // the facts of the checker say (`ir_refine::refines`). Else
-                // the glue lost a fact, and the mirror is no proof.
-                return Err(Unproved::Outside(REFINE_FAILS.into()));
-            } else if !homes_owned(&rows, &one.home_vars, &one.home_pairs)
-                || mirror_homes(m, &named_pairs(&one.home_pairs)).as_ref() != Some(&one.homes)
-            {
+                // the facts of the checker say (`ir_refine::refines`).
+                BorrowVerdict::Refine => return Err(Unproved::Outside(REFINE_FAILS.into())),
                 // The home of each variable of the facts is the root of its
-                // owner in the facts (`ir_held::homes_owned`), and the homes
-                // of the mirror come from these pairs (`spec_homes_of`,
-                // theorem `thm_glue_w0301_owned`). Else a wrong root of a
-                // local can move the homes and the stores in the same way.
-                return Err(Unproved::Outside(HOMES_FAILS.into()));
-            } else if !held_ok(m, &one.homes) {
+                // owner in the facts (`ir_held::homes_owned`, theorem
+                // `thm_glue_w0301_owned`). Else a wrong root of a local can
+                // move the homes and the stores in the same way.
+                BorrowVerdict::Owners => return Err(Unproved::Outside(OWNERS_FAIL.into())),
+                // The pairs of the glue must give one home to each mirror
+                // variable (`ir_held::mirror_homes`).
+                BorrowVerdict::Homes => return Err(Unproved::Outside(HOMES_FAIL.into())),
                 // The held reference of each load must be the value of the
                 // last store into the slot on each path to the load
-                // (`ir_held::held_ok`). Else the glue chose a reference that
-                // the load can not read, and the mirror is no proof.
-                return Err(Unproved::Outside(HELD_FAILS.into()));
-            } else if !stores_ok(m, &one.homes, &stores) {
+                // (`ir_held::held_ok`).
+                BorrowVerdict::Held => return Err(Unproved::Outside(HELD_FAILS.into())),
                 // The cell of a root that a load reads changes only at a
-                // store of the IR that the mirror explains: a binding of a
-                // variable with that home, or a node that changes the root
-                // (`ir_stores::stores_ok`, theorem `thm_ir_trace_slot_trace`).
-                return Err(Unproved::Outside(STORES_FAILS.into()));
-            } else if !via_ok(m, &rows, map, &stores) {
+                // store of the IR that the mirror explains
+                // (`ir_stores::stores_ok`).
+                BorrowVerdict::Stores => return Err(Unproved::Outside(STORES_FAILS.into())),
                 // A store through a reference can write each root that the
-                // facts change at its node (`ir_stores::via_ok`, theorem
-                // `thm_fact_trace_ir_trace`). Else the glue chose a variable
-                // whose groups do not hold the target of the store.
-                return Err(Unproved::Outside(VIA_FAILS.into()));
-            } else if !rest {
-                return Err(Unproved::Outside(REST_FAILS.into()));
-            } else {
-                return Ok(());
+                // facts change at its node (`ir_stores::via_ok`).
+                BorrowVerdict::Via => return Err(Unproved::Outside(VIA_FAILS.into())),
+                BorrowVerdict::Rest => return Err(Unproved::Outside(REST_FAILS.into())),
             };
             Err(if rejected {
                 Unproved::Rejected(text)
@@ -936,6 +942,11 @@ fn ir_stores_of(
 /// the facts after the prune step, `full` is the report of the checker on
 /// the facts of the component, and `r` the report on the pruned facts.
 ///
+/// The verified `weft_verified::cert::effects_cert` runs each check. This
+/// function gives it the inputs (the rows, the mirrors and the maps) and
+/// gives each verdict a status. A body is proved only if its verdict is
+/// `Proved` (`cert_link::thm_cert_effects_body` of `proofs/link`).
+///
 /// A body whose mirror fails the check is "rejected" only if the checker
 /// finds an effects error at a node of the body, and also on the pruned
 /// facts. Else the checker and the proof disagree.
@@ -948,89 +959,82 @@ fn effects(
     diags: &[Diagnostic],
     n: usize,
 ) -> Vec<Status> {
+    let all = |u: Unproved| vec![Err(u); n];
     let ms = match weft_sema::factgen::eff_embed::eff_mirrors(&prog.program, &prog.tys, comp) {
         Ok(ms) => ms,
-        Err(why) => return vec![Err(Unproved::Outside(why.into())); n],
+        Err(why) => return all(Unproved::Outside(why.into())),
     };
     let bad = effects_errors(&full.violations);
     let rejects = !effects_errors(&r.violations).is_empty();
-    // The facts mirror of the flow analyses: the facts on which the checker
-    // computes W0601, W0602 and W0501.
-    let Some(flows) = flow_facts(&comp.facts) else {
-        return vec![Err(Unproved::Outside(ROWS_FAIL.into())); n];
-    };
-    // The verified checks below require `spec_flow_wf`.
-    if !flow_wf(&flows) {
-        return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
-    }
-    // The facts mirror after the prune step must have the same errors of
-    // the spec, for the same variables (`glue::eff_same_verdict`, verified).
-    let Some(after) = flow_facts(pruned) else {
-        return vec![Err(Unproved::Outside(ROWS_FAIL.into())); n];
-    };
-    if !flow_wf(&after) {
-        return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
-    }
-    if !eff_same_verdict(&flows, &after) {
-        return vec![Err(Unproved::Disagreement(PRUNE_EFFECTS.into())); n];
-    }
-    // The map of each body with a mirror. A node is in a body when the map
-    // of a body has a chain for it (`glue::eff_cover`, verified). A body
-    // with no map is not proved, and its nodes are in a body too: they are
-    // the job of its own certificate. The other nodes have no mirror node,
-    // but they can run in a body: they must have no effects error on the
-    // facts.
+    // The map of each body with a mirror (a witness, which the verified
+    // check `eff_refine::eff_refines` validates), and the inputs of each
+    // body. `fail` is true for the block of a clause of `fail`.
     let mut maps = Vec::new();
-    let mut map_of: Vec<Option<usize>> = Vec::with_capacity(ms.len());
-    for m in &ms {
+    let mut bodies = Vec::with_capacity(ms.len());
+    let mut notes: Vec<(Option<&'static str>, bool, bool)> = Vec::with_capacity(ms.len());
+    for m in ms {
         let map = m.mirror.as_ref().ok().and_then(|mirror| {
             weft_sema::factgen::eff_embed::eff_refinement(&comp.facts, &m.nodes, mirror)
         });
-        map_of.push(map.map(|x| {
+        let map = map.map(|x| {
             maps.push(x);
             maps.len() - 1
-        }));
-    }
-    // The pairs of `use_after_move` and `live_across_multi` of the facts.
-    let mm = moves_multi(&flows);
-    let mut cover = eff_cover(comp.facts.nodes.len(), &maps);
-    for (m, _) in ms.iter().zip(&map_of).filter(|(_, k)| k.is_none()) {
-        for p in &m.nodes {
-            if let Some(x) = cover.get_mut(p.index()) {
-                *x = true;
+        });
+        let here = m.nodes.iter().any(|p| bad.contains(p));
+        let (prog_of, why, fail) = match m.mirror {
+            Ok(mirror) => {
+                // W0504 is an error of the type pass: the check rejects a
+                // clause of `fail` that resumes, and the type pass rejects
+                // it too.
+                let fail = mirror
+                    .prog
+                    .blocks
+                    .get(mirror.block)
+                    .is_some_and(|b| b.sig.kmode == Some(weft_verified::eff_embed::OpMode::Fail))
+                    && weft_sema::factgen::eff_embed::w0504_rejects(&prog.program, m.body, diags);
+                (Some(mirror.prog), None, fail)
             }
-        }
+            Err(why) => (None, Some(why), false),
+        };
+        notes.push((why, here, fail));
+        bodies.push(EffBody {
+            prog: prog_of,
+            map,
+            nodes: m.nodes.iter().map(|p| p.index()).collect(),
+        });
     }
-    let rest = eff_rest(&flows, &mm, &cover);
-    ms.iter()
-        .zip(&map_of)
-        .map(|(m, k)| {
-            let mirror = m
-                .mirror
-                .as_ref()
-                .map_err(|why| Unproved::Outside((*why).into()))?;
-            let here = m.nodes.iter().any(|p| bad.contains(p));
-            let Err(e) = eff_check(&mirror.prog) else {
+    let cert = match effects_cert(&comp.facts.rows(), &pruned.rows(), &bodies, &maps) {
+        Ok(cert) => cert,
+        Err(EffFail::Rows) => return all(Unproved::Outside(ROWS_FAIL.into())),
+        // The verified checks require `spec_flow_wf`.
+        Err(EffFail::FlowWf) => return all(Unproved::Outside(FLOW_WF_FAILS.into())),
+        Err(EffFail::Maps) => return all(Unproved::Outside(MAP_FAILS.into())),
+        // The facts mirror after the prune step must have the same errors
+        // of the spec, for the same variables (`glue::eff_same_verdict`).
+        Err(EffFail::Prune) => return all(Unproved::Disagreement(PRUNE_EFFECTS.into())),
+    };
+    cert.verdicts
+        .into_iter()
+        .zip(notes)
+        .map(|(v, (why, here, fail))| {
+            let e = match v {
+                EffVerdict::Proved => return Ok(()),
+                EffVerdict::NoMirror => {
+                    return Err(Unproved::Outside(
+                        why.unwrap_or("the body has no effects mirror").into(),
+                    ))
+                }
                 // Translation validation: the mirror must hold the linear
                 // values and the continuation state of the facts of the
-                // checker (`eff_refine::eff_refines`). Else the glue lost a
-                // fact, and the mirror is no proof of the facts.
-                let Some(map) = k
-                    .and_then(|k| maps.get(k))
-                    .filter(|map| eff_refines(&flows, &mm, &mirror.prog, map))
-                else {
-                    return Err(Unproved::Outside(EFF_REFINE_FAILS.into()));
-                };
-                if !rest {
-                    return Err(Unproved::Outside(EFF_REST_FAILS.into()));
-                }
+                // checker (`eff_refine::eff_refines`).
+                EffVerdict::Refine => return Err(Unproved::Outside(EFF_REFINE_FAILS.into())),
+                EffVerdict::Rest => return Err(Unproved::Outside(EFF_REST_FAILS.into())),
                 // W0302, W0502 and W0503 on the facts at the nodes of the
                 // body, for the pairs that the model does not decide
-                // (`eff_moves_rest`). The model decides the others
-                // (`proofs/link`, `affine_link::thm_eff_moves_model`). The
-                // checker computes them with the same verified analyses,
-                // so a failure is an error of the checker here.
-                if !eff_moves_rest(&flows, &mm, map) {
+                // (`eff_moves_rest`). The checker computes them with the
+                // same verified analyses, so a failure is an error of the
+                // checker here.
+                EffVerdict::Moves => {
                     let text = EFF_MOVES_FAILS.to_string();
                     return Err(if here && rejects {
                         Unproved::Rejected(text)
@@ -1038,7 +1042,7 @@ fn effects(
                         Unproved::Disagreement(text)
                     });
                 }
-                return Ok(());
+                EffVerdict::Check(e) => e,
             };
             let text = match e {
                 EffError::Main => "the effects check fails: the main block of the mirror",
@@ -1046,14 +1050,6 @@ fn effects(
                 EffError::Node { .. } => "the effects check fails: a rule of a node",
             }
             .to_string();
-            // W0504 is an error of the type pass: the check rejects a clause
-            // of `fail` that resumes, and the type pass rejects it too.
-            let fail = mirror
-                .prog
-                .blocks
-                .get(mirror.block)
-                .is_some_and(|b| b.sig.kmode == Some(weft_verified::eff_embed::OpMode::Fail))
-                && weft_sema::factgen::eff_embed::w0504_rejects(&prog.program, m.body, diags);
             Err(if (here && rejects) || fail {
                 Unproved::Rejected(text)
             } else {

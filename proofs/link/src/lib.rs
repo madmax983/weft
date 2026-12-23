@@ -58,6 +58,8 @@ pub mod w0301_search;
 pub mod glue;
 #[path = "../../../crates/weft-verified/src/copies.rs"]
 pub mod copies;
+#[path = "../../../crates/weft-verified/src/cert.rs"]
+pub mod cert;
 #[path = "../../../crates/weft-verified/src/eff_embed.rs"]
 pub mod eff_embed;
 #[path = "../../../crates/weft-verified/src/eff_refine.rs"]
@@ -154,6 +156,8 @@ pub mod lifecycle_link;
 /// L-glue-in: the checks of the gen sets, the cover and the prune step.
 pub mod glue_link;
 pub mod copies_link;
+/// L-cert: the composition of the certificates (T12).
+pub mod cert_link;
 pub mod search_link;
 /// L-rows: the row form of the typed facts, the typed errors and the cover of the verdict.
 pub mod tables_link;

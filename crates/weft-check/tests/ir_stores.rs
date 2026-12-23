@@ -264,7 +264,7 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                             && match s.to {
                                 StoreTo::Root(y) => Some(y) == x,
                                 StoreTo::Untracked(b, l) => (b, l) == key,
-                                StoreTo::Through(..) | StoreTo::Frames => true,
+                                StoreTo::Through(..) | StoreTo::Frames | StoreTo::Unknown => true,
                             }
                     });
                     // A run of other code (a closure, a clause, a task) that
@@ -359,6 +359,12 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                         StoreTo::Through(..) => "through",
                         StoreTo::Untracked(..) => "untracked",
                         StoreTo::Frames => "frames",
+                        StoreTo::Unknown => {
+                            failures.push(format!(
+                                "{name} `{fname}`: a store that the list does not know: {s:?}"
+                            ));
+                            "unknown"
+                        }
                     };
                     let what = match s.kind {
                         StoreKind::Value => "value",
@@ -663,21 +669,21 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
                     continue;
                 };
                 mirrors += 1;
-                if !homes_owned(&rows, &m.home_vars, &m.home_pairs) {
+                if !homes_owned(&rows, &m.home_vars, &m.pairs) {
                     failures.push(format!(
                         "{name} `{fname}` body {k}: the homes are not the owner roots"
                     ));
                     continue;
                 }
-                if mirror_homes(b, &named_pairs(&m.home_pairs)).as_ref() != Some(&m.homes) {
+                if mirror_homes(b, &named_pairs(&m.pairs)).as_ref() != Some(&m.homes) {
                     failures.push(format!(
                         "{name} `{fname}` body {k}: the homes are not those of `mirror_homes`"
                     ));
                     continue;
                 }
-                homes += m.home_pairs.iter().filter(|p| p.1.is_some()).count();
+                homes += m.pairs.iter().filter(|p| p.1.is_some()).count();
                 // A wrong root in each pair.
-                for (i, &(w, h)) in m.home_pairs.iter().enumerate() {
+                for (i, &(w, h)) in m.pairs.iter().enumerate() {
                     let v = m.home_vars[i];
                     let others: Vec<Option<usize>> = match h {
                         Some(x) => vec![None, Some((x + 1) % rows.roots.max(2))],
@@ -687,7 +693,7 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
                         if o.is_some_and(|x| owned_roots(&rows, v).contains(&x)) {
                             continue;
                         }
-                        let mut bad = m.home_pairs.clone();
+                        let mut bad = m.pairs.clone();
                         bad[i] = (w, o);
                         wrong += 1;
                         if homes_owned(&rows, &m.home_vars, &bad) {
@@ -775,4 +781,69 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
         mirrors > 1000 && homes > 0 && wrong > 0 && moved > 0,
         "{mirrors} mirrors, {homes} homes, {wrong} wrong homes, {moved} moved owners"
     );
+}
+
+/// Track P, item T8 of `docs/plan/trusted-base.md`: the list of the stores
+/// knows the writes of each IR location that the fact generator gives a
+/// node. A key that names no block, no statement, or a terminator with a
+/// phase that the list does not know gives a store that the list does not
+/// know (`StoreTo::Unknown`). The verified check reads it as a store that
+/// can write each root (`StoreRoot::Any`), so a mirror with a load can not
+/// be proved with it. Before, such a key gave no store, with no error.
+#[test]
+fn a_location_that_the_list_does_not_know_is_a_store_to_each_root() {
+    use weft_sema::factgen::nodes::NORMAL;
+    use weft_verified::ir_stores::StoreRoot;
+    let src = "fn f(v: &Vec<i32>) -> i32 {
+    let a = v[0]
+    a
+}
+";
+    let c = check_source("unknown.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "f")
+        .expect("a component of the function");
+    let body = comp.entry;
+    let blocks = prog.program.body(body).expect("the body").blocks.len();
+    let goto = (0..blocks)
+        .find(|&b| {
+            matches!(
+                prog.program.body(body).expect("the body").blocks[b]
+                    .term
+                    .kind,
+                TermKind::Goto(_) | TermKind::Return
+            )
+        })
+        .expect("a block that ends with a goto or a return");
+    let key = |block: usize, at: u32, phase: Phase| NodeKey {
+        body,
+        block: weft_ir::BlockId(u32::try_from(block).expect("a small block")),
+        at,
+        phase,
+        dest: NORMAL,
+    };
+    let keys = [
+        // No block.
+        Some(key(blocks + 5, TERM, Phase::Main)),
+        // No statement.
+        Some(key(goto, 10_000, Phase::Main)),
+        // A phase that a goto or a return does not have.
+        Some(key(goto, TERM, Phase::Exit)),
+    ];
+    let stores = ir_stores(&prog.program, comp, &keys);
+    assert_eq!(stores.len(), 3, "{stores:?}");
+    assert!(
+        stores.iter().all(|s| s.to == StoreTo::Unknown),
+        "{stores:?}"
+    );
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.first().expect("a mirror");
+    let v = weft_sema::factgen::stores::to_verified(&prog.program, comp, one, &stores);
+    assert_eq!(v.len(), 3, "{v:?}");
+    assert!(v.iter().all(|s| s.to == StoreRoot::Any), "{v:?}");
 }

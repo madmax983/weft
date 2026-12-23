@@ -33,7 +33,11 @@
 //!
 //! What stays glue: the owner rows against the IR (T1). They are facts of
 //! the checker (`frees_at` reads them), so a wrong owner row is a wrong
-//! fact. The mirror variable of each variable of the facts (T6).
+//! fact. The fact generator makes the owner row of each local from
+//! `Roots::local_roots`, so a wrong root there still moves the owner rows
+//! and the roots of the stores in the same way (T5 is narrowed to T1, not
+//! closed). The mirror variable of each variable of the facts (T6).
+//! `cert_link::thm_cert_borrowing_body` uses `thm_glue_w0301_owned`.
 
 use vstd::prelude::*;
 use crate::ir_embed::{EmbedBody, EmbedInstr, EmbedNode, spec_embed_ok, spec_bound_ok, spec_accepts};

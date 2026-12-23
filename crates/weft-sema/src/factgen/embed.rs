@@ -2037,16 +2037,20 @@ pub struct Mirrored {
     /// The nodes of the facts that no entry reaches and that go into the
     /// body, each with its mirror node (`unreached_into`).
     pub landings: Vec<(NodeId, usize)>,
-    /// The variable of the facts of each pair of `home_pairs`.
-    pub home_vars: Vec<usize>,
-    /// The pairs that the verified `ir_held::mirror_homes` reads: for each
-    /// variable of the facts with a mirror variable, the mirror variable and
-    /// the home of the variable of the facts (`homes_of`). The verified
-    /// `ir_held::homes_owned` checks them against the owner rows.
-    pub home_pairs: Vec<(usize, Option<usize>)>,
     /// The home of each mirror variable (`weft_verified::ir_held`): the
     /// root whose storage holds its value, or `None` (`mirror_homes`).
     pub homes: Vec<Option<usize>>,
+    /// The mirror variable and the home of each variable of the facts
+    /// with a mirror variable. The certificate
+    /// (`weft_verified::cert::borrowing_cert`) checks them against the
+    /// owner rows (`ir_held::homes_owned`), and computes the homes again
+    /// from the pairs with a home (`ir_held::named_pairs`,
+    /// `ir_held::mirror_homes`).
+    pub pairs: HomePairs,
+    /// The variable of the facts of each pair of `pairs`. The verified
+    /// `ir_held::homes_owned` checks the home of each pair against the
+    /// owner rows of this variable.
+    pub home_vars: Vec<usize>,
     /// The `rc` table of the mirror (B1rc): the group roots, the handles
     /// and the borrows through a handle (`rc_table`). Empty when the body
     /// is not in the fragment.
@@ -2057,6 +2061,10 @@ pub struct Mirrored {
     /// fragment.
     pub keys: Vec<Option<NodeKey>>,
 }
+
+/// The mirror variable and the home of each variable of the facts with a
+/// mirror variable ([`Mirrored::pairs`]).
+type HomePairs = Vec<(usize, Option<usize>)>;
 
 /// The nodes of a mirror that borrow through an `Rc` handle, each with the
 /// root of the handle.
@@ -3142,7 +3150,7 @@ pub fn mirrors(
             }
             other => other,
         };
-        let (mirror, vars, landings, homes, rc) = match mirror {
+        let (mirror, vars, landings, (homes, pairs, home_vars), rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &dead, &vars, &mut m);
                 if inert_gens(f, gen, &succs, &nodes, &landings) {
@@ -3167,13 +3175,12 @@ pub fn mirrors(
                 no_rc(),
             ),
         };
-        let (home_vars, home_pairs, homes) = homes;
         let mut one = Mirrored {
             vars,
             landings,
-            home_vars,
-            home_pairs,
             homes,
+            pairs,
+            home_vars,
             rc,
             body: b,
             nodes: nodes
@@ -3201,9 +3208,9 @@ pub fn mirrors(
                 one = Mirrored {
                     vars: VarMap::new(),
                     landings: Vec::new(),
-                    home_vars: Vec::new(),
-                    home_pairs: Vec::new(),
                     homes: Vec::new(),
+                    pairs: Vec::new(),
+                    home_vars: Vec::new(),
                     rc: no_rc(),
                     body: one.body,
                     nodes: one.nodes,
@@ -3429,9 +3436,10 @@ fn undo_call_stores(m: &mut EmbedBody, edit: &CallStores) {
 /// variables have no home.
 ///
 /// The homes do not read the roots of the locals (`Roots::local_roots`),
-/// which the roots of the stores of the IR read (`super::stores`). So the
-/// verified check `ir_stores::stores_ok` compares two sides that do not
-/// read one table (trusted-base item T5).
+/// which the roots of the stores of the IR read (`super::stores`). But the
+/// fact generator makes the owner row of each local from that table, so a
+/// wrong root there still moves the homes and the stores in the same way
+/// (trusted-base item T5, narrowed to T1).
 fn homes_of(f: &FnFacts) -> BTreeMap<VarId, usize> {
     let mut owned: BTreeMap<VarId, BTreeSet<usize>> = BTreeMap::new();
     for &(q, v) in &f.owner {
@@ -3452,29 +3460,32 @@ fn homes_of(f: &FnFacts) -> BTreeMap<VarId, usize> {
         .collect()
 }
 
-/// The homes of a mirror: the variable of the facts of each pair, the pairs
-/// (a mirror variable and a home), and the home of each mirror variable.
-type Homes = (Vec<usize>, Vec<(usize, Option<usize>)>, Vec<Option<usize>>);
-
 /// The home of each variable of mirror `m` (`weft_verified::ir_held`).
 ///
 /// There is one pair for each variable of the facts with a mirror
 /// variable: the mirror variable and the home of the variable of the facts.
 /// The verified `ir_held::homes_owned` checks the pairs against the owner
-/// rows of the facts (`weft_check::proof`). A pair with no home makes no
-/// claim (the facts do not say where the value is), so the verified
-/// `ir_held::named_pairs` keeps the pairs with a home, and the verified
-/// `ir_held::mirror_homes` decides the homes from them (`spec_homes_of`).
+/// rows of the facts (`weft_verified::cert::borrowing_cert`). A pair with
+/// no home makes no claim (the facts do not say where the value is), so
+/// the verified `ir_held::named_pairs` keeps the pairs with a home, and the
+/// verified `ir_held::mirror_homes` decides the homes from them
+/// (`spec_homes_of`).
 ///
 /// - A mirror variable of variables of the facts with a home has their
 ///   home. If they do not all have the same home, no home is right for
 ///   each binding of the mirror variable: then no variable has a home, and
-///   `weft_check::proof` refuses the body.
+///   the certificate refuses the body.
 /// - A new parameter that is the held reference of a load (`More::Load`)
 ///   stands for the value in the slot at the start: its home is the root
 ///   of the groups of the source of each load of it.
 /// - Each other variable has no home.
-fn mirror_homes(m: &EmbedBody, vars: &VarMap, fact_homes: &BTreeMap<VarId, usize>) -> Homes {
+///
+/// Gives the homes, the pairs, and the variable of the facts of each pair.
+fn mirror_homes(
+    m: &EmbedBody,
+    vars: &VarMap,
+    fact_homes: &BTreeMap<VarId, usize>,
+) -> (Vec<Option<usize>>, HomePairs, Vec<usize>) {
     let of: Vec<usize> = vars.keys().map(|v| v.index()).collect();
     let pairs: Vec<(usize, Option<usize>)> = vars
         .iter()
@@ -3483,7 +3494,7 @@ fn mirror_homes(m: &EmbedBody, vars: &VarMap, fact_homes: &BTreeMap<VarId, usize
     let named = weft_verified::ir_held::named_pairs(&pairs);
     let homes = weft_verified::ir_held::mirror_homes(m, &named)
         .unwrap_or_else(|| vec![None; m.groups.len()]);
-    (of, pairs, homes)
+    (homes, pairs, of)
 }
 
 /// True if a node outside the body that reaches the body (an inert node of
