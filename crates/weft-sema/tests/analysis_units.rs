@@ -4125,7 +4125,7 @@ mod r0kc2 {
         let c = row_copy(&f);
         let l: Vec<VarId> = vars(&f, "l")
             .into_iter()
-            .filter(|v| f.var(*v).linear)
+            .filter(|v| f.var(*v).flags.linear)
             .collect();
         assert!(!l.is_empty());
         assert!(l.iter().any(|v| f.rebound_at.contains(&(*v, c))));

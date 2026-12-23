@@ -1202,6 +1202,13 @@ fn many_effect_names_check_fast() {
         .enumerate()
         .map(|(i, e)| (HandlerId(u32::try_from(i).unwrap_or(0)), e.clone()))
         .collect();
+    let handlers: Vec<THandler> = names
+        .iter()
+        .map(|e| THandler {
+            effect: e.clone(),
+            sim_root: false,
+        })
+        .collect();
     let t = EffTables {
         has_signature: false,
         library: true,
@@ -1210,13 +1217,7 @@ fn many_effect_names_check_fast() {
         declared_effect: &[],
         escapes_at: &escapes,
         std_effects: &names,
-        handlers: names
-            .iter()
-            .map(|e| THandler {
-                effect: e,
-                sim_root: false,
-            })
-            .collect(),
+        handlers: handlers.iter().collect(),
         clause_performs: &clauses,
         sim_run_at: &[],
         fn_arg_effect: &performs,
@@ -1284,6 +1285,13 @@ fn colliding_effect_names_check_fast() {
         .enumerate()
         .map(|(i, e)| (HandlerId(u32::try_from(i).unwrap_or(0)), e.clone()))
         .collect();
+    let handlers: Vec<THandler> = names
+        .iter()
+        .map(|e| THandler {
+            effect: e.clone(),
+            sim_root: false,
+        })
+        .collect();
     let t = EffTables {
         has_signature: true,
         library: true,
@@ -1292,13 +1300,7 @@ fn colliding_effect_names_check_fast() {
         declared_effect: &declared,
         escapes_at: &escapes,
         std_effects: &names,
-        handlers: names
-            .iter()
-            .map(|e| THandler {
-                effect: e,
-                sim_root: false,
-            })
-            .collect(),
+        handlers: handlers.iter().collect(),
         clause_performs: &clauses,
         sim_run_at: &[],
         fn_arg_effect: &performs,
