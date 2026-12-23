@@ -629,7 +629,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
   · refine ⟨views_keep (hvg bdg hbd) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcm.nextId, hwog,
-      topKont_ret htkg hbd hblkg hwt rfl rfl rfl fun y x hy hx =>
+      topKont_ret htkg hbd hblkg (wterm_waitDest hwt) (by simp [pendNext, hp]) rfl rfl rfl fun y x hy hx =>
         hsh x fun e => hy (hinvg.distinct y l x hx (e ▸ hbc))⟩
 
 /-- The real state of an unwinding on the frames `rest` has the ownership invariant. -/

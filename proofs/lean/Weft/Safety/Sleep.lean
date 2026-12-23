@@ -307,7 +307,8 @@ def SleepInv0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     Chain env tys B ann s f.body f.henv ws ∧ List.Pairwise Disj s.frames ∧
     ViewsOk tys bd s f ws ∧
     (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
-    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = []
+    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
+    (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd)
 
 /-- A timeout that fires on the stack of a task that sleeps (at the start of its quantum,
 U5b.2c) starts the unwinding after the timeout. -/
@@ -317,7 +318,7 @@ theorem late_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hL : LateFire s S') :
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
   obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, hty, -, -, -, -, -, -, -, -,
-    hinv, hc, hd, -, -, -, hfo⟩ := h
+    hinv, hc, hd, -, -, -, hfo, -⟩ := h
   exact late_here hP hfr hB hb hr hfo hc hd hnf hO hinv hty hL
 
 /-- The stack while the task sleeps, with no fresh continuation. -/
@@ -337,7 +338,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
       (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
   obtain ⟨f', ws', bd', blk, fn, ty, args, dest, caps, n, u, i0', hfr', hb', hblk, hst, hkd,
     hi0', hsc⟩ := hsl
   rw [hfr] at hfr'
@@ -446,7 +447,8 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨rfl, rfl, rfl, .inl rfl, rfl⟩ hftW
   exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo⟩, hnf.keep hcmW.conts⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo,
+    notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm])⟩, hnf.keep hcmW.conts⟩
 
 /-- The wake of a task that sleeps (M10 part 1): the unit goes to the destination of the
 top frame, which goes on at its next block. The stack is `StackInv0` again. -/
@@ -457,7 +459,7 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s') ∧ OthersStep s s') ∧
         PreMoveS env tys s' := by
   obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
-    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
+    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hout⟩, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
@@ -487,7 +489,7 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) hgv hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgch ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo,
-    topKont_moved hb hgb hgv fun hK _ => notRegion_of_term hb hblk (by rw [hkd]; simp [RegionTerm]) hK⟩
+    topKont_moved hb hgb hgv hout⟩
   exact hpmS.imp id entryLoose_noVec
 
 /-- `SleepInv` does not depend on the parts of the state that the scheduler changes. -/

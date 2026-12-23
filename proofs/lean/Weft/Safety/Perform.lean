@@ -326,7 +326,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, i0', e, d, hfr', hb', hblk, hst, hkd,
     hi0', hcapR, hdR, hRo, hfh⟩ := hR
   rw [hfr] at hfr'
@@ -337,7 +337,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
       rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry
-    (.inl fun hK _ => notRegion_of_term hb hblk (by rw [hkd]; simp [RegionTerm]) hK) ?_
+    (.inl (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]))) ?_
   exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
     dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h =>
     ⟨h.1.1.imp fun _ h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩, h.1.2⟩
@@ -618,7 +618,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ Still s s') ∧ OthersStep s s' := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
   obtain ⟨f', ws', bd', blk, cap, op, args, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hap
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -1031,7 +1031,11 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hf1v : f1.views = f.views := by rw [← hf1]
       have hf1p : f1.pending = some ⟨⟨l, #[]⟩, some n⟩ := by rw [← hf1]
       have hf1ch : f1.chain = false := by rw [← hf1]; exact hch
-      refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, bd, blk, c0, i0, cap,
+      refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
+        topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
+          (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) hf1b
+          (by show pendNext f1 = n; simp [pendNext, hf1p]),
+        bd, blk, c0, i0, cap,
         op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, hpk⟩, fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn⟩
@@ -1484,11 +1488,11 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hsct : AtScopeT env s
     · obtain ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ := hsct
-      obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, -⟩ := h0
+      obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, htk⟩ := h0
       rw [hfr] at hfr'; cases hfr'
       rw [hb] at hb'; cases hb'
       exact safe_mono _ s _ _ (stack_scope env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-        blk hblk hst sc dest n u hkd hnf.frames hO hid hfo) fun _ _ h =>
+        blk hblk hst sc dest n u hkd hnf.frames hO hid hfo htk) fun _ _ h =>
           ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_ok hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
     by_cases hor : AtOnAbRet env s
     · -- The `Return` of an `on abort` function: the unwinding goes on (U5f.3).

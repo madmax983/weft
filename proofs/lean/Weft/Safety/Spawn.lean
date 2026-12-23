@@ -675,7 +675,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     | some x => rw [hs] at e; cases e; exact simIn_lt (stack_flat (.inl ⟨h0, hnf⟩)) (stackInv0_simB h0) hs
     | none => rw [hs] at e; exact hsim si e
   have hcs : s.cur < s.tasks.size := lt_of_getElem? hpt
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
   obtain ⟨f', ws', bd', blk, site, sco, task, dest, n, hfr', hb', hblk, hst, hkd⟩ := hsp
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -866,8 +866,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hpar := stack_framePost env tys B ann (pushT s (vRec sid)) f ws bd hfr hB hb hatv hchv hcv hdv
     hvwv (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by rw [hkd] at hk'; cases hk')
     hidv hfov ((others_pushT rfl).mpr hO) hfrag.entry (pushT (gotoSt env Q f n) (vRec sid))
-    (fun _ _ hgb hm => topKont_moved hb hgb hm fun hK _ =>
-      notRegion_of_term hb hblk (by rw [hkd]; simp [RegionTerm]) hK)
+    (fun _ _ hgb hm => topKont_moved hb hgb hm
+      (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm])))
     ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hftQ.1), hgb, hgc, hgm⟩, hftP⟩
   have hPf : (gotoSt env Q f n).frames = .code { f with block := n, stmt := 0 } :: ws := by
     unfold gotoSt; split <;> simp [withTop, Q, allocState, hQ1fr, hfr]

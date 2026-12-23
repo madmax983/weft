@@ -5,27 +5,12 @@ import Weft.Safety.Clause
 A `resume` of a `multi` continuation copies its template onto the frame that resumes.
 The proof needs that frame to be the clause frame of the record. So each body of the
 fragment keeps a static rule (`ProgFrag.kontR`): a frame comes to a `resume` only in its
-resume region, and there it runs only `Live` and `Dead` statements of other locals. The
+resume region. After its first `resume` (before it, the continuation is fresh and
+`FreshInv` holds), it runs there only `Live` and `Dead` statements of other locals. The
 cell of its continuation local then holds the continuation of its clause mark. -/
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
-
-/-- The program has a `multi` operation. -/
-def MultiProg (env : Env) : Prop :=
-  ∃ (e : Nat) (d : EffectDecl) (op : Nat) (od : OpDecl), env.tys.effects[e]? = some d ∧
-    d.ops[op]? = some od ∧ od.multi = true
-
-/-- The check of `MultiProg`. -/
-def multiProgB (env : Env) : Bool :=
-  env.tys.effects.toList.any fun d => d.ops.toList.any (·.multi)
-
-theorem multiProgB_of {env : Env} (h : MultiProg env) : multiProgB env = true := by
-  obtain ⟨e, d, op, od, hd, hod, hm⟩ := h
-  unfold multiProgB
-  refine List.any_eq_true.mpr ⟨d, ?_, List.any_eq_true.mpr ⟨od, ?_, hm⟩⟩
-  · exact Array.mem_toList_iff.mpr (Array.mem_of_getElem? hd)
-  · exact Array.mem_toList_iff.mpr (Array.mem_of_getElem? hod)
 
 /-- The blocks of `bd` whose terminator is a `resume`. -/
 def resumeBlocks (bd : Body) : List BlockId :=
@@ -93,33 +78,74 @@ def regionTermB : TermKind → Bool
 theorem regionTermB_sound {k : TermKind} (h : regionTermB k = true) : RegionTerm k := by
   cases k <;> simp_all [regionTermB, RegionTerm]
 
+/-- One round of the forward region: the successors of the blocks of `r`. -/
+def fwdStep (bd : Body) (r : List BlockId) : List BlockId :=
+  (r ++ r.flatMap fun b => match bd.blocks[b]? with
+    | some blk => blk.term.kind.succs
+    | none => []).eraseDups
+
+/-- `n` rounds of `fwdStep`. -/
+def fwdIter (bd : Body) : Nat → List BlockId → List BlockId
+  | 0, r => r
+  | n + 1, r => fwdIter bd n (fwdStep bd r)
+
+/-- The blocks where a frame goes on after a `resume`. -/
+def resumeNexts (bd : Body) : List BlockId :=
+  (List.range bd.blocks.size).flatMap fun b => match bd.blocks[b]? with
+    | some blk => (match blk.term.kind with
+      | .Resume _ _ _ n _ => [n]
+      | _ => [])
+    | none => []
+
+/-- The blocks after a first `resume` (a candidate; `kontRuleB` checks that it is closed
+under the successors). Before its first `resume`, a clause frame has a fresh
+continuation, and `FreshInv` holds; the rule is for the code after it. -/
+def afterRegion (bd : Body) : List BlockId :=
+  fwdIter bd (bd.blocks.size + 1) (resumeNexts bd)
+
+/-- The local that a terminator that waits writes (a call, a `perform`, a `handle`, a
+`resume` or a `Scope`). -/
+def waitDest : TermKind → Option LocalId
+  | .Call _ _ d _ _ _ | .Handle _ d _ _ | .Resume _ _ d _ _ | .Scope _ d _ _
+  | .Perform _ _ _ d _ _ => some d.local
+  | _ => none
+
 /-- The rule for the continuation local of body `bd` (MM-d1). A `resume` reads the
-continuation local and writes another local; it is in the resume region. The region
-is closed: a block with a successor in it is in it. A block of the region is
-not a cleanup block, its statements are `RegionStmt`, and its terminator is a jump or
-a `resume`. -/
+continuation local and writes another local; it is in the resume region, and the frame
+goes on in the region after a first `resume`. The resume region is closed: a block with
+a successor in it is in it. The region after a first `resume` is closed under the
+successors. A block in both regions is not a cleanup block, its statements are
+`RegionStmt`, and its terminator is a jump or a `resume`. No terminator that waits
+writes the continuation local. -/
 structure KontRule (tys : Tys) (bd : Body) : Prop where
   kont : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
     ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u →
     ∃ kl t, bd.kont = some (kl, t) ∧ kont = ⟨kl, #[]⟩ ∧ dest.local ≠ kl ∧
       ∀ p, arg = .Move p → p.local ≠ kl
   res : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
-    ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u → b ∈ resumeRegion bd
+    ∀ kont arg dest n u, blk.term.kind = .Resume kont arg dest n u →
+      b ∈ resumeRegion bd ∧ n ∈ afterRegion bd
   closed : ∀ (b : BlockId) (blk : Block) (b' : BlockId), bd.blocks[b]? = some blk →
     b' ∈ blk.term.kind.succs → b' ∈ resumeRegion bd → b ∈ resumeRegion bd
-  inR : ∀ (b : BlockId) (blk : Block), b ∈ resumeRegion bd → bd.blocks[b]? = some blk →
+  fwd : ∀ (b : BlockId) (blk : Block) (b' : BlockId), bd.blocks[b]? = some blk →
+    b' ∈ blk.term.kind.succs → b ∈ afterRegion bd → b' ∈ afterRegion bd
+  inR : ∀ (b : BlockId) (blk : Block), b ∈ resumeRegion bd → b ∈ afterRegion bd →
+    bd.blocks[b]? = some blk →
     blk.cleanup = false ∧ RegionTerm blk.term.kind ∧
       ∀ (j : Nat) (hj : j < blk.stmts.size), RegionStmt tys bd blk.stmts[j].kind
+  dest : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk →
+    ∀ l kl t, waitDest blk.term.kind = some l → bd.kont = some (kl, t) → l ≠ kl
 
 /-- The check of `KontRule`. -/
 def kontRuleB (tys : Tys) (bd : Body) : Bool :=
   let R := resumeRegion bd
+  let F := afterRegion bd
   (List.range bd.blocks.size).all fun b =>
     match bd.blocks[b]? with
     | some blk =>
       (match blk.term.kind with
-        | .Resume ⟨kl', pk⟩ arg dest _ _ =>
-          pk.isEmpty && R.contains b && (match bd.kont with
+        | .Resume ⟨kl', pk⟩ arg dest n _ =>
+          pk.isEmpty && R.contains b && F.contains n && (match bd.kont with
             | some (kl, _) => kl' == kl && dest.local != kl &&
               (match arg with
                 | .Move p => p.local != kl
@@ -127,8 +153,12 @@ def kontRuleB (tys : Tys) (bd : Body) : Bool :=
             | none => false)
         | _ => true) &&
       (blk.term.kind.succs.all fun b' => !R.contains b' || R.contains b) &&
-      (!R.contains b || (!blk.cleanup && regionTermB blk.term.kind &&
-        blk.stmts.toList.all fun st => regionStmtB tys bd st.kind))
+      (!F.contains b || blk.term.kind.succs.all (F.contains ·)) &&
+      (!R.contains b || !F.contains b || (!blk.cleanup && regionTermB blk.term.kind &&
+        blk.stmts.toList.all fun st => regionStmtB tys bd st.kind)) &&
+      (match waitDest blk.term.kind, bd.kont with
+        | some l, some (kl, _) => l != kl
+        | _, _ => true)
     | none => true
 
 theorem kontRuleB_sound {tys : Tys} {bd : Body} (h : kontRuleB tys bd = true) : KontRule tys bd := by
@@ -138,10 +168,11 @@ theorem kontRuleB_sound {tys : Tys} {bd : Body} (h : kontRuleB tys bd = true) : 
     simp only [hblk] at this
     exact this
   refine ⟨fun b blk hblk kont arg dest n u hk => ?_, fun b blk hblk kont arg dest n u hk => ?_,
-    fun b blk b' hblk hs hr => ?_, fun b blk hr hblk => ?_⟩
+    fun b blk b' hblk hs hr => ?_, fun b blk b' hblk hs hf => ?_, fun b blk hr hf hblk => ?_,
+    fun b blk hblk l kl t hl hk => ?_⟩
   · have h1 := hb b blk hblk
     simp only [hk, Bool.and_eq_true] at h1
-    obtain ⟨⟨⟨⟨hpk, -⟩, h3⟩, -⟩, -⟩ := h1
+    obtain ⟨⟨⟨⟨⟨⟨⟨hpk, -⟩, -⟩, h3⟩, -⟩, -⟩, -⟩, -⟩ := h1
     obtain ⟨kl', pk⟩ := kont
     cases e : bd.kont with
     | none => simp [e] at h3
@@ -156,27 +187,39 @@ theorem kontRuleB_sound {tys : Tys} {bd : Body} (h : kontRuleB tys bd = true) : 
         simpa using h4
   · have h1 := hb b blk hblk
     simp only [hk, Bool.and_eq_true] at h1
-    exact List.contains_iff_mem.mp h1.1.1.1.2
+    exact ⟨List.contains_iff_mem.mp h1.1.1.1.1.1.1.2, List.contains_iff_mem.mp h1.1.1.1.1.1.2⟩
   · have h1 := (hb b blk hblk)
     simp only [Bool.and_eq_true] at h1
-    have h2 := List.all_eq_true.mp h1.1.2 b' hs
+    have h2 := List.all_eq_true.mp h1.1.1.1.2 b' hs
     simp only [Bool.or_eq_true, Bool.not_eq_true', List.contains_iff_mem] at h2
     rcases h2 with h2 | h2
     · rw [List.contains_iff_mem.mpr hr] at h2; cases h2
     · exact h2
   · have h1 := (hb b blk hblk)
     simp only [Bool.and_eq_true] at h1
-    have h2 := h1.2
+    have h2 := h1.1.1.2
+    have hc : (afterRegion bd).contains b = true := List.contains_iff_mem.mpr hf
+    simp only [hc, Bool.not_true, Bool.false_or] at h2
+    exact List.contains_iff_mem.mp (List.all_eq_true.mp h2 b' hs)
+  · have h1 := (hb b blk hblk)
+    simp only [Bool.and_eq_true] at h1
+    have h2 := h1.1.2
     have hc : (resumeRegion bd).contains b = true := List.contains_iff_mem.mpr hr
-    simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true'] at h2
+    have hc' : (afterRegion bd).contains b = true := List.contains_iff_mem.mpr hf
+    simp only [hc, hc', Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true'] at h2
     obtain ⟨⟨hcl, ht⟩, hs⟩ := h2
     refine ⟨hcl, regionTermB_sound ht, fun j hj => regionStmtB_sound ?_⟩
     exact List.all_eq_true.mp hs _ (Array.mem_toList_iff.mpr (Array.getElem_mem hj))
+  · have h1 := (hb b blk hblk)
+    simp only [Bool.and_eq_true] at h1
+    have h2 := h1.2
+    rw [hl, hk] at h2
+    simpa using h2
 
-/-- Frame `f` in its resume region holds the continuation `k` in the cell of its
-continuation local (MM-d1), when its body keeps the rule. -/
+/-- Frame `f` in its resume region is after a first `resume` and holds the continuation
+`k` in the cell of its continuation local (MM-d1), when its body keeps the rule. -/
 def KontIf (env : Env) (s : State) (f : Frame) (k : Nat) : Prop :=
   ∀ bd, env.prog.bodies[f.body]? = some bd → KontRule env.tys bd → f.block ∈ resumeRegion bd →
-    KontCell bd s f k
+    f.block ∈ afterRegion bd ∧ KontCell bd s f k
 
 end Weft.Safety

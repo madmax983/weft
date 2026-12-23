@@ -207,7 +207,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (hch : f.chain = false) (hc : Chain env tys B ann s f.body f.henv ws)
     (hd : List.Pairwise Disj s.frames) (hvw : ViewsOk tys bd s f ws)
-    (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (blk : Block)
+    (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (htk : TopKont env s f ws) (blk : Block)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (c0 i0 : Cells) (hc0 : (ann f.body).1[f.block]? = some (some c0))
     (hi0 : (ann f.body).2[f.block]? = some (some i0))
@@ -405,7 +405,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsz : s.sims.size ≤ T.sims.size := Nat.le_trans hcs.simsLe hTz
   have hChain : Chain env tys B ann T G.body G.henv
       (.timeout s1.nextId f.henv :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
-    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term hb hblk (by rw [hk]; simp [RegionTerm]),
+    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term (n := nn) htk hb hblk (by rw [hk]; simp [RegionTerm])
+      (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩⟩, rfl, hch,
@@ -525,7 +526,7 @@ theorem timeout_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ TimerAdd s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0, hfr, hb, hblk, hst, hk, hi0, htc⟩ := hat
-  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, -⟩ := h0
+  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, htk⟩ := h0
   rw [hfr] at hfr'; cases hfr'
   rw [hb] at hb'; cases hb'
   obtain ⟨blk', c0, i0', hblk', hc0, hi0', -⟩ := hat.pos
@@ -534,7 +535,7 @@ theorem timeout_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨d, dv, x, l, nn, k, rfl, rfl, rfl, hd', hdb, hi, hkd, hkk, hx, hxp, hfx, hfree, hux, htx,
     hkv, hnv, hsrc, htmo⟩ := htc
   refine safe_mono _ s _ _ (stack_timeout env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-    hid hfo blk hblk hst c0 i0 hc0 hi0 fn ty dv x l caps nn u hk d hd' hdb hi k hkd hkk hx hxp hfx
+    hid hfo htk blk hblk hst c0 i0 hc0 hi0 fn ty dv x l caps nn u hk d hd' hdb hi k hkd hkk hx hxp hfx
     hfree hux htx hkv hnv hsrc htmo hnf.frames hO) ?_
   rintro _ s' ⟨⟨h1, h2⟩, h3⟩
   exact ⟨⟨h1, hnf.keep h2.conts, h2⟩, h3⟩

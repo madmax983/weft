@@ -3429,7 +3429,8 @@ proofs at each store and at each change of the frame lists. A field of `FrameInv
 proofs in each statement lemma. The chosen route needs neither:
 
 - `MultiProg env`: the program has a `multi` operation. All the new facts have this
-  guard, so a program with no `multi` operation keeps its proofs as they are.
+  guard, so a program with no `multi` operation keeps its proofs as they are. (Not
+  built: see "As built (MM-d1)".)
 - The static rule (`kontRuleB`, a field of `ProgFrag` under the guard): no operand and
   no place names a local of kind `kont`, except the `resume` terminator, `Dead` and
   `UnwindKont`. In a clause body, each block that can come to a `resume` (the resume
@@ -3458,6 +3459,50 @@ Not in the first cut: templates with upvar locals (lent cells), `Vec` buffers,
 closures, nested handler marks, clause marks and timeout marks
 (`multi_clause_caps.wf`, `multi_closure_caps.wf`, `multi_nested_drop.wf`,
 `timeout_continuation.wf`).
+
+#### As built (MM-d1)
+
+The route above changed in two places after yield trials.
+
+- No program guard. A guard "the program has a `multi` operation" needs a new
+  invariant (a `multi` record exists only in such a program) that no relation without
+  `env` can carry. The rule is a check of each body of the fragment instead
+  (`ProgFrag.kontR`, `kontRuleB` in `bodyProgB`). `KontIf` takes the rule of the body
+  of the frame.
+- The rule is only for the code after a first `resume`. Before it, the continuation
+  is fresh and `FreshInv` covers the frame. With the rule for the whole resume region,
+  the yield goes from 602 to 551 (each body that fails is a `once` clause that prints,
+  assigns or calls before its `resume`). With the rule only after a first `resume`, no
+  body fails, and a trial that also accepts `multi` operations gives 618.
+
+The rule (`KontRule`, `KontRule.lean`):
+
+- `resumeRegion bd` (R): the blocks from which a `resume` is reachable. It is closed: a
+  block with a successor in R is in R.
+- `afterRegion bd` (F): the blocks that are reachable from the next block of a
+  `resume`. It is closed under the successors, and the next block of each `resume` is
+  in F.
+- A block in R and in F is not a cleanup block, has only `Live` and `Dead` statements of
+  other locals, and ends with `Goto` or `resume`.
+- A `resume` reads the continuation local and does not move it. No terminator that
+  waits (`waitDest`: call, `perform`, `handle`, `resume`, `Scope`) writes the
+  continuation local.
+
+The facts:
+
+- `KontIf env s f k`: if the body of `f` keeps the rule and `f` is in R, then `f` is in
+  F and the cell of its continuation local holds `.kont k`.
+- `TopKont env s f ws`: `KontIf` for the `.clause k` right below `f`. It is the last
+  conjunct of `StackInv0` (no fresh record there, so the frame is after its first
+  `resume`).
+- `Waits.kont` and `Parked.kont`: `TopKont` for `waitTop g`, the frame at the block
+  where it goes on (`pendNext`), not at its own block. After its first `resume`, a
+  clause frame waits at a block that can be out of F.
+- `SleepInv0` has the static fact "out of R" for a frame that sleeps.
+- `notRegion_of_term`: a frame with `TopKont` at a block whose terminator is not a jump
+  or a `resume` is not in R. The producers of `Waits` (call, `handle`, `Scope`,
+  `with_timeout`, `sim.run`) and of `Parked` (`perform`) get `TopKont` for the next
+  block from it (`topKont_term`).
 
 ### 4.4s Plan: `sim.run` (stage S)
 
