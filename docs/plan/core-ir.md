@@ -18311,7 +18311,7 @@ causes:
   with the use `Dropped` for it (`templates::taken_linear`): the closure can go
   away with no run, and that is W0601.
 
-The programs 296, 298 and 308 have the cases. The same search now finds 0 holes. The
+The programs 296, 298 and 320 have the cases. The same search now finds 0 holes. The
 test also found a false alarm of the summary oracle (A3): a handled body that
 moves a part out of a local (`y = v[0]`) has `moved_part` and no `mutates_at`.
 A3 now accepts the move (`facts::Comp::takes_part`).
