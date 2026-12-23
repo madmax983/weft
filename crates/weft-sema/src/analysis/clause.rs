@@ -1787,6 +1787,25 @@ pub fn multi_twice(p: &Program, h: HandlerId) -> bool {
         .is_some_and(|d| d.multi && d.clauses.iter().any(|&(_, c)| resumes_twice(p, c)))
 }
 
+/// True if terminator `t` runs a clause of handler `h` that can resume more
+/// than once.
+///
+/// The handler can ([`multi_twice`]), and for a perform, the clause of its
+/// operation can ([`resumes_twice`]). The clause of a `once`
+/// operation has a `once` continuation: it resumes the perform at most
+/// once, also if another clause of the handler can resume more than once
+/// (`performs_once_at`). A node that is not a perform (a call, a run of a
+/// function value) can run each clause.
+pub fn runs_twice_at(p: &Program, h: HandlerId, t: &TermKind) -> bool {
+    multi_twice(p, h)
+        && match t {
+            TermKind::Perform { op, .. } => {
+                clause_of(p, h, *op).is_none_or(|c| resumes_twice(p, c))
+            }
+            _ => true,
+        }
+}
+
 /// The body `b`.
 fn body_of(p: &Program, b: BodyId) -> Result<&weft_ir::Body, AlphaError> {
     p.body(b)
@@ -2875,7 +2894,8 @@ pub fn note_reentry(cx: &mut Cx<'_>, body: BodyId, block: BlockId, t: &TermKind,
         return;
     };
     for h in hs {
-        if !multi_twice(p, h) {
+        // A perform runs only the clause of its operation ([`runs_twice_at`]).
+        if !runs_twice_at(p, h, t) {
             continue;
         }
         let Some(hb) = p.handlers.get(h.index()).map(|d| d.handled) else {

@@ -632,7 +632,10 @@ fn mixed_cases() -> Vec<Case> {
 /// and then `mtwo` after each resume, directly or through one more call.
 /// In `held` the handled body holds `u` across a perform of `mtwo` (the
 /// `once` operation), and in `held_m` across a perform of `mone` (W0503).
-const MULTI_CALLEES: [(&str, &str); 6] = [
+/// In `once` and `once2` the handled body itself performs only `mtwo`: such
+/// a perform is not a `multi` point (`performs_once_at`), also next to the
+/// clause of `mone`.
+const MULTI_CALLEES: [(&str, &str); 8] = [
     ("either", "workm(c)"),
     ("either2", "workm2(c)"),
     ("after", "workma()"),
@@ -642,6 +645,8 @@ const MULTI_CALLEES: [(&str, &str); 6] = [
         "held_m",
         "let u = Some(begin(2)); if mone() { mtwo() }; eat(u)",
     ),
+    ("once", "mtwo()"),
+    ("once2", "if c { mtwo() } else { print(1) }"),
 ];
 
 /// The functions of [`multi_cases`]: an effect with a `multi` operation.

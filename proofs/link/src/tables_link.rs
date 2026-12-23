@@ -246,6 +246,7 @@ pub fn ex_tables_not_vacuous() {
         releases_at: e2.as_slice(),
         lends_mut: e2.as_slice(),
         performs_at: e3.as_slice(),
+        performs_once_at: e3.as_slice(),
         resumes_at: e3.as_slice(),
         footprint: e4.as_slice(),
         rebound_at: e5.as_slice(),

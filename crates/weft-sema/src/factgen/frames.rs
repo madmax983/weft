@@ -3959,7 +3959,13 @@ impl Frames {
                     crate::analysis::clause::spliced_into(p, body, hb)
                         || super::handlers::local_chain(p, body, hb).is_some_and(|c| !c.is_empty())
                 };
-                if hb.is_some_and(inside) && crate::analysis::clause::multi_twice(p, h) {
+                // A perform of a `once` operation runs a clause that resumes
+                // at most once: no re-entry (`runs_twice_at`).
+                let twice = p
+                    .body(body)
+                    .and_then(|b| b.blocks.get(block.index()))
+                    .is_none_or(|blk| crate::analysis::clause::runs_twice_at(p, h, &blk.term.kind));
+                if hb.is_some_and(inside) && crate::analysis::clause::multi_twice(p, h) && twice {
                     f.reentry.entry(h).or_default().push((body, block));
                 }
             }
