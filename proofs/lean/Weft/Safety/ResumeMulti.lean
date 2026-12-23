@@ -182,15 +182,29 @@ theorem cellVal_noLin {tys : Tys} {bd : Body} {l : LocalId} {v : Val} {k : VTy}
 of a copied cell. -/
 theorem copyOut_new {s s1 : State} {xs : List Addr} (hco : CopyOut s s1 xs) {a : Addr}
     {v : Val} (ha : s.heap.size ≤ a) (hv : s1.heap[a]? = some (some v)) :
-    ∃ (j : Nat) (hj : j < xs.length), a = s.heap.size + j ∧ s.heap[xs[j]]? = some (some v) := by
+    ∃ (j : Nat) (hj : j < xs.length), a = s.heap.size + j ∧ ∃ v0,
+      s.heap[xs[j]]? = some (some v0) ∧ v = cpV (pairsFrom s.heap.size xs) v0 := by
   have hlt : a < s.heap.size + xs.length := by
     rw [← hco.size]; exact (Array.getElem?_eq_some_iff.mp hv).1
   have ha' : (s.heap.size : Nat) ≤ (a : Nat) := ha
   have e : s.heap.size + (a - s.heap.size) = a := Nat.add_sub_cancel' ha'
   have hj : a - s.heap.size < xs.length := Nat.sub_lt_left_of_lt_add ha' hlt
   refine ⟨a - s.heap.size, hj, e.symm, ?_⟩
-  rw [← hco.new _ hj, e]
-  exact hv
+  have h := hco.new _ hj
+  rw [e, hv] at h
+  cases e' : s.heap[xs[a - s.heap.size]]? with
+  | none => rw [e'] at h; cases h
+  | some o =>
+    cases o with
+    | none => rw [e'] at h; cases h
+    | some v0 =>
+      rw [e'] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      exact ⟨v0, rfl, h⟩
+
+/-- A copy of a value with no linear part has no linear part. -/
+theorem NoLin.cpV {v : Val} (h : NoLin v) (m : List (Addr × Addr)) : NoLin (cpV m v) := by
+  cases v <;> simp_all [Weft.Safety.cpV, NoLin, NoLinD]
 
 /-- `OwnInv` after a copy of cells whose values have no linear part: the new cells own no
 buffer and hold no linear id. -/
@@ -201,12 +215,13 @@ theorem own_copyNew {s s1 S : State} {xs : List Addr} (h : OwnInv s) (hco : Copy
     (hl : S.lins = s.lins) (hcz : s.conts.size ≤ S.conts.size)
     (hc : ∀ a, IsCell S a → IsCell s a ∨ s.heap.size ≤ a) : OwnInv S := by
   have new : ∀ a v, s.heap.size ≤ a → S.heap[a]? = some (some v) →
-      ∃ (j : Nat) (hj : j < xs.length), a = s.heap.size + j ∧ s.heap[xs[j]]? = some (some v) ∧
-        NoLin v := by
+      ∃ (j : Nat) (hj : j < xs.length), a = s.heap.size + j ∧
+        (∀ k, v = .kont k → s.heap[xs[j]]? = some (some (.kont k))) ∧ NoLin v := by
     intro a v ha hv
     rw [hh] at hv
-    obtain ⟨j, hj, e, hx⟩ := copyOut_new hco ha hv
-    exact ⟨j, hj, e, hx, hxv _ (List.getElem_mem hj) v hx⟩
+    obtain ⟨j, hj, e, v0, hx, rfl⟩ := copyOut_new hco ha hv
+    refine ⟨j, hj, e, fun k hk => ?_, (hxv _ (List.getElem_mem hj) v0 hx).cpV _⟩
+    cases v0 <;> simp_all [cpV]
   have hcs : S.capture.size = s.heap.size + xs.length := by
     rw [hcp, hco.flags.2, h.csz]
   refine own_extend h (by rw [hh, hco.size]; omega) (fun a ha => ?_) (fun a ha v hv => ?_) hc
@@ -240,7 +255,7 @@ theorem own_copyNew {s s1 S : State} {xs : List Addr} (h : OwnInv s) (hco : Copy
         rw [cellId_some e, hnl.linId] at hn
         cases hn
   · obtain ⟨j, hj, -, hx, -⟩ := new a _ ha hv
-    exact Nat.lt_of_lt_of_le (h.kont _ k (hxc _ (List.getElem_mem hj)) hx) hcz
+    exact Nat.lt_of_lt_of_le (h.kont _ k (hxc _ (List.getElem_mem hj)) (hx k rfl)) hcz
 
 /-! ## The facts of a template from the facts of the parked frames -/
 
@@ -554,7 +569,7 @@ theorem TParked.rec {env : Env} {tys : Tys} {B : BodyId → Prop}
     rcases hm w hw with ⟨g, rfl, hg⟩ | ⟨i, c, o, rfl⟩
     · rcases hfl _ hw with ⟨cf, e, hcS, -⟩ | ⟨_, _, _, e, -⟩
       · cases e
-        exact hg.addrFree hP hS hcS l a v ((cellOf_code _ l a).mp hl) hv
+        exact .inl (hg.addrFree hP hS hcS l a v ((cellOf_code _ l a).mp hl) hv)
       · cases e
     · simp [SFrame.cellOf] at hl
 
@@ -737,12 +752,12 @@ theorem copy_runs (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∃ fr sC, StateT.run (ExceptT.run (copyFrames env fs)) sR = (.ok fr, sC) := by
   have hrec := htp.rec hP (hdfs.imp DisjR.disj)
   obtain ⟨_, _, _, _, _, _, -, ⟨S, hS, hfl'⟩, -⟩ := id htp
-  have hv : ∀ a ∈ ownedOf env sR fs, ∃ v, sR.heap[a]? = some (some v) ∧ AddrFree flatDepth v := by
+  have hv : ∀ a ∈ ownedOf env sR fs, ∃ v, sR.heap[a]? = some (some v) ∧ RefOrFree v := by
     intro a ha
     obtain ⟨w, hw, haw⟩ := List.mem_flatMap.mp ha
     obtain ⟨v, hv⟩ := copyOwn_mem haw
     obtain ⟨l, hl⟩ := copyOwn_cell haw
-    refine ⟨v, hv, ?_⟩
+    refine ⟨v, hv, .inl ?_⟩
     rcases htp.mem w hw with ⟨g, rfl, hg⟩ | ⟨_, _, _, rfl⟩
     · rcases hfl' _ hw with ⟨cf, e, hcS, -⟩ | ⟨_, _, _, e, -⟩
       · cases e
@@ -795,12 +810,12 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   generalize hxs : ownedOf env sR fs = xs at *
   have hnd : xs.Nodup := hxs ▸ hrec.2.1
   -- The copy of the template.
-  have hv : ∀ a ∈ ownedOf env sR fs, ∃ v, sR.heap[a]? = some (some v) ∧ AddrFree flatDepth v := by
+  have hv : ∀ a ∈ ownedOf env sR fs, ∃ v, sR.heap[a]? = some (some v) ∧ RefOrFree v := by
     intro a ha
     obtain ⟨w, hw, haw⟩ := List.mem_flatMap.mp ha
     obtain ⟨v, hv⟩ := copyOwn_mem haw
     obtain ⟨l, hl⟩ := copyOwn_cell haw
-    refine ⟨v, hv, ?_⟩
+    refine ⟨v, hv, .inl ?_⟩
     rcases htp.mem w hw with ⟨g, rfl, hg⟩ | ⟨_, _, _, rfl⟩
     · rcases hfl' _ hw with ⟨cf, e, hcS, -⟩ | ⟨_, _, _, e, -⟩
       · cases e
@@ -853,7 +868,15 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       sD.heap[cpA m x]? = sR.heap[x]? ∧
         (sD.kept.getD (cpA m x) false = true → sR.kept.getD x false = true) := by
     intro g hg l x hx
-    have h := cp_cell hco hnd (hltF _ hg l x ((cellOf_code g l x).mpr hx))
+    have h := cp_cell hco hnd (hltF _ hg l x ((cellOf_code g l x).mpr hx)) fun v hv => by
+      apply cpV_free
+      rcases htp.mem _ hg with ⟨g', e, hg'⟩ | ⟨_, _, _, e⟩
+      · cases e
+        rcases hfl' _ hg with ⟨cf, e, hcS, -⟩ | ⟨_, _, _, e, -⟩
+        · cases e
+          exact hg'.addrFree hP hS hcS l x v hx hv
+        · cases e
+      · cases e
     rw [← hmx] at h
     rw [hDheap, hDkept]
     exact ⟨h.1, h.2.1⟩

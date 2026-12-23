@@ -12,9 +12,6 @@ body (`FlatBody`) goes to its copy.
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
-/-- The address of the copy of cell `x` in a copy with the pairs `m`. -/
-def cpA (m : List (Addr × Addr)) (x : Addr) : Addr := (m.lookup x).getD x
-
 /-- Each local of body `bd` has a flat shape that a copy keeps: it is not a reference, a
 `Vec`, a receiver, an owning local, a function, a continuation, a scope or a task
 (stage MM). -/
@@ -178,7 +175,8 @@ theorem lookup_pairsFrom_none : ∀ {H : Nat} {xs : List Addr} {x : Addr}, x ∉
 /-- After a copy, the copy of an old cell holds its value, and has a `kept` or a
 `capture` mark only if the old cell has it. -/
 theorem cp_cell {s s' : State} {xs : List Addr} (hco : CopyOut s s' xs) (hnd : xs.Nodup)
-    {x : Addr} (hx : x < s.heap.size) :
+    {x : Addr} (hx : x < s.heap.size)
+    (hfix : ∀ v, s.heap[x]? = some (some v) → cpV (pairsFrom s.heap.size xs) v = v) :
     s'.heap[cpA (pairsFrom s.heap.size xs) x]? = s.heap[x]? ∧
       (s'.kept.getD (cpA (pairsFrom s.heap.size xs) x) false = true →
         s.kept.getD x false = true) ∧
@@ -187,7 +185,14 @@ theorem cp_cell {s s' : State} {xs : List Addr} (hco : CopyOut s s' xs) (hnd : x
   by_cases hm : x ∈ xs
   · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
     unfold cpA; rw [lookup_pairsFrom hnd j hj]
-    exact ⟨hco.new j hj, hco.keptNew j hj, hco.capNew j hj⟩
+    refine ⟨?_, hco.keptNew j hj, hco.capNew j hj⟩
+    rw [Option.getD_some, hco.new j hj]
+    cases e : s.heap[xs[j]]? with
+    | none => rfl
+    | some o =>
+      cases o with
+      | none => rfl
+      | some v => simp only [Option.map_some, hfix v e]
   · unfold cpA; rw [lookup_pairsFrom_none hm]
     simp only [Option.getD_none]
     exact ⟨hco.old x hx, fun h => by rw [← hco.keptOld x hx]; exact h,

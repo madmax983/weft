@@ -73,6 +73,38 @@ theorem run_ownedCells_free :
     | enm a k vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
     | _ => first | rfl | simp [AddrFree] at hv
 
+/-- A value that a copy and a drop of a template can hold (stage MM-g): a value with no
+address, or a reference. -/
+def RefOrFree (v : Val) : Prop := AddrFree flatDepth v ∨ ∃ p : Ptr, v = .ref p
+
+theorem RefOrFree.free {v : Val} (h : AddrFree flatDepth v) : RefOrFree v := .inl h
+
+/-- The address of a cell after a copy with the map `m`. -/
+def cpA (m : List (Addr × Addr)) (x : Addr) : Addr := (m.lookup x).getD x
+
+/-- The value of a copied cell (stage MM-g): a reference goes to the copy of its cell. -/
+def cpV (m : List (Addr × Addr)) : Val → Val
+  | .ref p => .ref { p with addr := cpA m p.addr }
+  | v => v
+
+theorem cpV_free {m : List (Addr × Addr)} {v : Val} (h : AddrFree flatDepth v) : cpV m v = v := by
+  cases v <;> simp_all [cpV, AddrFree]
+
+/-- `remapVal` of a value that a copy can hold gives its copy and keeps the state. -/
+theorem run_remapVal_rof (m : List (Addr × Addr)) (km : List (Nat × Nat)) (v : Val) (s : State)
+    (hv : RefOrFree v) :
+    StateT.run (ExceptT.run (remapVal m km v)) s = (.ok (cpV m v), s) := by
+  rcases hv with hv | ⟨p, rfl⟩
+  · rw [cpV_free hv]; exact run_remapVal_free m km flatDepth deepFuel v s hv (by decide)
+  · rfl
+
+/-- `ownedCells` of a value that a copy can hold adds no cell and keeps the state. -/
+theorem run_ownedCells_rof (v : Val) (acc : List Addr) (s : State) (hv : RefOrFree v) :
+    StateT.run (ExceptT.run (ownedCells v acc)) s = (.ok acc, s) := by
+  rcases hv with hv | ⟨p, rfl⟩
+  · exact run_ownedCells_free flatDepth deepFuel v acc s hv (by decide)
+  · rfl
+
 /-- `ownPred` with the cells that have a `kept` mark too (`ownCells` with `withKept`,
 for a copy). -/
 def ownPredK (s : State) (bd : Body) (f : Frame) (l : LocalId) : Option Addr :=
@@ -355,19 +387,20 @@ theorem storeCell_get (t : State) (a b : Addr) (v : Val) :
   · simp [e, Ne.symm e]
 
 /-- The store of the copy of a value (`copyFrames`, the loop over the cell pairs). -/
-def storeStep (p : Addr × Addr) (t : State) : State :=
+def storeStep (g : Val → Val) (p : Addr × Addr) (t : State) : State :=
   match t.heap[p.1]? with
-  | some (some v) => storeCell t p.2 v
+  | some (some v) => storeCell t p.2 (g v)
   | _ => freeState t p.2
 
-theorem storeFold (xs : List Addr) :
+theorem storeFold (g : Val → Val) (xs : List Addr) :
     ∀ (H : Nat) (t : State), (∀ c ∈ xs, c < H) → (∀ c ∈ xs, ∃ v, t.heap[c]? = some (some v)) →
       H + xs.length ≤ t.heap.size →
-      ((pairsFrom H xs).foldl (fun t p => storeStep p t) t).heap.size = t.heap.size ∧
-      (∀ a, a < H → ((pairsFrom H xs).foldl (fun t p => storeStep p t) t).heap[a]? = t.heap[a]?) ∧
+      ((pairsFrom H xs).foldl (fun t p => storeStep g p t) t).heap.size = t.heap.size ∧
+      (∀ a, a < H → ((pairsFrom H xs).foldl (fun t p => storeStep g p t) t).heap[a]? = t.heap[a]?) ∧
       (∀ (j : Nat) (hj : j < xs.length),
-        ((pairsFrom H xs).foldl (fun t p => storeStep p t) t).heap[H + j]? = t.heap[xs[j]]?) ∧
-      ∃ h, (pairsFrom H xs).foldl (fun t p => storeStep p t) t = { t with heap := h } := by
+        ((pairsFrom H xs).foldl (fun t p => storeStep g p t) t).heap[H + j]? =
+          t.heap[xs[j]]?.map (Option.map g)) ∧
+      ∃ h, (pairsFrom H xs).foldl (fun t p => storeStep g p t) t = { t with heap := h } := by
   induction xs with
   | nil => intro H t _ _ _; exact ⟨rfl, fun _ _ => rfl, fun j hj => absurd hj (Nat.not_lt_zero _), _, rfl⟩
   | cons x xs ih =>
@@ -375,13 +408,13 @@ theorem storeFold (xs : List Addr) :
     obtain ⟨v, hxv⟩ := hv x (List.mem_cons_self ..)
     have hxH : x < H := hlt x (List.mem_cons_self ..)
     have hHs : H < t.heap.size := by simp at hsz; omega
-    let t1 := storeCell t H v
-    have e1 : storeStep (x, H) t = t1 := by simp only [storeStep, hxv]; rfl
+    let t1 := storeCell t H (g v)
+    have e1 : storeStep g (x, H) t = t1 := by simp only [storeStep, hxv]; rfl
     have h1sz : t1.heap.size = t.heap.size := by simp [t1, storeCell]
     have h1get : ∀ a, a ≠ H → t1.heap[a]? = t.heap[a]? := fun a ha => by
       simp only [t1, storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
       simp [Ne.symm ha]
-    have h1H : t1.heap[H]? = some (some v) := by
+    have h1H : t1.heap[H]? = some (some (g v)) := by
       simp only [t1, storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
       simp [hHs]
     obtain ⟨i1, i2, i3, h, eh⟩ := ih (H + 1) t1
@@ -396,7 +429,7 @@ theorem storeFold (xs : List Addr) :
     · cases j with
       | zero =>
         simp only [Nat.add_zero, List.getElem_cons_zero]
-        rw [i2 H (Nat.lt_succ_self _), h1H, hxv]
+        rw [i2 H (Nat.lt_succ_self _), h1H, hxv]; rfl
       | succ j =>
         have hj' : j < xs.length := by simp at hj; omega
         rw [show H + (j + 1) = H + 1 + j by omega, i3 j hj', List.getElem_cons_succ,
@@ -417,7 +450,8 @@ has it. -/
 structure CopyOut (s s' : State) (xs : List Addr) : Prop where
   size : s'.heap.size = s.heap.size + xs.length
   old : ∀ a, a < s.heap.size → s'.heap[a]? = s.heap[a]?
-  new : ∀ (j : Nat) (hj : j < xs.length), s'.heap[s.heap.size + j]? = s.heap[xs[j]]?
+  new : ∀ (j : Nat) (hj : j < xs.length), s'.heap[s.heap.size + j]? =
+    s.heap[xs[j]]?.map (Option.map (cpV (pairsFrom s.heap.size xs)))
   keptOld : ∀ a, a < s.heap.size → s'.kept.getD a false = s.kept.getD a false
   keptNew : ∀ (j : Nat) (hj : j < xs.length), s'.kept.getD (s.heap.size + j) false = true →
     s.kept.getD xs[j] false = true
@@ -450,7 +484,7 @@ theorem copyOwn_mem {env : Env} {s : State} {w : SFrame} {a : Addr} (h : a ∈ c
 cells for the cells that the frames own (`CopyOut`). -/
 theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : CopyShape env fs)
     (hnd : (ownedOf env s fs).Nodup)
-    (hv : ∀ a ∈ ownedOf env s fs, ∃ v, s.heap[a]? = some (some v) ∧ AddrFree flatDepth v)
+    (hv : ∀ a ∈ ownedOf env s fs, ∃ v, s.heap[a]? = some (some v) ∧ RefOrFree v)
     (hks : s.kept.size ≤ s.heap.size) (hcs : s.capture.size ≤ s.heap.size) :
     ∃ s', StateT.run (ExceptT.run (copyFrames env fs)) s =
       (.ok (fs.map (copyFr (pairsFrom s.heap.size (ownedOf env s fs)) [])), s') ∧
@@ -486,7 +520,7 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
   rotate_left
   · obtain ⟨v, hcv, hfv⟩ := hv c hc
     simp only [run_bind, run_get, hcv]
-    rw [ownedCells, run_ownedCells_free flatDepth deepFuel v b s hfv (by decide)]
+    rw [run_ownedCells_rof v b s hfv]
     rfl
   simp only [List.reverse_nil, List.append_nil]
   rw [run_forIn_alloc _ ?_ (ownedOf env s fs) [] s hnd (fun _ _ => rfl)]
@@ -512,7 +546,7 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
     have h1 : ¬ s.heap.size + j < s.heap.size := by omega
     have h2 : s.heap.size + j < s.heap.size + xs.length := by omega
     simp only [h1, h2, ↓reduceIte]
-  rw [run_forIn_unit (pairsFrom s.heap.size xs) _ storeStep P ?_ ?_ A hPA]
+  rw [run_forIn_unit (pairsFrom s.heap.size xs) _ (storeStep (cpV (pairsFrom s.heap.size xs))) P ?_ ?_ A hPA]
   rotate_left
   · intro p hp t hP
     obtain ⟨j, hj, rfl⟩ := mem_pairsFrom hp
@@ -520,8 +554,8 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
     have h1 : t.heap[xs[j]]? = some (some v) := by rw [hP.1 _ (List.getElem_mem hj), hcv]
     obtain ⟨w, hw⟩ := hP.2 j hj
     simp only [run_bind, run_get, h1]
-    rw [remapVal, run_remapVal_free _ _ flatDepth deepFuel v t hfv (by decide)]
-    simp only [run_store_cell t _ w v hw]
+    rw [run_remapVal_rof _ _ v t hfv]
+    simp only [run_store_cell t _ w (cpV _ v) hw]
     simp only [storeStep, h1]
     rfl
   · intro p hp t hP
@@ -537,7 +571,7 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
       · exact hP.1 c hc
     · rw [storeCell_get]
       split
-      · exact ⟨v, rfl⟩
+      · exact ⟨_, rfl⟩
       · exact hP.2 j' hj'
   simp only [run_copyList _ [] _ fs (fun w hw id h e => by
     rcases hsh w hw with ⟨cf, bd, rfl, -⟩ | ⟨i, cls, o, rfl, -⟩ <;> cases e)]
@@ -545,7 +579,7 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
   have hAv : ∀ c ∈ xs, ∃ v, A.heap[c]? = some (some v) := fun c hc => by
     obtain ⟨v, hcv, -⟩ := hv c hc
     exact ⟨v, by rw [hAh]; simp only [hlt c hc, ↓reduceIte]; exact hcv⟩
-  obtain ⟨f1, f2, f3, ⟨h, eh⟩⟩ := storeFold xs s.heap.size A hlt hAv (Nat.le_of_eq hAsz.symm)
+  obtain ⟨f1, f2, f3, ⟨h, eh⟩⟩ := storeFold (cpV (pairsFrom s.heap.size xs)) xs s.heap.size A hlt hAv (Nat.le_of_eq hAsz.symm)
   have hk := flagFold (·.kept) kept_copyStep xs s hlt hks
   have hc := flagFold (·.capture) capture_copyStep xs s hlt hcs
   obtain ⟨h0, st0, k0, c0, eA⟩ := copyFold_eq xs s

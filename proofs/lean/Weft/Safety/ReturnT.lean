@@ -19,7 +19,7 @@ open Weft.Sem Weft.IR
 theorem deliver_clauseT (env : Env) (s : State) (k : Nat) (r : ContRec) (g : Frame)
     (rest : List SFrame) (v : Val) (hfr : s.frames = .clause k :: .code g :: rest)
     (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hsh : CopyShape env r.frames)
-    (hv : ∀ a ∈ dropCells env r.frames, ∀ x, s.heap[a]? = some (some x) → AddrFree flatDepth x) :
+    (hv : ∀ a ∈ dropCells env r.frames, ∀ x, s.heap[a]? = some (some x) → RefOrFree x) :
     ∃ t', StateT.run (ExceptT.run (deliver env v)) s = StateT.run (ExceptT.run (deliver env v)) t' ∧
       DropKeep (endRecS { s with frames := .code g :: rest } k r) (dropCells env r.frames) t' := by
   have hlt : k < s.conts.size := lt_of_getElem? hk
@@ -65,7 +65,7 @@ theorem return_dropT (env : Env) (bd : Body) (s : State) (f g : Frame)
     (hl : PlainLocal g l b) (hr : NoRegion env g.body) (hsh : CopyShape env r.frames)
     (hvP : ∀ x ∈ dropCells env r.frames, ∀ u,
       (popState (storeCell s a .moved) bd f (.code g :: rest)).heap[x]? = some (some u) →
-        AddrFree flatDepth u) :
+        RefOrFree u) :
     ∃ T : State, DropKeep (endRecS (popState (storeCell s a .moved) bd f (.code g :: rest)) k r)
         (dropCells env r.frames) T ∧
       (OwnInv T → T.heap[b]? = some (some old) →
@@ -428,7 +428,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact hPh x hn.1 hn.2 (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))
   have hRs := hTF.rec_of hkr hst
   have hvP : ∀ x ∈ dropCells env r.frames, ∀ u, P.heap[x]? = some (some u) →
-      AddrFree flatDepth u := by
+      RefOrFree u := by
     intro x hx u hu
     obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells hx
     have hw0T : w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hkr hst hw0)

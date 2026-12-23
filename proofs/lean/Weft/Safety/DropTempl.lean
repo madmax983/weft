@@ -57,6 +57,13 @@ theorem run_dropVal_addrFree : ∀ (n fuel : Nat) (v : Val) (s : State), AddrFre
     | list vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | _ => first | rfl | simp [AddrFree] at hv
 
+/-- `dropVal` of a value that a template can hold keeps the state (stage MM-g). -/
+theorem run_dropVal_rof (v : Val) (s : State) (hv : RefOrFree v) :
+    StateT.run (ExceptT.run (dropVal v)) s = (.ok (), s) := by
+  rcases hv with hv | ⟨p, rfl⟩
+  · exact run_dropVal_addrFree flatDepth deepFuel v s hv (by decide)
+  · rfl
+
 /-- The cells of the locals of code frame `w` that are not upvars. -/
 def ownLocalCells (env : Env) : SFrame → List Addr
   | .code cf => match env.prog.bodies[cf.body]? with
@@ -75,11 +82,11 @@ structure DropKeep (t0 : State) (S : List Addr) (t : State) : Prop where
   size : t.heap.size = t0.heap.size
   out : ∀ a : Addr, a ∉ S → t.heap[a]? = t0.heap[a]?
   same_or_free : ∀ a : Addr, t.heap[a]? = t0.heap[a]? ∨ t.heap[a]? = some none
-  free : ∀ a ∈ S, ∀ v, t.heap[a]? = some (some v) → AddrFree flatDepth v
+  free : ∀ a ∈ S, ∀ v, t.heap[a]? = some (some v) → RefOrFree v
   rest : t = { t0 with heap := t.heap }
 
 theorem dropKeep_refl (t0 : State) (S : List Addr)
-    (hv : ∀ a ∈ S, ∀ v, t0.heap[a]? = some (some v) → AddrFree flatDepth v) :
+    (hv : ∀ a ∈ S, ∀ v, t0.heap[a]? = some (some v) → RefOrFree v) :
     DropKeep t0 S t0 :=
   ⟨rfl, fun _ _ => rfl, fun _ => .inl rfl, hv, rfl⟩
 
@@ -137,15 +144,14 @@ theorem run_endFrame_keep (env : Env) (t0 t : State) (S : List Addr) (cf : Frame
   simp only [run_bind, run_get]
   split
   · rename_i v hv
-    simp only [run_bind, dropVal,
-      run_dropVal_addrFree flatDepth deepFuel v u (hu.free a haS v hv) (by decide), run_free]
+    simp only [run_bind, run_dropVal_rof v u (hu.free a haS v hv), run_free]
     exact ⟨_, rfl, dropKeep_free hu haS⟩
   · simp only [run_bind, run_free]
     exact ⟨_, rfl, dropKeep_free hu haS⟩
 
 /-- The drop of flat template frames keeps `DropKeep` for the cells of the frames. -/
 theorem run_dropFrames_flat (env : Env) (t0 : State) (fs : List SFrame) (hsh : CopyShape env fs)
-    (hv : ∀ a ∈ dropCells env fs, ∀ v, t0.heap[a]? = some (some v) → AddrFree flatDepth v) :
+    (hv : ∀ a ∈ dropCells env fs, ∀ v, t0.heap[a]? = some (some v) → RefOrFree v) :
     ∃ t', StateT.run (ExceptT.run (dropFrames env fs)) t0 = (.ok (), t') ∧
       DropKeep t0 (dropCells env fs) t' := by
   unfold dropFrames

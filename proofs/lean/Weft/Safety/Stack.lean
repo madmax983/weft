@@ -1371,7 +1371,7 @@ take, the cells that a copy copies are all different, and each cell that a drop 
 free holds a value with no address. -/
 def TemplRec (env : Env) (s : State) (fs : List SFrame) : Prop :=
   CopyShape env fs ∧ (ownedOf env s fs).Nodup ∧
-    ∀ a ∈ dropCells env fs, ∀ v, s.heap[a]? = some (some v) → AddrFree flatDepth v
+    ∀ a ∈ dropCells env fs, ∀ v, s.heap[a]? = some (some v) → RefOrFree v
 
 /-- The facts of the templates that the end of a clause needs (stage MM): the flat facts
 (`TemplRec`), the frames of the templates have no cell in common, and they have no cell
@@ -1799,7 +1799,7 @@ theorem TemplRec.keep {env : Env} {s s' : State} {fs : List SFrame} (h : TemplRe
   obtain ⟨w, hw, l, hl⟩ := mem_dropCells ha
   rcases hk w hw l a hl with e | ⟨k, w0, w', ⟨-, hf⟩, -, h2, -, hv'⟩
   · exact hv a ha v (e ▸ hav)
-  · rw [h2] at hav; cases hav; exact addrFree_of_flat hf hv'
+  · rw [h2] at hav; cases hav; exact .inl (addrFree_of_flat hf hv')
 
 /-- The `flatMap` of a sublist is a sublist. -/
 theorem sublist_flatMap {α β : Type} (f : α → List β) {a b : List α} (h : a.Sublist b) :

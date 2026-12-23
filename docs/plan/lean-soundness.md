@@ -3703,6 +3703,26 @@ shares the upvar cells of the site with the template. The template is parked, so
 not use the lent cells while the copy runs. This changes `FlatTempl` (views), `TParked`
 and `Others` over the templates. The estimate is several days for about 9 bodies.
 
+
+#### Design of MM-g (templates with lent cells, 2026-12-23)
+
+A trial on top of the upvars stage (PR #369) lets the flat set have upvar locals and
+receiver locals: 607 to 613 bodies (`multi_choose.wf`, `17_multi.wf`). The handled body
+`out.push(pick())` has the upvar local `out` (a lent cell of the site frame) and a
+receiver local that refers to it. The steps:
+
+1. Copy and drop (G1). A cell of the template can hold a reference to a cell that the
+   template does not own (`CopyVal`). `remapVal` keeps it, `ownedCells` adds no cell,
+   and `dropVal` does nothing.
+2. The flat set (G2). A local of a body of the set is flat, an upvar local, or a
+   receiver whose targets are upvar locals. The cells of the template that count for
+   `Others` and `TemplFacts` are its own cells (`ownedOf`), not its lent cells: the lent
+   cells are cells of the site frame.
+3. The copy (G3). The clause case of `Chain` says that each lent cell of the template
+   is a cell of the site frame `g` below the clause mark. The site frame is in the stack
+   while the clause frame runs, so a copy gets `LentOk`, and the values of its lent
+   cells and its receivers come from the facts of `g` (`lend_site`).
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

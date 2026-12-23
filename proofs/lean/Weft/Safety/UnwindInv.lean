@@ -1332,7 +1332,7 @@ theorem restKeep_abortCell {env : Env} {s : State} {g : Frame} {V rest : List SF
 of the first cut: the continuation is dropped, and its template drops (stage MM). -/
 theorem run_unwindFrame_clauseT (env : Env) (s : State) (k : Nat) (r : ContRec)
     (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hsh : CopyShape env r.frames)
-    (hv : ∀ a ∈ dropCells env r.frames, ∀ v, s.heap[a]? = some (some v) → AddrFree flatDepth v) :
+    (hv : ∀ a ∈ dropCells env r.frames, ∀ v, s.heap[a]? = some (some v) → RefOrFree v) :
     ∃ t', StateT.run (ExceptT.run (unwindFrame env (.clause k))) s = (.ok (), t') ∧
       DropKeep (endRecS s k r) (dropCells env r.frames) t' := by
   have hlt : k < s.conts.size := lt_of_getElem? hk
