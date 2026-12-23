@@ -1256,6 +1256,13 @@ theorem NoFresh.keep {s s' : State} (h : NoFresh s) (hc : ContsSame s s') : NoFr
   rw [hk] at hr''; cases hr''
   exact Settled.keep (h k _ (Array.getElem?_eq_getElem hlt)) hs
 
+theorem NoFresh.keepD {s s' : State} (h : NoFresh s) (hc : ContsSameD s s') : NoFresh s' := by
+  intro k r' hk
+  have hlt : k < s.conts.size := by rw [← hc.size]; exact lt_of_getElem? hk
+  obtain ⟨r'', hr'', hs⟩ := hc.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+  rw [hk] at hr''; cases hr''
+  exact Settled.keepD (h k _ (Array.getElem?_eq_getElem hlt)) hs
+
 /-- The facts of the templates of the `multi` continuations that a drop of a template
 needs (stage MM). First cut of MM-e1: there is no template. -/
 def TemplDrop (_env : Env) (s : State) : Prop :=
@@ -1378,6 +1385,21 @@ theorem TemplRec.keep {env : Env} {s s' : State} {fs : List SFrame} (h : TemplRe
   rcases hk w hw l a hl with e | ⟨k, w0, w', ⟨-, hf⟩, -, h2, -, hv'⟩
   · exact hv a ha v (e ▸ hav)
   · rw [h2] at hav; cases hav; exact addrFree_of_flat hf hv'
+
+/-- The `flatMap` of a sublist is a sublist. -/
+theorem sublist_flatMap {α β : Type} (f : α → List β) {a b : List α} (h : a.Sublist b) :
+    (a.flatMap f).Sublist (b.flatMap f) := by
+  induction h with
+  | slnil => exact .slnil
+  | cons x _ ih => simp only [List.flatMap_cons]; exact ih.trans (List.sublist_append_right _ _)
+  | cons_cons x _ ih => simp only [List.flatMap_cons]; exact ih.append_left _
+
+/-- `TemplRec` holds for a sublist of the frames. -/
+theorem TemplRec.sub {env : Env} {s : State} {fs fs' : List SFrame} (h : TemplRec env s fs)
+    (hs : fs'.Sublist fs) : TemplRec env s fs' := by
+  obtain ⟨hsh, hnd, hv⟩ := h
+  refine ⟨fun w hw => hsh w (hs.subset hw), hnd.sublist (sublist_flatMap _ hs), fun a ha v hav => ?_⟩
+  exact hv a ((sublist_flatMap _ hs).subset ha) v hav
 
 /-- `TemplRec` holds in a state with the same heap. -/
 theorem TemplRec.congr {env : Env} {s s' : State} {fs : List SFrame} (h : TemplRec env s fs)
@@ -2535,6 +2557,30 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (List.mem_append_right _ (e ▸ hw)) l a hl).1
 
 
+/-- The templates after the step are a sublist of the templates before it: the end of a
+clause drops a template (stage MM). -/
+def TemplSub (s s' : State) : Prop := (templFrames s').Sublist (templFrames s)
+
+/-- `BgKeepG` with `TemplSub`: the facts of the steps that do not resume a `multi`
+continuation (stage MM). -/
+def BgKeepS (s s' : State) : Prop := BgKeepG TemplSub s s'
+
+theorem BgKeep.toS {s s' : State} (h : BgKeep s s') : BgKeepS s s' :=
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
+    by unfold TemplSub; rw [h.2.2.2.2.2.2]; exact List.Sublist.refl _⟩
+
+/-- A step with `BgKeepS` keeps `TemplsOk`. -/
+theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
+    (hbg : BgKeepS s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
+  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2
+  refine ⟨(h.1.sub e).keep fun w hw l a hl => (hok w (List.mem_append_right _ (e.subset hw))
+      (List.mem_append_right _ hw) l a hl).1, ?_, fun hne => h.2.2 fun h0 => ?_⟩
+  · have h1 : templFrames s = [] := h.2.1
+    show templFrames s' = []
+    rw [h1] at e; exact List.sublist_nil.mp e
+  · rw [h0] at e; exact hne (List.sublist_nil.mp e)
+
 /-- The facts on the templates after a step of the running task (stage MM): the
 templates are good, they are the same or the program has a `multi` operation, and they
 come from the templates or the continuations before the step (`TemplFrom`). -/
@@ -2548,6 +2594,18 @@ theorem BgKeep.out {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hbg : BgKeep s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' :=
   ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keep hbg hok,
     .inl hbg.2.2.2.2.2.2, .of_eq hbg.2.2.2.2.2.2⟩
+
+/-- A step with `BgKeepS` gives `BgKeepG` with `TemplOut`. -/
+theorem BgKeepS.out {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
+    (hbg : BgKeepS s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' := by
+  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2
+  refine ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keepS hbg hok,
+    ?_, fun w hw => .inl (e.subset hw)⟩
+  by_cases h0 : templFrames s = []
+  · refine .inl ?_
+    rw [h0] at e ⊢; exact List.sublist_nil.mp e
+  · exact .inr (hT.2.2 h0)
 
 /-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
 def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs

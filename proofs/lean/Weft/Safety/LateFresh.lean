@@ -531,7 +531,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
         (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) ∧
       OthersKept (vOf s [.code G] W1 rest h pre k r)
         (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) ∧
-      BgKeep (vOf s [.code G] W1 rest h pre k r)
+      BgKeepS (vOf s [.code G] W1 rest h pre k r)
         (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) := by
     rcases hv with hT | hH
     · have hs := unwT_step env tys B _ hT hne hab htk (hTd.inlK hk hst)

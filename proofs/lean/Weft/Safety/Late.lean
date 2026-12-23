@@ -361,7 +361,7 @@ theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (h : UnwT env tys B s) (he : ¬ UnwTEnd s)
     (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
-      (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
   obtain ⟨hh, rest, hU, hks, htm, hfh, hne⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" hh) rest s hU
     (fun pre e => he ⟨hh, rest, pre, e⟩) hab htk hTd) ?_
@@ -377,7 +377,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t)
     (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
-      (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" g.henv) (.code g :: fs) s hU
     (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab htk hTd) ?_
@@ -399,7 +399,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
-    (fun _ h => h.keep hcs) hS.scopesLe
+    (fun _ h => h.keepD hcs) hS.scopesLe
 
 /-- `checkInterrupt` with an unwinding on top does nothing: the unwinding defers the
 interrupts, and no frame is live. -/

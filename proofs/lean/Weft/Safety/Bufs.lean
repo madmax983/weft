@@ -1142,6 +1142,102 @@ parked frames. -/
 theorem ContsSame.park {s s' : State} (h : ContsSame s s') : parkFrames s' = parkFrames s := by
   unfold parkFrames; rw [h.frames, h.2.2]
 
+/-- `ContSame`, or the end of a record that is not fresh: the record is dropped and loses
+its frames (stage MM: the end of a clause drops the template of a `multi` record). -/
+def ContSameD (r r' : ContRec) : Prop :=
+  ContSame r r' ∨ (r.st ≠ .fresh ∧ r'.st = .dropped ∧ r'.multi = r.multi ∧ r'.frames = [])
+
+/-- The continuations of `s'` are the continuations of `s` up to `ContSameD`, and the
+other tasks hold the same frames (stage MM). -/
+def ContsSameD (s s' : State) : Prop :=
+  s'.conts.size = s.conts.size ∧
+    (∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSameD r r') ∧
+    otherTaskFrames s' = otherTaskFrames s
+
+theorem ContsSame.toD {s s' : State} (h : ContsSame s s') (ho : otherTaskFrames s' = otherTaskFrames s) :
+    ContsSameD s s' :=
+  ⟨h.1, fun k r hr => let ⟨r', h1, h2⟩ := h.2.1 k r hr; ⟨r', h1, .inl h2⟩, ho⟩
+
+theorem contsSameD_of_eq {s s' : State} (h : s'.conts = s.conts)
+    (ht : otherTaskFrames s' = otherTaskFrames s := by first | rfl | tasks_eq) : ContsSameD s s' :=
+  ⟨by rw [h], fun k r hr => ⟨r, by rw [h]; exact hr, .inl (contSame_refl r)⟩, ht⟩
+
+theorem ContsSameD.size {s s' : State} (h : ContsSameD s s') : s'.conts.size = s.conts.size := h.1
+
+/-- `ContSameD` keeps the frames of a fresh record, and the template of a record that is
+not fresh becomes a sublist of it. -/
+theorem ContSameD.fr {r r' : ContRec} (h : ContSameD r r') : freshFr r' = freshFr r ∧
+    (templFr r').Sublist (templFr r) := by
+  rcases h with h | ⟨hn, hd, -, hf⟩
+  · obtain ⟨e1, e2⟩ := h.fr
+    exact ⟨e1, e2 ▸ List.Sublist.refl _⟩
+  · have e : templFr r' = [] := by unfold templFr; rw [hd, hf]
+    refine ⟨?_, e ▸ List.nil_sublist _⟩
+    unfold freshFr; rw [hd]
+    cases h : r.st with
+    | fresh => exact absurd h hn
+    | _ => rfl
+
+/-- The flatten of a list of lists that are sublists of the lists of another list of the
+same length is a sublist of its flatten. -/
+theorem flatten_sublist_of_get {α : Type} :
+    ∀ (A B : List (List α)), A.length = B.length →
+      (∀ i (h1 : i < A.length) (h2 : i < B.length), A[i].Sublist B[i]) → A.flatten.Sublist B.flatten
+  | [], [], _, _ => .slnil
+  | a :: A, b :: B, hl, h => by
+    simp only [List.flatten_cons]
+    exact (h 0 (by simp) (by simp)).append (flatten_sublist_of_get A B (by simpa using hl)
+      fun i h1 h2 => h (i + 1) (by simpa using h1) (by simpa using h2))
+  | [], _ :: _, hl, _ => by simp at hl
+  | _ :: _, [], hl, _ => by simp at hl
+
+theorem ContsSameD.get {s s' : State} (h : ContsSameD s s') (k : Nat) (h1 : k < s'.conts.size)
+    (h2 : k < s.conts.size) : ContSameD s.conts[k] s'.conts[k] := by
+  obtain ⟨r', hr', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem h2)
+  rw [Array.getElem?_eq_getElem h1] at hr'
+  cases hr'
+  exact hs
+
+/-- States with the same continuations up to `ContsSameD` have the same continuation
+frames. -/
+theorem ContsSameD.frames {s s' : State} (h : ContsSameD s s') : contFrames s' = contFrames s := by
+  unfold contFrames
+  simp only [List.flatMap_def]
+  congr 1
+  apply List.ext_getElem
+  · simpa using h.1
+  · intro k h1 h2
+    simp only [List.getElem_map, Array.getElem_toList]
+    exact (h.get k (by simpa using h1) (by simpa using h2)).fr.1
+
+/-- Under `ContsSameD` the templates of `s'` are a sublist of the templates of `s`. -/
+theorem ContsSameD.templ {s s' : State} (h : ContsSameD s s') :
+    (templFrames s').Sublist (templFrames s) := by
+  unfold templFrames
+  simp only [List.flatMap_def]
+  refine flatten_sublist_of_get _ _ (by simpa using h.1) fun k h1 h2 => ?_
+  simp only [List.getElem_map, Array.getElem_toList]
+  exact (h.get k (by simpa using h1) (by simpa using h2)).fr.2
+
+/-- Under `ContsSameD` each frame of the other tasks or of a template of `s'` is such a
+frame of `s`. -/
+theorem ContsSameD.task {s s' : State} (h : ContsSameD s s') :
+    ∀ w ∈ taskFrames s', w ∈ taskFrames s := by
+  intro w hw
+  unfold taskFrames at hw ⊢
+  rcases List.mem_append.mp hw with hw | hw
+  · exact List.mem_append_left _ (h.2.2 ▸ hw)
+  · exact List.mem_append_right _ (h.templ.subset hw)
+
+/-- `ContSameD` keeps a record settled. -/
+theorem Settled.keepD {r r' : ContRec} (h : Settled r) (hc : ContSameD r r') : Settled r' := by
+  rcases hc with hc | ⟨-, hd, -, hf⟩
+  · exact h.keep hc
+  · refine ⟨by rw [hd]; exact (fun e => by cases e), ?_⟩
+    cases hm : r'.multi
+    · exact .inl ⟨rfl, hf⟩
+    · exact .inr ⟨rfl, .inl hd⟩
+
 /-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
 frame of a continuation (M9). -/
 def IsCell (s : State) (a : Addr) : Prop :=

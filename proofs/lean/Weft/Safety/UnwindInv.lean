@@ -953,9 +953,10 @@ def RestKeep (rest : List SFrame) (s s' : State) : Prop :=
   (∀ a, s.capture.getD a false = true → s'.heap[a]? = s.heap[a]?) ∧
   s'.kept = s.kept ∧ s'.capture = s.capture ∧
   (LinsUp s s' ∧ ∀ w ∈ rest ++ taskFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-    LinKeepAt s s' a) ∧ ContsSame s s' ∧
+    LinKeepAt s s' a) ∧ ContsSameD s s' ∧
   s'.nextId = s.nextId ∧ s'.heap.size = s.heap.size ∧
-  (∀ w ∈ taskFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → s'.heap[a]? = s.heap[a]?)
+  (∀ w ∈ taskFrames s, w ∈ taskFrames s' → ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+    s'.heap[a]? = s.heap[a]?)
 
 /-- The records part of `RestKeep` for a step that keeps the records. -/
 theorem restLins_eq {rest : List SFrame} {s s' : State} (h : s'.lins = s.lins) :
@@ -1281,8 +1282,8 @@ theorem restKeep_abortCell {env : Env} {s : State} {g : Frame} {V rest : List SF
       IsCell (virt s (.code g :: V)) c := fun w hw l' c hc =>
     .inl ⟨w, List.mem_cons_of_mem _ (hrest w hw), l', hc⟩
   refine ⟨fun w hw l' c hc => (abortCell_keep h ha hv (hcR w hw l' c hc) (hV w (hrest w hw) l' c hc)).1,
-    fun c hc => ?_, rfl, rfl, ⟨fun n e he => ?_, fun w hw l' c hc => ?_⟩, contsSame_of_eq rfl rfl, rfl, ?_,
-    fun w hw l' c hc => (abortCell_keep h ha hv (hcT w hw l' c hc) (hT w hw l' c hc)).1⟩
+    fun c hc => ?_, rfl, rfl, ⟨fun n e he => ?_, fun w hw l' c hc => ?_⟩, contsSameD_of_eq rfl, rfl, ?_,
+    fun w hw _ l' c hc => (abortCell_keep h ha hv (hcT w hw l' c hc) (hT w hw l' c hc)).1⟩
   · have hne : c ≠ a := fun e => by subst e; rw [h.own.capC c ha] at hc; cases hc
     show (s.heap.set! a (some .moved))[c]? = _
     simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm hne)]
@@ -1485,7 +1486,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
     refine ⟨unwInvR_top rfl hY abVs_nil (.inl rfl) (framesU_congr (framesU_tail h1) rfl rfl rfl rfl rfl rfl),
       ⟨[id], [id], ?_, rfl⟩, markFrom_pop (pre := []) hfr rfl (by simp) rfl fun x hx => ?_,
       fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl,
-      contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+      contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
     · rw [tmDel_eq]; rfl
     · by_cases e : x = id
       · subst e
@@ -1506,7 +1507,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
           markFrom_pop (pre := []) hfr rfl (by simp) rfl fun x hx => .inl hx,
           fun w hw l a ha => k1 w (List.mem_append_right _ hw) l a ha, k2, rfl, rfl,
           (restKeep_abortPop bd _ h1 hbd (fun w hw => List.mem_append_right _ hw) rfl :),
-          contsSame_of_eq rfl rfl, rfl, size_endState _ _, keep_endState_ot bd h1⟩
+          contsSameD_of_eq rfl, rfl, size_endState _ _, fun w hw _ => keep_endState_ot bd h1 w hw⟩
         rw [List.nil_append] at hx
         obtain ⟨b, hb, hxb⟩ := List.mem_flatMap.mp hx
         exact (found_lin h1.top hb hxb).1.abV
@@ -1528,7 +1529,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
             refine ⟨unwInvR_chain rfl hY ⟨rfl, bd, blk', hbd, hb', hc', Nat.zero_le _⟩ ?_, Still.d ⟨rfl, rfl⟩,
               markFrom_pop (pre := [_]) hfr rfl (by simp [noTm]) rfl (fun x hx => .inl hx),
               fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl,
-              rfl, restLins_eq rfl, contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+              rfl, restLins_eq rfl, contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
             exact framesU_same h1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
         · exact hfree (.inr fun blk' hb h' => by rw [hbk] at hb; cases hb; exact absurd h' hge)
     · exact hfree (.inl hch)
@@ -1537,7 +1538,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
       { s with frames := .unwind more [] af true [] :: Y }
     exact ⟨unwInvR_top rfl hY abVs_nil (.inl rfl) (framesU_tail h1), Still.d ⟨rfl, rfl⟩,
       markFrom_pop (pre := []) hfr rfl (by simp) rfl (fun x hx => .inl hx), fun _ _ _ _ _ => rfl,
-      fun _ _ => rfl, rfl, rfl, restLins_eq rfl, contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+      fun _ _ => rfl, rfl, rfl, restLins_eq rfl, contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
   · unfold Safe
     have hr := h.nf k r hk
     rw [run_unwindFrame_clause env { s with frames := .unwind more [] af true [] :: Y } k r hk
@@ -1546,8 +1547,8 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
       markFrom_pop (pre := []) hfr rfl (by simp)
         (by rw [(noFresh_drop h1.nf hk).frames, h.nf.frames]) (fun x hx => .inl hx),
       fun _ _ _ _ _ => rfl, fun _ _ => rfl,
-      rfl, rfl, restLins_eq rfl, contsSame_dropCont (s := { s with frames := .unwind more [] af true [] :: Y })
-        hk hr.1, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+      rfl, rfl, restLins_eq rfl, (contsSame_dropCont (s := { s with frames := .unwind more [] af true [] :: Y })
+        hk hr.1).toD rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
     refine framesU_conts (framesU_tail h1) rfl rfl rfl rfl (noFresh_drop h1.nf hk) ?_
       (taskFrames_conts_set (s := { s with frames := Y }) hk (templFr_drop hr.1))
     intro j r' hj
@@ -1598,7 +1599,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
       refine ⟨unwInvR_chain rfl hY ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩
         (framesU_congr hF rfl rfl rfl rfl rfl), ⟨rfl, rfl⟩, markFrom_top hfr rfl rfl rfl,
         fun w hw l a ha => hk1 w (List.mem_append_right _ hw) l a ha, hk2, rfl, rfl, restLins_eq rfl,
-        contsSame_of_eq rfl, rfl, hsz', hk3⟩
+        contsSameD_of_eq rfl, rfl, hsz', fun w hw _ => hk3 w hw⟩
     | UnwindValue p act =>
       obtain ⟨l, proj⟩ := p
       have hp : proj = #[] := by simpa [lightStmt] using hls
@@ -1611,7 +1612,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
       · rw [hrun]
         exact ⟨unwInvR_chain rfl hY ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩ hU2, ⟨rfl, rfl⟩,
           markFrom_top hfr rfl rfl rfl, fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl,
-          contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+          contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
       · rw [hrun]
         refine ⟨unwInvR_inner rfl hY (fun y hy => ?_) (.inl rfl) ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩
           (framesU_abortCell hU2 hcl' hnl hv hlv rfl), ⟨rfl, rfl⟩,
@@ -1637,7 +1638,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
         hU2.nf]
       exact ⟨unwInvR_chain rfl hY ⟨hch, bd, blk, hbd, hblk, hcl, hk⟩ hU2, ⟨rfl, rfl⟩,
         markFrom_top hfr rfl rfl rfl, fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl,
-        contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+        contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
     | _ => simp [lightStmt] at hls
   · simp only [hk, ↓reduceDIte]
     have hst : g.stmt = blk.stmts.size := by omega
@@ -1651,7 +1652,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
           ⟨rfl, rfl⟩, markFrom_ab (X := [.code g]) hfr rfl rfl fun x hx => hx,
           fun w hw l a ha => k1 w (List.mem_append_right _ hw) l a ha, k2, rfl, rfl,
           restKeep_abortPop bd _ h hbd (fun w hw => List.mem_append_right _ hw) rfl,
-          contsSame_of_eq rfl rfl, rfl, size_endState _ _, keep_endState_ot bd h⟩
+          contsSameD_of_eq rfl, rfl, size_endState _ _, fun w hw _ => keep_endState_ot bd h w hw⟩
         rw [List.nil_append] at hx
         obtain ⟨b, hb, hxb⟩ := List.mem_flatMap.mp hx
         exact (found_lin h.top hb hxb).1.abV
@@ -1664,7 +1665,7 @@ theorem unw_stepB (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
         run_goto_chain env s g b' ht hgU.noRegion hch, withTop_eq hfr]
       refine ⟨unwInvR_chain rfl hY ⟨hch, bd, blk', hbd, hb', hc', Nat.zero_le _⟩ ?_,
         ⟨rfl, rfl⟩, markFrom_top hfr rfl rfl rfl, fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl,
-        contsSame_of_eq rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+        contsSameD_of_eq rfl, rfl, rfl, fun _ _ _ _ _ _ => rfl⟩
       exact framesU_same h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 
@@ -1683,8 +1684,8 @@ theorem unw_stepC (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
   rw [e0, run_unwindStep_innerEndP env s g fs af Y t pre hfr hC.1 ht]
   exact ⟨unwInvR_chain rfl hY hC (framesU_congr h rfl rfl rfl rfl rfl), ⟨rfl, rfl⟩,
     markFrom_sub (fun w hw => .inr (by rw [hfr]; exact List.mem_cons_of_mem _ hw)) (fun x hx => .inl hx),
-    fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl, contsSame_of_eq rfl, rfl, rfl,
-    fun _ _ _ _ _ => rfl⟩
+    fun _ _ _ _ _ => rfl, fun _ _ => rfl, rfl, rfl, restLins_eq rfl, contsSameD_of_eq rfl, rfl, rfl,
+    fun _ _ _ _ _ _ => rfl⟩
 
 /-- A step of an unwinding that is not at its end and that runs no `on abort` function: no
 UB, and the invariant of the unwinding holds after it (M9 step D part 2, U5f.4). -/
@@ -1718,16 +1719,16 @@ theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
 /-- A step of an unwinding keeps the cells of the other tasks. -/
 theorem RestKeep.others {rest : List SFrame} {s s' : State} (h : RestKeep rest s s') :
     OthersKept s s' :=
-  fun w hw _ l a ha => ⟨keeps_of_eq (h.2.2.2.2.2.2.2.2 w hw l a ha), by rw [h.2.2.1],
+  fun w hw hw' l a ha => ⟨keeps_of_eq (h.2.2.2.2.2.2.2.2 w hw hw' l a ha), by rw [h.2.2.1],
     h.2.2.2.2.1.2 w (List.mem_append_right _ hw) l a ha⟩
 
 /-- A step that keeps the frames `rest` keeps the background facts of the stacks of the
 other tasks. -/
 theorem RestKeep.bg {rest : List SFrame} {s s' : State} (h : RestKeep rest s s')
-    (hst : StillD s s') : BgKeep s s' :=
+    (hst : StillD s s') : BgKeepS s s' :=
   ⟨fun a ha => ⟨keeps_of_eq (h.2.1 a ha), by rw [h.2.2.2.1]; exact ha⟩,
     Nat.le_of_eq h.2.2.2.2.2.1.size.symm, Nat.le_of_eq h.2.2.2.2.2.2.1.symm,
-    fun _ hj => hj.keep h.2.2.2.2.2.1, hst.scopesLe,
+    fun _ hj => hj.keepD h.2.2.2.2.2.1, hst.scopesLe,
     hst.simsLe, h.2.2.2.2.2.1.templ⟩
 
 /-- In an unwinding the cells of the other tasks are addresses of the heap and no cells

@@ -225,6 +225,18 @@ theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : Cont
   · exact hst
   · intro h; cases h
 
+/-- `ClauseDone` holds in a state with the same continuations up to `ContsSameD`. -/
+theorem ClauseDone.keepD {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSameD s s') :
+    ClauseDone s' k := by
+  obtain ⟨r, hr, hst, hfr⟩ := h
+  obtain ⟨r', hr', hs'⟩ := hc.2.1 k r hr
+  rcases hs' with ⟨hf', -, hs'⟩ | ⟨-, hd, -, hf⟩
+  · refine ⟨r', hr', ?_, hf'.trans hfr⟩
+    rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+    · exact hst
+    · intro h; cases h
+  · exact ⟨r', hr', by rw [hd]; exact (fun h => by cases h), hf⟩
+
 /-- The state after the end of the clause of continuation `k` (M9): the continuation
 is dropped. -/
 def dropCont (s : State) (k : Nat) (r : ContRec) : State :=

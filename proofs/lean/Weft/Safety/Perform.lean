@@ -1423,6 +1423,12 @@ theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Ste
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
   ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.2.2.2.2.2.2), h.2.2.1, h.2.2.2⟩
 
+/-- `others_ok` with `BgKeepS` (stage MM). -/
+theorem others_okS {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
+    OthersKept s s' ∧ Others s' ∧ BgKeepS s s' ∧ MarkFrom s s' :=
+  let ⟨a, b, c, d⟩ := others_ok hO h hs
+  ⟨a, b, c.toS, d⟩
+
 /-- `others_ok` with the facts on the templates (`TemplOut`, stage MM). -/
 theorem others_okT {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hO : Others s)
@@ -1473,7 +1479,7 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hcT : UnwTH env tys B ann s → t.cancel = false) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
-        (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
+        (OthersKept s s' ∧ Others s' ∧ BgKeepS s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
@@ -1484,17 +1490,17 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s' ⟨⟨⟨h0', x, hcm⟩, hOS⟩, hpf⟩
       have hst := hcm.del_steady
       have hnf' : NoFresh s' := NoFresh.keep (s := tmDel s x) hnf hcm.conts
-      exact ⟨⟨.inl ⟨h0', hnf'⟩, hst⟩, others_ok hO hOS hst, hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
+      exact ⟨⟨.inl ⟨h0', hnf'⟩, hst⟩, others_okS hO hOS hst, hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
     by_cases hro : RootAt env tys ann s
     · refine safe_mono _ s _ _ (root_step env tys B ann hP s h0 hnf hro t ht hO) ?_
       rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
       have hnf' := hnf.keep hcm.conts
-      exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
+      exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_okS hO hOS hcm.steady,
         hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
     by_cases hap : AtPerform env s
     · exact safe_mono _ s _ _ (stack_perform env tys B ann hP s h0 hnf hap hro t ht hO)
         fun _ _ h => ⟨⟨.inr (h.1.1.imp id .inl), h.1.2.steady⟩,
-          others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+          others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hsct : AtScopeT env s
     · obtain ⟨f, ws, bd, blk, sc, dest, n, u, hfr, hb, hblk, hst, hkd⟩ := hsct
       obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, htk⟩ := h0
@@ -1502,12 +1508,12 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hb] at hb'; cases hb'
       exact safe_mono _ s _ _ (stack_scope env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         blk hblk hst sc dest n u hkd hnf.frames hO hid hfo htk) fun _ _ h =>
-          ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_ok hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
+          ⟨⟨.inl ⟨h.1.1, hnf.keep h.1.2.1⟩, h.1.2.2.1⟩, others_okS hO h.2 h.1.2.2.1, .inl h.1.2.2.2⟩
     by_cases hor : AtOnAbRet env s
     · -- The `Return` of an `on abort` function: the unwinding goes on (U5f.3).
       refine safe_mono _ s _ _ (stack_onab_ret env tys B ann hP s h0 hnf hO hor) ?_
       rintro _ s' ⟨⟨hk, hst⟩, hOS⟩
-      refine ⟨⟨?_, hst.steady⟩, others_ok hO hOS hst.steady, .inl hst.2⟩
+      refine ⟨⟨?_, hst.steady⟩, others_okS hO hOS hst.steady, .inl hst.2⟩
       rcases hk with h | h | h | h
       · exact .inr (.inr (.inl h))
       · exact .inr (.inr (.inr (.inl h)))
@@ -1517,19 +1523,19 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
-    exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_ok hO hOS hcm.steady,
+    exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_okS hO hOS hcm.steady,
       hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
   · by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
     · exact safe_mono _ s _ _ (stack_fresh_stmt env tys B ann hP s hf hO hk0)
-        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady,
           .inl h.1.2.2.1⟩
     -- At the end of a block the clause frame is at a root `perform` (U5g), at the `resume`
     -- or at a `Return`.
     by_cases hrt : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
         bd.blocks[f.block]? = some blk ∧ (RootT env bd blk.term.kind ∨ IsJump blk.term.kind)
     · exact safe_mono _ s _ _ (stack_fresh_fwd env tys B ann hP s hf hO hk0 hrt t ht)
-        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady,
           .inl h.1.2.2.1⟩
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
@@ -1538,10 +1544,10 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inr h⟩)
         fun f ws hfr bd blk hb hblk h => hk0 (hfsl hf ⟨f, ws, bd, blk, hfr, hb, hblk, h⟩)) ?_
       rintro _ s' ⟨s4, h, rfl | hL⟩
-      · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_ok hO h.1.2 h.1.1.2,
+      · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_okS hO h.1.2 h.1.1.2,
           .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
       · -- An expired timeout fires after the resume (U5b.2a).
-        have hO4 := others_ok hO h.1.2 h.1.1.2
+        have hO4 := others_okS hO h.1.2 h.1.1.2
         have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
           (Nat.le_of_eq hL.nextId.symm)
         obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
@@ -1549,13 +1555,13 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
           ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
     · exact safe_mono _ s _ _ (stack_clause_ret env tys B ann hP s hf hO hk0 hR)
-        fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+        fun _ _ h => ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady,
           .inl h.1.2.2⟩
   · by_cases hab : UnwAb s
     · -- An `on abort` function runs (U5f.4c).
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ [] hu hab hP.tyEq
         (.inl (.inl ⟨r, rfl, rfl, haa⟩)) (fun _ => .inr (by simp [lastBody])) hks) fun _ _ h =>
-        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     exact safe_mono _ s _ _ (unw_step env _ [] s hu (fun pre e => he ⟨_, pre, e⟩) hab ⟨t, ht⟩ hTo.toD)
       fun _ _ h => ⟨⟨.inr (.inr (.inl ⟨⟨r, h.1, by rw [h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1]; exact hks⟩,
         haa⟩)), h.2.1.steady⟩, ⟨h.2.2.2.others, unwInvR_others h.1, h.2.2.2.bg h.2.1, h.2.2.1⟩,
@@ -1565,17 +1571,19 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
         (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inl ⟨v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
         (botFits_code hC) hks) fun _ _ h =>
-        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwDEnd s
     · refine safe_mono _ s _ _ (unwD_end env tys B ann hP s hD hE t ht hca hso) ?_
       rintro _ _ (h | h | h)
       rotate_right
       · -- An expired timeout fires after the end of the unwinding (U5b.2a).
-        exact ⟨⟨.ofT h.1.1.1, h.1.1.2⟩, h.1.2, .inr (.inr (.inr h.1.1.1))⟩
-      · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩,
+        exact ⟨⟨.ofT h.1.1.1, h.1.1.2⟩, ⟨h.1.2.1, h.1.2.2.1, h.1.2.2.2.1.toS, h.1.2.2.2.2⟩,
+          .inr (.inr (.inr h.1.1.1))⟩
+      · exact ⟨⟨.inl h.1.1, h.1.2⟩, ⟨h.2.1, h.2.2.1, h.2.2.2.1.toS, h.2.2.2.2.1⟩,
           .inr (.inl ⟨h.1.1.1, h.1.1.2, h.2.2.2.2.2⟩)⟩
       · -- A cancelled task aborts at the end of the unwinding (U4a).
-        exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, h.2.2, .inr (.inr (.inl ⟨h.1, h.2.1.1⟩))⟩
+        exact ⟨⟨.inr (.inr (.inl h.2.1.1)), h.2.1.2⟩, ⟨h.2.2.1, h.2.2.2.1, h.2.2.2.2.1.toS, h.2.2.2.2.2⟩,
+          .inr (.inr (.inl ⟨h.1, h.2.1.1⟩))⟩
     · refine safe_mono _ s _ _ (unwD_step env tys B ann s hD hE hab ⟨t, ht⟩ hTo.toD) fun _ _ h => ?_
       obtain ⟨_, _, _, _, _, _, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inl h.1.1))), h.1.2.steady⟩,
@@ -1585,10 +1593,10 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨h, rest, hU, hks, htm, hfh, hne, hbf⟩ := id hT
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
         (.inl (.inr ⟨h, rfl, htm, hfh, hne⟩)) hbf hks) fun _ _ h =>
-        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · exact safe_mono _ s _ _ (unwT_end env tys B s hT hE t ht) fun _ _ h =>
-        ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+        ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     · refine safe_mono _ s _ _ (unwT_step env tys B s hT hE hab ⟨t, ht⟩ hTo.toD) fun _ _ h => ?_
       obtain ⟨_, _, hU, -⟩ := h.1.1
       exact ⟨⟨.inr (.inr (.inr (.inr (.inl h.1.1)))), h.1.2.steady⟩,
@@ -1598,15 +1606,15 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := id hTH
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hP.tyEq
         (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inr ⟨rfl, hat, htm⟩⟩, hC⟩) (botFits_code hC) hks) fun _ _ h =>
-        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.2⟩
+        ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwTEnd s
     · obtain ⟨-, -, -, -, -, -, -, -, htm, -⟩ := id hTH
       refine safe_mono _ s _ _ (unwTH_end env tys B ann hP s hTH hE t ht (hcT hTH) hso hO htm.tmH) ?_
       rintro _ _ ⟨h | h, hOS⟩
       · exact ⟨⟨h.1.elim (fun h => .inr (.inl h)) (fun h => .inr (.inr (.inl h))),
-          h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.2⟩
+          h.2.steady⟩, others_okS hO hOS h.2.steady, .inl h.2.2⟩
       · -- An outer timeout fires at the entry of the clause (U5f.6c).
-        exact ⟨⟨.ofTF h.1, h.2.steady⟩, others_ok hO hOS h.2.steady, .inl h.2.flow⟩
+        exact ⟨⟨.ofTF h.1, h.2.steady⟩, others_okS hO hOS h.2.steady, .inl h.2.flow⟩
     · refine safe_mono _ s _ _ (unwTH_step env tys B ann s hTH hE hab ⟨t, ht⟩ hTo.toD) fun _ _ h => ?_
       obtain ⟨_, _, _, hU, -⟩ := h.1.1
       exact ⟨⟨.ofT (.inr h.1.1), h.1.2.steady⟩,
@@ -1618,21 +1626,21 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       · refine safe_mono _ s _ _ (unwTF_stepK env tys B ann s W1 rest h0 k r hfr hk hst hv)
           fun _ _ h => ?_
         obtain ⟨_, _, hU⟩ := unwTX_inv h.1.1
-        exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
+        exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1.toS, h.2.2.2⟩,
           .inl h.1.2.flow⟩
       · refine safe_mono _ s _ _ (unwTF_stepG env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk
           hnw hG hv ⟨t, ht⟩ hTo.toD) fun _ _ h => ?_
-        exact ⟨⟨.ofTF (.inl h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTF0_others h.1.1, h.2.2.1, h.2.2.2⟩,
+        exact ⟨⟨.ofTF (.inl h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTF0_others h.1.1, h.2.2.1.toS, h.2.2.2⟩,
           .inl h.1.2.flow⟩
       · -- The clause frame goes to its pad (U5g.7 part 3).
         refine safe_mono _ s _ _ (unwTF_stepP env tys B ann s W1 rest h0 pre k r G hfr hk hst hnk
           hnw hG hv ⟨t, ht⟩ hTo.toD) fun _ _ h => ?_
-        exact ⟨⟨.ofTF (.inr h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTP_others h.1.1, h.2.2.1, h.2.2.2⟩,
+        exact ⟨⟨.ofTF (.inr h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTP_others h.1.1, h.2.2.1.toS, h.2.2.2⟩,
           .inl h.1.2.flow⟩
     · -- `UnwindKont` at the pad drops the continuation (U5g.7 part 3).
       refine safe_mono _ s _ _ (unwTP_step env tys B ann s hTP) fun _ _ h => ?_
       obtain ⟨_, _, hU⟩ := unwTX_inv h.1.1
-      exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
+      exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1.toS, h.2.2.2⟩,
         .inl h.1.2.flow⟩
 
 /-- The main theorem of stage M5 with the facts on the templates (`TemplOut`, stage MM):
@@ -1660,6 +1668,6 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') :=
   safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hnw hnsp
-    hntc hnsm hfsl hcT) fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeep.out hTo hbg hok, hmf⟩, h3⟩
+    hntc hnsm hfsl hcT) fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
 
 end Weft.Safety

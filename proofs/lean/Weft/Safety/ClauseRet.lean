@@ -657,7 +657,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (he : ¬ UnwDEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t)
     (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
-      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
     (fun pre e => he ⟨v, g, fs, pre, e, hW.chain⟩) hab htk hTd) ?_
@@ -680,7 +680,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
-    (fun _ h => h.keep hcs) hS.scopesLe
+    (fun _ h => h.keepD hcs) hS.scopesLe
 
 /-- `checkInterrupt` of a cancelled task with no unwinding: no UB, and the task aborts
 (U4a). -/

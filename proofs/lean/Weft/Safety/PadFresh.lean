@@ -360,7 +360,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
       StillD (vOf s [.code G] W1 rest h pre k r) V' ∧
       MarkFrom (vOf s [.code G] W1 rest h pre k r) V' ∧
       OthersKept (vOf s [.code G] W1 rest h pre k r) V' ∧
-      BgKeep (vOf s [.code G] W1 rest h pre k r) V' := by
+      BgKeepS (vOf s [.code G] W1 rest h pre k r) V' := by
     rcases hv with hT | hH
     · have hs := unwT_step env tys B _ hT hne' hab htk (hTd.inlK hk hst)
       unfold Safe at hs; rw [hvirt] at hs
