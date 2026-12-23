@@ -5227,6 +5227,11 @@ preview with `--groups ABCD` until stage F17):
   clause can resume (`clause::resumes_twice`); a handler of such a clause is
   `clause::multi_twice`. `Handle` `Main` gives `clause_multi` of its capability, so
   each node that runs the clause is a `multi` point (W0503 by the rule of the spec).
+  A `Perform` of a `once` operation through a local handler gives `performs_once_at`
+  of the capability at its `Main` node: the clause of the operation has a `once`
+  continuation, so the node is not a `multi` point and has no re-entry edge
+  (`clause::runs_twice_at`). A call or a run of a function value gets no such row: it
+  can perform each operation, so it stays a `multi` point.
 - Re-entry edges of a local handler. The nodes of the handled body (and of the
   handled bodies that splice into it) that run such a clause
   (`Frames::reentries`) get a `Copy` node: `Post` → `P.Copy` → `P.Ret`. The clause

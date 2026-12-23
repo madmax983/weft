@@ -7,7 +7,7 @@
 //! live_in(V, P)        :- uses(V, P).
 //! live_in(V, P)        :- live_out(V, P), !rebound_at(V, P).
 //! live_out(V, P)       :- cfg_edge(P, Q), live_in(V, Q).
-//! multi_at(P)          :- performs_at(P, Cap), clause_multi(Cap).
+//! multi_at(P)          :- performs_at(P, Cap), clause_multi(Cap), !performs_once_at(P, Cap).
 //! multi_at(P)          :- resumes_at(P, Cap), body_multi(Cap).
 //! multi_at(P)          :- resumes_at(P, Cap), clause_multi(Cap).
 //! once_var(V)          :- immovable(V).
@@ -35,11 +35,17 @@ use vstd::prelude::*;
 
 verus! {
 
+/// A perform at node `p` through capability `c` can resume more than once:
+/// `clause_multi(c)` and not `performs_once_at(p, c)`.
+pub open spec fn spec_multi_perform(f: &FlowFacts, p: int, c: int) -> bool {
+    crate::flows::spec_flag(f.clause_multi@, c) && !crate::flows::spec_has(f.performs_once_at@, p, c)
+}
+
 /// `multi_at(P)`: the input facts and the three rules.
 pub open spec fn spec_multi_at(f: &FlowFacts, p: int) -> bool {
     ||| crate::flows::spec_flag(f.multi_at@, p)
     ||| exists|c: int| #[trigger]
-        crate::flows::spec_has(f.performs_at@, p, c) && crate::flows::spec_flag(f.clause_multi@, c)
+        crate::flows::spec_has(f.performs_at@, p, c) && spec_multi_perform(f, p, c)
     ||| exists|c: int| #[trigger] crate::flows::spec_has(f.resumes_at@, p, c) && crate::flows::spec_flag(f.body_multi@, c)
     ||| exists|c: int| #[trigger] crate::flows::spec_has(f.resumes_at@, p, c) && crate::flows::spec_flag(f.clause_multi@, c)
 }
@@ -232,36 +238,39 @@ pub fn multi_nodes(f: &FlowFacts) -> (mm: Vec<bool>)
             crate::flows::spec_flow_wf(f),
             forall|p: int|
                 0 <= p < n ==> #[trigger] mm@[p] == (f.multi_at@[p] || exists|i2: int|
-                    0 <= i2 < i && (#[trigger] f.performs_at@[i2]).0 as int == p && crate::flows::spec_flag(
-                        f.clause_multi@,
+                    0 <= i2 < i && (#[trigger] f.performs_at@[i2]).0 as int == p && spec_multi_perform(
+                        f,
+                        p,
                         f.performs_at@[i2].1 as int,
                     )),
         decreases f.performs_at.len() - i,
     {
         let (p, c) = f.performs_at[i];
-        if f.clause_multi[c] {
+        if f.clause_multi[c] && !crate::eff_refine::has_pair(&f.performs_once_at, p, c) {
             mm.set(p, true);
         }
         proof {
             assert forall|p2: int| 0 <= p2 < n implies #[trigger] mm@[p2] == (f.multi_at@[p2]
                 || exists|i2: int|
-                0 <= i2 < i + 1 && (#[trigger] f.performs_at@[i2]).0 as int == p2 && crate::flows::spec_flag(
-                    f.clause_multi@,
+                0 <= i2 < i + 1 && (#[trigger] f.performs_at@[i2]).0 as int == p2 && spec_multi_perform(
+                    f,
+                    p2,
                     f.performs_at@[i2].1 as int,
                 )) by {
                 if exists|i2: int|
-                    0 <= i2 < i + 1 && (#[trigger] f.performs_at@[i2]).0 as int == p2 && crate::flows::spec_flag(
-                        f.clause_multi@,
+                    0 <= i2 < i + 1 && (#[trigger] f.performs_at@[i2]).0 as int == p2 && spec_multi_perform(
+                        f,
+                        p2,
                         f.performs_at@[i2].1 as int,
                     ) {
                     let i2 = choose|i2: int|
                         0 <= i2 < i + 1 && (#[trigger] f.performs_at@[i2]).0 as int == p2
-                            && crate::flows::spec_flag(f.clause_multi@, f.performs_at@[i2].1 as int);
+                            && spec_multi_perform(f, p2, f.performs_at@[i2].1 as int);
                     if i2 == i {
                         assert(p2 == p as int);
                     }
                 }
-                if p2 == p as int && f.clause_multi@[c as int] {
+                if p2 == p as int && spec_multi_perform(f, p2, c as int) {
                     assert(f.performs_at@[i as int].0 as int == p2);
                 }
             }
@@ -323,10 +332,10 @@ pub fn multi_nodes(f: &FlowFacts) -> (mm: Vec<bool>)
         assert forall|p: int| 0 <= p < f.nodes implies #[trigger] mm@[p] == spec_multi_at(f, p) by {
             if exists|i2: int|
                 0 <= i2 < f.performs_at@.len() && (#[trigger] f.performs_at@[i2]).0 as int == p
-                    && crate::flows::spec_flag(f.clause_multi@, f.performs_at@[i2].1 as int) {
+                    && spec_multi_perform(f, p, f.performs_at@[i2].1 as int) {
                 let i2 = choose|i2: int|
                     0 <= i2 < f.performs_at@.len() && (#[trigger] f.performs_at@[i2]).0 as int == p
-                        && crate::flows::spec_flag(f.clause_multi@, f.performs_at@[i2].1 as int);
+                        && spec_multi_perform(f, p, f.performs_at@[i2].1 as int);
                 assert(crate::flows::spec_has(f.performs_at@, p, f.performs_at@[i2].1 as int));
             }
             if exists|i2: int|
