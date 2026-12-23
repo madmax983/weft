@@ -56,6 +56,9 @@ theorem data_tree_nil (h : Array (Option Val)) : ∀ (n d : Nat) (v : Val) (bs :
     | vec b => cases d <;> simp [Data] at hv
     | list xs => cases d <;> simp [Data] at hv
     | task t => cases d <;> simp [Data] at hv
+    | iter x =>
+      obtain ⟨_, _, rfl⟩ := (data_iter _ _).mp hv
+      simp only [treeBufs, Option.some.injEq] at hb; exact hb.symm
     | _ => simp [treeBufs] at hb <;> (first | exact hb | exact hb.symm)
   termination_by n => (n, 0, 0)
 theorem data_treeL_nil (h : Array (Option Val)) : ∀ (n d : Nat) (vs : List Val) (bs : List Addr),
@@ -112,6 +115,10 @@ theorem ownD_tree (h : Array (Option Val)) : ∀ (n d m : Nat) (v : Val) (bs : L
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
       simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
+    | iter x =>
+      cases x with
+      | range _ _ => simp only [treeBufs] at hb ⊢; exact hb
+      | elems _ _ _ => simp [treeBufs] at hb
     | _ => simp only [treeBufs] at hb ⊢; exact hb
   termination_by n => (n, 0, 0)
 theorem ownD_treeL (h : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val) (bs : List Addr),
@@ -181,6 +188,10 @@ theorem ownD_tree_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (v : Val)
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
       simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
+    | iter x =>
+      cases x with
+      | range _ _ => simp only [treeBufs] at hb ⊢; exact hb
+      | elems _ _ _ => simp [treeBufs] at hb
     | _ => simp only [treeBufs] at hb ⊢; exact hb
   termination_by n => (n, 0, 0)
 theorem ownD_treeL_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val)
@@ -227,7 +238,8 @@ mutual
 /-- A value of an owning shape has its parts to the depth of the shape. -/
 theorem ownD_of_valOk : ∀ (k : VTy) (v : Val), k.ownOk = true → ValOk k v → OwnD k.depth v
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
-  | .cap _, v, _, h | .kont, v, _, h | .tsk _, v, _, h | .scp, v, _, h => by
+  | .cap _, v, _, h | .kont, v, _, h | .tsk _, v, _, h | .scp, v, _, h
+  | .rng, v, _, h => by
     cases v <;> first | exact h.elim | simp [OwnD]
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
@@ -578,7 +590,7 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     rw [has_setOps i l r hsz] at hr
     simp only [Ne.symm ne, ↓reduceIte] at hr
     obtain ⟨ar, v, har, hv', hra⟩ := h.vrefs r hr hv
-    rcases hra with ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hpk, hxc⟩ | hbl
+    rcases hra with ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hxc⟩ | hbl
     rotate_left
     · refine ⟨ar, v, har, by rw [hcell r ar har ne]; exact hv',
         .inr (hbl.keepAt (.of_eq (by rw [hSf])) (fun x b' hx => .inl hx) ?_)⟩
@@ -586,18 +598,16 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       exact hSo b' (fun e' => hnf l (e' ▸ hb))
         (hnB b' (.inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩))
     refine ⟨ar, .ref ⟨b1, ps⟩, har, by rw [hcell r ar har ne]; exact hv',
-      .inl ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, hpk, ?_⟩⟩
+      .inl ⟨e1, x, b1, ps, hre, hxt, hxe, rfl, ?_⟩⟩
     rcases hxc with hc | ⟨hc, hb1⟩
     · exact .inl hc
     · refine .inr ⟨hc, fun hxi => ?_⟩
       by_cases ex : x = l
       · subst ex; rw [hb] at hc; cases hc
-        obtain ⟨a1, h1⟩ := valOk_vecPath hk hw hxe
-        exact ⟨w, a1, hSb, h1⟩
+        exact ⟨w, hSb, heavyPart_own hk hw hxe (vrefOf_heavy hre).vecPart⟩
       · rw [has_setOps i l x hsz] at hxi
         simp only [Ne.symm ex, ↓reduceIte] at hxi
-        obtain ⟨w1, a1, h1, hg1⟩ := hb1 hxi
-        exact ⟨w1, a1, by rw [hcell x b1 hc ex]; exact h1, hg1⟩
+        exact (hb1 hxi).of_eq (hcell x b1 hc ex)
   · intro x k' hx ho
     by_cases ne : x = l
     · subst ne; rw [hk] at ho; cases ho

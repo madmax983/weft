@@ -19,6 +19,80 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+/-- A tuple or a struct shape. -/
+def VTy.isAgg : VTy → Bool
+  | .tuple _ | .strct _ _ | .lin _ _ => true
+  | _ => false
+
+mutual
+/-- Each `Vec` part has a flat element shape, and no enum has a `Vec` part. -/
+def VTy.ownOk : VTy → Bool
+  | .tuple ks | .strct _ ks | .lin _ ks => ownOks ks
+  | .enm _ kss => noVecss kss
+  | .vec e => decide e.flat
+  | _ => true
+def ownOks : List VTy → Bool
+  | [] => true
+  | k :: ks => k.ownOk && ownOks ks
+end
+
+mutual
+/-- The shape has a `Vec` part outside enums: each value of the shape holds a `Vec`
+(stage O4). -/
+def VTy.vecPart : VTy → Bool
+  | .vec _ => true
+  | .tuple ks | .strct _ ks | .lin _ ks => vecParts ks
+  | _ => false
+def vecParts : List VTy → Bool
+  | [] => false
+  | k :: ks => k.vecPart || vecParts ks
+end
+
+/-- The target shape of a receiver: a `Vec` with flat elements of depth below
+`flatDepth`, or an owning shape with a `Vec` part outside enums (stage O4). -/
+def VTy.heavy (k : VTy) : Prop :=
+  (∃ e, k = .vec e ∧ e.flat ∧ e.depth < flatDepth) ∨
+    (k.isAgg = true ∧ k.depth ≤ flatDepth ∧ k.ownOk = true ∧ k.vecPart = true)
+
+instance (k : VTy) : Decidable k.heavy :=
+  match k with
+  | .vec e => decidable_of_iff (e.flat ∧ e.depth < flatDepth) (by simp [VTy.heavy, VTy.isAgg])
+  | .int | .bool | .unit | .str | .dur | .cap _ | .kont | .scp | .tsk _ | .enm _ _ | .rng =>
+    isFalse (by simp [VTy.heavy, VTy.isAgg])
+  | .tuple ks => decidable_of_iff ((VTy.tuple ks).depth ≤ flatDepth ∧ (VTy.tuple ks).ownOk = true ∧
+      (VTy.tuple ks).vecPart = true) (by simp [VTy.heavy, VTy.isAgg])
+  | .strct a ks => decidable_of_iff ((VTy.strct a ks).depth ≤ flatDepth ∧
+      (VTy.strct a ks).ownOk = true ∧ (VTy.strct a ks).vecPart = true) (by simp [VTy.heavy, VTy.isAgg])
+  | .lin a ks => decidable_of_iff ((VTy.lin a ks).depth ≤ flatDepth ∧
+      (VTy.lin a ks).ownOk = true ∧ (VTy.lin a ks).vecPart = true) (by simp [VTy.heavy, VTy.isAgg])
+
+theorem VTy.heavy.vecPart {k : VTy} (h : k.heavy) : k.vecPart = true := by
+  rcases h with ⟨e, rfl, -⟩ | h
+  · rfl
+  · exact h.2.2.2
+
+mutual
+theorem noVec_of_vecPart : ∀ k : VTy, k.vecPart = true → k.noVec = false
+  | .vec _, _ => rfl
+  | .tuple ks, h | .strct _ ks, h => by
+    simp only [VTy.vecPart] at h; simpa [VTy.noVec] using noVecs_of_vecParts ks h
+  | .lin _ _, _ => rfl
+  | .int, h | .bool, h | .unit, h | .str, h | .dur, h | .cap _, h | .kont, h | .scp, h
+  | .tsk _, h | .enm _ _, h | .rng, h => by simp [VTy.vecPart] at h
+theorem noVecs_of_vecParts : ∀ ks : List VTy, vecParts ks = true → noVecs ks = false
+  | [], h => by simp [vecParts] at h
+  | k :: ks, h => by
+    simp only [vecParts, Bool.or_eq_true] at h
+    rcases h with h | h
+    · simp [noVecs, noVec_of_vecPart k h]
+    · simp [noVecs, noVecs_of_vecParts ks h]
+end
+
+/-- A heavy shape is not flat. -/
+theorem VTy.heavy.notFlat {k : VTy} (h : k.heavy) : ¬ k.flat := fun hf => by
+  have := noVec_of_vecPart k h.vecPart
+  rw [hf.2] at this; cases this
+
 /-- The shape of the target of local `l`, if `l` is of type `&T` and `T` has a value
 shape of depth at most `flatDepth`. -/
 def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
@@ -32,21 +106,23 @@ def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
     | _ => none
   | none => none
 
-/-- The element shape `e` of the target of local `l`, if `l` is of type `&Vec<T>` and
-`T` has the flat value shape `e` of depth below `flatDepth` (a receiver of `Vec.push` and `Vec.len`, M6 part 4). -/
+/-- The target shape `k` of a receiver local `l`: `l` is of type `&T` and `T` has the
+heavy shape `k` (`VTy.heavy`). A receiver of `Vec.push` and `Vec.len` has a shape
+`.vec e` (M6 part 4); a reference to a struct or a tuple with a `Vec` part has an owning
+shape (stage O4). -/
 def vrefOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match STy.unfold tys 64 (.mk d.ty []) with
     | some (.Ref t, env) =>
       match vtyOf tys 16 (.mk t env) with
-      | some (.vec e) => if e.flat ∧ e.depth < flatDepth then some e else none
-      | _ => none
+      | some k => if k.heavy then some k else none
+      | none => none
     | _ => none
   | none => none
 
-theorem vrefOf_depth {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
-    (h : vrefOf tys bd l = some e) : e.flat ∧ e.depth < flatDepth := by
+theorem vrefOf_heavy {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : k.heavy := by
   unfold vrefOf at h
   split at h
   · split at h
@@ -56,6 +132,13 @@ theorem vrefOf_depth {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
         · cases h
       · cases h
     · cases h
+  · cases h
+
+/-- The elements of the target of a receiver of `Vec.push` are flat. -/
+theorem vrefOf_depth {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
+    (h : vrefOf tys bd l = some (.vec e)) : e.flat ∧ e.depth < flatDepth := by
+  rcases vrefOf_heavy h with ⟨e', he, h⟩ | ⟨h, -⟩
+  · cases he; exact h
   · cases h
 
 /-- A receiver local has no value shape. -/
@@ -96,8 +179,9 @@ theorem refKindOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     · rename_i t env hu
       split at h
       · rename_i e he
-        have hf : ¬ (VTy.vec e).flat := by simp [VTy.flat, VTy.noVec]
-        simp [he, hf]
+        split at h
+        · rename_i hh; simp [hh.notFlat]
+        · cases h
       · cases h
     · cases h
   · cases h

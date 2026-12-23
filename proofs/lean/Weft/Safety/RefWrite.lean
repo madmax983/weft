@@ -80,7 +80,7 @@ theorem projKind_uniq : ∀ (k : VTy) (r : List Proj) (kf : VTy), k.uniq = true 
     simp [projKind] at h
   | .enm _ _, _ :: _, _, hu, _ | .vec _, _ :: _, _, hu, _ | .lin _ _, _ :: _, _, hu, _
   | .cap _, _ :: _, _, hu, _ | .kont, _ :: _, _, hu, _ | .scp, _ :: _, _, hu, _
-  | .tsk _, _ :: _, _, hu, _ => by simp [VTy.uniq] at hu
+  | .tsk _, _ :: _, _, hu, _ | .rng, _ :: _, _, hu, _ => by simp [VTy.uniq] at hu
 
 theorem derefAssignOk_spec {tys : Tys} {bd : Body} {c i : Cells} {p : Place} {rv : Rvalue}
     (h : derefAssignOk tys bd c i p rv = true) :

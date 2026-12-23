@@ -43,6 +43,10 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Mention p => p.proj.isEmpty && c.has p.local
   | .Consume p => p.proj.isEmpty && i.has p.local && (linOf tys bd p.local).isSome && !upvarL bd p.local
   | .UnwindValue p _ => p.proj.isEmpty && i.has p.local && (kindOf tys bd p.local).isSome
+  -- The bounds check of an index of a `Vec` in a value of a heavy shape (stage O6).
+  | .Bounds p o => (match heavyPlace tys bd i (elemsPlace p) with
+    | some (.vec _) => true
+    | _ => false) && opKind tys bd i o == some .int
   | _ => false
 
 /-- `Uninit` keeps the state: the init analysis ends the value, the machine does
@@ -106,6 +110,43 @@ theorem run_unwindValue (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   simp only [Array.forIn_toList.symm, List.forIn_nil, run_pure, run_get, hv, Option.bind_some, Val.get?, id_eq, run_bind, hext,
     run_store_cell s a v v hv, storeCell_same s a v hv]
   rfl
+
+/-- A bounds check of the fragment has no UB and keeps the state (stage O6). An index that
+is out of range is a fault. -/
+theorem bounds_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (p : Place) (o : Operand)
+    (h : stmtFrag tys bd c i (.Bounds p o) = true) :
+    Safe (execStmt env bd (.Bounds p o)) s fun _ s' => s' = s := by
+  simp only [stmtFrag, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨hp, ho⟩ := h
+  split at hp
+  · rename_i e hpe
+    refine (safe_congr _ ((evalPlace (elemsPlace p) >>= load >>= elemsOf) >>= fun r =>
+      readOperand o >>= fun v => intOf v >>= fun j =>
+        if j < 0 || r.2.1 + j.toNat ≥ r.2.2 then
+          fault s!"index {j} is out of bounds (length {r.2.2 - r.2.1})"
+        else pure ()) s _ (by simp only [execStmt, bind_assoc]; rfl)).mpr ?_
+    refine safe_bind _ _ s _ _ (elems_safe hinv _ e hpe) ?_
+    rintro r s1 ⟨hs1, -⟩
+    rw [hs1]
+    refine safe_bind _ _ s _ _ (opKind_safe hinv o .int ho) ?_
+    rintro v s2 ⟨hs2, hv⟩
+    rw [hs2]
+    obtain ⟨m, rfl⟩ := valOk_int.mp hv
+    refine safe_bind _ _ s _ (fun j s' => s' = s ∧ j = m) ⟨rfl, rfl⟩ ?_
+    rintro _ s3 ⟨hs3, rfl⟩
+    rw [hs3]
+    split
+    · exact safe_fault _ _ _
+    · exact safe_pure _ _ _ rfl
+  · cases hp
+
+/-- The ops of a bounds check of the fragment only use locals. -/
+theorem usesOnly_bounds {tys : Tys} {bd : Body} {c i : Cells} {p : Place} {o : Operand}
+    (h : stmtFrag tys bd c i (.Bounds p o) = true) :
+    UsesOnly (StmtKind.initOps (.Bounds p o)) := by
+  simp only [stmtFrag, Bool.and_eq_true, beq_iff_eq] at h
+  exact usesOnly_append (usesOnly_readOps p) (usesOnly_opInit o _ h.2)
 
 /-- An assignment of an rvalue of the fragment (with moves) to a whole local of the
 same kind: no UB, the frame invariant with the init ops of the statement, and a
@@ -227,7 +268,13 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     have hc : c.run (bd.stmtOps (.UnwindValue ⟨l, #[]⟩ act)) = c :=
       run_usesOnly c _ (usesOnly_place _)
     unfold Safe; rw [run_unwindValue env hinv l k act hi hk, hc]; exact ⟨f.cells, hinv⟩
-  | .Bounds _ _, hst => cases hst
+  | .Bounds p o, hst =>
+    have hc : c.run (bd.stmtOps (.Bounds p o)) = c :=
+      run_usesOnly c _ (usesOnly_append (usesOnly_place p) (usesOnly_operand o))
+    refine safe_mono _ s _ _ (bounds_safe env hinv p o hst) fun _ s' hs' => ?_
+    subst hs'
+    rw [hc, run_usesOnly i _ (usesOnly_bounds hst)]
+    exact ⟨f.cells, hinv⟩
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     have hc : c.run (bd.stmtOps (.Print ops)) = c := run_usesOnly c _ (usesOnly_flatMap _)
