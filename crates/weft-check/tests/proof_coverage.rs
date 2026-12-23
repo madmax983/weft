@@ -163,7 +163,7 @@ use weft_sema::Options;
 /// while its parameter points into it, has 28 bodies). The glue of the
 /// writes into a variant payload and of the results through an `Rc` handle
 /// brought in one more: 5319. The count after the programs 284 to 297
-/// (program 297, a clause that renews a moved value, ADR 0026) is 5464.
+/// (program 299, a clause that renews a moved value, ADR 0026) is 5464.
 const BORROWING_BODIES: usize = 5464;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
