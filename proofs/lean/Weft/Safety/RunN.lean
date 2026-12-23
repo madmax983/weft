@@ -227,7 +227,8 @@ theorem SleepAny0.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem TemplsOk.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : TemplsOk env tys B ann S)
     (e : SchedEq S S') : TemplsOk env tys B ann S' := by
-  refine ⟨?_, by unfold TemplDrop; rw [templFrames_of_conts e.conts]; exact h.2⟩
+  refine ⟨?_, by unfold TemplDrop; rw [templFrames_of_conts e.conts]; exact h.2.1,
+    by rw [templFrames_of_conts e.conts]; exact h.2.2⟩
   rw [templFrames_of_conts e.conts]; exact h.1.congr e.heap
 
 theorem nf_seq {env : Env} {tys : Tys} {B : BodyId → Prop}

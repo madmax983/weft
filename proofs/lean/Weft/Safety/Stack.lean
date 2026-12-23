@@ -1278,15 +1278,21 @@ def TemplRec (env : Env) (s : State) (fs : List SFrame) : Prop :=
   CopyShape env fs ∧ (ownedOf env s fs).Nodup ∧
     ∀ a ∈ dropCells env fs, ∀ v, s.heap[a]? = some (some v) → AddrFree flatDepth v
 
+/-- The program has a `multi` operation (stage MM). -/
+def HasMulti (env : Env) : Prop :=
+  ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
+    d.ops[op]? = some od ∧ od.multi = true
+
 /-- The templates of the `multi` continuations are good (stage MM): the flat facts of
-all the template frames (`TemplRec`), and the facts of `TemplDrop`. -/
+all the template frames (`TemplRec`), the facts of `TemplDrop`, and a program with a
+template has a `multi` operation. -/
 def TemplsOk (env : Env) (_tys : Tys) (_B : BodyId → Prop) (_ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  TemplRec env s (templFrames s) ∧ TemplDrop env s
+  TemplRec env s (templFrames s) ∧ TemplDrop env s ∧ (templFrames s ≠ [] → HasMulti env)
 
 theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s) :
-    TemplDrop env s := h.2
+    TemplDrop env s := h.2.1
 
 /-- No frames are good frames of templates. -/
 theorem templRec_nil (env : Env) (s : State) : TemplRec env s [] :=
@@ -1296,7 +1302,7 @@ theorem templRec_nil (env : Env) (s : State) : TemplRec env s [] :=
 theorem TemplsOk.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsOk env tys B ann s :=
-  ⟨by rw [h]; exact templRec_nil env s, h⟩
+  ⟨by rw [h]; exact templRec_nil env s, h, fun hne => absurd h hne⟩
 
 /-- A cell that a drop of frames can free is a cell of one of the frames. -/
 theorem mem_dropCells {env : Env} {fs : List SFrame} {a : Addr} (h : a ∈ dropCells env fs) :
@@ -2523,15 +2529,11 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
   have e := hbg.2.2.2.2.2.2
-  refine ⟨?_, by unfold TemplDrop; rw [e]; exact h.2⟩
+  refine ⟨?_, by unfold TemplDrop; rw [e]; exact h.2.1, by rw [e]; exact h.2.2⟩
   rw [e]
   exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw)
     (List.mem_append_right _ (e ▸ hw)) l a hl).1
 
-/-- The program has a `multi` operation (stage MM). -/
-def HasMulti (env : Env) : Prop :=
-  ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
-    d.ops[op]? = some od ∧ od.multi = true
 
 /-- The facts on the templates after a step of the running task (stage MM): the
 templates are good, they are the same or the program has a `multi` operation, and they
