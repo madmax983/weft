@@ -782,10 +782,9 @@ pub fn ex_input_flags_not_vacuous() {
     let e17: Vec<PlaceId> = Vec::new();
     let e18: Vec<(NodeId, u32, PlaceId)> = Vec::new();
     let e19: Vec<(NodeId, u32)> = Vec::new();
-    let no_steps: Vec<Step> = Vec::new();
     let mut places: Vec<TPlace> = Vec::new();
-    places.push(TPlace { root: RootId(0), parent: None, steps: no_steps.as_slice() });
-    places.push(TPlace { root: RootId(1), parent: None, steps: no_steps.as_slice() });
+    places.push(TPlace { root: RootId(0), parent: None, steps: Vec::new(), display: String::new(), wild_base: None, one: None });
+    places.push(TPlace { root: RootId(1), parent: None, steps: Vec::new(), display: String::new(), wild_base: None, one: None });
     let mut vars: Vec<VarFlags> = Vec::new();
     vars.push(
         VarFlags { linear: false, has_on_abort: false, once: false, immovable: false, nonportable: true, uniq: false },
@@ -801,7 +800,7 @@ pub fn ex_input_flags_not_vacuous() {
         roots: 2,
         tasks: 2,
         caps: 0,
-        places,
+        places: places.as_slice(),
         vars,
         root_kinds,
         task_kinds,
@@ -822,6 +821,7 @@ pub fn ex_input_flags_not_vacuous() {
         empty_at: e5.as_slice(),
         unwound_at: e5.as_slice(),
         rest_linear: e5.as_slice(),
+        renews_at: e5.as_slice(),
         spared_at: e5.as_slice(),
         owner: e6.as_slice(),
         moved_part: e7.as_slice(),

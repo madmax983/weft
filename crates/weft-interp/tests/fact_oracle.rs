@@ -2313,7 +2313,7 @@ fn cap_of(f: &FnFacts, effect: &str) -> weft_facts::CapId {
     let i = f
         .handlers
         .iter()
-        .position(|h| h.effect == effect)
+        .position(|h| h.rec.effect == effect)
         .unwrap_or_else(|| panic!("no handler of `{effect}`"));
     weft_facts::CapId(u32::try_from(i).unwrap())
 }

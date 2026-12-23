@@ -1,0 +1,26 @@
+// W0605 compares the new value of a place field with the place that this field
+// states (`ref_inside(P, A) :- ref_at(P, A), ref_in(P, D), ...`). The place of
+// another field, at another node, does not count.
+
+struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }
+
+// The same reference is inside the place of `f.cur` and outside the place of
+// `g.cur`: each store compares it with its own field.
+fn two_frames() -> u8 {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    let g = Frame { buf: [5, 6, 7, 8] }
+    f.cur = &f.buf[1]
+    g.cur = &f.buf[1]   //~ W0605
+    f.buf[0] + g.buf[0]
+}
+
+// Clean: each field gets a reference into its own frame.
+fn own_frames() -> u8 {
+    let f = Frame { buf: [1, 2, 3, 4] }
+    let g = Frame { buf: [5, 6, 7, 8] }
+    f.cur = &f.buf[1]
+    g.cur = &g.buf[1]
+    f.buf[0] + g.buf[0]
+}
+
+fn main() {}

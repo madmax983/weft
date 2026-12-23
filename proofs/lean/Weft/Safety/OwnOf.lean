@@ -12,23 +12,6 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- A tuple or a struct shape. -/
-def VTy.isAgg : VTy → Bool
-  | .tuple _ | .strct _ _ | .lin _ _ => true
-  | _ => false
-
-mutual
-/-- Each `Vec` part has a flat element shape, and no enum has a `Vec` part. -/
-def VTy.ownOk : VTy → Bool
-  | .tuple ks | .strct _ ks | .lin _ ks => ownOks ks
-  | .enm _ kss => noVecss kss
-  | .vec e => decide e.flat
-  | _ => true
-def ownOks : List VTy → Bool
-  | [] => true
-  | k :: ks => k.ownOk && ownOks ks
-end
-
 /-- The owning shape of local `l` (M6 part 6). -/
 def ownOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with

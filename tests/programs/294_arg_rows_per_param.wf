@@ -1,0 +1,29 @@
+// W0705 compares each function argument with the row of its own parameter at
+// its own call (`arg_effect_outside(P, I, E) :- fn_arg_effect(P, I, E),
+// !param_effect(P, I, E)`). The row of another call or another parameter
+// does not count.
+
+fn with_log(f: fn() / log) { f() }
+fn with_clock(f: fn() / clock) { f() }
+fn log_and_clock(f: fn() / log, g: fn() / clock) { f(); g() }
+
+// Each call has its own row: the row of `with_clock` at index 0 does not allow
+// `Clock` at the call of `with_log`.
+fn two_calls() / clock, log {
+    with_clock(|| { sleep(1.s); log.info("x") })   //~ W0705
+    with_log(|| sleep(1.s))   //~ W0705
+}
+
+// Each parameter has its own row: the row of `g` does not allow `Clock` for `f`.
+fn two_params() / clock, log {
+    log_and_clock(|| sleep(1.s), || { sleep(2.s); log.info("y") })   //~ W0705 W0705
+}
+
+// Clean: each closure stays inside the row of its own parameter.
+fn own_rows() / clock, log {
+    with_clock(|| sleep(1.s))
+    with_log(|| log.info("x"))
+    log_and_clock(|| log.info("y"), || sleep(2.s))
+}
+
+fn main() {}

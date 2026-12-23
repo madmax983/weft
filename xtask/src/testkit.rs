@@ -9,11 +9,20 @@ use smop::prelude::*;
 use crate::corpus::Tools;
 
 /// Writes an executable `sh` program `name` in `dir` with the body `body`.
+///
+/// A child `sh` writes the file, not this process. The tests run in threads. If
+/// this process has the file open for writing while another thread starts a
+/// program, the new child also holds the open file for a short time. Then the
+/// script does not start ("Text file busy").
 pub fn script(dir: &Path, name: &str, body: &str) -> Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let p = dir.join(name);
-    fs::write_with_parents(&p, format!("#!/bin/sh\n{body}"))?;
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))?;
+    fs::create_dir_all(dir)?;
+    let status = std::process::Command::new("sh")
+        .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(&p)
+        .arg(format!("#!/bin/sh\n{body}"))
+        .status()?;
+    ensure!(status.success(), "cannot write {}", p.display());
     Ok(p)
 }
 
@@ -154,4 +163,32 @@ pub fn link_tree(root: &Path) -> Result<()> {
         fs::write_with_parents(root.join(name), body)?;
     }
     Ok(())
+}
+
+mod tests {
+    use super::*;
+
+    /// Threads write scripts and run them at the same time. A script must
+    /// always start.
+    #[test]
+    fn a_new_script_starts_while_other_threads_start_programs() -> Result<()> {
+        let dir = fs::temp_dir()?;
+        std::thread::scope(|s| {
+            let mut threads = Vec::new();
+            for t in 0..8 {
+                let dir = dir.path();
+                threads.push(s.spawn(move || -> Result<()> {
+                    for i in 0..100 {
+                        let p = script(dir, &format!("s{t}-{i}"), "echo \"a'b\" \\\\ %s\n")?;
+                        let out = std::process::Command::new(&p).output()?;
+                        assert_eq!(out.stdout, b"a'b \\ %s\n");
+                    }
+                    Ok(())
+                }));
+            }
+            threads
+                .into_iter()
+                .try_for_each(|t| t.join().expect("a thread panicked"))
+        })
+    }
 }

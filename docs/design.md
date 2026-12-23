@@ -348,6 +348,7 @@ What ships:
 - The runtime and scheduler, channels, and `select` (built on scopes, so losing branches are cancelled cleanly).
 - HTTP/1.1, HTTP/2 and HTTP/3 server and client, plus TLS.
 - JSON, a SQL driver interface, structured logging and tracing.
+- Dates, times and time zones (`std.time`, proposed in `docs/adr/0025-datetime-library.md`). The simulator controls the clock, the local zone and the zone rules.
 - One formatter, one test runner with the simulator built in, and one profiler that understands tasks.
 
 Rules that keep it prescriptive:
@@ -431,6 +432,8 @@ Generating the facts is not relational. Type inference, trait resolution, and pl
 Weft is built bottom-up: prove the core, then build the systems compiler, and only later consider a layered GC tier.
 
 Phase 1 ends when the core calculus has a mechanized soundness proof and the production checker agrees with the Datalog rules. Phase 2 ends when a real HTTP service and its simulation tests run on `std.rt`. The GC tier waits until both gates pass.
+
+Verification for users (Track V, proposed) comes after gate 1a: contracts that are checked, explored in the simulator, mutation-tested and proved. Its contract design ends before the native compiler fixes its form of the IR. See `docs/adr/0021-built-in-verification.md` and `docs/plan/verification.md`.
 
 ## Open problems
 
