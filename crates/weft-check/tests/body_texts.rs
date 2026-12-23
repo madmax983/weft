@@ -134,7 +134,7 @@ fn use_before_set_needs_a_value_on_every_path() {
 #[test]
 fn overwrites_of_a_live_linear_value_are_errors() {
     // n0 gives x a value; n1 gives a part of it a new value while it is live.
-    let (mut f, v, n) = chain(3, |i| i.linear = true);
+    let (mut f, v, n) = chain(3, |i| i.flags.linear = true);
     f.rebound_at.push((v, n[0]));
     f.overwrites.push((v, n[1]));
     f.moved_at.push((v, n[2]));
@@ -145,7 +145,7 @@ fn overwrites_of_a_live_linear_value_are_errors() {
         bridge::check_spec(&f).expect("spec evaluates")
     );
     // After a move, a new part loses nothing.
-    let (mut f, v, n) = chain(3, |i| i.linear = true);
+    let (mut f, v, n) = chain(3, |i| i.flags.linear = true);
     f.rebound_at.push((v, n[0]));
     f.moved_at.push((v, n[1]));
     f.overwrites.push((v, n[2]));
