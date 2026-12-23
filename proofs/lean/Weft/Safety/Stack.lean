@@ -1707,8 +1707,8 @@ theorem TemplFacts.rec_of {env : Env} {s : State} (h : TemplFacts env s) {k : Na
   rw [h1]
   exact (List.sublist_append_right A r.frames).trans (List.sublist_append_left _ C)
 
-/-- With `TemplDrop` (first cut), a settled `multi` record is dropped. -/
-theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
+/-- With no template, a settled `multi` record is dropped. -/
+theorem settled_dropped_nil {s : State} (h0 : templFrames s = []) {k : Nat}
     {r : ContRec} (hk : s.conts[k]? = some r) (hS : Settled r) (hm : r.multi = true) :
     r.st = .dropped := by
   rcases hS.2 with ⟨e, -⟩ | ⟨-, hd | hne⟩
@@ -1726,7 +1726,23 @@ theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat
       cases e : r.st with
       | fresh => exact absurd e hS.1
       | _ => exact hw
-    rw [h.2] at this; cases this
+    rw [h0] at this; cases this
+
+/-- With `TemplDrop` (first cut), a settled `multi` record is dropped. -/
+theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
+    {r : ContRec} (hk : s.conts[k]? = some r) (hS : Settled r) (hm : r.multi = true) :
+    r.st = .dropped := settled_dropped_nil h.2 hk hS hm
+
+/-- In a program with no `multi` operation, a settled `multi` record is dropped. -/
+theorem TemplsOk.dropped {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s)
+    (hnm : ¬ HasMulti env) {k : Nat}
+    {r : ContRec} (hk : s.conts[k]? = some r) (hS : Settled r) (hm : r.multi = true) :
+    r.st = .dropped := by
+  refine settled_dropped_nil ?_ hk hS hm
+  cases e : templFrames s with
+  | nil => rfl
+  | cons w ws => exact absurd (h.2.2.1 (by rw [e]; exact List.cons_ne_nil w ws)) hnm
 
 /-- With `TemplDrop` (first cut), a record that is not fresh holds no frames. -/
 theorem TemplDrop.nil {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
@@ -6824,7 +6840,21 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     cases hm : (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }).conts[k'].multi
     · exact .inl rfl
     · refine .inr ?_
-      have hd := hT.toD.dropped hr0 (hoth k' r0 hkk hr0) (by rw [← e2, hm])
+      -- With a `multi` operation, the cell of the continuation local holds `k`
+      -- (`KStrict`). Without one, no record holds a template.
+      have hd : r0.st = .dropped := by
+        by_cases hmu : HasMulti env
+        · exfalso
+          rcases hcl0.2.2.2 hmu with hrt | ⟨kl0, t0, a0, hk0', hc0', hv0⟩
+          · rcases hrt.1 f.block blk hblk hcl with hkR | hkR
+            · exact hnr f ws hfr bd blk hb hblk hkR
+            · exact hnrt f ws hfr bd blk hb hblk hkR.1
+          · obtain ⟨t1, ht1, -⟩ := kont_of_resume (hP.kontRule hB hb) hblk hterm
+            rw [ht1] at hk0'; cases hk0'
+            rw [ha] at hc0'; cases hc0'
+            rw [hv] at hv0; cases hv0
+            exact hkk rfl
+        · exact hT.dropped hmu hr0 (hoth k' r0 hkk hr0) (by rw [← e2, hm])
       rcases e3 with e | ⟨-, e⟩
       · rw [e, hd]
       · exact e
