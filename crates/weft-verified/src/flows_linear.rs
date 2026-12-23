@@ -9,7 +9,7 @@
 //! live_linear(V, Q)     :- live_linear(V, P), cfg_edge(P, Q), !ends_linear(V, P), !unwound_at(V, P).
 //! unconsumed(V, P)      :- live_linear(V, P), scope_end(V, P).
 //! overwritten(V, P)     :- live_linear(V, P), rebound_at(V, P).
-//! overwritten(V, P)     :- live_linear(V, P), overwrites(V, P).
+//! overwritten(V, P)     :- live_linear(V, P), overwrites(V, P), !renews_at(V, P).
 //! abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P),
 //!                          !has_on_abort(V), !spared_at(V, P).
 //! abort_unhandled(V, P) :- spawned_at(T, P), moved_at(V, P), linear(V), !has_on_abort(V),
@@ -25,7 +25,9 @@
 //! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
-use crate::flows::{adjacency, falses, group, mark, mask_of, push_hits, push_mask, FlowFacts};
+use crate::flows::{
+    adjacency, falses, group, mark, mask_of, minus, push_hits, push_mask, FlowFacts,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -68,9 +70,16 @@ pub open spec fn spec_unconsumed(f: &FlowFacts, v: int, p: int) -> bool {
     spec_live_linear(f, v, p) && crate::flows::spec_has(f.scope_end@, v, p)
 }
 
+/// The second rule of `overwritten(V, P)`: an overwrite that is not a
+/// node of `renews_at`. Such a node consumes the value that it finds first
+/// (ADR 0026).
+pub open spec fn spec_overwrite_at(f: &FlowFacts, v: int, p: int) -> bool {
+    crate::flows::spec_has(f.overwrites@, v, p) && !crate::flows::spec_has(f.renews_at@, v, p)
+}
+
 /// `overwritten(V, P)` (W0601).
 pub open spec fn spec_overwritten(f: &FlowFacts, v: int, p: int) -> bool {
-    spec_live_linear(f, v, p) && (crate::flows::spec_rebound_at(f, v, p) || crate::flows::spec_has(f.overwrites@, v, p))
+    spec_live_linear(f, v, p) && (crate::flows::spec_rebound_at(f, v, p) || spec_overwrite_at(f, v, p))
 }
 
 /// The first rule of `abort_unhandled(V, P)`: a live value at an abort.
@@ -299,6 +308,9 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
     let uw = rows_of(f, &f.unwound_at);
     let se = rows_of(f, &f.scope_end);
     let sp = rows_of(f, &f.spared_at);
+    // The overwrites of the second rule of `overwritten`.
+    let og = minus(&f.overwrites, &f.renews_at);
+    let oh = rows_of(f, &og);
     let mut unc: Vec<(usize, usize)> = Vec::new();
     let mut ovw: Vec<(usize, usize)> = Vec::new();
     let mut abt: Vec<(usize, usize)> = Vec::new();
@@ -324,6 +336,9 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
             spec_rows_of(f, uw@, f.unwound_at@),
             spec_rows_of(f, se@, f.scope_end@),
             spec_rows_of(f, sp@, f.spared_at@),
+            spec_rows_of(f, oh@, og@),
+            forall|w: int, p: int| #[trigger] crate::flows::spec_has(og@, w, p) == spec_overwrite_at(f, w, p),
+            crate::flows::spec_pairs_in(og@, f.vars as int, f.nodes as int),
             forall|w: int, p: int| #[trigger]
                 crate::flows::spec_has(unc@, w, p) == (0 <= w < v && spec_unconsumed(f, w, p)),
             forall|w: int, p: int| #[trigger]
@@ -381,7 +396,7 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
             let ghost ovw1 = ovw@;
             push_hits(&mut ovw, v, rb[v].as_slice(), &live);
             let ghost ovw2 = ovw@;
-            push_hits(&mut ovw, v, ow[v].as_slice(), &live);
+            push_hits(&mut ovw, v, oh[v].as_slice(), &live);
             if f.has_on_abort[v] {
                 proof {
                     assert forall|w: int, p: int| #[trigger] crate::flows::spec_has(abt@, w, p) == (0 <= w < vi
@@ -441,14 +456,14 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
                     assert(crate::flows::spec_has(ovw1, w, p) == crate::flows::spec_has(ovw0, w, p));
                     if w == vi {
                         assert(crate::flows::spec_row_has(rb@[vi]@, p) == crate::flows::spec_rebound_at(f, vi, p));
-                        assert(crate::flows::spec_row_has(ow@[vi]@, p) == crate::flows::spec_has(f.overwrites@, vi, p));
+                        assert(crate::flows::spec_row_has(oh@[vi]@, p) == spec_overwrite_at(f, vi, p));
                         if crate::flows::spec_rebound_at(f, vi, p) {
                             let k = choose|k: int|
                                 0 <= k < f.rebound_at@.len() && (#[trigger] f.rebound_at@[k]).0
                                     as int == vi && f.rebound_at@[k].1 as int == p;
                             assert(0 <= p < n);
                         }
-                        if crate::flows::spec_has(f.overwrites@, vi, p) {
+                        if spec_overwrite_at(f, vi, p) {
                             let k = choose|k: int|
                                 0 <= k < f.overwrites@.len() && (#[trigger] f.overwrites@[k]).0
                                     as int == vi && f.overwrites@[k].1 as int == p;
@@ -465,6 +480,8 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
                         !#[trigger] crate::flows::spec_rebound_at(f, vi, p) && !crate::flows::spec_has(f.overwrites@, vi, p) by {
                         assert(crate::flows::spec_row_has(rb@[vi]@, p) == crate::flows::spec_rebound_at(f, vi, p));
                         assert(crate::flows::spec_row_has(ow@[vi]@, p) == crate::flows::spec_has(f.overwrites@, vi, p));
+                        assert(!crate::flows::spec_row_has(rb@[vi]@, p));
+                        assert(!crate::flows::spec_row_has(ow@[vi]@, p));
                     }
                 }
                 lemma_no_live(f, vi);

@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 63 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1914 verified, 0 errors
+verification results:: 1919 verified, 0 errors
 ```
 
 The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889. Track P, near capabilities (`Sig::near`: a perform through the handler of a body whose clauses resume first does not abort), adds `effects/src/near.rs` (`inv_n`, 20 lemmas) and `lemma_resumes_facts` of the effects model, `near_clauses` with its loop to `eff_embed`, and `lemma_rf_entry` to `eff_link`, to 1913. Review of PR #359: an edge to node 0 of a block that starts with `resume` goes to pc 0, so it runs the `resume` again (`e_targets`), and `lemma_edge_target` proves that each edge goes to the instruction of its successor, to 1914.
@@ -1567,8 +1567,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 346 mutations make
-the link fail. For 153 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 364 mutations make
+the link fail. For 162 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1910,6 +1910,14 @@ that postcondition.
 | uw1 | W0602: the abort rule ends a value only with a move, not with `unwound_at` (exec only). | no | `weft-verified flows_linear.rs` |
 | uw2 | W0602: `spec_abort_live` without `!unwound_at(V, P)` (spec only). | no | `weft-verified flows_linear.rs`, `eff_refine_link.rs` |
 | uw3 | W0602: the rule of before (`abort_unhandled` does not read `unwound_at`, spec and exec), with the effects glue validation of now (no abort point for a value that the node ends with no move). | yes | `eff_refine_link.rs` |
+| rn1 | Renews: `moves_violations` takes the gen nodes of `moved` from `moved_at`, also at a node of `renews_at` (exec only). | no | `weft-verified flows_moves.rs` |
+| rn2 | Renews: `spec_move_gen` without `!renews_at(V, P)` (spec only). | no | `weft-verified flows_moves.rs`, `eff_refine.rs` |
+| rn3 | Renews: `linear_violations` reports an overwrite of a live value also at a node of `renews_at` (exec only). | no | `weft-verified flows_linear.rs` |
+| rn4 | Renews: `spec_overwrite_at` without `!renews_at(V, P)` (spec only). | no | `weft-verified flows_linear.rs`, `eff_refine.rs` |
+| rn5 | Renews: the rule `overwritten` of before (no `!renews_at`, spec and exec), with the effects glue validation of now. | yes | `eff_refine_link.rs` |
+| rn6 | Renews: the effects glue validation asks for an `Acquire` of a live slot at each overwrite, also at a node of `renews_at` (exec only). | no | `weft-verified eff_refine.rs` |
+| rn7 | Renews: the effects glue validation takes the gen nodes of `moved` of a continuation from `moved_at`, also at a node of `renews_at` (exec only). | no | `weft-verified eff_refine.rs` |
+| rn8 | Renews: `minus` keeps each pair of the first list, also a pair of the second list (exec only). | no | `weft-verified flows.rs` |
 | fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
 | fk2 | F16 spec: the state after a `capture` keeps a `once` `k` (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
 | fk3 | F16 embedding: `e_instr` maps a `capture` of the mirror to a `resume` of the model. | yes | `eff_link.rs` |

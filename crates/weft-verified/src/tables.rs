@@ -186,6 +186,8 @@ pub struct Tables<'a> {
     pub moved_part: &'a [(PlaceId, NodeId)],
     /// `rest_linear(V, P)`.
     pub rest_linear: &'a [(VarId, NodeId)],
+    /// `renews_at(V, P)`.
+    pub renews_at: &'a [(VarId, NodeId)],
     /// `releases_at(P, M)`.
     pub releases_at: &'a [(NodeId, PlaceId)],
     /// `spared_at(V, P)`.
@@ -287,6 +289,7 @@ pub open spec fn spec_rows_of(t: Tables, r: FactRows) -> bool {
     &&& r.owner@ == crate::ids::spec_ix2(t.owner@)
     &&& r.moved_part@ == crate::ids::spec_ix2(t.moved_part@)
     &&& r.rest_linear@ == crate::ids::spec_ix2(t.rest_linear@)
+    &&& r.renews_at@ == crate::ids::spec_ix2(t.renews_at@)
     &&& r.releases_at@ == crate::ids::spec_ix2(t.releases_at@)
     &&& r.spared_at@ == crate::ids::spec_ix2(t.spared_at@)
     &&& r.resumes_at@ == crate::ids::spec_ix2(t.resumes_at@)
@@ -444,6 +447,7 @@ pub fn fact_rows(t: &Tables) -> (r: FactRows)
         owner: rows2(t.owner),
         moved_part: rows2(t.moved_part),
         rest_linear: rows2(t.rest_linear),
+        renews_at: rows2(t.renews_at),
         releases_at: rows2(t.releases_at),
         spared_at: rows2(t.spared_at),
         resumes_at: rows2(t.resumes_at),

@@ -614,6 +614,8 @@ struct Index {
     moved: Vec<Vec<usize>>,
     /// For each node: the variables that it moves only in part.
     rest: Vec<Vec<usize>>,
+    /// For each node: the variables that it renews (`renews_at`, ADR 0026).
+    renews: Vec<Vec<usize>>,
     /// For each node: the variables that an abort path finishes there.
     unwound: Vec<Vec<usize>>,
     /// For each node: the variables that it uses.
@@ -736,6 +738,7 @@ impl Index {
             overwrites: rows(&f.overwrites),
             moved: rows(&f.moved_at),
             rest: rows(&f.rest_linear),
+            renews: rows(&f.renews_at),
             unwound: rows(&f.unwound_at),
             uses: rows(&f.uses),
             spared: rows(&f.spared_at),
@@ -2545,10 +2548,17 @@ fn build_frame(
         }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
+            // A node of `renews_at` consumes the value that it finds before
+            // it gives the new value (ADR 0026): the runs of the clauses
+            // there move the value first, on each path.
+            let renews = fr
+                .slot_of
+                .iter()
+                .any(|(&v, &x)| x == s && at(&ix.renews, n).contains(&v));
             // A value that the `handle` moves into the handled body with no
             // value (the site acquires it first, so the handled body needs
             // its end): a new value of the handled body ends it first.
-            if fi != 0 && s < fr.params.len() {
+            if renews || (fi != 0 && s < fr.params.len()) {
                 let here = chain.iter().fold(copy_ann(&ann), |a, i| post(&a, i, once));
                 if here.lin.get(s).copied().flatten().is_some() {
                     chain.push(EffInstr::Consume { slot: s });

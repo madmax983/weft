@@ -822,6 +822,7 @@ pub fn ex_input_flags_not_vacuous() {
         empty_at: e5.as_slice(),
         unwound_at: e5.as_slice(),
         rest_linear: e5.as_slice(),
+        renews_at: e5.as_slice(),
         spared_at: e5.as_slice(),
         owner: e6.as_slice(),
         moved_part: e7.as_slice(),
