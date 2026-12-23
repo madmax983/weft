@@ -348,4 +348,196 @@ theorem WaitsF.addrFree {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hsz := ((e ▸ hfr.init.2.2 g.block hlt) i0 h4).1
   exact hinv.addrFree hS hgS h1 (by rw [size_run, size_run]; exact hsz) l a v ha hv
 
+/-! ## The flat facts of a new template (`TemplRec`) -/
+
+theorem ownPredK_cell {s : State} {bd : Body} {cf : Frame} {l : LocalId} {a : Addr}
+    (h : ownPredK s bd cf l = some a) : cf.cells[l]? = some (some a) := by
+  unfold ownPredK at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i a' e
+      split at h
+      · cases h; exact e
+      · cases h
+    · cases h
+
+/-- A cell that a copy of a frame copies is a cell of the frame. -/
+theorem copyOwn_cell {env : Env} {s : State} {w : SFrame} {a : Addr} (h : a ∈ copyOwn env s w) :
+    ∃ l : LocalId, w.cellOf l = some a := by
+  cases w with
+  | code cf =>
+    simp only [copyOwn] at h
+    split at h
+    · obtain ⟨l, -, hl⟩ := List.mem_filterMap.mp h
+      exact ⟨l, (cellOf_code cf l a).mpr (ownPredK_cell hl)⟩
+    · cases h
+  | _ => simp [copyOwn] at h
+
+/-- The cells that a copy of a frame copies are all different, if the locals of the frame
+have different cells. -/
+theorem copyOwn_nodup {env : Env} {s : State} {cf : Frame}
+    (hd : ∀ (l₁ l₂ : LocalId) (a : Addr), cf.cells[l₁]? = some (some a) →
+      cf.cells[l₂]? = some (some a) → l₁ = l₂) : (copyOwn env s (.code cf)).Nodup := by
+  simp only [copyOwn]
+  split
+  · exact nodup_filterMap _ (fun l₁ l₂ a h₁ h₂ => hd l₁ l₂ a (ownPredK_cell h₁) (ownPredK_cell h₂))
+      _ (List.pairwise_reverse.mpr (List.nodup_range.imp Ne.symm))
+  · exact List.nodup_nil
+
+theorem nodup_flatMap' {α β : Type} (f : α → List β) :
+    ∀ xs : List α, (∀ x ∈ xs, (f x).Nodup) →
+      xs.Pairwise (fun x y => ∀ b ∈ f x, b ∉ f y) → (xs.flatMap f).Nodup
+  | [], _, _ => List.nodup_nil
+  | x :: xs, h, hp => by
+    obtain ⟨hp1, hp2⟩ := List.pairwise_cons.mp hp
+    rw [List.flatMap_cons, List.nodup_append]
+    refine ⟨h x (List.mem_cons_self ..), nodup_flatMap' f xs (fun y hy => h y (List.mem_cons_of_mem _ hy)) hp2,
+      fun a ha b hb e => ?_⟩
+    subst e
+    obtain ⟨y, hy, hay⟩ := List.mem_flatMap.mp hb
+    exact hp1 y hy a ha hay
+
+/-- The facts of a frame of a template: a parked frame or a waiting frame. -/
+def TFr (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) : Prop :=
+  (∃ vk, ParkedF env tys B ann s g vk) ∨ ∃ b, WaitsF env tys B ann s g b
+
+theorem ChainT.mem {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {i : Nat} {c : List Clause} {o : HEnv} :
+    ∀ (Q : List SFrame) (b : BodyId) (h : HEnv), ChainT env tys B ann s i c o b h Q →
+      ∀ w ∈ Q, ∃ g, w = .code g ∧ TFr env tys B ann s g
+  | [], _, _, _, _, hw => by cases hw
+  | .code g :: Q, _, _, ⟨hw, _, hc⟩, w, hm => by
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact ⟨g, rfl, .inr ⟨_, hw⟩⟩
+    · exact ChainT.mem Q _ _ hc w hm
+  | .handle .. :: _, _, _, hc, _, _ => hc.elim
+  | .clause .. :: _, _, _, hc, _, _ => hc.elim
+  | .scope .. :: _, _, _, hc, _, _ => hc.elim
+  | .timeout .. :: _, _, _, hc, _, _ => hc.elim
+  | .sim .. :: _, _, _, hc, _, _ => hc.elim
+  | .unwind .. :: _, _, _, hc, _, _ => hc.elim
+
+theorem TFr.lent {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} (h : TFr env tys B ann s g) :
+    g.lent = [] := by
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
+  · exact h.lent
+  · exact h.lent
+
+theorem TFr.distinct {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} (h : TFr env tys B ann s g) :
+    ∀ (l₁ l₂ : LocalId) (a : Addr), g.cells[l₁]? = some (some a) →
+      g.cells[l₂]? = some (some a) → l₁ = l₂ := by
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+    exact hinv.distinct
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+    exact hinv.distinct
+
+theorem TFr.addrFree {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {S : List BodyId}
+    (hP : ProgFrag env tys B ann) (h : TFr env tys B ann s g) (hS : FlatClosed env tys S)
+    (hgS : g.body ∈ S) (l : LocalId) (a : Addr) (v : Val)
+    (ha : g.cells[l]? = some (some a)) (hv : s.heap[a]? = some (some v)) :
+    AddrFree flatDepth v := by
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
+  · exact h.addrFree hP hS hgS l a v ha hv
+  · exact h.addrFree hP hS hgS l a v ha hv
+
+/-- Each frame of a template has the facts of `TFr`, or it is the `handle` mark. -/
+theorem TParked.mem {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {fs : List SFrame}
+    (h : TParked env tys B ann s fs) :
+    ∀ w ∈ fs, (∃ g, w = .code g ∧ TFr env tys B ann s g) ∨ ∃ i c o, w = .handle i c o := by
+  obtain ⟨f0, Q, i, c, o, vk, rfl, -, hpk, -, hch⟩ := h
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inl ⟨f0, rfl, .inl ⟨vk, hpk⟩⟩
+  rcases List.mem_append.mp hw with hw | hw
+  · exact .inl (hch.mem Q _ _ w hw)
+  · rw [List.mem_singleton.mp hw]; exact .inr ⟨i, c, o, rfl⟩
+
+/-- A frame with no lent cell owns all its cells. -/
+theorem ownCell_of_lent {g : Frame} (h : g.lent = []) (l : LocalId) :
+    (SFrame.code g).ownCell l = (SFrame.code g).cellOf l := by
+  simp [SFrame.ownCell, SFrame.cellOf, h]
+
+/-- The flat facts of a template from its parked facts: the frames are flat, their cells
+are all different and hold values with no address. -/
+theorem TParked.rec {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {fs : List SFrame}
+    (hP : ProgFrag env tys B ann) (h : TParked env tys B ann s fs) (hd : fs.Pairwise Disj) :
+    TemplRec env s fs := by
+  obtain ⟨_, _, _, _, _, _, -, ⟨S, hS, hfl⟩, -⟩ := id h
+  have hm := h.mem
+  refine ⟨fun w hw => ?_, ?_, fun a ha v hv => ?_⟩
+  · rcases hfl w hw with ⟨cf, rfl, hcS, hv0, ho0⟩ | ⟨i, c, o, rfl, hb⟩
+    · obtain ⟨bd, hbd, -⟩ := hS cf.body hcS
+      exact .inl ⟨cf, bd, rfl, hv0, ho0, hbd⟩
+    · exact .inr ⟨i, c, o, rfl, hb⟩
+  · refine nodup_flatMap' _ fs (fun w hw => ?_)
+      (hd.imp_of_mem fun {x y} hx _ hxy b hb hb' => ?_)
+    · rcases hm w hw with ⟨g, rfl, hg⟩ | ⟨i, c, o, rfl⟩
+      · exact copyOwn_nodup hg.distinct
+      · simp [copyOwn]
+    · obtain ⟨l₁, h₁⟩ := copyOwn_cell hb
+      obtain ⟨l₂, h₂⟩ := copyOwn_cell hb'
+      refine hxy l₁ l₂ b ?_ h₂
+      rcases hm x hx with ⟨g, rfl, hg⟩ | ⟨i, c, o, rfl⟩
+      · rw [ownCell_of_lent hg.lent]; exact h₁
+      · simp [copyOwn] at hb
+  · obtain ⟨w, hw, l, hl⟩ := mem_dropCells ha
+    rcases hm w hw with ⟨g, rfl, hg⟩ | ⟨i, c, o, rfl⟩
+    · rcases hfl _ hw with ⟨cf, e, hcS, -⟩ | ⟨_, _, _, e, -⟩
+      · cases e
+        exact hg.addrFree hP hS hcS l a v ((cellOf_code _ l a).mp hl) hv
+      · cases e
+    · simp [SFrame.cellOf] at hl
+
+/-- `TemplRec` of the templates with a new template `R` in the middle: the cells of `R` are
+not cells of the other templates. -/
+theorem TemplRec.insert {env : Env} {s : State} {A R C : List SFrame}
+    (h : TemplRec env s (A ++ C)) (hR : TemplRec env s R)
+    (hd : ∀ w ∈ R, ∀ w' ∈ A ++ C, DisjR w w') : TemplRec env s (A ++ R ++ C) := by
+  obtain ⟨hsh, hnd, hv⟩ := h
+  obtain ⟨hshR, hndR, hvR⟩ := hR
+  have hmem : ∀ {w}, w ∈ A ++ R ++ C → w ∈ R ∨ w ∈ A ++ C := fun {w} hw => by
+    simp only [List.mem_append] at hw ⊢
+    rcases hw with (h | h) | h
+    · exact .inr (.inl h)
+    · exact .inl h
+    · exact .inr (.inr h)
+  refine ⟨fun w hw => (hmem hw).elim (hshR w) (hsh w), ?_, fun a ha v hav => ?_⟩
+  · have hA : ownedOf env s (A ++ C) = ownedOf env s A ++ ownedOf env s C := List.flatMap_append
+    have e : ownedOf env s (A ++ R ++ C) = ownedOf env s A ++ (ownedOf env s R ++ ownedOf env s C) := by
+      simp [ownedOf, List.flatMap_append]
+    rw [hA, List.nodup_append] at hnd
+    obtain ⟨hnA, hnC, hAC⟩ := hnd
+    have dis : ∀ a ∈ ownedOf env s R, ∀ w' ∈ A ++ C, a ∉ copyOwn env s w' := by
+      intro a ha w' hw' ha'
+      obtain ⟨w, hw, haw⟩ := List.mem_flatMap.mp ha
+      obtain ⟨l, hl⟩ := copyOwn_cell haw
+      obtain ⟨l', hl'⟩ := copyOwn_cell ha'
+      exact hd w hw w' hw' l l' a hl hl'
+    rw [e, List.nodup_append, List.nodup_append]
+    refine ⟨hnA, ⟨hndR, hnC, fun a ha b hb e => ?_⟩, fun a ha b hb e => ?_⟩
+    · subst e
+      obtain ⟨w', hw', hb'⟩ := List.mem_flatMap.mp hb
+      exact dis a ha w' (List.mem_append_right _ hw') hb'
+    · subst e
+      rcases List.mem_append.mp hb with hb | hb
+      · obtain ⟨w', hw', ha'⟩ := List.mem_flatMap.mp ha
+        exact dis a hb w' (List.mem_append_left _ hw') ha'
+      · exact hAC a ha a hb rfl
+  · have e : dropCells env (A ++ R ++ C) = dropCells env A ++ dropCells env R ++ dropCells env C := by
+      simp [dropCells, List.flatMap_append]
+    rw [e] at ha
+    simp only [List.mem_append] at ha
+    rcases ha with (ha | ha) | ha
+    · exact hv a (by simp [dropCells, List.flatMap_append] at ha ⊢; exact .inl ha) v hav
+    · exact hvR a ha v hav
+    · exact hv a (by simp [dropCells, List.flatMap_append] at ha ⊢; exact .inr ha) v hav
+
 end Weft.Safety
