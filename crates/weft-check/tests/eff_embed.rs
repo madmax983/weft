@@ -2102,7 +2102,7 @@ fn held_mm() {
 }
 fn main() {}
 ";
-    let mut mu = [(0, 0); 19];
+    let mut mu = [(0, 0); 20];
     let vs = verdicts("t.wf", src, Some(&mut mu));
     let of =
         |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
