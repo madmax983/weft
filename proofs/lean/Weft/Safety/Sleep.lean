@@ -221,7 +221,8 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     Safe (deliver env v) W fun _ s' =>
       (∃ g', At env tys bd ca ia s' g' ∧ g'.cells = g.cells ∧ g'.body = g.body ∧
         g'.chain = g.chain ∧ Moved bd g g' ∧ g'.block = n) ∧ FootP g O W s' ∧
-      (g.block < n → s'.flow = W.flow) := by
+      (g.block < n → s'.flow = W.flow) ∧
+      ∀ x : Addr, g.cells[l]? ≠ some (some x) → s'.heap[x]? = W.heap[x]? := by
   have hlt : g.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[g.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -277,7 +278,11 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     rfl, rfl, by simp [hch],
     ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩,
-    rfl⟩, ?_, hfl⟩
+    rfl⟩, ?_, hfl, fun x hx => ?_⟩
+  rotate_left
+  · have hxb : x ≠ b := fun e' => hx (e' ▸ hbc)
+    rw [hheap, storeCell_heap]
+    simp only [Ne.symm hxb, false_and, ↓reduceIte]
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = W.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]

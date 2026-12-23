@@ -1150,6 +1150,51 @@ theorem sleepPreB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {P : 
       sleepB_sound h.2 hd h.1, hlt, hP, noSpawnEB_sound hns⟩
   · cases h
 
+/-- The check of `HasMulti`: an effect of the program has a `multi` operation. -/
+def hasMultiB (env : Env) : Bool :=
+  env.tys.effects.toList.any fun d => d.ops.toList.any (·.multi)
+
+theorem hasMultiB_of {env : Env} (h : HasMulti env) : hasMultiB env = true := by
+  obtain ⟨e, d, op, od, he, hop, hm⟩ := h
+  unfold hasMultiB
+  refine List.any_eq_true.mpr ⟨d, Array.mem_toList_iff.mpr (Array.mem_of_getElem? he),
+    List.any_eq_true.mpr ⟨od, Array.mem_toList_iff.mpr (Array.mem_of_getElem? hop), hm⟩⟩
+
+/-- The check of `KStrict` (stage MM). -/
+def kstrictB (tys : Tys) (bd : Body) (blk : Block) : Bool :=
+  blk.stmts.toList.all (fun st => regionStmtB tys bd st.kind) &&
+  match blk.term.kind with
+  | .Resume .. => true
+  | .Call _ args d _ _ _ => args.toList.all (fun o => match o with
+      | .Const _ => true
+      | _ => false) && match bd.kont with
+    | some (kl, _) => d.local != kl
+    | none => true
+  | _ => false
+
+theorem kstrictB_sound {tys : Tys} {bd : Body} {blk : Block} (h : kstrictB tys bd blk = true) :
+    KStrict tys bd blk := by
+  unfold kstrictB at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hs, ht⟩ := h
+  refine ⟨fun j hj => regionStmtB_sound (hs _ (Array.mem_toList_iff.mpr (Array.getElem_mem hj))), ?_⟩
+  revert ht
+  cases blk.term.kind with
+  | Resume ko arg dest n u => intro _; exact .inl ⟨ko, arg, dest, n, u, rfl⟩
+  | Call cal args dest caps n u =>
+    intro ht
+    simp only [Bool.and_eq_true, List.all_eq_true] at ht
+    obtain ⟨hc, ht⟩ := ht
+    refine .inr ⟨cal, args, dest, caps, n, u, rfl, fun o ho => ?_, fun t e => ?_⟩
+    · have := hc o ho
+      revert this
+      cases o with
+      | Const c => intro _; exact ⟨c, rfl⟩
+      | _ => simp
+    · rw [e] at ht
+      simp at ht
+  | _ => simp
+
 /-- The check of one block `b` of `PreRes` for the set `R`. -/
 def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R : List BlockId)
     (b : BlockId) : Bool :=
@@ -1166,13 +1211,21 @@ def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R :
 
 /-- The check of `ResumeR` (U5g.7). -/
 def resumeRB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) : Bool :=
-  (preRegion cb).contains cb.entry && (preRegion cb).all (preBlockB env tys cb ia vk (preRegion cb))
+  (preRegion cb).contains cb.entry && (preRegion cb).all (preBlockB env tys cb ia vk (preRegion cb)) &&
+    (!hasMultiB env || (preRegion cb).all fun b => match cb.blocks[b]? with
+      | some blk => kstrictB tys cb blk
+      | none => true)
 
 theorem resumeRB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {vk : VTy}
     (h : resumeRB env tys cb ia vk = true) : ResumeR env tys cb ia vk := by
   simp only [resumeRB, Bool.and_eq_true, List.contains_iff_mem, List.all_eq_true] at h
-  obtain ⟨he, hall⟩ := h
-  refine ⟨(· ∈ preRegion cb), he, fun b blk hb hblk => ?_⟩
+  obtain ⟨⟨he, hall⟩, hst⟩ := h
+  refine ⟨(· ∈ preRegion cb), he, fun b blk hb hblk => ?_, fun hm b blk hb hblk => ?_⟩
+  rotate_left
+  · simp only [hasMultiB_of hm, Bool.not_true, Bool.false_or, List.all_eq_true] at hst
+    have h1 := hst b hb
+    simp only [hblk] at h1
+    exact kstrictB_sound h1
   have h1 := hall b hb
   simp only [preBlockB, hblk, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h1
   rcases h1 with h1 | ⟨hcl, h1⟩

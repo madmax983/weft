@@ -243,15 +243,32 @@ theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : 
   obtain ⟨fn, ty, args, dest, caps, nn, u, i0, hk, -, -, ⟨d, _, _, _, -, hd, hdb, hi, hnm, -⟩, -⟩ := h
   exact ⟨fn, ty, args, dest, caps, some nn, u, d, hk, hd, hdb, hi, hnm⟩
 
+/-- The program has a `multi` operation (stage MM). -/
+def HasMulti (env : Env) : Prop :=
+  ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
+    d.ops[op]? = some od ∧ od.multi = true
+
+/-- A block of a clause body before its `resume`, in a program with a `multi` operation
+(stage MM): its statements are `Live` or `Dead` of locals that are not the continuation
+local (`RegionStmt`), and it ends with the `resume` or with a call with constant arguments
+whose result local is not the continuation local. So the cell of the continuation local
+keeps its value until the `resume` (`KontCell`). -/
+def KStrict (tys : Tys) (bd : Body) (blk : Block) : Prop :=
+  (∀ (j : Nat) (hj : j < blk.stmts.size), RegionStmt tys bd blk.stmts[j].kind) ∧
+    ((∃ ko arg dest n u, blk.term.kind = .Resume ko arg dest n u) ∨
+      ∃ cal args dest caps n u, blk.term.kind = .Call cal args dest caps n u ∧
+        (∀ o ∈ args.toList, ∃ c, o = .Const c) ∧ ∀ t, bd.kont ≠ some (dest.local, t))
+
 /-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
 with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
 block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next
 blocks come after it and are in `P`, or with a call of `sleep` (`SleepPre`). A step on a
 forward edge does not end the quantum, so the continuation stays fresh in the running
-task. A `sleep` blocks the task with its continuation fresh. -/
+task. A `sleep` blocks the task with its continuation fresh. In a program with a `multi`
+operation, each block of `P` is `KStrict` (stage MM). -/
 def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : BlockId → Prop) :
     Prop :=
-  ∀ b blk, P b → bd.blocks[b]? = some blk →
+  (∀ b blk, P b → bd.blocks[b]? = some blk →
     ResumeIn tys bd ia vk b ∨
     (blk.cleanup = false ∧
       ((∃ n, blk.term.kind = .Goto n ∧ b < n ∧ P n) ∨
@@ -259,16 +276,22 @@ def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : Bl
           ∀ q ∈ arms.toList, b < q.2 ∧ P q.2) ∨
        (RootFwd env bd b blk.term.kind ∧
           ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n) ∨
-       SleepPre env tys bd ia P b blk))
+       SleepPre env tys bd ia P b blk))) ∧
+    (HasMulti env → ∀ b blk, P b → bd.blocks[b]? = some blk → KStrict tys bd blk)
 
 /-- A clause body `bd` resumes its continuation after some blocks with forward edges
 (U5g.7): its entry block is in a set `P` of `PreRes`. -/
 def ResumeR (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
   ∃ P : BlockId → Prop, P bd.entry ∧ PreRes env tys bd ia vk P
 
+/-- A clause body that resumes at the end of its entry block resumes after some blocks
+(`ResumeR`), if its entry block is `KStrict` in a program with a `multi` operation. -/
 theorem ResumeAt.r {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {vk : VTy}
-    (h : ResumeAt tys bd ia vk) : ResumeR env tys bd ia vk :=
-  ⟨(· = bd.entry), rfl, fun b _ hb _ => by subst hb; exact .inl h⟩
+    (h : ResumeAt tys bd ia vk)
+    (hS : HasMulti env → ∀ blk, bd.blocks[bd.entry]? = some blk → KStrict tys bd blk) :
+    ResumeR env tys bd ia vk :=
+  ⟨(· = bd.entry), rfl, fun b _ hb _ => by subst hb; exact .inl h,
+    fun hm b blk hb hblk => by subst hb; exact hS hm blk hblk⟩
 
 /-- Each block of body `bd` that is not a cleanup block ends with `Return` or with a
 `perform` that the root handler takes (`RootFwd`, U5g). An entry block with no statement
@@ -399,6 +422,7 @@ cut: all task handles of the program have one shape). A task of body `cb` gives 
 that each task handle can take. -/
 def RetAll (env : Env) (tys : Tys) (B : BodyId → Prop) (cb : Body) : Prop :=
   ∀ k, HShape env tys B k → kindOf tys cb cb.ret = some k
+
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
@@ -1383,11 +1407,6 @@ theorem mem_templFrames_of {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]?
   | _ => exact hw
 
 
-/-- The program has a `multi` operation (stage MM). -/
-def HasMulti (env : Env) : Prop :=
-  ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
-    d.ops[op]? = some od ∧ od.multi = true
-
 /-- The frames `fs` are flat (stage MM): code frames of the bodies of a flat set `S`, with
 no views and no owned cells, and `handle` marks whose clauses bind nothing. -/
 def FlatTempl (env : Env) (tys : Tys) (fs : List SFrame) : Prop :=
@@ -1805,7 +1824,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
         AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
-    (LivePre bd f → KontCell bd s f k)
+    (LivePre bd f → KontCell bd s f k) ∧ (HasMulti env → RetT env bd ∨ KontCell bd s f k)
 
 /-- A frame that waits keeps its invariant in a new state where its cells and the
 cells of the frames below it have the same contents. -/
@@ -3848,6 +3867,61 @@ theorem region_topKont {env : Env} {s : State} {f : Frame} {ws : List SFrame} {b
   · rw [e]; exact hF
   · exact hK.fwd _ blk _ hblk e hF
 
+theorem KontCell.isSome {bd : Body} {s : State} {f : Frame} {k : Nat} (h : KontCell bd s f k) :
+    bd.kont.isSome = true := by
+  obtain ⟨kl, t, a, hkl, -, -⟩ := h; rw [hkl]; rfl
+
+theorem KontFresh.isSome {bd : Body} {s : State} {f : Frame} (h : KontFresh bd s f) :
+    bd.kont.isSome = true := by
+  obtain ⟨kl, t, a, hkl, -, -⟩ := h; rw [hkl]; rfl
+
+/-- A fresh clause frame in a program with a `multi` operation is a frame of a body that
+never resumes, or its block is `KStrict` (stage MM). -/
+theorem fresh_strict {env : Env} {tys : Tys} {B : BodyId → Prop} {bd : Body} {ia : CellAnn}
+    {vk : VTy} {f : Frame} {blk : Block}
+    (hra : (∃ P, P f.block ∧ PreRes env tys bd ia vk P) ∨ RetAbort env tys B bd)
+    (hblk : bd.blocks[f.block]? = some blk) (hm : HasMulti env) :
+    RetT env bd ∨ KStrict tys bd blk := by
+  rcases hra with ⟨P, hp, hpr⟩ | h
+  · exact .inr (hpr.2 hm f.block blk hp hblk)
+  · exact .inl h.1
+
+/-- A fresh clause frame in a program with a `multi` operation, at a block that does not
+end with a `resume` or a call, is a frame of a body that never resumes (stage MM). -/
+theorem fresh_ret {env : Env} {tys : Tys} {B : BodyId → Prop} {bd : Body} {ia : CellAnn}
+    {vk : VTy} {f : Frame} {blk : Block}
+    (hra : (∃ P, P f.block ∧ PreRes env tys bd ia vk P) ∨ RetAbort env tys B bd)
+    (hblk : bd.blocks[f.block]? = some blk)
+    (hnr : ∀ ko arg dest n u, blk.term.kind ≠ .Resume ko arg dest n u)
+    (hnc : ∀ cal args dest caps n u, blk.term.kind ≠ .Call cal args dest caps n u) :
+    HasMulti env → RetT env bd := by
+  intro hm
+  rcases fresh_strict hra hblk hm with h | ⟨-, ⟨ko, arg, dest, n, u, e⟩ | ⟨cal, args, dest, caps, n, u, e, -, -⟩⟩
+  · exact h
+  · exact absurd e (hnr ko arg dest n u)
+  · exact absurd e (hnc cal args dest caps n u)
+
+/-- A statement of a fresh clause frame in a program with a `multi` operation keeps the
+fact that its body never resumes or the cell of its continuation local holds `k`
+(stage MM). -/
+theorem fresh_strict_kont (env : Env) {tys : Tys} {bd : Body} {P : Unit → State → Prop}
+    (s : State) (f : Frame) (ws : List SFrame) (blk : Block) (k : Nat) {c i : Cells}
+    (hfr : s.frames = .code f :: ws) (hb : env.prog.bodies[f.body]? = some bd)
+    (hblk : bd.blocks[f.block]? = some blk) (hk : f.stmt < blk.stmts.size)
+    (hinv : FrameInv tys bd s f c i)
+    (hS : HasMulti env → RetT env bd ∨ KStrict tys bd blk)
+    (hmr : HasMulti env → RetT env bd ∨ KontCell bd s f k) (hsafe : Safe (step env) s P) :
+    Safe (step env) s fun _ s' => ∀ g xs, s'.frames = .code g :: xs →
+      HasMulti env → RetT env bd ∨ KontCell bd s' g k := by
+  by_cases hm : HasMulti env
+  · rcases hmr hm with h | hkc
+    · exact safe_mono _ _ _ _ hsafe fun _ _ _ _ _ _ _ => .inl h
+    rcases hS hm with h | hst
+    · exact safe_mono _ _ _ _ hsafe fun _ _ _ _ _ _ _ => .inl h
+    exact safe_mono _ _ _ _ (region_stmt_kont env s f ws blk k hfr hb hblk hk hinv (hst.1 f.stmt hk)
+      hkc hsafe) fun _ _ h g xs hg _ => .inr (h g xs hg).2.2
+  · exact safe_mono _ _ _ _ hsafe fun _ _ _ _ _ _ h => absurd h hm
+
 /-- A statement of the clause frame while its continuation is fresh keeps `FreshInv`
 (M9 step B.2). The step changes only the cells of the frame and their buffers, so the
 frames below and the parked frames keep their invariants. -/
@@ -3858,7 +3932,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) :
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc, hmr⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -3916,8 +3990,10 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hP.clo f.body bd hB hb f.block) hlt0 (fun blk' h' => by
       rw [hblk] at h'; cases h'; exact hlt0')
   have hkst := fresh_live_kont env s f ws bd blk k hfr hb hblk hlt0' hkc hstep
-  refine safe_mono _ s _ _ (safe_and _ _ _ _ hstep hkst) ?_
-  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hgbl, hgst⟩, hft⟩, hkS⟩
+  have hkm := fresh_strict_kont env s f ws blk k hfr hb hblk hlt0' hinv
+    (fun hm => fresh_strict hra hblk hm) hmr hstep
+  refine safe_mono _ s _ _ (safe_and _ _ _ _ (safe_and _ _ _ _ hstep hkst) hkm) ?_
+  rintro _ s' ⟨⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hgbl, hgst⟩, hft⟩, hkS⟩, hkM⟩
   have _hcm : Calm s s' := hft.2.2.2.1
   have hcs : ContsSame s s' := _hcm.conts
   have hcfe : contFrames s' = contFrames s := hcs.frames
@@ -3967,7 +4043,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
     hgv.2.1.trans hfo, ?_, hra.imp (fun ⟨P, hp, hpr⟩ => ⟨P, by rw [hgbl]; exact hp, by rw [hgb]; exact hpr⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
-    hgb ▸ hcl0, hQu, fun hl => hkS g' xs hxs hgbl hgst hl⟩
+    hgb ▸ hcl0, hQu, fun hl => hkS g' xs hxs hgbl hgst hl, hkM g' xs hxs⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
     rcases entry_lite hP hB hb hblk hle (fun h => absurd h (Nat.ne_of_lt hlt0')) with h | h
     · exact .inl (by rw [hgbl]; exact h)
@@ -6621,6 +6697,7 @@ and goes on at its next block. After it no continuation is fresh. -/
 theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : FreshInv env tys B ann s) (hO : Others s) (hT : TemplsOk env tys B ann s)
+    (hm1 : ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.multi = false)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
@@ -6635,7 +6712,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, -, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+  have hrm : r.multi = false := hm1 k r hk hrst
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -6657,7 +6735,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnrA
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
-    rcases hPre f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
+    rcases hPre.1 f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
         hSP⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)

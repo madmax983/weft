@@ -540,4 +540,28 @@ theorem TemplRec.insert {env : Env} {s : State} {A R C : List SFrame}
     · exact hvR a ha v hav
     · exact hv a (by simp [dropCells, List.flatMap_append] at ha ⊢; exact .inr ha) v hav
 
+/-! ## The run of a `resume` of a fresh `multi` continuation -/
+
+/-- The state after the record `k` of a fresh `multi` continuation becomes resumed: it
+keeps its frames as the template. -/
+def resumeM (s : State) (k : Nat) (r : ContRec) : State :=
+  { s with conts := s.conts.set! k { r with st := .resumed } }
+
+/-- A `resume` of a fresh `multi` continuation: the record keeps its frames, and a copy of
+them goes on top of the stack. -/
+theorem run_resume_multi (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
+    (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hm : r.multi = true)
+    {fr : List SFrame} {sC : State}
+    (hcp : StateT.run (ExceptT.run (copyFrames env r.frames)) (resumeM s k r) = (.ok fr, sC)) :
+    StateT.run (ExceptT.run (resume env k v)) s =
+      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>=
+        fun _ => pure ())) { sC with frames := fr ++ sC.frames } := by
+  obtain ⟨m, st, frs⟩ := r
+  simp only at hm hst
+  subst hm hst
+  simp only [resumeM] at hcp
+  unfold resume
+  simp only [run_bind, run_get, hk, ↓reduceIte, run_modify, run_pure]
+  rw [hcp]
+
 end Weft.Safety

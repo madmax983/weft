@@ -43,17 +43,19 @@ theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
       ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧ (∀ p ∈ f.henv, p.2 < s.nextId) ∧
       f.owned = [] ∧
       ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
-      (LivePre bd f → KontFresh bd s f) ∧ FreshTail env tys B ann vk bd s f ws := by
+      (LivePre bd f → KontFresh bd s f) ∧ (HasMulti env → RetT env bd ∨ KontFresh bd s f) ∧
+      FreshTail env tys B ann vk bd s f ws := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc⟩ := h
-  refine ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, hpm, hid, hfo, hra, fun hl => ?_,
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc, hmr⟩ := h
+  have hcv : KontCell bd s f k → KontFresh bd s f := fun ⟨kl, t, a, h1, h2, h3⟩ =>
+    ⟨kl, t, a, h1, h2, fun j r' hj hf => by
+      by_cases e : j = k
+      · subst e; exact h3
+      · exact absurd hf (hoth j r' e hj).1⟩
+  exact ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, hpm, hid, hfo, hra, fun hl => hcv (hkc hl),
+    fun hm => (hmr hm).imp id hcv,
     k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq,
     hcl0, hQ⟩
-  obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc hl
-  refine ⟨kl, t, a, h1, h2, fun j r' hj hf => ?_⟩
-  by_cases e : j = k
-  · subst e; exact h3
-  · exact absurd hf (hoth j r' e hj).1
 
 /-- The converse of `fresh_tail`. -/
 theorem fresh_of_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -63,12 +65,14 @@ theorem fresh_of_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hch : f.chain = false) (hvw : ViewsOk tys bd s f ws) (hpm : PreMove tys bd s f)
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = [])
     (hra : (∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd)
-    (hT : FreshTail env tys B ann vk bd s f ws) (hkc : ∀ k, LivePre bd f → KontCell bd s f k) :
+    (hT : FreshTail env tys B ann vk bd s f ws) (hkc : ∀ k, LivePre bd f → KontCell bd s f k)
+    (hmr : HasMulti env → RetT env bd ∨ KontFresh bd s f) :
     FreshInv env tys B ann s := by
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk,
     hcq, hcl0, hQ⟩ := hT
   exact ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc k⟩
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc k,
+    fun hm => (hmr hm).imp id fun ⟨kl, t, a, h1, h2, h3⟩ => ⟨kl, t, a, h1, h2, h3 k r hk hrst⟩⟩
 
 /-- The cells of the frames of `FreshTail` and of its parked frames are addresses of the
 heap. -/
@@ -180,6 +184,37 @@ theorem padS_congr {bd : Body} {s s' : State} {f : Frame} {blk : Block} (h : Pad
   · rw [hh]; exact h6 k r0 hr0 (he ▸ hf)
   · rw [hf] at he; cases he
 
+/-- `KontFresh` holds in a new state where the frame has the same cells and the cell of
+the continuation local keeps its value. -/
+theorem kontFresh_keep {bd : Body} {s s' : State} {f g : Frame} (h : KontFresh bd s f)
+    (hg : g.cells = f.cells) (hct : ContsSame s s')
+    (hh : ∀ kl t a, bd.kont = some (kl, t) → f.cells[kl]? = some (some a) →
+      s'.heap[a]? = s.heap[a]?) : KontFresh bd s' g := by
+  obtain ⟨kl, t, a, h1, h2, h6⟩ := h
+  refine ⟨kl, t, a, h1, by rw [hg]; exact h2, fun k r' hk hf => ?_⟩
+  have hlt : k < s.conts.size := by rw [← hct.1]; exact lt_of_getElem? hk
+  obtain ⟨r0, hr0, hr0'⟩ : ∃ r0, s.conts[k]? = some r0 ∧ s.conts[k] = r0 :=
+    ⟨_, Array.getElem?_eq_getElem hlt, rfl⟩
+  obtain ⟨r'', hr'', hsame⟩ := hct.2.1 k r0 hr0
+  rw [hk] at hr''; cases hr''
+  obtain ⟨-, -, he | ⟨-, he⟩⟩ := hsame
+  · rw [hh kl t a h1 h2]; exact h6 k r0 hr0 (he ▸ hf)
+  · rw [hf] at he; cases he
+
+/-- `KontFresh` does not depend on the parts of the state that the scheduler changes. -/
+theorem kontFresh_congr {bd : Body} {s s' : State} {f : Frame} (h : KontFresh bd s f)
+    (hh : s'.heap = s.heap) (hct : ContsSame s s') : KontFresh bd s' f := by
+  obtain ⟨kl, t, a, h1, h2, h6⟩ := h
+  refine ⟨kl, t, a, h1, h2, fun k r' hk hf => ?_⟩
+  have hlt : k < s.conts.size := by rw [← hct.1]; exact lt_of_getElem? hk
+  obtain ⟨r0, hr0, hr0'⟩ : ∃ r0, s.conts[k]? = some r0 ∧ s.conts[k] = r0 :=
+    ⟨_, Array.getElem?_eq_getElem hlt, rfl⟩
+  obtain ⟨r'', hr'', hsame⟩ := hct.2.1 k r0 hr0
+  rw [hk] at hr''; cases hr''
+  obtain ⟨-, -, he | ⟨-, he⟩⟩ := hsame
+  · rw [hh]; exact h6 k r0 hr0 (he ▸ hf)
+  · rw [hf] at he; cases he
+
 /-- `readOperand` of constants does not change the state. -/
 theorem safe_mapM_const (os : List Operand) (h : ∀ o ∈ os, ∃ c, o = .Const c) (s : State) :
     Safe (os.mapM readOperand) s fun _ s' => s' = s := by
@@ -219,6 +254,7 @@ def SleepF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     f.block < n ∧ P n ∧ PreRes env tys bd (ann f.body).2 vk P ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ PadS bd s f blk) ∧
+    (HasMulti env → RetT env bd ∨ (KontFresh bd s f ∧ ∀ t, bd.kont ≠ some (l, t))) ∧
     NoSpawnE env ∧ FreshTail env tys B ann vk bd s f ws
 
 /-- The step at a call of `sleep` in a clause whose continuation is fresh (U5g.7 part 2):
@@ -233,7 +269,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk s) (hO : Others s) :
     Safe (step env) s fun _ s' => ∃ W, SleepF env tys B ann W ∧ Still s W ∧
       OthersStep s W ∧ ((∃ ms, s' = sleptState W t.waitSeq ms) ∨ LateFire W s') := by
-  obtain ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, _hpm, hid, hfo, hra, hkf, hT⟩ := fresh_tail hf
+  obtain ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, _hpm, hid, hfo, hra, hkf, hmr, hT⟩ := fresh_tail hf
   obtain ⟨f', ws', bd', blk, hfr', hb', hblk, hsT⟩ := hsl
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -264,7 +300,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨fn, ty, args, dest, caps, nn, u, i0', hkd, hus, hi0', hsc, hlt, hPn, hnsp⟩ :
       SleepPre env tys bd (ann f.body).2 P f.block blk := by
     obtain ⟨fn, ty, args, dest, caps, n, u, d, hk, -⟩ := hsT
-    rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+    rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
       ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ | h⟩
     · rw [hblk] at hblk2; cases hblk2; rw [hk] at hterm; cases hterm
     all_goals first
@@ -389,12 +425,27 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨by rw [← hg1]; exact hst, p, pblk, st, kl, a, hp, hpb, hst0, hkd',
       by rw [← hg1]; exact hcl', fun k r hk hf => ?_⟩
     rw [hWh]; rw [hWc] at hk; exact hall k r hk hf
+  have hmrW : HasMulti env → RetT env bd ∨ (KontFresh bd W g1 ∧ ∀ t, bd.kont ≠ some (l, t)) := by
+    intro hm
+    rcases hmr hm with h | hkfm
+    · exact .inl h
+    rcases fresh_strict hra hblk hm with h | ⟨-, ⟨_, _, _, _, _, e⟩ | ⟨cal, args', dest', caps', n', u',
+        e, hca, hdk⟩⟩
+    · exact .inl h
+    · rw [hkd] at e; cases e
+    · rw [hkd] at e; cases e
+      obtain ⟨kl, t, a, h1, h2, h3⟩ := hkfm
+      have hs1 := hs1c hca
+      have hWh : W.heap = s.heap := by rw [hWe, hs1]
+      have hWc : W.conts = s.conts := by rw [hWe, hs1]
+      refine .inr ⟨⟨kl, t, a, h1, by rw [← hg1]; exact h2, fun k r hk hf => ?_⟩, hdk⟩
+      rw [hWh]; rw [hWc] at hk; exact h3 k r hk hf
   have hSF : SleepF env tys B ann W := by
     subst hg1
     exact ⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, vk, P, hWf, hB, hb, hr, htys,
       hblk, hc0, hi0, hcl, hkd, rfl, hch, hkl, hinvW, hvwW, hpm',
-      fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo, hlt, hPn, hPre, hpadW, hnsp,
-      hTW⟩
+      fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo, hlt, hPn, hPre, hpadW,
+      hmrW, hnsp, hTW⟩
   refine ⟨W, hSF, hcmW.still, hOS, ?_⟩
   rcases hres with ⟨ms, hms⟩ | ⟨⟨hc, -⟩ | ⟨-, hL⟩, -⟩
   · exact .inl ⟨ms, hms⟩
@@ -411,12 +462,12 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((FreshInv env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧ PreMoveS env tys s' ∧
         s'.flow = s.flow := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, hB, hb, hr, htys, hblk,
-    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hfn, hPn, hPre, -, -, hT⟩ := h
+    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hfn, hPn, hPre, -, hmrS, -, hT⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
     hch hp hinv .unit hkl .unit trivial) ?_
-  rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, hgn⟩, hft, hfl⟩
+  rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, hgn⟩, hft, hfl, hhx⟩
   have _hcm : CalmP s s' := hft.2.2.2.1
   have hinvg := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2
   obtain ⟨xs, hxs⟩ := hinvg.top
@@ -455,6 +506,9 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hgv.2.1.trans hfo) (.inl ⟨P, by rw [hgn]; exact hPn, by rw [hgb]; exact hPre⟩) hT'
     (fun _ hl => absurd (hgn.symm.trans (hl.1.trans hl.2.1))
       (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hfn)))
+    (fun hm => (hmrS hm).imp id fun ⟨hkf, hlk⟩ => kontFresh_keep hkf hgc _hcm.conts
+      fun kl t a h1 h2 => hhx a fun e => (fun hne : l ≠ kl => hne (hinv.distinct l kl a e h2))
+        fun e' => hlk t (e' ▸ h1))
 
 /-- `FreshTail` does not depend on the parts of the state that the scheduler changes. -/
 theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -495,7 +549,7 @@ theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     SleepF env tys B ann s' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, hB, hb, hr, htys, hblk,
-    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hlt, hPn, hpr, hus, hne,
+    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hlt, hPn, hpr, hus, hmrS, hne,
     hT⟩ := h
   exact ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hf.trans hfr, hB, hb, hr, htys,
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
@@ -503,7 +557,8 @@ theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩, hpm,
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, hlt, hPn, hpr,
-    hus.imp id fun h => padS_congr h hh hct, hne,
+    hus.imp id fun h => padS_congr h hh hct,
+    fun hm => (hmrS hm).imp id fun ⟨hkf, hlk⟩ => ⟨kontFresh_congr hkf hh hct, hlk⟩, hne,
     freshTail_congr hT hfr (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
       (by rw [hh, hk]; exact hinv.ksz) hh hk hcp hf hli hct hn hsc hrt hsz⟩
 
@@ -512,7 +567,7 @@ theorem sleepF_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
     AllCode s.frames := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, hwg, -, hcg, -⟩ := hT
   have hfsC : AllCode fs := chain_code_nl hcg fun hl => hwg.not_leaf hl
   rw [hfr, hws]
@@ -529,7 +584,7 @@ theorem sleepF_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (hz : s.sims.size = 0) (h : SleepF env tys B ann s) : NoSimD s.frames := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, hcg, -⟩ := hT
   rw [hfr, hws]
   refine noSimD_cons (fun _ _ e => by cases e) rfl (noSimD_cons (fun _ _ e => by cases e) rfl
@@ -597,7 +652,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hS : SleepF env tys B ann W) (hO : Others W) (hL : LateFire W S') :
     (UnwTF env tys B ann S' ∧ StillD W S') ∧ OthersStep W S' := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P0, hfr, hB, hb, hr, htys, hblk,
-    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, -, -, -, hpad, -, hT⟩ := hS
+    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, -, -, -, hpad, -, -, hT⟩ := hS
   have hWlt := freshTail_lt hT
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk,
     hcq, hcl0, hQ⟩ := hT
@@ -728,7 +783,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       by_cases e : j = k
       · subst e
         rw [hV0k'] at hj; cases hj
-        exact settled_of_nil (by simp) rfl hrm
+        exact settled_dropped rfl rfl
       · rw [hV0c j e] at hj
         exact hoth j r' e hj
     · refine others_of_clW hO hV0t (by rw [hV0h]) fun a ⟨w, hw, x, hx⟩ => ?_

@@ -422,7 +422,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hjn : ∀ m ∈ blk.term.kind.normalSuccs, f.block < m ∧
           ((∃ P, P m ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) := by
         rcases hra with ⟨P, hPb, hPre⟩ | hab
-        · rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+        · rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
             ⟨-, ⟨n, hk', hlt, hPn⟩ | ⟨on, arms, o', hk', hlt, hPo, hPa⟩ |
               ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hk', -⟩⟩
           · rw [hblk] at hblk2; cases hblk2
@@ -469,7 +469,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hfw : f.block < n ∧ ((∃ P, P n ∧ PreRes env tys bd (ann f.body).2 vk P) ∨
         RetAbort env tys B bd) := by
       rcases hra with ⟨P, hPb, hPre⟩ | hab
-      · rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+      · rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
           ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨hRF, hPn⟩ | ⟨_, _, _, _, _, _, _, _, hk', -⟩⟩
         · rw [hblk] at hblk2; cases hblk2; rw [hkd] at hterm; cases hterm
         · rw [hkd] at hk'; cases hk'
@@ -592,7 +592,14 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
     hgb ▸ hcl0.1, hcl0.2.1,
-    fun hl => absurd (hl.1.trans hl.2.1) (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hgblt))⟩
+    fun hl => absurd (hl.1.trans hl.2.1) (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hgblt)),
+    fun hm => .inl (fresh_ret hra hblk
+      (fun ko arg dest n u e => by
+        rcases hrT with ⟨_, _, _, _, _, _, _, _, h, -⟩ | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at e <;>
+          cases e)
+      (fun cal args dest caps n u e => by
+        rcases hrT with ⟨_, _, _, _, _, _, _, _, h, -⟩ | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at e <;>
+          cases e) hm)⟩
   · -- `PreMove`: the frame goes to the next block, which is not the entry block.
     rcases hpre with h | h
     · rcases hgv.2.2.2.1 with h' | ⟨blk2, hblk2, hs2⟩
@@ -969,7 +976,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             by rw [hGb]; exact hpr⟩
         · exact .inr h), ?_,
       hGh.trans hog, ?_, ?_, rfl, rfl, rfl, hcfR, ?_, ?_, ?_,
-      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7⟩, ?_⟩, hOS⟩
+      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7,
+      fun _ => .inr E7⟩,
+      ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
       exact at_entryCI env tys cbb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys hfc
@@ -1285,7 +1294,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
       by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, rfl, rfl,
       hcfR, ?_, .inr ⟨⟨bT, ?_⟩, hat, hra⟩, ?_,
-      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7⟩,
+      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7, fun _ => .inl hra.1⟩,
       ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
@@ -1457,6 +1466,17 @@ theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rintro _ s' ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
   exact ⟨⟨⟨h1, id, h2⟩, h3⟩, h4⟩
 
+/-- The top frame is at the end of a block that does not end with a root `perform`, a
+jump or a `Return` (stage MM): in a clause with a fresh continuation, the block ends
+with the `resume`. -/
+def FreshResume (env : Env) (s : State) : Prop :=
+  (¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) ∧
+    (¬ ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+      bd.blocks[f.block]? = some blk ∧ (RootT env bd blk.term.kind ∨ IsJump blk.term.kind)) ∧
+    ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
+
 /-- The main theorem of stage M5: a step of a stack of frames of the fragment has no
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
 frame, or the end of an unwinding of the task. The step keeps the cells of the other
@@ -1469,6 +1489,8 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk s)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hTo : TemplsOk env tys B ann s)
+    (hm1 : FreshInv env tys B ann s → FreshResume env s → ∀ (k : Nat) (r : ContRec),
+      s.conts[k]? = some r → r.st = .fresh → r.multi = false)
     (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
     (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
@@ -1546,7 +1568,7 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
           .inl h.1.2.2.1⟩
     by_cases hR : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return
-    · refine safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hTo hk0 hR
+    · refine safe_mono _ s _ _ (stack_resume env tys B ann hP s hf hO hTo (hm1 hf ⟨hk0, hrt, hR⟩) hk0 hR
         (fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inl h⟩)
         (fun f ws hfr bd blk hb hblk h => hrt ⟨f, ws, bd, blk, hfr, hb, hblk, .inr h⟩)
         fun f ws hfr bd blk hb hblk h => hk0 (hfsl hf ⟨f, ws, bd, blk, hfr, hb, hblk, h⟩)) ?_
@@ -1650,6 +1672,17 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1.toS, h.2.2.2⟩,
         .inl h.1.2.flow⟩
 
+/-- With `FreshInv`, each fresh continuation is a continuation of a `once` operation. -/
+theorem fresh_once {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (hf : FreshInv env tys B ann s) :
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.multi = false := by
+  obtain ⟨_, _, _, k0, r0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    hk0, _, hrm, _, _, hoth, _⟩ := hf
+  intro k r hk hst
+  by_cases e : k = k0
+  · subst e; rw [hk0] at hk; cases hk; exact hrm
+  · exact absurd hst (hoth k r e hk).1
+
 /-- The main theorem of stage M5 with the facts on the templates (`TemplOut`, stage MM):
 `stack_step_eq` with `BgKeep.out`. -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -1674,7 +1707,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') :=
-  safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hnw hnsp
-    hntc hnsm hfsl hcT) fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
+  safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo
+    (fun hf _ => fresh_once hf) hnw hnsp hntc hnsm hfsl hcT) fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
 
 end Weft.Safety

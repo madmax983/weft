@@ -615,7 +615,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       w.cellOf l = some a → a < s.heap.size)
     (hRf : R.frames = .code G :: .clause s.conts.size :: .code g :: fs')
     (hRc : R.conts = s.conts.push rec) (hrf : rec.frames = .code gT :: F0)
-    (hrs : rec.st = .fresh) (hrm : rec.multi = false)
+    (hrs : rec.st = .fresh) (_hrm : rec.multi = false)
     (hold : ∀ a, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧
       R.kept.getD a false = s.kept.getD a false ∧ R.capture.getD a false = s.capture.getD a false)
     (hsz : s.heap.size ≤ R.heap.size)
@@ -719,7 +719,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       · subst e
         simp only [V0, vOf, inlK_conts, ↓reduceIte, hk', Option.map_some, Option.some.injEq] at hj
         subst hj
-        exact settled_of_nil (by simp) rfl hrm
+        exact settled_dropped rfl rfl
       · rw [hV0c j e] at hj
         exact hFU.nf j r' hj
     · intro w hw l a ha

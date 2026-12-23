@@ -3614,6 +3614,21 @@ each other and with the other tasks.
    fresh again, so it uses step 3 with the facts of step 2.
 5. Remove the first-cut `templFrames s = []` from `TemplDrop`.
 
+As built (step 3f, the guard for a `resume` of the wrong record). After a template
+exists, a `resume` of a fresh clause frame must read its own record `k`: the record of
+another `.kont` value can be a template, and a `resume` of it copies the template on top
+of the wrong frame. So the cell of the continuation local must hold `k` until the
+`resume`. The guard is in `PreRes`: in a program with a `multi` operation (`HasMulti`),
+each block of `P` is `KStrict` (its statements are `Live` or `Dead` of other locals, and
+it ends with the `resume` or with a call with constant arguments and another result
+local). `FreshInv` gets the conjunct `HasMulti env → RetT env bd ∨ KontCell bd s f k`
+(`fresh_strict_kont` for a statement, `fresh_ret` for a jump or a root `perform`), and
+`SleepF` carries `KontFresh` and the result local across a `sleep`
+(`call_wait_tail` now says that only the cell of the result local changes). A first try
+(a per-program rule: a clause resumes at its entry or never) lost 15 proved bodies in
+`timeout_continuation.wf` (clauses that sleep before the `resume`); this guard loses none.
+Mutations `mmk1`, `mmk2`.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
