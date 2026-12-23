@@ -20,10 +20,10 @@ The results must be:
 
 ```text
 check-copies: 63 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1925 verified, 0 errors
+verification results:: 1936 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889. Track P, near capabilities (`Sig::near`: a perform through the handler of a body whose clauses resume first does not abort), adds `effects/src/near.rs` (`inv_n`, 20 lemmas) and `lemma_resumes_facts` of the effects model, `near_clauses` with its loop to `eff_embed`, and `lemma_rf_entry` to `eff_link`, to 1913. Review of PR #359: an edge to node 0 of a block that starts with `resume` goes to pc 0, so it runs the `resume` again (`e_targets`), and `lemma_edge_target` proves that each edge goes to the instruction of its successor, to 1914. Track P, the variables of the stores through a reference (`ir_stores` to 22 with `via_ok`, `stores_link` to 11 with `thm_fact_trace_ir_trace`, `thm_glue_w0301_via` and `ex_via_ok_not_vacuous`), to 1925.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781. The caches of the W0301 search bring `sorted` to 47 and `w0301_search` to 48, to 1791. The input facts of the places add `input_facts` (14) and `input_link` (2), to 1807. The homes of the mirror variables bring `ir_held` to 26 (`mirror_homes`) and `held_link` to 12 (`thm_homes_faithful`, `thm_glue_w0301_homes`), to 1818. The check of the stores of the IR adds `ir_stores` (13) and `stores_link` (4), to 1835. A move of a borrowed `Rc` handle at a call with a reference to the handle itself brings `ir_rc` to 27 (`cell_arg`, `cell_call`, the index of the owned variables in `rc_moves_ok`), `rc_link` to 13 (`lemma_cell_set`, `ex_cell_body`) and the B1rc lemmas of the borrowing model by 2 (`lemma_cell_fp`, `thm_cell_moves_rc`), to 1843. Track P, a `resume` that passes up only what the handled body can do, adds `rups_effects`, `quiet_body` and `rups_quiet` to `eff_embed` and the `sig` argument to `eff_refine`, and `eff_link` gets `lemma_quiet_body`, to 1855. Track P, the bindings right after a call (`spec_after_call`), brings `ir_stores` to 16 (`call_touches`, `after_call` and its loop) and `stores_link` to 6 (`ex_after_call_nodes`, `ex_after_call_not_vacuous`), to 1860. Track P, a late binding of a copy (`spec_f_valid` in `spec_quiet`), adds `ir_refine::fact_valid_at` and `refine_link::lemma_lfp_closed`, to 1862. Track P, the abort rule of W0602 that reads `unwound_at` (`flows_linear::spec_abort_live`, `eff_refine::spec_live_ok`), changes no count: 1862. Track P, kept slots and stop capabilities (`Sig::kept`, `Sig::stops`), adds `effects/src/kept.rs` (`inv_c`, 13 lemmas) and `lemma_b_unwind_keep` of the effects model, `kept_abortable`, `abort_rule`, `is_stop`, `stops_only` and `inert` with their loops to `eff_embed`, and `lemma_abort_rule` and `lemma_inert` to `eff_link`, to 1889. Track P, near capabilities (`Sig::near`: a perform through the handler of a body whose clauses resume first does not abort), adds `effects/src/near.rs` (`inv_n`, 20 lemmas) and `lemma_resumes_facts` of the effects model, `near_clauses` with its loop to `eff_embed`, and `lemma_rf_entry` to `eff_link`, to 1913. Review of PR #359: an edge to node 0 of a block that starts with `resume` goes to pc 0, so it runs the `resume` again (`e_targets`), and `lemma_edge_target` proves that each edge goes to the instruction of its successor, to 1914. Track P, the variables of the stores through a reference (`ir_stores` to 22 with `via_ok`, `stores_link` to 11 with `thm_fact_trace_ir_trace`, `thm_glue_w0301_via` and `ex_via_ok_not_vacuous`), to 1925. Track P, the homes of the facts (trusted-base item T5), brings `ir_held` to 32 (`home_owned`, `homes_owned`, `named_pairs` and their loops) and adds `homes_link` (5: `thm_homes_owned`, `thm_glue_w0301_owned`, `ex_owner_rows`, `ex_owner_pairs`, `ex_homes_owned_not_vacuous`), to 1936.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -102,6 +102,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `affine_link` | 11 | L4-tokens: `thm_tok_use_sound` and `thm_lin_use_sound` (no W0302 or W0502 of a token or of a linear value with a slot at a node of the body), `thm_tok_copy_sound` (no W0503, all three rules, of a token or of a linear value with a slot at a node of the body), `thm_eff_moves_model` (with `eff_moves_rest`: `spec_eff_moves`), `thm_glue_tokens` (with `thm_glue_effects`: these results on the facts of the checker, and each `Consume` of a run of the embedding finds a live value), with the vacuity guards `ex_tok_not_vacuous`, `ex_lin_use_not_vacuous` and `ex_held_not_vacuous` |
 | `held_link` | 12 | L2-held: `thm_held_slot_trace` (with `held_ok`, each run in which a load reads the cell of its root is a run of the B1 CFG of the mirror) and `thm_glue_w0301_held` (`thm_glue_w0301` for these runs), with `lemma_step_keeps`, `lemma_cell_inv` and the vacuity guard `ex_held_ok_not_vacuous` |
 | `stores_link` | 11 | L2-stores: `thm_ir_trace_slot_trace` (with `stores_ok`, each run in which the cells change only at the stores of the IR is a slot trace) `thm_glue_w0301_stores` (`thm_glue_w0301_homes` for these runs), `thm_fact_trace_ir_trace` (with `via_ok`, each run in which a store through a reference changes only the roots that the facts change at its node is such a run) and `thm_glue_w0301_via`, with `lemma_cell_next`, `lemma_fact_store_at` and the vacuity guards `ex_stores_ok_not_vacuous`, `ex_after_call_not_vacuous` and `ex_via_ok_not_vacuous` |
+| `homes_link` | 5 | L2-homes: `thm_homes_owned` (with `homes_owned`, `named_pairs` and `mirror_homes`, a mirror variable has the home `x` exactly when a variable of the facts of it is owned at `x`, or it is a new parameter of the glue with the root `x`) and `thm_glue_w0301_owned` (`thm_glue_w0301_via` with these checks), with the vacuity guard `ex_homes_owned_not_vacuous` |
 | `ir_stores` | 22 | Included from `crates/weft-verified/src/` (track P, the check `stores_ok` of the stores of the IR against the homes, and the check `via_ok` of the variables of the stores through a reference against the facts; `weft_check::proof` calls them) |
 | `refine_link` | 8 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with `lemma_lfp_closed` and the vacuity guard `ex_refines_not_vacuous` |
 | `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest` and `affine_link::thm_eff_moves_model`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
@@ -146,8 +147,9 @@ with no slot in the frame of the node, and `live_across_multi` of a continuation
 (`crates/weft-verified/src/ir_held.rs`, `link/src/held_link.rs`): it is the value of the last
 store into the cell of the root of the load on each path, so the theorems hold for the runs in
 which a load reads that cell (`thm_glue_w0301_held`). The homes of the mirror variables are
-verified (`ir_held::mirror_homes`, `thm_homes_faithful`, `thm_glue_w0301_homes`); the home of
-each variable of the facts stays glue. The cells change only at the stores of the IR that the
+verified (`ir_held::mirror_homes`, `thm_homes_faithful`, `thm_glue_w0301_homes`), and the home of
+each variable of the facts is checked against the owner rows of the facts (`ir_held::homes_owned`,
+`link/src/homes_link.rs`, `thm_glue_w0301_owned`). The cells change only at the stores of the IR that the
 mirror explains (`crates/weft-verified/src/ir_stores.rs`, `link/src/stores_link.rs`,
 `thm_glue_w0301_stores`); the variable of each store through a reference is checked against
 the places that the facts change at its node (`ir_stores::via_ok`, `thm_glue_w0301_via`); the
@@ -749,9 +751,9 @@ verified `ir_held::mirror_homes` gives no homes at all in that case, so `held_ok
 refuses each load of the mirror. The corpus has no such mirror variable: the counts do
 not change.
 
-Not validated: the home of each variable of the facts (`factgen::embed::homes_of`: the
-root of the local, of the part or of the slot of each version) and the mirror variable of
-each variable of the facts (`Mirrored::vars`). That each store of the IR into the storage
+The home of each variable of the facts (`factgen::embed::homes_of`: the root of its owner
+in the facts) is checked against the owner rows (L2-homes). Not validated: the mirror
+variable of each variable of the facts (`Mirrored::vars`). That each store of the IR into the storage
 of a root that a load reads is a binding of a variable with that home or a node that
 `spec_touches` the root is checked (L2-stores). The storage of a root is one
 cell: the abstraction of B1m, in which the value of a variable with references is one
@@ -818,6 +820,37 @@ Right after a call that changes a root, the value of the binding is the value th
 left in the cell: the glue gives a choice of a copy of the old value and of each reference
 argument whose groups the binding has (`factgen::embed::call_stores`), as the checker gives
 the version of the local the places of all of them.
+
+## L2-homes. The homes are the owner roots of the facts (`src/homes_link.rs`)
+
+Track P, trusted-base item T5 (`docs/plan/trusted-base.md`). The traces of `held_link` and
+`stores_link` put the value of a binding into the cell of the home of its variable. The
+homes come from one pair for each variable of the facts with a mirror variable: the mirror
+variable and the home of the variable of the facts (`factgen::embed::homes_of`). Before,
+`homes_of` read the roots of the locals (`Roots::local_roots`), and the roots of the stores
+of the IR (`factgen::stores::target`) read the same table, so a wrong root of a local moved
+the homes and the stores in the same way. Now `homes_of` reads the owner rows of the facts
+(`owner(Rt, V)`) and the place records. The checker runs the verified check
+`ir_held::homes_owned` on each mirror before `held_ok`. It decides `spec_homes_owned`: the
+home of each pair is `Some(x)` exactly when the facts own its variable at the root `x`
+(`spec_owned`: a row `owner(q, v)` with a place `q` of the root `x`). A pair with no home
+makes no claim (the facts do not say where the value is): the verified
+`ir_held::named_pairs` keeps the pairs with a home (`spec_named_of`), and the checker needs
+the homes of the glue to be the homes of `mirror_homes` from them (`spec_homes_of`). A
+mirror variable of a local joins its versions, and only the first version has an owner row,
+so a pair with no home must not disagree with the home of the local.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_homes_owned` | With `spec_homes_owned`, `spec_named_of` and `spec_homes_of`, a mirror variable of a variable of the facts that the facts own at `x` has the home `x`, and a mirror variable with the home `x` has a variable of the facts owned at `x`, or it is a new parameter of the glue with the root `x` (`owned_home`). |
+| `thm_glue_w0301_owned` | `thm_glue_w0301_via` with these checks: no W0301 error on the facts of the checker in the body or at a node in no body, no fact trace of the mirror has UB, and the homes of the traces are the owner roots of the facts. |
+| `ex_homes_owned_not_vacuous` | Vacuity guard: variable 0 of the facts is owned at the root 0, variable 1 has no owner, and both map to mirror variable 0. The pairs `(0, Some(0))` and `(0, None)` pass the check, and mirror variable 0 gets the home 0. Another root or no home for variable 0, or a home for variable 1, fails the check. |
+
+The corpus test `ir_stores::the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused`
+gives the owner rows of each load root of a mirror another root (as a wrong root of the
+local on the side of the homes only) and needs a refusal of the verified checks. Not
+validated: the owner rows against the IR (T1). They are facts of the checker (`frees_at`
+reads them), so a wrong owner row is a wrong fact of the verdict too.
 
 ## L2-rc. Borrows through `Rc` handles (`src/rc_link.rs`)
 
@@ -1591,8 +1624,8 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 363 mutations make
-the link fail. For 163 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 373 mutations make
+the link fail. For 167 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1936,6 +1969,16 @@ that postcondition.
 | vi5 | Store variables spec: `spec_change_row` does not compare the node of the facts with the mirror node. | no | `weft-verified ir_stores.rs` |
 | vi6 | Store variables link: in a fact trace, a store through a variable can write each root (`fact_hits`). | yes | `stores_link.rs` (`lemma_fact_store_at`) |
 | vi7 | Store variables link: `thm_glue_w0301_via` does not ask for `spec_via_ok`. | yes | `stores_link.rs` (`thm_glue_w0301_via`) |
+| ow1 | Owner homes exec: `home_owned` accepts an owner row of another root than the home (exec only). | no | `weft-verified ir_held.rs` |
+| ow2 | Owner homes exec: `home_owned` accepts a home with no owner row (exec only). | no | `weft-verified ir_held.rs` |
+| ow3 | Owner homes exec: `homes_owned` does not check that each pair has a variable of the facts (exec only). | no | `weft-verified ir_held.rs` |
+| ow4 | Owner homes spec: `spec_home_owned` lets a variable that the facts own have no home or another home. | no | `weft-verified ir_held.rs`, `homes_link.rs` |
+| ow5 | Owner homes link: `thm_glue_w0301_owned` does not ask for `spec_homes_owned`. | yes | `homes_link.rs` (`thm_glue_w0301_owned`) |
+| ow6 | Owner homes link: `thm_homes_owned` does not ask that the homes come from the pairs with a home (`spec_named_of`). | yes | `homes_link.rs` (`thm_homes_owned`) |
+| ow7 | Owner homes spec: `spec_named_of` does not need each pair with a home in `named`. | yes | `homes_link.rs` (`thm_homes_owned`) |
+| ow8 | Owner homes spec: `spec_owner_row` does not compare the variable of the row. | no | `weft-verified ir_held.rs` |
+| ow9 | Owner homes link: `owned_home` has no home for a new parameter of the glue (`spec_fresh_root`). | yes | `homes_link.rs` (`thm_homes_owned`) |
+| ow10 | Owner homes exec: `named_pairs` keeps no pair (exec only). | no | `weft-verified ir_held.rs` |
 | sp1 | Spared values: `spec_live_ok` asks for no abort point at a node that can abort, for any value (spec only). | yes | `eff_refine_link.rs` (`lemma_one`) |
 | sp2 | Spared values: `live_ok` skips the abort point of a value with `on abort` instead of a spared value (exec only). | no | `weft-verified eff_refine.rs` |
 | uw1 | W0602: the abort rule ends a value only with a move, not with `unwound_at` (exec only). | no | `weft-verified flows_linear.rs` |

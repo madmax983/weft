@@ -143,6 +143,8 @@ pub mod refine_link;
 /// L2-held: the held reference of each load is the value of its slot.
 pub mod held_link;
 pub mod stores_link;
+/// L2-homes: the homes are the owner roots of the facts (T5).
+pub mod homes_link;
 /// L2-K: the verified fact kernel at a B1 call.
 pub mod factgen_link;
 /// L2-gen: the verified W0301 gen sets and the B1 facts.

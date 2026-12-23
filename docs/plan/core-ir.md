@@ -12818,7 +12818,9 @@ a link theorem uses it, so no theorem assumes that `held` is right.
   (`Roots::local_roots`); a version of a heap slot has the root of the place of the slot; the
   new parameter of a load of a value of the caller has the root of the source of the load.
   The storage of a root is one cell (the value of a variable with references is one
-  reference with a set of groups, as in B1m).
+  reference with a set of groups, as in B1m). Later (trusted-base item T5) the home of a
+  variable of the facts is the root of its owner in the facts (`owner(Rt, V)`), and the
+  verified `ir_held::homes_owned` checks it.
 - **The check (`spec_held_ok`).** For each `Load { dst, src, held }`: each group of `src` has
   one root `x`, `held` has the home `x`, and on each path from the entry to the load the last
   store into the cell of `x` is a binding of `held`. This is a must analysis, done as the

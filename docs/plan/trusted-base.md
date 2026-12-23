@@ -108,19 +108,44 @@ Each item has one of these risks:
 
 ### T5. The home of each variable of the facts (`homes_of`)
 
-- **File**: `crates/weft-sema/src/factgen/embed.rs` (`homes_of`).
-- **What it does**: it gives each version of a local, of a part or of a heap slot the
-  root whose storage holds its value (`Roots::local_roots`, `emitted.parts`,
-  `emitted.slots`).
-- **Risk**: mostly lost body. `ir_held::mirror_homes` is verified, and
-  `ir_stores::stores_ok` compares the homes with the stores of the IR, which the glue
-  reads from the IR, not from the facts. Wrong proof in one case: `homes_of` and the
-  roots of the stores (`factgen::stores::target`) both read `Roots::local_roots`. A wrong
-  root of a local moves both in the same way, and `stores_ok` does not see it.
-- **Status**: open.
-- **To close it**: a verified check of the root of each local against the facts (the
-  root of the place of the local in the place records), so that the two sides do not
-  read one table.
+- **File**: `crates/weft-sema/src/factgen/embed.rs` (`homes_of`, `mirror_homes`).
+- **What it does**: it gives each variable of the facts the root whose storage holds its
+  value: the root of the place of its owner in the facts (`owner(Rt, V)`).
+- **Risk before**: wrong proof in one case. `homes_of` and the roots of the stores
+  (`factgen::stores::target`) both read `Roots::local_roots`. A wrong root of a local
+  moved both in the same way, and `stores_ok` did not see it.
+- **Design**: the homes come from the facts, and a verified check compares them with the
+  facts. The roots of the stores still come from `Roots::local_roots`, so the two sides
+  of `stores_ok` do not read one table.
+  1. `homes_of` reads the owner rows (`owner(Rt, V)`) and the place records of the facts.
+     A variable with owner rows of two roots gets no home.
+  2. The verified `ir_held::homes_owned` (`r == spec_homes_owned`) checks one pair for
+     each variable of the facts with a mirror variable: its home is `Some(x)` exactly
+     when an owner row of the variable has a place with the root `x`
+     (`spec_home_owned`). So a variable with an owner has its home, and a variable with
+     no owner has no home.
+  3. A pair with no home makes no claim: the facts do not say where the value is. The
+     verified `ir_held::named_pairs` keeps the pairs with a home, and the verified
+     `mirror_homes` makes the homes of the mirror from them. A mirror variable of a local
+     joins its versions, and only the first version has an owner row (the owner rows
+     come after `Holders::finish`, `factgen/mod.rs`), so a pair with no home must not
+     disagree with the home of the local.
+  4. `weft_check::proof` runs `homes_owned` and `mirror_homes` on each mirror, and
+     compares the result with the homes of the glue. Else the body is out
+     (`HOMES_FAILS`).
+  5. `proofs/link/src/stores_link.rs`: `thm_homes_owned` gives, from the checks, that a
+     mirror variable has the home `x` exactly when a variable of the facts of it is
+     owned at `x`, or it is a new parameter of the glue with the root `x`
+     (`spec_fresh_root`). `thm_glue_w0301_owned` is `thm_glue_w0301_via` with these
+     premises.
+- **Status**: closed up to T1. A wrong root of a local in `Roots::local_roots` now gives
+  homes from the owner rows that differ from the roots of the stores. The corpus test
+  `ir_stores::the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused`
+  gives the owner rows of each load root another root and needs a refusal.
+- **What stays**: the owner rows against the IR (T1). The fact generator makes them from
+  `Roots::local_roots` too (`factgen/mod.rs`), but they are facts of the checker:
+  `frees_at` reads them. A wrong owner row is a wrong fact, and the verdict of the
+  checker is wrong with it.
 
 ### T6. The mirror variable of each variable of the facts (`Mirrored::vars`)
 
@@ -129,7 +154,9 @@ Each item has one of these risks:
   versions of a local that a join uses together share one mirror variable.
 - **Risk**: lost body for the facts: `ir_refine::refines` holds for the map that it is
   given, so the map is only a witness. The homes of the mirror come from the pairs of
-  this map (`mirror_homes`), so for the runs of the IR the risk is the same as T5.
+  this map (`mirror_homes`), and `ir_held::homes_owned` checks the home of each variable
+  of the facts (T5). A map that joins variables with other owner roots makes the pairs
+  disagree, and the body is out (`HOMES_FAILS`).
 - **Status**: open (a witness).
 - **To close it**: part of T2 and T5.
 
@@ -240,4 +267,4 @@ Each item has one of these risks:
 ## Order of work
 
 The items with a risk of a wrong proof, from the smallest to the largest: T9 (closed),
-T12, T5, T8, T3, then T2, T10 and T1. T1 and T2 need a semantics of the IR (track M).
+T12, T5 (closed up to T1), T8, T3, then T2, T10 and T1. T1 and T2 need a semantics of the IR (track M).

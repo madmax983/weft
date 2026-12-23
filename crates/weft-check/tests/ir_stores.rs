@@ -615,7 +615,7 @@ fn owned_roots(rows: &weft_verified::copies::FactRows, v: usize) -> BTreeSet<usi
 /// facts (trusted-base item T5). The verified check
 /// `ir_held::homes_owned` accepts the pairs of each mirror in the fragment,
 /// and the verified `ir_held::mirror_homes` gives the homes of the mirror
-/// from these pairs. The check refuses each pair with a wrong root: another
+/// from the pairs with a home (`ir_held::named_pairs`). The check refuses each pair with a wrong root: another
 /// root, no root for an owned variable, or a root for a variable that the
 /// facts do not own.
 ///
@@ -627,7 +627,7 @@ fn owned_roots(rows: &weft_verified::copies::FactRows, v: usize) -> BTreeSet<usi
 /// verified checks (`held_ok`, `stores_ok`) must refuse the mirror.
 #[test]
 fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
-    use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes};
+    use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes, named_pairs};
     use weft_verified::ir_stores::stores_ok;
     let mut failures: Vec<String> = Vec::new();
     let (mut mirrors, mut homes, mut wrong, mut moved) = (0usize, 0usize, 0usize, 0usize);
@@ -669,7 +669,7 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
                     ));
                     continue;
                 }
-                if mirror_homes(b, &m.home_pairs).as_ref() != Some(&m.homes) {
+                if mirror_homes(b, &named_pairs(&m.home_pairs)).as_ref() != Some(&m.homes) {
                     failures.push(format!(
                         "{name} `{fname}` body {k}: the homes are not those of `mirror_homes`"
                     ));
@@ -698,9 +698,10 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
                         }
                     }
                 }
-                // A wrong root of the local of each load root on the side of
-                // the homes only: the owner rows of that root get the root
-                // place of another root.
+                // A wrong root of a local of each load root on the side of
+                // the homes only: the owner rows of all the variables of that
+                // root, or of one of them, get the root place of another
+                // root.
                 for x in load_roots(b) {
                     let Some(y) = rows
                         .places
@@ -709,42 +710,57 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
                     else {
                         continue;
                     };
-                    let mut c2 = comp.clone();
-                    let mut any = false;
-                    for o in &mut c2.facts.owner {
-                        if rows.places.get(o.0.index()).is_some_and(|p| p.root == x) {
-                            o.0 = weft_facts::PlaceId(u32::try_from(y).expect("a place id"));
-                            any = true;
+                    let y = weft_facts::PlaceId(u32::try_from(y).expect("a place id"));
+                    let at_x = |q: weft_facts::PlaceId| {
+                        rows.places.get(q.index()).is_some_and(|p| p.root == x)
+                    };
+                    let owned: BTreeSet<VarId> = comp
+                        .facts
+                        .owner
+                        .iter()
+                        .filter(|o| at_x(o.0))
+                        .map(|o| o.1)
+                        .collect();
+                    if owned.is_empty() {
+                        continue;
+                    }
+                    let one: Vec<Option<VarId>> = std::iter::once(None)
+                        .chain(owned.iter().map(|&v| Some(v)))
+                        .collect();
+                    for which in one {
+                        let mut c2 = comp.clone();
+                        for o in &mut c2.facts.owner {
+                            if at_x(o.0) && which.is_none_or(|v| v == o.1) {
+                                o.0 = y;
+                            }
                         }
+                        moved += 1;
+                        let Ok(ms2) = weft_sema::factgen::embed::mirrors(&prog.program, &c2, &gen)
+                        else {
+                            by_out += 1;
+                            continue;
+                        };
+                        let Some(Ok(b2)) = ms2.get(k).map(|m2| &m2.mirror) else {
+                            by_out += 1;
+                            continue;
+                        };
+                        let m2 = &ms2[k];
+                        if !held_ok(b2, &m2.homes) {
+                            by_held += 1;
+                            continue;
+                        }
+                        let raw = ir_stores(&prog.program, &c2, &m2.keys);
+                        let st =
+                            weft_sema::factgen::stores::to_verified(&prog.program, &c2, m2, &raw);
+                        if !stores_ok(b2, &m2.homes, &st) {
+                            by_stores += 1;
+                            continue;
+                        }
+                        failures.push(format!(
+                            "{name} `{fname}` body {k}: the owner rows of root {x} ({which:?}) \
+                             have another root, but the checks accept the mirror"
+                        ));
                     }
-                    if !any {
-                        continue;
-                    }
-                    moved += 1;
-                    let Ok(ms2) = weft_sema::factgen::embed::mirrors(&prog.program, &c2, &gen)
-                    else {
-                        by_out += 1;
-                        continue;
-                    };
-                    let Some(Ok(b2)) = ms2.get(k).map(|m2| &m2.mirror) else {
-                        by_out += 1;
-                        continue;
-                    };
-                    let m2 = &ms2[k];
-                    if !held_ok(b2, &m2.homes) {
-                        by_held += 1;
-                        continue;
-                    }
-                    let raw = ir_stores(&prog.program, &c2, &m2.keys);
-                    let st = weft_sema::factgen::stores::to_verified(&prog.program, &c2, m2, &raw);
-                    if !stores_ok(b2, &m2.homes, &st) {
-                        by_stores += 1;
-                        continue;
-                    }
-                    failures.push(format!(
-                        "{name} `{fname}` body {k}: the owner rows of root {x} have another root, \
-                         but the checks accept the mirror"
-                    ));
                 }
             }
         }

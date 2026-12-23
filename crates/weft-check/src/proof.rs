@@ -105,7 +105,7 @@ use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
-use weft_verified::ir_held::held_ok;
+use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes, named_pairs};
 use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 use weft_verified::ir_stores::{stores_ok, via_ok};
@@ -118,6 +118,13 @@ pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the chec
 /// check `ir_held::held_ok` does not find as the value of the last store
 /// into the slot on each path to the load.
 pub const HELD_FAILS: &str = "a load whose held reference is not the last store into its slot";
+
+/// The reason of a body whose homes are not the owner roots of the facts.
+///
+/// The verified check `ir_held::homes_owned` fails (trusted-base item T5),
+/// or the homes are not the homes that the verified `ir_held::mirror_homes`
+/// gives from the pairs of the glue with a home (`ir_held::named_pairs`).
+pub const HOMES_FAILS: &str = "a home of a variable that is not the root of its owner in the facts";
 
 /// The reason of a body whose stores of the IR do not fit the mirror (the
 /// verified check `ir_stores::stores_ok`).
@@ -872,6 +879,15 @@ fn borrowing(
                 // the facts of the checker say (`ir_refine::refines`). Else
                 // the glue lost a fact, and the mirror is no proof.
                 return Err(Unproved::Outside(REFINE_FAILS.into()));
+            } else if !homes_owned(&rows, &one.home_vars, &one.home_pairs)
+                || mirror_homes(m, &named_pairs(&one.home_pairs)).as_ref() != Some(&one.homes)
+            {
+                // The home of each variable of the facts is the root of its
+                // owner in the facts (`ir_held::homes_owned`), and the homes
+                // of the mirror come from these pairs (`spec_homes_of`,
+                // theorem `thm_glue_w0301_owned`). Else a wrong root of a
+                // local can move the homes and the stores in the same way.
+                return Err(Unproved::Outside(HOMES_FAILS.into()));
             } else if !held_ok(m, &one.homes) {
                 // The held reference of each load must be the value of the
                 // last store into the slot on each path to the load
