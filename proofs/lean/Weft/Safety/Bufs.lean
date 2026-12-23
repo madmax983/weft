@@ -17,7 +17,8 @@ open Weft.Sem Weft.IR
 mutual
 /-- The buffers that value `v` of shape `k` owns in heap `h`. -/
 def bufs (h : Array (Option Val)) : VTy → Val → Option (List Addr)
-  | .int, .int _ | .bool, .bool _ | .unit, .unit | .str, .str _ | .dur, .dur _ => some []
+  | .int, .int _ | .bool, .bool _ | .unit, .unit | .str, .str _ | .dur, .dur _
+  | .rng, .iter (.range _ _) => some []
   | .tuple ks, .tuple vs => bufsS h ks vs
   | .strct a ks, .strct a' vs none => if a' = a then bufsS h ks vs else none
   | .enm a kss, .enm a' j vs => if a' = a then bufsV h kss j vs else none
@@ -95,6 +96,7 @@ theorem bufs_congr : ∀ (h h' : Array (Option Val)) (k : VTy) (v : Val) (bs : L
     bufs h k v = some bs → SameAt h h' bs → bufs h' k v = some bs
   | h, h', k, v, bs, hb, hs => by
     cases k <;> cases v <;> (try (simp [bufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [bufs] at hb; done)))
     all_goals first
       | (simp only [bufs] at hb ⊢; exact hb)
       | skip
@@ -279,6 +281,7 @@ theorem run_dropVal_bufs : ∀ (fuel : Nat) (k : VTy) (v : Val) (s : State) (bs 
       rw [hm] at this
       exact this
     cases k <;> cases v <;> (try (simp [bufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [bufs] at hb; done)))
     all_goals first
       | (simp only [bufs, Option.some.injEq] at hb; subst hb
          exact ⟨s, rfl, freed_refl s⟩)
@@ -345,7 +348,8 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | n + 1, v =>
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
-    | .fnItem _ | .cap _ _ | .kont _ | .scope _ => some []
+    | .fnItem _ | .cap _ _ | .kont _ | .scope _
+    | .iter (.range _ _) => some []
     | .closure _ _ os _ => treeBufsO h n os
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => treeBufsL h n vs
     | .vec b =>
@@ -389,7 +393,8 @@ def freeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
   | n + 1, v =>
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
-    | .fnItem _ | .closure .. | .cap _ _ | .kont _ | .scope _ => some []
+    | .fnItem _ | .closure .. | .cap _ _ | .kont _ | .scope _
+    | .iter (.range _ _) => some []
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => freeBufsL h n vs
     | .vec b =>
       match h[b]? with
@@ -452,6 +457,7 @@ theorem treeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
   | _, _, 0, _, _, hb, _ => by simp [treeBufs] at hb
   | h, h', n + 1, v, bs, hb, hs => by
     cases v <;> (try (simp [treeBufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [treeBufs] at hb; done)))
     all_goals first
       | (simp only [treeBufs] at hb ⊢; exact hb)
       | skip
@@ -506,6 +512,7 @@ theorem freeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs
   | _, _, 0, _, _, hb, _ => by simp [freeBufs] at hb
   | h, h', n + 1, v, bs, hb, hs => by
     cases v <;> (try (simp [freeBufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [freeBufs] at hb; done)))
     all_goals first
       | (simp only [freeBufs] at hb ⊢; exact hb)
       | skip
@@ -545,6 +552,7 @@ theorem freeBufs_sub : ∀ (h : Array (Option Val)) (n : Nat) (v : Val) (bs : Li
   | _, 0, _, _, hb => by simp [treeBufs] at hb
   | h, n + 1, v, bs, hb => by
     cases v <;> (try (simp [treeBufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [treeBufs] at hb; done)))
     all_goals first
       | (simp only [treeBufs, Option.some.injEq] at hb; subst hb
          exact ⟨[], by simp only [freeBufs], List.Sublist.refl _⟩)
@@ -618,6 +626,7 @@ theorem run_dropVal_tree : ∀ (fuel n : Nat) (v : Val) (s : State) (bs : List A
         simp only [List.forIn_cons, run_bind, h1, run_pure]
         exact h2
     cases v <;> (try (simp [freeBufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [freeBufs] at hb; done)))
     all_goals first
       | (simp only [freeBufs, Option.some.injEq] at hb; subst hb
          exact ⟨_, by simp only [dropVal.go]; rfl, freed_refl _⟩)
@@ -667,6 +676,8 @@ theorem data_tree (h : Array (Option Val)) : ∀ (m n : Nat) (v : Val), Data m v
       | skip
     case closure c cs os e =>
       rw [data_closure] at hv; subst hv; simp [treeBufs_closure, treeBufsO_nil]
+    case iter x =>
+      obtain ⟨_, _, rfl⟩ := (data_iter _ _).mp hv; simp only [treeBufs]
     case tuple vs =>
       cases m with
       | zero => simp [Data] at hv
@@ -688,6 +699,7 @@ theorem bufs_tree : ∀ (h : Array (Option Val)) (k : VTy) (v : Val) (bs : List 
   | _, _, _, _, 0, _, hn => absurd hn (Nat.not_lt_zero _)
   | h, k, v, bs, n + 1, hb, hn => by
     cases k <;> cases v <;> (try (simp [bufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [bufs] at hb; done)))
     all_goals first
       | (simp only [bufs, Option.some.injEq] at hb; subst hb; simp only [treeBufs]; done)
       | skip
@@ -1154,5 +1166,52 @@ theorem bufsAt_task {h : Array (Option Val)} {a : Addr} {t : Nat}
 theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
     (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by
   simp only [bufsAt, hv, hb, Option.getD_some]
+
+/-- A part of a list of values with buffers has buffers among them. -/
+theorem treeBufsL_part (h : Array (Option Val)) (n : Nat) : ∀ (vs : List Val) (j : Nat)
+    (bs : List Addr) (x : Val), treeBufsL h n vs = some bs → vs[j]? = some x →
+    ∃ bx, treeBufs h n x = some bx ∧ ∀ y ∈ bx, y ∈ bs
+  | [], _, _, _, _, hx => by simp at hx
+  | v :: vs, j, bs, x, hb, hx => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n v vs bs hb
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
+      subst hx; exact ⟨a, ha, fun y hy => List.mem_append_left _ hy⟩
+    | succ j =>
+      simp only [List.getElem?_cons_succ] at hx
+      obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n vs j b x hb' hx
+      exact ⟨bx, hbx, fun y hy => List.mem_append_right _ (hsub y hy)⟩
+
+/-- A `Vec` at a path of a value with buffers `bs`: its buffer is in `bs` and holds a
+list (stage O5). -/
+theorem get_vec_tree (h : Array (Option Val)) : ∀ (ps : List Nat) (n : Nat) (w : Val)
+    (bs : List Addr) (a : Addr), treeBufs h n w = some bs → w.get? ps = some (.vec a) →
+    a ∈ bs ∧ ∃ vs, h[a]? = some (some (.list vs))
+  | [], n, w, bs, a, hb, hg => by
+    simp only [Val.get?, Option.some.injEq] at hg
+    subst hg
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+      simp only [treeBufs] at hb
+      split at hb
+      · rename_i xs hx
+        obtain ⟨L, -, rfl⟩ := Option.map_eq_some_iff.mp hb
+        exact ⟨List.mem_cons_self .., xs, hx⟩
+      · cases hb
+  | j :: ps, n, w, bs, a, hb, hg => by
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+      simp only [Val.get?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hg
+      obtain ⟨x, hx, hg⟩ := hg
+      cases w <;> simp only [Val.part?] at hx <;> (try (cases hx; done))
+      all_goals first
+        | (simp [treeBufs] at hb; done)
+        | (simp only [treeBufs] at hb
+           obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n _ j bs x hb hx
+           obtain ⟨h1, h2⟩ := get_vec_tree h ps n x bx a hbx hg
+           exact ⟨hsub a h1, h2⟩)
 
 end Weft.Safety

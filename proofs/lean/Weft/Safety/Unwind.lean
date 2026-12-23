@@ -315,13 +315,19 @@ def capE (tys : Tys) (bd : Body) : CapOperand → Option EffectId
       match kindOf tys bd x with
       | some (.cap e) => some e
       | _ => none
+    else if isEnvL bd x then
+      match px.toList with
+      | [.Field j] => envCapB tys bd j
+      | _ => none
     else none
 
-/-- A `perform` of a standard effect that is not `Fail` (U5f.6a): in a body of `B` the root
-handler takes it (`RootOk`), so the frame does not wait. -/
+/-- A `perform` of a standard effect that is not `Fail`, and no handler of the program
+takes the effect (U5f.6a): in a body of `B` the root handler takes it (`RootOk`), so the
+frame does not wait. -/
 def RootT (env : Env) (bd : Body) (k : TermKind) : Prop :=
   ∃ cap op args dest n u e d, k = .Perform cap op args dest n u ∧ capE env.tys bd cap = some e ∧
-    env.tys.effects[e]? = some d ∧ isStd env e = true ∧ d.name ≠ "Fail"
+    env.tys.effects[e]? = some d ∧ isStd env e = true ∧ d.name ≠ "Fail" ∧
+    ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect ≠ e
 
 /-- A call of the native function `sleep` (U5f.6a): the task blocks, and no frame is
 pushed. -/

@@ -600,7 +600,7 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
               if !Weft.Safety.clauseOkB env tys p.2 cbb kl then return "perform: clause not ClauseOk"
               if (Weft.Safety.parsOf cbb).map (Weft.Safety.kindOf tys cbb) != ks.map some then
                 return "perform: clause params"
-              if !Weft.Safety.resumeAtB tys cbb (Weft.Safety.initA cbb) vk &&
+              if !Weft.Safety.resumeRB env tys cbb (Weft.Safety.initA cbb) vk &&
                   !Weft.Safety.retAbortB env tys bs cbb then
                 if Weft.Safety.retTB env cbb then return "perform: clause returns, a body not abortable"
                 let t := match cbb.blocks[cbb.entry]? with
