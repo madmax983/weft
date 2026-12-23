@@ -85,7 +85,7 @@ theorem framesUS_cell_unw {env : Env} {s : State} {W rest : List SFrame} {ab : L
       exact ⟨_, List.mem_cons_self .., l', hl'⟩
     · obtain ⟨w', hw'', l', hl'⟩ := cellOf_unwList hw' ha
       exact ⟨w', List.mem_cons_of_mem _ hw'', l', hl'⟩
-  · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> simp [SFrame.cellOf] at ha
+  · rw [hm.no_cell] at ha; cases ha
 
 /-- The `Return` of the frame of an `on abort` function (U5f.3): no UB, and the unwinding
 below it goes on with its invariant. -/
@@ -264,10 +264,11 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       hUS.disj, fun w hw => ?_, noFresh_congr hnf hPct, ?_, ?_⟩
     · rcases hUS.each w hw with ⟨g', rfl, hU⟩ | hm
       · refine .inl ⟨g', rfl, frameU_keep hU (fun l' x hx => keeps_of_eq ?_)
-          (fun _ _ _ => linKeepAt_of_eq hPl)⟩
+          (fun _ _ _ => linKeepAt_of_eq hPl)
+          (MarksLe.of hPsc hPz).tsk⟩
         obtain ⟨w', hw', l'', hl''⟩ := hcu _ hw l' x ((cellOf_code g' l' x).mpr hx)
         exact hPw w' (List.mem_append_left _ hw') l'' x hl''
-      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)))
+      · exact .inr (hm.keepSz (by first | (apply linsUp_of_eq; rw [hPct]; done) | (apply linsUp_of_eq; rw [hPct]; rfl) | (rw [hPct]; exact Nat.le_refl _)) (.of hPsc hPz))
     · have hOP : Others P := by
         refine hO.step (fun w hw l' x hx => .inl ⟨w, ?_, l', hx⟩) htP (Nat.le_of_eq hPs.symm)
         rw [hncP, List.append_nil] at hw
@@ -310,10 +311,10 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((UnwF env P ∧ AllAbort env tys B) ∨ UnwD env tys B ann P ∨ UnwT env tys B P ∨
         UnwTH env tys B ann P) := by
     intro af' rest' hU0 hsubR hbf hk
-    rcases hk with (⟨r, rfl, rfl, haa⟩ | ⟨h, rfl, htm, hfh, hne⟩) |
+    rcases hk with (⟨r, rfl, rfl, haa, her⟩ | ⟨m, h, rfl, htm, hfh, hne⟩) |
       ⟨g, fs, rfl, ⟨b, hW, hty, hdl⟩, hcg⟩
-    · exact .inl ⟨⟨r, hU0, hks⟩, haa⟩
-    · exact .inr (.inr (.inl ⟨h, rest', hU0, hks, htm, hfh, hne, hbf⟩))
+    · exact .inl ⟨⟨r, hU0, hks, her⟩, haa⟩
+    · exact .inr (.inr (.inl ⟨m, h, rest', hU0, hks, htm, hfh, hne, hbf⟩))
     -- The frame `g` waits below the unwinding: it keeps its invariant.
     have hgw : ∀ w ∈ (SFrame.code g :: fs), w ∈ ws := hsubR
     have hh : ∀ w ∈ (SFrame.code g :: fs), ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
@@ -329,14 +330,14 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j _ hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
-    rcases hdl with ⟨v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
-      ⟨rfl, hatg, htm⟩
+    rcases hdl with ⟨haa, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
+      ⟨⟨m, rfl⟩, hatg, htm⟩
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
-        fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty⟩)
-    · exact .inr (.inr (.inr ⟨g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
+        fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty, haa⟩)
+    · exact .inr (.inr (.inr ⟨m, g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
   rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl⟩, hC0⟩
   · rw [unwList_of_noU hnu] at hFU
-    exact hfin af rest (unwInvR_one hPf habv (.inl rfl) hFU)
+    exact hfin af rest (unwInvR_one hPf (habv.mono (MarksLe.of hPsc hPz).tsk) (.inl rfl) hFU)
       (fun w hw => List.mem_cons_of_mem _ hw) hbf0 hk
   -- An `on abort` function of a value of `UnwindValue` (U5f.4): the inner unwinding on the
   -- frame `g` in chain mode, on the outer unwinding.
@@ -346,7 +347,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hFU3 : FramesU env P (W ++ .code g :: (fs0 ++ unwList rest0)) := by
     simpa [unwList_cons_code, unwList_cons_unwind] using hFU
   obtain ⟨⟨Q, hQ⟩, -⟩ := hY.suffix
-  exact hfin af' rest' (unwInvR_inner hPf hY habv (.inl rfl) hCg hFU3)
+  exact hfin af' rest' (unwInvR_inner hPf hY (habv.mono (MarksLe.of hPsc hPz).tsk) (.inl rfl) hCg hFU3)
     (fun w hw => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
       (by rw [hQ]; exact List.mem_append_right _ hw)))) hbf1 hk0
 
@@ -363,7 +364,7 @@ theorem pairwise_unwind {env : Env} {s : State} {W rest : List SFrame}
   rcases hU.each w (List.mem_append_left _ hw) with ⟨g, rfl, hg⟩ | hm
   · have hnl : l' ∉ g.lent := by rw [hg.lent_nil]; simp
     exact hWr _ hw y hy l' l₂ a (ownCell_code hnl ((cellOf_code g l' a).mp hl')) h₂
-  · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> cases hl'
+  · rw [hm.no_cell] at hl'; cases hl'
 
 /-! ## The frame of an `on abort` function (U5f.4c) -/
 
@@ -383,9 +384,7 @@ theorem run_onab_push (env : Env) (s : State) (W : List SFrame) (a : AdtId) (fs 
   rw [e0]
   unfold unwindStep
   simp only [run_bind, run_get, hfr, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-  rw [run_filterM_nil]
-  simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, run_bind,
-    run_modify]
+  simp only [run_modify]
   unfold runOnAbort
   have hf : (((env.tys.adts[a]?.bind (·.on_abort)).bind fun n =>
       env.prog.fns.toList.find? (fun d => d.name == n && d.body.isSome)).bind (·.body)) =
@@ -402,21 +401,22 @@ theorem run_onab_push (env : Env) (s : State) (W : List SFrame) (a : AdtId) (fs 
   rfl
 
 /-- A step of an unwinding with the abort list `v :: more` and no child task: the frame of
-the `on abort` function of `v` goes on top, with the argument `v` with no linear id, and the
+the `on abort` function of the struct `v` goes on top, with the argument `v` with no linear id, and the
 stack has the invariant `StackInv0` (U5f.4c). `hC` gives the chain below the new frame for
 each body of `B` that is a leaf, and `hd` the disjoint cells of the frames below. -/
 theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (W : List SFrame) (v : Val) (more : List Val) (after : After) (rest : List SFrame)
     (hfr : s.frames = .unwind W (v :: more) after true [] :: rest)
-    (hv : AbV env v) (htys : env.tys = tys)
+    (hv : AbV env s v) (hnt : ∀ k, v ≠ .task k) (htys : env.tys = tys)
     (hC : ∀ ob, B ob → LeafB env ob →
       Chain env tys B ann s ob [] (.unwind W more after true [] :: rest))
     (hd : List.Pairwise Disj (.unwind W more after true [] :: rest))
     (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) (hnf : NoFresh s) (hO : Others s) :
     Safe (step env) s fun _ s' =>
       ((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ Still s s') ∧ OthersStep s s' := by
-  obtain ⟨a, fs, n, ks, rfl, hfl, hvk, ob, cb, p, hob, he, hlf, hpar, hlin, hz⟩ := hv
+  obtain ⟨a, fs, n, ks, rfl, hfl, hvk, ob, cb, p, hob, he, hlf, hpar, hlin, hz⟩ :=
+    hv.resolve_right fun ⟨k, e, _⟩ => hnt k e
   have hB : B ob := hP.onAb a ks ob ⟨ob, cb, p, hob, he, hlf, hpar, hlin, hz⟩ hob
   have hlen : (parsOf cb).length = 1 := by rw [hpar]; rfl
   unfold Safe
@@ -524,7 +524,7 @@ theorem FramesU.noU {env : Env} {s : State} {W : List SFrame} (h : FramesU env s
   intro w hw
   rcases h.each w hw with ⟨g, rfl, -⟩ | hm
   · rfl
-  · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> rfl
+  · exact hm.noU
 
 /-- `FramesUS` of a suffix. -/
 theorem FramesUS.suffix {env : Env} {s : State} (A : List SFrame) {X : List SFrame}
@@ -575,7 +575,7 @@ theorem chain_of_ctx {env : Env} {tys : Tys} {B : BodyId → Prop}
       UnwKindH env tys B ann s after g fs ∧ Chain env tys B ann s g.body g.henv fs)
     (hbf : BotFits rest) (hnu : NoU rest) {Y R : List SFrame} {af : After}
     (hY : UnwCtx env after rest Y R af) :
-    ∀ {b : BodyId} {W : List SFrame} {ab : List Val}, B b → LeafB env b → AbVs env ab →
+    ∀ {b : BodyId} {W : List SFrame} {ab : List Val}, B b → LeafB env b → AbVs env s ab →
       FramesUS env s (W ++ R) → Chain env tys B ann s b [] (.unwind W ab af true [] :: Y) ∧
         LentIn Y ∧ BotFits Y := by
   induction hY with
@@ -606,11 +606,12 @@ theorem chain_of_ctx {env : Env} {tys : Tys} {B : BodyId → Prop}
       (.inr ⟨g, _, rfl, rfl, hCg, ⟨fs, af, Y, rfl⟩, hC⟩), hLI', hBF'⟩
 
 /-- A step of an unwinding of `UnwInvR` with an abort list that is not empty runs an
-`on abort` function: no UB, and `StackInv0` after it (U5f.4c). The kind of the unwinding
+`on abort` function: no UB, and `StackInv0` after it (U5f.4c). `hkw`: the next value of the
+abort list is not a task handle (stage X3). The kind of the unwinding
 gives the chain below the new frame. -/
 theorem unw_onab (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (after : After) (rest : List SFrame) (hU : UnwInvR env after rest s) (hab : UnwAb s)
+    (after : After) (rest : List SFrame) (hU : UnwInvR env after rest s) (hab : UnwAb s) (hkw : NoWait s)
     (htys : env.tys = tys)
     (hK : UnwKindL env tys B after rest ∨ ∃ g fs, rest = .code g :: fs ∧
       UnwKindH env tys B ann s after g fs ∧ Chain env tys B ann s g.body g.henv fs)
@@ -638,8 +639,7 @@ theorem unw_onab (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases hFU.each w hw with ⟨g, rfl, hg⟩ | hm
       · exact ⟨l, ownCell_of_cellOf ha (fun f e => by cases e; rw [hg.lent_nil]; simp)
           ⟨g, rfl⟩⟩
-      · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;>
-          simp [SFrame.cellOf] at ha
+      · rw [hm.no_cell] at ha; cases ha
     obtain ⟨-, hR2, hfsR⟩ := List.pairwise_append.mp hFU.disj
     have hd : List.Pairwise Disj (.unwind fs more af1 true [] :: Y) := by
       refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_,
@@ -650,7 +650,8 @@ theorem unw_onab (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨w', hw', l3, hl3⟩ := hY.cells y hy l₂ a h₂
       exact hfsR w hw w' hw' l'' l3 a ho hl3
     exact stack_onab_push env tys B ann hP s fs v more af1 Y hfr
-      (habv v (List.mem_cons_self ..)) htys (fun ob hB hlf =>
+      (habv v (List.mem_cons_self ..))
+      (fun k e => (hkw _ _ _ _ _ hfr).2.2 k more (by rw [e])) htys (fun ob hB hlf =>
         (chain_of_ctx hK hbf hnu hY hB hlf (fun x hx => habv x (List.mem_cons_of_mem _ hx))
           hUS).1)
       hd hown hks hFU.nf hO

@@ -407,7 +407,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       (.timeout s1.nextId f.henv :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
     refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term (n := nn) htk hb hblk (by rw [hk]; simp [RegionTerm])
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
-      bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
+      edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
+        .inr ⟨hdb, x, _, by simp, hm, _, hcd, hGb.symm⟩⟩), bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩,
         fun fn' ty' d' bb e hd'' hbb => by

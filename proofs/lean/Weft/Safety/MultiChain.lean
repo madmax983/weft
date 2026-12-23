@@ -147,6 +147,9 @@ theorem chain_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
             | exact absurd hat (flat_not_at hS hg1).1
             | exact absurd hat (flat_not_at hS hg1).2.1
             | exact absurd hat (flat_not_at hS hg1).2.2
+            | exact absurd hat.1 (flat_not_at hS hg1).1
+            | exact absurd hat.1 (flat_not_at hS hg1).2.1
+            | exact absurd hat.1 (flat_not_at hS hg1).2.2
 
 /-! ## The static check of the flat set -/
 

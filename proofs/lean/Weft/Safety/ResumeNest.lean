@@ -444,7 +444,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
     · exact absurd hk' (hnp f ws hfr bd blk hb hblk cap op args dest n' u')
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
-  obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
+  obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
   rw [hblk] at hblk2; cases hblk2
   rw [hi0] at hi02; cases hi02
@@ -735,7 +735,11 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact ⟨cb, by rw [← hhb]; exact hok.body, hroH⟩
       · obtain ⟨cbb, hcbb, -⟩ := hcls _ hop
         exact ⟨cbb, hcbb, hroC _ hop cbb hcbb⟩
-    refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, ?_, bd, blk, c0, i0, #[arg], l, n, cb',
+    refine ⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, ?_,
+      edge_of (bd := bd) (blk := blk) (hf1b ▸ hb) (by rw [← hf1]; exact hblk) (by
+        rw [hterm]; exact .inr (.inr (.inr (.inl
+        ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
+          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))), bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
       .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,

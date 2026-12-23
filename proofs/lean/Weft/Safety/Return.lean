@@ -256,6 +256,9 @@ theorem capture_endState (s : State) (xs : List Addr) :
     (endState s xs).capture = s.capture := by
   rw [endState_eq]
 
+theorem tasks_endState (s : State) (xs : List Addr) : (endState s xs).tasks = s.tasks := by
+  rw [endState_eq]
+
 theorem lins_endState (s : State) (xs : List Addr) : (endState s xs).lins = s.lins := by
   rw [endState_eq]
 

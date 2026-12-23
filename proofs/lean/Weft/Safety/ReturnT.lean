@@ -216,7 +216,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   -- The caller.
-  obtain ⟨⟨hvg, hBg, hwog, htkg, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨⟨hvg, hBg, hwog, htkg, -, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩, hcr⟩ := hc
   rw [he] at hb; cases hb
   obtain ⟨hug, hul, hn1, hn2, hedge⟩ := wterm_facts hwt
@@ -853,8 +853,8 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hcb x (hcs (.code g) (List.mem_cons_self ..) kl x hx))]
     exact h3
   have hstdy : Steady s s' :=
-    ⟨⟨s.scopes, [], [], by rw [hview]; simp [schedView, tmDels, tmKeep_nil, filter_all_true], .refl _⟩,
-      hflow⟩
+    .mk' (sc := s.scopes) (ids := []) (xs := [])
+      (by rw [hview]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) hflow
   suffices h0 : StackInv0 env tys B ann s' from
     ⟨⟨h0, hstdy, hcmD⟩, hOS, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,

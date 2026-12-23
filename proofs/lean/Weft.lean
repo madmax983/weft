@@ -74,6 +74,7 @@ import Weft.Safety.ResumeMulti
 import Weft.Safety.ResumeNest
 import Weft.Safety.Switch
 import Weft.Safety.Perform
+import Weft.Safety.ScopeFail
 import Weft.Safety.Sleep
 import Weft.Safety.SleepFresh
 import Weft.Safety.Timeout
