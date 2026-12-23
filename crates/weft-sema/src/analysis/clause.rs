@@ -1774,8 +1774,10 @@ pub fn multi_twice(p: &Program, h: HandlerId) -> bool {
 }
 
 /// True if terminator `t` runs a clause of handler `h` that can resume more
-/// than once: the handler can ([`multi_twice`]), and for a perform, the
-/// clause of its operation can ([`resumes_twice`]). The clause of a `once`
+/// than once.
+///
+/// The handler can ([`multi_twice`]), and for a perform, the clause of its
+/// operation can ([`resumes_twice`]). The clause of a `once`
 /// operation has a `once` continuation: it resumes the perform at most
 /// once, also if another clause of the handler can resume more than once
 /// (`performs_once_at`). A node that is not a perform (a call, a run of a
