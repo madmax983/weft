@@ -2239,7 +2239,8 @@ theorem sched_after_end {env : Env} {tys : Tys} {B : BodyId → Prop}
       .inl (rootOf_tasks rfl (fun k => (e3.tf k).symm)), fun k => (e3.sc k).symm, rfl,
       (by show D.sims.size = s3.sims.size; exact e3.simsz.symm)⟩
   have h0 : SchedN0 env tys B ann S :=
-    sched_done0 h (by simp [S, e3.frames, hDf]) hev r hDt hOK
+    sched_done0 h (by simp [S, e3.frames, hDf]) hev r hDt
+      (fun w hw hw' => hOK w hw (by rw [← eS.taskFrames]; exact hw'))
       ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, ⟨hbg.2.2.2.2.1.1, hbg.2.2.2.2.1.2.1,
         hbg.2.2.2.2.1.2.2.1, hbg.2.2.2.2.1.2.2.2.trans (TasksKeep.of_map eS.tsc).old⟩,
         by rw [eS.simsz]; exact hbg.2.2.2.2.2⟩ (eS.own hown)

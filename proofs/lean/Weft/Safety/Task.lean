@@ -561,13 +561,14 @@ theorem Ended.solo {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') (hs 
 `s2` after the pop. -/
 theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 s' ∧ EndEq s2 s')
     (hOK : OthersKept s s2) (hbg : BgKeep s s2) (hown : OwnInv s2)
-    (hks : s2.kept.size ≤ s2.heap.size) (hnf : NoFresh s2) :
+    (hks : s2.kept.size ≤ s2.heap.size) (hnf : NoFresh s2)
+    (htf : ∀ w ∈ taskFrames s, w ∈ taskFrames s2) :
     EndKeep s s' := by
   obtain ⟨hE, hh, hk, hcp, hli, hct, hn⟩ := hE
   obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
-  refine ⟨fun w hw l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_, ?_⟩, ?_, ?_,
+  refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_, ?_⟩, ?_, ?_,
     fun k r h => hnf k r (by rw [← hct]; exact h)⟩
-  · obtain ⟨h1, h2, h3⟩ := hOK w hw l a ha
+  · obtain ⟨h1, h2, h3⟩ := hOK w hw (htf w hw) l a ha
     refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e⟩
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · obtain ⟨h1, h2⟩ := hbg.1 a ha
@@ -818,7 +819,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact hcb x (hcsR w hw l' x hl') y hy hm
       · obtain ⟨w, hw, l', hl'⟩ := frR _ hy'
         exact (hnfR w hw l' y hl').1 hy
-  have hOK : OthersKept s s2 := fun w hw l' x hx => by
+  have hOK : OthersKept s s2 := fun w hw _ l' x hx => by
     obtain ⟨h1, h2⟩ := hnfR w hw l' x hx
     exact ⟨keeps_of_eq (hPh x h1 h2 (hcb x (hcsR w hw l' x hx))), by rw [hPk],
       linKeepAt_of_eq hPl⟩
@@ -842,6 +843,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hw' : w = .ok v := hw
   exact ⟨⟨w, D, s3, by rw [hw']; exact hfits, h1, h3.trans he2, by rw [h4, ht2, hc2], h5, h6⟩,
     endKeep_of_eq (Q := (· = TaskRes.ok v)) ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩ hOK hbg hownP (by rw [hPk, hPs]; exact hinv.ksz)
+      (htf := fun _ h => htP ▸ h)
       fun k r h => hnf k r (by rw [← hPct]; exact h)⟩
 
 /-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
@@ -851,7 +853,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     (ht : s.tasks[s.cur]? = some t) (hsc : t.scope = none) (hnb : NoBlocked s)
     (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) (hnf : NoFresh s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
-  have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
+  have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
     ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _,
       Nat.le_refl _, rfl⟩
@@ -878,7 +880,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     ⟨r, doneState s0 r, s3, .inl ⟨t, ht, hsc⟩, rfl, rfl, rfl, hW, rfl⟩
   have e2 := hW.eq
   refine safe_modify _ _ _ ⟨hE', endKeep_of_eq (s2 := s) ⟨hE', e2.heap, e2.kept, e2.capture,
-    e2.lins, e2.conts, e2.nextId⟩ hOK hbg hown hks hnf⟩
+    e2.lins, e2.conts, e2.nextId⟩ hOK hbg hown hks hnf (fun _ h => h)⟩
 
 /-- The step from `s` to `s'` blocked the task at a call of `sleep` (M10 part 1): the
 state `W` before the block has the stack `SleepInv`, or `SleepF` in a clause whose

@@ -1261,7 +1261,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       SFrame.code g :: fs')), w ∈ s.frames ++ contFrames s := fun w hw => by
     rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
   have hOS : OthersStep s R := by
-    refine ⟨fun w hw l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
+    refine ⟨fun w hw _ l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
       hcdR, hscR, hszR, templFrames_push hRc' rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl⟩

@@ -2487,10 +2487,11 @@ def Others (s : State) : Prop :=
   ∀ w ∈ taskFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
     a < s.heap.size ∧ ∀ w' ∈ s.frames ++ contFrames s, ∀ l' : LocalId, w'.cellOf l' ≠ some a
 
-/-- The cells of the other tasks keep their values, their `kept` flags and their live
-linear ids. -/
+/-- The cells of the frames of the other tasks and of the templates that are still
+there after the step keep their values, their `kept` flags and their live linear ids. A
+template that the step drops (stage MM, the end of a clause) can lose its cells. -/
 def OthersKept (s s' : State) : Prop :=
-  ∀ w ∈ taskFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+  ∀ w ∈ taskFrames s, w ∈ taskFrames s' → ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
     Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false ∧ LinKeepAt s s' a
 
 /-- Each cell of a frame of the stack or of a continuation after the step is a cell of
@@ -2524,7 +2525,8 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   have e := hbg.2.2.2.2.2.2
   refine ⟨?_, by unfold TemplDrop; rw [e]; exact h.2⟩
   rw [e]
-  exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw) l a hl).1
+  exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw)
+    (List.mem_append_right _ (e ▸ hw)) l a hl).1
 
 /-- The program has a `multi` operation (stage MM). -/
 def HasMulti (env : Env) : Prop :=
@@ -2773,7 +2775,7 @@ theorem markFrom_mark {s s' : State} {f g G : Frame} {ws : List SFrame} {id : Na
 
 theorem othersKept_of_eq {s s' : State} (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (hl : s'.lins = s.lins) : OthersKept s s' :=
-  fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk], linKeepAt_of_eq hl⟩
+  fun _ _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk], linKeepAt_of_eq hl⟩
 
 theorem cellsFrom_refl (s : State) : CellsFrom s s :=
   fun w hw l _ ha => .inl ⟨w, hw, l, ha⟩
@@ -2797,7 +2799,7 @@ theorem Others.step' {s s' : State} (h : Others s) (hk : OthersKept s s') (hs : 
   rw [ht] at hw
   obtain ⟨hlt, hno⟩ := h w hw l a ha
   have hlt' : a < s'.heap.size := by
-    rcases (hk w hw l a ha).1 with e | ⟨-, -, w', -, -, e, -, -⟩
+    rcases (hk w hw (by rw [ht]; exact hw) l a ha).1 with e | ⟨-, -, w', -, -, e, -, -⟩
     · obtain ⟨x, hx⟩ : ∃ x, s.heap[a]? = some x := ⟨_, Array.getElem?_eq_getElem hlt⟩
       rw [hx] at e
       exact lt_of_getElem? e
@@ -2864,7 +2866,7 @@ theorem othersKept_of_footP {s s1 s' : State} {f : Frame} {ws : List SFrame} {O 
     (hold : ∀ a : Addr, a < s1.heap.size → (∃ w ∈ taskFrames s, ∃ l, w.cellOf l = some a) →
       s'.heap[a]? = s1.heap[a]? ∧ s'.kept.getD a false = s1.kept.getD a false)
     (hl : s'.lins = s1.lins) : OthersKept s s' := by
-  intro w hw l a ha
+  intro w hw _ l a ha
   obtain ⟨hlt, hno⟩ := hO w hw l a ha
   have hnf : ∀ l' : LocalId, f.cells[l']? ≠ some (some a) := fun l' hl' =>
     hno (.code f) (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) l'
@@ -4896,7 +4898,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hfr]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templ⟩, hmf⟩
+    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templ⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -5035,7 +5037,7 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hGh : G.henv = (hd'.effect, s.nextId) :: f.henv := by rw [← hG]; rfl
   have hRn : R.nextId = s.nextId + 1 := by rw [← hR]; simp [handleState, allocState]
   have hOS : OthersStep s R := by
-    refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_, bgKeep_of_calm (fun a hca => by
+    refine ⟨fun w hw _ l' a ha => ?_, fun w hw l' a ha => ?_, bgKeep_of_calm (fun a hca => by
       obtain ⟨e1, -, e3⟩ := h4 a (lt_of_capture hinv.own hca)
       exact ⟨keeps_of_eq e1, by rw [e3]; exact hca⟩) hcalm,
       markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcalm.conts.frames hcalm.expired⟩
@@ -5232,7 +5234,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsteady : Steady s R :=
     .of_sc _ hRv (.push _ _ ⟨rfl, rfl⟩) (.inl hRf)
   have hOS : OthersStep s R := by
-    refine ⟨fun w hw l' a ha => ?_, fun w hw l' a ha => ?_,
+    refine ⟨fun w hw _ l' a ha => ?_, fun w hw l' a ha => ?_,
       ⟨hcapk, by rw [hRc]; exact Nat.le_refl _, by rw [hRn]; exact Nat.le_refl _,
         fun _ h => h.keep hcs, hsco, Nat.le_of_eq (by rw [hRz]), templFrames_of_conts hRc⟩,
       markFrom_push3 hfr h2 ⟨rfl, rfl, rfl⟩ hcs.frames (congrArg (fun v => v.2.2.2.2.2.2.2.2) hRv)⟩

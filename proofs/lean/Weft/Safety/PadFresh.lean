@@ -238,7 +238,7 @@ theorem unwTP_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun v hv => by cases hv), .inr rfl, rfl⟩, hF3⟩
   unfold Safe
   rw [hrun]
-  refine ⟨⟨?_, Still.d ⟨rfl, rfl⟩⟩, fun w hw l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
+  refine ⟨⟨?_, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
       templFrames_inlK hk hst⟩, ?_⟩
@@ -395,7 +395,8 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hreal]
   refine ⟨⟨⟨chainOf G p, W1, rest, h, k, r, hS1f, hkS, hst,
     ⟨bd, pblk, st, kl, a, hb, hpb, hst0, hkd, hcl, by rw [← hS1]; exact hva, hne⟩, hpost.1⟩,
-    hpost.2.1⟩, fun w hw => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw),
+    hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
+      (by rw [taskFrames_inlK hkS hst]; exact hw'),
     ⟨hpost.2.2.2.2.1, by rw [← hS1]; exact Nat.le_refl _,
       by rw [← hS1]; exact Nat.le_refl _, fun j hj => by rw [← hS1]; exact hj,
       ScopesKeep.of_view (by rw [← hS1]; rfl), by rw [← hS1]; exact Nat.le_refl _,

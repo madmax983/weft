@@ -1718,7 +1718,7 @@ theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
 /-- A step of an unwinding keeps the cells of the other tasks. -/
 theorem RestKeep.others {rest : List SFrame} {s s' : State} (h : RestKeep rest s s') :
     OthersKept s s' :=
-  fun w hw l a ha => ⟨keeps_of_eq (h.2.2.2.2.2.2.2.2 w hw l a ha), by rw [h.2.2.1],
+  fun w hw _ l a ha => ⟨keeps_of_eq (h.2.2.2.2.2.2.2.2 w hw l a ha), by rw [h.2.2.1],
     h.2.2.2.2.1.2 w (List.mem_append_right _ hw) l a ha⟩
 
 /-- A step that keeps the frames `rest` keeps the background facts of the stacks of the

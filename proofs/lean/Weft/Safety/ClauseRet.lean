@@ -461,7 +461,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [← hs']; show (endState _ _).expired = _; rw [endState_eq]; rfl
       rw [e]; exact hx
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
+    refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
       fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz,
         templFrames_dropConts hk hrst hs'c⟩, hmf⟩
     rotate_right
@@ -569,7 +569,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
       subst e; rw [hown.capC _ hcb0] at hx; cases hx
     exact ⟨keeps_of_eq (hsh x hxb), by rw [hcapt]; exact hx⟩
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
+    refine ⟨fun w hw _ y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
       linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_, bgKeep_of_calmP hkc hcm,
       markFrom_top hfr hxs hcm.conts.frames hcm.expired⟩
     · exact (hO w hw y x hy).2 (.code g) hgs l ((cellOf_code g l x).mpr (e ▸ hbc))

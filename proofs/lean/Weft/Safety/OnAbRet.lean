@@ -277,7 +277,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hUS.lentIn
   -- The facts for the other tasks.
   have hOS : OthersStep s P := by
-    refine ⟨fun w hw l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
+    refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
       by rw [hPk], linKeepAt_of_eq hPl⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
         fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templFrames_of_conts hPct⟩, ?_⟩
@@ -479,7 +479,7 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact absurd (hlt w hw l₂ x h₂) (Nat.not_lt.mpr hge)
   · exact views_entry (by rw [← htys]; simp [hz]) (fun j hj => absurd hj (by simp))
       (fun x hx => by simp at hx) (fun j hj => absurd hj (by simp))
-  refine ⟨fun w hw l x hx => ?_, fun w hw l x hx => ?_, bgKeep_of_calm hcapk hcalm, ?_⟩
+  refine ⟨fun w hw _ l x hx => ?_, fun w hw l x hx => ?_, bgKeep_of_calm hcapk hcalm, ?_⟩
   · obtain ⟨hlt', -⟩ := hO w hw l x hx
     exact ⟨keeps_of_eq (hold x hlt').1, (hold x hlt').2.1, linKeepAt_of_eq hlins⟩
   · rw [hSf, hcalm.conts.frames] at hw

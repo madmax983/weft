@@ -273,6 +273,26 @@ theorem sw_mem_task {s : State} {i : Nat} (hi : i ≠ s.cur) {w : SFrame}
   | none => rw [ht] at hw; cases hw
   | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht (mem_flatU_self hw)
 
+/-- A frame of the stack of task `i`, or of an unwinding in it, is a frame of another
+task. -/
+theorem sw_flat_task {s : State} {i : Nat} (hi : i ≠ s.cur) {w : SFrame}
+    (hw : w ∈ flatU (swState s i).frames) : w ∈ taskFrames s := by
+  rw [swState_frames _ hi] at hw
+  cases ht : s.tasks[i]? with
+  | none => rw [ht] at hw; cases hw
+  | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
+
+/-- A step that keeps the frames of task `i`, which does not run, keeps the cells of the
+frames of task `i` (`OthersKept`). -/
+theorem OthersKept.sw {s s' : State} {i : Nat} (hOK : OthersKept s s') (hi : i ≠ s.cur)
+    (hi' : i ≠ s'.cur) (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames)) :
+    ∀ w ∈ flatU (swState s i).frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false ∧ LinKeepAt s s' a := by
+  intro w hw l a ha
+  have hfr : (swState s' i).frames = (swState s i).frames := by
+    rw [swState_frames _ hi', swState_frames _ hi, htk]
+  exact hOK w (sw_flat_task hi hw) (sw_flat_task hi' (by rw [hfr]; exact hw)) l a ha
+
 /-- The frame rule for a stack (M10 part 2): a stack with `StackInv0` and the strong
 `PreMove` keeps `StackInv0` in a state with the same frames where its cells keep their
 values (`hK`), and the rest of the state keeps the facts of `BgKeep`. -/
@@ -329,7 +349,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
   refine stackInv0_keep h hpm hfr
-    (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
+    (fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))

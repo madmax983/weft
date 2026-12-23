@@ -102,7 +102,7 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
   sleepInv0_keep h hfr
-    (fun w hw l a ha => hOK w (sw_mem_task hi hw) l a ha) hbg.1
+    (fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact sleepInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
@@ -205,12 +205,8 @@ theorem unwTS_sw {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {i
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
   refine h.keep hfr (fun w hw l a ha => ?_) hbg.2.1
-  have hm : w ∈ taskFrames s := by
-    rw [swState_frames _ hi] at hw
-    cases ht : s.tasks[i]? with
-    | none => rw [ht] at hw; cases hw
-    | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
-  exact ⟨(hOK w hm l a ha).1, (hOK w hm l a ha).2.2⟩
+  have hk := hOK.sw hi hi' htk w hw l a ha
+  exact ⟨hk.1, hk.2.2⟩
 
 /-! ## A task preempted in the unwinding of `UnwTH` (U5e) -/
 
@@ -340,12 +336,12 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
       Keeps (atG (swState s i) g fs) (atG (swState s' i) g fs) a ∧
         (atG (swState s' i) g fs).kept.getD a false = (atG (swState s i) g fs).kept.getD a false ∧
         LinKeepAt (atG (swState s i) g fs) (atG (swState s' i) g fs) a :=
-    fun w hw l a ha => hOK w (hflat w (mem_flatU_self (hrs w hw))) l a ha
+    fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self (hrs w hw)) l a ha
   have hro : RootOf (atG (swState s' i) g fs) = RootOf (atG (swState s i) g fs) := by
     show RootOf (swState s' i) = RootOf (swState s i)
     rw [rootOf_sw, rootOf_sw, hfr]
-  refine ⟨g, fs, b, hU.keep hfr (fun w hw l a ha => ⟨(hOK w (hflat w hw) l a ha).1,
-      (hOK w (hflat w hw) l a ha).2.2⟩) hbg.2.1,
+  refine ⟨g, fs, b, hU.keep hfr (fun w hw l a ha => ⟨(hOK.sw hi hi' htk w hw l a ha).1,
+      (hOK.sw hi hi' htk w hw l a ha).2.2⟩) hbg.2.1,
     waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
       (hbg.2.2.2.2.1.sw i),
