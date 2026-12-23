@@ -3345,6 +3345,9 @@ flowchart LR
     M -. "reference semantics for compiler differential tests" .-> N
     N --> G["Phase 3: GC tier"]
     M --> E["Later: M-ELAB (lowering), Rust interop boundary"]
+    P --> V["Track V: verification for users (proposed, ADR 0021)"]
+    M --> V
+    V -. "contract design before the IR is fixed" .-> N
 ```
 
 - M0 to M2 start now, next to Track P (Mark, 2026-12-05). They touch no Rust code
