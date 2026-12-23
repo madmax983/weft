@@ -3,6 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use proptest::prelude::*;
+
+#[path = "common/read_back.rs"]
+mod read_back;
 use weft_check::{bridge, check, check_counted, evidence, Cause};
 use weft_facts::{
     CapId, FnFacts, HandlerId, HandlerInfo, NodeId, PlaceId, RootKind, Span, Step, StepKind,
@@ -522,6 +525,14 @@ proptest! {
     #[test]
     fn checker_agrees_with_spec(s in shape()) {
         agrees(&build(&s))?;
+    }
+
+    /// The Datalog text of the random facts reads back into their tables
+    /// (trusted-base item T4, `common/read_back.rs`).
+    #[test]
+    fn the_text_of_the_facts_reads_back_into_the_tables(s in shape()) {
+        let d = read_back::differences(&build(&s));
+        prop_assert!(d.is_empty(), "{}", d.join("\n"));
     }
 
     #[test]
