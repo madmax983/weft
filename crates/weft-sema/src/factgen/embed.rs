@@ -2040,6 +2040,11 @@ pub struct Mirrored {
     /// The home of each mirror variable (`weft_verified::ir_held`): the
     /// root whose storage holds its value, or `None` (`mirror_homes`).
     pub homes: Vec<Option<usize>>,
+    /// The mirror variable and the home of each variable of the facts
+    /// with a mirror variable: the input of `mirror_homes`. The
+    /// certificate (`weft_verified::cert::borrowing_cert`) computes the
+    /// homes again from these pairs.
+    pub pairs: HomePairs,
     /// The `rc` table of the mirror (B1rc): the group roots, the handles
     /// and the borrows through a handle (`rc_table`). Empty when the body
     /// is not in the fragment.
@@ -2050,6 +2055,10 @@ pub struct Mirrored {
     /// fragment.
     pub keys: Vec<Option<NodeKey>>,
 }
+
+/// The mirror variable and the home of each variable of the facts with a
+/// mirror variable ([`Mirrored::pairs`]).
+type HomePairs = Vec<(usize, Option<usize>)>;
 
 /// The nodes of a mirror that borrow through an `Rc` handle, each with the
 /// root of the handle.
@@ -3135,7 +3144,7 @@ pub fn mirrors(
             }
             other => other,
         };
-        let (mirror, vars, landings, homes, rc) = match mirror {
+        let (mirror, vars, landings, (homes, pairs), rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &dead, &vars, &mut m);
                 if inert_gens(f, gen, &succs, &nodes, &landings) {
@@ -3143,7 +3152,7 @@ pub fn mirrors(
                         Err("an edge into the body from nodes that invalidate its references"),
                         VarMap::new(),
                         Vec::new(),
-                        Vec::new(),
+                        (Vec::new(), Vec::new()),
                         no_rc(),
                     )
                 } else {
@@ -3152,12 +3161,19 @@ pub fn mirrors(
                     (Ok(m), vars, landings, homes, rc)
                 }
             }
-            Err(why) => (Err(why), VarMap::new(), Vec::new(), Vec::new(), no_rc()),
+            Err(why) => (
+                Err(why),
+                VarMap::new(),
+                Vec::new(),
+                (Vec::new(), Vec::new()),
+                no_rc(),
+            ),
         };
         let mut one = Mirrored {
             vars,
             landings,
             homes,
+            pairs,
             rc,
             body: b,
             nodes: nodes
@@ -3186,6 +3202,7 @@ pub fn mirrors(
                     vars: VarMap::new(),
                     landings: Vec::new(),
                     homes: Vec::new(),
+                    pairs: Vec::new(),
                     rc: no_rc(),
                     body: one.body,
                     nodes: one.nodes,
@@ -3453,16 +3470,20 @@ fn homes_of(c: &Component, locals: &BTreeMap<VarId, (BodyId, LocalId)>) -> BTree
 ///   stands for the value in the slot at the start: its home is the root
 ///   of the groups of the source of each load of it.
 /// - Each other variable has no home.
+///
+/// Gives the homes and the pairs.
 fn mirror_homes(
     m: &EmbedBody,
     vars: &VarMap,
     fact_homes: &BTreeMap<VarId, usize>,
-) -> Vec<Option<usize>> {
+) -> (Vec<Option<usize>>, HomePairs) {
     let pairs: Vec<(usize, Option<usize>)> = vars
         .iter()
         .map(|(v, &mv)| (mv, fact_homes.get(v).copied()))
         .collect();
-    weft_verified::ir_held::mirror_homes(m, &pairs).unwrap_or_else(|| vec![None; m.groups.len()])
+    let homes = weft_verified::ir_held::mirror_homes(m, &pairs)
+        .unwrap_or_else(|| vec![None; m.groups.len()]);
+    (homes, pairs)
 }
 
 /// True if a node outside the body that reaches the body (an inert node of
@@ -4854,6 +4875,19 @@ fn one_body_with(
                 .unwrap_or_default()
                 .into_iter()
                 .partition(|&i| is_clo(i));
+            // The `Ret` node of a call whose callee runs a closure body that
+            // gives a captured closure value `c` a new value (`x = y` in
+            // the body): the facts use the old value of `c` and rebind `c`
+            // there. No code runs at the `Ret` node, so its instruction
+            // does not read `c`: the node ends `c` (the use stays in the
+            // facts of the node). A node of the body that reads `c` after
+            // it is an `Unbound` error: the mirror does not know the new
+            // value.
+            let clos_used: Vec<usize> = if key.is_some_and(|k| k.phase == Phase::Ret) {
+                clos_used.into_iter().filter(|c| !k.contains(c)).collect()
+            } else {
+                clos_used
+            };
             let ms = muts.get(n).map_or(&[][..], Vec::as_slice);
             let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);
             let mut args = Vec::new();

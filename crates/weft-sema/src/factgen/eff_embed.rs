@@ -12,7 +12,8 @@
 //!   local `handle` with a `multi` operation (a copy of the frames of its
 //!   handled body only; `proofs/effects/src/mixed.rs`);
 //! - the block of the body. Its capabilities are `A` if a node of the body
-//!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`). A
+//!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`,
+//!   with no `perform` of a `once` operation: `once_performs`). A
 //!   clause body has the mode of its continuation: `fail` for a clause of
 //!   `Fail.fail`, else the `once` flag of the continuation variable. The
 //!   check rejects a clause of `fail` that resumes, as the type pass does
@@ -260,7 +261,7 @@ pub fn eff_mirrors(
         kont_makes,
         dead,
     };
-    let ix = Index::new(f);
+    let ix = Index::new(f, &once_performs(p, tys, c, &cfg.keys));
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
         let nodes = members.get(i).cloned().unwrap_or_default();
@@ -646,6 +647,69 @@ fn stops(p: &weft_ir::Program, c: &Component) -> Vec<bool> {
     out
 }
 
+/// For each node of component `c`: the node is the `Main` node of a
+/// `perform` of a `once` operation.
+///
+/// A `once` operation gives its clause a `once` continuation, so the clause
+/// resumes the node at most once: the node does not copy the frame, also
+/// when another clause of the handler can resume more than once
+/// (`clause_multi`). The `multi_at` rule of the spec reads only the
+/// capability, so it is true at such a node. The mirror is more precise
+/// there. A node of a call keeps the rule of the spec: the callee can
+/// perform each operation.
+fn once_performs(
+    p: &weft_ir::Program,
+    tys: &weft_ir::TyTable,
+    c: &Component,
+    keys: &[Option<NodeKey>],
+) -> Vec<bool> {
+    let f = &c.facts;
+    let effect_of_cap = |cap: weft_facts::CapId| {
+        c.emitted
+            .handler_caps
+            .iter()
+            .find(|&&(_, x)| x == cap)
+            .and_then(|&(h, _)| p.handlers.get(h.index()))
+            .map(|d| d.effect)
+    };
+    keys.iter()
+        .enumerate()
+        .map(|(n, key)| {
+            let Some(k) = key.filter(|k| {
+                k.phase == Phase::Main && k.at == super::nodes::TERM && k.dest == NORMAL
+            }) else {
+                return false;
+            };
+            let term = p
+                .bodies
+                .get(k.body.index())
+                .and_then(|b| b.blocks.get(k.block.index()))
+                .map(|blk| &blk.term.kind);
+            let Some(weft_ir::TermKind::Perform { cap, op, .. }) = term else {
+                return false;
+            };
+            // The effect of the operation: of the row, or of the handler of
+            // each capability of the node. With no effect, the rule of the
+            // spec stays.
+            let effs: Vec<Option<weft_ir::EffectId>> = match cap {
+                weft_ir::CapOperand::Row(e) => vec![Some(*e)],
+                weft_ir::CapOperand::Local(_) => f
+                    .performs_at
+                    .iter()
+                    .filter(|&&(m, _)| m.index() == n)
+                    .map(|&(_, cap)| effect_of_cap(cap))
+                    .collect(),
+            };
+            !effs.is_empty()
+                && effs.iter().all(|e| {
+                    e.and_then(|e| tys.effects().get(e.index()))
+                        .and_then(|d| d.ops.get(op.index()))
+                        .is_some_and(|o| !o.multi)
+                })
+        })
+        .collect()
+}
+
 /// The facts of a component by node and by variable.
 struct Index {
     /// For each node: the variables that it rebinds.
@@ -687,7 +751,8 @@ struct Index {
 }
 
 impl Index {
-    fn new(f: &FnFacts) -> Self {
+    /// `once_perform`: the nodes of [`once_performs`].
+    fn new(f: &FnFacts, once_perform: &[bool]) -> Self {
         let n = f.nodes.len();
         let rows = |r: &[(VarId, NodeId)]| {
             let mut out = vec![Vec::new(); n];
@@ -707,7 +772,8 @@ impl Index {
             }
             out
         };
-        // `multi_at` of the spec: the input facts and its three rules.
+        // `multi_at` of the spec: the input facts and its three rules, with
+        // no `perform` of a `once` operation ([`once_performs`]).
         let clause_multi = |c| f.clause_multi.contains(&c);
         let body_multi = |c| f.body_multi.contains(&c);
         let multi = flags(
@@ -718,7 +784,7 @@ impl Index {
                 .chain(
                     f.performs_at
                         .iter()
-                        .filter(|&&(_, c)| clause_multi(c))
+                        .filter(|&&(p, c)| clause_multi(c) && !flag(once_perform, p.index()))
                         .map(|&(p, _)| p),
                 )
                 .chain(
