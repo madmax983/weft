@@ -3579,6 +3579,41 @@ Gap 1 is closed: `FrameInv.flatv` says that each cell of a local of a flat shape
 a value with no address (`FlatV`). `flatv_storeCell` and `flatv_keep` give it after a
 store and after a step that keeps the cells. The change touched 16 files.
 
+#### As built (MM-e4, the end of a clause with a template, 2026-12-23)
+
+The end of a clause drops the record and its template in two paths, and both are
+general now:
+
+- The unwind of the clause mark (`unw_stepA`, `run_unwindFrame_clauseT`).
+- The `Return` of the clause frame through the mark (`ReturnT.lean`:
+  `deliver_clauseT`, `return_dropT`, `stack_returnT`). `stack_step_eq` takes this path
+  for `AtClauseRet`. The proof is a copy of `stack_return` with the state `T` after the
+  drop. `T` has the heap of the state after the pop, but the cells of the template can
+  be free.
+
+The relaxed contracts: `OthersKept` and `RestKeep` keep only the frames of the other
+tasks and the templates that stay. `ContsSameD` allows a record that becomes dropped
+with no frames. `BgKeepS` allows the templates to become a sublist. `ClauseDone` only
+says that the record is not fresh. `TemplFacts` gives the facts that a drop needs: the
+copy shape, the values with no address, and the templates have no cell in common with
+each other and with the other tasks.
+
+#### Design of MM-e4b (the `resume` of a `multi` record)
+
+1. `TemplO s k h` in the clause case of `Chain`: if record `k` holds a template, it is
+   `.code f0 :: (Q ++ [.handle i c h])`, with `h` the handlers of the frame above the
+   mark. It reads only the record, so `ContsSameD` keeps it. A later `resume` needs it
+   for `MarkOk` of the copied mark.
+2. A fourth part of `TemplsOk`: each template has the facts of the parked frames
+   (`Parked` for `f0` and the chain of `Q` up to the mark) in a virtual state whose
+   frames are the template. `OthersKept`, `BgKeep` and `OwnInv` keep it.
+3. `stack_resume_multi`: the first `resume` of a fresh `multi` record. It takes the
+   facts of the parked frames and of the clause frame, not all of `FreshInv`. The copy
+   gets `FrameInv` from `FrameInv.copy` and its chain from `chain_ins`.
+4. A later `resume`: the run is the same as the run from the state where the record is
+   fresh again, so it uses step 3 with the facts of step 2.
+5. Remove the first-cut `templFrames s = []` from `TemplDrop`.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
