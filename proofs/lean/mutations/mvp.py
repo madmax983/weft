@@ -1,19 +1,19 @@
-# DESC: a clause can call `sleep` in a program that spawns (`True` for `NoSpawnE env` in `SleepPre`, `true` in `sleepPreB`): another task can run while the continuation is fresh, and the scheduler keeps a sleeper with a fresh continuation only when it is the one task (`OneTask`, `FreshSl`).
+# DESC: a clause can call `sleep` in a program that spawns (`True` for `NoSpawnE env` in `NoKidsE`, `true` in `noKidsEB`): another task can run while the continuation is fresh, and the scheduler keeps a sleeper with a fresh continuation only when it is the one task (`OneTask`, `FreshSl`). The first proof that fails is `NoKidsE.noScopes`.
 # EXPECT: error: build failed
 import sys, pathlib
-root = pathlib.Path(sys.argv[1])
-p = root / "Weft/Safety/Stack.lean"
-s = p.read_text()
-old = '    b < nn ∧ P nn ∧ NoSpawnE env'
-assert s.count(old) == 1
-s = s.replace(old, '    b < nn ∧ P nn ∧ True')
-p.write_text(s)
-p = root / "Weft/Safety/ProgCheck.lean"
-s = p.read_text()
-old = '    noSpawnEB env &&'
-assert s.count(old) == 1
-s = s.replace(old, '    true &&')
-old = '      sleepB_sound h.2 hd h.1, hlt, hP, noSpawnEB_sound hns⟩'
-assert s.count(old) == 1
-s = s.replace(old, '      sleepB_sound h.2 hd h.1, hlt, hP, trivial⟩')
-p.write_text(s)
+root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
+for name, old, new in [
+    ('Stack.lean',
+     '  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoScopeTerm bd\n',
+     '  True ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoScopeTerm bd\n'),
+    ('ProgCheck.lean',
+     'noSpawnEB env && env.prog.bodies.all noScopeB',
+     'true && env.prog.bodies.all noScopeB'),
+    ('ProgCheck.lean',
+     '  refine ⟨noSpawnEB_sound h.1, fun b bd hb => ?_⟩\n',
+     '  refine ⟨trivial, fun b bd hb => ?_⟩\n'),
+]:
+    p = root / name
+    s = p.read_text()
+    assert s.count(old) == 1, old
+    p.write_text(s.replace(old, new))
