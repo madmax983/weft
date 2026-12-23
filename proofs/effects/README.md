@@ -5,7 +5,7 @@ A formal model of Weft's algebraic effects (lexical handlers, capability passing
 [Verus](https://github.com/verus-lang/verus) proof that the effect checker is sound.
 
 ```
-verification results:: 262 verified, 0 errors     (~20 s)
+verification results:: 268 verified, 0 errors     (~20 s)
 ```
 
 No `assume`, `admit`, `external_body` or extra axioms. Every theorem quantifies over
@@ -447,7 +447,7 @@ cargo xtask verus-mutations effects call   # one mutation
 
 L4 removed the rows `j2` and `j4` with `kmay`.
 
-The source in this directory has no mutation. It verifies with 262 verified, 0 errors.
+The source in this directory has no mutation. It verifies with 268 verified, 0 errors.
 
 ## Rules that the Weft checker must mirror
 
