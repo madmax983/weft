@@ -405,7 +405,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsz : s.sims.size ≤ T.sims.size := Nat.le_trans hcs.simsLe hTz
   have hChain : Chain env tys B ann T G.body G.henv
       (.timeout s1.nextId f.henv :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
-    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
+    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
+        .inr ⟨hdb, x, _, by simp, hm, _, hcd, hGb.symm⟩⟩), bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩⟩, rfl, hch,
       hGb ▸ hen.body, hro, hinvW⟩,

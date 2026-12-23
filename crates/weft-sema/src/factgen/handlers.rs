@@ -358,13 +358,26 @@ fn ids(em: &mut Em<'_>, h: HandlerId) -> (weft_facts::HandlerId, CapId) {
     );
     let hid = weft_facts::HandlerId(u32::try_from(em.facts.handlers.len()).unwrap_or(u32::MAX));
     em.facts.handlers.push(HandlerInfo {
-        effect,
-        sim_root: false,
+        rec: weft_facts::THandler {
+            effect,
+            sim_root: false,
+        },
         span,
     });
     let cap = em.facts.add_cap();
     em.hx.ids.insert(h, (hid, cap));
     (hid, cap)
+}
+
+/// True if operation `op` of the effect of handler `h` is a `once`
+/// operation: it is not `multi`. False if the handler or the operation is
+/// not known (the node stays a `multi` point).
+fn once_op(em: &Em<'_>, h: HandlerId, op: weft_ir::OpIdx) -> bool {
+    em.p.handlers
+        .get(h.index())
+        .and_then(|d| em.tys.effects().get(d.effect.index()))
+        .and_then(|e| e.ops.get(op.index()))
+        .is_some_and(|o| !o.multi)
 }
 
 /// `Handle` `Main` (`docs/ir.md` 6.4): the handler gets its id
@@ -428,7 +441,7 @@ pub fn handle_exit(
             // The value leaves the handled body (to a `resume` of a clause,
             // or to the destination): a linear value of `_0` ends there, so
             // a re-run of a `multi` handler gives `_0` a new one.
-            if em.facts.var(s).linear {
+            if em.facts.var(s).flags.linear {
                 em.facts.moved_at.push((s, n));
             }
         }
@@ -493,7 +506,7 @@ pub fn handle_post(
 /// value.
 pub fn handle_post_value(em: &mut Em<'_>, n: NodeId, bound: &[VarId]) {
     for &v in bound {
-        if !em.facts.var(v).linear {
+        if !em.facts.var(v).flags.linear {
             em.facts.rebound_at.push((v, n));
         }
     }
@@ -612,6 +625,12 @@ pub fn perform_local(
     }
     let (_, cap_id) = ids(em, out.handler);
     em.facts.performs_at.push((n, cap_id));
+    // A `once` operation gives its clause a `once` continuation: the clause
+    // resumes the node at most once, also if another clause of the handler
+    // can resume more than once (`performs_once_at`, `multi_at`, W0503).
+    if once_op(em, out.handler, *op) {
+        em.facts.performs_once_at.push((n, cap_id));
+    }
     if nodes.may_abort {
         em.facts.may_abort.push(n);
     }
@@ -927,8 +946,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // The counts are for the effect, not for the handler. An operation
         // with no clause here goes to a handler outside it: a perform of it
         // runs no clause of this handler. If the call can perform such an
-        // operation, a count of performs is no count of runs here: the runs
-        // are not sure, not early and not two.
+        // operation, a count of performs is no count of runs here. The order
+        // of the operations can still tell: if each operation that can be
+        // first has a clause here, the first perform runs a clause here, so
+        // the run at `Main` is sure and early. If each operation that can
+        // follow has a clause here, each perform after the first runs a
+        // clause here, so a callee that performs the effect two times runs
+        // a clause at `Ret` too. Else the runs are not sure, not early and
+        // not two.
         let served = |k: u32| clauses.iter().any(|&(op, _)| op.0 == k);
         let serves_all = match count.order.as_ref() {
             Some(o) => o.all().all(served),
@@ -941,10 +966,25 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             }
         };
         if !serves_all {
-            count.sure = false;
-            count.early = false;
-            count.twice = false;
-            count.twice_early = false;
+            let o = count.order.as_ref();
+            if !o.is_some_and(|o| o.first.iter().all(|&k| served(k))) {
+                count.sure = false;
+                count.early = false;
+            }
+            if !o.is_some_and(|o| o.follow.iter().all(|&k| served(k))) {
+                count.twice = false;
+                count.twice_early = false;
+            }
+            // `twice_early` does not count a perform of the effect as an
+            // abort: it holds only if a perform of each operation that
+            // passes on cannot abort either ([`forwards_quiet`]).
+            if !o.is_some_and(|o| {
+                o.all()
+                    .filter(|&k| !served(k))
+                    .all(|k| forwards_quiet(em, h, &all_hs, k))
+            }) {
+                count.twice_early = false;
+            }
         }
         // A clause that can end with no resume ends the call: the abort to
         // the handler comes after the other runs at the node.
@@ -967,13 +1007,17 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         if let Some(r) = again.filter(|_| !rerun) {
             em.hx.repeat_runs.insert((r, h));
         }
+        // The nodes where a run of the handler can be no run. Only a node
+        // where a clause of the handler runs gets the entry (after the
+        // runs): a handler with no run at a node adds no path there.
+        let mut maybe: Vec<NodeId> = Vec::new();
         if !count.sure {
-            em.hx.maybe_runs.insert((n, h));
+            maybe.push(n);
         }
         // A callee that performs the effect two times on each path that
         // returns runs a clause at `Ret` each time.
         if let Some(r) = nodes.ret.filter(|_| !(once || count.twice && call)) {
-            em.hx.maybe_runs.insert((r, h));
+            maybe.push(r);
         }
         // The order of the operations (track P): the first run (at `Main`)
         // is of an operation that can be first or lead, the run at `Ret` is
@@ -1003,7 +1047,6 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         // An abort after the runs at `Ret` goes from `Ret` too
         // ([`ret_aborts`]): a clause of an operation that only follows then
         // need not run at `Main` for the abort.
-        ret_runs += usize::from(again.is_some());
         let to = if aborts
             && again.is_some()
             && (past_only(em, t)
@@ -1061,6 +1104,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             again.is_some()
                 && order.is_some_and(|o| !o.first.contains(&op.0) && o.follow.contains(&op.0))
         };
+        let mut ran_at_ret = false;
         for (op, clause) in clauses {
             if later(op) && runs_at((op, clause), n) {
                 em.hx.later_runs.insert((n, h, clause));
@@ -1070,6 +1114,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 .chain(again)
                 .filter(|&x| runs_at((op, clause), x))
             {
+                ran_at_ret |= at_node != n;
                 em.hx.runs.push(ClauseRun {
                     node: at_node,
                     handler: h,
@@ -1086,8 +1131,14 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                     given: Some(gv.roots.clone()),
                     maker: false,
                 });
+                if maybe.contains(&at_node) {
+                    em.hx.maybe_runs.insert((at_node, h));
+                }
             }
         }
+        // A handler with no clause that runs at `Ret` (each of its
+        // operations can only be first) has no run there.
+        ret_runs += usize::from(ran_at_ret);
     }
     if let Some(to) = ret_abort {
         if abort_edges_from_ret(em, nodes, &to, only_ret && ret_runs == 1) {
@@ -1167,6 +1218,33 @@ fn ret_aborts(
         }
     }
     (next && !to.is_empty()).then_some(to)
+}
+
+/// True if a perform of operation `k` of the effect of handler `h` at a
+/// call that runs the clauses of handlers `hs` cannot abort, where `h` has
+/// no clause of `k`: a handler of `hs` outside `h` has a clause of `k`, and
+/// each such clause resumes on each path and cannot abort. With no such
+/// handler, the operation goes to a caller.
+fn forwards_quiet(em: &Em<'_>, h: HandlerId, hs: &[HandlerId], k: u32) -> bool {
+    let Some(effect) = em.p.handlers.get(h.index()).map(|d| d.effect) else {
+        return false;
+    };
+    let clauses: Vec<BodyId> = hs
+        .iter()
+        .filter(|&&g| g != h)
+        .filter_map(|g| em.p.handlers.get(g.index()))
+        .filter(|d| d.effect == effect)
+        .flat_map(|d| {
+            d.clauses
+                .iter()
+                .filter(|(op, _)| op.0 == k)
+                .map(|&(_, c)| c)
+        })
+        .collect();
+    !clauses.is_empty()
+        && clauses
+            .iter()
+            .all(|&c| !clause::lands(em.p, c) && !clause_may_abort(em, c))
 }
 
 /// True if each abort of call `t` goes past the function.
@@ -1970,7 +2048,7 @@ pub fn copy_node(
     // `handle`, so a linear value there ends before the next run binds it.
     if let Some(BodyKind::Handled(h)) = p.body(hb).map(|b| b.kind) {
         if let Some(v) = handle_dest_var(em, h) {
-            if em.facts.var(v).linear {
+            if em.facts.var(v).flags.linear {
                 em.facts.moved_at.push((v, c));
             }
         }
@@ -2633,7 +2711,7 @@ fn reentry_args(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, m: &MapCx<'_
                 .filter(|(v, q)| {
                     kept(v) && clause_of(facts, *q) == Some(cb) && {
                         let info = facts.var(*v);
-                        !info.linear && !info.immovable
+                        !info.flags.linear && !info.flags.immovable
                     }
                 })
                 .map(|&(v, q)| (v, q, 0))
@@ -4001,7 +4079,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .filter_map(|k| t.vars.get(k).map(|v| (key_body(k), v)))
         .filter(|&(_, v)| {
             let info = facts.var(v);
-            info.linear || info.immovable || info.callable
+            info.flags.linear || info.flags.immovable || info.callable
         })
         .collect();
     // A run node in a clause gets the facts of the clauses that it runs
@@ -4045,6 +4123,10 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The runs of a clause that moves a linear value of the site and binds
     // a new value to it on each path ([`renew`]).
     let mut renews: Vec<(VarId, NodeId, bool)> = Vec::new();
+    // The pairs of `renews` of a clause that changes the value after its
+    // `resume`: they get no `renews_at` (ADR 0026 counts only the changes
+    // before the `resume`).
+    let mut renews_post: HashSet<VarAt> = HashSet::new();
     // The uses of the clauses that end a call with no resume, each with its
     // run node, the `AbortValue` node of its abort and its handler
     // (`Handlers::land_uses`), and the moves of each run at its node.
@@ -4205,7 +4287,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 nodes.contains(x)
                     && !own.contains(v)
                     && locals.contains(v)
-                    && (facts.var(*v).linear || moves_of(*v))
+                    && (facts.var(*v).flags.linear || moves_of(*v))
             })
             .map(|&(v, _)| v)
             .collect();
@@ -4214,7 +4296,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .iter()
             .map(|&(v, _)| v)
             .chain(renewed.iter().copied())
-            .map(|v| (v, facts.var(v).has_on_abort, facts.var(v).linear))
+            .map(|v| {
+                (
+                    v,
+                    facts.var(v).flags.has_on_abort,
+                    facts.var(v).flags.linear,
+                )
+            })
             .collect();
         let ends = kept_on_a_path((&facts.cfg_edge, &leave), part, (nodes, entry), &moved);
         let in_part = |rows: &[(VarId, NodeId)], v: VarId| {
@@ -4244,7 +4332,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             // The move is a move in part (`rest_linear`): if the value is
             // live before the node, the abort is an error there (W0602).
             // If not, the move in part changes nothing.
-            let raw = facts.var(v).linear && !facts.var(v).has_on_abort;
+            let raw = facts.var(v).flags.linear && !facts.var(v).flags.has_on_abort;
             if moves && raw && hx.early_aborts.contains(&(r.node, r.handler)) {
                 new.rest_linear.push((v, r.node));
             }
@@ -4252,7 +4340,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             // ([`Settle`]). A move needs a use at the run node: the use
             // after a move before the node stays an error (W0302).
             let used = new.uses.iter().any(|&(w, _)| w == v);
-            if facts.var(v).linear && renewed.contains(&v) {
+            if facts.var(v).flags.linear && renewed.contains(&v) {
                 let kind = if moves && used && !e.over_old && e.only(Held::Empty) {
                     Some(0)
                 } else if moves && used && e.only(Held::New) {
@@ -4297,6 +4385,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 // path, the move and the overwrite go ([`renew`]).
                 if moves && e.live && !e.moved {
                     renews.push((v, r.node, quiet));
+                    if r.post {
+                        renews_post.insert((v, r.node));
+                    }
                     mine.push(v);
                     continue;
                 }
@@ -4516,6 +4607,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         }
     }
     renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept), settle);
+    facts.renews_at.retain(|vn| !renews_post.contains(vn));
     // A variable that each run of a certain handler at a node moves on each
     // path, and that no other run there touches, is moved in full.
     let full: BTreeSet<(VarId, NodeId)> = certain_moves
@@ -5193,7 +5285,10 @@ type VarAt = (VarId, NodeId);
 /// of the old value still frees its memory: the run node gets `releases_at`
 /// of each root of `v`. Else (`v` can hold no value before the run node,
 /// such as `None`) the facts of `copy_part` stay: the overwrite makes the
-/// new value live. The facts stay too if another fact gives the move or the
+/// new value live. The run node then gets `renews_at` (ADR 0026): `v` is
+/// not moved after the node, and the overwrite drops no live value. A move
+/// before the node still goes through it, and the use at the node finds
+/// it. The facts stay too if another fact gives the move or the
 /// overwrite at that node (`kept`: the site itself, or a run of another
 /// clause at the same node that does not renew `v`).
 ///
@@ -5227,6 +5322,8 @@ fn renew(
     if moves.is_empty() && ows.is_empty() && settle.is_empty() {
         return;
     }
+    // The pairs where each run renews the variable, before the check below.
+    let all_moves = moves.clone();
     // Each drop needs the value live before its node on each path, and each
     // pair of `settle.quiet` needs the value not live before its node on
     // any path, on the facts with all the changes. A change that fails
@@ -5283,6 +5380,26 @@ fn renew(
         .collect();
     facts.moved_at.retain(|vn| !moves.contains(vn));
     facts.overwrites.retain(|vn| !ows.contains(vn));
+    // A pair where each run renews the variable, but the value is not live
+    // before the node on each path (such as `None`): the move and the
+    // overwrite stay, and `renews_at` says that each run moves the value
+    // and then gives the variable a new value (ADR 0026). The pair needs a
+    // use at the node, so a use after a move before the node stays an
+    // error (W0302), and each overwrite at the node comes after a move
+    // (not in `ow_kept`).
+    let renewed: Vec<VarAt> = all_moves
+        .iter()
+        .filter(|vn| {
+            !moves.contains(vn)
+                && !settle.quiet.contains_key(vn)
+                && !ow_kept.contains(vn)
+                && facts.moved_at.contains(vn)
+                && facts.overwrites.contains(vn)
+                && facts.uses.contains(vn)
+        })
+        .copied()
+        .collect();
+    facts.renews_at.extend(renewed);
     // An empty value at a node where the variable holds no linear value
     // before ([`may_live_before`]) is a new value there: the use after a
     // move before the node stays an error, and a use after the node is not.
@@ -5533,7 +5650,7 @@ fn live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
     // new value: `empty_at` only says that it has no linear part. An
     // `overwrites` (a new value on some paths) does not stop `moved` for it.
     let none: [(VarId, NodeId); 0] = [];
-    let linear = facts.var(v).linear;
+    let linear = facts.var(v).flags.linear;
     let (rb, empty, ow) = (
         at(&facts.rebound_at),
         at(if linear { &facts.empty_at } else { &none }),
@@ -6413,7 +6530,7 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     }
     // The `multi` points: `multi_at`, and each node that runs a clause that
     // can resume more than once (`performs_at` of a `clause_multi`
-    // capability, plan stage F16).
+    // capability with no `performs_once_at`, plan stage F16).
     let multi_caps: HashSet<CapId> = facts.clause_multi.iter().copied().collect();
     let multi: HashSet<NodeId> = facts
         .multi_at
@@ -6423,7 +6540,7 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
             facts
                 .performs_at
                 .iter()
-                .filter(|(_, c)| multi_caps.contains(c))
+                .filter(|&x| multi_caps.contains(&x.1) && !facts.performs_once_at.contains(x))
                 .map(|(n, _)| *n),
         )
         .collect();

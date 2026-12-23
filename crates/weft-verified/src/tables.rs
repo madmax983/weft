@@ -109,17 +109,53 @@ pub enum TaskKind {
 }
 
 /// One place of the facts.
-pub struct TPlace<'a> {
+///
+/// It is the record of the place in `weft_facts::FnFacts` itself (`weft_facts::PlaceInfo`), so that no copy
+/// is between the facts and [`Tables`]. The verified checks read `root`,
+/// `parent` and `steps`. The other fields are for the fact generator and
+/// for diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TPlace {
     /// The root.
     pub root: RootId,
     /// The place without its last step. `None` for a root place.
     pub parent: Option<PlaceId>,
     /// All steps from the root.
-    pub steps: &'a [Step],
+    pub steps: Vec<Step>,
+    /// The text form, for example `world.entities[]`.
+    pub display: String,
+    /// The parent of the outermost wildcard step on the path
+    /// (`weft_facts::FnFacts::wild_base`).
+    pub wild_base: Option<PlaceId>,
+    /// The outermost one-place wildcard place at or above the place
+    /// (`weft_facts::FnFacts::one_place_of`).
+    pub one: Option<PlaceId>,
 }
 
-/// The flags of one variable that the verified checks read.
-#[derive(Clone, Copy, Debug)]
+impl TPlace {
+    /// Returns true if the last step is a wildcard step ([`is_wild_step`]).
+    pub fn is_wildcard(&self) -> (r: bool)
+        ensures
+            r == spec_last_is(self.steps@, |s: Step| spec_wild_step(s)),
+    {
+        let n = self.steps.len();
+        n > 0 && is_wild_step(&self.steps[n - 1])
+    }
+
+    /// Returns true if the place is a one-place wildcard place
+    /// ([`is_one_step`]).
+    pub fn is_one_place(&self) -> (r: bool)
+        ensures
+            r == spec_last_is(self.steps@, |s: Step| spec_one_step(s)),
+    {
+        let n = self.steps.len();
+        n > 0 && is_one_step(&self.steps[n - 1])
+    }
+}
+
+/// The flags of one variable that the verified checks read. It is the
+/// field `flags` of the record of the variable in `weft_facts::FnFacts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VarFlags {
     /// `linear(V)`.
     pub linear: bool,
@@ -146,8 +182,9 @@ pub struct Tables<'a> {
     pub tasks: usize,
     /// The count of capabilities that local handlers create.
     pub caps: usize,
-    /// The places.
-    pub places: Vec<TPlace<'a>>,
+    /// The places: the records of `weft_facts::FnFacts::places` by
+    /// reference.
+    pub places: &'a [TPlace],
     /// The flags of each variable.
     pub vars: Vec<VarFlags>,
     /// The kind of each root.
@@ -162,6 +199,8 @@ pub struct Tables<'a> {
     pub mutates_at: &'a [(NodeId, PlaceId)],
     /// `performs_at(P, Cap)`.
     pub performs_at: &'a [(NodeId, CapId)],
+    /// `performs_once_at(P, Cap)`.
+    pub performs_once_at: &'a [(NodeId, CapId)],
     /// `footprint(Cap, M)`.
     pub footprint: &'a [(CapId, PlaceId)],
     /// `rebound_at(V, P)`.
@@ -186,6 +225,8 @@ pub struct Tables<'a> {
     pub moved_part: &'a [(PlaceId, NodeId)],
     /// `rest_linear(V, P)`.
     pub rest_linear: &'a [(VarId, NodeId)],
+    /// `renews_at(V, P)`.
+    pub renews_at: &'a [(VarId, NodeId)],
     /// `releases_at(P, M)`.
     pub releases_at: &'a [(NodeId, PlaceId)],
     /// `spared_at(V, P)`.
@@ -275,6 +316,7 @@ pub open spec fn spec_rows_of(t: Tables, r: FactRows) -> bool {
     &&& r.points_into@ == crate::ids::spec_ix2(t.points_into@)
     &&& r.mutates_at@ == crate::ids::spec_ix2(t.mutates_at@)
     &&& r.performs_at@ == crate::ids::spec_ix2(t.performs_at@)
+    &&& r.performs_once_at@ == crate::ids::spec_ix2(t.performs_once_at@)
     &&& r.footprint@ == crate::ids::spec_ix2(t.footprint@)
     &&& r.rebound_at@ == crate::ids::spec_ix2(t.rebound_at@)
     &&& r.uses@ == crate::ids::spec_ix2(t.uses@)
@@ -287,6 +329,7 @@ pub open spec fn spec_rows_of(t: Tables, r: FactRows) -> bool {
     &&& r.owner@ == crate::ids::spec_ix2(t.owner@)
     &&& r.moved_part@ == crate::ids::spec_ix2(t.moved_part@)
     &&& r.rest_linear@ == crate::ids::spec_ix2(t.rest_linear@)
+    &&& r.renews_at@ == crate::ids::spec_ix2(t.renews_at@)
     &&& r.releases_at@ == crate::ids::spec_ix2(t.releases_at@)
     &&& r.spared_at@ == crate::ids::spec_ix2(t.spared_at@)
     &&& r.resumes_at@ == crate::ids::spec_ix2(t.resumes_at@)
@@ -432,6 +475,7 @@ pub fn fact_rows(t: &Tables) -> (r: FactRows)
         points_into: rows2(t.points_into),
         mutates_at: rows2(t.mutates_at),
         performs_at: rows2(t.performs_at),
+        performs_once_at: rows2(t.performs_once_at),
         footprint: rows2(t.footprint),
         rebound_at: rows2(t.rebound_at),
         uses: rows2(t.uses),
@@ -444,6 +488,7 @@ pub fn fact_rows(t: &Tables) -> (r: FactRows)
         owner: rows2(t.owner),
         moved_part: rows2(t.moved_part),
         rest_linear: rows2(t.rest_linear),
+        renews_at: rows2(t.renews_at),
         releases_at: rows2(t.releases_at),
         spared_at: rows2(t.spared_at),
         resumes_at: rows2(t.resumes_at),

@@ -1,0 +1,80 @@
+// A closure body that gives a captured reference a new value, and a maker
+// that reads the reference after the call. The facts rebind the reference
+// at the `Ret` node of the call, and they use its old value there. No code
+// runs at the `Ret` node. Before, the mirror of the maker read the
+// reference there and then had no binding of it: the body was out of the
+// proof ("a kill that is not a binding or the end of a version"). Now the
+// `Ret` node binds the reference with the groups of each of its values.
+fn once<T>(f: fn() -> T) -> T { f() }
+fn twice(f: fn()) { f(); f() }
+
+fn through_twice() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    twice(|| { s = &z[0] })
+    print(s)
+}
+
+fn through_once() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    once(|| { s = &z[0] })
+    print(s)
+}
+
+fn through_a_local() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let f = || { s = &z[0] }
+    once(f)
+    print(s)
+}
+
+fn with_a_result() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let r = once(|| { s = &z[0]; 5 })
+    print(s)
+    print(r)
+}
+
+fn read_then_rebind() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    twice(|| { print(s); s = &z[0] })
+    print(s)
+}
+
+fn directly() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let c = || { s = &z[0] }
+    c()
+    print(s)
+}
+
+// The new value points into `z`: a change of `z` after the call
+// invalidates it.
+fn change_after() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    twice(|| { s = &z[0] })
+    z.push(5)
+    print(s)   //~ W0301
+}
+
+fn main() {
+    through_twice()
+    through_once()
+    through_a_local()
+    with_a_result()
+    read_then_rebind()
+    directly()
+}

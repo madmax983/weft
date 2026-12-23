@@ -3,6 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use proptest::prelude::*;
+
+#[path = "common/read_back.rs"]
+mod read_back;
 use weft_check::{bridge, check, check_counted, evidence, Cause};
 use weft_facts::{
     CapId, FnFacts, HandlerId, HandlerInfo, NodeId, PlaceId, RootKind, Span, Step, StepKind,
@@ -70,12 +73,12 @@ fn build(s: &Shape) -> FnFacts {
     }
     for (i, flags) in s.vars.iter().enumerate() {
         let mut v = VarInfo::plain(format!("x{i}"), VarKind::Local, Span::default(), "T");
-        v.linear = flags[0];
-        v.has_on_abort = flags[1];
-        v.once = flags[2];
-        v.immovable = flags[3];
-        v.nonportable = flags[4];
-        v.uniq = flags[5];
+        v.flags.linear = flags[0];
+        v.flags.has_on_abort = flags[1];
+        v.flags.once = flags[2];
+        v.flags.immovable = flags[3];
+        v.flags.nonportable = flags[4];
+        v.flags.uniq = flags[5];
         f.add_var(v);
     }
     for _ in 0..s.nodes {
@@ -94,8 +97,10 @@ fn build(s: &Shape) -> FnFacts {
     }
     for &(sim_root, e) in &s.handlers {
         f.handlers.push(HandlerInfo {
-            effect: format!("E{}", e % 2),
-            sim_root,
+            rec: weft_facts::THandler {
+                effect: format!("E{}", e % 2),
+                sim_root,
+            },
             span: Span::default(),
         });
     }
@@ -126,9 +131,14 @@ fn build(s: &Shape) -> FnFacts {
             0 => f.points_into.push((v(a), p(b))),
             1 => f.mutates_at.push((n(a), p(b))),
             2 => f.reads_at.push((n(a), p(b))),
-            3 => f
-                .performs_at
-                .push((n(a), CapId(u32::try_from(b).unwrap() % caps))),
+            3 => {
+                let x = (n(a), CapId(u32::try_from(b).unwrap() % caps));
+                f.performs_at.push(x);
+                // A perform of a `once` operation: no `multi` point.
+                if c % 3 == 1 {
+                    f.performs_once_at.push(x);
+                }
+            }
             4 => f
                 .footprint
                 .push((CapId(u32::try_from(a).unwrap() % caps), p(b))),
@@ -140,6 +150,14 @@ fn build(s: &Shape) -> FnFacts {
                 // A move of a part can leave a linear part.
                 if c % 3 == 0 {
                     f.rest_linear.push((v(a), n(b)));
+                }
+                // A clause run that moves the value and then gives it a new
+                // value (ADR 0026), also with no overwrite.
+                if c % 4 == 1 {
+                    f.renews_at.push((v(a), n(b)));
+                    if c % 8 == 1 {
+                        f.overwrites.push((v(a), n(b)));
+                    }
                 }
             }
             8 => f.scope_end.push((v(a), n(b))),
@@ -522,6 +540,14 @@ proptest! {
     #[test]
     fn checker_agrees_with_spec(s in shape()) {
         agrees(&build(&s))?;
+    }
+
+    /// The Datalog text of the random facts reads back into their tables
+    /// (trusted-base item T4, `common/read_back.rs`).
+    #[test]
+    fn the_text_of_the_facts_reads_back_into_the_tables(s in shape()) {
+        let d = read_back::differences(&build(&s));
+        prop_assert!(d.is_empty(), "{}", d.join("\n"));
     }
 
     #[test]

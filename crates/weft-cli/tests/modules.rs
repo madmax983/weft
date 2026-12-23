@@ -83,7 +83,7 @@ fn a_mod_wf_file_loads_and_its_module_files_are_next_to_it() {
             ),
             (
                 "logger/mod.wf",
-                "mod format\n\npub fn info(msg: String) / io {\n    print(format.line(msg))\n}\n",
+                "pub mod format\n\npub fn info(msg: String) / io {\n    print(format.line(msg))\n}\n",
             ),
             (
                 "logger/format.wf",

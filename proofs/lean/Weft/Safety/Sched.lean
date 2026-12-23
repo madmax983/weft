@@ -6,7 +6,7 @@ A task that does not run is ready (its stack has `StackInv0` and the strong `Pre
 done (a result and no frame), or asleep (its stack has `SleepInv0`). The frame rules
 `stackInv0_keep` and `sleepInv0_keep` keep these facts over a step of the running task.
 -/
-import Weft.Safety.Sleep
+import Weft.Safety.SleepFresh
 import Weft.Safety.Switch
 
 namespace Weft.Safety
@@ -109,10 +109,15 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by simpa [swState] using hbg.2.2.2.2.2)
 
 /-- The result of task `t` fits each task handle (M10 part 3, step 3f): the task is in
-no scope, it has no result (it runs, or a `join` took the result), or its result is a value
-of each shape of a task handle. -/
+no scope, it has no result (it runs, or a `join` took the result), its result is a value
+of each shape of a task handle, or the task failed or was cancelled (stage X4: then each
+body can abort, and the program has a scope). -/
 def ResFits (env : Env) (tys : Tys) (B : BodyId → Prop) (t : Weft.Sem.Task) : Prop :=
-  t.scope = none ∨ t.result = none ∨ ∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v
+  t.scope = none ∨ t.result = none ∨
+    ((∀ k, HShape env tys B k → ∃ v, t.result = some (.ok v) ∧ ValOk k v) ∧
+      ∀ v, t.result = some (.ok v) → NoLin v) ∨
+    (((∃ m, t.result = some (.failed m)) ∨ t.result = some .cancelled) ∧ AllAbort env tys B ∧
+      ¬ NoScopes env B)
 
 /-- The simulation `o` of a task record is one of the first `n` simulations, or the record
 names no simulation (stage S: a task that a body of `sim.run` spawns names the
@@ -125,32 +130,26 @@ theorem SimTo.mono {n m : Nat} {o : Option Nat} (h : SimTo n o) (hm : n ≤ m) :
   fun si e => Nat.lt_of_lt_of_le (h si e) hm
 
 /-- The fields of a task record that the scheduler of the first cut needs (M10 part 2):
-no cancel, a simulation of the first `n` (stage S), a handle that the unwinder did not end (a `join` consumes the
-handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
-program where not each body is `Abortable` (so no `Fail` aborts a child). -/
+a cancel only of a child in a program that can abort (stage X), a simulation of the first `n` (stage S), a handle that the unwinder ended only for a child (stage X3; a
+`join` consumes the handle of a task that is done, step 3f). A child of a scope (M10 part 3) is only in a
+program with a scope. -/
 def TaskOkN (env : Env) (tys : Tys) (B : BodyId → Prop) (n : Nat) (t : Weft.Sem.Task) : Prop :=
-  t.handle ≠ .aborted ∧ t.cancel = false ∧ (SimTo n t.sim ∧ t.simWorker = 0) ∧
-    (t.scope = none ∨ ¬ AllAbort env tys B) ∧
+  (t.handle = .aborted → t.scope ≠ none) ∧ (t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none) ∧
+    (SimTo n t.sim ∧ t.simWorker = 0) ∧ (t.scope = none ∨ (¬ NoScopes env B ∧ ¬ NoSpawnE env)) ∧
     ResFits env tys B t
 
-/-- `UnwInvR` with `FramesUS`. -/
 theorem TaskOkN.mono {env : Env} {tys : Tys} {B : BodyId → Prop} {n m : Nat} {t : Weft.Sem.Task}
     (h : TaskOkN env tys B n t) (hm : n ≤ m) : TaskOkN env tys B m t :=
   ⟨h.1, h.2.1, ⟨h.2.2.1.1.mono hm, h.2.2.1.2⟩, h.2.2.2⟩
 
+/-- In a program with no `spawn`, no task is a child. -/
+theorem TaskOkN.scope_none {env : Env} {tys : Tys} {B : BodyId → Prop} {n : Nat}
+    {t : Weft.Sem.Task} (h : TaskOkN env tys B n t) (hn : NoSpawnE env) : t.scope = none :=
+  h.2.2.2.1.resolve_right fun h => h.2 hn
+
+/-- `UnwInvR` with `FramesUS`. -/
 def UnwInvRS (env : Env) (after : After) (rest : List SFrame) (s : State) : Prop :=
-  ∃ W, UnwAt env after rest s.frames W ∧ FramesUS env s W
-
-/-- `UnwT` while the task does not run (U5b.2a): a task preempted in the unwinding
-after a timeout. -/
-def UnwTS (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) : Prop :=
-  ∃ h rest, UnwInvRS env (.fail "timeout" h) rest s ∧ TmOk env tys B ∧
-    (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ (rest ≠ [] ∧ BotFits rest)
-
-theorem UnwT.toS {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State} (h : UnwT env tys B s) :
-    UnwTS env tys B s := by
-  obtain ⟨h0, rest, ⟨W, hA, hU⟩, -, hto, hfd, hne⟩ := h
-  exact ⟨h0, rest, ⟨W, hA, ⟨hU.disj, hU.each, hU.lentIn⟩⟩, hto, hfd, hne⟩
+  ∃ W, UnwAt env s after rest s.frames W ∧ FramesUS env s W
 
 /-- `FramesUS` and the facts that the scheduler gives back give `FramesU`. -/
 theorem FramesUS.toU {env : Env} {s : State} {W : List SFrame} (h : FramesUS env s W)
@@ -162,13 +161,6 @@ theorem FramesUS.toU {env : Env} {s : State} {W : List SFrame} (h : FramesUS env
     Others.virt (s := s) (W := flatU s.frames) hO (fun w hw l a ha => ⟨w, hsub w hw, l, ha⟩) rfl rfl
       (Nat.le_refl _), h.lentIn⟩
 
-/-- `UnwTS` and the facts that the scheduler gives back give `UnwT`. -/
-theorem UnwTS.toT {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State} (h : UnwTS env tys B s)
-    (hown : OwnInvF s) (hnf : NoFresh s) (hO : OthersF s) (hks : s.kept.size ≤ s.heap.size) :
-    UnwT env tys B s := by
-  obtain ⟨h0, rest, ⟨W, hA, hU⟩, hto, hfd, hne⟩ := h
-  exact ⟨h0, rest, ⟨W, hA, hU.toU hA.sub hown hnf hO⟩, hks, hto, hfd, hne⟩
-
 /-- The cells of a stack with `UnwInvRS` are addresses of the heap. -/
 theorem UnwInvRS.lt {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvRS env after rest s) :
@@ -179,40 +171,6 @@ theorem UnwInvRS.lt {env : Env} {after : After} {rest : List SFrame} {s : State}
   · exact hU.lt w hw l a ha
   · obtain ⟨w', hw', l', hl'⟩ := hw l a ha
     exact hU.lt w' hw' l' a hl'
-
-theorem UnwTS.lt {env : Env} {tys : Tys} {B : BodyId → Prop} {s : State} (h : UnwTS env tys B s) :
-    ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
-  obtain ⟨_, _, hU, -⟩ := h
-  exact hU.lt
-
-/-- The frame rule for `UnwTS`: the frames stay, and the cells of the frames of the
-unwinding keep their values. -/
-theorem UnwTS.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
-    (h : UnwTS env tys B s) (hfr' : s'.frames = s.frames)
-    (hk : ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-      Keeps s s' a ∧ LinKeepAt s s' a)
-    (hc : s.conts.size ≤ s'.conts.size) : UnwTS env tys B s' := by
-  obtain ⟨h0, rest, ⟨W, hA, hU⟩, hto, hfd, hne⟩ := h
-  exact ⟨h0, rest, ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc⟩, hto,
-    hfd, hne⟩
-
-/-- The frame rule for the stack of a task preempted in an unwinding (as
-`stackInv0_sw`). -/
-theorem unwTS_sw {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {i : Nat}
-    (h : UnwTS env tys B (swState s i)) (hi : i ≠ s.cur) (hi' : i ≠ s'.cur)
-    (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') (hbg : BgKeep s s') : UnwTS env tys B (swState s' i) := by
-  have hfr : (swState s' i).frames = (swState s i).frames := by
-    rw [swState_frames _ hi', swState_frames _ hi, htk]
-  refine h.keep hfr (fun w hw l a ha => ?_) hbg.2.1
-  have hm : w ∈ taskFrames s := by
-    rw [swState_frames _ hi] at hw
-    cases ht : s.tasks[i]? with
-    | none => rw [ht] at hw; cases hw
-    | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
-  exact ⟨(hOK w hm l a ha).1, (hOK w hm l a ha).2.2⟩
-
-/-! ## A task preempted in the unwinding of `UnwTH` (U5e) -/
 
 theorem UnwInvR.toS {env : Env} {after : After} {rest : List SFrame} {s : State}
     (h : UnwInvR env after rest s) : UnwInvRS env after rest s := by
@@ -236,9 +194,10 @@ theorem UnwInvRS.keep {env : Env} {after : After} {rest : List SFrame} {s s' : S
     (h : UnwInvRS env after rest s) (hfr' : s'.frames = s.frames)
     (hk : ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps s s' a ∧ LinKeepAt s s' a)
-    (hc : s.conts.size ≤ s'.conts.size) : UnwInvRS env after rest s' := by
+    (hc : s.conts.size ≤ s'.conts.size) (hsz : MarksLe s s') :
+    UnwInvRS env after rest s' := by
   obtain ⟨W, hA, hU⟩ := h
-  exact ⟨W, by rw [hfr']; exact hA, hU.keep (fun w hw => hk w (hA.sub w hw)) hc⟩
+  exact ⟨W, by rw [hfr']; exact hA.mono hsz.tsk, hU.keep (fun w hw => hk w (hA.sub w hw)) hc hsz⟩
 
 /-- `Waits` and `Chain` of a frame and the frames below it move to a state with the same
 heap and the same facts of the rest of the state, where the frames are frames of the
@@ -273,55 +232,183 @@ theorem UnwInvRS.last {env : Env} {after : After} {w : SFrame} {rest : List SFra
 /-- The state with only the frames `.code g :: fs`. -/
 abbrev atG (s : State) (g : Frame) (fs : List SFrame) : State := { s with frames := .code g :: fs }
 
-/-- `UnwTH` while the task does not run (U5e): `UnwInvRS` for the unwinding, and the
-invariant of the frames below it, in the state with only these frames. -/
-def UnwTHS (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+/-- What an unwinding on the frame `g` does at its end (stage X): it gives a value to the
+destination of `g` (`UnwD`), or `fail` runs with the handlers of `g`, which waits at a call
+of `with_timeout` (`UnwTH`). The ids of the handlers of `g` are less than `n`. -/
+def AfterG (env : Env) (tys : Tys) (B : BodyId → Prop) (n : Nat) (after : After) (g : Frame) :
+    Prop :=
+  (AllAbort env tys B ∧ ∃ v bd l nn k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < n) ∧
+    env.prog.bodies[g.body]? = some bd ∧ g.pending = some ⟨⟨l, #[]⟩, some nn⟩ ∧
+    kindOf tys bd l = some k ∧ ValOk k v) ∨
+  ((∃ m, after = .fail m g.henv) ∧ AtMark env g ∧ TmOk env tys B)
+
+theorem AfterG.mono {env : Env} {tys : Tys} {B : BodyId → Prop} {n m : Nat} {after : After}
+    {g : Frame} (h : AfterG env tys B n after g) (hm : n ≤ m) : AfterG env tys B m after g :=
+  h.imp (fun ⟨ha, v, bd, l, nn, k, h1, h2, h3⟩ =>
+    ⟨ha, v, bd, l, nn, k, h1, fun p hp => Nat.lt_of_lt_of_le (h2 p hp) hm, h3⟩) id
+
+/-- An unwinding on light frames while its task does not run (stage X): the abort of the
+task (`UnwF`) or a timeout that no handler takes (`UnwT`). -/
+def UnwLS (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) : Prop :=
+  ∃ after rest, UnwInvRS env after rest s ∧ UnwKindL env tys B after rest ∧ BotFits rest
+
+/-- An unwinding on a frame that waits while its task does not run (stage X): `UnwD` or
+`UnwTH`. The frames below the unwinding have their invariant in the state with only these
+frames. -/
+def UnwHS (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  ∃ (g : Frame) (fs : List SFrame) (b : BodyId),
-    UnwInvRS env (.fail "timeout" g.henv) (.code g :: fs) s ∧
-    Waits env tys B ann (atG s g fs) g fs b ∧
-    AtTimeout env g ∧ Chain env tys B ann (atG s g fs) g.body g.henv fs ∧ TmOk env tys B ∧
+  ∃ (g : Frame) (fs : List SFrame) (b : BodyId) (after : After),
+    UnwInvRS env after (.code g :: fs) s ∧ Waits env tys B ann (atG s g fs) g fs b ∧
+    Chain env tys B ann (atG s g fs) g.body g.henv fs ∧ AfterG env tys B s.nextId after g ∧
     env.tys = tys
 
-theorem UnwTH.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTH env tys B ann s) :
-    UnwTHS env tys B ann s := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, -, htm, hty⟩ := h
-  have hrs := unwInvR_rest hU
-  have hown : OwnInv (atG s g fs) :=
-    own_subC (unwInvR_own hU) rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hrs w hw, l, hl⟩)
-      (linsUp_of_eq rfl) (contsSame_of_eq rfl)
-  obtain ⟨hW', hC'⟩ := wc_move (S' := atG s g fs) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
-    (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
-  exact ⟨g, fs, b, hU.toS, hW', hat, hC', htm, hty⟩
+/-- An unwinding of the task that runs, with no fresh continuation (stage X). -/
+def UnwI (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s ∨
+    UnwTH env tys B ann s
 
-/-- `UnwTHS` and the facts that the scheduler gives back give `UnwTH`. -/
-theorem UnwTHS.toTH {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTHS env tys B ann s)
+/-- An unwinding of a task that does not run (stage X). -/
+def UnwS (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  UnwLS env tys B s ∨ UnwHS env tys B ann s
+
+theorem botFits_nil : BotFits [] := fun _ => .inr rfl
+
+theorem UnwI.toS {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwI env tys B ann s) :
+    UnwS env tys B ann s := by
+  have hH : ∀ (g : Frame) (fs : List SFrame) (b : BodyId) (after : After),
+      UnwInvR env after (.code g :: fs) s → Waits env tys B ann s g fs b →
+      Chain env tys B ann s g.body g.henv fs → AfterG env tys B s.nextId after g → env.tys = tys →
+      UnwHS env tys B ann s := by
+    intro g fs b after hU hW hC haf hty
+    have hrs := unwInvR_rest hU
+    have hown : OwnInv (atG s g fs) :=
+      own_subC (unwInvR_own hU) rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, hrs w hw, l, hl⟩)
+        (linsUp_of_eq rfl) (contsSame_of_eq rfl)
+    obtain ⟨hW', hC'⟩ := wc_move (S' := atG s g fs) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
+      (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) hown (fun w hw => .inl hw)
+    exact ⟨g, fs, b, after, hU.toS, hW', hC', haf, hty⟩
+  rcases h with ⟨⟨r, hU, -, her⟩, haa⟩ | ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, -, hb, hp, hk, hv, hty, haa⟩ |
+    ⟨m, h, rest, hU, -, htm, hfh, hne, hbf⟩ | ⟨m, g, fs, b, hU, hW, hat, hC, -, htm, hty⟩
+  · exact .inl ⟨_, _, UnwInvR.toS hU, .inl ⟨r, rfl, rfl, haa, her⟩, botFits_nil⟩
+  · exact .inr (hH g fs b _ hU hW hC (.inl ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩) hty)
+  · exact .inl ⟨_, _, hU.toS, .inr ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩
+  · exact .inr (hH g fs b _ hU hW hC (.inr ⟨⟨m, rfl⟩, hat, htm⟩) hty)
+
+theorem UnwI.unw {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwI env tys B ann s) :
+    ∃ after rest, UnwInvR env after rest s := by
+  rcases h with ⟨⟨r, hU, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | ⟨_, _, _, _, hU, -⟩ <;>
+    exact ⟨_, _, hU⟩
+
+/-- `UnwS` and the facts that the scheduler gives back give `UnwI`. -/
+theorem UnwS.toI {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwS env tys B ann s)
     (hown : OwnInvF s) (hnf : NoFresh s) (hO : OthersF s) (hks : s.kept.size ≤ s.heap.size) :
-    UnwTH env tys B ann s := by
-  obtain ⟨g, fs, b, hU, hW, hat, hC, htm, hty⟩ := h
-  have hU' := hU.toR hown hnf hO
-  obtain ⟨hW', hC'⟩ := wc_move (S' := s) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
-    (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) (unwInvR_own hU')
-    (fun w hw => .inl (unwInvR_rest hU' w hw))
-  exact ⟨g, fs, b, hU', hW', hat, hC', hks, htm, hty⟩
+    UnwI env tys B ann s := by
+  rcases h with ⟨after, rest, hU, ⟨r, rfl, rfl, haa, her⟩ | ⟨m, h, rfl, htm, hfh, hne⟩, hbf⟩ |
+    ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
+  · exact .inl ⟨⟨r, hU.toR hown hnf hO, hks, her⟩, haa⟩
+  · exact .inr (.inr (.inl ⟨m, h, rest, hU.toR hown hnf hO, hks, htm, hfh, hne, hbf⟩))
+  · have hU' := hU.toR hown hnf hO
+    obtain ⟨hW', hC'⟩ := wc_move (S' := s) hW hC rfl rfl rfl rfl (contsSame_of_eq rfl)
+      (Nat.le_refl _) (ScopesKeep.of_view rfl) (.inl rfl) (unwInvR_own hU')
+      (fun w hw => .inl (unwInvR_rest hU' w hw))
+    rcases haf with ⟨haa, v, bd, l, n, k, rfl, hid, hb, hp, hk, hv⟩ | ⟨⟨m, rfl⟩, hat, htm⟩
+    · exact .inr (.inl ⟨v, g, fs, b, bd, l, n, k, hU', hW', hC', hid, hks, hb, hp, hk, hv, hty, haa⟩)
+    · exact .inr (.inr (.inr ⟨m, g, fs, b, hU', hW', hat, hC', hks, htm, hty⟩))
+
+theorem UnwI.stk {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwI env tys B ann s) :
+    StackInv env tys B ann s := by
+  rcases h with h | h | h | h
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .ofT (.inl h)
+  · exact .ofT (.inr h)
+
+/-- The unwindings of the stack of `UnwAt` hold code frames and marks. -/
+theorem unwAt_flat {env : Env} {s : State} {after : After} {rest fr W : List SFrame}
+    (h : UnwAt env s after rest fr W) (hac : AllCode W) : UnwFlat fr := by
+  obtain ⟨-, hi⟩ := h.memU hac.noU
+  exact fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx)
+
+/-- Each `sim` mark of the stack of `UnwAt` names a simulation below a bound of the `sim`
+marks of its frames (stage X1). -/
+theorem unwAt_simB {env : Env} {s : State} {after : After} {rest fr W : List SFrame} {n : Nat}
+    (h : UnwAt env s after rest fr W) (hac : AllCode W)
+    (hn : ∀ w ∈ W, ∀ si o, w = .sim si o → si < n) : SimBD n fr := by
+  obtain ⟨hm, -⟩ := h.memU hac.noU
+  intro w hw si o e
+  rcases hm w hw with hw | hu
+  · exact hn w hw si o e
+  · subst e; cases hu
+
+/-- The unwindings of `UnwS` hold code frames and marks, and its `sim` marks name
+simulations of the state. -/
+theorem UnwS.simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwS env tys B ann s) :
+    UnwFlat s.frames ∧ SimBD s.sims.size s.frames := by
+  rcases h with ⟨_, _, ⟨W, hA, hU⟩, -⟩ | ⟨_, _, _, _, ⟨W, hA, hU⟩, -⟩ <;>
+    exact ⟨unwAt_flat hA hU.code, unwAt_simB hA hU.code hU.simLt⟩
+
+theorem UnwS.lt {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwS env tys B ann s) :
+    ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
+  rcases h with ⟨_, _, hU, -⟩ | ⟨_, _, _, _, hU, -⟩ <;> exact hU.lt
+
+/-- The frame rule for `UnwS`: the frames stay, the cells of the frames and of the
+unwinding keep their values, and the background facts keep (`BgKeep`). -/
+theorem UnwS.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : UnwS env tys B ann S)
+    (hfr : S'.frames = S.frames)
+    (hK : ∀ w ∈ flatU S.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps S S' a ∧ S'.kept.getD a false = S.kept.getD a false ∧ LinKeepAt S S' a)
+    (hbg : BgKeep S S') (hown : OwnInv S') (hks : S'.kept.size ≤ S'.heap.size)
+    (hrt : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames) :
+    UnwS env tys B ann S' := by
+  have hKU : ∀ w ∈ flatU S.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps S S' a ∧ LinKeepAt S S' a := fun w hw l a ha => ⟨(hK w hw l a ha).1, (hK w hw l a ha).2.2⟩
+  rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
+  · exact .inl ⟨after, rest, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2), h2⟩
+  have hrs := hU.rest
+  have hown' : OwnInv (atG S' g fs) :=
+    own_subC hown rfl rfl rfl
+      (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, by rw [hfr]; exact hrs w hw, l, hl⟩) (linsUp_of_eq rfl)
+      (contsSame_of_eq rfl)
+  have hh : ∀ w ∈ SFrame.code g :: fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps (atG S g fs) (atG S' g fs) a ∧
+        (atG S' g fs).kept.getD a false = (atG S g fs).kept.getD a false ∧
+        LinKeepAt (atG S g fs) (atG S' g fs) a :=
+    fun w hw l a ha => hK w (mem_flatU_self (hrs w hw)) l a ha
+  refine .inr ⟨g, fs, b, after, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2),
+    waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
+      hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
+      hbg.2.2.2.2.1, ?_, haf.mono hbg.2.2.1, hty⟩
+  exact chain_keep fs g.body g.henv hC
+    (fun w hw l a ha => ⟨(hh w (List.mem_cons_of_mem _ hw) l a ha).1,
+      (hh w (List.mem_cons_of_mem _ hw) l a ha).2.1⟩) hbg.1 hks hown'
+    (fun w hw => .inl (List.mem_cons_of_mem _ hw))
+    (fun w hw l a ha => (hh w (List.mem_cons_of_mem _ hw) l a ha).2.2) hbg.2.1 hbg.2.2.1
+    hbg.2.2.2.1 hbg.2.2.2.2.1
+    (rootFits_re hC (hrt.imp (fun h => h) fun h => h.trans hU.last)) hbg.2.2.2.2.2
 
 /-- `OwnInvF` gives `OwnInv`: the cells of the frames are cells of the flat frames. -/
 theorem OwnInvF.toOwn {s : State} (h : OwnInvF s) : OwnInv s :=
   own_subC h rfl rfl rfl (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, mem_flatU_self hw, l, hl⟩)
     (linsUp_of_eq rfl) (contsSame_of_eq rfl)
 
-/-- The frame rule for the stack of a task preempted in the unwinding of `UnwTH` (as
-`unwTS_sw`). The expired ids after the step were expired before it. -/
-theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
+/-- The frame rule for the unwinding of a task that does not run (as `stackInv0_sw`). -/
+theorem unwS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat}
-    (h : UnwTHS env tys B ann (swState s i)) (hi : i ≠ s.cur) (hi' : i ≠ s'.cur)
+    (h : UnwS env tys B ann (swState s i)) (hi : i ≠ s.cur) (hi' : i ≠ s'.cur)
     (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
     (hks : s'.kept.size ≤ s'.heap.size) :
-    UnwTHS env tys B ann (swState s' i) := by
+    UnwS env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
   have hflat : ∀ w ∈ flatU (swState s i).frames, w ∈ taskFrames s := by
@@ -330,34 +417,13 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     cases ht : s.tasks[i]? with
     | none => rw [ht] at hw; cases hw
     | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
-  obtain ⟨g, fs, b, hU, hW, hat, hC, htm, hty⟩ := h
-  have hrs := hU.rest
-  have hown' : OwnInv (atG (swState s' i) g fs) :=
-    own_subC (own_sw hi' hc' hown).toOwn rfl rfl rfl
-      (fun _ ⟨w, hw, l, hl⟩ => .inl ⟨w, by rw [hfr]; exact hrs w hw, l, hl⟩) (linsUp_of_eq rfl)
-      (contsSame_of_eq rfl)
-  have hh : ∀ w ∈ SFrame.code g :: fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-      Keeps (atG (swState s i) g fs) (atG (swState s' i) g fs) a ∧
-        (atG (swState s' i) g fs).kept.getD a false = (atG (swState s i) g fs).kept.getD a false ∧
-        LinKeepAt (atG (swState s i) g fs) (atG (swState s' i) g fs) a :=
-    fun w hw l a ha => hOK w (hflat w (mem_flatU_self (hrs w hw))) l a ha
-  have hro : RootOf (atG (swState s' i) g fs) = RootOf (atG (swState s i) g fs) := by
-    show RootOf (swState s' i) = RootOf (swState s i)
-    rw [rootOf_sw, rootOf_sw, hfr]
-  refine ⟨g, fs, b, hU.keep hfr (fun w hw l a ha => ⟨(hOK w (hflat w hw) l a ha).1,
-      (hOK w (hflat w hw) l a ha).2.2⟩) hbg.2.1,
-    waits_keep g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
-      hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
-      (hbg.2.2.2.2.1.sw i),
-    hat, ?_, htm, hty⟩
-  exact chain_keep fs g.body g.henv hC
-    (fun w hw l a ha => ⟨(hh w (List.mem_cons_of_mem _ hw) l a ha).1,
-      (hh w (List.mem_cons_of_mem _ hw) l a ha).2.1⟩) hbg.1 hks hown'
-    (fun w hw => .inl (List.mem_cons_of_mem _ hw))
-    (fun w hw l a ha => (hh w (List.mem_cons_of_mem _ hw) l a ha).2.2) hbg.2.1 hbg.2.2.1
-    hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i) (fun h => h.of_eq hro)
-    (by simpa [atG, swState] using hbg.2.2.2.2.2)
+  exact h.keep hfr (fun w hw l a ha => hOK w (hflat w hw) l a ha)
+    ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1.sw i,
+      by simpa [swState] using hbg.2.2.2.2.2⟩ (own_sw hi' hc' hown).toOwn hks
+    (.inl (by rw [rootOf_sw, rootOf_sw, hfr]))
 
+/-- The top frame of the stack is an unwinding (stage X). -/
+def TopU (fs : List SFrame) : Prop := ∃ W ab af p k r, fs = .unwind W ab af p k :: r
 
 /-- The wake value of a sleeper that is ready (U5b.2c): the unit of its timer, or no value
 when a timeout woke it. Then an id of a mark of its stack is expired, so the timeout fires
@@ -366,33 +432,168 @@ def WokeVal (S : State) (v : Option Val) : Prop :=
   v = some .unit ∨
     (v = none ∧ ∃ x ∈ S.expired, TmIn x (S.frames.takeWhile (fun w => !isUnwind w)))
 
+/-- The wake of a sleeper that is ready: `WokeVal`, or no value because the task is
+cancelled (stage X). Then no unwinding is on its stack, so the cancel aborts the task at
+the start of its quantum. Or a child of a scope of the task failed (stage X4), and the
+unwinding up to the mark of the scope starts there. -/
+def WokeT (S : State) (t : Weft.Sem.Task) : Prop :=
+  WokeVal S t.wake ∨ (t.wake = none ∧ t.cancel = true ∧ ∀ w ∈ S.frames, isUnwind w = false) ∨
+    (t.wake = none ∧ LiveFail S)
+
 /-- `WokeVal` in another state with the same frames and expired ids. -/
 theorem WokeVal.congr {S S' : State} {v : Option Val} (h : WokeVal S v) (hf : S'.frames = S.frames)
     (he : S'.expired = S.expired) : WokeVal S' v :=
   h.imp id fun ⟨hv, x, hx, hm⟩ => ⟨hv, x, he ▸ hx, hf ▸ hm⟩
 
+/-- The cells of a stack with `SleepF` are addresses of the heap. -/
+theorem sleepF_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
+    ∀ w ∈ s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
+    -, -, -, -, hinv, -, -, -, -, -, -, -, -, -, hT⟩ := h
+  intro w hw l a ha
+  rw [hfr] at hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact addr_lt hinv ((cellOf_code F l a).mp ha)
+  · exact freshTail_lt hT w (List.mem_append_left _ hw) l a ha
+
+theorem sleepF_ltF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
+    ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size :=
+  fun _ hw _ _ ha => by
+    obtain ⟨w', hw', l', hl'⟩ := (sleepF_code h).flat.cell hw ha
+    exact sleepF_lt h w' hw' l' _ hl'
+
+theorem sleepF_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
+    SimBD s.sims.size s.frames := by
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+  obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, hcg, -⟩ := hT
+  rw [hfr, hws]
+  exact simBD_cons (fun _ _ e => by cases e) rfl (simBD_cons (fun _ _ e => by cases e) rfl
+    (simBD_cons (fun _ _ e => by cases e) rfl (chain_simB _ fs _ _ (Nat.le_refl _) hcg)))
+
+theorem sleepF_own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
+    OwnInv s ∧ s.kept.size ≤ s.heap.size := by
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
+    -, -, -, -, hinv, -⟩ := h
+  exact ⟨hinv.own, hinv.ksz⟩
+
+/-- A stack with `SleepF` has the program with no `spawn`. -/
+theorem SleepF.noSpawn {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) : NoSpawnE env := by
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, -, -, -, -, -, -, -, -, -,
+    -, -, -, -, -, -, -, -, -, -, -, -, -, hne, -⟩ := h
+  exact hne.1
+
+/-- The clause mark of `SleepF` is the mark of a fresh continuation, so no stack of
+`StackInv0` has the frames of `SleepF`. -/
+theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h0 : StackInv0 env tys B ann s)
+    (h : SleepF env tys B ann s) : False := by
+  have hac := sleepF_code h
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+  obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, -, hk, hrst, -⟩ := hT
+  obtain ⟨f, ws', -, hfr', -, -, -, -, hc, -⟩ := h0
+  rw [hfr] at hfr'
+  obtain ⟨-, rfl⟩ := List.cons.inj hfr'
+  have hu : ∀ w ∈ ws, isUnwind w = false := fun w hw =>
+    hac.noU w (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
+  obtain ⟨r', hr', h1, -, -⟩ := chain_clauseDone _ _ _ _ (Nat.le_refl _) hc hu k
+    (by rw [hws]; exact List.mem_cons_self ..)
+  rw [hk] at hr'; cases hr'; exact h1 hrst
+
+/-- A sleeper with a fresh continuation has a fresh continuation. -/
+theorem SleepF.not_noFresh {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s)
+    (hn : NoFresh s) : False := by
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+  obtain ⟨k, r, f0, Q, i, c, o, g, fs, -, -, -, -, -, hk, hrst, -⟩ := hT
+  exact (hn k r hk).1 hrst
+
+/-- A stack in an unwinding has an unwinding frame, so it is not all code. -/
+theorem unwInvRS_not_code {env : Env} {after : After} {rest : List SFrame} {s : State}
+    (h : UnwInvRS env after rest s) (hc : AllCode s.frames) : False := by
+  obtain ⟨W, hA, -⟩ := h
+  rcases hA with ⟨fs, ab, af, pre, Y, R, hfr, -⟩ | ⟨g, fs, af, Y, R, hfr, -⟩
+  · have := hc.noU _ (by rw [hfr]; exact List.mem_cons_self ..)
+    cases this
+  · have := hc.noU _ (by rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..))
+    cases this
+
+/-- The stack of a task that sleeps and does not run: `SleepInv0`, or `SleepF` (U5g.7
+part 2). -/
+def SleepAny0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  SleepInv0 env tys B ann s ∨ SleepF env tys B ann s
+
+theorem SleepAny0.flat {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny0 env tys B ann s) :
+    UnwFlat s.frames :=
+  h.elim sleepInv0_flat fun h => (sleepF_code h).flat
+
+theorem SleepAny0.simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny0 env tys B ann s) :
+    SimBD s.sims.size s.frames :=
+  h.elim sleepInv0_simB sleepF_simB
+
+theorem SleepAny0.code {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny0 env tys B ann s) :
+    AllCode s.frames ∨ OnAbShape env s.frames :=
+  h.elim sleepInv0_code fun h => .inl (sleepF_code h)
+
+theorem SleepAny0.own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny0 env tys B ann s) :
+    OwnInv s ∧ s.kept.size ≤ s.heap.size := by
+  rcases h with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv,
+    -⟩ | h
+  · exact ⟨hinv.own, hinv.ksz⟩
+  · exact sleepF_own h
+
+/-- A stack in an unwinding is not a stack that sleeps in a clause (stage X). -/
+theorem not_unwS_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h0 : UnwS env tys B ann s)
+    (h : SleepF env tys B ann s) : False := by
+  rcases h0 with ⟨_, _, hU, -⟩ | ⟨_, _, _, _, hU, -⟩ <;>
+    exact unwInvRS_not_code hU (sleepF_code h)
+
+/-- With no `spawn` in the program, the machine has one task (U5g.7 part 2). -/
+def OneTask (env : Env) (s : State) : Prop := NoSpawnE env → s.tasks.size = 1
+
+theorem OneTask.none {env : Env} {s : State} (h : OneTask env s) (hc : s.cur < s.tasks.size)
+    (hn : NoSpawnE env) {j : Nat} (hj : j ≠ s.cur) : s.tasks[j]? = none := by
+  have h1 := h hn
+  rw [Array.getElem?_eq_none_iff]
+  omega
+
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong
 `PreMove`; no value waits, and the task can be suspended); ready after the timer of its `sleep` woke it (the value `()` waits, the
-stack waits for it: `SleepInv0`); asleep (`SleepInv0`); done with no frame (and with a
+stack waits for it: `SleepAny0`); asleep (`SleepAny0`); done with no frame (and with a
 result, for a task in no scope: a `join` takes the result of a child); or blocked at a
 `ScopeWait` or a `join` (M10 part 3: `StackInv0` at the terminator, which runs again when
-the task wakes). A suspended task has no unwinding on its stack (U5f.2b): the timers fire
-only when each ready task is suspended, so no unwinding gets more expired ids. -/
+the task wakes); or in an unwinding (`UnwS`, stage X): ready, or blocked until the children
+of its scopes are done. A suspended task has no unwinding on its stack (U5f.2b), or the
+unwinding is its top frame (it waited for children). -/
 def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (S : State) (t : Weft.Sem.Task) : Prop :=
   (t.st = .ready ∧ t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S ∧
       (t.suspended = true → ∀ w ∈ S.frames, isUnwind w = false)) ∨
-    (t.st = .ready ∧ t.suspended = true ∧ WokeVal S t.wake ∧ SleepInv0 env tys B ann S) ∨
+    (t.st = .ready ∧ t.suspended = true ∧ WokeT S t ∧ SleepAny0 env tys B ann S) ∨
     (t.st = .blocked ∧ t.wait = some .sleep ∧ t.suspended = true ∧ t.wake = none ∧
-      SleepInv0 env tys B ann S) ∨
+      SleepAny0 env tys B ann S) ∨
     (t.st = .done ∧ (t.scope = none → ∃ r, t.result = some r) ∧ S.frames = []) ∨
     (t.st = .blocked ∧ ((∃ sid, t.wait = some (.scope sid)) ∨ ∃ j, t.wait = some (.join j)) ∧
       t.suspended = true ∧
       t.wake = none ∧ StackInv0 env tys B ann S ∧ PreMoveS env tys S ∧
       ∀ w ∈ S.frames, isUnwind w = false) ∨
-    (t.st = .ready ∧ t.suspended = false ∧ t.wake = none ∧ UnwTS env tys B S) ∨
-    (t.st = .ready ∧ t.suspended = false ∧ t.wake = none ∧ UnwTHS env tys B ann S)
+    (t.st = .ready ∧ t.wake = none ∧ UnwS env tys B ann S ∧ (t.suspended = true → TopU S.frames)) ∨
+    (t.st = .blocked ∧ (∃ ks, t.wait = some (.children ks)) ∧ t.suspended = true ∧
+      t.wake = none ∧ UnwS env tys B ann S ∧ TopU S.frames)
 
 /-- The invariant of task `j`, which does not run. -/
 def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -400,39 +601,60 @@ def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cell
   ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B s.sims.size t ∧ TaskSt env tys B ann (TaskView s j) t
 
 /-- A step of the running task keeps the invariant of each other task: the task
-records of the other tasks do not change, their cells keep their values
+records of the other tasks do not change (the unwinder can end the handle of a child,
+`HdlAb`), their cells keep their values
 (`OthersKept`), and the rest of the state keeps `BgKeep`. -/
 theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {j : Nat}
     (h : TaskInv env tys B ann s j) (hj : j ≠ s.cur) (hcur : s'.cur = s.cur)
-    (hc' : s'.cur < s'.tasks.size) (htk : s'.tasks[j]? = s.tasks[j]?)
+    (hc' : s'.cur < s'.tasks.size)
+    (htk : s'.tasks[j]? = s.tasks[j]? ∨ (ChildT s j ∧
+      s'.tasks[j]? = (s.tasks[j]?).map fun x => { x with handle := .aborted }))
     (hOK : OthersKept s s') (hbg : BgKeep s s') (hmf : MarkFrom s s') (hms : MarkSep s)
-    (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size) :
+    (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size)
+    (hone : NoSpawnE env → s.tasks[j]? = none)
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
     TaskInv env tys B ann s' j := by
   obtain ⟨t, ht, hok, hst⟩ := h
   have hj' : j ≠ s'.cur := hcur ▸ hj
   have hv : TaskView s j = swState s j := by simp [TaskView, hj]
   have hv' : TaskView s' j = swState s' j := by simp [TaskView, hj']
-  have htm : (s'.tasks[j]?).map (·.frames) = (s.tasks[j]?).map (·.frames) := by rw [htk]
+  have htm : (s'.tasks[j]?).map (·.frames) = (s.tasks[j]?).map (·.frames) := by
+    rcases htk with htk | ⟨-, htk⟩
+    · rw [htk]
+    · rw [htk, ht]; rfl
   have hfr : (swState s' j).frames = (swState s j).frames := by
     rw [swState_frames _ hj', swState_frames _ hj, htm]
-  refine ⟨t, htk.trans ht, hok.mono hbg.2.2.2.2.2, ?_⟩
+  have hok' := hok.mono hbg.2.2.2.2.2
+  suffices hG : TaskSt env tys B ann (TaskView s' j) t by
+    rcases htk with htk | ⟨⟨-, x, hx, hxs⟩, htk⟩
+    · exact ⟨t, htk.trans ht, hok', hG⟩
+    · rw [ht] at hx; cases hx
+      exact ⟨{ t with handle := .aborted }, by rw [htk, ht]; rfl, ⟨fun _ => hxs, hok'.2⟩, hG⟩
   rw [hv] at hst; rw [hv']
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
-    ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4⟩
+    ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5, h6⟩
   rotate_right
-  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨h1, h2, h3,
-      unwTHS_sw h4 hj hj' hc' htm hOK hbg hown hks⟩)))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨h1, h2, h3, h4,
+      unwS_sw h5 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h6⟩)))))
   rotate_right
-  · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, unwTS_sw h4 hj hj' htm hOK hbg⟩)))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2,
+      unwS_sw h3 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h4⟩)))))
   · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks, h5.frames hfr,
       by rw [hfr]; exact h6⟩
-  · refine .inr (.inl ⟨h1, h2, h3.imp id fun ⟨hv, x, hx, hm⟩ => ⟨hv, x, ?_, hfr ▸ hm⟩,
-      sleepInv0_sw h4 hj hj' hc' htm hOK hbg hown hks⟩)
+  · have hnS : ∀ {X : State}, SleepAny0 env tys B ann X → SleepInv0 env tys B ann X :=
+      fun h => h.elim id fun h => by rw [hone h.noSpawn] at ht; cases ht
+    refine .inr (.inl ⟨h1, h2, h3.imp (fun h3 => h3.imp id fun ⟨hv, x, hx, hm⟩ =>
+        ⟨hv, x, ?_, hfr ▸ hm⟩) (fun h => h.imp (fun h => ⟨h.1, h.2.1, by rw [hfr]; exact h.2.2⟩)
+        fun h => ⟨h.1, h.2.keep hfr rfl fun x sc e ho => hoth x sc e fun e' => hj (ho.symm.trans e')⟩),
+      .inl (sleepInv0_sw (hnS h4) hj hj' hc' htm hOK hbg hown hks)⟩)
     have hm' : TmIn x (StackOf s j) := by
       rw [stackOf_ne hj, ← swState_frames s hj]; exact hm.of_live
     exact hms.keep_exp hmf hj hm' hx
-  · exact .inr (.inr (.inl ⟨h1, h2, h3, h4, sleepInv0_sw h5 hj hj' hc' htm hOK hbg hown hks⟩))
+  · have h5' : SleepInv0 env tys B ann (swState s j) :=
+      h5.elim id fun h => by rw [hone h.noSpawn] at ht; cases ht
+    exact .inr (.inr (.inl ⟨h1, h2, h3, h4, .inl (sleepInv0_sw h5' hj hj' hc' htm hOK hbg hown hks)⟩))
   · exact .inr (.inr (.inr (.inl ⟨h1, h2, hfr.trans h3⟩)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4,
       stackInv0_sw h5 h6 hj hj' hc' htm hOK hbg hown hks, h6.frames hfr,
@@ -471,8 +693,8 @@ more entries than the heap. -/
 theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks⟩, -⟩ | hD | ⟨_, _, hU, hks, -⟩ |
-    ⟨_, _, _, hU, -, -, -, hks, -⟩ | hTF
+  rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks, -⟩, -⟩ | hD | ⟨_, _, _, hU, hks, -⟩ |
+    ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF
   rotate_right
   · exact unwTF_own hTF
   rotate_right
@@ -499,5 +721,48 @@ theorem taskFrames_modify_cur (s : State) (g : Weft.Sem.Task → Weft.Sem.Task) 
   by_cases e : i = s.cur
   · simp [e]
   · simp only [e, ↓reduceIte, Array.getElem?_modify, Ne.symm e]
+
+/-- A task that sleeps: its stack has `SleepInv`, or it sleeps in a clause whose
+continuation is fresh (`SleepF`, U5g.7 part 2). -/
+def SleepAny (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  SleepInv env tys B ann s ∨ SleepF env tys B ann s
+
+theorem sleepAny_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : SleepAny env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
+    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    SleepAny env tys B ann s' :=
+  h.imp (fun h => sleepInv_congr h hh hk hcp hf hli hct hn hsc hrt hsz)
+    (fun h => sleepF_congr h hh hk hcp hf hli hct hn hsc hrt hsz)
+
+/-- The frames of a sleeping stack are code frames and marks, or the frame of an
+`on abort` function on its unwinding. -/
+theorem sleepAny_code {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny env tys B ann s) :
+    AllCode s.frames ∨ OnAbShape env s.frames :=
+  h.elim (fun h => sleepInv0_code h.1) fun h => .inl (sleepF_code h)
+
+theorem sleepAny_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (hz : s.sims.size = 0) (h : SleepAny env tys B ann s) : NoSimD s.frames :=
+  h.elim (fun h => sleepInv0_noSim hz h.1) fun h => sleepF_noSim hz h
+
+/-- The wake of a sleeping task: the stack is `StackInv` again. -/
+theorem sleepAny_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (h : SleepAny env tys B ann s) (hO : Others s) :
+    Safe (deliver env .unit) s fun _ s' =>
+      ((((StackInv0 env tys B ann s' ∧ NoFresh s') ∨ FreshInv env tys B ann s') ∧ CalmP s s') ∧
+        OthersStep s s') ∧ PreMoveS env tys s' := by
+  rcases h with h | h
+  · exact safe_mono _ _ _ _ (sleep_wake env tys B ann hP s h hO) fun _ _ h =>
+      ⟨⟨⟨.inl h.1.1.1, h.1.1.2⟩, h.1.2⟩, h.2⟩
+  · exact safe_mono _ _ _ _ (sleep_wakeF env tys B ann hP s h hO) fun _ _ h =>
+      ⟨⟨⟨.inr h.1.1.1, h.1.1.2⟩, h.1.2⟩, h.2.1⟩
+
 
 end Weft.Safety

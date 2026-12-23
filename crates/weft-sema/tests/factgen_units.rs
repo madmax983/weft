@@ -108,6 +108,7 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         mutates_at: _,
         reads_at: _,
         performs_at: _,
+        performs_once_at: _,
         footprint: _,
         rebound_at: _,
         uses: _,
@@ -120,6 +121,7 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         owner: _,
         moved_part: _,
         rest_linear: _,
+        renews_at: _,
         releases_at: _,
         may_abort: _,
         multi_at: _,
@@ -208,6 +210,7 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         ("mutates_at", vec![R::MutatesAt]),
         ("reads_at", vec![R::ReadsAt]),
         ("performs_at", vec![R::PerformsAt]),
+        ("performs_once_at", vec![R::PerformsOnceAt]),
         ("footprint", vec![R::Footprint]),
         ("rebound_at", vec![R::ReboundAt]),
         ("uses", vec![R::Uses]),
@@ -220,6 +223,7 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         ("owner", vec![R::Owner]),
         ("moved_part", vec![R::MovedPart]),
         ("rest_linear", vec![R::RestLinear]),
+        ("renews_at", vec![R::RenewsAt]),
         ("releases_at", vec![R::ReleasesAt]),
         ("may_abort", vec![R::MayAbort]),
         ("multi_at", vec![R::MultiAt]),
@@ -797,8 +801,8 @@ fn each_local_with_storage_has_an_owner_variable_with_its_flags() {
     // S of each local; the flags come from the properties.
     let t = var(VarKey::S(f, local("t")));
     assert_eq!(t.name, "t");
-    assert!(t.linear && t.has_on_abort && t.once);
-    assert!(!var(VarKey::S(f, local("x"))).linear);
+    assert!(t.flags.linear && t.flags.has_on_abort && t.flags.once);
+    assert!(!var(VarKey::S(f, local("x"))).flags.linear);
     assert_eq!(
         var(VarKey::S(f, body.params[0])).kind,
         weft_facts::VarKind::Param
@@ -827,7 +831,7 @@ fn each_local_with_storage_has_an_owner_variable_with_its_flags() {
         .expect("a scope body");
     let sb = &p.bodies[scope_body.index()];
     let cap = sb.params[0];
-    assert!(!var(VarKey::S(scope_body, cap)).once);
+    assert!(!var(VarKey::S(scope_body, cap)).flags.once);
     let h = sb
         .locals
         .iter()
@@ -835,7 +839,7 @@ fn each_local_with_storage_has_an_owner_variable_with_its_flags() {
         .map(|i| LocalId(id(i)))
         .expect("the handle `h`");
     let hv = var(VarKey::S(scope_body, h));
-    assert!(hv.once);
+    assert!(hv.flags.once);
     assert_eq!(hv.kind, weft_facts::VarKind::Task);
     // No variable for an upvar local or an environment.
     for (bi, body) in comp.iter().map(|b| (*b, &p.bodies[b.index()])) {
@@ -880,7 +884,7 @@ fn a_place_field_that_has_no_value_has_an_unset_variable() {
         .map(|i| LocalId(id(i)))
         .expect("`fr`");
     let v = vars.get(&VarKey::S(f, fr)).expect("S(fr)");
-    assert!(facts.var(v).immovable);
+    assert!(facts.var(v).flags.immovable);
     let g = body_of(&b, "g");
     let comp = weft_sema::factgen::component(&b, g);
     let mut facts = FnFacts::default();
@@ -895,7 +899,7 @@ fn a_place_field_that_has_no_value_has_an_unset_variable() {
     let v = vars
         .get(&VarKey::S(g, arg))
         .expect("S of the in-place local");
-    assert!(!facts.var(v).immovable);
+    assert!(!facts.var(v).flags.immovable);
 }
 
 /// The places of the statements and terminators of a body.
@@ -1128,7 +1132,7 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
     for &(n, _) in &f.performs_at {
         add(n, "performs_at");
     }
-    let vn: [(&'static str, &Vec<(VarId, NodeId)>); 10] = [
+    let vn: [(&'static str, &Vec<(VarId, NodeId)>); 11] = [
         ("rebound_at", &f.rebound_at),
         ("uses", &f.uses),
         ("moved_at", &f.moved_at),
@@ -1138,6 +1142,7 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
         ("empty_at", &f.empty_at),
         ("unwound_at", &f.unwound_at),
         ("rest_linear", &f.rest_linear),
+        ("renews_at", &f.renews_at),
         ("spared_at", &f.spared_at),
     ];
     for (name, rel) in vn {
@@ -1190,13 +1195,15 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
 /// The relations that the code of a clause gives to a node that runs it
 /// (plan stage F14, `factgen::handlers::project`), and `spared_at` (`Post`
 /// of a `multi` handler, plan stage F16).
-const CLAUSE_PART: [&str; 17] = [
+const CLAUSE_PART: [&str; 18] = [
     "cfg_edge",
     // A task that the clause starts in a scope of the site (plan stage F19).
     "task",
     "uses",
     "moved_at",
     "rest_linear",
+    // Each run of the clauses at the node renews a value (ADR 0026).
+    "renews_at",
     "overwrites",
     "unset_at",
     "mutates_at",
@@ -1479,6 +1486,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 // ends a value of the site and gives it an empty value
                 // (`factgen::handlers::Settle`, track P), as at `Main`.
                 "unwound_at",
+                // The runs of the clauses at `Ret` move a value of the site
+                // and give it a new value on each path (ADR 0026).
+                "renews_at",
             ],
             &[],
         ),
@@ -1927,7 +1937,7 @@ fn a_drop_behind_a_reference_is_a_drop_pair_that_ends_at_the_assign() {
         .collect();
     assert_eq!(pair.len(), 1, "one drop pair variable");
     let d = pair[0];
-    assert!(f.var(d).linear, "the old value can be linear");
+    assert!(f.var(d).flags.linear, "the old value can be linear");
     assert!(!f.empty_at.contains(&(d, drop[0])));
     // The pair ends at the `Assign` right after the `Drop`.
     let next = f
@@ -2062,7 +2072,7 @@ fn a_place_field_of_a_value_built_in_place_goes_with_the_value() {
         .map(|(v, _)| *v)
         .filter(|v| f.var(*v).kind == weft_facts::VarKind::Temp)
         .collect();
-    assert!(moved_temps.iter().all(|v| !f.var(*v).immovable));
+    assert!(moved_temps.iter().all(|v| !f.var(*v).flags.immovable));
     // The new value of the field, then a read that uses it.
     assert!(f
         .rebound_at
@@ -2404,7 +2414,7 @@ fn a_held_argument_moves_at_main_and_a_held_value_is_live_across_a_node_of_its_o
         .map(|i| VarId(id(i)))
         .find(|&v| has(&f.rebound_at, v, b))
         .unwrap_or_else(|| panic!("no held variable: {:?}", f.rebound_at));
-    assert!(f.vars[v.0 as usize].linear);
+    assert!(f.vars[v.0 as usize].flags.linear);
     assert!(has(&f.uses, v, r) && has(&f.moved_at, v, r));
     // `keep` can drop a value of its type parameter: a linear type argument
     // goes away at the call (W0601). The variable has the name of the
@@ -2416,7 +2426,7 @@ fn a_held_argument_moves_at_main_and_a_held_value_is_live_across_a_node_of_its_o
     assert_eq!(dropped.len(), 1, "{:?}", f.vars);
     let info = &f.vars[dropped[0].0 as usize];
     assert_eq!(info.name, "t", "{info:?}");
-    assert!(info.linear, "{info:?}");
+    assert!(info.flags.linear, "{info:?}");
 }
 
 #[test]
@@ -2697,10 +2707,10 @@ fn in_box() {
         .filter(|&v| has(&f.moved_at, v, push))
         .collect();
     assert_eq!(moved.len(), 1, "{:?}", f.vars);
-    assert!(f.var(moved[0]).immovable, "{:?}", f.var(moved[0]));
+    assert!(f.var(moved[0]).flags.immovable, "{:?}", f.var(moved[0]));
     let g = ir_facts_with(src, Options::default(), "in_box");
     assert!(
-        frames(&g).iter().all(|&v| !g.var(v).immovable),
+        frames(&g).iter().all(|&v| !g.var(v).flags.immovable),
         "{:?}",
         g.vars
     );
@@ -3810,4 +3820,39 @@ fn a_run_that_the_callee_follows_with_a_perform_or_an_abort_has_then() {
     assert!(then("outer"));
     assert!(!then("note_run"));
     assert!(!then("once"));
+}
+
+/// A whole local with two versions (`factgen::holders`).
+const TWO_VERSIONS: &str = "\
+fn two() {
+    let x = 1
+    let y = 2
+    let r = &x
+    print(r)
+    r = &y
+    print(r)
+}
+fn main() {}
+";
+
+#[test]
+fn each_version_of_a_whole_local_has_the_owner_row_of_the_local() {
+    let f = ir_facts_with(TWO_VERSIONS, Options::default(), "two");
+    let versions: Vec<VarId> = (0..f.vars.len())
+        .map(|i| VarId(id(i)))
+        .filter(|&v| f.var(v).name == "r")
+        .collect();
+    assert_eq!(versions.len(), 2, "two values of `r`: {versions:?}");
+    let roots = |v: VarId| -> BTreeSet<String> {
+        f.owner
+            .iter()
+            .filter(|(_, w)| *w == v)
+            .map(|(q, _)| f.place(*q).display.clone())
+            .collect()
+    };
+    // `owner(Rt, V)`: the root of `r` holds the value of each version
+    // (`spec/weft.dl`), so each version has the same owner row.
+    for v in versions {
+        assert_eq!(roots(v), BTreeSet::from(["r".to_string()]), "{v:?}");
+    }
 }

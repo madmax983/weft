@@ -88,9 +88,9 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         .iter()
         .enumerate()
         .filter(|(_, v)| {
-            v.linear
+            v.flags.linear
                 && (!v.generic.linear.is_empty()
-                    || (v.has_on_abort && !v.generic.on_abort.is_empty()))
+                    || (v.flags.has_on_abort && !v.generic.on_abort.is_empty()))
         })
         .map(|(i, _)| VarId(u32::try_from(i).unwrap_or(u32::MAX)))
         .collect();
@@ -111,8 +111,9 @@ pub fn finish(facts: &mut FnFacts) -> Found {
     let mut multi = node_set(&facts.multi_at);
     let clause_multi: HashSet<_> = facts.clause_multi.iter().copied().collect();
     let body_multi: HashSet<_> = facts.body_multi.iter().copied().collect();
+    let once: HashSet<_> = facts.performs_once_at.iter().copied().collect();
     for &(p, c) in &facts.performs_at {
-        if clause_multi.contains(&c) {
+        if clause_multi.contains(&c) && !once.contains(&(p, c)) {
             multi.insert(p.index());
         }
     }
@@ -137,6 +138,7 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         let ends_at = pairs(&facts.scope_end);
         let unwound = pairs(&facts.unwound_at);
         let spared = pairs(&facts.spared_at);
+        let renews = pairs(&facts.renews_at);
         let ends_linear = |p: usize| moved.contains(&p) && !rest.contains(&p);
         // `live_linear` of the spec: the nodes where the value is live.
         let mut live = vec![false; n];
@@ -149,7 +151,11 @@ pub fn finish(facts: &mut FnFacts) -> Found {
             if p >= n || std::mem::replace(&mut live[p], true) {
                 continue;
             }
-            if ends_at.contains(&p) || rebound.contains(&p) || over.contains(&p) {
+            // A node of `renews_at` consumes the value before its overwrite.
+            if ends_at.contains(&p)
+                || rebound.contains(&p)
+                || (over.contains(&p) && !renews.contains(&p))
+            {
                 dropped = true;
             }
             if (may_abort.contains(&p) || multi.contains(&p))
@@ -186,8 +192,8 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         if held {
             out.holds.extend(info.generic.linear.iter().copied());
         }
-        info.linear = false;
-        info.has_on_abort = false;
+        info.flags.linear = false;
+        info.flags.has_on_abort = false;
     }
     out
 }
@@ -297,10 +303,10 @@ pub(super) fn linear_var(
         return None;
     }
     let mut info = weft_facts::VarInfo::plain(name, kind, span, tys.show(t));
-    info.linear = true;
-    info.has_on_abort = props.on_abort;
-    info.once = props.once;
-    info.nonportable = props.nonportable;
+    info.flags.linear = true;
+    info.flags.has_on_abort = props.on_abort;
+    info.flags.once = props.once;
+    info.flags.nonportable = props.nonportable;
     if props.on_abort && generic.is_empty() {
         info.generic.on_abort = super::vars::generic_abort(tys, t);
     }
@@ -331,8 +337,8 @@ pub(super) fn held_var(
         return None;
     }
     let mut info = weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, span, tys.show(t));
-    info.once = true;
-    info.nonportable = props.nonportable;
+    info.flags.once = true;
+    info.flags.nonportable = props.nonportable;
     Some(facts.add_var(info))
 }
 
@@ -407,7 +413,9 @@ pub fn copy_held(facts: &mut FnFacts, like: &[(NodeId, NodeId)]) {
         let performs = caps(&facts.performs_at, main);
         let resumes = caps(&facts.resumes_at, main);
         let multi = facts.multi_at.contains(&main)
-            || performs.iter().any(|c| facts.clause_multi.contains(c))
+            || performs.iter().any(|c| {
+                facts.clause_multi.contains(c) && !facts.performs_once_at.contains(&(main, *c))
+            })
             || resumes
                 .iter()
                 .any(|c| facts.clause_multi.contains(c) || facts.body_multi.contains(c));

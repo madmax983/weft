@@ -14,7 +14,9 @@
 //! fails or can fail before the third perform, also where a call of one or
 //! two levels makes the first performs; the same where the first perform
 //! can be of an operation that a handler outside the handler of the case
-//! serves (`Tri`, `tres`); a callee that
+//! serves (`Tri`, `tres`), or where such a perform comes after the first
+//! perform or on one branch, also with a clause of `tres` that does not
+//! resume; a callee that
 //! performs in a handled body, a clause, a scope or a block; a callee that
 //! runs a function value that performs an operation), and what the
 //! site does after the `handle`
@@ -41,6 +43,7 @@
 //! A body with no proof whose function the checker accepts is in the
 //! soundness gap. The count of these bodies must not grow (`GAP_BODIES`).
 //! `CLAUSE_VALUES_GAP=1` prints each body of the gap with its reason.
+//! `CLAUSE_VALUES_FP=1` prints each false positive with its kind.
 //!
 //! The two tests use the same outcomes (`outcomes`). The test checks each
 //! program one time, with the library calls of `weft check` and `weft run`.
@@ -106,6 +109,10 @@ fn tri_call2_fail(c: bool) / Tri, fail { tri_first2(c); duo(); duo(); fail(\"x\"
 fn tri_one_fail(c: bool) / Tri, fail { if c { uno() } else { tres() }; fail(\"x\") }
 fn tri_split(c: bool) / Tri { if c { uno(); tres() } else { uno(); duo() } }
 fn tri_split_fail(c: bool) / Tri, fail { tri_split(c); fail(\"x\") }
+fn tri_mid(c: bool) / Tri { uno(); if c { tres() }; duo() }
+fn tri_last(c: bool) / Tri { uno(); duo(); if c { tres() } }
+fn tri_mid_fail(c: bool) / Tri, fail { uno(); if c { tres() }; duo(); fail(\"x\") }
+fn tri_twice(c: bool) / Tri { if c { tres() }; duo(); duo() }
 fn twice_stop() / One, Stop { solo(); solo(); stop() }
 fn in_handle() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop() } }
 fn in_handle2() / One { handle Nop { fn nop() { resume(()) } } in { solo(); nop(); solo() } }
@@ -167,8 +174,9 @@ const BODIES: [(&str, &str); 7] = [
 /// the `handle`: `Wrap::Plain`, a local handler of `Fail` around it (its
 /// clause can read `t`), a
 /// `Fail` that leaves `case` (`main` handles it), a `Stop` handler around
-/// it, or a row with `async`.
-const CALLEES: [(&str, usize, &str, Wrap); 60] = [
+/// it, a row with `async`, or a clause of `tres` with no resume (also
+/// with the local handler of `Fail`).
+const CALLEES: [(&str, usize, &str, Wrap); 73] = [
     ("", 1, "work1()", Wrap::Plain),
     ("maybe", 1, "maybe(c)", Wrap::Plain),
     ("twice", 1, "twice()", Wrap::Plain),
@@ -215,6 +223,19 @@ const CALLEES: [(&str, usize, &str, Wrap); 60] = [
     ("trionefailout", 2, "tri_one_fail(c)", Wrap::FailOut),
     ("trisplit", 2, "tri_split(c)", Wrap::Plain),
     ("trisplitfailout", 2, "tri_split_fail(c)", Wrap::FailOut),
+    ("trimid", 2, "tri_mid(c)", Wrap::Plain),
+    ("trilast", 2, "tri_last(c)", Wrap::Plain),
+    ("trimidfail", 2, "tri_mid_fail(c)", Wrap::FailIn),
+    ("trimidfailout", 2, "tri_mid_fail(c)", Wrap::FailOut),
+    ("tritwice", 2, "tri_twice(c)", Wrap::Plain),
+    ("tri2land", 2, "tri2(c)", Wrap::Land),
+    ("trimidland", 2, "tri_mid(c)", Wrap::Land),
+    ("trilastland", 2, "tri_last(c)", Wrap::Land),
+    ("trisplitland", 2, "tri_split(c)", Wrap::Land),
+    ("tritwiceland", 2, "tri_twice(c)", Wrap::Land),
+    ("trifailland", 2, "tri_fail(c)", Wrap::LandFailIn),
+    ("tricallfailland", 2, "tri_call_fail(c)", Wrap::LandFailIn),
+    ("trimidfailland", 2, "tri_mid_fail(c)", Wrap::LandFailIn),
     ("failfirst", 1, "fail_first(c)", Wrap::FailIn),
     ("failfirstout", 1, "fail_first(c)", Wrap::FailOut),
     ("twicestop", 1, "twice_stop()", Wrap::Stop),
@@ -253,6 +274,12 @@ enum Wrap {
     Stop,
     /// `case` and `main` perform `async`.
     Async,
+    /// No frame, and the clause of `tres` (of the handler outside the
+    /// handler of the case) does not resume: a perform of `tres` aborts
+    /// to that handler.
+    Land,
+    /// As `FailIn`, and as `Land`.
+    LandFailIn,
 }
 
 /// The callees that read `c`.
@@ -314,13 +341,18 @@ fn case(
     };
     let inner = format!("handle {eff} {{\n{clauses}    }} in {{ {run} }}");
     let inner = if eff == "Tri" {
-        format!("handle Tri {{ fn tres() {{ print(3); resume(()) }} }} in {{\n    {inner}\n    }}")
+        let back = if matches!(wrap, Wrap::Land | Wrap::LandFailIn) {
+            ""
+        } else {
+            "; resume(())"
+        };
+        format!("handle Tri {{ fn tres() {{ print(3){back} }} }} in {{\n    {inner}\n    }}")
     } else {
         inner
     };
     let (row, handled) = match wrap {
-        Wrap::Plain => ("", inner),
-        Wrap::FailIn => (
+        Wrap::Plain | Wrap::Land => ("", inner),
+        Wrap::FailIn | Wrap::LandFailIn => (
             "",
             format!("handle Fail {{ fn fail(m) {{ print(m) }} }} in {{\n    {inner}\n    }}"),
         ),
@@ -598,11 +630,23 @@ fn mixed_cases() -> Vec<Case> {
 
 /// The callees of [`multi_cases`]: `mone` or `mtwo` (`c`), and `mone`
 /// and then `mtwo` after each resume, directly or through one more call.
-const MULTI_CALLEES: [(&str, &str); 4] = [
+/// In `held` the handled body holds `u` across a perform of `mtwo` (the
+/// `once` operation), and in `held_m` across a perform of `mone` (W0503).
+/// In `once` and `once2` the handled body itself performs only `mtwo`: such
+/// a perform is not a `multi` point (`performs_once_at`), also next to the
+/// clause of `mone`.
+const MULTI_CALLEES: [(&str, &str); 8] = [
     ("either", "workm(c)"),
     ("either2", "workm2(c)"),
     ("after", "workma()"),
     ("after2", "workma2()"),
+    ("held", "let u = Some(begin(2)); mtwo(); eat(u)"),
+    (
+        "held_m",
+        "let u = Some(begin(2)); if mone() { mtwo() }; eat(u)",
+    ),
+    ("once", "mtwo()"),
+    ("once2", "if c { mtwo() } else { print(1) }"),
 ];
 
 /// The functions of [`multi_cases`]: an effect with a `multi` operation.
@@ -617,12 +661,13 @@ fn workma2() / M { workma() }
 /// rest of the handled body runs again at `Post`) next to a clause of the
 /// same handler at the same call node ([`MIXED`]). A spare at `Post`
 /// (`quiet_reruns`) must not hold if the other clause aborts past the
-/// function. Only the clauses that abort: with a clause that returns, the
-/// spare at `Post` holds, and the effects mirror has no such spare (the
-/// body is outside: "a value that a local handler spares").
+/// function. With a clause that returns, the spare at `Post` holds: the
+/// effects mirror gives the handler the effect `EFF_MIXED` (a `multi`
+/// operation that copies only the frames of the handled body), so these
+/// bodies are in the proof fragment.
 fn multi_cases() -> Vec<Case> {
     let mut out = Vec::new();
-    for (bn, b) in MIXED.into_iter().filter(|(n, _)| *n != "ret") {
+    for (bn, b) in MIXED {
         for (lname, run) in MULTI_CALLEES {
             for raw in [false, true] {
                 let (wrap, row) = (Wrap::FailOut, " / fail");
@@ -746,6 +791,9 @@ fn each_fault_of_a_clause_value_is_an_error() {
         }
         if o.rejected && !o.fault {
             fps.push(name.clone());
+            if std::env::var_os("CLAUSE_VALUES_FP").is_some() {
+                eprintln!("fp: {name}: {}", fp_kind(&c.src, text));
+            }
             let key = format!("{} {}", c.shape, fp_kind(&c.src, text));
             *hist.entry(key).or_default() += 1;
         }

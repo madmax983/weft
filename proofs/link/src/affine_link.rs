@@ -46,7 +46,7 @@ use crate::eff_embed::*;
 use crate::eff_refine::*;
 use crate::flows::FlowFacts;
 use crate::flows_linear::{spec_unconsumed, spec_overwritten, spec_abort_unhandled};
-use crate::flows_moves::{spec_use_after_move, spec_moved, spec_flow_closed};
+use crate::flows_moves::{spec_use_after_move, spec_moved, spec_moved_closed};
 use crate::flows_multi::{
     spec_live_out, spec_live_closed, spec_live_across_multi, spec_lam_ref, spec_lam_arg, spec_inside, spec_once_var,
     spec_multi_at,
@@ -382,6 +382,7 @@ pub fn ex_tok_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: flag.clone(),
         has_on_abort: flag.clone(),
@@ -390,6 +391,7 @@ pub fn ex_tok_not_vacuous() {
         may_abort: two.clone(),
         multi_at: two,
         performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
         resumes_at: Vec::new(),
         clause_multi: Vec::new(),
         body_multi: Vec::new(),
@@ -419,13 +421,13 @@ pub fn ex_tok_not_vacuous() {
         assert forall|v: int, q: int| !#[trigger] spec_moved(&f, v, q) by {
             let e = Set::<int>::empty();
             assert forall|p: int, q2: int|
-                spec_has(f.moved_at@, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
+                crate::flows_moves::spec_move_gen(&f, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
                 let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                     && f.cfg_edge@[i].1 as int == q2;
                 let k = choose|k: int| 0 <= k < f.moved_at@.len() && (#[trigger] f.moved_at@[k]).0 as int == v
                     && f.moved_at@[k].1 as int == p;
             }
-            assert(spec_flow_closed(&f, f.moved_at@, v, e));
+            assert(spec_moved_closed(&f, v, e));
         }
         assert(spec_rebound_at(&f, 0, 0));
         assert(spec_uses(&f, 0, 1));
@@ -558,6 +560,7 @@ pub fn ex_lin_use_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: yes.clone(),
         has_on_abort: yes,
@@ -566,6 +569,7 @@ pub fn ex_lin_use_not_vacuous() {
         may_abort: three.clone(),
         multi_at: three,
         performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
         resumes_at: Vec::new(),
         clause_multi: Vec::new(),
         body_multi: Vec::new(),
@@ -605,7 +609,7 @@ pub fn ex_lin_use_not_vacuous() {
         // successor.
         let two = Set::<int>::empty().insert(2);
         assert forall|p: int, q: int|
-            spec_has(f.moved_at@, 0, p) && #[trigger] spec_cfg_edge(&f, p, q) implies two.contains(q) by {
+            crate::flows_moves::spec_move_gen(&f, 0, p) && #[trigger] spec_cfg_edge(&f, p, q) implies two.contains(q) by {
             let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                 && f.cfg_edge@[i].1 as int == q;
             let k = choose|k: int| 0 <= k < f.moved_at@.len() && (#[trigger] f.moved_at@[k]).0 as int == 0
@@ -616,10 +620,15 @@ pub fn ex_lin_use_not_vacuous() {
             let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                 && f.cfg_edge@[i].1 as int == q;
         }
-        assert(spec_flow_closed(&f, f.moved_at@, 0, two));
+        assert(spec_moved_closed(&f, 0, two));
         assert(!spec_moved(&f, 0, 1));
         assert(!spec_moved(&f, 0, 0));
-        assert forall|s: Set<int>| #[trigger] spec_flow_closed(&f, f.moved_at@, 0, s) implies s.contains(2) by {}
+        assert(f.renews_at@.len() == 0);
+        assert(!spec_has(f.renews_at@, 0, 1));
+        assert(crate::flows_moves::spec_move_gen(&f, 0, 1));
+        assert forall|s: Set<int>| #[trigger] spec_moved_closed(&f, 0, s) implies s.contains(2) by {
+            assert(crate::flows_moves::spec_move_gen(&f, 0, 1) && spec_cfg_edge(&f, 1, 2));
+        }
         assert(spec_moved(&f, 0, 2));
         // `live_linear(x, _)` is `{1}`: node 1 ends `x`.
         let one = Set::<int>::empty().insert(1);
@@ -783,6 +792,7 @@ pub fn ex_held_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: no.clone(),
         has_on_abort: no.clone(),
@@ -791,6 +801,7 @@ pub fn ex_held_not_vacuous() {
         may_abort: three,
         multi_at,
         performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
         resumes_at: Vec::new(),
         clause_multi: Vec::new(),
         body_multi: Vec::new(),
@@ -877,6 +888,104 @@ pub fn ex_held_not_vacuous() {
         assert(spec_blk(bad, r2, 1) == bad.blocks[0]);
         assert(!spec_copy_at(bad, bad.blocks[0], 0, 1, 0, true));
         assert(!spec_tok_ok(&f, bad, r2, 1, 0));
+    }
+}
+
+/// The facts of one node that performs through capability 0, whose handler
+/// has a clause that can resume more than once (`clause_multi`), with the
+/// rows `once` of `performs_once_at`.
+fn ex_perform_facts(once: Vec<(usize, usize)>) -> (f: FlowFacts)
+    ensures
+        f.performs_at@ == seq![(0usize, 0usize)],
+        f.performs_once_at@ == once@,
+        f.clause_multi@ == seq![true],
+        f.body_multi@ == seq![false],
+        f.multi_at@ == seq![false],
+        f.resumes_at@.len() == 0,
+        f.nodes == 1,
+        once@.len() == 0 || once@ == seq![(0usize, 0usize)] ==> crate::flows::spec_flow_wf(&f),
+{
+    let mut performs_at: Vec<(usize, usize)> = Vec::new();
+    performs_at.push((0, 0));
+    let mut yes: Vec<bool> = Vec::new();
+    yes.push(true);
+    let mut no: Vec<bool> = Vec::new();
+    no.push(false);
+    let f = FlowFacts {
+        nodes: 1,
+        vars: 0,
+        tasks: 0,
+        cfg_edge: Vec::new(),
+        uses: Vec::new(),
+        rebound_at: Vec::new(),
+        moved_at: Vec::new(),
+        unset_at: Vec::new(),
+        scope_end: Vec::new(),
+        overwrites: Vec::new(),
+        empty_at: Vec::new(),
+        unwound_at: Vec::new(),
+        rest_linear: Vec::new(),
+        renews_at: Vec::new(),
+        spared_at: Vec::new(),
+        linear: Vec::new(),
+        has_on_abort: Vec::new(),
+        once: Vec::new(),
+        immovable: Vec::new(),
+        may_abort: no.clone(),
+        multi_at: no.clone(),
+        performs_at,
+        performs_once_at: once,
+        resumes_at: Vec::new(),
+        clause_multi: yes,
+        body_multi: no,
+        spawned_at: Vec::new(),
+        captures: Vec::new(),
+        places: Vec::new(),
+        owner: Vec::new(),
+        points_into: Vec::new(),
+        call_arg: Vec::new(),
+    };
+    proof {
+        assert(f.performs_at@[0] == (0usize, 0usize));
+    }
+    f
+}
+
+/// The rule `multi_at(P) :- performs_at(P, Cap), clause_multi(Cap),
+/// !performs_once_at(P, Cap)` is not vacuous: a perform through a
+/// capability of `clause_multi` is a `multi` point, and a perform of a
+/// `once` operation through it (`performs_once_at`) is not. The verified
+/// `multi_nodes` gives the same.
+pub fn ex_once_perform_not_vacuous() {
+    let f = ex_perform_facts(Vec::new());
+    let mut once: Vec<(usize, usize)> = Vec::new();
+    once.push((0, 0));
+    let g = ex_perform_facts(once);
+    proof {
+        assert(f.performs_at@[0] == (0usize, 0usize));
+        assert(crate::flows::spec_has(f.performs_at@, 0, 0));
+        assert(!crate::flows::spec_has(f.performs_once_at@, 0, 0));
+        assert(spec_multi_at(&f, 0));
+        assert(crate::flows::spec_has(g.performs_once_at@, 0, 0)) by {
+            assert(g.performs_once_at@[0] == (0usize, 0usize));
+        }
+        assert(!spec_multi_at(&g, 0)) by {
+            if exists|c: int| #[trigger]
+                crate::flows::spec_has(g.performs_at@, 0, c) && crate::flows_multi::spec_multi_perform(&g, 0, c) {
+                let c = choose|c: int| #[trigger]
+                    crate::flows::spec_has(g.performs_at@, 0, c) && crate::flows_multi::spec_multi_perform(&g, 0, c);
+                let i = choose|i: int| 0 <= i < g.performs_at@.len() && (#[trigger] g.performs_at@[i]).0 as int == 0
+                    && g.performs_at@[i].1 as int == c;
+                assert(c == 0);
+            }
+        }
+        assert(g.performs_once_at@ == seq![(0usize, 0usize)]);
+    }
+    let mf = crate::flows_multi::multi_nodes(&f);
+    let mg = crate::flows_multi::multi_nodes(&g);
+    proof {
+        assert(mf@[0]);
+        assert(!mg@[0]);
     }
 }
 

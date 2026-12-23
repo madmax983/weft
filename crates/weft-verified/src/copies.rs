@@ -102,6 +102,8 @@ pub struct FactRows {
     pub mutates_at: Vec<(usize, usize)>,
     /// `performs_at(P, Cap)`.
     pub performs_at: Vec<(usize, usize)>,
+    /// `performs_once_at(P, Cap)`.
+    pub performs_once_at: Vec<(usize, usize)>,
     /// `footprint(Cap, M)`.
     pub footprint: Vec<(usize, usize)>,
     /// `rebound_at(V, P)`.
@@ -126,6 +128,8 @@ pub struct FactRows {
     pub moved_part: Vec<(usize, usize)>,
     /// `rest_linear(V, P)`.
     pub rest_linear: Vec<(usize, usize)>,
+    /// `renews_at(V, P)`.
+    pub renews_at: Vec<(usize, usize)>,
     /// `releases_at(P, M)`.
     pub releases_at: Vec<(usize, usize)>,
     /// `spared_at(V, P)`.
@@ -481,6 +485,7 @@ pub open spec fn spec_flow_of(r: FactRows, f: FlowFacts) -> bool {
     &&& f.empty_at@ == r.empty_at@
     &&& f.unwound_at@ == r.unwound_at@
     &&& f.rest_linear@ == r.rest_linear@
+    &&& f.renews_at@ == r.renews_at@
     &&& f.spared_at@ == r.spared_at@
     &&& f.linear@ == r.linear@
     &&& f.has_on_abort@ == r.has_on_abort@
@@ -491,6 +496,7 @@ pub open spec fn spec_flow_of(r: FactRows, f: FlowFacts) -> bool {
     &&& f.multi_at@.len() == r.nodes
     &&& forall|i: int| #[trigger] crate::flows::spec_flag(f.multi_at@, i) == spec_item(r.multi_at@, i)
     &&& f.performs_at@ == r.performs_at@
+    &&& f.performs_once_at@ == r.performs_once_at@
     &&& f.resumes_at@ == r.resumes_at@
     &&& forall|i: int| #[trigger] crate::flows::spec_flag(f.clause_multi@, i) == spec_item(r.clause_multi@, i)
     &&& forall|i: int| #[trigger] crate::flows::spec_flag(f.body_multi@, i) == spec_item(r.body_multi@, i)
@@ -564,6 +570,7 @@ pub fn flow_facts(r: &FactRows) -> (res: Option<FlowFacts>)
                 empty_at: copy_of(&r.empty_at),
                 unwound_at: copy_of(&r.unwound_at),
                 rest_linear: copy_of(&r.rest_linear),
+                renews_at: copy_of(&r.renews_at),
                 spared_at: copy_of(&r.spared_at),
                 linear: copy_of(&r.linear),
                 has_on_abort: copy_of(&r.has_on_abort),
@@ -572,6 +579,7 @@ pub fn flow_facts(r: &FactRows) -> (res: Option<FlowFacts>)
                 may_abort,
                 multi_at,
                 performs_at: copy_of(&r.performs_at),
+                performs_once_at: copy_of(&r.performs_once_at),
                 resumes_at: copy_of(&r.resumes_at),
                 clause_multi,
                 body_multi,

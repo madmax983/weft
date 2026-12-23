@@ -68,36 +68,17 @@ pub struct Root {
     pub kind: RootKind,
 }
 
-/// An interned place: a root plus steps.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlaceInfo {
-    /// The root.
-    pub root: RootId,
-    /// The place without its last step. `None` for a root place.
-    pub parent: Option<PlaceId>,
-    /// All steps from the root.
-    pub steps: Vec<Step>,
-    /// The text form, for example `world.entities[]`.
-    pub display: String,
-    /// The parent of the outermost wildcard step on the path
-    /// ([`FnFacts::wild_base`]).
-    pub wild_base: Option<PlaceId>,
-    /// The outermost one-place wildcard place at or above the place
-    /// ([`FnFacts::one_place_of`]).
-    pub one: Option<PlaceId>,
-}
+/// An interned place: a root plus steps. It is the verified record
+/// `weft_verified::tables::TPlace` itself: [`FnFacts::tables`] gives the
+/// verified checks the list [`FnFacts::places`] as it is, with no copy
+/// (trusted-base item T3, `docs/plan/trusted-base.md`).
+pub use weft_verified::tables::TPlace as PlaceInfo;
 
-impl PlaceInfo {
-    /// Returns true if the last step is a wildcard step ([`is_wild_step`]).
-    pub fn is_wildcard(&self) -> bool {
-        self.steps.last().is_some_and(is_wild_step)
-    }
-
-    /// Returns true if the place is a one-place wildcard place ([`wild_one`]).
-    pub fn is_one_place(&self) -> bool {
-        self.steps.last().is_some_and(is_one_step)
-    }
-}
+/// The flags of a variable that the verified checks read
+/// (`weft_verified::tables::VarFlags`), and the record of a handler that
+/// the verified rules of the effect names read
+/// (`weft_verified::eff_names::THandler`).
+pub use weft_verified::{eff_names::THandler, tables::VarFlags};
 
 /// What a variable is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -138,18 +119,12 @@ pub struct VarInfo {
     pub span: Span,
     /// The type, as shown in diagnostics.
     pub ty: String,
-    /// The value is linear.
-    pub linear: bool,
-    /// The type declares `on abort`.
-    pub has_on_abort: bool,
-    /// The value is not `many`.
-    pub once: bool,
-    /// The type is `!Move`.
-    pub immovable: bool,
-    /// The value is `@ uniq`.
-    pub uniq: bool,
-    /// The value cannot cross threads.
-    pub nonportable: bool,
+    /// The flags that the verified checks and the spec read: the value is
+    /// linear (`linear`), its type declares `on abort` (`has_on_abort`), it
+    /// is not `many` (`once`), its type is `!Move` (`immovable`), it is
+    /// `@ uniq` (`uniq`), and it cannot cross threads (`nonportable`).
+    /// [`FnFacts::tables`] gives this record to the verified checks as it is.
+    pub flags: VarFlags,
     /// The value is a function value: a closure, a function parameter or a
     /// function item. A second call of a `once` function value is W0502.
     pub callable: bool,
@@ -227,8 +202,8 @@ impl VarInfo {
     /// nonportable too (ADR 0006).
     pub const fn capture_mode(&self, writes: bool) -> Modes {
         Modes {
-            aliased: !self.uniq,
-            nonportable: self.nonportable || (writes && !self.uniq),
+            aliased: !self.flags.uniq,
+            nonportable: self.flags.nonportable || (writes && !self.flags.uniq),
             ..weft_verified::modes::bottom()
         }
     }
@@ -249,12 +224,14 @@ impl VarInfo {
             kind,
             span,
             ty: ty.into(),
-            linear: false,
-            has_on_abort: false,
-            once: false,
-            immovable: false,
-            uniq: false,
-            nonportable: false,
+            flags: VarFlags {
+                linear: false,
+                has_on_abort: false,
+                once: false,
+                immovable: false,
+                nonportable: false,
+                uniq: false,
+            },
             generic: Generic::NONE,
         }
     }
@@ -301,12 +278,14 @@ pub struct TaskInfo {
 /// A `handle` expression, for the root-handler rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandlerInfo {
-    /// The handled effect.
-    pub effect: String,
-    /// The handler is a root handler of `sim.run`, which W0802 checks
-    /// (`sim_root(H)`). It forwards its effect whatever its clauses do. Other
-    /// handlers forward through their clauses (`clause_performs`).
-    pub sim_root: bool,
+    /// The record that the verified rules of the effect names and the spec
+    /// read: the handled effect (`effect`, `handler(H, E)`), and whether the
+    /// handler is a root handler of `sim.run`, which W0802 checks
+    /// (`sim_root`, `sim_root(H)`). A root handler forwards its effect
+    /// whatever its clauses do. Other handlers forward through their clauses
+    /// (`clause_performs`). [`FnFacts::eff_tables`] gives this record to the
+    /// verified rules as it is.
+    pub rec: THandler,
     /// The source location.
     pub span: Span,
 }
@@ -443,6 +422,11 @@ pub struct FnFacts {
     pub reads_at: Vec<(NodeId, PlaceId)>,
     /// `performs_at(P, Cap)`.
     pub performs_at: Vec<(NodeId, CapId)>,
+    /// `performs_once_at(P, Cap)`: node `P` performs a `once` operation
+    /// through `Cap`. The clause gets a `once` continuation and resumes `P`
+    /// at most once. A node with `performs_at` and no such row is a `multi`
+    /// point if `clause_multi(Cap)` holds.
+    pub performs_once_at: Vec<(NodeId, CapId)>,
     /// `footprint(Cap, M)`.
     pub footprint: Vec<(CapId, PlaceId)>,
     /// `rebound_at(V, P)`.
@@ -471,6 +455,11 @@ pub struct FnFacts {
     /// `rest_linear(V, P)`: node `P` moves a part of `V`, and another part of
     /// `V` can hold a linear value. The rest of `V` is still live.
     pub rest_linear: Vec<(VarId, NodeId)>,
+    /// `renews_at(V, P)`: each run at node `P` of a clause that changes `V`
+    /// moves `V` and then gives `V` a new value, on each path of the clause
+    /// (ADR 0026). `V` is not moved after `P`, and the overwrite at `P` drops
+    /// no live value.
+    pub renews_at: Vec<(VarId, NodeId)>,
     /// `releases_at(P, M)`: node `P` can free the memory at place `M`, as a move
     /// out of its owner does. A `resume` does this for what a clause parameter
     /// points into.
@@ -601,9 +590,9 @@ pub struct FnFacts {
 macro_rules! tables {
     ($f:ident, Tables { $($given:ident: $value:expr,)* }) => {
         tables!(@rels $f, { $($given: $value,)* },
-            cfg_edge, points_into, mutates_at, performs_at, footprint, rebound_at, uses,
-            moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
-            moved_part, rest_linear, releases_at, spared_at, resumes_at, spawned_at,
+            cfg_edge, points_into, mutates_at, performs_at, performs_once_at, footprint,
+            rebound_at, uses, moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
+            moved_part, rest_linear, renews_at, releases_at, spared_at, resumes_at, spawned_at,
             captures, lends_mut, writes_via, call_arg, may_abort, multi_at, clause_multi,
             body_multi, reads_at, joined_at, task_reads, task_writes, mut_through, kept,
             spawns_in, opaque, declared_mut, shared_root, call_mut, arg_at, param_in,
@@ -621,8 +610,11 @@ impl FnFacts {
     /// The facts as they are, with typed ids, in the form that the
     /// verified code reads (`weft_verified::tables::Tables`). Each relation
     /// is the field of `FnFacts` with the same name (the macro `tables!`).
+    /// The records are not copied field by field (trusted-base item T3):
+    /// the places are [`FnFacts::places`] itself, the flags of each
+    /// variable are its record [`VarInfo::flags`], and the kind of each root
+    /// and task is its record `kind`.
     pub fn tables(&self) -> weft_verified::tables::Tables<'_> {
-        use weft_verified::tables::{TPlace, VarFlags};
         tables!(
             self,
             Tables {
@@ -630,27 +622,8 @@ impl FnFacts {
                 roots: self.roots.len(),
                 tasks: self.tasks.len(),
                 caps: self.caps as usize,
-                places: self
-                    .places
-                    .iter()
-                    .map(|p| TPlace {
-                        root: p.root,
-                        parent: p.parent,
-                        steps: &p.steps,
-                    })
-                    .collect(),
-                vars: self
-                    .vars
-                    .iter()
-                    .map(|v| VarFlags {
-                        linear: v.linear,
-                        has_on_abort: v.has_on_abort,
-                        once: v.once,
-                        immovable: v.immovable,
-                        nonportable: v.nonportable,
-                        uniq: v.uniq,
-                    })
-                    .collect(),
+                places: &self.places,
+                vars: self.vars.iter().map(|v| v.flags).collect(),
                 root_kinds: self.roots.iter().map(|r| r.kind).collect(),
                 task_kinds: self.tasks.iter().map(|t| t.kind).collect(),
             }
@@ -669,9 +642,10 @@ impl FnFacts {
     /// The facts of the effect names as they are, in the form that the
     /// verified rules of the effect names read
     /// (`weft_verified::eff_names::EffTables`). Each field is the field of
-    /// `FnFacts` with the same name.
+    /// `FnFacts` with the same name. The record of each handler is its
+    /// record [`HandlerInfo::rec`], by reference.
     pub fn eff_tables(&self) -> weft_verified::eff_names::EffTables<'_> {
-        use weft_verified::eff_names::{EffTables, THandler};
+        use weft_verified::eff_names::EffTables;
         EffTables {
             has_signature: self.has_signature,
             library: self.library,
@@ -680,14 +654,7 @@ impl FnFacts {
             declared_effect: &self.declared_effect,
             escapes_at: &self.escapes_at,
             std_effects: &self.std_effects,
-            handlers: self
-                .handlers
-                .iter()
-                .map(|h| THandler {
-                    effect: &h.effect,
-                    sim_root: h.sim_root,
-                })
-                .collect(),
+            handlers: self.handlers.iter().map(|h| &h.rec).collect(),
             clause_performs: &self.clause_performs,
             sim_run_at: &self.sim_run_at,
             fn_arg_effect: &self.fn_arg_effect,
@@ -899,6 +866,7 @@ impl FnFacts {
         nd(&mut self.mutates_at);
         nd(&mut self.reads_at);
         nd(&mut self.performs_at);
+        nd(&mut self.performs_once_at);
         nd(&mut self.footprint);
         nd(&mut self.rebound_at);
         nd(&mut self.uses);
@@ -911,6 +879,7 @@ impl FnFacts {
         nd(&mut self.owner);
         nd(&mut self.moved_part);
         nd(&mut self.rest_linear);
+        nd(&mut self.renews_at);
         nd(&mut self.releases_at);
         nd(&mut self.may_abort);
         nd(&mut self.multi_at);
@@ -1070,9 +1039,9 @@ mod tests {
         let crosses = |m: Modes| weft_verified::modes::submode(&m, &CROSSES_THREADS);
         assert!(crosses(v.capture_mode(false)));
         assert!(!crosses(v.capture_mode(true)));
-        v.uniq = true;
+        v.flags.uniq = true;
         assert!(crosses(v.capture_mode(true)));
-        v.nonportable = true;
+        v.flags.nonportable = true;
         assert!(!crosses(v.capture_mode(false)));
     }
 

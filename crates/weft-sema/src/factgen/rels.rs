@@ -32,6 +32,7 @@ pub enum Rel {
     MutatesAt,
     ReadsAt,
     PerformsAt,
+    PerformsOnceAt,
     Footprint,
     ReboundAt,
     Uses,
@@ -44,6 +45,7 @@ pub enum Rel {
     Owner,
     MovedPart,
     RestLinear,
+    RenewsAt,
     ReleasesAt,
     Linear,
     HasOnAbort,
@@ -299,7 +301,14 @@ pub const fn row_of(r: Rel) -> Row {
         // `docs/ir.md` 6.7: a projection only of a capture or an upvar that each
         // path to `Return` gives a whole new value (F3-11).
         Rel::ReboundAt => row(Template, Kill, Ok(P::Rebinds)),
-        Rel::EmptyAt | Rel::UnwoundAt => row(Template, Kill, LOCAL),
+        Rel::EmptyAt | Rel::UnwoundAt | Rel::RenewsAt => row(Template, Kill, LOCAL),
+        // A run node of a summary performs each operation of the callee: it
+        // gets no such row, and stays a `multi` point (fail closed).
+        Rel::PerformsOnceAt => row(
+            Template,
+            Kill,
+            Err("a perform of one operation at its node"),
+        ),
         Rel::SparedAt => row(
             Template,
             Kill,
@@ -323,6 +332,7 @@ pub const ALL: &[Rel] = &[
     Rel::MutatesAt,
     Rel::ReadsAt,
     Rel::PerformsAt,
+    Rel::PerformsOnceAt,
     Rel::Footprint,
     Rel::ReboundAt,
     Rel::Uses,
@@ -335,6 +345,7 @@ pub const ALL: &[Rel] = &[
     Rel::Owner,
     Rel::MovedPart,
     Rel::RestLinear,
+    Rel::RenewsAt,
     Rel::ReleasesAt,
     Rel::Linear,
     Rel::HasOnAbort,

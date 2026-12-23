@@ -230,12 +230,13 @@ pub fn ex_tables_not_vacuous() {
     let e17: Vec<PlaceId> = Vec::new();
     let e18: Vec<(NodeId, u32, PlaceId)> = Vec::new();
     let e19: Vec<(NodeId, u32)> = Vec::new();
+    let e20: Vec<TPlace> = Vec::new();
     let t = Tables {
         nodes: 2,
         roots: 0,
         tasks: 0,
         caps: 0,
-        places: Vec::new(),
+        places: e20.as_slice(),
         vars: Vec::new(),
         root_kinds: Vec::new(),
         task_kinds: Vec::new(),
@@ -245,6 +246,7 @@ pub fn ex_tables_not_vacuous() {
         releases_at: e2.as_slice(),
         lends_mut: e2.as_slice(),
         performs_at: e3.as_slice(),
+        performs_once_at: e3.as_slice(),
         resumes_at: e3.as_slice(),
         footprint: e4.as_slice(),
         rebound_at: e5.as_slice(),
@@ -256,6 +258,7 @@ pub fn ex_tables_not_vacuous() {
         empty_at: e5.as_slice(),
         unwound_at: e5.as_slice(),
         rest_linear: e5.as_slice(),
+        renews_at: e5.as_slice(),
         spared_at: e5.as_slice(),
         owner: e6.as_slice(),
         moved_part: e7.as_slice(),

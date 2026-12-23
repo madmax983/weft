@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Late.lean"
 s = p.read_text()
-old = '    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)\n    (hso : ScopesOk s) :\n'
+old = '    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)\n    (hso : ScopesOk env tys B s) :\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → True)\n    (hso : ScopesOk s) :\n'))
+p.write_text(s.replace(old, '    (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → True)\n    (hso : ScopesOk env tys B s) :\n'))

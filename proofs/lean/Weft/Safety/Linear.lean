@@ -68,6 +68,7 @@ theorem vtyOf_lin {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 rcases L with _ | ⟨e, _ | _⟩ <;> simp [Option.map_eq_some_iff] at h
               · simp at h
       | Param i => simp [ht] at h
+      | Iter _ => simp only [ht] at h; split at h <;> cases h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
 /-- The shape of a literal of a linear struct (M8): `T { ops }` with operands of the
@@ -220,7 +221,7 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     vrefs_storeCell h ha hasz (.inl (vrefOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (fun _ _ _ _ _ _ hp _ => valOk_vecPath hk hr hp), ?_, ?_,
+      (fun _ _ _ _ _ _ hp he _ => heavyPart_own hk hr hp he), ?_, ?_,
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_own hk)) (fun l' hl' hne => by

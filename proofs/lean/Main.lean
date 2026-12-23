@@ -484,7 +484,7 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
     | some b => match env.prog.bodies[b]? with
       | some cb =>
         let bad := (List.range cb.locals.size).find? fun l =>
-          !(Weft.Safety.unwL tys cb l || Weft.Safety.linAbB env tys cb l)
+          !(Weft.Safety.unwL tys cb l || Weft.Safety.linAbB env tys cb l || Weft.Safety.tskOf tys cb l)
         let w := if !Weft.Safety.lightBodyB cb then
             (if (List.range cb.locals.size).any (fun l => Weft.Safety.upvarL cb l) then "light: upvar"
             else match cb.blocks.toList.find? (fun blk => !Weft.Safety.lightBlockB cb blk) with
@@ -497,8 +497,7 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
               | none => "light")
           else if let some l := bad then (match Weft.Safety.ownOf tys cb l with
             | some (.lin a ks) =>
-              if Weft.Safety.tskOf tys cb l then "unwL: task"
-              else if !decide (Weft.Safety.VTy.strct a ks).flat then "unwL: linear with fields not flat"
+              if !decide (Weft.Safety.VTy.strct a ks).flat then "unwL: linear with fields not flat"
               else match Weft.Safety.onAbFnOf env a with
                 | none => "unwL: linear with no on abort"
                 | some ob => match env.prog.bodies[ob]? with
@@ -511,12 +510,13 @@ def tmoWhy (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (bd : Body) (i : Wef
                     else if Weft.Safety.envSizeB env.tys ocb != 0 then "unwL: on abort env"
                     else "unwL: on abort param or ret"
             | some _ => "unwL: owning shape"
-            | none => "unwL: task")
-          else if !Weft.Safety.noScopeB cb then "scope" else "spawn"
+            | none => "unwL: other")
+          else "other"
         let fh := if failHandled env then ", Fail has a handler" else ""
         return s!"with_timeout: a body can not abort ({w}){fh}"
       | none => return "with_timeout: a body can not abort"
     | none => pure ()
+    if !Weft.Safety.innerOkB env tys bs then return "with_timeout: a Fail handler above a scope or a timeout"
     if !Weft.Safety.tmOkB env tys bs then return "with_timeout: a Fail clause can not take the timeout"
     return "with_timeout: other"
   | _ => return "with_timeout: shape"
@@ -582,13 +582,11 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
             | some b' => match env.prog.bodies[b']? with
               | some bd' =>
                 if !Weft.Safety.lightBodyB bd' then return "perform Fail: a body not light"
-                if !Weft.Safety.noScopeB bd' then return "perform Fail: a body with a scope"
-                if !Weft.Safety.noSpawnB bd' then return "perform Fail: a body with a spawn"
-                if (List.range bd'.locals.size).any (fun l => Weft.Safety.tskOf tys bd' l) then
-                  return "perform Fail: a body with a task handle local"
                 return "perform Fail: a body with a linear owning local"
               | none => return "perform Fail: no body"
             | none =>
+              if !Weft.Safety.innerOkB env tys bs then
+                return "perform Fail: a Fail handler above a scope or a timeout"
               if !env.prog.handlers.toList.any (·.effect == e) then return "perform Fail: other"
           for hd in env.prog.handlers.toList do
             if hd.effect != e then continue
@@ -600,7 +598,7 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
               if !Weft.Safety.clauseOkB env tys p.2 cbb kl then return "perform: clause not ClauseOk"
               if (Weft.Safety.parsOf cbb).map (Weft.Safety.kindOf tys cbb) != ks.map some then
                 return "perform: clause params"
-              if !Weft.Safety.resumeAtB tys cbb (Weft.Safety.initA cbb) vk &&
+              if !Weft.Safety.resumeRB env tys cbb (Weft.Safety.initA cbb) vk &&
                   !Weft.Safety.retAbortB env tys bs cbb then
                 if Weft.Safety.retTB env cbb then return "perform: clause returns, a body not abortable"
                 let t := match cbb.blocks[cbb.entry]? with

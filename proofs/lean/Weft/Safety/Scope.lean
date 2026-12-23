@@ -78,7 +78,7 @@ invariant, and the local has a value after it. -/
 theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
     (hk : scpOf tys bd l = true) (k : Nat)
-    (hlt : ∃ sc : ScopeRec, s.scopes[k]? = some sc ∧ sc.owner = s.cur) (hsz : l < i.size) :
+    (hlt : ∃ sc : ScopeRec, s.scopes[k]? = some sc ∧ sc.owner = s.cur ∧ sc.henv = f.henv) (hsz : l < i.size) :
     FrameInv tys bd (storeCell s a (.scope k)) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hi : ∀ l' : LocalId, (i.run (setOps l)).has l' = true → l' ≠ l → i.has l' = true :=
@@ -609,7 +609,8 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
         show (withTop (allocState S .moved) _).scopes[s.scopes.size]? = _
         simp [hSsc, s1, scopes_withTop, allocState],
       by show s.cur = (withTop (allocState S .moved) _).cur
-         simp [cur_withTop, allocState, hScur]⟩
+         simp [cur_withTop, allocState, hScur],
+      by show f.henv = G0.henv; rw [← hG0]; rfl⟩
     (by rw [size_run]; exact hI)
   have hfr2 : (storeCell (withTop (allocState S .moved)
       { G0 with cells := G0.cells.set! scL (some S.heap.size) }) S.heap.size

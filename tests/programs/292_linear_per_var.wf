@@ -1,0 +1,33 @@
+// A node ends a moved value even when it also moves a part of another value
+// that keeps a linear rest (`rest_linear` is per variable). A node can give
+// one variable an empty value and another one a linear value (`empty_at` is
+// per variable).
+linear struct Tx { id: u64 }
+struct Pair { a: Tx, b: Tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn commit(t: Tx) { let Tx(i) = t; print("commit {i}") }
+fn commit2(a: Tx, b: Tx) { commit(a); commit(b) }
+
+// The call moves a part of `p`, so the rest of `p` is live and is dropped at
+// the end of the block. The call also moves all of `tx`, which ends there.
+fn part_and_whole() {
+    let tx = begin(3)
+    {
+        let p = Pair { a: begin(1), b: begin(2) }
+        commit2(p.a, tx)
+    }   //~ W0601
+}
+
+effect Note { fn note(x: u64) }
+fn drop_opt(o: Option<Tx>) { match o { Some(x) => commit(x), None => () } }
+
+// The runs of the clause at one node give `r` the empty value and `t` a
+// linear value: only `r` is empty there, and the site does not consume `t`.
+fn bind_two() {
+    let r: Option<Tx> = None
+    let t: Option<Tx> = None
+    handle Note { fn note(x) { drop_opt(r); r = None; drop_opt(t); t = Some(begin(2)); resume(()) } } in { note(1) }   //~ W0602
+    drop_opt(r)
+}   //~ W0601
+
+fn main() {}

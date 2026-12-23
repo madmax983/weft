@@ -4,7 +4,7 @@ mod a {
     pub fn f() / Log { info("a") }
     pub fn g() / log { info("std") }
     pub fn h() / Log { Log.info("a2") }
-    mod b {
+    pub mod b {
         pub fn k() / a.Log { info("ab") }
     }
 }

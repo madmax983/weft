@@ -11495,3 +11495,18 @@ files = [
 codes = ["W0602"]
 reason = "track P (kept slots and stop capabilities, `docs/plan/core-ir.md`): a call whose aborts each go to a local handler gives `spared_at` at the call node, as a `perform` does (ADR 0005, `factgen::handlers::call_clauses`). `t` lives outside the handled body of the local handler of `Tick`, so an abort of `work()` does not reach it, and the false W0602 at the calls of `work` goes away. The program stays rejected with the W0302 of claim F15-TWICE (the second run of the clause moves `t` again)"
 stage = "track P"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/r3/quality/cli/boxes.wf"]
+codes = ["W0122"]
+reason = "ADR 0027 (an item with no `pub` is private to its module): `private_variant` makes `Circle(1)`, a variant of the private enum `Hidden` of module `a`, in the root module. This is the missing error of the review finding Q3-3 (`docs/plan/core-ir-inputs/reviews/r3/quality.md`). The W0304 lines are the same"
+stage = "F1 (ADR 0027)"
+
+[[entry]]
+class = "new-fp"
+files = ["tests/gate/probes/r3/quality/repro/Q3_variant_name_private.wf"]
+reason_class = "stricter"
+reason = "ADR 0027 (an item with no `pub` is private to its module): the root module makes `Circle(1)`, a variant of the private enum `Hidden` of module `c`. The probe records the missing error (review finding Q3-3): its comment expects W0101, and ADR 0027 gives the new code W0122"
+signed_by = "review agent, stage F1 of ADR 0027 (independent)"
+stage = "F1 (ADR 0027)"

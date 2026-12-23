@@ -218,6 +218,8 @@ This closes the hole where a handler resumes twice and uses the same moved value
 
 Effects double as capabilities. `main` receives the root capabilities (filesystem, network, clock, randomness) through `env`. The package manager checks the effects of each dependency function against the authority that the project grants to the dependency. Each function counts, also a private one, with its signature, the effects that its body infers and the effects of the closures that it makes. Only the standard effects count. A user effect of a dependency needs no authority, because the caller must handle it. So a JSON parser that asks for `Net` is rejected when the project loads it (W0901). A dependency with an `extern fn` also needs the grant `foreign`, because nothing can check the effects that foreign code states.
 
+The package manager is `basket` (proposed). It selects versions, passes authority down to the dependencies of a dependency, and runs no package code at build time. See `docs/adr/0024-basket-package-manager.md` and `docs/plan/basket.md`.
+
 ## Memory without a garbage collector
 
 Weft has three memory tiers, all checked by the same place rules, and no tracing GC in this phase.
@@ -348,6 +350,7 @@ What ships:
 - The runtime and scheduler, channels, and `select` (built on scopes, so losing branches are cancelled cleanly).
 - HTTP/1.1, HTTP/2 and HTTP/3 server and client, plus TLS.
 - JSON, a SQL driver interface, structured logging and tracing.
+- Dates, times and time zones (`std.time`, proposed in `docs/adr/0025-datetime-library.md`). The simulator controls the clock, the local zone and the zone rules.
 - One formatter, one test runner with the simulator built in, and one profiler that understands tasks.
 
 Rules that keep it prescriptive:
@@ -431,6 +434,8 @@ Generating the facts is not relational. Type inference, trait resolution, and pl
 Weft is built bottom-up: prove the core, then build the systems compiler, and only later consider a layered GC tier.
 
 Phase 1 ends when the core calculus has a mechanized soundness proof and the production checker agrees with the Datalog rules. Phase 2 ends when a real HTTP service and its simulation tests run on `std.rt`. The GC tier waits until both gates pass.
+
+Verification for users (Track V, proposed) comes after gate 1a: contracts that are checked, explored in the simulator, mutation-tested and proved. Its contract design ends before the native compiler fixes its form of the IR. See `docs/adr/0021-built-in-verification.md` and `docs/plan/verification.md`.
 
 ## Open problems
 

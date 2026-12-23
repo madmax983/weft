@@ -39,6 +39,21 @@
 //!   write each root or a store through a reference to the root, at a node
 //!   that does not change the root, the check fails.
 //!
+//! * `thm_fact_trace_ir_trace`: the glue chooses the variable of the mirror
+//!   of a store through a reference (`StoreRoot::Via`). A fact trace is an
+//!   IR trace in which a store through a reference changes only the cells
+//!   of the roots that the facts change at its node (`mutates_at` at a node
+//!   of the facts that the map of the body gives that node), not the roots
+//!   of the groups of the variable. If the verified check
+//!   `ir_stores::via_ok` accepts the list (`spec_via_ok`), each fact trace
+//!   is an IR trace. So the choice of the variable is no premise now: a
+//!   wrong choice can not hide a change that the facts state.
+//! * `thm_glue_w0301_via`: `thm_glue_w0301_stores` for the fact traces.
+//! * `ex_via_ok_not_vacuous`: a vacuity guard. A store through `p` at the
+//!   node where the facts change root 0 passes the check, and a fact trace
+//!   of one state meets the hypotheses. When the facts change root 9 there,
+//!   which no group of `p` has, the check fails.
+//!
 //! What stays glue: the list is complete (each write of the IR into the
 //! storage of a root at a node is a store of the list; the corpus test
 //! `ir_stores` compares it with the bindings of the facts and with α), and
@@ -55,8 +70,9 @@ use crate::ir_embed::{EmbedBody, EmbedInstr, EmbedNode, spec_binds, spec_embed_o
 use crate::ir_held::{spec_held_ok, spec_home_is, spec_touches, spec_homes_of};
 use crate::ir_stores::{
     IrStore, StoreRoot, spec_load_root, spec_load_at, spec_hits, spec_store_at, spec_binds_home, spec_explains, spec_stores_ok,
-    spec_after_call, spec_call_touches, stores_ok,
+    spec_after_call, spec_call_touches, stores_ok, spec_facts_change, spec_change_row, spec_is_via, spec_via_ok, via_ok,
 };
+use crate::copies::{FactRows, RowPlace};
 use crate::ir_refine::{FactGraph, Refinement, spec_refines, spec_ir_rest, spec_covered, spec_mapped, spec_f_error};
 use crate::model::{DState, SState, ub, step, dangling};
 use crate::multi::sel;
@@ -532,6 +548,335 @@ pub fn ex_stores_ok_not_vacuous() {
         }
         assert(!spec_explains(b, h, w[1].node as int, 0));
         assert(!bad_via);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The variables of the stores through a reference (`ir_stores::via_ok`)
+// ---------------------------------------------------------------------------
+
+/// Store `s` can write the storage of `x` as the facts say. A store through
+/// a variable of the mirror writes a root that the facts change at its node
+/// (`spec_facts_change`). Each other store is as `spec_hits` says.
+pub open spec fn fact_hits(b: EmbedBody, rows: FactRows, map: Refinement, s: IrStore, x: usize) -> bool {
+    match s.to {
+        StoreRoot::Via(_) => spec_facts_change(rows, map, s.node as int, x),
+        _ => spec_hits(b, s, x),
+    }
+}
+
+/// A store of the list is at node `n` and can write the storage of `x` as
+/// the facts say.
+pub open spec fn fact_store_at(
+    b: EmbedBody,
+    rows: FactRows,
+    map: Refinement,
+    st: Seq<IrStore>,
+    n: int,
+    x: usize,
+) -> bool {
+    exists|i: int| 0 <= i < st.len() && st[i].node == n && #[trigger] fact_hits(b, rows, map, st[i], x)
+}
+
+/// The cell of `x` after node `n` of a fact trace. At a store of the list
+/// into `x`, or right after calls that can change the storage of `x`, a
+/// binding of a variable with the home `x` puts its value into the cell, as
+/// in `ir_cell_next`. The cell keeps its value when no store can write it
+/// as the facts say (`fact_store_at`) and the node does not change the
+/// storage of `x`.
+pub open spec fn fact_cell_next(
+    b: EmbedBody,
+    homes: Seq<Option<usize>>,
+    rows: FactRows,
+    map: Refinement,
+    st: Seq<IrStore>,
+    n: int,
+    s2: DState,
+    c: Cells,
+    c2: Cells,
+    x: usize,
+) -> bool {
+    &&& spec_after_call(b, n, x) || spec_store_at(b, st, n, x) ==> forall|v: usize|
+        #[trigger] spec_binds(b.nodes@[n].instr, v) && spec_home_is(homes, v, x) ==> cell_holds(c2, x, s2.vars, v)
+    &&& !fact_store_at(b, rows, map, st, n, x) && !spec_touches(b, n, x) ==> same_cell(c, c2, x)
+}
+
+/// One step of a fact trace at node `n`: as `ir_step`, with `fact_cell_next`.
+pub open spec fn fact_step(
+    b: EmbedBody,
+    homes: Seq<Option<usize>>,
+    rows: FactRows,
+    map: Refinement,
+    st: Seq<IrStore>,
+    n: int,
+    s: DState,
+    c: Cells,
+    s2: DState,
+    c2: Cells,
+) -> bool {
+    &&& match b.nodes@[n].instr {
+        EmbedInstr::Load { dst, src, .. } => !dangling(s, src as nat) && s2 == read_cell(s, dst, c, load_key(b, src)),
+        _ => step(s, embed_instr(b.nodes@[n].instr, n), s2),
+    }
+    &&& forall|x: usize| spec_load_root(b, x) ==> #[trigger] fact_cell_next(b, homes, rows, map, st, n, s2, c, c2, x)
+}
+
+/// A run of the mirror with the stores `st` of the IR, in which a store
+/// through a reference changes only the roots that the facts change at its
+/// node.
+pub open spec fn is_fact_trace(
+    b: EmbedBody,
+    homes: Seq<Option<usize>>,
+    rows: FactRows,
+    map: Refinement,
+    st: Seq<IrStore>,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+    cells: Seq<Cells>,
+) -> bool {
+    &&& 1 <= trace.len()
+    &&& path.len() == trace.len()
+    &&& cells.len() == trace.len()
+    &&& path[0] == 0
+    &&& forall|k: int| 0 <= k < path.len() ==> #[trigger] path[k] < b.nodes@.len()
+    &&& forall|k: int|
+        0 <= k < trace.len() - 1 ==> fact_step(b, homes, rows, map, st, path[k] as int, #[trigger] trace[k], cells[k], trace[k + 1], cells[k + 1])
+            && embed(b)[path[k] as int].succs.contains(path[k + 1])
+}
+
+/// With `spec_via_ok`, a store that can write `x` as the facts say can
+/// write `x` as the list says.
+pub proof fn lemma_fact_store_at(
+    b: EmbedBody,
+    rows: FactRows,
+    map: Refinement,
+    st: Seq<IrStore>,
+    n: int,
+    x: usize,
+)
+    requires
+        spec_via_ok(b, rows, map, st),
+        fact_store_at(b, rows, map, st, n, x),
+    ensures
+        spec_store_at(b, st, n, x),
+{
+    let i = choose|i: int| 0 <= i < st.len() && st[i].node == n && #[trigger] fact_hits(b, rows, map, st[i], x);
+    match st[i].to {
+        StoreRoot::Via(_) => {
+            assert(spec_is_via(st[i]));
+            assert(spec_facts_change(rows, map, st[i].node as int, x));
+            assert(spec_hits(b, st[i], x));
+        },
+        _ => {
+            assert(spec_hits(b, st[i], x));
+        },
+    }
+}
+
+/// **The fact traces are IR traces.** If the verified check
+/// `ir_stores::via_ok` accepts the list (`spec_via_ok`), each fact trace of
+/// the mirror is an IR trace: the variable that the glue chose for a store
+/// through a reference has each root that the facts change at the node.
+pub proof fn thm_fact_trace_ir_trace(
+    b: EmbedBody,
+    homes: Seq<Option<usize>>,
+    rows: FactRows,
+    map: Refinement,
+    st: Seq<IrStore>,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+    cells: Seq<Cells>,
+)
+    requires
+        spec_via_ok(b, rows, map, st),
+        is_fact_trace(b, homes, rows, map, st, path, trace, cells),
+    ensures
+        is_ir_trace(b, homes, st, path, trace, cells),
+{
+    assert forall|k: int| 0 <= k < trace.len() - 1 implies ir_step(
+        b,
+        homes,
+        st,
+        path[k] as int,
+        #[trigger] trace[k],
+        cells[k],
+        trace[k + 1],
+        cells[k + 1],
+    ) && embed(b)[path[k] as int].succs.contains(path[k + 1]) by {
+        let n = path[k] as int;
+        assert(fact_step(b, homes, rows, map, st, n, trace[k], cells[k], trace[k + 1], cells[k + 1]));
+        assert forall|x: usize| spec_load_root(b, x) implies #[trigger] ir_cell_next(
+            b,
+            homes,
+            st,
+            n,
+            trace[k + 1],
+            cells[k],
+            cells[k + 1],
+            x,
+        ) by {
+            assert(fact_cell_next(b, homes, rows, map, st, n, trace[k + 1], cells[k], cells[k + 1], x));
+            if fact_store_at(b, rows, map, st, n, x) {
+                lemma_fact_store_at(b, rows, map, st, n, x);
+            }
+        }
+    }
+}
+
+/// **The W0301 certificate with the facts of the stores through a
+/// reference.** `thm_glue_w0301_stores` for the fact traces: with the
+/// checks of `thm_glue_w0301_stores` and `via_ok`, the facts of the checker
+/// have no W0301 error at a node of the body or at a node in no body, and
+/// no fact trace of the mirror has UB.
+pub proof fn thm_glue_w0301_via(
+    f: FactGraph,
+    b: EmbedBody,
+    r: Refinement,
+    cover: Seq<bool>,
+    unb: spec_fn(int, int) -> bool,
+    pairs: Seq<(usize, Option<usize>)>,
+    homes: Seq<Option<usize>>,
+    rows: FactRows,
+    st: Seq<IrStore>,
+    ss0: SState,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+    cells: Seq<Cells>,
+)
+    requires
+        spec_refines(f, b, r),
+        spec_ir_rest(f, cover),
+        spec_embed_ok(b),
+        spec_bound_ok(b, unb),
+        spec_accepts(b),
+        spec_homes_of(b, pairs, homes),
+        spec_held_ok(b, homes),
+        spec_stores_ok(b, homes, st),
+        spec_via_ok(b, rows, r, st),
+        inv(trace[0], ss0),
+        sel(ss0, embed_ms0(b)),
+        is_fact_trace(b, homes, rows, r, st, path, trace, cells),
+        slot_start(b, homes, trace[0], cells[0]),
+    ensures
+        forall|v: usize, n: int| spec_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_f_error(f, v, n),
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], embed(b)[path[k] as int].instr),
+{
+    thm_fact_trace_ir_trace(b, homes, rows, r, st, path, trace, cells);
+    thm_glue_w0301_stores(f, b, r, cover, unb, pairs, homes, st, ss0, path, trace, cells);
+}
+
+/// The rows of the guard `ex_via_ok_not_vacuous`: one place, of the root
+/// `root` (of ten roots), and the fact `mutates_at(0, 0)`.
+fn ex_mut_rows(root: usize) -> (r: FactRows)
+    ensures
+        r.places@.len() == 1,
+        r.places@[0].root == root,
+        r.mutates_at@ == seq![(0usize, 0usize)],
+{
+    let mut places: Vec<RowPlace> = Vec::new();
+    places.push(RowPlace { root, parent: None, steps: Vec::new(), wildcard: false, one_place: false });
+    let mut mutates_at: Vec<(usize, usize)> = Vec::new();
+    mutates_at.push((0, 0));
+    let r = FactRows {
+        nodes: 1,
+        vars: 0,
+        roots: 10,
+        tasks: 0,
+        caps: 0,
+        places,
+        linear: Vec::new(),
+        has_on_abort: Vec::new(),
+        once: Vec::new(),
+        immovable: Vec::new(),
+        cfg_edge: Vec::new(),
+        points_into: Vec::new(),
+        mutates_at,
+        performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
+        footprint: Vec::new(),
+        rebound_at: Vec::new(),
+        uses: Vec::new(),
+        moved_at: Vec::new(),
+        scope_end: Vec::new(),
+        overwrites: Vec::new(),
+        unset_at: Vec::new(),
+        empty_at: Vec::new(),
+        unwound_at: Vec::new(),
+        owner: Vec::new(),
+        moved_part: Vec::new(),
+        rest_linear: Vec::new(),
+        renews_at: Vec::new(),
+        releases_at: Vec::new(),
+        spared_at: Vec::new(),
+        resumes_at: Vec::new(),
+        spawned_at: Vec::new(),
+        captures: Vec::new(),
+        lends_mut: Vec::new(),
+        writes_via: Vec::new(),
+        call_arg: Vec::new(),
+        may_abort: Vec::new(),
+        multi_at: Vec::new(),
+        clause_multi: Vec::new(),
+        body_multi: Vec::new(),
+    };
+    proof {
+        assert(r.mutates_at@ =~= seq![(0usize, 0usize)]);
+    }
+    r
+}
+
+/// Vacuity guard. The mirror of `ex_stores_ok_not_vacuous` (`p = &o` at
+/// node 2, a load through `p` at node 3; the group of `p` has the root 0),
+/// with a store through `p` at node 2. Node 0 of the facts is node 2 of the
+/// mirror. When the facts change a place of root 0 there, the check accepts
+/// the store, and a fact trace of one state meets the hypotheses of
+/// `thm_fact_trace_ir_trace`. When the facts change a place of root 9 there,
+/// the check fails: no group of `p` has the root 9.
+pub fn ex_via_ok_not_vacuous() {
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(ex_node(EmbedInstr::Nop, Some(1)));
+    nodes.push(ex_node(EmbedInstr::Borrow { dst: 0, x: 5 }, Some(2)));
+    nodes.push(ex_node(EmbedInstr::Borrow { dst: 1, x: 0 }, Some(3)));
+    nodes.push(ex_node(EmbedInstr::Load { dst: 2, src: 1, held: 0 }, None));
+    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let mut node_of: Vec<Option<usize>> = Vec::new();
+    node_of.push(Some(2));
+    let map = Refinement { node_of, var_of: Vec::new(), inert: Vec::new() };
+    let mut st: Vec<IrStore> = Vec::new();
+    st.push(IrStore { node: 2, to: StoreRoot::Via(1) });
+    let rows = ex_mut_rows(0);
+    let ok = via_ok(&b, &rows, &map, st.as_slice());
+    proof {
+        let g = st@;
+        assert(map.node_of@[0] == Some(2usize));
+        assert forall|i: int, x: usize|
+            0 <= i < g.len() && spec_is_via(g[i]) && #[trigger] spec_facts_change(rows, map, g[i].node as int, x)
+                implies spec_hits(b, g[i], x) by {
+            let k = choose|k: int| 0 <= k < rows.mutates_at@.len() && #[trigger] spec_change_row(rows, map, k, g[i].node as int, x);
+            assert(k == 0);
+            assert(x == 0);
+            assert(b.groups@[1]@[0].root == 0);
+            assert(crate::ir_held::spec_root_at(b, 1, 0));
+        }
+        assert(spec_via_ok(b, rows, map, g));
+        assert(ok);
+        let s0: DState = arbitrary();
+        let c0: Cells = Map::empty();
+        let h = seq![Some(0usize), None, None];
+        assert(is_fact_trace(b, h, rows, map, g, seq![0nat], seq![s0], seq![c0]));
+        thm_fact_trace_ir_trace(b, h, rows, map, g, seq![0nat], seq![s0], seq![c0]);
+    }
+    // The facts change a place of root 9 at node 2 of the mirror.
+    let far = ex_mut_rows(9);
+    let bad = via_ok(&b, &far, &map, st.as_slice());
+    proof {
+        let g = st@;
+        assert(spec_change_row(far, map, 0, 2, 9));
+        assert(spec_facts_change(far, map, g[0].node as int, 9));
+        assert(spec_is_via(g[0]));
+        assert(!crate::ir_held::spec_root_at(b, 1, 9));
+        assert(!spec_hits(b, g[0], 9));
+        assert(!bad);
     }
 }
 
