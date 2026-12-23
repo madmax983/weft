@@ -50,15 +50,48 @@ fn the_project_cannot_name_a_private_function_of_a_dependency() {
     let private = out
         .text
         .lines()
-        .filter(|l| l.starts_with("error[W0101]") && l.contains("is private"))
+        .filter(|l| l.starts_with("error[W0122]") && l.contains("is private"))
         .count();
     assert_eq!(private, 3, "{}", out.text);
     assert!(
         out.text
-            .contains("error[W0101]: `size` is private: it is not `pub` in its package"),
+            .contains("error[W0122]: `size` is private to module `json`"),
         "{}",
         out.text
     );
+}
+
+#[test]
+fn the_project_cannot_name_private_parts_of_a_dependency() {
+    // ADR 0027: a field, a type and a module, as a function. The private
+    // helper of a dependency is open to the modules inside it.
+    let lib = "pub struct Date { m: i64, pub y: i64 }\n\
+struct Raw { pub n: i64 }\n\
+mod inner { pub fn f() -> i64 { helper() } }\n\
+pub mod open { pub fn f() -> i64 { inner.f() } }\n\
+fn helper() -> i64 { 1 }\n\
+pub fn date() -> Date { Date { m: 1, y: 2 } }\n";
+    let main = "fn main() {\n    let d = json.date()\n    print(d.y + json.open.f())\n    d.m = 13\n    let e = json.Date(13, 1)\n    print(json.inner.f())\n}\nfn raw(r: json.Raw) {}\n";
+    let pkg = scratch(
+        "private_parts",
+        &[
+            ("weft.toml", MANIFEST),
+            ("src/main.wf", main),
+            ("deps/json/src/lib.wf", lib),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    for want in [
+        "error[W0122]: field `m` of `Date` is private to module `json`",
+        "error[W0122]: cannot make `Date` here: its field `m` is private to module `json`",
+        "error[W0122]: `inner` is private to module `json`",
+        "error[W0122]: `json.Raw` is private to module `json`",
+    ] {
+        assert!(out.text.contains(want), "missing `{want}`:\n{}", out.text);
+    }
+    let errors = out.text.lines().filter(|l| l.starts_with("error")).count();
+    assert_eq!(errors, 4, "{}", out.text);
 }
 
 #[test]
@@ -180,7 +213,7 @@ fn the_project_cannot_name_a_private_effect_of_a_dependency() {
     let private = out
         .text
         .lines()
-        .filter(|l| l.starts_with("error[W0101]") && l.contains("is private"))
+        .filter(|l| l.starts_with("error[W0122]") && l.contains("is private"))
         .count();
     assert_eq!(private, 3, "{}", out.text);
     // The hints do not give a name that the project cannot write. The hint
@@ -191,7 +224,7 @@ fn the_project_cannot_name_a_private_effect_of_a_dependency() {
     assert!(!out.text.contains("add `json.Secret`"), "{}", out.text);
     assert!(
         out.text
-            .contains("`json.Secret` is private in its package: code outside the package cannot state or handle it"),
+            .contains("`json.Secret` is private here: it, or a module around it, has no `pub`"),
         "{}",
         out.text
     );
@@ -306,4 +339,52 @@ fn a_task_of_a_dependency_keeps_its_own_stealable_mark() {
         ],
     );
     assert_eq!(spawned_stealable(&pkg), vec![true, false]);
+}
+
+#[test]
+fn a_private_name_gives_one_error_with_a_way_out() {
+    // Review of ADR 0027, stage F1.
+    let dir = scratch(
+        "private_hints",
+        &[(
+            "main.wf",
+            "mod t {\n    pub struct D { y: i64, pub m: i64 }\n    struct Raw { n: i64 }\n    mod hid {\n        fn h() -> i64 { 1 }\n        pub effect Vis { fn vv() }\n        pub fn go() / Vis { vv() }\n    }\n    pub fn vis() / hid.Vis { hid.go() }\n    effect Priv { fn pp() }\n}\n\
+fn row(d: &t.D) / mut(d.y) {}\n\
+fn one() { let r = t.Raw(1) }\n\
+fn two() { t.hid.h() }\n\
+fn few() { let d = t.D(1) }\n\
+fn eff() / log { t.vis() }\n\
+fn unknown() / Priv {}\nfn main() {}\n",
+        )],
+    );
+    let out = cmd(&["check", &format!("{dir}/main.wf")]);
+    let errors: Vec<&str> = out
+        .text
+        .lines()
+        .filter(|l| l.starts_with("error"))
+        .collect();
+    let want = [
+        "error[W0122]: field `y` of `D` is private to module `t`",
+        "error[W0122]: `Raw` is private to module `t`",
+        "error[W0122]: `hid` is private to module `t`",
+        "error[W0122]: cannot make `D` here: its field `y` is private to module `t`",
+        "error[W0101]: unknown effect `Priv`",
+    ];
+    for w in want {
+        assert_eq!(
+            errors.iter().filter(|l| **l == w).count(),
+            1,
+            "`{w}`:\n{}",
+            out.text
+        );
+    }
+    // The five errors, and the W0702 of `eff`.
+    assert_eq!(errors.len(), 6, "{}", out.text);
+    for w in [
+        "a signature can name the part around it: `mut(d)`, or `in d..` for a reference",
+        "`main.t.hid.Vis` is private here: it, or a module around it, has no `pub`",
+        "`main.t.Priv` is private here",
+    ] {
+        assert!(out.text.contains(w), "missing `{w}`:\n{}", out.text);
+    }
 }

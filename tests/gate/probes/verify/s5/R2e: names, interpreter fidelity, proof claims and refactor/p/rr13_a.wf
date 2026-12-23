@@ -1,5 +1,5 @@
 mod m {
-    pub struct Range { lo: u64, hi: u64 }
+    pub struct Range { pub lo: u64, pub hi: u64 }
 }
 struct Pair<T> { a: T, b: T }
 enum E { V(u64, u64) }
