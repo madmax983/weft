@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '  isStd env e && d.name == "Fail" && adtsInL tys ks && bs.all (abortB env tys)\n\ntheorem failRootB_sound'
+old = '  isStd env e && d.name == "Fail" && adtsInL tys ks && allAbortB env tys bs\n\ntheorem failRootB_sound'
 assert s.count(old) == 1
 p.write_text(s.replace(old, '  isStd env e && d.name == "Fail" && adtsInL tys ks\n\ntheorem failRootB_sound'))

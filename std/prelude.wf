@@ -87,7 +87,7 @@ extern type Stdout
 extern type Request
 extern type Response
 
-struct Env { fs: FsCap, net: NetCap, stdout: Stdout }
+struct Env { pub fs: FsCap, pub net: NetCap, pub stdout: Stdout }
 
 impl FsCap {
     extern fn read(self, path: String) -> String / fs

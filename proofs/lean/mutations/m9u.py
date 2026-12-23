@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Stack.lean"
 s = p.read_text()
-old = '    adtsInL tys ks = true ∧ ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd\n'
+old = '    adtsInL tys ks = true ∧ AllAbort env tys B\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '    True ∧ ∀ b bd, B b → env.prog.bodies[b]? = some bd → Abortable env tys bd\n'))
+p.write_text(s.replace(old, '    True ∧ AllAbort env tys B\n'))

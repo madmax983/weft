@@ -369,6 +369,17 @@ fn ids(em: &mut Em<'_>, h: HandlerId) -> (weft_facts::HandlerId, CapId) {
     (hid, cap)
 }
 
+/// True if operation `op` of the effect of handler `h` is a `once`
+/// operation: it is not `multi`. False if the handler or the operation is
+/// not known (the node stays a `multi` point).
+fn once_op(em: &Em<'_>, h: HandlerId, op: weft_ir::OpIdx) -> bool {
+    em.p.handlers
+        .get(h.index())
+        .and_then(|d| em.tys.effects().get(d.effect.index()))
+        .and_then(|e| e.ops.get(op.index()))
+        .is_some_and(|o| !o.multi)
+}
+
 /// `Handle` `Main` (`docs/ir.md` 6.4): the handler gets its id
 /// (`handler(H, E)`), and the capability local of the handled body binds.
 ///
@@ -614,6 +625,12 @@ pub fn perform_local(
     }
     let (_, cap_id) = ids(em, out.handler);
     em.facts.performs_at.push((n, cap_id));
+    // A `once` operation gives its clause a `once` continuation: the clause
+    // resumes the node at most once, also if another clause of the handler
+    // can resume more than once (`performs_once_at`, `multi_at`, W0503).
+    if once_op(em, out.handler, *op) {
+        em.facts.performs_once_at.push((n, cap_id));
+    }
     if nodes.may_abort {
         em.facts.may_abort.push(n);
     }
@@ -6513,7 +6530,7 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     }
     // The `multi` points: `multi_at`, and each node that runs a clause that
     // can resume more than once (`performs_at` of a `clause_multi`
-    // capability, plan stage F16).
+    // capability with no `performs_once_at`, plan stage F16).
     let multi_caps: HashSet<CapId> = facts.clause_multi.iter().copied().collect();
     let multi: HashSet<NodeId> = facts
         .multi_at
@@ -6523,7 +6540,7 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
             facts
                 .performs_at
                 .iter()
-                .filter(|(_, c)| multi_caps.contains(c))
+                .filter(|&x| multi_caps.contains(&x.1) && !facts.performs_once_at.contains(x))
                 .map(|(n, _)| *n),
         )
         .collect();

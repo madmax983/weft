@@ -6,7 +6,7 @@ use weft_syntax::diag::Code;
 use weft_syntax::ast::EffectPath;
 use weft_syntax::diag::Diagnostic;
 
-use crate::program::{EffectId, ItemRef, ModId, Program};
+use crate::program::{EffectId, ItemRef, ModId, Program, ResolvedPath};
 
 /// The standard effects.
 pub const STD_EFFECTS: [&str; 10] = [
@@ -39,32 +39,29 @@ pub fn canonical(prog: &Program, m: ModId, name: &str) -> Option<Vec<String>> {
 /// Resolves a written effect name or path in module `m` to canonical names.
 ///
 /// A path of one name is [`canonical`]. A longer path names modules first, as a
-/// type path does: `a.Note`, `util.Note`, `util.sub.Note`. A path into another
-/// unit needs a `pub` effect, as a call needs a `pub` function. W0101 is for an
-/// unknown or a private effect. Its note gives the paths that name an effect of
-/// this name from `m`.
+/// type path does: `a.Note`, `util.Note`, `util.sub.Note`. Each name of the path
+/// must be visible in `m` (W0122), as for a call. W0101 is for an unknown
+/// effect. Its note gives the paths that name an effect of this name from `m`.
 ///
 /// # Errors
 ///
-/// Returns the W0101 diagnostic if the path names no effect that `m` can name.
+/// Returns W0101 or W0122 if the path names no effect that `m` can name.
 pub fn resolve(prog: &Program, m: ModId, path: &EffectPath) -> Result<Vec<String>, Diagnostic> {
     let names = path.names();
     if let [name] = names.as_slice() {
         if let Some(ns) = canonical(prog, m, name) {
             return Ok(ns);
         }
-    } else if let Some(e) = resolve_path(prog, m, &names) {
-        if visible(prog, m, e) {
-            return Ok(vec![identity(prog, e)]);
-        }
-        return Err(Diagnostic::error(
-            Code::W0101,
-            format!(
-                "effect `{}` is private: it is not `pub` in its package",
-                path.text()
-            ),
-            path.span,
-        ));
+    } else if let Some(ResolvedPath {
+        item: item @ ItemRef::Effect(e),
+        hidden,
+    }) = prog.resolve_path(m, &names)
+    {
+        return if hidden.is_none() {
+            Ok(vec![identity(prog, e)])
+        } else {
+            Err(prog.private_item(m, item, &path.text(), path.span))
+        };
     }
     let d = Diagnostic::error(
         Code::W0101,
@@ -78,8 +75,16 @@ pub fn resolve(prog: &Program, m: ModId, path: &EffectPath) -> Result<Vec<String
         .filter_map(|e| written(prog, m, &identity(prog, e)))
         .map(|w| format!("`{w}`"))
         .collect();
+    let private = || {
+        prog.effect_ids()
+            .find(|&e| prog.effects[e].name == last && !visible(prog, m, e))
+            .map(|e| identity(prog, e))
+    };
     Err(match found.as_slice() {
-        [] => d,
+        [] => match private() {
+            Some(id) => d.note(unnamed_note(&id, false)),
+            None => d,
+        },
         [one] => d.note(format!("the effect with this name is written {one} here")),
         _ => d.note(format!(
             "the effects with this name are written {} here",
@@ -88,30 +93,10 @@ pub fn resolve(prog: &Program, m: ModId, path: &EffectPath) -> Result<Vec<String
     })
 }
 
-/// Finds the effect that path `path` names from module `m`: the first name
-/// from `m` outward, the other names inside the module before them.
-pub fn resolve_path(prog: &Program, m: ModId, path: &[&str]) -> Option<EffectId> {
-    let mut module = m;
-    for (i, seg) in path.iter().enumerate() {
-        let found = if i == 0 {
-            prog.lookup(module, seg)
-        } else {
-            prog.lookup_in(module, seg)
-        };
-        match found? {
-            ItemRef::Mod(s) if i + 1 < path.len() => module = s,
-            ItemRef::Effect(e) if i + 1 == path.len() => return Some(e),
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// Returns true if code in module `m` can name effect `e`: a standard effect,
-/// an effect of the same unit, or a `pub` effect.
+/// Returns true if a path can name effect `e` in module `m`: `m` can see the
+/// effect and each module around it ([`Program::reachable`]).
 pub fn visible(prog: &Program, m: ModId, e: EffectId) -> bool {
-    let def = &prog.effects[e];
-    def.is_std || def.is_pub || prog.mods[def.module].unit == prog.mods[m].unit
+    prog.reachable(m, ItemRef::Effect(e))
 }
 
 /// Returns true if code in module `from` can see the user effect with
@@ -123,12 +108,12 @@ pub fn seen(prog: &Program, from: ModId, id: &str) -> bool {
 /// Returns the note for user effect `id` that a body cannot name.
 ///
 /// If `hidden`, the body can see the effect, but a nearer name hides the first
-/// name of each path to it. Else the effect is private in another package.
+/// name of each path to it. Else the effect, or a module around it, is private.
 pub fn unnamed_note(id: &str, hidden: bool) -> String {
     if hidden {
         format!("`{id}` has no name here: a nearer item hides the first name of each path to it. Rename that item, or state and handle the effect in a module that can name it")
     } else {
-        format!("`{id}` is private in its package: code outside the package cannot state or handle it; the package must make it `pub`")
+        format!("`{id}` is private here: it, or a module around it, has no `pub`, so this code cannot state or handle it")
     }
 }
 
@@ -138,7 +123,7 @@ pub fn unnamed_note(id: &str, hidden: bool) -> String {
 /// shortest path that names it from `from`: `Note` in its own module, `a.Note`
 /// from the parent of module `a`, `util.Note` for a dependency `util`. Returns
 /// `None` if `from` cannot name the effect, for example a private effect of
-/// another unit.
+/// another module.
 pub fn written(prog: &Program, from: ModId, id: &str) -> Option<String> {
     if is_std(id) {
         return Some(id.to_lowercase());
@@ -165,7 +150,13 @@ pub fn written(prog: &Program, from: ModId, id: &str) -> Option<String> {
         path.push(def.name.as_str());
         let names = match path.as_slice() {
             [name] => canonical(prog, from, name),
-            _ => resolve_path(prog, from, &path).map(|x| vec![identity(prog, x)]),
+            _ => match prog.resolve_path(from, &path) {
+                Some(ResolvedPath {
+                    item: ItemRef::Effect(x),
+                    hidden: None,
+                }) => Some(vec![identity(prog, x)]),
+                _ => None,
+            },
         };
         if names.is_some_and(|ns| ns == [id]) {
             return Some(path.join("."));

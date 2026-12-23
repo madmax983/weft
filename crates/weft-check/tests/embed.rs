@@ -5657,3 +5657,66 @@ fn main() {
         );
     }
 }
+
+/// A closure body that gives a captured reference a new value, and a maker
+/// that reads the reference after the call (`twice(|| { s = &z[0] });
+/// print(s)`). The facts use the old value of `s` at the `Ret` node of the
+/// call and rebind `s` there. No code runs at the `Ret` node, so the mirror
+/// does not read `s` there: the node binds `s` (`frame_binds`), and the
+/// check of the embedding of the maker holds. Each case runs the body in
+/// another way: through a `fn` parameter (`twice`, `once`), through a `fn`
+/// value in a local, and directly. Mutation: with no binding at the `Ret`
+/// node, the read of `s` after the call is an `Unbound` error.
+#[test]
+fn a_captured_reference_that_a_run_rebinds_is_bound_at_the_ret_node() {
+    let head = "fn once<T>(f: fn() -> T) -> T { f() }
+fn twice(f: fn()) { f(); f() }
+fn main() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+";
+    let runs = [
+        "    twice(|| { s = &z[0] })\n",
+        "    once(|| { s = &z[0] })\n",
+        "    let f = || { s = &z[0] }\n    once(f)\n",
+        "    twice(|| { print(s); s = &z[0] })\n",
+        "    let c = || { s = &z[0] }\n    c()\n",
+    ];
+    for run in runs {
+        let src = format!("{head}{run}    print(s)\n}}\n");
+        let (comps, codes) = mirrors_of(&src);
+        assert!(codes.is_empty(), "{codes:?}");
+        let (_, bodies) = comps
+            .into_iter()
+            .find(|c| c.0 == "main")
+            .expect("the component `main`");
+        let m = bodies
+            .into_iter()
+            .next()
+            .and_then(|b| b.1.ok())
+            .unwrap_or_else(|| panic!("a mirror of the maker in {src}"));
+        assert!(embed_errors(&m).is_empty(), "{src}: {:?}", embed_errors(&m));
+        assert!(accepts(&m), "{src}");
+        // The node right after a run of the closure value that binds a
+        // reference: the `Ret` node of the call.
+        let runs_clo =
+            |i: &EmbedInstr| matches!(i, EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. });
+        let (r, v) = m
+            .nodes
+            .iter()
+            .filter(|d| runs_clo(&d.instr))
+            .flat_map(|d| d.succs.iter().copied())
+            .find_map(|s| m.nodes.get(s).and_then(|d| bound(&d.instr)).map(|v| (s, v)))
+            .unwrap_or_else(|| panic!("a binding at the `Ret` node in {src}"));
+        let mut bad = m;
+        bad.nodes[r].instr = EmbedInstr::Nop;
+        assert!(
+            embed_errors(&bad)
+                .iter()
+                .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == v)),
+            "{src}: {:?}",
+            embed_errors(&bad)
+        );
+    }
+}

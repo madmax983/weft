@@ -386,7 +386,8 @@ Status: accepted. Date: 2026-10-18.
 ### Dependency authority
 
 - The project can name only the `pub` functions of a dependency, and a dependency only
-  the `pub` functions of another unit (W0101). `weft deps` checks each function of a
+  the `pub` functions of another unit. ADR 0027 makes this the rule for each module and
+  each item (W0122). `weft deps` checks each function of a
   dependency, also a private one: a public function or a returned closure can run it. A
   function needs its stated effects and the effects that its body infers, with the
   closures that it makes and returns.
@@ -423,16 +424,16 @@ Status: accepted. Date: 2026-10-18.
   and an effect row take a path, and it resolves like a type path: the first name
   from the module outward, then each next name inside the module before it
   (`handle a.Note`, `/ util.Note`, `fn() / a.b.Deep`). The interpreter resolves a
-  `handle` in the same way (`effects::resolve`). A path into another unit names only a
-  `pub` effect, as a call names only a `pub` function (W0101). So a caller can state
+  `handle` in the same way (`effects::resolve`). A path into another module names only a
+  `pub` effect, as a call names only a `pub` function (W0122, ADR 0027). So a caller can state
   and handle a user effect of a dependency: "a user effect of a dependency needs a
-  handler of the caller" holds for each `pub` effect. A private effect of a dependency
-  that a public function performs cannot be handled outside the package.
+  handler of the caller" holds for each `pub` effect. A private effect
+  that a public function performs cannot be handled outside its module.
 - Diagnostics show the name that the body can write (`effects::written`,
   `FnFacts::effect_names`): `log` for a standard effect in a hint, `Note` in its own
   module, `a.Note` from the parent of module `a`, `util.Note` for a dependency. W0101
   for an unknown name gives the paths of the effects with that name. W0702 and W0805
-  give the path in the hint. A private effect of another package gets a note that says
+  give the path in the hint. A private effect of another module gets a note that says
   so. An effect that a body can see but cannot name gets a different note: a nearer
   item hides the first name of each path to it (code in module `x` with a child
   module `a` cannot name the root's `a.Note`). There is no path form that starts at

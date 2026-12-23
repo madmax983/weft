@@ -190,10 +190,13 @@ d497729b57bfdaabd8dc0f76a641360d1f36e09678bfcdd029b41de27ba6deee	tests/programs/
 b572f40fddc5da10831d29ba938e8ed245cb82331ced13e41ef729276a0ceee3	tests/programs/293_root_handler_effects.wf	corpus	file	0	0	
 9509933c0a39036a11d25aeec9d391c5006641c9fbc3d4e7ab3bacb3a7f5ee92	tests/programs/294_arg_rows_per_param.wf	corpus	file	1	0	
 90d428cc2b86d878db1fe6f86705701e70ffe1eb891902733b7354829e3a5e80	tests/programs/295_partial_handler_runs.wf	corpus	file	1	0	
+1e5848c86030910571d5026d5f9e059977d465e9a5cd59b717370b64275cf61c	tests/programs/296_private_items.wf	corpus	file	0	1	
 cd60b567b5be4e3985ef6561db17e52d9c5ddad55eedb1c6f4d46f530d06edaa	tests/programs/297_multi_stop_spare.wf	corpus	file	1	0	
 6e3c40d74cfde3d602eec4852ec87600d99af0fdf3b29a1dc9b184796787b03c	tests/programs/299_clause_renew.wf	corpus	file	1	0	
 7476f3177c04f807ab324958ee1afc0cf6ab8a682d01c4e2195b96f23f1e4f38	tests/programs/29_owner_drops.wf	corpus	file	0	0	
+46ddb010a1109a266fcdbd35a34113c3b008a912480c07ef2b77cf9c935797a4	tests/programs/300_once_op_of_multi_handler.wf	corpus	file	1	0	
 1a4cca396fcf48ff5d93b0404e42d6fb39832c4e13c806fd5455c548249ee702	tests/programs/308_rebind_captured.wf	corpus	file	1	0	
+7b124473e845b99ea1b8930eec066fb55d15cbb8e838279dc2b340c14edf920c	tests/programs/309_closure_rebinds_after.wf	corpus	file	1	0	
 c30a4da4c67a487402e39db196c68f09cc74e9ef6af9ad8608ebcf440df45d3a	tests/programs/30_enum_payloads.wf	corpus	file	0	0	
 0bd9fc7b32ba562a1d585fe80a1a5684548508c426f657c8408fa2d4459fab8f	tests/programs/31_body_locals.wf	corpus	file	0	0	
 e6ce2a65b2a6b37f81a49c3c3c3ad8df03570fbc017510da9f2ee33485ce7140	tests/programs/32_temporaries.wf	corpus	file	0	0	
@@ -6986,7 +6989,7 @@ ce3f28d79f70bfeca0c0c0ef3c3d00d9f5db8af372771d77de18a5107aabad9b	tests/gate/prob
 adb12389e8f4ff02b8f1fe090ccda70316ab7d9b6ad1752a542b886f3058874e	tests/gate/probes/r3/redteam/p/l1_in.wf	probes	file	1	0	
 3498c8c064a59d2615333079cbcb42888f887c401e14e2f33b933ed6895bcff2	tests/gate/probes/r3/redteam/p/l2_opin.wf	probes	file	1	0	
 0728f9991847ed43920c8d6b0fa5ed658ffa7277bc36d04ceae2b4463e0c3087	tests/gate/probes/r3/redteam/p/l3_opin_ok.wf	probes	file	1	0	
-5b57b426e1fdda4a96ac01ac18e5fd8bd5f7f9d0fb134d356040e0dddd95b520	tests/gate/probes/r3/redteam/p/m1_ident.wf	probes	file	1	0	
+114e0ac0095be7e2249ca03211cf127c4d7f61aa582350ef697638744572ba79	tests/gate/probes/r3/redteam/p/m1_ident.wf	probes	file	1	0	
 dfad2cd595729c32cf1bfa303b62161f4fe2f03df8c0ddcf4f02b10ee5256fe8	tests/gate/probes/r3/redteam/p/m2_alias.wf	probes	file	0	0	
 8d9a4c9f1772412b8e05da3ef1abb8666cee044d069bafcbc9dcbe46a0522b1f	tests/gate/probes/r3/redteam/p/n1_immov.wf	probes	file	1	0	
 0d026a0c6b61b79299122b02e92101b8cb18834ffb904f216ef85153e356c0a7	tests/gate/probes/r3/redteam/p/o1_fork.wf	probes	file	1	0	
@@ -7845,11 +7848,11 @@ c08f189813c12234182104bf7055d0a4385bd5f80e1000e95d894a577e637424	tests/gate/prob
 d13c5591b60e8996a55b134de5e49fae83b695bb973d28608fd895b8b266fc5c	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_t.wf	probes	file	1	0	
 70c4e28a147315129965f53c374f14e55192307223ca77ca7242edb55393c77e	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_a.wf	probes	file	1	0	
 4dd8913619624440d10d9feb67351032f07a4c39c46a5d1328ed461d68cc081d	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_b.wf	probes	file	1	0	
-fb61bd20837c4ea06783bc3fdc25bff669dde8afd15255a784c1e282867a9e95	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_c.wf	probes	file	1	0	
+27395e3236483939bbc6a78d4fac0a589ac5c426913bb39ef744232b7367e1a3	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_c.wf	probes	file	1	0	
 8cde94298edbde16168953d1d46210c0e7f13004376484ab0c64129714e023c7	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_d.wf	probes	file	1	0	
 35e21bca2f031db596b54409dbc65b3b4860e4b68c691c49dbdc408a95621fe0	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_e.wf	probes	file	1	0	
 72278e6b3d56976cfad067cfeaba6a382eb2e8e39c494c3f344da87436d04435	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_f.wf	probes	file	1	0	
-b3ab97c019de66100b68c5bd8196d7dba0c41ad54785bf38e453fe9bea08a81e	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr13_a.wf	probes	file	1	0	
+f717f003f958254f051cd817e2664d62a887298166059504159a3660e79b4ffa	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr13_a.wf	probes	file	1	0	
 0cf726bd3b7bc472bfdbcde2deaab16df56be25f63c7f3dbf913c8ea12a6f892	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr13_b.wf	probes	file	1	0	
 a12f8d230afbea7f6af1ea809490a9904d772ca4e3baafc9a2a4c9906613d6cb	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr13_b2.wf	probes	file	1	0	
 181efa908284c8e4e3b6d970570671d3e86225e8b5c7054a8990d742293b175c	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr13_c.wf	probes	file	1	0	
@@ -7945,7 +7948,7 @@ ad65994c19ae4c2674a4df70eb95c97476a893c0cc5dcbb055a09fc9e36bef4e	tests/gate/prob
 a7228f1b38254773ded5a226325b94910bad6f0955d38c018f295a51a57aac80	tests/gate/probes/verify/s5/R2e_diff/p/pk1	probes	package	0	0	
 bfc5af5f022fcfa673922a630d10c97f08407e98d1f9e0b69ffd052b27c8ea00	tests/gate/probes/verify/s5/R2e_diff/p/pk2	probes	package	1	0	
 489368e5bf401dc5fdfd1f7b4d0803218049b603816f9d709a835952a95cace8	tests/gate/probes/verify/s5/R2e_diff/p/pk3	probes	package	1	0	
-d797f0569bf105f7a2eaac05a3de6f739dc6e345e41f3edaa6d70ce99e7dda9e	tests/gate/probes/verify/s5/R2e_diff/p/pk4	probes	package	1	0	
+c25a4a9a538ee3b7d4b456aaff4d516002d5d0f7e80b64ef67228671d4a1dfe4	tests/gate/probes/verify/s5/R2e_diff/p/pk4	probes	package	1	0	
 4e386ab0b8264e08243dd461aee63ef29e67ee55a0631ae16303a395d2fd0453	tests/gate/probes/verify/s5/R3a/p/clausetail.wf	probes	file	1	0	
 002e873e601d3c75421445516d81bc9dca8d339afed3cc8f73fc82d268d669a8	tests/gate/probes/verify/s5/R3a/p/clausetemp2.wf	probes	file	1	0	
 597dd17f73b8e7297f9400f5415537c09ceec437eef460b05ebc26179ff94de2	tests/gate/probes/verify/s5/R3a/p/clausetemp3.wf	probes	file	1	0	

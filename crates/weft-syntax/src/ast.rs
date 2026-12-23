@@ -376,7 +376,9 @@ pub struct FieldDecl {
     pub name: Ident,
     /// The field type.
     pub ty: TypeExpr,
-    /// The location.
+    /// True if the field has `pub`. Else it is private to the module of the struct.
+    pub is_pub: bool,
+    /// The location, from `pub` or the name.
     pub span: Span,
 }
 

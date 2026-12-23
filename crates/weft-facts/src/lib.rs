@@ -422,6 +422,11 @@ pub struct FnFacts {
     pub reads_at: Vec<(NodeId, PlaceId)>,
     /// `performs_at(P, Cap)`.
     pub performs_at: Vec<(NodeId, CapId)>,
+    /// `performs_once_at(P, Cap)`: node `P` performs a `once` operation
+    /// through `Cap`. The clause gets a `once` continuation and resumes `P`
+    /// at most once. A node with `performs_at` and no such row is a `multi`
+    /// point if `clause_multi(Cap)` holds.
+    pub performs_once_at: Vec<(NodeId, CapId)>,
     /// `footprint(Cap, M)`.
     pub footprint: Vec<(CapId, PlaceId)>,
     /// `rebound_at(V, P)`.
@@ -585,8 +590,8 @@ pub struct FnFacts {
 macro_rules! tables {
     ($f:ident, Tables { $($given:ident: $value:expr,)* }) => {
         tables!(@rels $f, { $($given: $value,)* },
-            cfg_edge, points_into, mutates_at, performs_at, footprint, rebound_at, uses,
-            moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
+            cfg_edge, points_into, mutates_at, performs_at, performs_once_at, footprint,
+            rebound_at, uses, moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
             moved_part, rest_linear, renews_at, releases_at, spared_at, resumes_at, spawned_at,
             captures, lends_mut, writes_via, call_arg, may_abort, multi_at, clause_multi,
             body_multi, reads_at, joined_at, task_reads, task_writes, mut_through, kept,
@@ -861,6 +866,7 @@ impl FnFacts {
         nd(&mut self.mutates_at);
         nd(&mut self.reads_at);
         nd(&mut self.performs_at);
+        nd(&mut self.performs_once_at);
         nd(&mut self.footprint);
         nd(&mut self.rebound_at);
         nd(&mut self.uses);

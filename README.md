@@ -105,6 +105,17 @@ logger/mod.wf    mod format
 logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 ```
 
+A function, type, effect, module or struct field with no `pub` is private to its module,
+as in Rust (ADR 0027). The modules inside that module can use it, and all other code gets
+W0122. So a type can keep a rule about its fields:
+
+```weft
+mod time {
+    pub struct Date { month: i64, pub year: i64 }      // only `time` can set `month`
+    pub fn january(year: i64) -> Date { Date { month: 1, year: year } }
+}
+```
+
 ## Layout
 
 | Path | Content |
@@ -142,7 +153,8 @@ logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 - The reference interpreter runs `main` and test blocks (`weft run`, `weft test`) on the
   core IR. It is the dynamic semantics, not the Phase 2 runtime.
 - Phase 2 (native compiler, `std.rt` on io_uring/kqueue/IOCP, HTTP/2/3, TLS) and Phase 3
-  (GC tier) are not started. See `docs/adr/0001-phase-1-scope.md`.
+  (GC tier) are not started. See `docs/adr/0001-phase-1-scope.md`. The design of the
+  native compiler is proposed in `docs/adr/0022-native-compiler.md`.
 - Track V (contracts and proofs for the programs of users, with simulation and mutation
   tests) is a proposal and is not started. See `docs/adr/0021-built-in-verification.md`
   and `docs/plan/verification.md`.

@@ -111,8 +111,9 @@ pub fn finish(facts: &mut FnFacts) -> Found {
     let mut multi = node_set(&facts.multi_at);
     let clause_multi: HashSet<_> = facts.clause_multi.iter().copied().collect();
     let body_multi: HashSet<_> = facts.body_multi.iter().copied().collect();
+    let once: HashSet<_> = facts.performs_once_at.iter().copied().collect();
     for &(p, c) in &facts.performs_at {
-        if clause_multi.contains(&c) {
+        if clause_multi.contains(&c) && !once.contains(&(p, c)) {
             multi.insert(p.index());
         }
     }
@@ -412,7 +413,9 @@ pub fn copy_held(facts: &mut FnFacts, like: &[(NodeId, NodeId)]) {
         let performs = caps(&facts.performs_at, main);
         let resumes = caps(&facts.resumes_at, main);
         let multi = facts.multi_at.contains(&main)
-            || performs.iter().any(|c| facts.clause_multi.contains(c))
+            || performs.iter().any(|c| {
+                facts.clause_multi.contains(c) && !facts.performs_once_at.contains(&(main, *c))
+            })
             || resumes
                 .iter()
                 .any(|c| facts.clause_multi.contains(c) || facts.body_multi.contains(c));

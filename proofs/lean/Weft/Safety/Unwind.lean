@@ -413,33 +413,44 @@ theorem DeadV.notTask {s : State} {v : Val} (h : DeadV s v) : ∀ t, v ≠ .task
   obtain ⟨a, fs, n, st, rfl, -⟩ := h
   intro t e; cases e
 
+/-- A task handle in a cell of a frame of an unwinding (stage X3): the task is a child of a
+scope, and it comes after the running task. The handle can be live, used or aborted. -/
+def TskV (s : State) (v : Val) : Prop := ∃ t, v = .task t ∧ ResT s t
+
+/-- The value of a cell of an unwinding: it has no linear id outside its buffers (stage
+U1), or it is a linear value of `LinV` (U5f.4b), a consumed one of `DeadV` (U5f.4d), or a
+task handle (`TskV`, stage X3). -/
+def CellU (env : Env) (s : State) (v : Val) : Prop :=
+  NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v ∨ TskV s v
+
 /-- The value of a cell of an unwinding keeps its kind when the linear table stays. -/
 theorem cellU_of_eq {env : Env} {s s' : State} {v : Val}
-    (h : NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) (e : s'.lins = s.lins) :
-    NoLinT flatDepth v ∨ LinV env s' v ∨ DeadV s' v :=
-  h.imp id (Or.imp (LinV.of_eq · e) (DeadV.of_eq · e))
+    (h : CellU env s v) (e : s'.lins = s.lins) (hz : ∀ t, ResT s t → ResT s' t) : CellU env s' v :=
+  h.imp id (Or.imp (LinV.of_eq · e) (Or.imp (DeadV.of_eq · e) fun ⟨t, e, h⟩ => ⟨t, e, hz t h⟩))
 
 /-- The value of a cell of an unwinding keeps its kind when the cell keeps its linear
 record. -/
 theorem cellU_keep {env : Env} {s s' : State} {v : Val} {c : Addr}
-    (h : NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) (hl : LinKeepAt s s' c)
-    (hv : s.heap[c]? = some (some v)) : NoLinT flatDepth v ∨ LinV env s' v ∨ DeadV s' v :=
-  h.imp id (Or.imp (·.keep hl hv) (·.keep hl hv))
-
-theorem cellU_notTask {env : Env} {s : State} {v : Val} (h : NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) :
-    ∀ t, v ≠ .task t := h.elim NoLinT.notTask (·.elim LinV.notTask DeadV.notTask)
+    (h : CellU env s v) (hl : LinKeepAt s s' c) (hv : s.heap[c]? = some (some v))
+    (hz : ∀ t, ResT s t → ResT s' t) : CellU env s' v :=
+  h.imp id (Or.imp (·.keep hl hv) (Or.imp (·.keep hl hv) fun ⟨t, e, h⟩ => ⟨t, e, hz t h⟩))
 
 /-- A value on the abort list of an unwinding (U5f.4): a flat struct with a linear id of a
-type whose `on abort` function the unwinder can run. Its record is aborted. -/
-def AbV (env : Env) (v : Val) : Prop :=
-  ∃ a fs n ks, v = .strct a fs (some n) ∧ Flat v ∧ ValOks ks fs ∧ OnAbGood env a ks
+type whose `on abort` function the unwinder can run, or a task handle (stage X3). Its
+record is aborted. -/
+def AbV (env : Env) (s : State) (v : Val) : Prop :=
+  (∃ a fs n ks, v = .strct a fs (some n) ∧ Flat v ∧ ValOks ks fs ∧ OnAbGood env a ks) ∨ TskV s v
 
 /-- Each value of the abort list `ab` is of `AbV`. -/
-def AbVs (env : Env) (ab : List Val) : Prop := ∀ v ∈ ab, AbV env v
+def AbVs (env : Env) (s : State) (ab : List Val) : Prop := ∀ v ∈ ab, AbV env s v
 
-theorem LinV.abV {env : Env} {s : State} {v : Val} (h : LinV env s v) : AbV env v := by
+theorem AbVs.mono {env : Env} {s s' : State} {ab : List Val} (h : AbVs env s ab)
+    (hz : ∀ t, ResT s t → ResT s' t) : AbVs env s' ab :=
+  fun v hv => (h v hv).imp id fun ⟨t, e, h⟩ => ⟨t, e, hz t h⟩
+
+theorem LinV.abV {env : Env} {s s' : State} {v : Val} (h : LinV env s v) : AbV env s' v := by
   obtain ⟨a, fs, n, ks, rfl, hf, hks, -, hg⟩ := h
-  exact ⟨a, fs, n, ks, rfl, hf, hks, hg⟩
+  exact .inl ⟨a, fs, n, ks, rfl, hf, hks, hg⟩
 
 /-- Frame `g` runs its cleanup chain at a cleanup block of its body. -/
 def ChainAt (env : Env) (g : Frame) : Prop :=
@@ -487,11 +498,11 @@ theorem unwList_cons_code (g : Frame) (rest : List SFrame) :
 
 /-- Each cell of frame `f` has a value with no linear id outside its buffers (stage U1:
 a `Vec`, an owning value with `Vec` parts or a closure is allowed), or a linear value of
-`LinV` (U5f.4b), or a consumed linear value of `DeadV` (U5f.4d); a lent cell holds no
-linear value. -/
+`LinV` (U5f.4b), or a consumed linear value of `DeadV` (U5f.4d), or a task handle
+(`TskV`, stage X3); a lent cell holds no linear value and no handle. -/
 def CellsU (env : Env) (s : State) (f : Frame) : Prop :=
   ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-    ∃ v, s.heap[a]? = some (some v) ∧ (NoLinT flatDepth v ∨ LinV env s v ∨ DeadV s v) ∧
+    ∃ v, s.heap[a]? = some (some v) ∧ CellU env s v ∧
       (l ∈ f.lent → NoLinT flatDepth v)
 
 /-- A code frame of an unwinding (M9 step D part 2): its body has light cleanup blocks,
@@ -524,20 +535,70 @@ theorem FrameU.notLent {env : Env} {s : State} {f : Frame} {bd : Body} {l : Loca
   rw [upvarL_of_foreign hfor] at this
   cases this
 
-/-- A mark of an unwinding of the first cut: a `handle` mark, the clause mark of a
-continuation of the state, or a `with_timeout` mark (U5b). -/
+/-- A mark of an unwinding: a `handle` mark, the clause mark of a continuation of the
+state, a `with_timeout` mark (U5b), a `sim` mark that names a simulation of the state
+and gives back worker 0 (stage X1), or the mark of a scope of the running task (stage
+X). -/
 def MarkU (s : State) (w : SFrame) : Prop :=
   (∃ i c o, w = .handle i c o) ∨ (∃ k r, w = .clause k ∧ s.conts[k]? = some r) ∨
-    ∃ id h, w = .timeout id h
+    (∃ id h, w = .timeout id h) ∨ (∃ si, w = .sim si 0 ∧ si < s.sims.size) ∨
+    ∃ sid sc, w = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
 
-theorem MarkU.congr {s s' : State} {w : SFrame} (h : MarkU s w) (hc : s'.conts = s.conts) :
-    MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩ | hm
+/-- The simulations do not get fewer, a scope of the running task stays a scope of the
+running task (stage X), and a child task after the running task stays such a task (stage
+X3): then the marks of an unwinding stay marks (`MarkU`), and the task handles stay
+handles (`TskV`). -/
+structure MarksLe (s s' : State) : Prop where
+  sims : s.sims.size ≤ s'.sims.size
+  scps : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner = s.cur →
+    ∃ sc' : Weft.Sem.ScopeRec, s'.scopes[x]? = some sc' ∧ sc'.owner = s'.cur
+  tsk : ∀ t, ResT s t → ResT s' t
+
+theorem MarksLe.of {s s' : State} (h : ScopesKeep s s') (hz : s.sims.size ≤ s'.sims.size) :
+    MarksLe s s' :=
+  ⟨hz, fun x sc hx ho => by
+    obtain ⟨sc', h1, h2⟩ := h.2.2.1 x sc hx
+    exact ⟨sc', h1, h2.1.trans (ho.trans h.2.1.symm)⟩, fun _ hr => hr.keep h⟩
+
+theorem MarksLe.of_eq {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
+    (hc : s'.cur = s.cur) (ht : s'.tasks = s.tasks) : MarksLe s s' :=
+  ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩,
+    fun _ h => h.keep (.of_eq hs hc (.of_eq ht))⟩
+
+/-- `MarksLe` when the unwinder ends task handles (stage X3). -/
+theorem MarksLe.of_hdl {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
+    (hc : s'.cur = s.cur) (ht : HdlAb s s'.tasks) : MarksLe s s' :=
+  ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩,
+    fun _ h => h.keep (.of_eqT hs hc (.of_map ht.keep))⟩
+
+/-- The default proof of `MarksLe` for the lemmas on the frames of an unwinding. -/
+syntax "marks_le0" : tactic
+macro_rules
+  | `(tactic| marks_le0) => `(tactic| first
+    | exact MarksLe.of_eq rfl rfl rfl rfl
+    | assumption)
+
+theorem MarkU.congr {s s' : State} {w : SFrame} (h : MarkU s w) (hc : s'.conts = s.conts)
+    (hz : MarksLe s s' := by marks_le0) : MarkU s' w := by
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩
   · exact .inl hm
   · exact .inr (.inl ⟨k, r, hw, by rw [hc]; exact hr⟩)
-  · exact .inr (.inr hm)
+  · exact .inr (.inr (.inl hm))
+  · exact .inr (.inr (.inr (.inl ⟨si, hw, Nat.lt_of_lt_of_le hs hz.sims⟩)))
+  · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
+    exact .inr (.inr (.inr (.inr ⟨sid, sc', hw, h1, h2⟩)))
 
 theorem MarkU.not_code {s : State} {g : Frame} (h : MarkU s (.code g)) : False := by
-  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ <;> cases h
+  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ | ⟨_, _, h, _⟩ <;> cases h
+
+/-- A mark of an unwinding has no cell. -/
+theorem MarkU.no_cell {s : State} {w : SFrame} (h : MarkU s w) (l : LocalId) :
+    w.cellOf l = none := by
+  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ |
+    ⟨_, _, rfl, _⟩ <;> rfl
+
+theorem MarkU.noU {s : State} {w : SFrame} (h : MarkU s w) : isUnwind w = false := by
+  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ |
+    ⟨_, _, rfl, _⟩ <;> rfl
 
 end Weft.Safety
