@@ -12,6 +12,7 @@ import Weft.Safety.KontRule
 import Weft.Safety.Scope
 import Weft.Safety.Unwind
 import Weft.Safety.DropTempl
+import Weft.Safety.CopyInv
 
 namespace Weft.Safety
 
@@ -1387,12 +1388,177 @@ def HasMulti (env : Env) : Prop :=
   ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
     d.ops[op]? = some od ∧ od.multi = true
 
-/-- The templates of the `multi` continuations are good (stage MM): the flat facts of
-all the template frames (`TemplRec`), the facts of `TemplDrop`, and a program with a
-template has a `multi` operation. -/
-def TemplsOk (env : Env) (_tys : Tys) (_B : BodyId → Prop) (_ann : BodyId → CellAnn × CellAnn)
+/-- The frames `fs` are flat (stage MM): code frames of the bodies of a flat set `S`, with
+no views and no owned cells, and `handle` marks whose clauses bind nothing. -/
+def FlatTempl (env : Env) (tys : Tys) (fs : List SFrame) : Prop :=
+  ∃ S, FlatClosed env tys S ∧ ∀ w ∈ fs,
+    (∃ cf, w = .code cf ∧ cf.body ∈ S ∧ cf.views = [] ∧ cf.owned = []) ∨
+    (∃ i c o, w = .handle i c o ∧ ∀ cl ∈ c, cl.binds = [])
+
+/-- The facts of the frame `g` of a template that waits at a `perform` (stage MM,
+MM-e4b): the facts of `Parked` that do not read the frames below it, with `FrameF` for
+the frame invariant. -/
+structure ParkedF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) (vk : VTy) : Prop where
+  inB : B g.body
+  owned : g.owned = []
+  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (cap : CapOperand) (op : OpIdx)
+      (args : Array Operand) (l : LocalId) (n : BlockId) (u : Option BlockId),
+    env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
+    (ann g.body).1[g.block]? = some (some c0) ∧ (ann g.body).2[g.block]? = some (some i0) ∧
+    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧
+    blk.term.kind = .Perform cap op args ⟨l, #[]⟩ n u ∧
+    g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧ g.chain = false ∧ kindOf tys bd l = some vk ∧
+    FrameF tys bd s g
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret))
+
+/-- The facts of the frame `g` of a template that waits for body `b` (stage MM, MM-e4b):
+the facts of `Waits` that do not read the frames below it, with `FrameF`. -/
+structure WaitsF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) (b : BodyId) : Prop where
+  inB : B g.body
+  owned : g.owned = []
+  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (args : Array Operand) (l : LocalId)
+      (n : BlockId) (cb : Body),
+    env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
+    (ann g.body).1[g.block]? = some (some c0) ∧ (ann g.body).2[g.block]? = some (some i0) ∧
+    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧ WTerm env b g.body blk.term.kind args l n ∧
+    g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧ g.chain = false ∧ env.prog.bodies[b]? = some cb ∧
+    RetOk tys cb bd l ∧
+    FrameF tys bd s g
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps))
+
+/-- The chain of the frames `Q` of a template down to its `handle` mark `.handle i c o`
+(stage MM, MM-e4b): code frames that wait (`WaitsF`), then the facts of `MarkOk` that do
+not read the frame below the mark. -/
+def ChainT (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (i : Nat) (c : List Clause) (o : HEnv) : BodyId → HEnv → List SFrame → Prop
+  | b, h, [] => MarkOk env B ann s h i c o o b (fun _ => True)
+  | b, h, .code g :: Q => WaitsF env tys B ann s g b ∧ h = g.henv ∧ ChainT env tys B ann s i c o g.body g.henv Q
+  | _, _, _ => False
+
+/-- The facts of a template `fs` (stage MM, MM-e4b): the frame `f0` that waits at the
+`perform`, then the frames `Q` and the `handle` mark. The frames are flat. A `resume`
+of the record copies them, and the copies get the frame invariant (`FrameF.copy`). -/
+def TParked (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (fs : List SFrame) : Prop :=
+  ∃ (f0 : Frame) (Q : List SFrame) (i : Nat) (c : List Clause) (o : HEnv) (vk : VTy),
+    fs = .code f0 :: (Q ++ [.handle i c o]) ∧ FlatTempl env tys fs ∧
+    ParkedF env tys B ann s f0 vk ∧ (∀ p ∈ f0.henv, p.2 < s.nextId) ∧
+    ChainT env tys B ann s i c o f0.body f0.henv Q
+
+/-- Each template of `s` has the facts of `TParked` (stage MM, MM-e4b). -/
+def TemplsP (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  TemplRec env s (templFrames s) ∧ TemplDrop env s ∧ (templFrames s ≠ [] → HasMulti env)
+  ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → templFr r ≠ [] →
+    TParked env tys B ann s (templFr r)
+
+/-- `ParkedF` in a new state where the cells of the frame keep their values or shapes. -/
+theorem ParkedF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {g : Frame} {vk : VTy}
+    (h : ParkedF env tys B ann s g vk)
+    (hh : ∀ (l : LocalId) (a : Addr), (SFrame.code g).cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) :
+    ParkedF env tys B ann s' g vk := by
+  obtain ⟨hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+    h7, h8, h11, hinv⟩ := h
+  exact ⟨hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+    h7, h8, h11, hinv.keep fun l a ha => hh l a ((cellOf_code g l a).mpr ha)⟩
+
+/-- `WaitsF` in a new state where the cells of the frame keep their values or shapes. -/
+theorem WaitsF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {g : Frame} {b : BodyId}
+    (h : WaitsF env tys B ann s g b)
+    (hh : ∀ (l : LocalId) (a : Addr), (SFrame.code g).cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) :
+    WaitsF env tys B ann s' g b := by
+  obtain ⟨hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+    h7, h8, h11, h12, hinv⟩ := h
+  exact ⟨hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+    h7, h8, h11, h12, hinv.keep fun l a ha => hh l a ((cellOf_code g l a).mpr ha)⟩
+
+/-- `MarkOk` with more ids. -/
+theorem MarkOk.nextId {env : Env} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s s' : State} {h : HEnv} {i : Nat} {c : List Clause} {o gh : HEnv} {b : BodyId}
+    {W : BodyId → Prop} (hm : MarkOk env B ann s h i c o gh b W) (hn : s.nextId ≤ s'.nextId) :
+    MarkOk env B ann s' h i c o gh b W := by
+  obtain ⟨hid, hd, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hm
+  exact ⟨hid, hd, h1, h2, h3, h4, h5, Nat.lt_of_lt_of_le h6 hn, h7, h8, h9⟩
+
+/-- `ChainT` in a new state where the cells of the frames keep their values or shapes. -/
+theorem ChainT.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat} {c : List Clause} {o : HEnv}
+    (hn : s.nextId ≤ s'.nextId) :
+    ∀ (Q : List SFrame) (b : BodyId) (h : HEnv), ChainT env tys B ann s i c o b h Q →
+      (∀ w ∈ Q, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+        Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) →
+      ChainT env tys B ann s' i c o b h Q
+  | [], _, _, hc, _ => MarkOk.nextId hc hn
+  | .code _ :: Q, _, _, ⟨hw, he, hc⟩, hh =>
+    ⟨hw.keep (hh _ (List.mem_cons_self ..)), he,
+      ChainT.keep hn Q _ _ hc fun w hw => hh w (List.mem_cons_of_mem _ hw)⟩
+  | .handle .. :: _, _, _, hc, _ => hc.elim
+  | .clause .. :: _, _, _, hc, _ => hc.elim
+  | .scope .. :: _, _, _, hc, _ => hc.elim
+  | .timeout .. :: _, _, _, hc, _ => hc.elim
+  | .sim .. :: _, _, _, hc, _ => hc.elim
+  | .unwind .. :: _, _, _, hc, _ => hc.elim
+
+/-- `TParked` in a new state where the cells of the frames keep their values or shapes. -/
+theorem TParked.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {fs : List SFrame}
+    (h : TParked env tys B ann s fs)
+    (hh : ∀ w ∈ fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hn : s.nextId ≤ s'.nextId) : TParked env tys B ann s' fs := by
+  obtain ⟨f0, Q, i, c, o, vk, rfl, hfl, hpk, hid, hch⟩ := h
+  exact ⟨f0, Q, i, c, o, vk, rfl, hfl, hpk.keep (hh _ (List.mem_cons_self ..)),
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn,
+    hch.keep hn Q _ _ fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))⟩
+
+/-- A frame of the template of a record is a frame of the templates. -/
+theorem mem_templFrames_fr {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    {w : SFrame} (hw : w ∈ templFr r) : w ∈ templFrames s := by
+  have hmem : r ∈ s.conts.toList := by
+    obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
+    rw [← e]; exact Array.getElem_mem_toList hlt
+  exact List.mem_flatMap.mpr ⟨r, hmem, hw⟩
+
+/-- With no template frame, each record has no template. -/
+theorem templFr_nil_of {s : State} (h : templFrames s = []) {k : Nat} {r : ContRec}
+    (hk : s.conts[k]? = some r) : templFr r = [] :=
+  List.eq_nil_iff_forall_not_mem.mpr fun w hw => by
+    have := mem_templFrames_fr hk hw; rw [h] at this; cases this
+
+theorem TemplsP.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
+    TemplsP env tys B ann s :=
+  fun _ _ hk hne => absurd (templFr_nil_of h hk) hne
+
+/-- A step that makes no new template (`TemplBack`) and keeps the cells of the templates
+keeps `TemplsP`. -/
+theorem TemplsP.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsP env tys B ann s)
+    (hb : TemplBack s s')
+    (hh : ∀ w ∈ templFrames s, w ∈ templFrames s' → ∀ (l : LocalId) (a : Addr),
+      w.cellOf l = some a → Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hn : s.nextId ≤ s'.nextId) : TemplsP env tys B ann s' := by
+  intro k r' hk hne
+  obtain ⟨r, hr, e⟩ := hb k r' hk hne
+  rw [← e]
+  refine (h k r hr (by rw [e]; exact hne)).keep (fun w hw => hh w (mem_templFrames_fr hr hw)
+    (mem_templFrames_fr hk (e ▸ hw))) hn
+
+/-- The templates of the `multi` continuations are good (stage MM): the flat facts of
+all the template frames (`TemplRec`), the facts of `TemplDrop`, a program with a
+template has a `multi` operation, and each template has the facts of its frames
+(`TemplsP`). -/
+def TemplsOk (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  TemplRec env s (templFrames s) ∧ TemplDrop env s ∧ (templFrames s ≠ [] → HasMulti env) ∧
+    TemplsP env tys B ann s
 
 theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s) :
@@ -1402,7 +1568,7 @@ theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem TemplsOk.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsOk env tys B ann s :=
-  ⟨by rw [h]; exact templRec_nil env s, .of_nil h, fun hne => absurd h hne⟩
+  ⟨by rw [h]; exact templRec_nil env s, .of_nil h, fun hne => absurd h hne, .of_nil h⟩
 
 /-- A cell that a drop of frames can free is a cell of one of the frames. -/
 theorem mem_dropCells {env : Env} {fs : List SFrame} {a : Addr} (h : a ∈ dropCells env fs) :
@@ -2670,12 +2836,26 @@ theorem TemplEq.trans {s s' s'' : State} (h1 : TemplEq s s') (h2 : TemplEq s' s'
 templates (stage MM). -/
 def BgKeep (s s' : State) : Prop := BgKeepG TemplEq s s'
 
+/-- `TemplsOk` in a state with the same heap, `kept` table, records and ids. -/
+theorem TemplsOk.congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hc : s'.conts = s.conts)
+    (hn : s'.nextId = s.nextId) : TemplsOk env tys B ann s' := by
+  refine ⟨?_, .of_nil (by rw [templFrames_of_conts hc]; exact h.2.1.2),
+    by rw [templFrames_of_conts hc]; exact h.2.2.1,
+    h.2.2.2.keep (.of_conts hc) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+      (Nat.le_of_eq hn.symm)⟩
+  rw [templFrames_of_conts hc]; exact h.1.congr hh
+
 /-- A step with `BgKeep` keeps `TemplsOk`. -/
 theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
   have e := hbg.2.2.2.2.2.2.1
-  refine ⟨?_, .of_nil (by rw [e]; exact h.2.1.2), by rw [e]; exact h.2.2⟩
+  refine ⟨?_, .of_nil (by rw [e]; exact h.2.1.2), by rw [e]; exact h.2.2.1,
+    h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
+      let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
+      ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
   rw [e]
   exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw)
     (List.mem_append_right _ (e ▸ hw)) l a hl).1
@@ -2701,7 +2881,10 @@ theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hbg : BgKeepS s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
   have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2.1
   refine ⟨(h.1.sub e).keep fun w hw l a hl => (hok w (List.mem_append_right _ (e.subset hw))
-      (List.mem_append_right _ hw) l a hl).1, ?_, fun hne => h.2.2 fun h0 => ?_⟩
+      (List.mem_append_right _ hw) l a hl).1, ?_, fun hne => h.2.2.1 fun h0 => ?_,
+    h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
+      let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
+      ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
   · have h1 : templFrames s = [] := h.2.1.2
     rw [h1] at e; exact .of_nil (List.sublist_nil.mp e)
   · rw [h0] at e; exact hne (List.sublist_nil.mp e)
@@ -2730,7 +2913,7 @@ theorem BgKeepS.out {env : Env} {tys : Tys} {B : BodyId → Prop}
   by_cases h0 : templFrames s = []
   · refine .inl ?_
     rw [h0] at e ⊢; exact List.sublist_nil.mp e
-  · exact .inr (hT.2.2 h0)
+  · exact .inr (hT.2.2.1 h0)
 
 /-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
 def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs

@@ -228,7 +228,9 @@ theorem TemplsOk.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : TemplsOk env tys B ann S)
     (e : SchedEq S S') : TemplsOk env tys B ann S' := by
   refine ⟨?_, .of_nil (by rw [templFrames_of_conts e.conts]; exact h.2.1.2),
-    by rw [templFrames_of_conts e.conts]; exact h.2.2⟩
+    by rw [templFrames_of_conts e.conts]; exact h.2.2.1,
+    h.2.2.2.keep (.of_conts e.conts) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [e.heap]), by rw [e.kept]⟩)
+      (Nat.le_of_eq e.nextId.symm)⟩
   rw [templFrames_of_conts e.conts]; exact h.1.congr e.heap
 
 theorem nf_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -2044,7 +2046,7 @@ theorem SchedN.exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     {s : State} (hS : SchedN env tys B ann s) (E : List Nat) (hE : ∀ x ∈ s.expired, x ∈ E)
     (hsr : SusRd s) :
     SchedN env tys B ann { s with expired := E } := by
-  refine ⟨hS.cur, hS.sims, hS.qsize, hS.nf.imp id fun h => ⟨h.1, sleepF_exp h.2 E⟩, hS.sep, hS.templ,
+  refine ⟨hS.cur, hS.sims, hS.qsize, hS.nf.imp id fun h => ⟨h.1, sleepF_exp h.2 E⟩, hS.sep, hS.templ.congr rfl rfl rfl rfl,
     own_eq hS.own rfl rfl rfl rfl (linsUp_of_eq rfl) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩,
     hS.ksz, fun k hk => ?_, ⟨fun x hx => hS.q.ready x hx, hS.q.nodup, fun k t hk h => hS.q.cover k t hk h⟩,
     ⟨hS.tm.wake, hS.tm.cover, hS.tm.fresh⟩, fun x sc e => hS.scopes x sc e, WaitHeld.congr hS.held rfl rfl,

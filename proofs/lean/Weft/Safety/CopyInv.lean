@@ -23,12 +23,55 @@ def FlatBody (tys : Tys) (bd : Body) : Prop :=
     ownOf tys bd l = none ∧ fnOf tys bd l = false ∧ kontOf tys bd l = false ∧
     scpOf tys bd l = false ∧ tskOf tys bd l = false
 
+/-- The parts of the frame invariant that a frame of a template keeps (stage MM,
+MM-e4b): the facts of its own cells. The other parts read the stack or the global
+facts of the state, and a copy of the template gets them again. -/
+structure FrameF (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
+  noEnv : EnvOk bd f
+  live : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
+    (s.kept.getD a false = false ∨ keptL bd l = true ∨ plainL tys bd l = true) ∧
+      ∃ v, s.heap[a]? = some (some v) ∧ CellVal tys bd l v
+  distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) →
+    f.cells[l₂]? = some (some a) → l₁ = l₂
+  cell : ∀ l : LocalId, c.has l = true → ∃ a : Addr, f.cells[l]? = some (some a)
+  init : ∀ l : LocalId, i.has l = true → refKindOf tys bd l = none → vecOf tys bd l = none →
+    vrefOf tys bd l = none → ownOf tys bd l = none → fnOf tys bd l = false →
+    kontOf tys bd l = false → scpOf tys bd l = false → tskOf tys bd l = false →
+    ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
+    s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
+  fsz : f.cells.size = i.size
+  csz : c.size = i.size
+  flatv : ∀ (l : LocalId) (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) →
+    s.heap[a]? = some (some v) → kindOf tys bd l = some k → k.flat → AddrFree flatDepth v
+
+theorem FrameInv.toF {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) : FrameF tys bd s f c i :=
+  ⟨h.noEnv, h.live, h.distinct, h.cell, h.init, h.fsz, h.csz, h.flatv⟩
+
+/-- `FrameF` holds in a new state where the cells of the frame keep their values or their
+shapes, and their `kept` marks. -/
+theorem FrameF.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
+    (h : FrameF tys bd s f c i)
+    (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) :
+    FrameF tys bd s' f c i := by
+  refine ⟨h.noEnv, fun l a ha => ?_, h.distinct, h.cell, fun l hl hn hvn hvr ho hf hkt hsct htkt => ?_,
+    h.fsz, h.csz, fun l a v k ha hv hk hf => ?_⟩
+  · obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
+    exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_cellVal (hh l a ha).1 hv hf⟩
+  · obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn hvn hvr ho hf hkt hsct htkt
+    obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a ha).1 hv hvk
+    exact ⟨a, v', k, ha, hv', hk, hvk'⟩
+  · rcases (hh l a ha).1 with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
+    · exact h.flatv l a v k ha (e ▸ hv) hk hf
+    · rw [h2] at hv; cases hv; exact addrFree_of_flat hf' hv'
+
 /-- The frame invariant of a frame of a flat body goes to a copy of the frame: each cell
 of the copy holds the value of the cell that it copies, has a `kept` mark only if that
 cell has one, and two cells of the copy are different if the cells that they copy are
-different. -/
-theorem FrameInv.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i : Cells}
-    (h : FrameInv tys bd s g c i) (hfl : FlatBody tys bd) (m : List (Addr × Addr))
+different. The old frame needs only the facts of its own cells (`FrameF`). -/
+theorem FrameF.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i : Cells}
+    (h : FrameF tys bd s g c i) (hfl : FlatBody tys bd) (m : List (Addr × Addr))
     (hcl : g'.cells = g.cells.map (·.map (cpA m))) (hvw : g'.views = g.views)
     (hce : g'.copyEnvs = g.copyEnvs) (hln : g'.lent = []) (hv0 : g.views = [])
     (hcp : ∀ (l : LocalId) (x : Addr), g.cells[l]? = some (some x) →
@@ -89,6 +132,20 @@ theorem FrameInv.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i
     exact ⟨_, hc'' l x hx⟩
   · obtain ⟨x, v, k, hx, hv, hkd, hvk⟩ := h.init l hl hr hvn hvr ho hf hk hs ht
     exact ⟨_, v, k, hc'' l x hx, by rw [(hcp l x hx).1]; exact hv, hkd, hvk⟩
+
+/-- `FrameF.copy` from the whole frame invariant. -/
+theorem FrameInv.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i : Cells}
+    (h : FrameInv tys bd s g c i) (hfl : FlatBody tys bd) (m : List (Addr × Addr))
+    (hcl : g'.cells = g.cells.map (·.map (cpA m))) (hvw : g'.views = g.views)
+    (hce : g'.copyEnvs = g.copyEnvs) (hln : g'.lent = []) (hv0 : g.views = [])
+    (hcp : ∀ (l : LocalId) (x : Addr), g.cells[l]? = some (some x) →
+      s2.heap[cpA m x]? = s.heap[x]? ∧
+        (s2.kept.getD (cpA m x) false = true → s.kept.getD x false = true))
+    (hinj : ∀ (l₁ l₂ : LocalId) (x y : Addr), g.cells[l₁]? = some (some x) →
+      g.cells[l₂]? = some (some y) → cpA m x = cpA m y → x = y)
+    (htop : TopIs s2 g') (hown : OwnInv s2) (hks : s2.kept.size ≤ s2.heap.size) :
+    FrameInv tys bd s2 g' c i :=
+  h.toF.copy hfl m hcl hvw hce hln hv0 hcp hinj htop hown hks
 
 /-- The pair of an element of a list with no duplicate gives its new address. -/
 theorem lookup_pairsFrom : ∀ {H : Nat} {xs : List Addr}, xs.Nodup → ∀ (j : Nat) (hj : j < xs.length),
