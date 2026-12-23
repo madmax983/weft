@@ -172,12 +172,12 @@ theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.cont
 frames. -/
 theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec} (hm : r.multi = false)
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false)
+      Settled r')
     (hc : s'.conts = dropConts s.conts k r) : NoFresh s' := by
   intro j r' hj
   rw [hc, dropConts_get] at hj
   split at hj
-  · cases hj; exact ⟨by simp, rfl, hm⟩
+  · cases hj; exact settled_of_nil (by simp) rfl hm
   · rename_i hn
     by_cases e : j = k
     · subst e
@@ -654,12 +654,13 @@ def UnwDEnd (s : State) : Prop :=
 after it. -/
 theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
-    (he : ¬ UnwDEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (he : ¬ UnwDEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t)
+    (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
       (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
-    (fun pre e => he ⟨v, g, fs, pre, e, hW.chain⟩) hab htk) ?_
+    (fun pre e => he ⟨v, g, fs, pre, e, hW.chain⟩) hab htk hTd) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'

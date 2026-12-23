@@ -3504,6 +3504,47 @@ The facts:
   `with_timeout`, `sim.run`) and of `Parked` (`perform`) get `TopKont` for the next
   block from it (`topKont_term`).
 
+#### Design of MM-e (2026-12-23): where the facts of a template live
+
+The first try put the facts of a template into the clause case of `Chain`. Then
+`chain_keep` must keep the cells of the template, but its callers give `Keeps` only for
+the cells of the frames of the chain. About 50 callers would need a new argument. Also
+a `resume` of a `multi` record copies the template even at the first `resume`, so the
+fresh path changes too.
+
+The design splits the facts in three parts:
+
+- `Settled r` (record only, no heap): not fresh, and no frames, or a `multi` record
+  that is dropped or holds a template. `ContsSame` keeps it.
+- `ClauseOk env tys B ann s k h` replaces `ClauseDone s k` in the clause case of
+  `Chain` (with `h` the handlers of the frame below the mark). The record is settled.
+  If it holds a template, the template has the shape `.code f0 :: (Q ++ [.handle i c
+  o])` with code frames in `Q`, `o = h`, and the static facts that link the frames:
+  the position of each frame (a `perform` for `f0`, a call for each frame of `Q`), the
+  body that each frame waits for, the handlers of each frame, and the static part of
+  `MarkOk`. These facts read no cell, so `ContsSame` keeps them.
+- `TemplsOk env tys B ann s` (a global invariant, like the invariants of the other
+  tasks): each code frame of `templFrames s` is flat (no lent cell, no view, no owned
+  closure cell), and each local with a value at its position has a cell with a flat
+  value of its kind. `OthersKept` and `BgKeep` (the templates stay the same) keep it.
+  It is a field of `SchedN` and `SchedN0`, and the step lemmas that change a record
+  (`perform`, `resume`, the end of a clause) give it back.
+
+Steps:
+
+1. MM-e1: `Settled`, `ClauseOk` and `TemplsOk`. First `TemplsOk` says only that no
+   record is `multi` (the fragment has no `multi` operation yet). The plumbing is the
+   same as for the full fact.
+2. MM-e2: the cells of a template are apart from the other tasks and the other templates
+   (`Sep`), and the one-task path carries `Others`.
+3. MM-e3: the `resume` of a `multi` record. The copy (`run_copyFrames_flat`) has new
+   cells with the values of the template, so `FrameInv` of each copy frame comes from
+   `TemplsOk` (later `resume`) or from `Parked` and the chain of `FreshInv` (first
+   `resume`). The chain of the copy comes from `ClauseOk` and `chain_ins`.
+4. MM-e4: the end of a clause with a template (`run_dropFrames_flat`). The template
+   leaves `templFrames`, and the other cells keep their values.
+5. MM-f: `ProgFrag.perform` accepts a `multi` operation with a flat template.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

@@ -630,9 +630,7 @@ theorem noFresh_drop {s : State} {k : Nat} {r : ContRec} (h : NoFresh s)
   split at hj
   · split at hj
     · cases hj
-      obtain ⟨-, h2, h3⟩ := h k r hk
-      refine ⟨?_, h2, h3⟩
-      intro e; cases e
+      exact (h k r hk).drop
     · rename_i e _; subst e; exact absurd (lt_of_getElem? hk) ‹_›
   · exact h j r' hj
 
@@ -682,8 +680,8 @@ theorem childrenIn_go_nil (n : Nat) (s : State) :
     StateT.run (ExceptT.run (childrenIn.go (n + 1) [])) s = (.ok [], s) := rfl
 
 /-- Code frames and marks of continuations with no frames have no child task. -/
-theorem run_childrenIn_nil (fs : List SFrame) (s : State) (hfs : ∀ w ∈ fs, CodeOrHandle s w)
-    (hnf : NoFresh s) : StateT.run (ExceptT.run (childrenIn fs)) s = (.ok [], s) := by
+theorem run_childrenIn_nil {env : Env} (fs : List SFrame) (s : State)
+    (hfs : ∀ w ∈ fs, CodeOrHandle s w) (hnf : NoFresh s) (hTd : TemplDrop env s) : StateT.run (ExceptT.run (childrenIn fs)) s = (.ok [], s) := by
   unfold childrenIn
   rw [show deepFuel = 99998 + 1 + 1 from rfl]
   unfold childrenIn.go
@@ -702,7 +700,7 @@ theorem run_childrenIn_nil (fs : List SFrame) (s : State) (hfs : ∀ w ∈ fs, C
     · rfl
     rotate_right
     · rfl
-    · have hr := (hnf k r hk).2.1
+    · have hr := hTd.nil hk (hnf k r hk).1
       simp only [run_bind, run_get, hk, Option.map_some, hr, Option.getD_some, childrenIn_go_nil,
         List.append_nil]
       rfl
@@ -715,14 +713,14 @@ leaves the unwinding, and it unwinds. -/
 theorem run_unwindStep_frame (env : Env) (s : State) (w : SFrame) (more : List SFrame)
     (after : After) (pre : Bool) (rest : List SFrame)
     (hfr : s.frames = .unwind (w :: more) [] after pre [] :: rest)
-    (hch : ∀ x ∈ (w :: more), CodeOrHandle s x) (hnf : NoFresh s) :
+    (hch : ∀ x ∈ (w :: more), CodeOrHandle s x) (hnf : NoFresh s) (hTd : TemplDrop env s) :
     StateT.run (ExceptT.run (unwindStep env)) s =
       StateT.run (ExceptT.run (unwindFrame env w))
         { s with frames := .unwind more [] after true [] :: rest } := by
   unfold unwindStep
   simp only [run_bind, run_get, hfr]
   cases pre
-  · simp only [Bool.not_false, ↓reduceIte, run_bind, run_childrenIn_nil _ s hch hnf]
+  · simp only [Bool.not_false, ↓reduceIte, run_bind, run_childrenIn_nil _ s hch hnf hTd]
     rfl
   · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rfl
@@ -1466,14 +1464,14 @@ invariant of the unwinding holds after it. -/
 theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (af : After)
     (pre : Bool) {after : After} {rest R : List SFrame} (hY : UnwCtx env after rest Y R af)
     (h : FramesU env s (w :: (more ++ R)))
-    (hfr : s.frames = .unwind (w :: more) [] af pre [] :: Y) :
+    (hfr : s.frames = .unwind (w :: more) [] af pre [] :: Y) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep R s s' := by
   have e0 : StateT.run (ExceptT.run (step env)) s = StateT.run (ExceptT.run (unwindStep env)) s := by
     unfold step; simp only [run_bind, run_get, hfr]
   have hst : Safe (unwindFrame env w) { s with frames := .unwind more [] af true [] :: Y }
       (fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep R s s') → Safe (step env) s (fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep R s s') := by
     intro hs; unfold Safe at hs ⊢; rw [e0, run_unwindStep_frame env s w more af pre Y hfr
-      (fun x hx => h.coh x (List.mem_append_left _ hx)) h.nf]; exact hs
+      (fun x hx => h.coh x (List.mem_append_left _ hx)) h.nf hTd]; exact hs
   refine hst ?_
   have h1 : FramesU env { s with frames := .unwind more [] af true [] :: Y } (w :: (more ++ R)) :=
     framesU_congr h rfl rfl rfl rfl rfl
@@ -1543,7 +1541,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
   · unfold Safe
     have hr := h.nf k r hk
     rw [run_unwindFrame_clause env { s with frames := .unwind more [] af true [] :: Y } k r hk
-      hr.2.1 hr.1]
+      (hTd.nil hk hr.1) hr.1]
     refine ⟨unwInvR_top rfl hY abVs_nil (.inl rfl) ?_, Still.d ⟨rfl, rfl⟩,
       markFrom_pop (pre := []) hfr rfl (by simp)
         (by rw [(noFresh_drop h1.nf hk).frames, h.nf.frames]) (fun x hx => .inl hx),
@@ -1692,7 +1690,7 @@ theorem unw_stepC (env : Env) (s : State) (g : Frame) (fs Y : List SFrame) (af :
 UB, and the invariant of the unwinding holds after it (M9 step D part 2, U5f.4). -/
 theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
     (h : UnwInvR env after rest s) (he : ∀ pre, s.frames ≠ .unwind [] [] after pre [] :: rest)
-    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' => UnwInvR env after rest s' ∧ StillD s s' ∧ MarkFrom s s' ∧ RestKeep rest s s' := by
   have hmono : ∀ {Y R : List SFrame} {af : After}, UnwCtx env after rest Y R af →
       ∀ {s' : State}, RestKeep R s s' → RestKeep rest s s' := fun hY _ hk =>
@@ -1712,7 +1710,7 @@ theorem unw_step (env : Env) (after : After) (rest : List SFrame) (s : State)
           exact safe_mono _ s _ _ (unw_stepC env s g fs0 Y0 af0 hY0 hfr hC hU htk)
             fun _ _ h => ⟨h.1, h.2.1.d, h.2.2.1, hmono hY0 h.2.2.2⟩
       | cons w more =>
-        exact safe_mono _ s _ _ (unw_stepA env s w more Y af pre hY hU hfr)
+        exact safe_mono _ s _ _ (unw_stepA env s w more Y af pre hY hU hfr hTd)
           fun _ _ h => ⟨h.1, h.2.1, h.2.2.1, hmono hY h.2.2.2⟩
   · exact safe_mono _ s _ _ (unw_stepB env s g fs Y af hY hfr hC hU)
       fun _ _ h => ⟨h.1, h.2.1.d, h.2.2.1, hmono hY h.2.2.2⟩

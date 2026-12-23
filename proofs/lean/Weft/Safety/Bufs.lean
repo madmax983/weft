@@ -871,6 +871,28 @@ def templFr (r : ContRec) : List SFrame := match r.st with
   | .fresh => []
   | _ => r.frames
 
+/-- A continuation record that is not fresh (stage MM): a `once` record holds no frames,
+and a `multi` record is dropped or holds its template. -/
+def Settled (r : ContRec) : Prop :=
+  r.st ≠ .fresh ∧ ((r.multi = false ∧ r.frames = []) ∨ (r.multi = true ∧ (r.st = .dropped ∨ r.frames ≠ [])))
+
+/-- A record that is not fresh and holds no frames is settled. -/
+theorem settled_of_nil {r : ContRec} (hst : r.st ≠ .fresh) (hf : r.frames = [])
+    (hm : r.multi = false) : Settled r := ⟨hst, .inl ⟨hm, hf⟩⟩
+
+/-- A settled `once` record holds no frames. -/
+theorem Settled.nil {r : ContRec} (h : Settled r) (hm : r.multi = false) : r.frames = [] := by
+  rcases h.2 with ⟨_, e⟩ | ⟨e, _⟩
+  · exact e
+  · rw [hm] at e; cases e
+
+/-- A settled record stays settled when it is dropped (`endCont`). -/
+theorem Settled.drop {r : ContRec} (h : Settled r) : Settled { r with st := .dropped } := by
+  refine ⟨(fun e => by cases e), ?_⟩
+  rcases h.2 with ⟨e1, e2⟩ | ⟨e1, -⟩
+  · exact .inl ⟨e1, e2⟩
+  · exact .inr ⟨e1, .inl rfl⟩
+
 /-- The frames of the fresh continuations of `s` (M9): a fresh continuation holds the
 frames of a performer until a `resume` puts them back on the stack. -/
 def contFrames (s : State) : List SFrame := s.conts.toList.flatMap freshFr
@@ -1032,6 +1054,21 @@ def ContsSame (s s' : State) : Prop :=
     taskFrames s' = taskFrames s
 
 theorem contSame_refl (r : ContRec) : ContSame r r := ⟨rfl, rfl, .inl rfl⟩
+
+/-- A settled record stays settled under `ContSame`. -/
+theorem Settled.keep {r r' : ContRec} (h : Settled r) (hc : ContSame r r') : Settled r' := by
+  obtain ⟨e1, e2, e3⟩ := hc
+  refine ⟨?_, ?_⟩
+  · rcases e3 with e | ⟨-, e⟩ <;> rw [e]
+    · exact h.1
+    · intro h; cases h
+  · rw [e1, e2]
+    rcases h.2 with h2 | ⟨hm, h2⟩
+    · exact .inl h2
+    · refine .inr ⟨hm, ?_⟩
+      rcases e3 with e | ⟨-, e⟩
+      · rw [e]; exact h2
+      · exact .inl e
 
 theorem ContSame.trans {r1 r2 r3 : ContRec} (h1 : ContSame r1 r2) (h2 : ContSame r2 r3) :
     ContSame r1 r3 := by

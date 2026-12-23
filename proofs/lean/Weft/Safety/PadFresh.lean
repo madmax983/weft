@@ -314,7 +314,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnw : SFrame.clause k ∉ W1) (hG : PadG env s G k r)
     (hv : UnwT env tys B (vOf s [.code G] W1 rest h pre k r) ∨
       UnwTH env tys B ann (vOf s [.code G] W1 rest h pre k r))
-    (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (htk : ∃ t, s.tasks[s.cur]? = some t) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
       (UnwTP env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨bd, blk, p, pblk, st, kl, a, hb, hch, hblk, hge, hp, hpb, hst0, hkd, hcl, hva, hne⟩ := hG
@@ -322,14 +322,14 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hci : StateT.run (ExceptT.run (childrenIn (.code G :: .clause k :: W1))) s = (.ok [], s) := by
     unfold childrenIn
     rw [show deepFuel = 99997 + 1 + 1 + 1 from rfl]
-    refine run_childrenIn_k _ _ s k r hk (fun w hw => noKids_of_v hU (by simp [hw])
+    refine run_childrenIn_k _ _ s k r hk (fun w hw => noKids_of_v hU hTd (by simp [hw])
       fun e => hnk (e ▸ hw)) ?_
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl (.inl ⟨G, rfl⟩)
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr rfl
-    exact .inl (noKids_of_v hU (by simp [hw]) fun e => hnw (e ▸ hw))
+    exact .inl (noKids_of_v hU hTd (by simp [hw]) fun e => hnw (e ▸ hw))
   -- The real step.
   have hreal : StateT.run (ExceptT.run (step env)) s =
       (.ok (), { s with frames := (.code (chainOf G p) ::
@@ -346,7 +346,8 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
         StateT.run (ExceptT.run (unwindStep env)) (vOf s [.code G] W1 rest h pre k r) := by
       unfold step; simp only [run_bind, run_get, hfr0]
     rw [e0, run_unwindStep_frame env _ (.code G) (r.frames ++ W1) _ pre rest hfr0
-      (fun x hx => hU.coh x (List.cons_subset_cons _ (List.subset_append_left _ _) hx)) hU.nf]
+      (fun x hx => hU.coh x (List.cons_subset_cons _ (List.subset_append_left _ _) hx)) hU.nf
+      (hTd.inlK hk hst)]
     rw [run_unwindFrame_pad env bd _ G blk p hb hch hblk hge hp]
     rfl
   have hne' : ¬ UnwTEnd (vOf s [.code G] W1 rest h pre k r) := by
@@ -361,10 +362,10 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
       OthersKept (vOf s [.code G] W1 rest h pre k r) V' ∧
       BgKeep (vOf s [.code G] W1 rest h pre k r) V' := by
     rcases hv with hT | hH
-    · have hs := unwT_step env tys B _ hT hne' hab htk
+    · have hs := unwT_step env tys B _ hT hne' hab htk (hTd.inlK hk hst)
       unfold Safe at hs; rw [hvirt] at hs
       exact ⟨.inl hs.1.1, hs.1.2, hs.2.2.2, hs.2.1, hs.2.2.1⟩
-    · have hs := unwTH_step env tys B ann _ hH hne' hab htk
+    · have hs := unwTH_step env tys B ann _ hH hne' hab htk (hTd.inlK hk hst)
       unfold Safe at hs; rw [hvirt] at hs
       exact ⟨.inr hs.1.1, hs.1.2, hs.2.2.2, hs.2.1, hs.2.2.1⟩
   subst hV'

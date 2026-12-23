@@ -1237,19 +1237,66 @@ def StackInv0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
 of a `once` operation was resumed or dropped. -/
 def NoFresh (s : State) : Prop :=
   ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r →
-    r.st ≠ .fresh ∧ r.frames = [] ∧ r.multi = false
+    Settled r
 
 theorem NoFresh.keep {s s' : State} (h : NoFresh s) (hc : ContsSame s s') : NoFresh s' := by
   intro k r' hk
   have hlt : k < s.conts.size := by rw [← hc.size]; exact lt_of_getElem? hk
   obtain ⟨r'', hr'', hs⟩ := hc.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
   rw [hk] at hr''; cases hr''
-  obtain ⟨h1, h2, h3⟩ := h k _ (Array.getElem?_eq_getElem hlt)
-  obtain ⟨e1, e2, e3⟩ := hs
-  refine ⟨?_, e1.trans h2, e2.trans h3⟩
-  rcases e3 with e | ⟨-, e⟩
-  · rw [e]; exact h1
-  · rw [e]; exact fun h => by cases h
+  exact Settled.keep (h k _ (Array.getElem?_eq_getElem hlt)) hs
+
+/-- The facts of the templates of the `multi` continuations that a drop of a template
+needs (stage MM). First cut of MM-e1: there is no template. -/
+def TemplDrop (_env : Env) (s : State) : Prop :=
+  templFrames s = []
+
+/-- The templates of the `multi` continuations are good (stage MM). First cut of MM-e1:
+the facts of `TemplDrop`. -/
+def TemplsOk (env : Env) (_tys : Tys) (_B : BodyId → Prop) (_ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  TemplDrop env s
+
+theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s) :
+    TemplDrop env s := h
+
+/-- With `TemplDrop` (first cut), a settled `multi` record is dropped. -/
+theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
+    {r : ContRec} (hk : s.conts[k]? = some r) (hS : Settled r) (hm : r.multi = true) :
+    r.st = .dropped := by
+  rcases hS.2 with ⟨e, -⟩ | ⟨-, hd | hne⟩
+  · rw [hm] at e; cases e
+  · exact hd
+  · exfalso
+    have hmem : r ∈ s.conts.toList := by
+      obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
+      rw [← e]; exact Array.getElem_mem_toList hlt
+    obtain ⟨w, hw⟩ := List.exists_mem_of_ne_nil _ hne
+    have : w ∈ templFrames s := by
+      unfold templFrames
+      refine List.mem_flatMap.mpr ⟨r, hmem, ?_⟩
+      unfold templFr
+      cases e : r.st with
+      | fresh => exact absurd e hS.1
+      | _ => exact hw
+    unfold TemplDrop at h; rw [h] at this; cases this
+
+/-- With `TemplDrop` (first cut), a record that is not fresh holds no frames. -/
+theorem TemplDrop.nil {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
+    {r : ContRec} (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) : r.frames = [] := by
+  have hmem : r ∈ s.conts.toList := by
+    obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
+    rw [← e]; exact Array.getElem_mem_toList hlt
+  refine List.eq_nil_iff_forall_not_mem.mpr fun w hw => ?_
+  have : w ∈ templFrames s := by
+    unfold templFrames
+    refine List.mem_flatMap.mpr ⟨r, hmem, ?_⟩
+    unfold templFr
+    cases e : r.st with
+    | fresh => exact absurd e hst
+    | _ => exact hw
+  unfold TemplDrop at h; rw [h] at this; cases this
 
 theorem NoFresh.frames {s : State} (h : NoFresh s) : contFrames s = [] := by
   unfold contFrames
@@ -1261,16 +1308,6 @@ theorem NoFresh.frames {s : State} (h : NoFresh s) : contFrames s = [] := by
   cases e' : r.st with
   | fresh => exact absurd e' h1
   | _ => rfl
-
-/-- With `NoFresh`, no continuation holds a template (stage MM, first part). -/
-theorem NoFresh.templ {s : State} (h : NoFresh s) : templFrames s = [] := by
-  unfold templFrames
-  refine List.flatMap_eq_nil_iff.mpr fun r hr => ?_
-  obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
-  rw [Array.getElem_toList] at e
-  have h2 := (h k r (by rw [← e]; exact Array.getElem?_eq_getElem _)).2.1
-  unfold templFr
-  cases r.st <;> simp [h2]
 
 /-- Frame `g` (with the frames `fs` below it) waits at a `perform` in a fresh
 continuation (M9 step B.2). A `resume` gives it a value of the shape `vk` in local `l`,
@@ -1334,7 +1371,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
     r.frames = .code f0 :: (Q ++ [.handle i c o]) ∧ contFrames s = r.frames ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
+      Settled r') ∧
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
@@ -2282,6 +2319,12 @@ def BgKeep (s s' : State) : Prop :=
   (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s' ∧ s.sims.size ≤ s'.sims.size ∧
   templFrames s' = templFrames s
 
+/-- A step with `BgKeep` keeps `TemplsOk`. -/
+theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
+    (hbg : BgKeep s s') : TemplsOk env tys B ann s' := by
+  unfold TemplsOk TemplDrop at h ⊢; rw [hbg.2.2.2.2.2.2, h]
+
 /-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
 def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs
 
@@ -2319,6 +2362,12 @@ def MarkFrom (s s' : State) : Prop :=
 /-- What a step of the current task gives to the other tasks. -/
 def OthersStep (s s' : State) : Prop :=
   OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s' ∧ MarkFrom s s'
+
+theorem BgKeep.templ {s s' : State} (h : BgKeep s s') : templFrames s' = templFrames s :=
+  h.2.2.2.2.2.2
+
+theorem OthersStep.templ {s s' : State} (h : OthersStep s s') : templFrames s' = templFrames s :=
+  h.2.2.1.templ
 
 theorem MarkFrom.refl (s : State) : MarkFrom s s := fun _ => ⟨.inl, fun _ h h' => absurd h h'⟩
 
@@ -2909,7 +2958,7 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hwg : Waits env tys B ann s g fs b) (hcg : Chain env tys B ann s g.body g.henv fs)
     (hk : s.conts[k]? = some r) (hrst : r.st = .fresh)
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false)
+      Settled r')
     (hpk : (Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧ X))
@@ -2930,7 +2979,7 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     (∃ r', s'.conts[k]? = some r' ∧ r'.st = .fresh ∧ r'.multi = r.multi ∧
       r'.frames = r.frames) ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s'.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
+      Settled r') ∧
     ((Parked env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s'.nextId) ∨
       ((∃ b0, Waits env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧ X)) ∧
@@ -2964,11 +3013,7 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact absurd hrst hne
   · intro j r'' hj hjr
     obtain ⟨r0, hr0, e1, e2, e3⟩ := hcs.back hjr
-    obtain ⟨h1, h2, h3⟩ := hoth j r0 hj hr0
-    refine ⟨?_, e1.trans h2, e2.trans h3⟩
-    rcases e3 with e | ⟨-, e⟩
-    · rw [e]; exact h1
-    · rw [e]; exact fun h => by cases h
+    exact Settled.keep (hoth j r0 hj hr0) ⟨e1, e2, e3⟩
 
 /-- A step of a frame in block 0 after `Live` statements only gives `KontCell` to the
 frame after it, if the frame is still after `Live` statements only (U5g.7 part 3). -/
@@ -5498,13 +5543,15 @@ theorem run_resume_fresh (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Va
 
 theorem safe_resume_done (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
     (Q : Unit → State → Prop)
-    (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hm : r.multi = false) :
+    (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hm : r.multi = false ∨ r.st = .dropped) :
     Safe (resume env k v) s Q := by
   unfold resume Safe
   cases h : r.st with
   | fresh => exact absurd h hst
   | dropped => simp [run_bind, run_get, hk, h, fault]; trivial
-  | resumed => simp [run_bind, run_get, hk, h, hm, fault]; trivial
+  | resumed =>
+    have hm' : r.multi = false := hm.resolve_right (by rw [h]; exact fun e => by cases e)
+    simp [run_bind, run_get, hk, h, hm', fault]; trivial
 
 /-- With no expired timer, `lateTimeout` changes nothing (M9 step B.2, U5a). -/
 theorem safe_lateTimeout (s : State) (hex : s.expired = []) :
@@ -5878,7 +5925,8 @@ theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f) (hnf : NoFresh s)
     (blk : Block) (hblk : bd.blocks[f.block]? = some blk) (hst : f.stmt = blk.stmts.size)
     (kont : Place) (arg : Operand) (dest : Place) (n : BlockId) (u : Option BlockId)
-    (hkd : blk.term.kind = .Resume kont arg dest n u) (Q : Unit → State → Prop) :
+    (hkd : blk.term.kind = .Resume kont arg dest n u)
+    (hT : TemplsOk env tys B ann s) (Q : Unit → State → Prop) :
     Safe (step env) s Q := by
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -5901,11 +5949,15 @@ theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hlt2 : k < (withTop s1 { f with pending := some ⟨dest, some n⟩ }).conts.size := by
     rw [hcs.size]; exact hlt
   obtain ⟨r0, hr0, e1, e2, e3⟩ := hcs.back (Array.getElem?_eq_getElem hlt2)
-  obtain ⟨h1, -, h3⟩ := hnf k r0 hr0
-  refine safe_resume_done env _ k _ v _ (Array.getElem?_eq_getElem hlt2) ?_ (e2.trans h3)
-  rcases e3 with e | ⟨-, e⟩
-  · rw [e]; exact h1
-  · rw [e]; exact fun h => by cases h
+  have hS := Settled.keep (hnf k r0 hr0) ⟨e1, e2, e3⟩
+  refine safe_resume_done env _ k _ v _ (Array.getElem?_eq_getElem hlt2) hS.1 ?_
+  cases hm : (withTop s1 { f with pending := some ⟨dest, some n⟩ }).conts[k].multi
+  · exact .inl rfl
+  · refine .inr ?_
+    have hd := hT.toD.dropped hr0 (hnf k r0 hr0) (by rw [← e2, hm])
+    rcases e3 with e | ⟨-, e⟩
+    · rw [e, hd]
+    · exact e
 
 theorem resumeState_conts (s : State) (k : Nat) (r : ContRec) (j : Nat) :
     (resumeState s k r).conts[j]? =
@@ -5923,13 +5975,13 @@ theorem resumeState_conts (s : State) (k : Nat) (r : ContRec) (j : Nat) :
 /-- After a `resume` of a fresh `once` continuation, no continuation is fresh. -/
 theorem noFresh_resume {s : State} {k : Nat} {r : ContRec} (hm : r.multi = false)
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) :
+      Settled r') :
     NoFresh (resumeState s k r) := by
   intro j r' h
   rw [resumeState_conts] at h
   split at h
   · cases h
-    exact ⟨fun e => (by cases e), rfl, hm⟩
+    exact settled_of_nil (fun e => by cases e) rfl hm
   · rename_i hn
     by_cases hj : j = k
     · subst hj
@@ -5954,7 +6006,7 @@ theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} (hk : ¬ ClauseD
 and goes on at its next block. After it no continuation is fresh. -/
 theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (hs : FreshInv env tys B ann s) (hO : Others s)
+    (hs : FreshInv env tys B ann s) (hO : Others s) (hT : TemplsOk env tys B ann s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
@@ -6075,11 +6127,15 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_left
   · -- Another continuation was resumed or dropped: a fault.
     obtain ⟨r0, hr0, e1, e2, e3⟩ := hcs2.back (Array.getElem?_eq_getElem hlt2)
-    obtain ⟨h1, -, h3⟩ := hoth k' r0 hkk hr0
-    refine safe_resume_done env _ k' _ v _ (Array.getElem?_eq_getElem hlt2) ?_ (e2.trans h3)
-    rcases e3 with e | ⟨-, e⟩
-    · rw [e]; exact h1
-    · rw [e]; exact fun h => by cases h
+    have hS := Settled.keep (hoth k' r0 hkk hr0) ⟨e1, e2, e3⟩
+    refine safe_resume_done env _ k' _ v _ (Array.getElem?_eq_getElem hlt2) hS.1 ?_
+    cases hm : (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }).conts[k'].multi
+    · exact .inl rfl
+    · refine .inr ?_
+      have hd := hT.toD.dropped hr0 (hoth k' r0 hkk hr0) (by rw [← e2, hm])
+      rcases e3 with e | ⟨-, e⟩
+      · rw [e, hd]
+      · exact e
   subst hkk
   obtain ⟨r'', hk'', hr1, hr2, hr3⟩ := hcs2.2.1 k' r hk
   have hst'' : r''.st = .fresh := by
@@ -6108,11 +6164,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       { s1 with frames := .code { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } :: ws } k' r'') := by
     refine noFresh_resume (hr2.trans hrm) fun j r0 hj hr0 => ?_
     obtain ⟨r1, hr1', e1, e2, e3⟩ := hcs2.back hr0
-    obtain ⟨h1, h2, h3⟩ := hoth j r1 hj hr1'
-    refine ⟨?_, e1.trans h2, e2.trans h3⟩
-    rcases e3 with e | ⟨-, e⟩
-    · rw [e]; exact h1
-    · rw [e]; exact fun h => by cases h
+    exact Settled.keep (hoth j r1 hj hr1') ⟨e1, e2, e3⟩
   generalize hf1 : ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ } : Frame) = f1 at hNF3 hk'' hcs2 ⊢
   have hf1c : f1.cells = f.cells := by rw [← hf1]
   have hf1v : f1.views = f.views := by rw [← hf1]
@@ -6668,7 +6720,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
+    (hO : Others s) (hT : TemplsOk env tys B ann s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
     (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s)
     (hnor : ¬ AtOnAbRet env s) (hnsm : ¬ AtSimC env tys B ann s)
     (hsw : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
@@ -6745,7 +6797,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         hblk hst h dest n u hkd hnc hO hid hfo htk)
     | Resume kont arg dest n u =>
       exact stack_resume_done env tys B ann hP s f ws bd hfr hB hb hat hnf blk hblk hst kont arg
-        dest n u hkd _
+        dest n u hkd hT _
     | Perform cap op args dest n u =>
       exact absurd ⟨f, ws, bd, blk, cap, op, args, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnp
     | Scope sc dest n u =>

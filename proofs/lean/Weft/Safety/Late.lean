@@ -359,12 +359,12 @@ def UnwTEnd (s : State) : Prop :=
 holds after it (U5b). -/
 theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (h : UnwT env tys B s) (he : ¬ UnwTEnd s)
-    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
       (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨hh, rest, hU, hks, htm, hfh, hne⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" hh) rest s hU
-    (fun pre e => he ⟨hh, rest, pre, e⟩) hab htk) ?_
+    (fun pre e => he ⟨hh, rest, pre, e⟩) hab htk hTd) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨-, -, hkept, -, -, -, -, hsz, -⟩ := id hRK
   exact ⟨⟨⟨hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS,
@@ -374,12 +374,13 @@ theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
 after it (U5e). -/
 theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwTH env tys B ann s)
-    (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t) :
+    (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (htk : ∃ t, s.tasks[s.cur]? = some t)
+    (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
       (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail "timeout" g.henv) (.code g :: fs) s hU
-    (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab htk) ?_
+    (fun pre e => he ⟨g.henv, .code g :: fs, pre, e⟩) hab htk hTd) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'

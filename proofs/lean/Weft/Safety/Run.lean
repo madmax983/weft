@@ -131,6 +131,16 @@ structure One (s : State) (t : Weft.Sem.Task) : Prop where
   timers : s.timers = []
   /-- No scope has a failure (M10 part 3). -/
   scopes : ScopesOk s
+  /-- No continuation holds a template (stage MM-e1). -/
+  templ : templFrames s = []
+
+/-- Proves that two states have the same templates. -/
+syntax "templ_eq" : tactic
+macro_rules
+  | `(tactic| templ_eq) => `(tactic| first
+      | rfl
+      | exact templFrames_of_conts (by conts_eq)
+      | (simp only [templFrames]; simp_all))
 
 /-- With one task on both sides, no other task holds frames (M10 part 2, part 1). -/
 macro_rules
@@ -185,10 +195,11 @@ def tick (s : State) : State :=
 
 theorem one_congr {s s' : State} {t : Weft.Sem.Task} (h : One s t) (h1 : s'.tasks = s.tasks)
     (h2 : s'.cur = s.cur) (h3 : s'.sims = s.sims) (h4 : s'.expired = s.expired)
-    (h5 : s'.queues = s.queues) (h6 : s'.timers = s.timers) (h7 : s'.scopes = s.scopes) : One s' t :=
+    (h5 : s'.queues = s.queues) (h6 : s'.timers = s.timers) (h7 : s'.scopes = s.scopes)
+    (h8 : templFrames s' = templFrames s := by templ_eq) : One s' t :=
   ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h3.trans h.sims, h4.trans h.expired,
     fun w q hq => h.queues w q (h5 ▸ hq), h5 ▸ h.qsize, h6.trans h.timers,
-    h.scopes.congr h7 (Nat.le_of_eq (by rw [h1]))⟩
+    h.scopes.congr h7 (Nat.le_of_eq (by rw [h1])), h8.trans h.templ⟩
 
 @[simp] theorem get0_one {α} (x : α) : (#[x] : Array α)[0]? = some x := rfl
 
@@ -250,22 +261,22 @@ theorem qEmpty_view {s s' : State} (h : QEmpty s) (hv : schedView s' = schedView
   exact h w q hq
 
 theorem one_view {s s' : State} {t : Weft.Sem.Task} (h : One s t)
-    (hv : schedView s' = schedView (tick s)) : One s' t := by
+    (hv : schedView s' = schedView (tick s)) (ht : templFrames s' = templFrames s) : One s' t := by
   simp only [schedView, tick, Prod.mk.injEq] at hv
   exact one_congr h hv.1 hv.2.1 hv.2.2.2.1 hv.2.2.2.2.2.2.2.2 hv.2.2.1 hv.2.2.2.2.1
-    hv.2.2.2.2.2.1
+    hv.2.2.2.2.2.1 ht
 
 theorem qEmpty_steady {s s' : State} (h : QEmpty s) (hv : Steady (tick s) s') : QEmpty s' := by
   intro w q hq
   rw [hv.view.2.2.1] at hq
   exact h w q hq
 
-theorem one_steady {s s' : State} {t : Weft.Sem.Task} (h : One s t) (hv : Steady (tick s) s') :
-    One s' t := by
+theorem one_steady {s s' : State} {t : Weft.Sem.Task} (h : One s t) (hv : Steady (tick s) s')
+    (ht : templFrames s' = templFrames s) : One s' t := by
   obtain ⟨h1, h2, h3, h4, h5, -, -, h8, h9⟩ := hv.view
   exact ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h4.trans h.sims, h8 h.expired,
     fun w q hq => h.queues w q (h3 ▸ hq), h3 ▸ h.qsize, h5.timers_nil h.timers,
-    ScopesUp.ok (s := tick s) h9 (Nat.le_of_eq (by rw [h1])) h.scopes⟩
+    ScopesUp.ok (s := tick s) h9 (Nat.le_of_eq (by rw [h1])) h.scopes, ht.trans h.templ⟩
 
 theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs)
     (hn : ∀ w ∈ fs, ∀ si o, w ≠ .sim si o) : simIn.go n fs = none := by
@@ -564,56 +575,6 @@ theorem templFrames_nil {s : State}
   · rw [h2]
   · cases r.st <;> simp [h2]
 
-/-- A stack of the fragment has no template (stage MM, first cut: the program has no
-`multi` continuation). -/
-theorem stackInv_templ {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
-    templFrames s = [] := by
-  rcases h.u with h | h | ⟨⟨r, ⟨W, -, hu⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨W, -, hU⟩, -⟩ |
-      ⟨_, _, ⟨W, -, hU⟩, -⟩ | h
-  · exact h.2.templ
-  · obtain ⟨_, _, _, k, r, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-      hk, hst, -, -, -, hoth, -⟩ := h
-    refine templFrames_nil fun j r' hj => ?_
-    by_cases e : j = k
-    · subst e; rw [hk] at hj; cases hj; exact .inl hst
-    · exact .inr (hoth j r' e hj).2.1
-  · exact hu.nf.templ
-  · exact hU.nf.templ
-  · exact hU.nf.templ
-  · rcases h with h | h
-    · obtain ⟨X, W1, rest, hh, pre, k, r, -, hk, hst, -, -, -, ⟨_, _, ⟨W, -, hU⟩⟩, -⟩ := unwTF0_parts h
-      rw [← templFrames_inlK hk hst]; exact hU.nf.templ
-    · obtain ⟨G1, W1, rest, hh, k, r, -, hk, hst, -, -, -, ⟨_, _, ⟨W, -, hU⟩⟩, -⟩ := unwTP_parts h
-      rw [← templFrames_inlK hk hst]; exact hU.nf.templ
-
-/-- The fresh record of `FreshTail` is the only record with frames: there is no template. -/
-theorem freshTail_templ {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {vk : VTy} {bd : Body} {s : State} {f : Frame}
-    {ws : List SFrame} (h : FreshTail env tys B ann vk bd s f ws) : templFrames s = [] := by
-  obtain ⟨k, r, _, _, _, _, _, _, _, -, -, -, -, -, hk, hst, -, -, -, hoth, -⟩ := h
-  refine templFrames_nil fun j r' hj => ?_
-  by_cases e : j = k
-  · subst e; rw [hk] at hj; cases hj; exact .inl hst
-  · exact .inr (hoth j r' e hj).2.1
-
-/-- A task that sleeps has no template (stage MM, first cut). -/
-theorem sleepAny_templ {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny env tys B ann s) :
-    templFrames s = [] := by
-  rcases h with h | h
-  · exact h.2.templ
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-      -, -, -, -, -, -, -, -, hT⟩ := h
-    exact freshTail_templ hT.2
-
-/-- `Others` of a stack of the fragment in a state with one task: the other frames are
-the templates, and there is none. -/
-theorem others_one {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
-    (ht : taskFrames s = templFrames s) : Others s :=
-  others_nil (ht.trans (stackInv_templ h))
-
 /-- No frame of a stack of the fragment is a simulation frame (M9 step D part 3: an
 unwinding holds code frames and marks). -/
 theorem stack_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -671,7 +632,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) hO.ok.2.2.2.1.2 (.inl hO.ok.2.2.2.2)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
-        (others_one hS1 (taskFrames_one (s := tick s) hO.tasks hO.cur))
+        (others_nil ((taskFrames_one (s := tick s) hO.tasks hO.cur).trans hO.templ)) hO.templ
         (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1) (fun _ => hO.ok.2.1)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
@@ -680,7 +641,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simpa using hx.symm
           · simp at hx
         rw [hx', hst]; intro e; cases e
-      · rintro _ s' (⟨⟨hS', hc⟩, -⟩ | ⟨hEn, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩ |
+      · rintro _ s' (⟨⟨hS', hc⟩, ⟨-, -, hbg, -⟩, -⟩ | ⟨hEn, -⟩ | ⟨W, ms, t', hW, ht', rfl, hv⟩ |
           ⟨sid, sc, -, -, -, -, hsc, -, hnd, -⟩ | ⟨⟨h0, hat⟩, -⟩ | ⟨⟨h0, hat⟩, -⟩)
         rotate_right
         · exact absurd hat (hNS.not_sim h0)
@@ -698,9 +659,9 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
             simp only [tick, hO.tasks, hO.cur, get0_one, Option.some.injEq] at ht'
             exact ht'.symm
           subst e
-          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨W, ms, t', one_view hO hv.1,
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨W, ms, t', one_view hO hv.1 hv.2.templ,
             qEmpty_view hqe hv.1, hW, rfl⟩⟩
-        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_steady hqe hc, t, one_steady hO hc,
+        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨qEmpty_steady hqe hc, t, one_steady hO hc hbg.templ,
             Or.inl ⟨hst, hS', ?_⟩⟩⟩
           rcases hc.2 with e | e
           · exact Or.inl e
@@ -713,7 +674,8 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
           refine ⟨?_, ?_, hev.1.trans hO.cur, hev.2.2.1.trans hO.sims,
             hev.2.2.2.2.2.2.2.1.trans hO.expired, fun w q hq => hO.queues w q (hev.2.1 ▸ hq),
             hev.2.1 ▸ hO.qsize, hev.2.2.2.1.trans hO.timers,
-            hO.scopes.congr hev.2.2.2.2.1 (Nat.le_of_eq (by rw [htk]; simp [tick, hO.tasks]))⟩
+            hO.scopes.congr hev.2.2.2.2.1 (Nat.le_of_eq (by rw [htk]; simp [tick, hO.tasks])),
+            (templFrames_of_conts hev.2.2.2.2.2.2.2.2).trans hO.templ⟩
           · rw [htk]; simp [tick, hO.tasks, hO.cur]
           · obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
             exact ⟨h1, h2, h3, h4, h5⟩
@@ -730,7 +692,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨hq, hq1⟩ := enqueue_qe s hqe hO.qsize t.worker
     refine ⟨fun _ => Or.inl ⟨⟨{ t with st := .ready, worker := t.worker % max s.queues.size 1 },
       ⟨by rw [modify_one, modify_one], ?_, hO.cur, hO.sims, hO.expired,
-      hq, by simpa using hO.qsize, hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩, rfl,
+      hq, by simpa using hO.qsize, hO.timers, hO.scopes.congr rfl (by simp [hO.tasks]), hO.templ⟩, rfl,
       stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl rfl (.of_scopes (by simp [hO.tasks, Array.modify, Array.modifyM])))
         (hrt := by simp [RootOf, hO.tasks, hO.cur])⟩, hq1⟩,
       fun e => by cases e⟩
@@ -774,7 +736,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
       run_modify, hO.tasks, modify_one, get0_one, hsus, Bool.false_eq_true]
     exact ⟨hqe, _, ⟨rfl, ⟨h1, h2, h3, h4, h5⟩, rfl, hO.sims, hO.expired, hO.queues, hO.qsize,
-      hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
+      hO.timers, hO.scopes.congr rfl (by simp [hO.tasks]), hO.templ⟩,
       Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl hO.cur.symm (.of_scopes (by simp [hO.tasks])))
         (hrt := by simp [RootOf, hO.tasks, hO.cur]), Or.inl rfl⟩⟩
   · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
@@ -784,7 +746,7 @@ theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [List.findSome?_eq_none_iff.mpr ?_]
     · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
       exact ⟨hqe, _, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize,
-        hO.timers, hO.scopes.congr rfl (by simp [hO.tasks])⟩,
+        hO.timers, hO.scopes.congr rfl (by simp [hO.tasks]), hO.templ⟩,
         Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl rfl (hsc := ScopesKeep.of_eqT rfl hO.cur.symm (.of_scopes (by simp [hO.tasks])))
         (hrt := by simp [RootOf, hO.tasks, hO.cur]), Or.inl rfl⟩⟩
     · intro x hx
@@ -799,7 +761,8 @@ def WokenC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   ∃ t : Weft.Sem.Task, s.tasks = #[t] ∧ t.handle = .live ∧ t.cancel = false ∧
     t.wake = some .unit ∧ (t.sim = none ∧ t.simWorker = 0) ∧ t.scope = none ∧ t.st = .ready ∧
     t.suspended = true ∧ s.cur = 0 ∧ s.sims = #[] ∧ s.expired = [] ∧ QAll0 s ∧
-    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepAny env tys B ann s
+    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepAny env tys B ann s ∧
+    templFrames s = []
 
 /-- The woken task is the only entry of the run queues. -/
 def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -818,7 +781,7 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h : WokenC env tys B ann s) (hqe : QEmpty s) :
     Safe (startQuantum env 0) s fun _ s' => InQ env tys B ann s' := by
-  obtain ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW⟩ := h
+  obtain ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ, hqs, htm, hso, hW, hte⟩ := h
   let t2 : Weft.Sem.Task := { t with st := .running, suspended := false, wake := none }
   let S2 : State := { s with quantumUsed := 0, flow := .cont, tasks := #[t2] }
   have hcode := sleep_code hW
@@ -846,15 +809,16 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
       (.of_scopes (by simp [S2, t2, ht])))
     (.inl (by simp [RootOf, S2, t2, ht, hcur]))
   refine safe_mono _ _ _ _ (sleepAny_wake env tys B ann hP S2 hW2
-    (others_nil ((taskFrames_size_one (s := S2) rfl hcur).trans (sleepAny_templ hW2)))) ?_
-  rintro _ s' ⟨⟨⟨h0, hc⟩, -⟩, -⟩
+    (others_nil ((taskFrames_size_one (s := S2) rfl hcur).trans hte))) ?_
+  rintro _ s' ⟨⟨⟨h0, hc⟩, hOS⟩, -⟩
   have hv := hc.1
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨hvt, hvc, hvq, hvs, hvtm, -, -, -, hve⟩ := hv
   refine ⟨fun w q hq => hqe w q (hvq ▸ hq), t2,
     ⟨hvt, ⟨h1, h2, rfl, h4, h5⟩, hvc.trans hcur, hvs.trans hsims, hve.trans hexp,
       fun w q hq => hQ w q (hvq ▸ hq), hvq ▸ hqs, hvtm.trans htm,
-      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht]))⟩, .inl ⟨rfl, h0.elim .inl (.inr ∘ .inl), ?_⟩⟩
+      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht])), hOS.templ.trans hte⟩,
+    .inl ⟨rfl, h0.elim .inl (.inr ∘ .inl), ?_⟩⟩
   rcases hc.2.1 with e | e
   · exact .inl e
   · exact .inr e
@@ -948,13 +912,14 @@ theorem ready_afterPick {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : Ready env tys B ann s ∨ WokenC env tys B ann s) :
     Ready env tys B ann (afterPick s w) ∨ WokenC env tys B ann (afterPick s w) := by
   rcases h with ⟨t, hO, hst, hS⟩ | ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, hQ,
-    hqs, htm, hso, hW⟩
+    hqs, htm, hso, hW, hte⟩
   · exact .inl ⟨t, ⟨hO.tasks, hO.ok, hO.cur, hO.sims, hO.expired, qAll0_afterPick s w hO.queues,
-      by simpa [afterPick] using hO.qsize, hO.timers, hO.scopes⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩
+      by simpa [afterPick] using hO.qsize, hO.timers, hO.scopes, hO.templ⟩, hst,
+      stackInv_congr hS rfl rfl rfl rfl⟩
   · exact .inr ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, qAll0_afterPick s w hQ,
       by simpa [afterPick] using hqs, htm, hso,
       sleepAny_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
-        (Nat.le_refl _) (ScopesKeep.of_eq rfl rfl) (.inl (by simp [RootOf]))⟩
+        (Nat.le_refl _) (ScopesKeep.of_eq rfl rfl) (.inl (by simp [RootOf])), hte⟩
 
 /-- A round of the scheduler with a ready task: it runs a quantum of the task. -/
 theorem sched_ready (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -1046,7 +1011,7 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
       (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [wokeState, sleptState])
         (by first | rfl | simp [wokeState, sleptState])
         (.of_scopes (by simp [wokeState, sleptState, hO.tasks])))
-      (.inl (by simp [RootOf, wokeState, sleptState, hO.tasks, hO.cur]))⟩, hq1⟩
+      (.inl (by simp [RootOf, wokeState, sleptState, hO.tasks, hO.cur])), hO.templ⟩, hq1⟩
 
 /-- A round of the scheduler while the task sleeps: no task is in a run queue, so the
 scheduler moves the clock to the timer, and the timer wakes the task. -/
@@ -1170,7 +1135,7 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (t : Weft.Sem.Task)
     (ht : s.tasks = #[t]) (hok : TaskOk t) (hst : t.st = .ready) (hc : s.cur = 0)
     (hsims : s.sims = #[]) (hexp : s.expired = []) (hQ : QEmpty s) (hqs : 0 < s.queues.size)
-    (htm : s.timers = []) (hso : ScopesOk s)
+    (htm : s.timers = []) (hso : ScopesOk s) (hte : templFrames s = [])
     (hS : StackInv env tys B ann s) :
     Safe (enqueue 0) s fun _ s' => Queued env tys B ann s' := by
   have hsim := stack_sim (by rw [hsims]; rfl) hS
@@ -1181,7 +1146,7 @@ theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
     Option.bind_some, hsm, run_modify]
   obtain ⟨hq, hq1⟩ := enqueue_qe s hQ hqs t.worker
   refine ⟨⟨{ t with worker := t.worker % max s.queues.size 1 }, ⟨by rw [modify_one], ⟨h1, h2, h3,
-    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm, hso.congr rfl (by simp [ht])⟩, hst,
+    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs, htm, hso.congr rfl (by simp [ht]), hte⟩, hst,
     stackInv_congr hS rfl rfl rfl rfl
     (hsc := ScopesKeep.of_eqT rfl rfl (.of_scopes (by simp [ht])))
     (hct := contsSame_of_eq rfl

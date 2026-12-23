@@ -27,7 +27,7 @@ def FreshTail (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
     r.frames = .code f0 :: (Q ++ [.handle i c o]) ∧ contFrames s = r.frames ∧
     (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false) ∧
+      Settled r') ∧
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
@@ -728,7 +728,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       by_cases e : j = k
       · subst e
         rw [hV0k'] at hj; cases hj
-        exact ⟨by simp, rfl, hrm⟩
+        exact settled_of_nil (by simp) rfl hrm
       · rw [hV0c j e] at hj
         exact hoth j r' e hj
     · refine others_of_clW hO hV0t (by rw [hV0h]) fun a ⟨w, hw, x, hx⟩ => ?_
