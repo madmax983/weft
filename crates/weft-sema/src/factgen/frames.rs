@@ -1611,7 +1611,7 @@ fn stable_param_at(
     }
 }
 
-/// The values of each write of local `key` in the program ([`stable_param`]).
+/// The values of each write of local `key` in the program (`stable_param`).
 ///
 /// `None` if code takes a reference to it, captures it, or writes it
 /// (or a part of it) in another way than an assignment of the whole local.
