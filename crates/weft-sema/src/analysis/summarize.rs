@@ -527,7 +527,7 @@ pub fn task_pins(facts: &FnFacts, skip: &[weft_facts::TaskId]) -> bool {
     facts.opaque.iter().any(|t| !skip.contains(t))
         || facts.captures.iter().any(|&(t, v)| {
             let info = facts.var(v);
-            info.nonportable || (facts.mut_through.contains(&(t, v)) && !info.uniq)
+            info.flags.nonportable || (facts.mut_through.contains(&(t, v)) && !info.flags.uniq)
         })
 }
 

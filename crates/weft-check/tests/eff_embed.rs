@@ -852,7 +852,7 @@ fn count_live(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
     let has = |r: &[(weft_facts::VarId, NodeId)], v: usize, p: usize| {
         r.iter().any(|&(x, q)| x.index() == v && q.index() == p)
     };
-    for v in (0..f.vars.len()).filter(|&v| f.vars[v].linear) {
+    for v in (0..f.vars.len()).filter(|&v| f.vars[v].flags.linear) {
         let gen: Vec<bool> = (0..n)
             .map(|p| {
                 (has(&f.rebound_at, v, p) && !has(&f.empty_at, v, p)) || has(&f.overwrites, v, p)
@@ -893,9 +893,9 @@ fn count_tokens(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
     for &(v, p) in &f.uses {
         let v = v.index();
         let info = &f.vars[v];
-        if info.linear
+        if info.flags.linear
             || info.kind == weft_facts::VarKind::Continuation
-            || !(moved.contains(&v) || info.once || info.immovable)
+            || !(moved.contains(&v) || info.flags.once || info.flags.immovable)
         {
             continue;
         }
@@ -928,7 +928,7 @@ fn count_linear_uses(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
     for &(v, p) in &f.uses {
         let v = v.index();
         let info = &f.vars[v];
-        if !info.linear || info.kind == weft_facts::VarKind::Continuation {
+        if !info.flags.linear || info.kind == weft_facts::VarKind::Continuation {
             continue;
         }
         let Some(i) = nodes.iter().position(|&n| n == p) else {

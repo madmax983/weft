@@ -1892,7 +1892,7 @@ fn through(em: &mut Em<'_>, n: NodeId, st: &State, place: &Place, v: &Tree) -> R
         lin.linear = true;
         mark_fn_linear_in(em, k, &lin, true);
         if let Some(s) = em.s_var(k) {
-            if em.facts.var(s).linear {
+            if em.facts.var(s).flags.linear {
                 em.facts.overwrites.push((s, n));
             }
         }
@@ -3602,13 +3602,13 @@ pub fn call(
                 em.tys.show(targ),
             ),
         };
-        info.linear = true;
-        info.has_on_abort = props.on_abort;
+        info.flags.linear = true;
+        info.flags.has_on_abort = props.on_abort;
         info.generic.linear =
             super::vars::generic_linear(em.tys, targ, crate::props::ir_strict_linear(em.tys, targ))
                 .1;
         if let Some(v) = &by_value {
-            info.has_on_abort = closure_on_abort(em, v);
+            info.flags.has_on_abort = closure_on_abort(em, v);
             info.generic.linear = fns_generic(em, v);
             // The value is a closure: the diagnostic says so.
             info.callable = true;
@@ -3644,7 +3644,7 @@ pub fn call(
             at,
             em.tys.show(targ),
         );
-        info.nonportable = nonportable;
+        info.flags.nonportable = nonportable;
         info.generic.nonportable = generic;
         let v = em.facts.add_var(info);
         let t = em.facts.add_task(weft_facts::TaskKind::Fork, at);
@@ -3691,8 +3691,8 @@ pub fn call(
             at,
             em.tys.show(pt),
         );
-        info.linear = true;
-        info.has_on_abort = closure_on_abort(em, &v);
+        info.flags.linear = true;
+        info.flags.has_on_abort = closure_on_abort(em, &v);
         if !results {
             info.generic.linear = fns_generic(em, &v);
             // A closure that moves a linear value: the diagnostic says so.
@@ -4090,10 +4090,10 @@ fn held_args(
             }
             let mut info =
                 weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, at, em.tys.show(targ));
-            info.linear = v.linear;
-            info.once = once;
+            info.flags.linear = v.linear;
+            info.flags.once = once;
             if v.linear {
-                info.has_on_abort = closure_on_abort(em, &v);
+                info.flags.has_on_abort = closure_on_abort(em, &v);
                 info.generic.linear = fns_generic(em, &v);
             }
             held.push(em.facts.add_var(info));
@@ -4183,7 +4183,7 @@ fn given_out(
         .unwrap_or_else(|| "the closure".to_string());
         let mut info =
             weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, at, String::new());
-        info.once = true;
+        info.flags.once = true;
         held.push(em.facts.add_var(info));
     }
     for v in held {
@@ -4311,7 +4311,7 @@ fn captures_given_out(
             at,
             String::new(),
         );
-        info.once = true;
+        info.flags.once = true;
         let v = em.facts.add_var(info);
         let a = super::generic::held_node(em.facts, at, v, name);
         held_like_call(em, a, nodes);
@@ -5314,8 +5314,10 @@ fn sim_run(em: &mut Em<'_>, nodes: &CallNodes, at: Span) {
     em.facts.sim_run_at.push(nodes.main);
     for e in crate::effects::STD_EFFECTS {
         em.facts.handlers.push(weft_facts::HandlerInfo {
-            effect: e.to_string(),
-            sim_root: true,
+            rec: weft_facts::THandler {
+                effect: e.to_string(),
+                sim_root: true,
+            },
             span: at,
         });
     }
@@ -5676,8 +5678,8 @@ fn dropped_fn_args(
             at,
             em.tys.show(pt),
         );
-        info.linear = true;
-        info.has_on_abort = closure_on_abort(em, &v);
+        info.flags.linear = true;
+        info.flags.has_on_abort = closure_on_abort(em, &v);
         if !results {
             info.generic.linear = fns_generic(em, &v);
             // A closure that moves a linear value: the diagnostic says so.
@@ -5838,7 +5840,7 @@ fn emit_apps(
                     || em.facts.moved_at.iter().any(|&(v, m)| {
                         m == main && {
                             let i = em.facts.var(v);
-                            i.linear && !i.has_on_abort
+                            i.flags.linear && !i.flags.has_on_abort
                         }
                     }));
             // Code of a local handler at the node (a clause, the destination
@@ -6177,9 +6179,9 @@ fn taken_linear(
         at,
         "fn()".to_string(),
     );
-    info.linear = true;
+    info.flags.linear = true;
     info.callable = true;
-    info.has_on_abort = closure_on_abort(em, &v);
+    info.flags.has_on_abort = closure_on_abort(em, &v);
     info.generic.linear = fns_generic(em, &v);
     let var = em.facts.add_var(info);
     em.facts.rebound_at.push((var, main));
@@ -6931,14 +6933,14 @@ fn linear_fn_captures(em: &mut Em<'_>, st: &State, c: weft_ir::ClosureId, ops: &
             continue;
         };
         if let Some(info) = em.facts.vars.get_mut(e.index()) {
-            if info.linear {
-                info.has_on_abort &= on_abort;
+            if info.flags.linear {
+                info.flags.has_on_abort &= on_abort;
                 if generic.is_empty() {
                     info.generic.linear.clear();
                 }
             } else {
-                info.linear = true;
-                info.has_on_abort = on_abort;
+                info.flags.linear = true;
+                info.flags.has_on_abort = on_abort;
                 info.generic.linear = generic;
             }
         }
@@ -6981,8 +6983,8 @@ fn mark_fn_linear_in(em: &mut Em<'_>, k: Key, v: &crate::analysis::AbsVal, insid
     };
     let generic = fns_generic(em, v);
     if let Some(info) = em.facts.vars.get_mut(var.index()) {
-        if info.linear {
-            info.has_on_abort &= on_abort;
+        if info.flags.linear {
+            info.flags.has_on_abort &= on_abort;
             // A value that is linear with no type parameter stays so.
             if generic.is_empty() {
                 info.generic.linear.clear();
@@ -6992,8 +6994,8 @@ fn mark_fn_linear_in(em: &mut Em<'_>, k: Key, v: &crate::analysis::AbsVal, insid
                 info.generic.linear.dedup();
             }
         } else {
-            info.linear = true;
-            info.has_on_abort = on_abort;
+            info.flags.linear = true;
+            info.flags.has_on_abort = on_abort;
             info.generic.linear = generic;
         }
     }
@@ -7031,7 +7033,7 @@ fn mark_fn_once(em: &mut Em<'_>, k: Key, v: &crate::analysis::AbsVal) {
         return;
     };
     if let Some(info) = em.facts.vars.get_mut(var.index()) {
-        info.once = true;
+        info.flags.once = true;
     }
 }
 
@@ -7186,7 +7188,7 @@ fn gets_linear_but(em: &mut Em<'_>, n: NodeId, st: &State, changed: &[PlaceId], 
         let before = st.value(k, &[]).flat();
         if fn_slots.contains(&k) && before.linear && !before.empty {
             if let Some(v) = em.s_var(k) {
-                if em.facts.var(v).linear {
+                if em.facts.var(v).flags.linear {
                     em.facts.overwrites.push((v, n));
                 }
             }
@@ -7765,7 +7767,7 @@ pub fn spawn(
     // result at the node after the spawn). The pair has an `on abort` and
     // is not `once` (`vars.rs`): it gives W0601 only.
     if let Some(d) = em.vars.get(&VarKey::D(body, block, super::nodes::TERM)) {
-        if let (true, Some(x)) = (em.facts.var(d).linear, next) {
+        if let (true, Some(x)) = (em.facts.var(d).flags.linear, next) {
             em.facts.rebound_at.push((d, n));
             em.facts.scope_end.push((d, x));
         }
@@ -8602,7 +8604,7 @@ fn task_captures(
                     work.push(*c2);
                     if made_nonportable(em, *c2) {
                         if let Some(info) = em.facts.vars.get_mut(v.index()) {
-                            info.nonportable = true;
+                            info.flags.nonportable = true;
                         }
                     }
                 }
@@ -8962,7 +8964,7 @@ pub fn detach(
     operand_moves(em, n, st, task, false, true)?;
     handle_write(em, n, st, task)?;
     if let Some(d) = em.vars.get(&VarKey::D(em.body, block, super::nodes::TERM)) {
-        if em.facts.var(d).linear {
+        if em.facts.var(d).flags.linear {
             em.facts.rebound_at.push((d, n));
             // The pair ends at `next`: W0601 there, and no later node sees
             // the dropped value (no W0602 at a later node that can abort,
@@ -9023,7 +9025,7 @@ pub fn scope_exit(
         let k = transfer::key(em.p, sb, ret)?;
         if let Some(s) = em.s_var(k) {
             em.facts.uses.push((s, x));
-            if em.facts.var(s).linear {
+            if em.facts.var(s).flags.linear {
                 em.facts.moved_at.push((s, x));
             }
         }
