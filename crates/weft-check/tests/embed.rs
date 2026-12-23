@@ -5570,3 +5570,90 @@ fn main() {
     };
     assert!(!embed_errors(&bad).is_empty());
 }
+
+/// A closure body or a clause body that reads a captured reference and then
+/// gives it a new value (`let q = s; s = &z[0]` in the body): the facts
+/// rebind `s` in the body, but the first read of `s` reads the value of the
+/// maker. The mirror binds `s` at the entry of the body, as a parameter, and
+/// the check of the embedding holds. Each case runs the body in another
+/// way: through a `fn` parameter, directly, through a `fn` value in a local,
+/// and as the clause of a handler. Mutation: with no parameter for `s`, the
+/// read is an `Unbound` error.
+#[test]
+fn a_captured_reference_that_a_body_reads_and_then_rebinds_is_a_parameter() {
+    let cases = [
+        "fn once<T>(f: fn() -> T) -> T { f() }
+fn main() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let r = once(|| { let q = s; s = &z[0]; q })
+    print(r)
+}
+",
+        "fn main() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let c = || { let q = s; s = &z[0]; q }
+    let r = c()
+    print(r)
+}
+",
+        "fn once<T>(f: fn() -> T) -> T { f() }
+fn main() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let f = || { let q = s; s = &z[0]; q }
+    let r = once(f)
+    print(r)
+}
+",
+        "effect Log { fn log(msg: i32) }
+fn work() / Log { log(1) }
+fn main() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    handle Log { fn log(msg) { print(s); s = &z[0]; resume(()) } }
+    in work()
+    print(s)
+}
+",
+    ];
+    for src in cases {
+        let (comps, codes) = mirrors_of(src);
+        assert!(codes.is_empty(), "{codes:?}");
+        let (_, bodies) = comps
+            .into_iter()
+            .find(|c| c.0 == "main")
+            .expect("the component `main`");
+        let m = bodies
+            .into_iter()
+            .nth(1)
+            .and_then(|b| b.1.ok())
+            .unwrap_or_else(|| panic!("a mirror of the body in {src}"));
+        assert!(embed_errors(&m).is_empty(), "{src}: {:?}", embed_errors(&m));
+        assert!(accepts(&m), "{src}");
+        // The parameter that a node reads and a later node binds.
+        let v = m
+            .params
+            .iter()
+            .copied()
+            .find(|&v| {
+                m.nodes.iter().any(|d| used(&d.instr).contains(&v))
+                    && m.nodes.iter().skip(1).any(|d| d.kill.contains(&v))
+            })
+            .unwrap_or_else(|| panic!("a parameter that the body rebinds in {src}"));
+        let mut bad = m;
+        bad.params.retain(|&w| w != v);
+        assert!(
+            embed_errors(&bad)
+                .iter()
+                .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == v)),
+            "{src}: {:?}",
+            embed_errors(&bad)
+        );
+    }
+}
