@@ -1988,6 +1988,107 @@ fn main() {}
     );
 }
 
+/// A handler of an effect with a `multi` operation and a `once`
+/// operation. The mirror copies a frame only at a node that performs the
+/// `multi` operation, not at each node that performs an operation of the
+/// handler.
+///
+/// - `held_stop`: the handled body holds `u` (with `on abort`) across the
+///   `once` operation `mo`, whose clause stops. The `multi` operation `mm`
+///   is not performed. The checker accepts it: the code after `mo` is not
+///   reached, so it has no facts. The mirror must not copy the frame at
+///   `mo`.
+/// - `held_before_mm`: as `held_stop`, and the body performs `mm` after it
+///   consumes `u`.
+/// - `mm_then_held`: the body performs `mm` first, then holds `u` across
+///   `mo`.
+/// - `mm_branch_held`: the body performs `mm`, then holds `u` across a
+///   `mo` in one branch.
+/// - The guard: in `held_mm` the body holds `u` across `mm`. The checker
+///   rejects it (W0503), and the mirror copies `u` at `mm`, so the body is
+///   out.
+///
+/// The interpreter runs each body that is in with no fault.
+#[test]
+fn a_once_operation_of_a_handler_with_a_multi_operation_copies_no_frame() {
+    let src = "linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+effect MO { multi fn mm() -> bool, fn mo() }
+fn held_stop() {
+    handle MO { fn mm() { resume(true); resume(false) } fn mo() { print(1) } } in {
+        let u = Some(begin(2))
+        mo()
+        eat(u)
+    }
+}
+fn held_before_mm() {
+    handle MO { fn mm() { resume(true); resume(false) } fn mo() { print(1) } } in {
+        let u = Some(begin(2))
+        mo()
+        eat(u)
+        if mm() { print(3) }
+    }
+}
+fn mm_then_held() {
+    handle MO { fn mm() { resume(true); resume(false) } fn mo() { print(1) } } in {
+        if mm() { print(3) }
+        let u = Some(begin(2))
+        mo()
+        eat(u)
+    }
+}
+fn mm_branch_held() {
+    handle MO { fn mm() { resume(true); resume(false) } fn mo() { print(1) } } in {
+        let b = mm()
+        let u = Some(begin(4))
+        if b { mo() }
+        eat(u)
+    }
+}
+fn held_mm() {
+    handle MO { fn mm() { resume(true); resume(false) } fn mo() { print(1) } } in {
+        let u = Some(begin(2))
+        if mm() { print(3) }
+        eat(u)
+    }
+}
+fn main() {}
+";
+    let mut mu = [(0, 0); 19];
+    let vs = verdicts("t.wf", src, Some(&mut mu));
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for f in [
+        "held_stop",
+        "held_before_mm",
+        "mm_then_held",
+        "mm_branch_held",
+    ] {
+        let v = of(f);
+        assert!(!v.is_empty(), "`{f}`: {v:?}");
+        assert!(v.iter().all(|v| **v == Verdict::Accepted), "`{f}`: {v:?}");
+    }
+    // The handled body of `held_mm` copies `u` at `mm`: it is not in.
+    let v = of("held_mm");
+    assert_eq!(
+        v.first().copied(),
+        Some(&Verdict::Out("a linear value that another body shares")),
+        "`held_mm`: {v:?}"
+    );
+    assert!(
+        !v.iter().any(|v| matches!(v, Verdict::Disagreement(_))),
+        "`held_mm`: {v:?}"
+    );
+    assert!(mu.iter().map(|m| m.0).sum::<usize>() > 0, "no mutation");
+    assert!(
+        mu.iter().all(|m| m.0 == m.1),
+        "a mutation that the check does not see: {mu:?}"
+    );
+}
+
 /// A read of a linear value of a frame in another body (track P, gap 7).
 ///
 /// - `closure_reads` and `clause_reads`: a closure body or a clause body
