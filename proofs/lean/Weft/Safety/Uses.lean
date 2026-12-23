@@ -144,8 +144,14 @@ theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : V
     | Closure _ => simp [rvKind] at h
   | .Discriminant p, _ => exact usesOnly_readOps p
   | .Ref _, h => cases h
-  | .Iter _, h => cases h
-  | .Len _, h => cases h
+  | .Iter (.Range x y), h =>
+    simp only [rvKind] at h
+    split at h
+    · rename_i hxy
+      exact usesOnly_append (usesOnly_opInit x .int hxy.1) (usesOnly_opInit y .int hxy.2)
+    · cases h
+  | .Iter (.Elems _), h => cases h
+  | .Len p, _ => exact usesOnly_readOps p
   | .ClosureIs _ _, h => cases h
   | .Concat ops, h =>
     show UsesOnly (ops.toList.flatMap Operand.initOps)

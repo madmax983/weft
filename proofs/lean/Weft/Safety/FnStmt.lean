@@ -355,12 +355,11 @@ theorem VRefAt.heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : C
       i'.has x = true → s'.heap[b]? = s.heap[b]?)
     (hi : ∀ y, i'.has y = true → i.has y = true)
     (hno : ∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) : VRefAt tys bd s' f i' r v := by
-  obtain ⟨e, x, b, ps, hre, hxt, hxe, hv, hpk, hc | ⟨hc, hb'⟩⟩ := h
-  · exact ⟨e, x, b, ps, hre, hxt, hxe, hv, hpk, .inl hc⟩
-  · obtain ⟨rfl, hxe'⟩ := hxe.nil (hno x hxt)
-    exact ⟨e, x, b, [], hre, hxt, hxe, hv, .inl rfl, .inr ⟨hc, fun hx => by
-      obtain ⟨w, a, hw, hg⟩ := hb' (hi x hx)
-      exact ⟨w, a, by rw [hb x b (by simp [hxe']) hc hx]; exact hw, hg⟩⟩⟩
+  obtain ⟨e, x, b, ps, hre, hxt, hxe, hv, hc | ⟨hc, hb'⟩⟩ := h
+  · exact ⟨e, x, b, ps, hre, hxt, hxe, hv, .inl hc⟩
+  · obtain ⟨-, e', hxe', -⟩ := hxe.nil (hno x hxt)
+    exact ⟨e, x, b, ps, hre, hxt, hxe, hv, .inr ⟨hc, fun hx =>
+      (hb' (hi x hx)).of_eq (hb x b (by simp [hxe']) hc hx)⟩⟩
 
 theorem CapCell.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : Cells}
     {p : Capture × Operand} {a : Addr} (h : CapCell tys bd s f i p a)
@@ -370,8 +369,8 @@ theorem CapCell.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {i i' : 
       i'.has x = true → s'.heap[b]? = s.heap[b]?)
     (hi : ∀ y, i'.has y = true → i.has y = true)
     (htl : s'.frames.tail = s.frames.tail)
-    (hnf : ∀ b u, (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
-      s.heap[b]? = some (some (.vec u)) → s'.heap[b]? = s.heap[b]?) :
+    (hnf : ∀ (b : Addr) (u : Val), (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
+      s.heap[b]? = some (some u) → s'.heap[b]? = s.heap[b]?) :
     CapCell tys bd s' f i' p a := by
   rcases h with h | ⟨hm, r, v, ho, hno, hc, hv, hra⟩ | h | ⟨hm, x, k, v, ho, hk, hc, hv, hvk⟩
   · exact .inl h
@@ -790,8 +789,8 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       split at hy
       · cases hy
       · exact hy
-    have hnfh : ∀ b u, (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
-        s.heap[b]? = some (some (.vec u)) →
+    have hnfh : ∀ (b : Addr) (u : Val), (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
+        s.heap[b]? = some (some u) →
         (capStep f (cap, .Move ⟨r, #[]⟩) s).1.heap[b]? = s.heap[b]? := fun b _ hnf hbu =>
       hh b (lt_of_getElem? hbu) (fun e => hnf r (e ▸ har))
     have hcapk : ∀ a, s.capture.getD a false = true →
@@ -905,8 +904,8 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         have := hinv.distinct x r b hb har
         subst this
         rw [hkr] at hx; cases hx)
-    have hnfh : ∀ b u, (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
-        s.heap[b]? = some (some (.vec u)) →
+    have hnfh : ∀ (b : Addr) (u : Val), (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
+        s.heap[b]? = some (some u) →
         (capStep f (cap, .Move ⟨r, #[]⟩) s).1.heap[b]? = s.heap[b]? := fun b _ hnf hbu =>
       hh b (lt_of_getElem? hbu) (fun e => hnf r (e ▸ har))
     have hcapk : ∀ a, s.capture.getD a false = true →

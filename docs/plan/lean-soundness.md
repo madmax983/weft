@@ -2312,6 +2312,86 @@ each cell stay the same (`own_bufStore` with `ownD_tree_swap`, `SameOrFlat`).
 Mutations m10og, m10oh, m10oi. 426 theorems. Yield: 816 scalar / 542 program (193
 with a call).
 
+**As built (O4).** O4 came after O5 and makes the receivers of O5 general. Before, a
+receiver had the type `&Vec<e>`. Now a receiver has a type `&T` where `T` has a *heavy*
+shape (`VTy.heavy`, Targets.lean): `.vec e` with flat elements, or an owning tuple,
+struct or linear struct with a `Vec` part. `vrefOf` gives the target shape `k`, not the
+element shape. A shape is either flat (`refKindOf`) or heavy (`vrefOf`), not both.
+
+- **The invariant.** `VecIn s b ps k`: cell `b` holds a value of a heavy root shape
+  `k0`, and `k0` has the part `k` at path `ps` (`heavyPath`: struct, tuple and linear
+  struct fields; no enum step). `VecPath x ps k` says the same of the shape of a local.
+  `VRefAt` and `VRefBelow` hold for each `k`. A kept receiver can now have a path: the
+  condition `ps = [] ∨ keptL bd r = false` of O5 is gone. A `ByRef` capture still needs
+  targets with no owning shape.
+- **How to make one.** `vrefRvOk`: `r = &x.ps`, `r = &(*x).ps` of a receiver `x`, and a
+  copy of a receiver. `envVRefOk`: `r = &(*env.j).ps`. In each case the part at `ps`
+  has the target shape of `r`, and the targets of `x` are targets of `r`
+  (`vref_part`, `vref_rv_step`, `vref_assign_of`).
+- **Calls.** `ArgsTyped` and `ArgV` have a 6th case (`VRefArg`, `vrefArg_safe`,
+  `vrefArgOf`): a copy or a move of a receiver, for a parameter of the same target
+  shape. Each target of the receiver must have a value: `VRefAt` says nothing about a
+  target with no value. The targets are protected from the later arguments. In the new
+  frame the parameter is a `VRefBelow`, as a receiver from the environment
+  (`entry_inv`).
+- **Reads.** `placeKind` takes `(*r).ps` of a receiver `r` whose targets have a value,
+  when the part has a flat shape (`vecIn_target`, `valOk_heavyPath`).
+- **Not done.** A write `(*r).ps = v`: `Keeps` allows a changed value only when its root
+  shape is flat. A trial with this check adds no body. The next limit is the
+  elements of a `Vec` through a reference: `for e in (*r)` and the `Bounds` check of
+  `(*r)[i]` are the first refused item of 41 bodies. The invariant knows no shape of the elements of a
+  buffer, so this is a stage of its own.
+
+Mutations m10ora-m10ord are new; m6j, m6k, m7ze, m10og and m10oh have new texts (m10og
+tested the condition that is gone). 524 theorems. Yield on the
+corpus of `ir-corpus`: 913 scalar / 626 program (237 with a call), from 864 / 615 (229).
+
+**As built (O6).** O6 takes the parts of loops and bounds checks that need no fact about
+the elements of a buffer.
+
+- **`Unreachable`** (a `match` with no arm for the value) is a fault of the machine, not
+  an undefined step. `termFrag` takes it with no condition.
+- **`Bounds pl i` and `Len pl`.** `heavyPlace` gives the shape of a place `x.ps` or
+  `(*r).ps` whose root has a heavy shape. When the shape is `.vec e`, the place holds a
+  `Vec` whose buffer holds a list (`heavyPlace_safe`, `elems_safe`: the tree of `OwnInv`
+  has the buffer). So the check of an integer index passes or is a fault (`bounds_safe`).
+  Each target of `r` must have a value, as for a read (O4).
+- **`for i in a..b`.** The shape `rng` is the shape of `.iter (.range a b)`. It is flat, so
+  each rule for flat data holds for it. `vtyOf` gives it to `Iter<int>`. The type of an
+  iterator over elements can also be `Iter<int>`: only a range literal makes a value of
+  this shape, and the check refuses `.Iter (.Elems _)`.
+- **`IterNext`** stores the next iterator and the counter, then goes to the body, or goes to
+  the block after the loop (`iterNext_run`). It is the first terminator of `termFrag` whose
+  edge gives a value to a local. So `step_at` now keeps the edge ops, and the check asks
+  that the two successors are different.
+
+Mutations m10osa-m10osh; m6e has a new text. 530 theorems. Yield on the corpus of
+`ir-corpus`: 929 scalar / 640 program (237 with a call), from 913 / 626 (237).
+
+**Design of the next step (elements of a `Vec`).** A trial of the checks shows the gain
+of the rest: `v[i]` reads, `&v[i]`, `for e in v` and `Vec` literals give 959 scalar / 664
+program (246 with a call). `Iter (.Elems _)` is the first refused item of most of these
+bodies. The rest needs these facts, which the invariant does not have:
+
+1. *The shape of the elements.* `ValOk (.vec e) (.vec b)` does not read the heap, and
+   `OwnInv.nolin` only says that the elements have no linear id. An empty buffer has each
+   element shape, so the heap does not give the shape. Choice: `Val.vec` gets a ghost tag
+   (the element shape of the local that takes the new `Vec`), which the machine sets in
+   `Vec.new` and in a literal and never reads. Then `ValOk` compares the tag, and `OwnInv`
+   says that each buffer holds elements of its tag. Not chosen: a heap typing as an extra
+   argument of each invariant.
+2. *The index is in range.* A place step `Index` past the end is an undefined step. The
+   `Bounds` statement stands directly before the use in most cases, so the position of the
+   frame must carry its result. For `for e in v`, the iterator carries the range.
+3. *A reference to an element.* `RefAt` needs a case for a buffer that a cell of a target
+   owns. It must stay good when the callee pushes to the `Vec`: a buffer does not get
+   shorter while it lives. Each frame rule must carry this fact.
+4. *An assignment to a `Vec` local* must ask that no reference to an element of the old
+   buffer has a value.
+
+Step 1 changes `Val` and the machine, and about 200 places in the proofs. So it must not
+run at the same time as other open work on the same files.
+
 ### 4.4r Plan: the general unwinder (stage U)
 
 Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show

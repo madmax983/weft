@@ -21,7 +21,7 @@ value does not show their buffers and cells (stage U1). -/
 def NoLinT : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ _ _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .vec _ => True
+  | _, .vec _ | _, .iter (.range _ _) => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinT n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinT n x
   | _, _ => False
@@ -30,12 +30,21 @@ def NoLinT : Nat → Val → Prop
 `Vec` parts and in the cells of its closures also have none (stage U1). -/
 def NoLinH (h : Array (Option Val)) : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
-  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _ => True
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
+  | _, .iter (.range _ _) => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs | n + 1, .list vs => ∀ x ∈ vs, NoLinH h n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinH h n x
   | n + 1, .vec c => ∀ w, h[c]? = some (some w) → NoLinH h n w
   | n + 1, .closure _ _ os _ => ∀ c ∈ os, ∀ w, h[c]? = some (some w) → NoLinH h n w
   | _, _ => False
+
+@[simp] theorem noLinT_iter (n : Nat) (x : IterSt) :
+    NoLinT n (.iter x) ↔ ∃ a b, x = .range a b := by
+  cases n <;> cases x <;> simp [NoLinT]
+
+@[simp] theorem noLinH_iter (h : Array (Option Val)) (n : Nat) (x : IterSt) :
+    NoLinH h n (.iter x) ↔ ∃ a b, x = .range a b := by
+  cases n <;> cases x <;> simp [NoLinH]
 
 theorem noLinT_mono : ∀ (n m : Nat) (v : Val), NoLinT n v → n ≤ m → NoLinT m v := by
   intro n
@@ -318,6 +327,7 @@ theorem noLinT_of_valOk : ∀ (k : VTy) (v : Val), k.linFree = true → ValOk k 
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
   | .cap _, v, _, h | .kont, v, _, h | .scp, v, _, h | .vec _, v, _, h => by
     cases v <;> first | exact h.elim | simp [NoLinT]
+  | .rng, v, _, h => by obtain ⟨_, _, rfl⟩ := valOk_rng.mp h; simp
 theorem noLinT_of_valOks : ∀ (ks : List VTy) (vs : List Val), linFrees ks = true →
     ValOks ks vs → ∀ x ∈ vs, NoLinT (depths ks) x
   | [], [], _, _, x, hx => by cases hx

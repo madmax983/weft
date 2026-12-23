@@ -47,6 +47,9 @@ inductive VTy where
   names task `t`. It is not data (`noVec` is false): a drop of it adds `t` to
   `droppedTasks`, and only `spawn` writes it and `join` moves it. -/
   | tsk (k : VTy)
+  /-- The iterator of a range `a..b` of integers (stage O6): the value `.iter (.range a b)`.
+  It is data. An iterator over the elements of a `Vec` does not have this shape. -/
+  | rng
   deriving Repr, Inhabited
 
 /-- The linear id of a value: the id of a struct with a linear record (M8). -/
@@ -70,6 +73,7 @@ def ValOk : VTy → Val → Prop
   | .kont, .kont _ => True
   | .scp, .scope _ => True
   | .tsk _, .task _ => True
+  | .rng, .iter (.range _ _) => True
   | _, _ => False
 def ValOks : List VTy → List Val → Prop
   | [], [] => True
@@ -80,6 +84,17 @@ def VariantOk : List (List VTy) → Nat → List Val → Prop
   | ks :: _, 0, vs => ValOks ks vs
   | _ :: kss, j + 1, vs => VariantOk kss j vs
 end
+
+/-- The values of the shape of a range iterator (stage O6). -/
+theorem valOk_rng {v : Val} : ValOk .rng v ↔ ∃ a b, v = .iter (.range a b) := by
+  constructor
+  · intro h
+    cases v with
+    | iter s => cases s with
+      | range a b => exact ⟨a, b, rfl⟩
+      | elems _ _ _ => exact h.elim
+    | _ => exact h.elim
+  · rintro ⟨a, b, rfl⟩; trivial
 
 mutual
 def VTy.depth : VTy → Nat
@@ -108,6 +123,7 @@ def VTy.eqb : VTy → VTy → Bool
   | .kont, .kont => true
   | .scp, .scp => true
   | .tsk k, .tsk k' => k.eqb k'
+  | .rng, .rng => true
   | _, _ => false
 def eqbs : List VTy → List VTy → Bool
   | [], [] => true
@@ -136,6 +152,7 @@ theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
   | .cap e => by simp [VTy.eqb]
   | .kont => rfl
   | .scp => rfl
+  | .rng => rfl
   | .tsk k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
 theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
   | [] => rfl
@@ -155,9 +172,14 @@ tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
 `dropVal` of a linear struct frees nothing: the linear table is not the heap. -/
 def Data : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
-  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _ => True
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
+  | _, .iter (.range _ _) => True
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
+
+@[simp] theorem data_iter (n : Nat) (x : IterSt) :
+    Data n (.iter x) ↔ ∃ a b, x = .range a b := by
+  cases n <;> cases x <;> simp [Data]
 
 /-- A closure value is data when it owns no cell (its kept cells stay, M7 part 2). -/
 @[simp] theorem data_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
@@ -232,6 +254,7 @@ theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v �
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
   | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [Data]
+  | .rng, v, _, h => by obtain ⟨_, _, rfl⟩ := valOk_rng.mp h; simp
   | .kont, _, hn, _ | .tsk _, _, hn, _ | .scp, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
@@ -287,6 +310,11 @@ def vtyOf : Nat → STy → Option VTy
     | some (.Cont _ _, _) => some .kont
     | some (.Scope, _) => some .scp
     | some (.Unit, _) => some .unit
+    -- The iterator of a range of integers (stage O6).
+    | some (.Iter t, env) =>
+      match vtyOf n (.mk t env) with
+      | some .int => some .rng
+      | _ => none
     | some (.Tuple ts, env) => (ts.toList.mapM fun t => vtyOf n (.mk t env)).map .tuple
     | some (.Adt a args, env) =>
       match tys.adts[a]? with
@@ -579,10 +607,15 @@ theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
 linear id. `extractLinear` takes nothing out of it. -/
 def NoLinD : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
-  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _ => True
+  | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
+  | _, .iter (.range _ _) => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinD n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinD n x
   | _, _ => False
+
+@[simp] theorem noLinD_iter (n : Nat) (x : IterSt) :
+    NoLinD n (.iter x) ↔ ∃ a b, x = .range a b := by
+  cases n <;> cases x <;> simp [NoLinD]
 
 @[simp] theorem noLinD_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
     NoLinD n (.closure c cs os h) ↔ os = [] := by
@@ -648,6 +681,7 @@ theorem noLin_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v �
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
   | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [NoLinD]
+  | .rng, v, _, h => by obtain ⟨_, _, rfl⟩ := valOk_rng.mp h; simp
   | .kont, _, hn, _ | .tsk _, _, hn, _ | .scp, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim
@@ -768,7 +802,7 @@ theorem scalar_of_valOk {k : VTy} {v : Val} (h : ValOk k v)
 the value is the same value. -/
 def AddrFree : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved
-  | _, .fnItem _ | _, .cap _ _ => True
+  | _, .fnItem _ | _, .cap _ _ | _, .iter (.range _ _) => True
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs | n + 1, .list vs =>
     ∀ x ∈ vs, AddrFree n x
   | _, _ => False
@@ -777,7 +811,11 @@ def AddrFree : Nat → Val → Prop
 theorem addrFree_mono : ∀ (n m : Nat) (v : Val), AddrFree n v → n ≤ m → AddrFree m v := by
   intro n
   induction n with
-  | zero => intro m v h _; cases v <;> simp_all [AddrFree]
+  | zero =>
+    intro m v h _
+    cases v with
+    | iter it => cases it <;> simp_all [AddrFree]
+    | _ => simp_all [AddrFree]
   | succ n ih =>
     intro m v h hm
     obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
@@ -786,6 +824,7 @@ theorem addrFree_mono : ∀ (n m : Nat) (v : Val), AddrFree n v → n ≤ m → 
     | strct a vs l => exact fun x hx => ih m x (h x hx) (by omega)
     | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
     | list vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | iter it => cases it <;> simp_all [AddrFree]
     | _ => simp_all [AddrFree]
 
 mutual
@@ -795,6 +834,7 @@ theorem addrFree_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k 
   | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
   | .cap _, v, _, h => by
     cases v <;> first | exact h.elim | simp [AddrFree]
+  | .rng, v, _, h => by obtain ⟨_, _, rfl⟩ := valOk_rng.mp h; simp [AddrFree]
   | .kont, _, hn, _ | .tsk _, _, hn, _ | .scp, _, hn, _ => by simp [VTy.noVec] at hn
   | .tuple ks, v, hn, h => by
     cases v <;> try exact h.elim

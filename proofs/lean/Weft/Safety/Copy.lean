@@ -28,7 +28,9 @@ theorem run_remapVal_free (m : List (Addr × Addr)) (km : List (Nat × Nat)) :
   | zero =>
     intro fuel v s hv hf
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
-    cases v <;> simp_all [AddrFree] <;> rfl
+    cases v with
+    | iter it => cases it <;> simp_all [AddrFree] <;> rfl
+    | _ => simp_all [AddrFree] <;> rfl
   | succ n ih =>
     intro fuel v s hv hf
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
@@ -40,6 +42,7 @@ theorem run_remapVal_free (m : List (Addr × Addr)) (km : List (Nat × Nat)) :
     | list vs => simp only [remapVal.go, run_bind, go vs hv]; rfl
     | strct a vs l => simp only [remapVal.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [remapVal.go, run_bind, go vs hv]; rfl
+    | iter it => cases it <;> first | rfl | simp [AddrFree] at hv
     | _ => first | rfl | simp [AddrFree] at hv
 
 /-- `ownedCells` of a value with no address adds no cell and keeps the state. -/
@@ -51,7 +54,9 @@ theorem run_ownedCells_free :
   | zero =>
     intro fuel v acc s hv hf
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
-    cases v <;> simp_all [AddrFree] <;> rfl
+    cases v with
+    | iter it => cases it <;> simp_all [AddrFree] <;> rfl
+    | _ => simp_all [AddrFree] <;> rfl
   | succ n ih =>
     intro fuel v acc s hv hf
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
@@ -71,6 +76,7 @@ theorem run_ownedCells_free :
     | list vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
     | strct a vs l => simp only [ownedCells.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
+    | iter it => cases it <;> first | rfl | simp [AddrFree] at hv
     | _ => first | rfl | simp [AddrFree] at hv
 
 /-- A value that a copy and a drop of a template can hold (stage MM-g): a value with no

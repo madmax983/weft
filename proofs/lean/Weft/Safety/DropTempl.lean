@@ -38,7 +38,9 @@ theorem run_dropVal_addrFree : ∀ (n fuel : Nat) (v : Val) (s : State), AddrFre
   | zero =>
     intro fuel v s hv hf
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
-    cases v <;> simp_all [AddrFree] <;> rfl
+    cases v with
+    | iter it => cases it <;> simp_all [AddrFree] <;> rfl
+    | _ => simp_all [AddrFree] <;> rfl
   | succ n ih =>
     intro fuel v s hv hf
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
@@ -55,6 +57,7 @@ theorem run_dropVal_addrFree : ∀ (n fuel : Nat) (v : Val) (s : State), AddrFre
     | strct a vs l => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | list vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
+    | iter it => cases it <;> first | rfl | simp [AddrFree] at hv
     | _ => first | rfl | simp [AddrFree] at hv
 
 /-- `dropVal` of a value that a template can hold keeps the state (stage MM-g). -/

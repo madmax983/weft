@@ -14,28 +14,6 @@ open Weft.Sem Weft.IR
 
 variable {O : Addr → Prop}
 
-theorem opsOk_append (bd : Body) (u : Cells) (xs ys : List CellOp) :
-    bd.opsOk u (xs ++ ys) = (bd.opsOk u xs && bd.opsOk (u.run xs) ys) := by
-  induction xs generalizing u with
-  | nil => simp [Body.opsOk, Cells.run]
-  | cons x xs ih =>
-    simp only [List.cons_append, Body.opsOk, ih, Bool.and_assoc]
-    rfl
-
-theorem opsOk_uses (bd : Body) (u : Cells) (ops : List CellOp) (hu : UsesOnly ops)
-    (h : bd.opsOk u ops = true) (l : LocalId) (hl : CellOp.use l ∈ ops) : u.has l = true := by
-  induction ops with
-  | nil => cases hl
-  | cons op ops ih =>
-    obtain ⟨j, rfl⟩ := hu op (List.mem_cons_self ..)
-    simp only [Body.opsOk, Body.opOk, Bool.and_eq_true] at h
-    have hst : u.step (.use j) = u := run_usesOnly u [.use j] (fun o ho => by
-      simp at ho; exact ⟨j, ho⟩)
-    rcases List.mem_cons.mp hl with e | hl
-    · cases e; exact h.1
-    · rw [hst] at h
-      exact ih (fun o ho => hu o (List.mem_cons_of_mem _ ho)) h.2 hl
-
 /-- A value with no buffers at the end of a list keeps the buffers of the list. -/
 theorem treeBufsL_snoc (h : Array (Option Val)) (n : Nat) :
     ∀ (xs : List Val) (x : Val) (bs : List Addr), treeBufsL h n xs = some bs →
@@ -190,53 +168,6 @@ theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (own_bufStore h.own hb hw hd hab ha hfx).1 fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
       exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
-
-/-- A part of a list of values with buffers has buffers among them. -/
-theorem treeBufsL_part (h : Array (Option Val)) (n : Nat) : ∀ (vs : List Val) (j : Nat)
-    (bs : List Addr) (x : Val), treeBufsL h n vs = some bs → vs[j]? = some x →
-    ∃ bx, treeBufs h n x = some bx ∧ ∀ y ∈ bx, y ∈ bs
-  | [], _, _, _, _, hx => by simp at hx
-  | v :: vs, j, bs, x, hb, hx => by
-    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n v vs bs hb
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
-      subst hx; exact ⟨a, ha, fun y hy => List.mem_append_left _ hy⟩
-    | succ j =>
-      simp only [List.getElem?_cons_succ] at hx
-      obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n vs j b x hb' hx
-      exact ⟨bx, hbx, fun y hy => List.mem_append_right _ (hsub y hy)⟩
-
-/-- A `Vec` at a path of a value with buffers `bs`: its buffer is in `bs` and holds a
-list (stage O5). -/
-theorem get_vec_tree (h : Array (Option Val)) : ∀ (ps : List Nat) (n : Nat) (w : Val)
-    (bs : List Addr) (a : Addr), treeBufs h n w = some bs → w.get? ps = some (.vec a) →
-    a ∈ bs ∧ ∃ vs, h[a]? = some (some (.list vs))
-  | [], n, w, bs, a, hb, hg => by
-    simp only [Val.get?, Option.some.injEq] at hg
-    subst hg
-    cases n with
-    | zero => simp [treeBufs] at hb
-    | succ n =>
-      simp only [treeBufs] at hb
-      split at hb
-      · rename_i xs hx
-        obtain ⟨L, -, rfl⟩ := Option.map_eq_some_iff.mp hb
-        exact ⟨List.mem_cons_self .., xs, hx⟩
-      · cases hb
-  | j :: ps, n, w, bs, a, hb, hg => by
-    cases n with
-    | zero => simp [treeBufs] at hb
-    | succ n =>
-      simp only [Val.get?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hg
-      obtain ⟨x, hx, hg⟩ := hg
-      cases w <;> simp only [Val.part?] at hx <;> (try (cases hx; done))
-      all_goals first
-        | (simp [treeBufs] at hb; done)
-        | (simp only [treeBufs] at hb
-           obtain ⟨bx, hbx, hsub⟩ := treeBufsL_part h n _ j bs x hb hx
-           obtain ⟨h1, h2⟩ := get_vec_tree h ps n x bx a hbx hg
-           exact ⟨hsub a h1, h2⟩)
 
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :
@@ -464,38 +395,30 @@ its parts to `flatDepth` and a `Vec` at the path of the reference (a `Vec` local
 `Vec` field of an owning local, stage O5). -/
 theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {r : LocalId} {e : VTy} {ar : Addr} {v : Val} (hinv : FrameInv tys bd s f c i)
-    (hre : vrefOf tys bd r = some e) (har : f.cells[r]? = some (some ar))
+    (hre : vrefOf tys bd r = some (.vec e)) (har : f.cells[r]? = some (some ar))
     (hra : VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
     (htg : ∀ x ∈ (targets tys bd).getD r [], i.has x = true) :
     ∃ (b : Addr) (ps : List Nat) (w : Val) (a : Addr), v = .ref ⟨b, ps⟩ ∧
       s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a) ∧ OwnD flatDepth w ∧
       IsCell s b ∧ ar ≠ b ∧ ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
-  rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, rfl, -, hxc⟩ | ⟨e', b, a, hre', rfl, hbv, hnf, w, hw, y, hy⟩
+  have hget : ∀ {b : Addr} {ps : List Nat}, VecIn s b ps (.vec e) → ∃ (w : Val) (a : Addr),
+      s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a) ∧
+        OwnD flatDepth w := by
+    rintro b ps ⟨w, hw, -, k0, hh, hwk, hp⟩
+    obtain ⟨v, hg, hv⟩ := valOk_heavyPath ps k0 _ w hwk hp
+    cases v <;> simp [ValOk] at hv
+    refine ⟨w, _, hw, hg, ?_⟩
+    rcases hh with ⟨e0, rfl, -⟩ | ⟨-, hd, ho, -⟩
+    · cases w <;> simp [ValOk] at hwk
+      simp [OwnD, flatDepth]
+    · exact ownD_mono _ _ w (ownD_of_valOk k0 w ho hwk) hd
+  rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, rfl, hxc⟩ | ⟨e', b, ps, hre', rfl, hbv, hnf, w, hw, y, hy⟩
   · rw [hre] at hre'; cases hre'
     have hxi := htg x hxt
-    -- The cell of `x`, its value and the `Vec` at the path.
-    have hT : ∃ w a, f.cells[x]? = some (some b) ∧ s.heap[b]? = some (some w) ∧
-        w.get? ps = some (.vec a) ∧ OwnD flatDepth w := by
-      rcases hxe with ⟨rfl, hxe⟩ | ⟨k, j, rfl, hk, hpk⟩
-      · obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x hxi (by simp [hxe])
-        have hxb : f.cells[x]? = some (some b) := by
-          rcases hxc with hc | ⟨hc, -⟩
-          · rw [hxb'] at hc; cases hc
-          · exact hc
-        rw [hxb] at hxb'; cases hxb'
-        exact ⟨_, a, hxb, hbv, rfl, by simp [OwnD, flatDepth]⟩
-      · obtain ⟨b', w, hxb', hw, hwk, -⟩ := hinv.owns x k hxi hk
-        have hxb : f.cells[x]? = some (some b) := by
-          rcases hxc with hc | ⟨hc, -⟩
-          · rw [hxb'] at hc; cases hc
-          · exact hc
-        rw [hxb] at hxb'; cases hxb'
-        obtain ⟨a, ha⟩ := valOk_vecPath hk hwk (.inr ⟨k, j, rfl, hk, hpk⟩)
-        have hks := ownOf_spec hk
-        exact ⟨w, a, hxb, hw, ha,
-          ownD_mono _ _ w (ownD_of_valOk k w hks.2.2.2 hwk) hks.2.2.1⟩
-    obtain ⟨w, a, hxb, hw, hg, hd⟩ := hT
-    refine ⟨b, ps, w, a, rfl, hw, hg, hd, isCell_top hinv.top hxb, fun e1 => ?_, fun l' hl' => ?_⟩
+    obtain ⟨hxb, hin⟩ := vecIn_target hinv hxe (vrefOf_heavy hre) hxi hxc
+    obtain ⟨w, a, hw, hg, hd⟩ := hget hin
+    have hcb := isCell_top hinv.top hxb
+    refine ⟨b, ps, w, a, rfl, hw, hg, hd, hcb, fun e1 => ?_, fun l' hl' => ?_⟩
     · have := hinv.distinct r x b (e1 ▸ har) hxb
       subst this; exact vecPath_none (vecOf_of_vref hre) (ownOf_of_vref hre) hxe
     · have := hinv.distinct l' x b hl' hxb
@@ -503,13 +426,15 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       cases hk' : kindOf tys bd l' with
       | none => rfl
       | some k' => exact (vecPath_none (vecOf_of_kind hk') (ownOf_of_kind hk') hxe).elim
-  · exact ⟨b, [], _, a, rfl, hbv, rfl, by simp [OwnD, flatDepth],
-      .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩, fun e1 => hnf r (e1 ▸ har),
+  · rw [hre] at hre'; cases hre'
+    obtain ⟨u, a, hu, hg, hd⟩ := hget hbv
+    have hcb : IsCell s b := .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩
+    exact ⟨b, ps, u, a, rfl, hu, hg, hd, hcb, fun e1 => hnf r (e1 ▸ har),
       fun l' hl' => absurd hl' (hnf l')⟩
 
 /-- A call `Vec.push(move r, o)` whose result goes to a whole local of kind `unit`. -/
 def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
-  ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
+  ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
     kindOf tys bd l = some .unit ∧ (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
     keptL bd r = false ∧ upvarL bd r = false
@@ -615,7 +540,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
 
 /-- A call `Vec.len(move r)` whose result goes to a whole local of kind `int`. -/
 def LenOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
-  ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
+  ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .int ∧
     (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false ∧
     upvarL bd r = false
