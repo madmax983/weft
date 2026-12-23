@@ -1,5 +1,5 @@
 # DESC: drop the multi rule at a `multi` perform.
-# EXPECT: 252 verified, 3 errors
+# EXPECT: 258 verified, 4 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/checker.rs"
