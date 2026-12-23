@@ -61,7 +61,8 @@ verus! {
 /// the component have no W0301 error at a node of the body or at a node in
 /// no body, no fact trace of the mirror of the body with its homes, its
 /// map and its stores of the IR has UB, and the homes are the owner roots
-/// of the facts (`owned_home`).
+/// of the facts: the mirror variable of each pair has the home `x` exactly
+/// when the facts own its variable of the facts at `x` (`owned_home`).
 pub proof fn thm_cert_borrowing_body(
     rc: FactRows,
     gc: Seq<(usize, usize)>,
@@ -89,17 +90,15 @@ pub proof fn thm_cert_borrowing_body(
         forall|v: usize, n: int| spec_mapped(maps[k], n) || !spec_covered(c.cover@, n) ==> !#[trigger] spec_f_error(c.fc, v, n),
         forall|j: int| 0 <= j < trace.len() ==> !#[trigger] ub(trace[j], embed(bodies[k].mirror->0)[path[j] as int].instr),
         forall|i: int, x: usize|
-            0 <= i < bodies[k].pairs@.len() && #[trigger] spec_owned(rc, bodies[k].vars@[i], x) ==> spec_home_is(
-                c.homes@[k]@,
-                bodies[k].pairs@[i].0,
-                x,
-            ),
+            #![trigger spec_home_is(c.homes@[k]@, bodies[k].pairs@[i].0, x)]
+            #![trigger spec_owned(rc, bodies[k].vars@[i], x)]
+            0 <= i < bodies[k].pairs@.len() ==> (spec_home_is(c.homes@[k]@, bodies[k].pairs@[i].0, x)
+                <==> spec_owned(rc, bodies[k].vars@[i], x)),
         forall|w: usize, x: usize| #[trigger] spec_home_is(c.homes@[k]@, w, x) ==> owned_home(
             bodies[k].mirror->0,
             rc,
             bodies[k].vars@,
             bodies[k].pairs@,
-            c.named@[k]@,
             w,
             x,
         ),
@@ -114,7 +113,6 @@ pub proof fn thm_cert_borrowing_body(
         bodies[k].rc,
         bodies[k].vars@,
         bodies[k].pairs@,
-        c.named@[k]@,
         c.homes@[k]@,
         bodies[k].stores@,
     ));
@@ -127,7 +125,6 @@ pub proof fn thm_cert_borrowing_body(
         unb,
         bodies[k].vars@,
         bodies[k].pairs@,
-        c.named@[k]@,
         c.homes@[k]@,
         rc,
         bodies[k].stores@,

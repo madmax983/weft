@@ -1323,7 +1323,12 @@ fn the_gap_of_the_interpreter_programs_does_not_grow() {
 ///
 /// Trusted-base item T5: with one more pair that gives a variable of the
 /// facts a home that is not the root of its owner, the check
-/// `ir_held::homes_owned` refuses the body (`Owners`).
+/// `ir_held::homes_owned` refuses the body (`Owners`). With one more pair
+/// of a variable of the facts with no owner row and no home, for a mirror
+/// variable with a home, `homes_owned` accepts the pairs, but
+/// `mirror_homes` refuses them (`Homes`): a pair with no home is a claim
+/// too. Before, the certificate gave only the pairs with a home to
+/// `mirror_homes` (`ir_held::named_pairs`), and the body was proved.
 #[test]
 fn a_body_whose_pairs_give_two_homes_is_not_proved() {
     use weft_verified::cert::{borrowing_cert, BorrowBody, BorrowVerdict};
@@ -1357,7 +1362,12 @@ fn through(w: &World) {
     // The glue builds the mirrors again for each run: a mirror has no
     // `Clone`.
     // 0: the pairs of the glue; 1: one more pair with the home of another
-    // variable of the facts; 2: one more pair with a wrong home.
+    // variable of the facts; 2: one more pair with a wrong home; 3: one more
+    // pair of a variable of the facts with no owner row and no home.
+    let all_rows = comp.facts.rows();
+    let free = (0..=all_rows.owner.len())
+        .find(|w| !all_rows.owner.iter().any(|o| o.1 == *w))
+        .expect("a variable with no owner row");
     let run = |extra: u8| {
         let ms =
             weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
@@ -1389,6 +1399,10 @@ fn through(w: &World) {
                     pairs.push((v, h.map(|x| x + 1)));
                     vars.push(vars[i]);
                 }
+                if extra == 3 {
+                    pairs.push((v, None));
+                    vars.push(free);
+                }
                 BorrowBody {
                     mirror: one.mirror.ok(),
                     rc: one.rc,
@@ -1412,4 +1426,5 @@ fn through(w: &World) {
     assert_eq!(run(0), Some(vec![BorrowVerdict::Proved]));
     assert_eq!(run(1), Some(vec![BorrowVerdict::Homes]));
     assert_eq!(run(2), Some(vec![BorrowVerdict::Owners]));
+    assert_eq!(run(3), Some(vec![BorrowVerdict::Homes]));
 }
