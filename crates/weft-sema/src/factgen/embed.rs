@@ -2049,8 +2049,7 @@ pub struct Mirrored {
     /// with a mirror variable. The certificate
     /// (`weft_verified::cert::borrowing_cert`) checks them against the
     /// owner rows (`ir_held::homes_owned`), and computes the homes again
-    /// from the pairs with a home (`ir_held::named_pairs`,
-    /// `ir_held::mirror_homes`).
+    /// from all the pairs (`ir_held::mirror_homes`).
     pub pairs: HomePairs,
     /// The variable of the facts of each pair of `pairs`. The verified
     /// `ir_held::homes_owned` checks the home of each pair against the
@@ -3470,16 +3469,16 @@ fn homes_of(f: &FnFacts) -> BTreeMap<VarId, usize> {
 /// There is one pair for each variable of the facts with a mirror
 /// variable: the mirror variable and the home of the variable of the facts.
 /// The verified `ir_held::homes_owned` checks the pairs against the owner
-/// rows of the facts (`weft_verified::cert::borrowing_cert`). A pair with
-/// no home makes no claim (the facts do not say where the value is), so
-/// the verified `ir_held::named_pairs` keeps the pairs with a home, and the
-/// verified `ir_held::mirror_homes` decides the homes from them
-/// (`spec_homes_of`).
+/// rows of the facts (`weft_verified::cert::borrowing_cert`), and the
+/// verified `ir_held::mirror_homes` decides the homes from all the pairs
+/// (`spec_homes_of`). Each version of a local has its owner row
+/// (`super::emit_parts` adds the owner rows before `Holders::finish`), so a
+/// pair with no home is a variable that the facts do not own.
 ///
-/// - A mirror variable of variables of the facts with a home has their
-///   home. If they do not all have the same home, no home is right for
-///   each binding of the mirror variable: then no variable has a home, and
-///   the certificate refuses the body.
+/// - A mirror variable of variables of the facts has their home. If they
+///   do not all have the same home (or one has a home and one has no
+///   home), no home is right for each binding of the mirror variable: then
+///   no variable has a home, and the certificate refuses the body.
 /// - A new parameter that is the held reference of a load (`More::Load`)
 ///   stands for the value in the slot at the start: its home is the root
 ///   of the groups of the source of each load of it.
@@ -3496,8 +3495,7 @@ fn mirror_homes(
         .iter()
         .map(|(v, &mv)| (mv, fact_homes.get(v).copied()))
         .collect();
-    let named = weft_verified::ir_held::named_pairs(&pairs);
-    let homes = weft_verified::ir_held::mirror_homes(m, &named)
+    let homes = weft_verified::ir_held::mirror_homes(m, &pairs)
         .unwrap_or_else(|| vec![None; m.groups.len()]);
     (homes, pairs, of)
 }

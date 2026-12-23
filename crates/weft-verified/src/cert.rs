@@ -17,8 +17,7 @@
 //!   `ir_refine::ir_rest` on the component, and on each body
 //!   `ir_embed::embed_errors`, `ir_embed::accepts`, `ir_rc::rc_ok`,
 //!   `ir_rc::rc_moves_ok`, `ir_refine::refines`, `ir_held::homes_owned`,
-//!   `ir_held::named_pairs`, `ir_held::mirror_homes`,
-//!   `ir_held::held_ok`, `ir_stores::stores_ok` and `ir_stores::via_ok`.
+//!   `ir_held::mirror_homes`, `ir_held::held_ok`, `ir_stores::stores_ok` and `ir_stores::via_ok`.
 //! - [`effects_cert`] makes the copies of the rows (`copies::flow_facts`),
 //!   runs `eff_refine::flow_wf` and `glue::eff_same_verdict`,
 //!   `glue::eff_cover` and `eff_refine::eff_rest` on the component, and on
@@ -44,7 +43,7 @@ use crate::eff_refine::{
 use crate::flows::FlowFacts;
 use crate::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use crate::ir_embed::{accepts, embed_errors, EmbedBody, EmbedError};
-use crate::ir_held::{held_ok, homes_owned, mirror_homes, named_pairs};
+use crate::ir_held::{held_ok, homes_owned, mirror_homes};
 use crate::ir_rc::{rc_moves_ok, rc_ok, EmbedRc};
 use crate::ir_refine::{ir_rest, refines, FactGraph, Refinement};
 use crate::ir_stores::{stores_ok, via_ok, IrStore};
@@ -68,7 +67,7 @@ pub struct BorrowBody {
     pub rc: EmbedRc,
     /// The mirror variable and the home of each variable of the facts with
     /// a mirror variable (the input of `ir_held::homes_owned` and
-    /// `ir_held::named_pairs`).
+    /// `ir_held::mirror_homes`).
     pub pairs: Vec<(usize, Option<usize>)>,
     /// The variable of the facts of each pair (the input of
     /// `ir_held::homes_owned`).
@@ -97,7 +96,9 @@ pub enum BorrowVerdict {
     /// `homes_owned` fails: a home is not the root of the owner of its
     /// variable of the facts.
     Owners,
-    /// `mirror_homes` fails: the pairs with a home do not agree.
+    /// `mirror_homes` fails: the pairs do not agree (for example, two
+    /// variables of the facts of one mirror variable, one with an owner
+    /// row and one with no owner row).
     Homes,
     /// `held_ok` fails.
     Held,
@@ -139,17 +140,14 @@ pub struct BorrowCert {
     /// The homes of the mirror of each body (empty if the body is not
     /// proved).
     pub homes: Vec<Vec<Option<usize>>>,
-    /// The pairs with a home of each body (`ir_held::named_pairs`; empty if
-    /// the body is not proved).
-    pub named: Vec<Vec<(usize, Option<usize>)>>,
     /// The verdict of each body.
     pub verdicts: Vec<BorrowVerdict>,
 }
 
 /// The hypotheses of `thm_glue_w0301_via` and `thm_ir_rc_no_ub_checked` of
 /// `proofs/link` on body `b` with the map `map`, the `rc` table `rc`, the
-/// pairs `pairs` with the variables of the facts `vars`, the pairs with a
-/// home `named`, the homes `homes` and the stores `st`, and the rows `rows`
+/// pairs `pairs` with the variables of the facts `vars`, the homes `homes`
+/// and the stores `st`, and the rows `rows`
 /// before the prune step (`thm_glue_w0301_owned` of `homes_link`).
 pub open spec fn spec_borrow_body(
     fc: FactGraph,
@@ -160,7 +158,6 @@ pub open spec fn spec_borrow_body(
     rc: EmbedRc,
     vars: Seq<usize>,
     pairs: Seq<(usize, Option<usize>)>,
-    named: Seq<(usize, Option<usize>)>,
     homes: Seq<Option<usize>>,
     st: Seq<IrStore>,
 ) -> bool {
@@ -172,8 +169,7 @@ pub open spec fn spec_borrow_body(
     &&& crate::ir_rc::spec_rc_ok(b, rc)
     &&& crate::ir_rc::spec_rc_moves_ok(b, rows, map, rc)
     &&& crate::ir_held::spec_homes_owned(rows, vars, pairs)
-    &&& crate::ir_held::spec_named_of(pairs, named)
-    &&& crate::ir_held::spec_homes_of(b, named, homes)
+    &&& crate::ir_held::spec_homes_of(b, pairs, homes)
     &&& crate::ir_held::spec_held_ok(b, homes)
     &&& crate::ir_stores::spec_stores_ok(b, homes, st)
     &&& crate::ir_stores::spec_via_ok(b, rows, map, st)
@@ -216,7 +212,6 @@ pub open spec fn spec_borrowing_cert_ok(
     &&& maps.len() == bodies.len()
     &&& c.verdicts@.len() == bodies.len()
     &&& c.homes@.len() == bodies.len()
-    &&& c.named@.len() == bodies.len()
     &&& forall|k: int|
         0 <= k < bodies.len() && #[trigger] c.verdicts@[k] is Proved ==> bodies[k].mirror is Some
             && spec_borrow_body(
@@ -228,14 +223,13 @@ pub open spec fn spec_borrowing_cert_ok(
             bodies[k].rc,
             bodies[k].vars@,
             bodies[k].pairs@,
-            c.named@[k]@,
             c.homes@[k]@,
             bodies[k].stores@,
         )
 }
 
-/// The verdict of the checks of one body with a mirror, the homes of the
-/// mirror, and the pairs with a home.
+/// The verdict of the checks of one body with a mirror, and the homes of
+/// the mirror.
 fn borrow_one(
     fc: &FactGraph,
     Ghost(cover): Ghost<Seq<bool>>,
@@ -244,7 +238,7 @@ fn borrow_one(
     b: &EmbedBody,
     map: &Refinement,
     one: &BorrowBody,
-) -> (r: (BorrowVerdict, Vec<Option<usize>>, HomePairs))
+) -> (r: (BorrowVerdict, Vec<Option<usize>>))
     requires
         rest ==> crate::ir_refine::spec_ir_rest(*fc, cover),
     ensures
@@ -257,47 +251,45 @@ fn borrow_one(
             one.rc,
             one.vars@,
             one.pairs@,
-            r.2@,
             r.1@,
             one.stores@,
         ),
 {
     let errs = embed_errors(b);
     if errs.len() != 0 {
-        return (BorrowVerdict::Embed(errs), Vec::new(), Vec::new());
+        return (BorrowVerdict::Embed(errs), Vec::new());
     }
     if !accepts(b) {
-        return (BorrowVerdict::Accepts, Vec::new(), Vec::new());
+        return (BorrowVerdict::Accepts, Vec::new());
     }
     if !rc_ok(b, &one.rc) {
-        return (BorrowVerdict::Rc, Vec::new(), Vec::new());
+        return (BorrowVerdict::Rc, Vec::new());
     }
     if !rc_moves_ok(b, rows, map, &one.rc) {
-        return (BorrowVerdict::RcMoved, Vec::new(), Vec::new());
+        return (BorrowVerdict::RcMoved, Vec::new());
     }
     if !refines(fc, b, map) {
-        return (BorrowVerdict::Refine, Vec::new(), Vec::new());
+        return (BorrowVerdict::Refine, Vec::new());
     }
     if !homes_owned(rows, one.vars.as_slice(), one.pairs.as_slice()) {
-        return (BorrowVerdict::Owners, Vec::new(), Vec::new());
+        return (BorrowVerdict::Owners, Vec::new());
     }
-    let named = named_pairs(one.pairs.as_slice());
-    let Some(homes) = mirror_homes(b, named.as_slice()) else {
-        return (BorrowVerdict::Homes, Vec::new(), Vec::new());
+    let Some(homes) = mirror_homes(b, one.pairs.as_slice()) else {
+        return (BorrowVerdict::Homes, Vec::new());
     };
     if !held_ok(b, homes.as_slice()) {
-        return (BorrowVerdict::Held, Vec::new(), Vec::new());
+        return (BorrowVerdict::Held, Vec::new());
     }
     if !stores_ok(b, homes.as_slice(), one.stores.as_slice()) {
-        return (BorrowVerdict::Stores, Vec::new(), Vec::new());
+        return (BorrowVerdict::Stores, Vec::new());
     }
     if !via_ok(b, rows, map, one.stores.as_slice()) {
-        return (BorrowVerdict::Via, Vec::new(), Vec::new());
+        return (BorrowVerdict::Via, Vec::new());
     }
     if !rest {
-        return (BorrowVerdict::Rest, Vec::new(), Vec::new());
+        return (BorrowVerdict::Rest, Vec::new());
     }
-    (BorrowVerdict::Proved, homes, named)
+    (BorrowVerdict::Proved, homes)
 }
 
 /// **The borrowing certificate of a component.**
@@ -344,7 +336,6 @@ pub fn borrowing_cert(
     let rest = ir_rest(&fc, cover.as_slice());
     let mut verdicts: Vec<BorrowVerdict> = Vec::new();
     let mut homes: Vec<Vec<Option<usize>>> = Vec::new();
-    let mut named: Vec<Vec<(usize, Option<usize>)>> = Vec::new();
     let mut k: usize = 0;
     while k < bodies.len()
         invariant
@@ -352,7 +343,6 @@ pub fn borrowing_cert(
             maps@.len() == bodies@.len(),
             verdicts@.len() == k,
             homes@.len() == k,
-            named@.len() == k,
             rest ==> crate::ir_refine::spec_ir_rest(fc, cover@),
             forall|j: int|
                 0 <= j < k && #[trigger] verdicts@[j] is Proved ==> bodies@[j].mirror is Some
@@ -365,23 +355,21 @@ pub fn borrowing_cert(
                     bodies@[j].rc,
                     bodies@[j].vars@,
                     bodies@[j].pairs@,
-                    named@[j]@,
                     homes@[j]@,
                     bodies@[j].stores@,
                 ),
         decreases bodies@.len() - k,
     {
         let one = &bodies[k];
-        let (v, h, p) = match &one.mirror {
+        let (v, h) = match &one.mirror {
             Some(b) => borrow_one(&fc, Ghost(cover@), rest, rc, b, &maps[k], one),
-            None => (BorrowVerdict::NoMirror, Vec::new(), Vec::new()),
+            None => (BorrowVerdict::NoMirror, Vec::new()),
         };
         verdicts.push(v);
         homes.push(h);
-        named.push(p);
         k += 1;
     }
-    Ok(BorrowCert { wc: sc.facts, fc, wp: sp.facts, fp, cover, homes, named, verdicts })
+    Ok(BorrowCert { wc: sc.facts, fc, wp: sp.facts, fp, cover, homes, verdicts })
 }
 
 // ---------------------------------------------------------------------------
