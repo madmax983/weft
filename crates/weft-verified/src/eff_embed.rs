@@ -1211,7 +1211,7 @@ fn remove_moves(lin: &mut Vec<Option<bool>>, moves: &[usize])
 fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAnn>)
     ensures
         r matches Some(x) ==> x@ == v_post(p@, sig@, a@, i@),
-        r is None ==> !v_post_some(p@, a@, i@),
+        r is Some == v_post_some(p@, a@, i@),
 {
     let mut env = copy_vec(a.env.as_slice());
     let mut lin = copy_vec(a.lin.as_slice());
@@ -1244,6 +1244,10 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
                     *block < p.blocks.len(),
                     i@ == (VInstr::Call { block: *block as nat, caps: nats(caps@), moves: nats(moves@) }),
                     nats(rets@) == p@.blocks[*block as int].sig.rets,
+                    forall|j2: int|
+                        0 <= j2 < j ==> #[trigger] p@.blocks[*block as int].sig.rets[j2] < nats(caps@).len() && nats(
+                            caps@,
+                        )[p@.blocks[*block as int].sig.rets[j2] as int] < a@.env.len(),
                     env0 == nats(a.env@),
                     want == v_call_rets(p@, env0, *block as nat, nats(caps@)),
                     want.len() == rets.len(),
@@ -1295,6 +1299,7 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
                     *body < p.blocks.len(),
                     i@ is Handle && i@->Handle_body == *body as nat,
                     nats(rets@) == p@.blocks[*body as int].sig.rets,
+                    forall|j2: int| 0 <= j2 < j ==> #[trigger] p@.blocks[*body as int].sig.rets[j2] <= a@.env.len(),
                     env0 == nats(a.env@),
                     want == v_handle_rets(p@, env0, *eff as nat, *body as nat),
                     want.len() == rets.len(),
