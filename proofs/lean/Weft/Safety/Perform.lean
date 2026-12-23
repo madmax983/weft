@@ -7,7 +7,7 @@ frame of the clause body goes on top of a clause mark (`stack_perform`). The sta
 has the invariant `FreshInv`. `stack_step` is the main theorem of the stack: each step
 keeps `StackInv`.
 -/
-import Weft.Safety.PadFresh
+import Weft.Safety.ReturnT
 
 namespace Weft.Safety
 
@@ -1519,8 +1519,15 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inr (.inr (.inr (.inl h)))
       · exact .ofT (.inl h)
       · exact .ofT (.inr h)
+    by_cases hcr : AtClauseRet env s
+    · -- A `Return` through a clause mark drops the record and its template (stage MM).
+      refine safe_mono _ s _ _ (stack_clause_retT env tys B ann hP s h0 hnf hO hTo.toD.1 hcr) ?_
+      rintro _ s' ⟨⟨h0', hst, hcD⟩, hOS, hpf⟩
+      have hnf' := hnf.keepD hcD
+      exact ⟨⟨.inl ⟨h0', hnf'⟩, hst⟩, ⟨hOS.1, hO.stepS hOS.1 hOS.2.1 hcD.task, hOS.2.2⟩,
+        hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hTo hso (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) ⟨t, ht, hsw⟩) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) hcr ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_okS hO hOS hcm.steady,

@@ -5120,6 +5120,13 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog, htk'⟩
 
+/-- The top frame returns through the clause mark of a continuation (stage MM): the
+mark drops the record and its template. -/
+def AtClauseRet (env : Env) (s : State) : Prop :=
+  ∃ f k g rest bd blk, s.frames = .code f :: .clause k :: .code g :: rest ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Return
+
 /-- The top frame is the last frame and returns: the task ends (out of stage M5). -/
 def LastReturn (env : Env) (s : State) : Prop :=
   ∃ f bd blk, s.frames = [.code f] ∧ env.prog.bodies[f.body]? = some bd ∧
@@ -7123,7 +7130,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
     (hO : Others s) (hT : TemplsOk env tys B ann s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
     (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s)
-    (hnor : ¬ AtOnAbRet env s) (hnsm : ¬ AtSimC env tys B ann s)
+    (hnor : ¬ AtOnAbRet env s) (hnsm : ¬ AtSimC env tys B ann s) (hncr : ¬ AtClauseRet env s)
     (hsw : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
@@ -7156,10 +7163,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact (stack_return env tys B ann hP s f g rest bd [.handle i c o]
           (.inr (.inl ⟨i, c, o, rfl⟩)) hfr hB hb hat ⟨hw, hc'⟩
           (fun p hp => Nat.lt_trans (hlt p (hog ▸ hp)) hi) hd blk hblk hst hkd hnc hO)
-      · obtain ⟨r, hr, hrs⟩ := hcd
-        exact (stack_return env tys B ann hP s f g rest bd [.clause k]
-          (.inr (.inr (.inl ⟨k, rfl, r, hr, hrs, hT.toD.nil hr hrs⟩))) hfr hB hb hat ⟨hw, hc'⟩
-          (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO)
+      · exact absurd ⟨f, k, g, rest, bd, blk, hfr, hb, hblk, hst, hkd⟩ hncr
       · exact (stack_return env tys B ann hP s f g rest bd [.scope sid]
           (.inr (.inr (.inr (.inl ⟨sid, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp))
           hd blk hblk hst hkd hnc hO)
