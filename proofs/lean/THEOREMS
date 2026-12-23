@@ -598,3 +598,6 @@ Weft.Safety.copyOwn_of_cell
 Weft.Safety.TFr.live
 Weft.Safety.cellVal_vref
 Weft.Safety.cellVal_noLinF
+Weft.Safety.noSleepTB_sound
+Weft.Safety.nestOpB_sound
+Weft.Safety.nestFwdB_sound

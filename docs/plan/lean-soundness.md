@@ -3781,6 +3781,72 @@ the site frame), receiver locals and calls of native functions that push no fram
 
 Yield: 613 (multi_choose and 17_multi). New mutations: mga1 to mga4. Lean: 597 theorems.
 
+### 4.4u Design: a fresh clause that performs (stage N, 2026-12-23)
+
+**Yield trial.** A trial that accepts each clause of `ClauseOk` gives 631 programs (was
+613), in 5 programs: `perform_local.wf` (5), `nested_handle.wf` (3), `clause_abort.wf`
+(3, an abort of the task while the continuation is fresh: U5g.6b and U5g.6c),
+`interrupt_clause_value.wf` (4) and `interrupt_wait_clause_value.wf` (3, a clause that
+sleeps and then returns a linear value). Stage N takes the first two (8 bodies). They
+have a clause that performs an operation of an outer handler before its `resume`. The
+same structure is in `multi_nested_drop.wf` (9 bodies, later, with `multi`).
+
+**The run.** The top frame `f` is the frame of a clause with a fresh continuation `k`:
+`code f :: clause k :: code g :: fs`. It performs an operation of a handler `H'` whose
+mark is in `fs`. The new record `k'` holds `code f :: clause k :: code g :: ...` up to
+the mark of `H'`, and the clause of `H'` runs above `clause k'`. Now two records are
+fresh, and the clause mark of `k` is in the frames of `k'`. When the clause of `H'`
+resumes `k'`, `f` is on top again, at the block after the `perform`, and `k` is the
+fresh record of the top clause again.
+
+**Static rule.** A block of the pre region of a clause (`PreRes`) can end with a
+`perform` of an operation of an effect that is not a standard effect (`NestFwd`): the
+next block comes after the block and is in the region, the operation is not `multi`, and
+each clause body of the operation in each handler of the effect (`NestOp`) has a
+`resume` that is not in a cleanup block (so it is not `RetT`), calls no `sleep`
+(`NoSleepT`), and has only `RegionStmt` statements in its resume region. `NestOp` does
+not name `PreRes`, so the definitions are not circular: `ProgFrag.perform` gives
+`ResumeR` of these bodies, and their own `perform` blocks have `NestFwd` again. In a
+program with a `multi` operation, a block of the pre region is `KStrict`, which has no
+`perform`, so stage N is only for programs with no `multi` operation.
+
+So while a record is nested (its clause mark is in the frames of another fresh record),
+the top clause resumes, does not sleep, abort or return through a fresh mark, and keeps
+its continuation local (`KontCell`): its statements before the `resume` do not name the
+local, and no wait writes it (`KontRule.dest`). With no nested record, a `resume` of
+another fresh continuation can not occur, because each other record is `Settled`.
+
+**Invariant.**
+- `TopKont` gets the case of a fresh mark: `ws = .clause k :: rest` gives `KontIf` or a
+  fresh record `k`. So `Parked` fits the clause frame `f` of `k` that waits at its
+  `perform`. With `NoFresh` (in `StackInv0`), the new case does not occur.
+- The clause case of `Chain` gets the same case: `ClauseDone` or a fresh record. It is
+  only in the frames of a fresh record. A frame never returns through it.
+- `FreshInv` gets the nested frames `N` and the facts `NestW n s r.frames N`.
+  `contFrames s = N ++ r.frames` (a nested record has a smaller index). `NestW` is by
+  recursion on the depth `n`: `N = []` and no clause mark of `r.frames` is fresh, or
+  `r.frames = code f1 :: clause j :: Q1`, `j` is fresh with frames
+  `code f0 :: Q0 ++ [handle i c o]`, `N = N' ++ r_j.frames`, `NestW n' s r_j.frames N'`,
+  and the facts that `FreshInv` has for `j` and that do not read the top of the stack
+  (the pre facts at the next block of `f1`, `Parked` of `f0` and the `Chain` of its
+  frames, the clause of `c` with the body of `f1`, `KontCell` of `f1` if `N' ≠ []`).
+- The `Disj` facts of `FreshInv` take the logical frames: the frames of each nested
+  record go right below its clause mark (`inl`). Each frame of `contFrames` is in them.
+- A record that is not `k` and not nested is `Settled`.
+- `N ≠ []` gives the static facts of the top clause (`NestOp`), and `KontCell` of the
+  top frame. A step of the top frame keeps the cells of `contFrames`, so it keeps
+  `NestW` (`NestW.keep`, induction on `n`).
+
+**Steps.**
+1. N1: the static rule (`NestOk`, `nestOkB`) and the yield trial with it.
+2. N2: `TopKont` and `Chain` with a fresh mark, `NestW`, `FreshInv` with `N`. All users
+   of `FreshInv` take `N` (most with `N = []`, or with the static facts).
+3. N3: `stack_fresh_perform`: a `perform` from a fresh clause gives `FreshInv` of the
+   new record with `N = r_k.frames ++ N_k`.
+4. N4: the `resume` of a record whose frames have a fresh clause mark gives `FreshInv`
+   of that mark (`stack_resume` gets this case).
+5. N5: checks, mutations, yield (target 621), docs.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

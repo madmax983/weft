@@ -286,6 +286,35 @@ def KStrict (tys : Tys) (bd : Body) (blk : Block) : Prop :=
       ∃ cal args dest caps n u, blk.term.kind = .Call cal args dest caps n u ∧
         (∀ o ∈ args.toList, ∃ c, o = .Const c) ∧ ∀ t, bd.kont ≠ some (dest.local, t))
 
+/-- Body `bd` calls no `sleep` (stage N). -/
+def NoSleepT (env : Env) (bd : Body) : Prop :=
+  ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → ¬ SleepT env blk.term.kind
+
+/-- The clause bodies of operation `op` of effect `e` can run while a fresh continuation
+is in the frames of another one (stage N). The effect is not a standard effect and the
+operation is not `multi`. Each clause body of `op` of a handler of `e` has a `resume`
+that is not in a cleanup block (so it is not `RetT`), calls no `sleep`, and has only
+`RegionStmt` statements in its resume region (so it keeps its continuation local). -/
+def NestOp (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) : Prop :=
+  isStd env e = false ∧
+    (∃ d od, env.tys.effects[e]? = some d ∧ d.ops[op]? = some od ∧ od.multi = false) ∧
+    ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd → hd.effect = e →
+      ∀ p ∈ hd.clauses.toList, p.1 = op → ∃ cbb, env.prog.bodies[p.2]? = some cbb ∧
+        (∃ (b : BlockId) (blk : Block) (ko : Place) (arg : Operand) (dest : Place) (n : BlockId)
+            (u : Option BlockId), cbb.blocks[b]? = some blk ∧ blk.cleanup = false ∧
+          blk.term.kind = .Resume ko arg dest n u) ∧
+        NoSleepT env cbb ∧
+        ∀ (b : BlockId) (blk : Block), b ∈ resumeRegion cbb → cbb.blocks[b]? = some blk →
+          ∀ (j : Nat) (hj : j < blk.stmts.size), RegionStmt tys cbb blk.stmts[j].kind
+
+/-- Block `b` of a clause body `bd` ends with a `perform` of an operation of `NestOp`,
+and goes on at a block `n` after it in `P` (stage N). The `perform` makes a fresh
+continuation whose frames hold the clause frame and its fresh clause mark. -/
+def NestFwd (env : Env) (tys : Tys) (bd : Body) (P : BlockId → Prop) (b : BlockId)
+    (k : TermKind) : Prop :=
+  ∃ cap op args dest n u, k = .Perform cap op args dest n u ∧ b < n ∧ P n ∧
+    ∀ e, capE env.tys bd cap = some e → NestOp env tys e op
+
 /-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
 with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
 block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next

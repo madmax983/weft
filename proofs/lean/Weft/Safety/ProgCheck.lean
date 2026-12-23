@@ -1205,6 +1205,100 @@ theorem kstrictB_sound {tys : Tys} {bd : Body} {blk : Block} (h : kstrictB tys b
       simp at ht
   | _ => simp
 
+/-- The check of `NoSleepT` (stage N). -/
+def noSleepTB (env : Env) (bd : Body) : Bool :=
+  bd.blocks.all fun blk => match blk.term.kind with
+    | .Call (.Fn fn _) .. => match env.prog.fns[fn]? with
+      | some d => !(d.body.isNone && d.intrinsic.isNone && d.name == "sleep")
+      | none => true
+    | _ => true
+
+theorem noSleepTB_sound {env : Env} {bd : Body} (h : noSleepTB env bd = true) :
+    NoSleepT env bd := by
+  intro b blk hb ⟨fn, ty, args, dest, caps, n, u, d, hk, hd, hdb, hin, hnm⟩
+  have hlt : b < bd.blocks.size := lt_of_getElem? hb
+  have := (Array.all_eq_true.mp h) b hlt
+  rw [show bd.blocks[b] = blk from Option.some.inj ((Array.getElem?_eq_getElem hlt).symm.trans hb),
+    hk] at this
+  simp only [hd, hdb, hin, hnm, Option.isNone_none, beq_self_eq_true, Bool.and_self,
+    Bool.not_true] at this
+  cases this
+
+/-- The check of `NestOp` (stage N). -/
+def nestOpB (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) : Bool :=
+  !isStd env e && (match env.tys.effects[e]? with
+    | some d => match d.ops[op]? with
+      | some od => !od.multi
+      | none => false
+    | none => false) &&
+  env.prog.handlers.toList.all fun hd => hd.effect != e ||
+    hd.clauses.toList.all fun p => p.1 != op || match env.prog.bodies[p.2]? with
+      | some cbb => cbb.blocks.any (fun blk => !blk.cleanup && match blk.term.kind with
+            | .Resume .. => true
+            | _ => false) && noSleepTB env cbb &&
+          (resumeRegion cbb).all fun b => match cbb.blocks[b]? with
+            | some blk => blk.stmts.toList.all fun st => regionStmtB tys cbb st.kind
+            | none => true
+      | none => false
+
+theorem nestOpB_sound {env : Env} {tys : Tys} {e : EffectId} {op : OpIdx}
+    (h : nestOpB env tys e op = true) : NestOp env tys e op := by
+  simp only [nestOpB, Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨hs, hd⟩, hh⟩ := h
+  refine ⟨hs, ?_, fun hid hd' hhd he p hp hop => ?_⟩
+  · split at hd
+    · rename_i d hed
+      split at hd
+      · rename_i od hod
+        simp only [Bool.not_eq_true'] at hd
+        exact ⟨d, od, hed, hod, hd⟩
+      · cases hd
+    · cases hd
+  · have h1 := List.all_eq_true.mp hh hd' (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hhd))
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, he, not_true_eq_false, false_or] at h1
+    have h2 := List.all_eq_true.mp h1 p hp
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, hop, not_true_eq_false, false_or] at h2
+    split at h2
+    · rename_i cbb hcb
+      simp only [Bool.and_eq_true, List.all_eq_true] at h2
+      obtain ⟨⟨hr, hns⟩, hreg⟩ := h2
+      refine ⟨cbb, hcb, ?_, noSleepTB_sound hns, fun b blk hb hblk j hj => ?_⟩
+      · obtain ⟨j, hj, e1⟩ := Array.any_eq_true.mp hr
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at e1
+        obtain ⟨hcl, hres⟩ := e1
+        split at hres
+        · rename_i ko arg dest n u hk
+          exact ⟨j, _, ko, arg, dest, n, u, Array.getElem?_eq_getElem hj, hcl, hk⟩
+        · cases hres
+      · have h3 := hreg b hb
+        rw [hblk] at h3
+        exact regionStmtB_sound (List.all_eq_true.mp h3 _
+          (Array.mem_toList_iff.mpr (Array.getElem_mem hj)))
+    · cases h2
+
+/-- The check of the `perform` of `NestFwd`, without the next block (stage N). -/
+def nestFwdB (env : Env) (tys : Tys) (cb : Body) : TermKind → Bool
+  | .Perform cap op _ _ _ _ => match capE env.tys cb cap with
+    | some e => nestOpB env tys e op
+    | none => false
+  | _ => false
+
+theorem nestFwdB_sound {env : Env} {tys : Tys} {cb : Body} {P : BlockId → Prop} {b : BlockId}
+    {k : TermKind} (h : nestFwdB env tys cb k = true)
+    (hn : ∀ cap op args dest n u, k = .Perform cap op args dest n u → b < n ∧ P n) :
+    NestFwd env tys cb P b k := by
+  cases k with
+  | Perform cap op args dest n u =>
+    simp only [nestFwdB] at h
+    split at h
+    · rename_i e he
+      obtain ⟨h1, h2⟩ := hn cap op args dest n u rfl
+      refine ⟨cap, op, args, dest, n, u, rfl, h1, h2, fun e' he' => ?_⟩
+      rw [he] at he'; cases he'
+      exact nestOpB_sound h
+    · cases h
+  | _ => simp [nestFwdB] at h
+
 /-- The check of one block `b` of `PreRes` for the set `R`. -/
 def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R : List BlockId)
     (b : BlockId) : Bool :=
