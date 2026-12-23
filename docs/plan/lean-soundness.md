@@ -3545,6 +3545,35 @@ Steps:
    leaves `templFrames`, and the other cells keep their values.
 5. MM-f: `ProgFrag.perform` accepts a `multi` operation with a flat template.
 
+#### Status of MM (2026-12-23): paused after MM-e2
+
+Done: MM-e1 (`Settled`, `TemplDrop`, `TemplsOk` carried by the step lemmas and the
+scheduler) and MM-e2 (`TemplRec`: the copy shape, the copied cells are all different,
+and the cells that a drop can free hold values with no address; `TemplsOk.keep` with
+`OthersKept`, `addrFree_of_flat`). `CopyInv.lean` has `FrameInv.copy`: the frame
+invariant of a frame of a flat body (`FlatBody`) goes to its copy (`cp_cell`,
+`cp_inj`).
+
+Two gaps stop MM-e3. Each is a large step:
+
+1. The values of the cells of a captured frame. `run_copyFrames_flat` and
+   `run_dropFrames_flat` need values with no address (`AddrFree`). `FrameInv` gives
+   the shape of a value only for a local with a value (`init`). For the other cells it
+   gives `CellVal`, which permits a reference. So `FrameInv` needs a new field: each
+   cell of a local of a flat shape holds a value with no address (`.moved` holes are
+   permitted). Each store lemma must then prove it. The field `tsks` was such a change
+   (15 files).
+2. The bodies of the captured frames. The fragment must know that each body in a
+   template is flat. The chain gives this with no new invariant: the frame above a
+   `multi` mark is the handled body of the mark (`MarkOk`), and each frame above a
+   frame of the chain is a callee or a handled body of the frame below (`WTerm`). A
+   static check closes the flat bodies under these edges.
+
+Then the first `resume` needs a copy of the proof of the `once` case (about 500 lines)
+with the copied frames, and a later `resume` needs the `Parked` facts of the template
+in `TemplsOk`. The estimate is two weeks for 4 bodies (flat templates) to 16 bodies.
+Track M takes other stages first. The yield trial is in the survey of 2026-12-22.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives
