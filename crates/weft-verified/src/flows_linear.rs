@@ -474,6 +474,7 @@ pub fn linear_violations(f: &FlowFacts) -> (r: LinearOut)
             };
         } else {
             proof {
+                assert(spec_linear(f, vi) == f.linear@[vi]);
                 if f.linear@[vi] {
                     assert(rb@[vi]@.len() == 0 && ow@[vi]@.len() == 0);
                     assert forall|p: int|

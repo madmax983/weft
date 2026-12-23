@@ -6,10 +6,14 @@
 //! clause body: an island of the facts, as for [`super::embed::mirrors`])
 //! gets a mirror program of its own:
 //!
-//! - three effects: `A` with one `once` operation, `M` with one `multi`
-//!   operation and `F` with one `fail` operation (no continuation, W0504);
+//! - four effects: `A` with one `once` operation, `M` with one `multi`
+//!   operation, `F` with one `fail` operation (no continuation, W0504), and
+//!   an effect with a `once` and a `multi` operation for the handler of a
+//!   local `handle` with a `multi` operation (a copy of the frames of its
+//!   handled body only; `proofs/effects/src/mixed.rs`);
 //! - the block of the body. Its capabilities are `A` if a node of the body
-//!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`). A
+//!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`,
+//!   with no `perform` of a `once` operation: `once_performs`). A
 //!   clause body has the mode of its continuation: `fail` for a clause of
 //!   `Fail.fail`, else the `once` flag of the continuation variable. The
 //!   check rejects a clause of `fail` that resumes, as the type pass does
@@ -92,6 +96,9 @@ const EFF_ONCE: usize = 0;
 const EFF_MULTI: usize = 1;
 /// The effect with one `fail` operation (no continuation).
 const EFF_FAIL: usize = 2;
+/// The effect with a `once` operation and a `multi` operation: the handler
+/// of a [`Site`] whose effect has a `multi` operation ([`Site::multi`]).
+const EFF_MIXED: usize = 3;
 
 /// The mirror of one body of a component.
 #[derive(Debug)]
@@ -254,7 +261,7 @@ pub fn eff_mirrors(
         kont_makes,
         dead,
     };
-    let ix = Index::new(f);
+    let ix = Index::new(f, &once_performs(p, tys, c, &cfg.keys));
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
         let nodes = members.get(i).cloned().unwrap_or_default();
@@ -275,9 +282,16 @@ pub fn eff_mirrors(
             // Last, a value of the frame of a node that a local handler
             // spares there gets no frame of its own: the mirror counts it
             // at the suspension.
-            let run = |unw: bool, used: &mut bool| {
+            let run = |unw: bool, mixed: bool, used: &mut bool| {
                 let one = |near: bool, loose: bool, used: &mut bool| {
-                    one_body(p, f, &ix, (&body, &nodes, &cfg), (near, unw, loose), used)
+                    one_body(
+                        p,
+                        f,
+                        &ix,
+                        (&body, &nodes, &cfg),
+                        (near, unw, loose, mixed),
+                        used,
+                    )
                 };
                 match one(false, false, used) {
                     Err(SPARED) => match one(true, false, used) {
@@ -290,9 +304,25 @@ pub fn eff_mirrors(
             // A value that a node of a handled body ends with no move moves
             // into that body. If the body is then out, the glue tries again
             // with no such move.
-            let mut used = false;
-            match run(true, &mut used) {
-                Err(_) if used => run(false, &mut used),
+            // A handler with a `multi` operation ([`Site::multi`]): the
+            // glue first gives its capability only the `once` operation, as
+            // before. Only if the body is then out, or its mirror fails the
+            // check, does it try the effect `EFF_MIXED` (a local copy): with
+            // it, each node that passes up the capability also gets the
+            // multi rule, also at a `once` operation.
+            let tries = |mixed: bool| {
+                let mut used = false;
+                match run(true, mixed, &mut used) {
+                    Err(_) if used => run(false, mixed, &mut used),
+                    r => r,
+                }
+            };
+            let checks = |m: &EffMirror| weft_verified::eff_embed::eff_check(&m.prog).is_ok();
+            match tries(false) {
+                Ok(m) if cfg.sites.iter().any(|x| x.multi) && !checks(&m) => {
+                    Ok(tries(true).ok().filter(checks).unwrap_or(m))
+                }
+                Err(why) if cfg.sites.iter().any(|x| x.multi) => tries(true).map_err(|_| why),
                 r => r,
             }
         };
@@ -355,6 +385,13 @@ struct Site {
     /// mirror gives the handled body of such a handler a frame only for a
     /// body that a local handler spares a value of ([`one_body`]).
     near: Option<bool>,
+    /// The effect of the handler has a `multi` operation. Then the
+    /// capability of the handler in the mirror ([`Tok::Local`]) has the
+    /// effect [`EFF_MIXED`]: a `multi` operation through it copies only
+    /// the frames inside the handled body.
+    multi: bool,
+    /// The capabilities of the handler in the facts (`performs_at`).
+    caps: Vec<usize>,
 }
 
 /// The `handle` sites of component `c` whose `Landing` node has a
@@ -384,16 +421,16 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
         let Some(handled) = p.handlers.get(handler.index()).map(|d| d.handled) else {
             continue;
         };
+        let ops = p
+            .handlers
+            .get(handler.index())
+            .and_then(|d| tys.effects().get(d.effect.index()))
+            .filter(|e| e.identity != super::frames::FAIL)
+            .map(|e| e.ops.iter().map(|o| o.multi).collect::<Vec<bool>>());
         // A handler whose clauses only resume: the mode of its operations.
         let near = if flag(&has_pred, node.index()) {
             None
         } else {
-            let ops = p
-                .handlers
-                .get(handler.index())
-                .and_then(|d| tys.effects().get(d.effect.index()))
-                .filter(|e| e.identity != super::frames::FAIL)
-                .map(|e| e.ops.iter().map(|o| o.multi).collect::<Vec<bool>>());
             match ops.as_deref() {
                 Some([m, rest @ ..]) if rest.iter().all(|x| x == m) => Some(*m),
                 _ => continue,
@@ -450,6 +487,14 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
             post: at(Phase::Post),
             handler: *handler,
             near,
+            multi: near.is_none() && ops.is_some_and(|o| o.contains(&true)),
+            caps: c
+                .emitted
+                .handler_caps
+                .iter()
+                .filter(|&&(h, _)| h == *handler)
+                .map(|&(_, x)| x.index())
+                .collect(),
         });
     }
     out
@@ -602,6 +647,69 @@ fn stops(p: &weft_ir::Program, c: &Component) -> Vec<bool> {
     out
 }
 
+/// For each node of component `c`: the node is the `Main` node of a
+/// `perform` of a `once` operation.
+///
+/// A `once` operation gives its clause a `once` continuation, so the clause
+/// resumes the node at most once: the node does not copy the frame, also
+/// when another clause of the handler can resume more than once
+/// (`clause_multi`). The `multi_at` rule of the spec reads only the
+/// capability, so it is true at such a node. The mirror is more precise
+/// there. A node of a call keeps the rule of the spec: the callee can
+/// perform each operation.
+fn once_performs(
+    p: &weft_ir::Program,
+    tys: &weft_ir::TyTable,
+    c: &Component,
+    keys: &[Option<NodeKey>],
+) -> Vec<bool> {
+    let f = &c.facts;
+    let effect_of_cap = |cap: weft_facts::CapId| {
+        c.emitted
+            .handler_caps
+            .iter()
+            .find(|&&(_, x)| x == cap)
+            .and_then(|&(h, _)| p.handlers.get(h.index()))
+            .map(|d| d.effect)
+    };
+    keys.iter()
+        .enumerate()
+        .map(|(n, key)| {
+            let Some(k) = key.filter(|k| {
+                k.phase == Phase::Main && k.at == super::nodes::TERM && k.dest == NORMAL
+            }) else {
+                return false;
+            };
+            let term = p
+                .bodies
+                .get(k.body.index())
+                .and_then(|b| b.blocks.get(k.block.index()))
+                .map(|blk| &blk.term.kind);
+            let Some(weft_ir::TermKind::Perform { cap, op, .. }) = term else {
+                return false;
+            };
+            // The effect of the operation: of the row, or of the handler of
+            // each capability of the node. With no effect, the rule of the
+            // spec stays.
+            let effs: Vec<Option<weft_ir::EffectId>> = match cap {
+                weft_ir::CapOperand::Row(e) => vec![Some(*e)],
+                weft_ir::CapOperand::Local(_) => f
+                    .performs_at
+                    .iter()
+                    .filter(|&&(m, _)| m.index() == n)
+                    .map(|&(_, cap)| effect_of_cap(cap))
+                    .collect(),
+            };
+            !effs.is_empty()
+                && effs.iter().all(|e| {
+                    e.and_then(|e| tys.effects().get(e.index()))
+                        .and_then(|d| d.ops.get(op.index()))
+                        .is_some_and(|o| !o.multi)
+                })
+        })
+        .collect()
+}
+
 /// The facts of a component by node and by variable.
 struct Index {
     /// For each node: the variables that it rebinds.
@@ -645,7 +753,8 @@ struct Index {
 }
 
 impl Index {
-    fn new(f: &FnFacts) -> Self {
+    /// `once_perform`: the nodes of [`once_performs`].
+    fn new(f: &FnFacts, once_perform: &[bool]) -> Self {
         let n = f.nodes.len();
         let rows = |r: &[(VarId, NodeId)]| {
             let mut out = vec![Vec::new(); n];
@@ -665,7 +774,8 @@ impl Index {
             }
             out
         };
-        // `multi_at` of the spec: the input facts and its three rules.
+        // `multi_at` of the spec: the input facts and its three rules, with
+        // no `perform` of a `once` operation ([`once_performs`]).
         let clause_multi = |c| f.clause_multi.contains(&c);
         let body_multi = |c| f.body_multi.contains(&c);
         let multi = flags(
@@ -676,7 +786,7 @@ impl Index {
                 .chain(
                     f.performs_at
                         .iter()
-                        .filter(|&&(_, c)| clause_multi(c))
+                        .filter(|&&(p, c)| clause_multi(c) && !flag(once_perform, p.index()))
                         .map(|&(p, _)| p),
                 )
                 .chain(
@@ -794,8 +904,10 @@ enum Tok {
     /// `M`: a copy of the frame (the `multi` operation).
     Multi,
     /// The handler of [`Site`] `s` of the component (an index into
-    /// [`Cfg::sites`]): an abort that its clause stops.
-    Local(usize),
+    /// [`Cfg::sites`]): an abort that its clause stops, with the flag
+    /// [`Site::multi`] (a `multi` operation of the handler: a copy of the
+    /// frames inside its handled body only).
+    Local(usize, bool),
     /// The handler of [`Site`] `s` whose clauses only resume
     /// ([`Site::near`]), with the flag `multi` of its operations: a
     /// suspension that does not reach the frames outside its handled body.
@@ -803,11 +915,18 @@ enum Tok {
 }
 
 impl Tok {
+    /// A suspension through the capability can copy the frame: `M`, or a
+    /// local handler with a `multi` operation.
+    const fn copies(self) -> bool {
+        matches!(self, Self::Multi | Self::Local(_, true))
+    }
+
     /// The effect of the mirror for the capability.
     const fn eff(self) -> usize {
         match self {
             Self::Multi | Self::Near(_, true) => EFF_MULTI,
-            Self::Once | Self::Local(_) | Self::Near(_, false) => EFF_ONCE,
+            Self::Local(_, true) => EFF_MIXED,
+            Self::Once | Self::Local(_, false) | Self::Near(_, false) => EFF_ONCE,
         }
     }
 }
@@ -1133,6 +1252,45 @@ fn near_caps(
     out
 }
 
+/// The handler of [`Site`] `s` has a `multi` operation ([`Site::multi`]).
+fn site_multi(cfg: &Cfg, s: usize) -> bool {
+    cfg.sites.get(s).is_some_and(|x| x.multi)
+}
+
+/// The sites of the `multi` operations of node `n` in frame `fi`, if each
+/// one is local: each capability that `n` performs through is a capability
+/// of the handler of a [`Site`] with [`Site::multi`] whose frame is around
+/// `n`, and `n` resumes no continuation. A copy at `n` then copies only
+/// the frames inside the handled bodies of these sites, as the facts give
+/// it (`spared_at`). Else `None`: the copy goes to `M`.
+fn local_multi(f: &FnFacts, cfg: &Cfg, fs: &Frames, n: usize, fi: usize) -> Option<Vec<usize>> {
+    if f.resumes_at.iter().any(|&(m, _)| m.index() == n) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for &(m, c) in &f.performs_at {
+        if m.index() != n {
+            continue;
+        }
+        let s = cfg
+            .sites
+            .iter()
+            .position(|x| x.multi && x.caps.contains(&c.index()))?;
+        let around = fs
+            .list
+            .iter()
+            .enumerate()
+            .any(|(g, fr)| fr.site == Some(s) && fs.inside(fi, g));
+        if !around {
+            return None;
+        }
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// The handler of [`Site`] `s` has clauses that resume first, and `once`
 /// operations: the mirror gives its handled body the flag `near`.
 fn near_frame(cfg: &Cfg, s: usize) -> bool {
@@ -1146,9 +1304,12 @@ fn one_body(
     f: &FnFacts,
     ix: &Index,
     (body, nodes, cfg): (&Body, &[usize], &Cfg),
-    (near, unw, loose): (bool, bool, bool),
+    (near, unw, loose, mixed): (bool, bool, bool, bool),
     used: &mut bool,
 ) -> Result<EffMirror, Out> {
+    // The handler of site `s` gets the effect `EFF_MIXED` (only with
+    // `mixed`).
+    let smulti = |s: usize| mixed && site_multi(cfg, s);
     let in_body: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     // The sites of the island.
     let isl: Vec<usize> = (0..cfg.sites.len())
@@ -1579,14 +1740,20 @@ fn one_body(
                 }
                 g = fr.parent;
             }
-            toks.insert(local.map_or(Tok::Once, Tok::Local));
+            toks.insert(local.map_or(Tok::Once, |s| Tok::Local(s, smulti(s))));
         }
         // The `Post` node of a handler whose clauses only resume: the code
         // of a clause after its resume. It suspends only to that handler.
+        // The same for a handler with a `multi` operation ([`Site::multi`]):
+        // the `Post` node runs the rest of the handled body again, and the
+        // `handle` of the site passes up each capability of the site that
+        // the handled body uses. The validation (`eff_refines`) asks for an
+        // abort point at the node for each live value that the facts do
+        // not spare there.
         let near_post = isl.iter().any(|&s| {
             cfg.sites
                 .get(s)
-                .is_some_and(|x| x.near.is_some() && x.post == Some(n))
+                .is_some_and(|x| (x.near.is_some() || mixed && x.multi) && x.post == Some(n))
         });
         let only_near = !near_toks.is_empty()
             && near_toks.iter().any(|t| matches!(t, Tok::Near(_, true))) == flag(&ix.multi, n);
@@ -1597,7 +1764,15 @@ fn one_body(
             toks.insert(Tok::Once);
         }
         if flag(&ix.multi, n) && !only_near {
-            toks.insert(Tok::Multi);
+            // A copy to a local handler with a `multi` operation: its
+            // capability, and no `M` (the facts spare the values outside
+            // its handled body).
+            match local_multi(f, cfg, &fs, n, fi).filter(|_| mixed) {
+                Some(ss) => toks.extend(ss.into_iter().map(|s| Tok::Local(s, true))),
+                None => {
+                    toks.insert(Tok::Multi);
+                }
+            }
         }
         // A value that a local handler spares: the checker does not count
         // it at the node, so the mirror must not either.
@@ -1644,7 +1819,7 @@ fn one_body(
             .filter(|(&n, _)| fs.at(n).is_some_and(|g| fs.inside(g, fi)))
             .flat_map(|(_, u)| u.iter().copied())
             .filter(|t| match t {
-                Tok::Local(x) | Tok::Near(x, _) => fs
+                Tok::Local(x, _) | Tok::Near(x, _) => fs
                     .list
                     .iter()
                     .enumerate()
@@ -1663,7 +1838,7 @@ fn one_body(
         let mut env: Vec<Tok> = penv.into_iter().filter(|t| need.contains(t)).collect();
         env.push(match cfg.sites.get(s).and_then(|x| x.near) {
             Some(m) => Tok::Near(s, m),
-            None => Tok::Local(s),
+            None => Tok::Local(s, smulti(s)),
         });
         if let Some(fr) = fs.list.get_mut(fi) {
             fr.env = env;
@@ -1839,13 +2014,20 @@ fn one_body(
             .is_some_and(|x| x.near == Some(true));
         // The handler of a stop capability needs inert clauses: the clause
         // stub returns, so it stops each abort to the handler.
-        let (heff, clause) = if multi_site {
-            (EFF_MULTI, b.clause_stub(&site_effs, true))
+        let (mut heff, mut clauses) = if multi_site {
+            (EFF_MULTI, vec![b.clause_stub(&site_effs, true)])
         } else if own_stop {
-            (EFF_ONCE, b.clause_stub(&site_effs, false))
+            (EFF_ONCE, vec![b.clause_stub(&site_effs, false)])
         } else {
-            (EFF_ONCE, b.resume_stub(&site_effs))
+            (EFF_ONCE, vec![b.resume_stub(&site_effs)])
         };
+        // A handler with a `multi` operation (`EFF_MIXED`): the clause stub
+        // of the `multi` operation returns, so it drops the copy. The code
+        // after the operation is in the static check of the body block.
+        if fr.site.is_some_and(smulti) {
+            heff = EFF_MIXED;
+            clauses.push(b.clause_stub(&site_effs, true));
+        }
         let ann = |live: bool| EffAnn {
             env: site_effs.clone(),
             lin: lins.iter().map(|&oa| live.then_some(oa)).collect(),
@@ -1873,7 +2055,7 @@ fn one_body(
                     EffNode {
                         instr: EffInstr::Handle {
                             eff: heff,
-                            clauses: vec![clause],
+                            clauses,
                             body: bb,
                             moves: (0..lins.len()).collect(),
                         },
@@ -1996,7 +2178,7 @@ fn kept_by_stop(
     let mut out = BTreeSet::new();
     for (&n, toks) in ups {
         for t in toks {
-            let Tok::Local(s) = *t else { continue };
+            let Tok::Local(s, _) = *t else { continue };
             let Some(mut y) = fs.at(n) else { continue };
             let mut m = n;
             // The frame that the loop comes from: its `handle` moves its
@@ -2068,7 +2250,7 @@ fn stop_caps(
             .get(z)
             .filter(|_| z != 0)
             .and_then(|fr| fr.env.last());
-        let Some(&t @ Tok::Local(_)) = own else {
+        let Some(&t @ Tok::Local(..)) = own else {
             continue;
         };
         let mut path = Vec::new();
@@ -2395,6 +2577,14 @@ fn build_frame(
             return Err("a resume that starts a task");
         }
         let pre = extra.get(i).map_or(&[][..], Vec::as_slice);
+        // The capability of a copy at the node: `M`, or the capability of
+        // a local handler with a `multi` operation (`local_multi`).
+        let copy_tok = caps_up
+            .iter()
+            .copied()
+            .find(|t| matches!(t, Tok::Local(_, true)))
+            .filter(|_| !caps_up.contains(&Tok::Multi))
+            .unwrap_or(Tok::Multi);
         // The slots that the call of the node takes with no move of the
         // facts (`unwound_at`).
         let mut taken: BTreeSet<usize> = BTreeSet::new();
@@ -2422,7 +2612,7 @@ fn build_frame(
                     on_abort: oa,
                 });
             }
-            chain.push(b.call_stub(&[Tok::Multi], &[], &on_abort, &cap_of, false)?);
+            chain.push(b.call_stub(&[copy_tok], &[], &on_abort, &cap_of, false)?);
         }
         // The tokens: the uses at the node, the copies and the new values.
         let plans: Vec<(usize, TokPlan)> = toks
@@ -2516,7 +2706,7 @@ fn build_frame(
             copy(
                 &mut chain,
                 call,
-                &unshared(&tlive, caps_up.contains(&Tok::Multi)),
+                &unshared(&tlive, caps_up.iter().any(|t| t.copies())),
             );
         }
         // A use of a linear value that the node does not end: the value is
@@ -2606,7 +2796,15 @@ fn build_frame(
                     });
                 }
             }
-            let out = unshared(&tlive, ch.env.contains(&Tok::Multi));
+            // The `handle` passes up the capabilities of the site, not the
+            // own capability of the handled body (the last one).
+            let out = unshared(
+                &tlive,
+                ch.env
+                    .iter()
+                    .take(ch.env.len().saturating_sub(1))
+                    .any(|t| t.copies()),
+            );
             copy(
                 &mut chain,
                 EffInstr::Call {
@@ -3261,7 +3459,7 @@ impl Builder {
         let performs: Vec<usize> = ups
             .iter()
             .enumerate()
-            .filter(|(_, t)| matches!(t, Tok::Local(_) | Tok::Near(..)))
+            .filter(|(_, t)| matches!(t, Tok::Local(..) | Tok::Near(..)))
             .map(|(j, _)| j)
             .collect();
         let key = (effs.clone(), lins.clone(), cancel, performs.clone());
@@ -3412,7 +3610,12 @@ impl Builder {
 
     fn finish(self, main: usize) -> EffProg {
         EffProg {
-            effs: vec![vec![OpMode::Once], vec![OpMode::Multi], vec![OpMode::Fail]],
+            effs: vec![
+                vec![OpMode::Once],
+                vec![OpMode::Multi],
+                vec![OpMode::Fail],
+                vec![OpMode::Once, OpMode::Multi],
+            ],
             blocks: self
                 .blocks
                 .into_iter()

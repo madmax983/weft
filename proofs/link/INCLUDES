@@ -24,6 +24,7 @@
 ../../../crates/weft-verified/src/w0301_search.rs
 ../../../crates/weft-verified/src/glue.rs
 ../../../crates/weft-verified/src/copies.rs
+../../../crates/weft-verified/src/cert.rs
 ../../../crates/weft-verified/src/summary_check.rs
 ../../../crates/weft-verified/src/ids.rs
 ../../../crates/weft-verified/src/tables.rs

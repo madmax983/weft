@@ -264,7 +264,7 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                             && match s.to {
                                 StoreTo::Root(y) => Some(y) == x,
                                 StoreTo::Untracked(b, l) => (b, l) == key,
-                                StoreTo::Through(..) | StoreTo::Frames => true,
+                                StoreTo::Through(..) | StoreTo::Frames | StoreTo::Unknown => true,
                             }
                     });
                     // A run of other code (a closure, a clause, a task) that
@@ -359,6 +359,12 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                         StoreTo::Through(..) => "through",
                         StoreTo::Untracked(..) => "untracked",
                         StoreTo::Frames => "frames",
+                        StoreTo::Unknown => {
+                            failures.push(format!(
+                                "{name} `{fname}`: a store that the list does not know: {s:?}"
+                            ));
+                            "unknown"
+                        }
                     };
                     let what = match s.kind {
                         StoreKind::Value => "value",
@@ -599,4 +605,245 @@ fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
         "{mirrors} mirrors, {with_loads} with a load, {dropped} dropped, {added} added, {vias} via, \
          {wrong_vars} other variables"
     );
+}
+
+/// The roots at which the facts own fact variable `v` (`spec_owned` of
+/// `ir_held`): the roots of the places `q` of the rows `owner(q, v)`.
+fn owned_roots(rows: &weft_verified::copies::FactRows, v: usize) -> BTreeSet<usize> {
+    rows.owner
+        .iter()
+        .filter(|&&(_, w)| w == v)
+        .filter_map(|&(q, _)| rows.places.get(q).map(|p| p.root))
+        .collect()
+}
+
+/// The home of each variable of the facts is the root of its owner in the
+/// facts (trusted-base item T5). The verified check
+/// `ir_held::homes_owned` accepts the pairs of each mirror in the fragment,
+/// and the verified `ir_held::mirror_homes` gives the homes of the mirror
+/// from the pairs with a home (`ir_held::named_pairs`). The check refuses each pair with a wrong root: another
+/// root, no root for an owned variable, or a root for a variable that the
+/// facts do not own.
+///
+/// The homes and the stores of the IR do not read one table now: the homes
+/// come from the owner rows of the facts, the roots of the stores from the
+/// roots of the locals. So a wrong root of a local on one side is seen. The
+/// test gives the owner rows of each load root of a mirror another root (as
+/// a wrong root of the local would), makes the mirrors again, and the
+/// verified checks (`held_ok`, `stores_ok`) must refuse the mirror.
+#[test]
+fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
+    use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes, named_pairs};
+    use weft_verified::ir_stores::stores_ok;
+    let mut failures: Vec<String> = Vec::new();
+    let (mut mirrors, mut homes, mut wrong, mut moved) = (0usize, 0usize, 0usize, 0usize);
+    let (mut by_held, mut by_stores, mut by_out) = (0usize, 0usize, 0usize);
+    for path in corpus() {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        if !c
+            .analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope)
+        {
+            continue;
+        }
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, all) = weft_sema::factgen::full_components(&c.analysis, built);
+        let Ok(all) = all else {
+            continue;
+        };
+        for comp in &all {
+            let fname = &comp.facts.name;
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) else {
+                continue;
+            };
+            let rows = comp.facts.rows();
+            for (k, m) in ms.iter().enumerate() {
+                let Ok(b) = &m.mirror else {
+                    continue;
+                };
+                mirrors += 1;
+                if !homes_owned(&rows, &m.home_vars, &m.pairs) {
+                    failures.push(format!(
+                        "{name} `{fname}` body {k}: the homes are not the owner roots"
+                    ));
+                    continue;
+                }
+                if mirror_homes(b, &named_pairs(&m.pairs)).as_ref() != Some(&m.homes) {
+                    failures.push(format!(
+                        "{name} `{fname}` body {k}: the homes are not those of `mirror_homes`"
+                    ));
+                    continue;
+                }
+                homes += m.pairs.iter().filter(|p| p.1.is_some()).count();
+                // A wrong root in each pair.
+                for (i, &(w, h)) in m.pairs.iter().enumerate() {
+                    let v = m.home_vars[i];
+                    let others: Vec<Option<usize>> = match h {
+                        Some(x) => vec![None, Some((x + 1) % rows.roots.max(2))],
+                        None => vec![Some(0)],
+                    };
+                    for o in others {
+                        if o.is_some_and(|x| owned_roots(&rows, v).contains(&x)) {
+                            continue;
+                        }
+                        let mut bad = m.pairs.clone();
+                        bad[i] = (w, o);
+                        wrong += 1;
+                        if homes_owned(&rows, &m.home_vars, &bad) {
+                            failures.push(format!(
+                                "{name} `{fname}` body {k}: home {o:?} for variable {v}, but the \
+                                 check accepts"
+                            ));
+                        }
+                    }
+                }
+                // A wrong root of a local of each load root on the side of
+                // the homes only: the owner rows of all the variables of that
+                // root, or of one of them, get the root place of another
+                // root.
+                for x in load_roots(b) {
+                    let Some(y) = rows
+                        .places
+                        .iter()
+                        .position(|p| p.parent.is_none() && p.root != x)
+                    else {
+                        continue;
+                    };
+                    let y = weft_facts::PlaceId(u32::try_from(y).expect("a place id"));
+                    let at_x = |q: weft_facts::PlaceId| {
+                        rows.places.get(q.index()).is_some_and(|p| p.root == x)
+                    };
+                    let owned: BTreeSet<VarId> = comp
+                        .facts
+                        .owner
+                        .iter()
+                        .filter(|o| at_x(o.0))
+                        .map(|o| o.1)
+                        .collect();
+                    if owned.is_empty() {
+                        continue;
+                    }
+                    let one: Vec<Option<VarId>> = std::iter::once(None)
+                        .chain(owned.iter().map(|&v| Some(v)))
+                        .collect();
+                    for which in one {
+                        let mut c2 = comp.clone();
+                        for o in &mut c2.facts.owner {
+                            if at_x(o.0) && which.is_none_or(|v| v == o.1) {
+                                o.0 = y;
+                            }
+                        }
+                        moved += 1;
+                        let Ok(ms2) = weft_sema::factgen::embed::mirrors(&prog.program, &c2, &gen)
+                        else {
+                            by_out += 1;
+                            continue;
+                        };
+                        let Some(Ok(b2)) = ms2.get(k).map(|m2| &m2.mirror) else {
+                            by_out += 1;
+                            continue;
+                        };
+                        let m2 = &ms2[k];
+                        if !held_ok(b2, &m2.homes) {
+                            by_held += 1;
+                            continue;
+                        }
+                        let raw = ir_stores(&prog.program, &c2, &m2.keys);
+                        let st =
+                            weft_sema::factgen::stores::to_verified(&prog.program, &c2, m2, &raw);
+                        if !stores_ok(b2, &m2.homes, &st) {
+                            by_stores += 1;
+                            continue;
+                        }
+                        failures.push(format!(
+                            "{name} `{fname}` body {k}: the owner rows of root {x} ({which:?}) \
+                             have another root, but the checks accept the mirror"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "homes check: {mirrors} mirrors accepted ({homes} homes); refused: {wrong} wrong homes; \
+         {moved} wrong owner roots of a load root (refused: {by_held} by held_ok, {by_stores} by \
+         stores_ok, {by_out} out of the fragment)"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        mirrors > 1000 && homes > 0 && wrong > 0 && moved > 0,
+        "{mirrors} mirrors, {homes} homes, {wrong} wrong homes, {moved} moved owners"
+    );
+}
+
+/// Track P, item T8 of `docs/plan/trusted-base.md`: the list of the stores
+/// knows the writes of each IR location that the fact generator gives a
+/// node. A key that names no block, no statement, or a terminator with a
+/// phase that the list does not know gives a store that the list does not
+/// know (`StoreTo::Unknown`). The verified check reads it as a store that
+/// can write each root (`StoreRoot::Any`), so a mirror with a load can not
+/// be proved with it. Before, such a key gave no store, with no error.
+#[test]
+fn a_location_that_the_list_does_not_know_is_a_store_to_each_root() {
+    use weft_sema::factgen::nodes::NORMAL;
+    use weft_verified::ir_stores::StoreRoot;
+    let src = "fn f(v: &Vec<i32>) -> i32 {
+    let a = v[0]
+    a
+}
+";
+    let c = check_source("unknown.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "f")
+        .expect("a component of the function");
+    let body = comp.entry;
+    let blocks = prog.program.body(body).expect("the body").blocks.len();
+    let goto = (0..blocks)
+        .find(|&b| {
+            matches!(
+                prog.program.body(body).expect("the body").blocks[b]
+                    .term
+                    .kind,
+                TermKind::Goto(_) | TermKind::Return
+            )
+        })
+        .expect("a block that ends with a goto or a return");
+    let key = |block: usize, at: u32, phase: Phase| NodeKey {
+        body,
+        block: weft_ir::BlockId(u32::try_from(block).expect("a small block")),
+        at,
+        phase,
+        dest: NORMAL,
+    };
+    let keys = [
+        // No block.
+        Some(key(blocks + 5, TERM, Phase::Main)),
+        // No statement.
+        Some(key(goto, 10_000, Phase::Main)),
+        // A phase that a goto or a return does not have.
+        Some(key(goto, TERM, Phase::Exit)),
+    ];
+    let stores = ir_stores(&prog.program, comp, &keys);
+    assert_eq!(stores.len(), 3, "{stores:?}");
+    assert!(
+        stores.iter().all(|s| s.to == StoreTo::Unknown),
+        "{stores:?}"
+    );
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.first().expect("a mirror");
+    let v = weft_sema::factgen::stores::to_verified(&prog.program, comp, one, &stores);
+    assert_eq!(v.len(), 3, "{v:?}");
+    assert!(v.iter().all(|s| s.to == StoreRoot::Any), "{v:?}");
 }

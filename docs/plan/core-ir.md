@@ -12818,7 +12818,9 @@ a link theorem uses it, so no theorem assumes that `held` is right.
   (`Roots::local_roots`); a version of a heap slot has the root of the place of the slot; the
   new parameter of a load of a value of the caller has the root of the source of the load.
   The storage of a root is one cell (the value of a variable with references is one
-  reference with a set of groups, as in B1m).
+  reference with a set of groups, as in B1m). Later (trusted-base item T5) the home of a
+  variable of the facts is the root of its owner in the facts (`owner(Rt, V)`), and the
+  verified `ir_held::homes_owned` checks it.
 - **The check (`spec_held_ok`).** For each `Load { dst, src, held }`: each group of `src` has
   one root `x`, `held` has the home `x`, and on each path from the entry to the load the last
   store into the cell of `x` is a binding of `held`. This is a must analysis, done as the
@@ -18198,6 +18200,80 @@ Result: the gap of `ref_values.rs` goes from 28 bodies to 0. The corpus
 counts of `proof_coverage.rs` do not change (no corpus body had this
 reason).
 
+### A local copy: a `multi` operation of a handler that stops an abort (track P, as built)
+
+The bucket. The checker spares a value of the site at a `multi` operation
+of a local handler (`spared_at`): the copy takes only the frames of the
+handled body. The mirror had this only for a handler whose clauses only
+resume (`Tok::Near(_, true)`). For a handler with a `multi` operation and a
+clause that can stop an abort (a `Site` with `near == None`), each `multi`
+node gave `M`, which reaches the frames of the site: the body was out ("a
+value that a local handler spares"). Census of the corpus
+(`tests/programs` and `crates/weft-interp/tests/programs`, each body with
+no proof by its `GapClass`): 0 bodies of the corpus with no proof whose
+function the checker accepts; the 19 bodies with this reason (programs 72,
+88, 153, 272, 273) are each in a function that the checker rejects. Out
+of the corpus, the probes of this shape (`multi_cases` of
+`clause_values.rs` with a clause that returns: 8 bodies; a handled body
+that gives `t` a new value or consumes it before the copy: 8 more) were
+accepted and out. The probes of a stop clause next to a clause that
+resumes (`once` operations), of a clause that resumes on one path only and
+of code after a `resume` had no accepted body with no proof.
+
+The glue (`crates/weft-sema/src/factgen/eff_embed.rs`):
+
+- `Site::multi`: the effect of the handler has a `multi` operation.
+  `Tok::Local(s, multi)`: with `multi`, the capability of the handler has
+  the new mirror effect `EFF_MIXED` (a `once` and a `multi` operation). The
+  `handle` of the mirror gets two clause stubs: the stub of the `once`
+  operation as before, and a stub of the `multi` operation that returns
+  (it drops the copy; the code after the operation is in the static check
+  of the body block, as for the other clause stubs).
+- `local_multi`: a `multi` node in a frame inside the handled body of such
+  a site, whose capabilities (`performs_at`, through `handler_caps`) are
+  each a capability of such a site around the node, and that resumes no
+  continuation, passes up `Local(s, true)`, not `M`. The copy of a `once`
+  value live across the node and the consume of the tokens that a copy
+  does not share use that capability.
+- The `Post` node of such a site (the rest of the handled body runs again)
+  gets no `A`, as for a handler whose clauses only resume: the `handle`
+  passes up each capability of the site that the handled body uses, and
+  the validation asks for an abort point at the node for each value that
+  the facts do not spare.
+
+The model (`proofs/effects`). No rule changes: an effect of the model can
+have operations of different modes, the clauses of a handler can resume
+or return, and a perform captures only the frames from the handler frame
+up. The vacuity guards
+`src/mixed.rs` show it: `example_mx_checks`, `example_mx_trace` and
+`example_mx_sound` (a value of the site with no `on abort` across a
+`multi` perform of a local handler whose `multi` clause returns), and
+`example_mx_copy_rejected`, `example_mx_call_rejected` (the handled body
+holds a value across the copy, at the perform and at a call). Mutations
+`mx1` (the multi rule at a perform only for an effect with no `once`
+operation: `lemma_capture_rules` fails), `mx2` (the same at a suspension
+point: `lemma_up_rule` fails) and `mx3` (model: such a perform captures a
+`once` continuation: `lemma_a_perform_at` and `lemma_b_perform_at` fail).
+The crate gives 262 verified (255 before). The exec checker
+(`crates/weft-verified/src/eff_embed.rs`) and `proofs/link` do not
+change: they take any effect table.
+
+Tests: program 297 (`tests/programs/297_multi_stop_spare.wf`, 26 of 27
+bodies proved; `body_copy` has W0503); the `multi_cases` of
+`clause_values.rs` with a clause that returns (16 programs more); the test
+`a_value_that_a_local_copy_spares_is_in_the_fragment` and the mutation
+`add a local copy` of `crates/weft-check/tests/eff_embed.rs`.
+
+Left: a handled body that takes a value of the site and holds it across
+the copy (6 probe bodies: it gives `t` a new value before the copy, or
+consumes `t` after it). `t` is a variable of the site, and the copies
+share it; the mirror moves it into a slot of the handled body, and the
+multi rule rejects that. Two bodies of the interpreter programs are
+in the gap for the borrowing certificate: `multi_heap.wf` `explore` ("a
+kill that is not a binding or the end of a version") and `places.wf`
+`main` ("a change of a place with no reference to it"). The test
+`proof_coverage.rs` reads only `tests/programs`, so it does not count them.
+
 ### The variables of the stores through a reference as built (track P)
 
 The inventory of the trusted base is in `docs/plan/trusted-base.md`. Its item T9 was the
@@ -18260,3 +18336,39 @@ The R stages start after one review round.
 | The oracle cannot run 93 of 134 corpus programs (no `main`, no tests) | certain | the corpus markers protect them; a `lost-clean` needs a signed entry |
 | `SCRATCH` goes away before the migration ends | high | rule 9: the repository holds each file that a stage reads; the tier-2 probes are in an archive with a committed hash (§2.1) |
 | A stale oracle cache makes `cargo test` red after an interpreter change | medium | rule 3: the stage that changes the interpreter regenerates the cache in its commit; `tier1.rs` names the stale key |
+
+### A `once` operation of a handler with a `multi` operation (track P, as built)
+
+The problem. The rule `multi_at(P) :- performs_at(P, Cap), clause_multi(Cap)`
+reads only the capability. In a handler of an effect with a `multi` operation
+and a `once` operation, each perform of the `once` operation is a `multi_at`
+node. The effects mirror copied the frame there. A handled body that holds a
+linear value across a perform of the `once` operation, whose clause stops, is
+clean for the checker: the code after the perform is not reached, so it has
+no facts (`frame_reached`). The mirror had that code, so it failed the check
+(a disagreement in `eff_embed.rs`).
+
+Hole or glue. The interpreter runs each such body with no fault (several
+seeds): a `once` operation gives its clause a `once` continuation, so the
+clause resumes the node at most once. A body that holds a value across a
+perform of the `multi` operation is rejected (W0503) and faults when it runs
+with `--unchecked`. So it is glue, not a hole.
+
+The change (`crates/weft-sema/src/factgen/eff_embed.rs`). `once_performs`
+marks the `Main` node of each `perform` of a `once` operation (the effect of
+the row, or of the handler of each capability of the node). The `multi` flag
+of the index of the mirror leaves out the rule of `performs_at` at such a
+node. A call node keeps the rule: the callee can perform each operation.
+`eff_refines` validates the mirror as before: if the flag is wrong, the
+validation fails and the body is out. No change of `spec/weft.dl`.
+
+Tests. `a_once_operation_of_a_handler_with_a_multi_operation_copies_no_frame`
+(`crates/weft-check/tests/eff_embed.rs`): `held_stop`, `held_before_mm`,
+`mm_then_held` and `mm_branch_held` are in, and the guard `held_mm` stays out.
+`clause_values.rs` has the callees `held` and `held_m` in `multi_cases`. The
+corpus counts of `proof_coverage.rs` do not change.
+
+Not changed: the checker is too strict at the same nodes. If the clause of
+the `once` operation resumes, the checker gives W0503 for a value that the
+body holds across the perform, but no run copies it. A precise rule needs the
+mode of the operation in the facts: a change of the spec, for Mark.

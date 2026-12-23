@@ -353,6 +353,7 @@ pub proof fn lemma_steps_3_7(prog: Prog, main_code: Seq<Instr>, clause_code: Seq
         clause_code[0] == Instr::Resume,
     ensures
         step(prog, s3(true, false), s4()),
+        step_resume(prog, s3(true, false), s4()),
         step(prog, s4(), s5()),
         step(prog, s5(), s6()),
         step(prog, s6(), s7()),
@@ -420,6 +421,17 @@ pub proof fn example_hypotheses_satisfiable()
     e4_lexical_resolution(p_ok(), tr_ok());
     e5_multi_shot_restriction(p_ok(), tr_ok());
     assert(tr_ok()[9].res.contains_key(0));
+}
+
+/// **E2 is not vacuous.** Step 3 of the accepted execution is a `resume` of
+/// the continuation of the clause (`resumes`).
+pub proof fn example_ok_resumes()
+    ensures
+        resumes(p_ok(), tr_ok(), 3, 0),
+{
+    lemma_steps_3_7(p_ok(), main_ok(), clause_ok_code());
+    assert(tr_ok()[3] == s3(true, false));
+    assert(tr_ok()[4] == s4());
 }
 
 // ---------------------------------------------------------------------------
