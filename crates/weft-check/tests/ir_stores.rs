@@ -413,6 +413,21 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
     );
 }
 
+/// The roots of the places that the facts change (`mutates_at`) at a node
+/// of the facts that `map` gives the mirror node `n` (`spec_facts_change`
+/// of `ir_stores`).
+fn changed_roots(
+    rows: &weft_verified::copies::FactRows,
+    map: &weft_verified::ir_refine::Refinement,
+    n: usize,
+) -> BTreeSet<usize> {
+    rows.mutates_at
+        .iter()
+        .filter(|&&(f, _)| map.node_of.get(f).copied().flatten() == Some(n))
+        .filter_map(|&(_, p)| rows.places.get(p).map(|q| q.root))
+        .collect()
+}
+
 /// The roots that a load of mirror `b` reads (`spec_load_root` of
 /// `ir_stores`).
 fn load_roots(b: &EmbedBody) -> BTreeSet<usize> {
@@ -434,12 +449,17 @@ fn load_roots(b: &EmbedBody) -> BTreeSet<usize> {
 ///   change that root, `spec_after_call`: the check needs no store there);
 /// - the list gets a store at a node that can write each root, at a node
 ///   that does not change a load root and binds no variable with that home.
+///
+/// The verified check of the stores through a reference
+/// (`ir_stores::via_ok`) accepts each mirror too, and it refuses each list
+/// in which a store through a reference gets another variable whose groups
+/// do not have a root that the facts change at the node.
 #[test]
 fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
-    use weft_verified::ir_stores::{stores_ok, IrStore as VStore, StoreRoot};
+    use weft_verified::ir_stores::{stores_ok, via_ok, IrStore as VStore, StoreRoot};
     let mut failures: Vec<String> = Vec::new();
     let (mut mirrors, mut with_loads, mut vias) = (0usize, 0usize, 0usize);
-    let (mut dropped, mut added) = (0usize, 0usize);
+    let (mut dropped, mut added, mut wrong_vars) = (0usize, 0usize, 0usize);
     for path in corpus() {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
@@ -465,6 +485,9 @@ fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
             let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) else {
                 continue;
             };
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+            let rows = comp.facts.rows();
             for (k, m) in ms.iter().enumerate() {
                 let Ok(b) = &m.mirror else {
                     continue;
@@ -481,6 +504,40 @@ fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
                         "{name} `{fname}` body {k}: the check refuses the stores"
                     ));
                     continue;
+                }
+                let map = weft_sema::factgen::embed::refinement(&graph, m)
+                    .expect("the map of the body is in range");
+                if !via_ok(b, &rows, &map, &st) {
+                    failures.push(format!(
+                        "{name} `{fname}` body {k}: the check of the stores through a reference \
+                         refuses the stores"
+                    ));
+                    continue;
+                }
+                // Give each store through a reference another variable whose
+                // groups do not have a root that the facts change at the
+                // node: the check must refuse it.
+                for (i, s) in st.iter().enumerate() {
+                    if !matches!(s.to, StoreRoot::Via(_)) {
+                        continue;
+                    }
+                    let changed = changed_roots(&rows, &map, s.node);
+                    for w in 0..b.groups.len() {
+                        let has = |x: usize| b.groups[w].iter().any(|g| g.root == x);
+                        if changed.iter().all(|&x| has(x)) {
+                            continue;
+                        }
+                        let mut other = st.clone();
+                        other[i].to = StoreRoot::Via(w);
+                        wrong_vars += 1;
+                        if via_ok(b, &rows, &map, &other) {
+                            failures.push(format!(
+                                "{name} `{fname}` body {k}: a store through variable {w} at node {}, \
+                                 but the check accepts",
+                                s.node
+                            ));
+                        }
+                    }
                 }
                 let roots = load_roots(b);
                 if roots.is_empty() {
@@ -533,11 +590,13 @@ fn the_check_of_the_stores_accepts_each_mirror_and_refuses_each_change() {
     }
     eprintln!(
         "stores check: {mirrors} mirrors accepted ({with_loads} with a load, {vias} stores through \
-         a reference variable); refused: {dropped} lists with a lost store, {added} with an added store"
+         a reference variable); refused: {dropped} lists with a lost store, {added} with an added store, \
+         {wrong_vars} with another variable of a store through a reference"
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
-        mirrors > 1000 && with_loads > 0 && dropped > 0 && added > 0 && vias > 0,
-        "{mirrors} mirrors, {with_loads} with a load, {dropped} dropped, {added} added, {vias} via"
+        mirrors > 1000 && with_loads > 0 && dropped > 0 && added > 0 && vias > 0 && wrong_vars > 0,
+        "{mirrors} mirrors, {with_loads} with a load, {dropped} dropped, {added} added, {vias} via, \
+         {wrong_vars} other variables"
     );
 }
