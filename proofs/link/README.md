@@ -1976,7 +1976,7 @@ that postcondition.
 | ow5 | Owner homes link: `thm_glue_w0301_owned` does not ask for `spec_homes_owned`. | yes | `homes_link.rs` (`thm_glue_w0301_owned`) |
 | ow6 | Owner homes link: `thm_homes_owned` does not ask that the homes come from the pairs with a home (`spec_named_of`). | yes | `homes_link.rs` (`thm_homes_owned`) |
 | ow7 | Owner homes spec: `spec_named_of` does not need each pair with a home in `named`. | yes | `homes_link.rs` (`thm_homes_owned`) |
-| ow8 | Owner homes spec: `spec_owner_row` does not compare the variable of the row. | no | `weft-verified ir_held.rs` |
+| ow8 | Owner homes spec: `spec_owner_row` does not compare the variable of the row. | no | `weft-verified ir_held.rs`, `homes_link.rs` |
 | ow9 | Owner homes link: `owned_home` has no home for a new parameter of the glue (`spec_fresh_root`). | yes | `homes_link.rs` (`thm_homes_owned`) |
 | ow10 | Owner homes exec: `named_pairs` keeps no pair (exec only). | no | `weft-verified ir_held.rs` |
 | sp1 | Spared values: `spec_live_ok` asks for no abort point at a node that can abort, for any value (spec only). | yes | `eff_refine_link.rs` (`lemma_one`) |
