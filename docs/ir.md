@@ -8514,7 +8514,13 @@ this order.
   As built (track P stage P1, part 1): only a whole `&T` `User` local that is not
   linear, `once` or `uniq`, that no closure captures and that has no cell gets versions.
   A use uses the versions that reach it on the CFG; if none reaches it, all versions
-  count. More than 8 versions of one local fold into one. The J3 variant
+  count. More than 8 versions of one local fold into one. Each version has the owner
+  row of the local (`owner(root(l), V)`): the fact generator makes the owner rows of the
+  locals before `Holders::finish`, which gives them to each version (before the fix,
+  only the first version had one). The checker gives the same verdicts: the first
+  version gets each `moved_at`, `scope_end` and `unwound_at` of the local, so
+  `frees_at` does not change, and a `&T` local is not `immovable`, so
+  `live_across_multi` does not change. The J3 variant
   `resume; u.clear(); &u[0]` stays a false positive: the `handle post` node has the
   effects of the clause with no order.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,

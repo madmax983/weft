@@ -3819,3 +3819,38 @@ fn a_run_that_the_callee_follows_with_a_perform_or_an_abort_has_then() {
     assert!(!then("note_run"));
     assert!(!then("once"));
 }
+
+/// A whole local with two versions (`factgen::holders`).
+const TWO_VERSIONS: &str = "\
+fn two() {
+    let x = 1
+    let y = 2
+    let r = &x
+    print(r)
+    r = &y
+    print(r)
+}
+fn main() {}
+";
+
+#[test]
+fn each_version_of_a_whole_local_has_the_owner_row_of_the_local() {
+    let f = ir_facts_with(TWO_VERSIONS, Options::default(), "two");
+    let versions: Vec<VarId> = (0..f.vars.len())
+        .map(|i| VarId(id(i)))
+        .filter(|&v| f.var(v).name == "r")
+        .collect();
+    assert_eq!(versions.len(), 2, "two values of `r`: {versions:?}");
+    let roots = |v: VarId| -> BTreeSet<String> {
+        f.owner
+            .iter()
+            .filter(|(_, w)| *w == v)
+            .map(|(q, _)| f.place(*q).display.clone())
+            .collect()
+    };
+    // `owner(Rt, V)`: the root of `r` holds the value of each version
+    // (`spec/weft.dl`), so each version has the same owner row.
+    for v in versions {
+        assert_eq!(roots(v), BTreeSet::from(["r".to_string()]), "{v:?}");
+    }
+}
