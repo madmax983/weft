@@ -228,7 +228,7 @@ pub fn differences(f: &FnFacts) -> Vec<String> {
     rels!(rel2, t: cfg_edge, points_into, mutates_at, reads_at, performs_at, performs_once_at,
         footprint,
         rebound_at, uses, moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at,
-        owner, moved_part, rest_linear, releases_at, spared_at, spawned_at, joined_at,
+        owner, moved_part, rest_linear, renews_at, releases_at, spared_at, spawned_at, joined_at,
         task_reads, task_writes, captures, mut_through, kept, spawns_in, lends_mut,
         writes_via, resumes_at, ref_at, ref_in, uniq_param, arg_aliased);
     rels!(rel1, t: may_abort, multi_at, clause_multi, body_multi, declared_mut, shared_root,

@@ -46,7 +46,7 @@ use crate::eff_embed::*;
 use crate::eff_refine::*;
 use crate::flows::FlowFacts;
 use crate::flows_linear::{spec_unconsumed, spec_overwritten, spec_abort_unhandled};
-use crate::flows_moves::{spec_use_after_move, spec_moved, spec_flow_closed};
+use crate::flows_moves::{spec_use_after_move, spec_moved, spec_moved_closed};
 use crate::flows_multi::{
     spec_live_out, spec_live_closed, spec_live_across_multi, spec_lam_ref, spec_lam_arg, spec_inside, spec_once_var,
     spec_multi_at,
@@ -382,6 +382,7 @@ pub fn ex_tok_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: flag.clone(),
         has_on_abort: flag.clone(),
@@ -420,13 +421,13 @@ pub fn ex_tok_not_vacuous() {
         assert forall|v: int, q: int| !#[trigger] spec_moved(&f, v, q) by {
             let e = Set::<int>::empty();
             assert forall|p: int, q2: int|
-                spec_has(f.moved_at@, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
+                crate::flows_moves::spec_move_gen(&f, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
                 let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                     && f.cfg_edge@[i].1 as int == q2;
                 let k = choose|k: int| 0 <= k < f.moved_at@.len() && (#[trigger] f.moved_at@[k]).0 as int == v
                     && f.moved_at@[k].1 as int == p;
             }
-            assert(spec_flow_closed(&f, f.moved_at@, v, e));
+            assert(spec_moved_closed(&f, v, e));
         }
         assert(spec_rebound_at(&f, 0, 0));
         assert(spec_uses(&f, 0, 1));
@@ -559,6 +560,7 @@ pub fn ex_lin_use_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: yes.clone(),
         has_on_abort: yes,
@@ -607,7 +609,7 @@ pub fn ex_lin_use_not_vacuous() {
         // successor.
         let two = Set::<int>::empty().insert(2);
         assert forall|p: int, q: int|
-            spec_has(f.moved_at@, 0, p) && #[trigger] spec_cfg_edge(&f, p, q) implies two.contains(q) by {
+            crate::flows_moves::spec_move_gen(&f, 0, p) && #[trigger] spec_cfg_edge(&f, p, q) implies two.contains(q) by {
             let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                 && f.cfg_edge@[i].1 as int == q;
             let k = choose|k: int| 0 <= k < f.moved_at@.len() && (#[trigger] f.moved_at@[k]).0 as int == 0
@@ -618,10 +620,15 @@ pub fn ex_lin_use_not_vacuous() {
             let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                 && f.cfg_edge@[i].1 as int == q;
         }
-        assert(spec_flow_closed(&f, f.moved_at@, 0, two));
+        assert(spec_moved_closed(&f, 0, two));
         assert(!spec_moved(&f, 0, 1));
         assert(!spec_moved(&f, 0, 0));
-        assert forall|s: Set<int>| #[trigger] spec_flow_closed(&f, f.moved_at@, 0, s) implies s.contains(2) by {}
+        assert(f.renews_at@.len() == 0);
+        assert(!spec_has(f.renews_at@, 0, 1));
+        assert(crate::flows_moves::spec_move_gen(&f, 0, 1));
+        assert forall|s: Set<int>| #[trigger] spec_moved_closed(&f, 0, s) implies s.contains(2) by {
+            assert(crate::flows_moves::spec_move_gen(&f, 0, 1) && spec_cfg_edge(&f, 1, 2));
+        }
         assert(spec_moved(&f, 0, 2));
         // `live_linear(x, _)` is `{1}`: node 1 ends `x`.
         let one = Set::<int>::empty().insert(1);
@@ -785,6 +792,7 @@ pub fn ex_held_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: no.clone(),
         has_on_abort: no.clone(),
@@ -917,6 +925,7 @@ fn ex_perform_facts(once: Vec<(usize, usize)>) -> (f: FlowFacts)
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: Vec::new(),
         has_on_abort: Vec::new(),

@@ -230,6 +230,7 @@ fn ex_owner_rows() -> (r: FactRows)
         owner,
         moved_part: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         releases_at: Vec::new(),
         spared_at: Vec::new(),
         resumes_at: Vec::new(),

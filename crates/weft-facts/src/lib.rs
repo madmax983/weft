@@ -455,6 +455,11 @@ pub struct FnFacts {
     /// `rest_linear(V, P)`: node `P` moves a part of `V`, and another part of
     /// `V` can hold a linear value. The rest of `V` is still live.
     pub rest_linear: Vec<(VarId, NodeId)>,
+    /// `renews_at(V, P)`: each run at node `P` of a clause that changes `V`
+    /// moves `V` and then gives `V` a new value, on each path of the clause
+    /// (ADR 0026). `V` is not moved after `P`, and the overwrite at `P` drops
+    /// no live value.
+    pub renews_at: Vec<(VarId, NodeId)>,
     /// `releases_at(P, M)`: node `P` can free the memory at place `M`, as a move
     /// out of its owner does. A `resume` does this for what a clause parameter
     /// points into.
@@ -587,7 +592,7 @@ macro_rules! tables {
         tables!(@rels $f, { $($given: $value,)* },
             cfg_edge, points_into, mutates_at, performs_at, performs_once_at, footprint,
             rebound_at, uses, moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
-            moved_part, rest_linear, releases_at, spared_at, resumes_at, spawned_at,
+            moved_part, rest_linear, renews_at, releases_at, spared_at, resumes_at, spawned_at,
             captures, lends_mut, writes_via, call_arg, may_abort, multi_at, clause_multi,
             body_multi, reads_at, joined_at, task_reads, task_writes, mut_through, kept,
             spawns_in, opaque, declared_mut, shared_root, call_mut, arg_at, param_in,
@@ -874,6 +879,7 @@ impl FnFacts {
         nd(&mut self.owner);
         nd(&mut self.moved_part);
         nd(&mut self.rest_linear);
+        nd(&mut self.renews_at);
         nd(&mut self.releases_at);
         nd(&mut self.may_abort);
         nd(&mut self.multi_at);

@@ -39,6 +39,8 @@
 //   moved_part(M, P)         node P moves the value at place M out of its owner (a partial move).
 //   rest_linear(V, P)        node P moves a part of V, and another part of V can hold a linear
 //                            value: the rest of V is still live.
+//   renews_at(V, P)          each run at node P of a clause that changes V moves V and then
+//                            gives V a new value, on each path of the clause (ADR 0026).
 //   releases_at(P, M)        node P can free the memory at place M, as a move out of its owner
 //                            does: a resume, after the handled body changed a place above what
 //                            a clause parameter points into.
@@ -222,7 +224,9 @@ error(R, P)          :- uses(R, P), invalid(R, P).
 // and use before a value
 // ---------------------------------------------------------------------------
 
-moved(V, Q)          :- moved_at(V, P), cfg_edge(P, Q).
+// A node of `renews_at` moves V and then gives V a new value: V is not moved
+// after the node (ADR 0026). A move before the node still goes through it.
+moved(V, Q)          :- moved_at(V, P), cfg_edge(P, Q), !renews_at(V, P).
 moved(V, Q)          :- moved(V, P), cfg_edge(P, Q), !rebound_at(V, P).
 use_after_move(V, P) :- uses(V, P), moved(V, P).
 
@@ -246,7 +250,9 @@ moved_immovable(V, P) :- moved_at(V, P), immovable(V).
 // (`rest_linear`): the rest is still live, at the move and after it. A value
 // that a node ends with no move (`unwound_at`) is not live across an abort at
 // that node: on the normal path, the clause runs at the node move the value
-// and give the variable an empty value before each abort there.
+// and give the variable an empty value before each abort there. A node of
+// `renews_at` consumes the value that it finds before it gives the new value:
+// its overwrite drops no live value (ADR 0026).
 ends_linear(V, P)     :- moved_at(V, P), !rest_linear(V, P).
 live_linear(V, Q)     :- linear(V), rebound_at(V, P), !empty_at(V, P), cfg_edge(P, Q).
 live_linear(V, Q)     :- linear(V), overwrites(V, P), cfg_edge(P, Q).
@@ -254,7 +260,7 @@ live_linear(V, Q)     :- live_linear(V, P), cfg_edge(P, Q), !ends_linear(V, P), 
 
 unconsumed(V, P)      :- live_linear(V, P), scope_end(V, P).
 overwritten(V, P)     :- live_linear(V, P), rebound_at(V, P).
-overwritten(V, P)     :- live_linear(V, P), overwrites(V, P).
+overwritten(V, P)     :- live_linear(V, P), overwrites(V, P), !renews_at(V, P).
 abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P),
                          !has_on_abort(V), !spared_at(V, P).
 

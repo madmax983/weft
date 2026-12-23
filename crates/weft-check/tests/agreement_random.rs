@@ -151,6 +151,14 @@ fn build(s: &Shape) -> FnFacts {
                 if c % 3 == 0 {
                     f.rest_linear.push((v(a), n(b)));
                 }
+                // A clause run that moves the value and then gives it a new
+                // value (ADR 0026), also with no overwrite.
+                if c % 4 == 1 {
+                    f.renews_at.push((v(a), n(b)));
+                    if c % 8 == 1 {
+                        f.overwrites.push((v(a), n(b)));
+                    }
+                }
             }
             8 => f.scope_end.push((v(a), n(b))),
             9 => f.may_abort.push(n(a)),

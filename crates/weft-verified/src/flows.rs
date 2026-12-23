@@ -89,6 +89,8 @@ pub struct FlowFacts {
     pub unwound_at: Vec<(usize, usize)>,
     /// `rest_linear(V, P)`.
     pub rest_linear: Vec<(usize, usize)>,
+    /// `renews_at(V, P)`.
+    pub renews_at: Vec<(usize, usize)>,
     /// `spared_at(V, P)`.
     pub spared_at: Vec<(usize, usize)>,
     /// `linear(V)`, for each variable.
@@ -165,6 +167,7 @@ pub open spec fn spec_flow_wf(f: &FlowFacts) -> bool {
     &&& spec_pairs_in(f.empty_at@, v, n)
     &&& spec_pairs_in(f.unwound_at@, v, n)
     &&& spec_pairs_in(f.rest_linear@, v, n)
+    &&& spec_pairs_in(f.renews_at@, v, n)
     &&& spec_pairs_in(f.spared_at@, v, n)
     &&& f.linear.len() == v
     &&& f.has_on_abort.len() == v
@@ -608,6 +611,76 @@ pub proof fn lemma_has_push(before: Seq<(usize, usize)>, a: usize, b: usize)
             assert(after[before.len() as int] == (a, b));
         }
     }
+}
+
+/// The pair `(a, b)` is in `r`.
+pub fn pair_in(r: &[(usize, usize)], a: usize, b: usize) -> (res: bool)
+    ensures
+        res == spec_has(r@, a as int, b as int),
+{
+    let mut i: usize = 0;
+    while i < r.len()
+        invariant
+            i <= r@.len(),
+            forall|j: int| 0 <= j < i ==> !((#[trigger] r@[j]).0 == a && r@[j].1 == b),
+        decreases r@.len() - i,
+    {
+        if r[i].0 == a && r[i].1 == b {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The pairs of `a` that are not in `b`, in the order of `a`.
+pub fn minus(a: &[(usize, usize)], b: &[(usize, usize)]) -> (r: Vec<(usize, usize)>)
+    ensures
+        forall|x: int, y: int| #[trigger] spec_has(r@, x, y) == (spec_has(a@, x, y) && !spec_has(b@, x, y)),
+        forall|n: int, m: int| spec_pairs_in(a@, n, m) ==> #[trigger] spec_pairs_in(r@, n, m),
+{
+    let mut r: Vec<(usize, usize)> = Vec::new();
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            forall|x: int, y: int| #[trigger] spec_has(r@, x, y) == (spec_has(a@.subrange(0, i as int), x, y)
+                && !spec_has(b@, x, y)),
+            forall|k: int| 0 <= k < r@.len() ==> exists|j: int| 0 <= j < i && #[trigger] r@[k] == a@[j],
+        decreases a@.len() - i,
+    {
+        let (x, y) = a[i];
+        let ghost before = r@;
+        let ghost pre = a@.subrange(0, i as int);
+        let ghost post = a@.subrange(0, i as int + 1);
+        proof {
+            assert(post == pre.push((x, y)));
+            lemma_has_push(pre, x, y);
+        }
+        if !pair_in(b, x, y) {
+            r.push((x, y));
+            proof {
+                lemma_has_push(before, x, y);
+                assert forall|k: int| 0 <= k < r@.len() implies exists|j: int| 0 <= j < i + 1 && #[trigger] r@[k] == a@[j] by {
+                    if k < before.len() {
+                        assert(r@[k] == before[k]);
+                    } else {
+                        assert(r@[k] == a@[i as int]);
+                    }
+                }
+            };
+        }
+        i += 1;
+    }
+    proof {
+        assert(a@.subrange(0, a@.len() as int) == a@);
+        assert forall|n: int, m: int| spec_pairs_in(a@, n, m) implies #[trigger] spec_pairs_in(r@, n, m) by {
+            assert forall|k: int| 0 <= k < r@.len() implies (#[trigger] r@[k]).0 < n && r@[k].1 < m by {
+                let j = choose|j: int| 0 <= j < a@.len() && r@[k] == a@[j];
+            }
+        }
+    }
+    r
 }
 
 /// Adds the pair `(v, p)` for each node `p` with a set flag in `hit`.

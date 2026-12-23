@@ -464,6 +464,7 @@ pub fn ex_eff_refines_not_vacuous() {
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear,
         has_on_abort,
@@ -511,13 +512,13 @@ pub fn ex_eff_refines_not_vacuous() {
         assert forall|v: int, q: int| !#[trigger] crate::flows_moves::spec_moved(&f, v, q) by {
             let e = Set::<int>::empty();
             assert forall|p: int, q2: int|
-                spec_has(f.moved_at@, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
+                crate::flows_moves::spec_move_gen(&f, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
                 let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
                     && f.cfg_edge@[i].1 as int == q2;
                 let k = choose|k: int| 0 <= k < f.moved_at@.len() && (#[trigger] f.moved_at@[k]).0 as int == v
                     && f.moved_at@[k].1 as int == p;
             }
-            assert(crate::flows_moves::spec_flow_closed(&f, f.moved_at@, v, e));
+            assert(crate::flows_moves::spec_moved_closed(&f, v, e));
         }
         // `x` is live at node 1: node 0 gives it a value.
         assert(f.rebound_at@[0] == (0usize, 0usize));
@@ -616,6 +617,7 @@ fn ex_moves_facts() -> (f: FlowFacts)
         f.once@ == seq![false, true],
         f.multi_at@ == seq![true, false, false],
         f.spared_at@.len() == 0,
+        f.renews_at@.len() == 0,
         f.performs_at@.len() == 0,
         f.resumes_at@.len() == 0,
 {
@@ -655,6 +657,7 @@ fn ex_moves_facts() -> (f: FlowFacts)
         empty_at: Vec::new(),
         unwound_at: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         spared_at: Vec::new(),
         linear: flags.clone(),
         has_on_abort: flags.clone(),
@@ -751,8 +754,11 @@ pub fn ex_eff_moves_not_vacuous() {
         assert(spec_has(f.moved_at@, 0, 1));
         assert(spec_cfg_edge(&f, 1, 2));
         assert(spec_uses(&f, 0, 2));
-        assert forall|s: Set<int>| #[trigger] crate::flows_moves::spec_flow_closed(&f, f.moved_at@, 0, s) implies s.contains(2) by {
-            assert(spec_has(f.moved_at@, 0, 1) && spec_cfg_edge(&f, 1, 2));
+        assert(f.renews_at@.len() == 0);
+        assert(!spec_has(f.renews_at@, 0, 1));
+        assert(crate::flows_moves::spec_move_gen(&f, 0, 1));
+        assert forall|s: Set<int>| #[trigger] crate::flows_moves::spec_moved_closed(&f, 0, s) implies s.contains(2) by {
+            assert(crate::flows_moves::spec_move_gen(&f, 0, 1) && spec_cfg_edge(&f, 1, 2));
         }
         assert(crate::flows_moves::spec_moved(&f, 0, 2));
         assert(crate::flows_moves::spec_use_after_move(&f, 0, 2));
