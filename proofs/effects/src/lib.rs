@@ -24,3 +24,4 @@ pub mod affine;
 pub mod capture;
 pub mod rups;
 pub mod near_ex;
+pub mod mixed;
