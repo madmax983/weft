@@ -5,6 +5,7 @@ the two analyses. `progFragB_sound` gives `ProgFrag`, so `stack_step` holds for 
 stacks of these bodies.
 -/
 import Weft.Safety.Stack
+import Weft.Safety.MultiChain
 
 namespace Weft.Safety
 
@@ -1473,6 +1474,96 @@ theorem rootKindB_sound {d : EffectDecl} {op : OpIdx} {k : VTy} (h : rootKindB d
   unfold RootKind
   cases k <;> simp_all [rootKindB]
 
+/-- The check of `MultiClause`. -/
+def multiClauseB (env : Env) (e : EffectId) (op : OpIdx) (b : BodyId) : Bool :=
+  env.prog.handlers.toList.any fun hd => hd.effect == e && hd.clauses.toList.contains (op, b)
+
+theorem multiClauseB_sound {env : Env} {e : EffectId} {op : OpIdx} {b : BodyId}
+    (h : multiClauseB env e op b = true) : MultiClause env e op b := by
+  simp only [multiClauseB, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
+    List.contains_iff_mem] at h
+  obtain ⟨hd, hm, he, hc⟩ := h
+  obtain ⟨i, hi, e1⟩ := List.getElem_of_mem hm
+  refine ⟨i, hd, ?_, he, hc⟩
+  rw [Array.getElem?_eq_some_iff]
+  exact ⟨by simpa using hi, by simpa using e1⟩
+
+/-- The check that a body has no upvar local. -/
+def noUpB (env : Env) (b : BodyId) : Bool :=
+  match env.prog.bodies[b]? with
+  | some cbb => (List.range cbb.locals.size).all fun l => (upOf cbb l).isNone
+  | none => true
+
+theorem noUpB_sound {env : Env} {b : BodyId} (h : noUpB env b = true) {cbb : Body}
+    (hb : env.prog.bodies[b]? = some cbb) (l : LocalId) : upOf cbb l = none := by
+  simp only [noUpB, hb, List.all_eq_true, List.mem_range] at h
+  by_cases hl : l < cbb.locals.size
+  · simpa using h l hl
+  · unfold upOf
+    rw [Array.getElem?_eq_none (Nat.le_of_not_lt hl)]
+    rfl
+
+/-- The check of `ResumeAll`. -/
+def resumeAllB (env : Env) (tys : Tys) (b : BodyId) (vk : VTy) : Bool :=
+  match env.prog.bodies[b]? with
+  | some cbb => (List.range cbb.blocks.size).all fun kb =>
+      match cbb.blocks[kb]?, (initA cbb)[kb]? with
+      | some blk, some (some i0) => match blk.term.kind with
+        | .Resume _ arg _ _ _ => decide (opKindM tys cbb (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk)
+        | _ => true
+      | _, _ => true
+  | none => true
+
+theorem resumeAllB_sound {env : Env} {tys : Tys} {b : BodyId} {vk : VTy}
+    (h : resumeAllB env tys b vk = true) : ResumeAll env tys (anno env b).2 b vk := by
+  intro cbb kb blk i0 kont arg dest n u hb hblk hi hk
+  simp only [resumeAllB, hb, List.all_eq_true, List.mem_range] at h
+  simp only [anno, hb] at hi
+  have h1 := h kb (Array.getElem?_eq_some_iff.mp hblk).1
+  simp only [hblk, hi, hk, decide_eq_true_eq] at h1
+  exact h1
+
+/-- The check of `MultiOk` (stage MM): the flat set of the program (`flatSet`) is flat,
+each handler with a clause body of the operation has a handled body of the set and clause
+bodies with no upvar local, and each clause body of the operation resumes with values of
+the kind `vk`. -/
+def multiOkB (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) (vk : VTy) : Bool :=
+  let S := flatSet env tys
+  flatClosedB env tys S &&
+    env.prog.handlers.toList.all (fun hd =>
+      !(hd.clauses.toList.any fun p => p.1 == op && multiClauseB env e op p.2) ||
+        (S.contains hd.handled && hd.clauses.toList.all fun p => noUpB env p.2)) &&
+    (List.range env.prog.bodies.size).all fun b => !multiClauseB env e op b || resumeAllB env tys b vk
+
+theorem multiOkB_sound {env : Env} {tys : Tys} {e : EffectId} {op : OpIdx} {vk : VTy}
+    (h : multiOkB env tys e op vk = true) : MultiOk env tys (anno env) e op vk := by
+  simp only [multiOkB, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    List.any_eq_false, List.mem_range] at h
+  obtain ⟨⟨hfc, hhd⟩, hra⟩ := h
+  refine ⟨flatSet env tys, flatClosedB_sound hfc, fun hid hd hh hex => ?_, fun b hb => ?_⟩
+  · have hmem : hd ∈ env.prog.handlers.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hh)
+    rcases hhd hd hmem with h1 | ⟨h1, h2⟩
+    · exfalso
+      obtain ⟨p, hp, hop, hmc⟩ := hex
+      obtain ⟨hid2, hd2, hh2, he2, hc2⟩ := hmc
+      have : multiClauseB env e op p.2 = true := by
+        simp only [multiClauseB, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
+          List.contains_iff_mem]
+        exact ⟨hd2, Array.mem_toList_iff.mpr (Array.mem_of_getElem? hh2), he2, hc2⟩
+      exact h1 p hp ⟨by simp [hop], this⟩
+    · exact ⟨List.contains_iff_mem.mp h1, fun p hp cbb hcb => noUpB_sound (h2 p hp) hcb⟩
+  · by_cases hlt : b < env.prog.bodies.size
+    · rcases hra b hlt with h1 | h1
+      · obtain ⟨hid2, hd2, hh2, he2, hc2⟩ := hb
+        have : multiClauseB env e op b = true := by
+          simp only [multiClauseB, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
+            List.contains_iff_mem]
+          exact ⟨hd2, Array.mem_toList_iff.mpr (Array.mem_of_getElem? hh2), he2, hc2⟩
+        rw [this] at h1; cases h1
+      · exact resumeAllB_sound h1
+    · intro cbb _ _ _ _ _ _ _ _ hcb
+      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)] at hcb; cases hcb
+
 /-- The check of `ProgFrag.perform` for a `perform` of a `once` operation that the
 handlers of the program can take (M9 step B.2): an effect that is not a standard effect,
 `Fail` with abortable bodies, or a standard effect whose root handler gives a value of the
@@ -1484,7 +1575,8 @@ def performUserB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (op : Op
     pd.isEmpty &&
     match kindOf tys bd l, d.ops[op]? with
     | some vk, some od =>
-      !od.multi && (!isStd env e || failRootB env tys bs e d ks || (isStd env e && rootKindB d op vk)) &&
+      ((!od.multi && (!isStd env e || failRootB env tys bs e d ks || (isStd env e && rootKindB d op vk))) ||
+        (od.multi && !isStd env e && multiOkB env tys e op vk)) &&
       env.prog.handlers.toList.all fun hd => hd.effect != e ||
         hd.clauses.toList.all fun p => p.1 != op || performClauseB env tys bs ks vk p.2
     | _, _ => false
@@ -1493,9 +1585,10 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
     {dest : Place} {e : EffectId} {ks : List VTy} {d : EffectDecl}
     (h : performUserB env tys bs bd op dest e ks d = true) :
     ∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-      od.multi = false ∧
+      ((od.multi = false ∧
         (isStd env e = false ∨ FailRoot env tys (· ∈ bs) e d ks ∨
-          (isStd env e = true ∧ RootKind d op vk)) ∧
+          (isStd env e = true ∧ RootKind d op vk))) ∨
+        (od.multi = true ∧ isStd env e = false ∧ MultiOk env tys (anno env) e op vk)) ∧
       ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
         hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
         ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
@@ -1509,11 +1602,12 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
   · rename_i vk od hkl hod
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, Bool.or_eq_true,
       bne_iff_ne, ne_eq] at h
-    obtain ⟨⟨hmul, hstd⟩, hall⟩ := h
-    refine ⟨l, vk, od, rfl, hkl, hod, hmul,
-      (hstd.elim (fun h => h.imp id fun h => .inl (failRootB_sound h))
-        fun h => .inr (.inr ⟨h.1, rootKindB_sound h.2⟩)),
-      fun hid hdl hh he p hp hop => ?_⟩
+    obtain ⟨hk, hall⟩ := h
+    refine ⟨l, vk, od, rfl, hkl, hod, ?_, fun hid hdl hh he p hp hop => ?_⟩
+    · rcases hk with ⟨hmul, hstd⟩ | ⟨⟨hmul, hstd⟩, hmo⟩
+      · exact .inl ⟨hmul, hstd.elim (fun h => h.imp id fun h => .inl (failRootB_sound h))
+          fun h => .inr (.inr ⟨h.1, rootKindB_sound h.2⟩)⟩
+      · exact .inr ⟨hmul, hstd, multiOkB_sound hmo⟩
     have h1 := hall hdl (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hh))
     rcases h1 with h1 | h1
     · exact absurd he h1
@@ -1576,9 +1670,10 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
     ∃ e ks d, CapAt tys bd i cap e ∧
       opsKindM tys bd (i.run (capOps cap)) args.toList = some ks ∧ env.tys.effects[e]? = some d ∧
       ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-        od.multi = false ∧
-        (isStd env e = false ∨ FailRoot env tys (· ∈ bs) e d ks ∨
-          (isStd env e = true ∧ RootKind d op vk)) ∧
+        ((od.multi = false ∧
+          (isStd env e = false ∨ FailRoot env tys (· ∈ bs) e d ks ∨
+            (isStd env e = true ∧ RootKind d op vk))) ∨
+          (od.multi = true ∧ isStd env e = false ∧ MultiOk env tys (anno env) e op vk)) ∧
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧

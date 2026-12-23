@@ -3723,6 +3723,32 @@ receiver local that refers to it. The steps:
    while the clause frame runs, so a copy gets `LentOk`, and the values of its lent
    cells and its receivers come from the facts of `g` (`lend_site`).
 
+#### As built (MM-g2a and MM-f, 2026-12-23)
+
+MM-g2a. Two lists of frames describe the templates. `templRs s` holds the frames of each
+record that is not fresh, with their lent cells. `templFrames s` holds the same frames
+after `stripF`, which removes the lent cells (`cellOf_stripF`: the cells of a stripped
+frame are its own cells). `templFrames` is the footprint of the templates in
+`taskFrames`, so `Others` and `OthersKept` see only own cells of a template. The facts
+that a copy or a drop reads are on the real frames: `TemplRec` (in `TemplFacts` and
+`TemplsOk`), `TemplsP`, `TemplBack`, `TemplEq` and `TemplSub` use `templR` and
+`templRs`. `CopyShape` says that each lent cell of a code frame is the cell of a foreign
+local. So a cell that a copy copies or that a drop can free is an own cell
+(`copyOwn_own`, `mem_dropCells_own`), and the keep lemmas need only own cells
+(`ownedOf_keep`, `TemplRec.keep`). `ParkedF` and `WaitsF` still have `lent = []`, so
+each template has no lent cell yet (`TParked.strip`).
+
+MM-f. `ProgFrag.perform` has a case for a `multi` operation of an effect that is not a
+standard effect. It needs `MultiOk`: each handler with a clause body of the operation
+(`MultiClause`) has a handled body of a flat set and clause bodies with no upvar local,
+and each `resume` of such a clause body gives a value of the kind of the result
+(`ResumeAll`). The `perform` makes a fresh record with the `multi` flag
+(`performState`, `run_perform` with the flag `m`). `stack_perform` gives `FreshMulti`
+for it: `chain_flat` gives the flat frames up to the mark, and the clauses of the mark
+have no binds (`siteBinds_noUp`). The check is `multiOkB` (`multiOkB_sound`) in
+`performUserB`. Yield: 607, the same as before. The `multi` handled bodies of the corpus
+have an upvar `Vec` local and a receiver local, so MM-g2b and MM-g3 are next.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

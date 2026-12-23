@@ -544,3 +544,12 @@ Weft.Safety.stack_resume_multi
 Weft.Safety.chainT_copy
 Weft.Safety.parkedF_copy
 Weft.Safety.deliver_parked
+Weft.Safety.multiClauseB_sound
+Weft.Safety.noUpB_sound
+Weft.Safety.resumeAllB_sound
+Weft.Safety.multiOkB_sound
+Weft.Safety.copyOwn_own
+Weft.Safety.mem_dropCells_own
+Weft.Safety.ownCell_of_shape
+Weft.Safety.TParked.strip
+Weft.Safety.ChainT.lent

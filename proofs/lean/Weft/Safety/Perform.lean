@@ -44,19 +44,19 @@ theorem contFrames_push (t : State) (r : ContRec) (fs : List SFrame) (hst : r.st
   simp [Array.toList_push, List.flatMap_append, freshFr, hst]
 
 /-- A `perform` pushes a fresh record: the templates and the other tasks stay. -/
-theorem templFrames_performState (t : State) (idx : Nat) :
-    templFrames (performState t idx) = templFrames t := by
+theorem templFrames_performState (t : State) (idx : Nat) {m : Bool} :
+    templFrames (performState t idx m) = templFrames t := by
   unfold performState templFrames
   simp [Array.toList_push, List.flatMap_append, templFr]
 
-theorem taskFrames_performState (t : State) (idx : Nat) :
-    taskFrames (performState t idx) = taskFrames t := by
+theorem taskFrames_performState (t : State) (idx : Nat) {m : Bool} :
+    taskFrames (performState t idx m) = taskFrames t := by
   unfold taskFrames
   rw [templFrames_performState]; rfl
 
 /-- A cell after `performState` is a cell before it. -/
-theorem isCell_performState {t : State} {idx : Nat} {a : Addr}
-    (h : IsCell (performState t idx) a) : IsCell t a := by
+theorem isCell_performState {t : State} {idx : Nat} {a : Addr} {m : Bool}
+    (h : IsCell (performState t idx m) a) : IsCell t a := by
   rcases h with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
   · exact .inl ⟨w, List.mem_of_mem_drop hw, l, hl⟩
   · rcases List.mem_append.mp hw with hw | hw
@@ -458,10 +458,11 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     cases hce
     rw [hdR] at hdE; cases hdE
     have hRo : RootOk env tys bd e d op dest := by
-      rcases hcase with ⟨l, vk, -, rfl, hkl, -, -, hs' | hFR | hSR, -⟩ | hFO | hRo
+      rcases hcase with ⟨l, vk, -, rfl, hkl, -, ⟨-, hs' | hFR | hSR⟩ | ⟨-, hs', -⟩, -⟩ | hFO | hRo
       · rw [hstd] at hs'; cases hs'
       · exact absurd hFR.2.1 hnF
       · exact ⟨hstd, hnoh, l, vk, rfl, hkl, hSR.2⟩
+      · rw [hstd] at hs'; cases hs'
       · exact absurd hFO.2.1 hnF
       · exact hRo
     -- The clause frame is before its `resume` (`PreRes`, U5g.7) or it is a clause of
@@ -686,7 +687,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     unfold perform findHandler Safe
     simp only [run_bind, run_get, run_pure, hfh]
     have hcase : isStd env e = false ∨ FailRoot env tys B e d ks := by
-      rcases hbr with ⟨l, vk, -, hdl, hkl, -, -, hstd | hFR | hSR, -⟩ | hF
+      rcases hbr with ⟨l, vk, -, hdl, hkl, -, ⟨-, hstd | hFR | hSR⟩ | ⟨-, hstd, -⟩, -⟩ | hF
       · exact .inl hstd
       · exact .inr hFR
       · -- No handler on the stack takes the operation: the root handler takes it, a step of
@@ -695,6 +696,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact (hnr ⟨f, ws, bd, blk, cap, op, args, ⟨l, #[]⟩, n, u, i0, e, d, hfr, hb, hblk, hst,
           hkd, hi0, hcap, hdE, ⟨hSR.1, l, vk, rfl, hkl, hSR.2⟩, fun g => by
             rw [← hfh, hs2f]; exact findH_code _⟩).elim
+      · exact .inl hstd
       · exact .inr ⟨hF.1, hF.2.1, hF.2.2.2.1, hF.2.2.2.2⟩
     rcases hcase with hstd | ⟨hstd, hn, hadt, hab⟩
     · exact safe_rootOp env e op vs s2 _ d hdE hstd
@@ -714,7 +716,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
   | some t =>
     refine safe_mono _ _ (fun _ s' => (FreshInv env tys B ann s' ∧ Still s s') ∧ OthersStep s s')
       _ ?_ fun _ _ h => ⟨⟨.inl h.1.1, h.1.2⟩, h.2⟩
-    rcases hbr with ⟨l, vk, od, rfl, hkl, hod, hmul, hstd, hcls⟩ | hF
+    rcases hbr with ⟨l, vk, od, rfl, hkl, hod, hmm, hcls⟩ | hF
     rotate_left
     · obtain ⟨idx, cl, outer⟩ := t
       obtain ⟨id', c, hmem, hfi, hget, hfind⟩ := findH_some _ e op f.henv idx cl outer hfh
@@ -746,8 +748,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hbinds : cl.binds = siteBinds cbb g0 := by
       rw [hcm'.2]; simp only [bodyBinds, hok.body]
     have hld := hld0 _ hcm'.1 cbb hok.body
-    have hm : ((env.tys.effects[e]?.bind (·.ops[op]?)).map (·.multi)).getD false = false := by
-      simp [hdE, hod, hmul]
+    have hm : ((env.tys.effects[e]?.bind (·.ops[op]?)).map (·.multi)).getD false = od.multi := by
+      simp [hdE, hod]
     have hdr : s2.frames.drop (Q.length + 1 + 1) = .code g :: fs := by
       rw [hs2f]; simp
     unfold Safe
@@ -778,7 +780,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hWg := hWc cl.body ⟨cl.op, hcm'.1⟩
     obtain ⟨-, -, -, -, -, lg, ng, -, -, -, -, -, -, -, -, hgp, -, -, -, -⟩ := hWg.pos
     -- The entry of the clause frame.
-    generalize hSd : performState s2 (Q.length + 1) = S
+    generalize hSd : performState s2 (Q.length + 1) od.multi = S
     have hSf : S.frames = .code g :: fs := by rw [← hSd, performState, hs2f]; simp
     have hSh : S.heap = s1.heap := by rw [← hSd, ← hs2]; rfl
     have hSk : S.kept = s1.kept := by rw [← hSd, ← hs2]; rfl
@@ -824,7 +826,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hSn : S.nextId = s1.nextId ∧ schedView S = schedView s1 ∧ S.flow = s1.flow := by
       rw [← hSd, ← hs2]; exact ⟨rfl, rfl, rfl⟩
     have hRc : R.conts = s1.conts.push
-        { multi := false, st := .fresh, frames := .code f1 :: (Q ++ [.handle id' c o']) } := by
+        { multi := od.multi, st := .fresh, frames := .code f1 :: (Q ++ [.handle id' c o']) } := by
       rw [hRS.1, ← hSd, ← hs2]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
@@ -980,8 +982,45 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simp only [List.mem_singleton] at hw
             subst hw
             exact .inl ⟨_, hIn _ (List.mem_append_right _ (List.mem_cons_self ..)), y, hy⟩
+    have hFM : od.multi = false ∨
+        FreshMulti env tys ann G.body vk (.code f1 :: (Q ++ [.handle id' c o'])) := by
+      rcases hmm with ⟨h0, -⟩ | ⟨h1, -, S, hS, hHd, hRA⟩
+      · exact .inl h0
+      have hmc : MultiClause env e op cl.body := ⟨hid', hd', hh, heff, hop ▸ hcm'.1⟩
+      have hHd' := hHd hid' hd' hh ⟨(cl.op, cl.body), hcm'.1, hop, hmc⟩
+      -- The frames of the template are flat (`chain_flat`).
+      obtain ⟨hfS, hQS⟩ := chain_flat hS (fun b' h' hmk => by
+          obtain ⟨hid2, hd2, hh2, -, ⟨g2, hcg2, -⟩, -, -, -, -, hhd2, -⟩ := hmk
+          have hcm2 := mem_siteClauses (hcg2 ▸ hcm)
+          rw [← hhd2]
+          exact (hHd hid2 hd2 hh2 ⟨(cl.op, cl.body), hcm2.1, hop, hmc⟩).1)
+        Q.length Q f.body f.henv (Nat.le_refl _) hQu hc
+      obtain ⟨bdS, hbdS, -, -, henvS, -⟩ := hS f.body hfS
+      rw [hb] at hbdS; cases hbdS
+      have hfv : f.views = [] := views_nil_of_env hvw.vals fun l => (henvS l).1
+      refine .inr ⟨⟨e, d, op, od, hdE, hod, h1⟩, ⟨S, hS, fun w hw => ?_⟩,
+        by rw [hGb]; exact hRA cl.body hmc, fun f0' Q' i' c'' o'' he w hw => ?_⟩
+      · rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨f1, rfl, hf1b ▸ hfS, by rw [← hf1]; exact hfv, by rw [← hf1]; exact hfo⟩
+        rcases List.mem_append.mp hw with hw | hw
+        · obtain ⟨cf, rfl, h1, h2, h3⟩ := hQS w hw
+          exact .inl ⟨cf, rfl, h1, h2, h3⟩
+        · rw [List.mem_singleton] at hw
+          subst hw
+          refine .inr ⟨id', c, o', rfl, fun cl' hcl' => ?_⟩
+          have hm' := mem_siteClauses (hcg0 ▸ hcl')
+          rw [hm'.2]
+          unfold bodyBinds
+          cases hcb : env.prog.bodies[cl'.body]? with
+          | none => rfl
+          | some cb' => exact siteBinds_noUp (hHd'.2 _ hm'.1 cb' hcb)
+      · have e2 := (List.cons.inj he).2
+        obtain ⟨e3, -⟩ := List.append_inj' e2 (by simp)
+        subst e3
+        obtain ⟨cf, rfl, -⟩ := hQS w hw
+        exact ⟨cf, rfl⟩
     refine ⟨⟨⟨G, .clause k :: .code g :: fs, cbb, k,
-      (⟨false, .fresh, .code f1 :: (Q ++ [.handle id' c o'])⟩ : ContRec), f1, Q, id', c, o', g, fs, vk,
+      (⟨od.multi, .fresh, .code f1 :: (Q ++ [.handle id' c o'])⟩ : ContRec), f1, Q, id', c, o', g, fs, vk,
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; simp [cFrameL, cFrame],
       viewsOk_nil hGv hok.isEnv, (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by
@@ -991,7 +1030,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact .inl ⟨P, by rw [show G.block = cbb.entry by rw [← hG]; simp [cFrameL, cFrame]]; exact hp,
             by rw [hGb]; exact hpr⟩
         · exact .inr h), ?_,
-      hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl, hcfR, ?_, ?_, ?_,
+      hGh.trans hog, ?_, ?_, rfl, hFM, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7,
       fun _ => .inr E7⟩,
       ?_⟩, hOS⟩

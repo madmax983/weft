@@ -730,23 +730,24 @@ theorem findH_some (frames : List SFrame) (eff : EffectId) (op : OpIdx) :
       exact ⟨id', c, hmem _ h1, h2, h3, h4⟩
 
 /-- The state after a `perform` from state `s` before the frame of the clause: the frames
-from the mark up are continuation `s.conts.size`. -/
-def performState (s : State) (idx : Nat) : State :=
-  { s with conts := s.conts.push { multi := false, st := .fresh, frames := s.frames.take (idx + 1) },
+from the mark up are continuation `s.conts.size`, with the flag `m` of a `multi`
+operation. -/
+def performState (s : State) (idx : Nat) (m : Bool := false) : State :=
+  { s with conts := s.conts.push { multi := m, st := .fresh, frames := s.frames.take (idx + 1) },
            frames := s.frames.drop (idx + 1) }
 
-/-- A `perform` that finds the clause `cl` of a `once` operation, whose body is a clause
-body of `ClauseOk`: the clause frame goes on top of the clause mark. Its lent cells are
-the cells of the frame `g0` that made the clause. -/
+/-- A `perform` that finds the clause `cl` of an operation with the flag `m` (`multi`),
+whose body is a clause body of `ClauseOk`: the clause frame goes on top of the clause
+mark. Its lent cells are the cells of the frame `g0` that made the clause. -/
 theorem run_perform (env : Env) (tys : Tys) (eff : EffectId) (op : OpIdx) (vs : List Val)
     (henv : HEnv) (s : State) (idx : Nat) (cl : Clause) (outer : HEnv) (g : Frame)
-    (fs : List SFrame) (cb : Body) (kl : LocalId) (g0 : Frame)
+    (fs : List SFrame) (cb : Body) (kl : LocalId) (g0 : Frame) {m : Bool}
     (hf : findH s.frames eff op henv = some (idx, cl, outer))
-    (hm : ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false = false)
+    (hm : ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false = m)
     (hbinds : cl.binds = siteBinds cb g0) (hok : ClauseOk env tys cl.body cb kl)
     (hlen : (parsOf cb).length = vs.length) (hdr : s.frames.drop (idx + 1) = .code g :: fs) :
     StateT.run (ExceptT.run (perform env eff op vs henv)) s =
-      (.ok (), clauseStateL (performState s idx) g fs cl.body cb kl outer vs s.conts.size g0) := by
+      (.ok (), clauseStateL (performState s idx m) g fs cl.body cb kl outer vs s.conts.size g0) := by
   obtain ⟨t, ht⟩ := hok.kont
   unfold perform findHandler
   simp only [run_bind, run_get, run_pure, hf, hm, run_modify]
@@ -765,7 +766,7 @@ theorem run_perform (env : Env) (tys : Tys) (eff : EffectId) (op : OpIdx) (vs : 
   rw [hr]
   simp only [run_pure]
   rw [run_setTop _ _ _ ⟨_, rfl⟩]
-  have ha := argCells_frames cb vs (performState s idx)
+  have ha := argCells_frames cb vs (performState s idx m)
     (.clause s.conts.size :: s.frames.drop (idx + 1))
   simp only [performState] at ha
   rw [ha]

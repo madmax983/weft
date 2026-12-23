@@ -248,6 +248,33 @@ def HasMulti (env : Env) : Prop :=
   ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
     d.ops[op]? = some od ∧ od.multi = true
 
+/-- The argument of each `resume` of body `b` has the kind `vk` (stage MM). -/
+def ResumeAll (env : Env) (tys : Tys) (ia : CellAnn) (b : BodyId) (vk : VTy) : Prop :=
+  ∀ (cbb : Body) (kb : BlockId) (blk : Block) (i0 : Cells) (kont : Place) (arg : Operand)
+    (dest : Place) (n : BlockId) (u : Option BlockId), env.prog.bodies[b]? = some cbb →
+    cbb.blocks[kb]? = some blk → ia[kb]? = some (some i0) →
+    blk.term.kind = .Resume kont arg dest n u →
+    opKindM tys cbb (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+
+/-- Body `b` is the clause body of operation `op` of a handler of effect `e` (stage MM). -/
+def MultiClause (env : Env) (e : EffectId) (op : OpIdx) (b : BodyId) : Prop :=
+  ∃ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd ∧ hd.effect = e ∧
+    (op, b) ∈ hd.clauses.toList
+
+/-- The static facts of a `perform` of the `multi` operation `op` of effect `e` (stage MM,
+MM-f): the frames that a handler of `e` takes are flat. Each handler with a clause body
+of `op` of a handler of `e` (`MultiClause`) has a handled body of a flat set `S`, and its
+clause bodies have no upvar local, so its mark has no binds. Each `resume` of a clause
+body of `op` gives a value of the kind `vk` of the result of the `perform`. -/
+def MultiOk (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (e : EffectId)
+    (op : OpIdx) (vk : VTy) : Prop :=
+  ∃ S, FlatClosed env tys S ∧
+    (∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
+      (∃ p ∈ hd.clauses.toList, p.1 = op ∧ MultiClause env e op p.2) → hd.handled ∈ S ∧
+      ∀ p ∈ hd.clauses.toList, ∀ cbb, env.prog.bodies[p.2]? = some cbb → ∀ l, upOf cbb l = none) ∧
+    ∀ b, MultiClause env e op b → ResumeAll env tys (ann b).2 b vk
+
+
 /-- A block of a clause body before its `resume`, in a program with a `multi` operation
 (stage MM): its statements are `Live` or `Dead` of locals that are not the continuation
 local (`RegionStmt`), and it ends with the `resume` or with a call with constant arguments
@@ -504,7 +531,9 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   step D part 3), or a `perform` that the root handler takes (`RootOk`).
   For an effect that is not a standard effect, the result goes to a whole local of a
   shape `vk`. A standard effect can have handlers too, if the root handler gives a value
-  of the shape `vk` (`RootKind`) when no handler on the stack takes the operation. Each clause of a handler of the effect for the operation has a body of `B`
+  of the shape `vk` (`RootKind`) when no handler on the stack takes the operation. A
+  `perform` of a `multi` operation of an effect that is not a standard effect has
+  `MultiOk` (stage MM). Each clause of a handler of the effect for the operation has a body of `B`
   of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
   with a `resume` of an argument of the shape `vk` (`ResumeAt`), or after some blocks with
   forward edges (`ResumeR`). -/
@@ -516,9 +545,10 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) args.toList =
         some ks ∧ env.tys.effects[e]? = some d ∧
       ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-        od.multi = false ∧
+        ((od.multi = false ∧
           (isStd env e = false ∨ FailRoot env tys B e d ks ∨
-            (isStd env e = true ∧ RootKind d op vk)) ∧
+            (isStd env e = true ∧ RootKind d op vk))) ∨
+          (od.multi = true ∧ isStd env e = false ∧ MultiOk env tys ann e op vk)) ∧
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
@@ -909,14 +939,6 @@ def ParkedKind (env : Env) (tys : Tys) (f0 : Frame) (vk : VTy) : Prop :=
     (l0 : LocalId) (n0 : BlockId) (u0 : Option BlockId), env.prog.bodies[f0.body]? = some bd0 ∧
     bd0.blocks[f0.block]? = some blk0 ∧ blk0.term.kind = .Perform cap op args ⟨l0, #[]⟩ n0 u0 ∧
     kindOf tys bd0 l0 = some vk
-
-/-- The argument of each `resume` of body `b` has the kind `vk` (stage MM). -/
-def ResumeAll (env : Env) (tys : Tys) (ia : CellAnn) (b : BodyId) (vk : VTy) : Prop :=
-  ∀ (cbb : Body) (kb : BlockId) (blk : Block) (i0 : Cells) (kont : Place) (arg : Operand)
-    (dest : Place) (n : BlockId) (u : Option BlockId), env.prog.bodies[b]? = some cbb →
-    cbb.blocks[kb]? = some blk → ia[kb]? = some (some i0) →
-    blk.term.kind = .Resume kont arg dest n u →
-    opKindM tys cbb (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
 
 /-- The facts of the template of the record of a clause frame of body `b` with the outer
 handlers `h` (stage MM): the frames of a `perform`, a `handle` mark with the outer
