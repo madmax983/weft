@@ -1,0 +1,93 @@
+// A local handler of an effect with a `multi` operation and a `once`
+// operation, whose handled body performs the `multi` operation itself (not
+// through a call). The clause of `pick` resumes two times: each resume runs
+// the rest of the handled body again, and a perform of `stop` there ends
+// the `handle` (its clause does not resume). The abort of that later run
+// goes to the `handle`, so it does not unwind `t`, a value before the
+// `handle`: the local handler spares it. A value with no `on abort` is then
+// clean too. An abort past the function in the handled body or in a clause
+// unwinds `t`: a value with no `on abort` is an error there (W0602).
+effect Mix { multi fn pick() -> bool, fn stop() }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+linear struct Raw { id: u64 }
+fn raw(n: u64) -> Raw { Raw { id: n } }
+fn eat_raw(o: Option<Raw>) { match o { Some(x) => { let Raw(i) = x }, None => () } }
+fn fail_if(c: bool) / fail { if c { fail("x") } }
+
+// Clean: the handled body performs `pick` on one branch and `stop` on the
+// other.
+fn branch(c: bool) {
+    let t = Some(begin(1))
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { if c { if pick() { print(2) } } else { stop() } }
+    eat(t)
+}
+
+// Clean: a run of the rest after `pick` performs `stop`.
+fn after(c: bool) {
+    let t = Some(raw(1))
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { if pick() { stop() } }
+    eat_raw(t)
+}
+
+// Clean: no perform of `stop`. No abort comes to the `handle`.
+fn only_pick() {
+    let t = Some(raw(1))
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { if pick() { print(2) } }
+    eat_raw(t)
+}
+
+// Clean: the clause of `stop` fails past the function in a run of the
+// rest after `pick`. The abort unwinds `t`, and `t` has `on abort`.
+fn stop_fails_kept(c: bool) / fail {
+    let t = Some(begin(1))
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn stop() { fail_if(c) }
+    } in { if pick() { stop() } }
+    eat(t)
+}
+
+// Bad: a run of the rest after `pick` can fail past the function. The abort
+// unwinds `t`, which has no `on abort`.
+fn fails_after(c: bool) / fail {
+    let t = Some(raw(1))
+    handle Mix {   //~ W0602
+        fn pick() { resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { if pick() { fail_if(c) } }
+    eat_raw(t)
+}
+
+// Bad: the clause of `stop` fails past the function, in a run of the rest
+// after `pick`.
+fn stop_fails(c: bool) / fail {
+    let t = Some(raw(1))
+    handle Mix {   //~ W0602
+        fn pick() { resume(true); resume(false) }
+        fn stop() { fail_if(c) }
+    } in { if pick() { stop() } }
+    eat_raw(t)
+}
+
+fn main() {
+    branch(true)
+    branch(false)
+    after(true)
+    only_pick()
+    handle Fail { fn fail(m) { print(m) } } in { stop_fails_kept(true) }
+    handle Fail { fn fail(m) { print(m) } } in { fails_after(true) }
+    handle Fail { fn fail(m) { print(m) } } in { stop_fails(true) }
+}
