@@ -30,6 +30,28 @@ def DisjR (x y : SFrame) : Prop :=
 theorem DisjR.disj {x y : SFrame} (h : DisjR x y) : Disj x y :=
   fun l₁ l₂ a h₁ h₂ => h l₁ l₂ a (ownCell_cellOf h₁) h₂
 
+
+/-- Pairwise disjoint frames stay pairwise disjoint when the first two frames move after
+the frames `L`, if each frame of `L` has no own cell in common with them (stage N). -/
+theorem pairwise_disj_move {a a' b : SFrame} {L M : List SFrame}
+    (hd : List.Pairwise Disj (a :: b :: (L ++ M))) (ha : ∀ w, Disj a w → Disj a' w)
+    (hxa : ∀ x ∈ L, Disj x a') (hxb : ∀ x ∈ L, Disj x b) :
+    List.Pairwise Disj (L ++ a' :: b :: M) := by
+  obtain ⟨hda, hd1⟩ := List.pairwise_cons.mp hd
+  obtain ⟨hdb, hLM⟩ := List.pairwise_cons.mp hd1
+  obtain ⟨hL, hM, hX⟩ := List.pairwise_append.mp hLM
+  refine List.pairwise_append.mpr ⟨hL, ?_, fun x hx y hy => ?_⟩
+  · refine List.pairwise_cons.mpr ⟨fun w hw => ?_, List.pairwise_cons.mpr
+      ⟨fun w hw => hdb w (List.mem_append_right _ hw), hM⟩⟩
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact ha _ (hda _ List.mem_cons_self)
+    · exact ha w (hda w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
+  · rcases List.mem_cons.mp hy with rfl | hy
+    · exact hxa x hx
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact hxb x hx
+    · exact hX x hx y hy
+
 /-- A call of the native function `Vec.new` whose result goes to a whole `Vec` local
 (M6 part 4). -/
 def NewCall (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (args : Array Operand)
@@ -189,6 +211,11 @@ that the machine runs by its meaning. -/
 def IsTimeoutFn (d : FnDecl) : Prop :=
   d.body = none ∧ d.intrinsic = some .WithTimeout
 
+/-- The program has no `with_timeout` function, so no timeout mark is ever made
+(stage N). -/
+def NoTmFn (env : Env) : Prop :=
+  ∀ (fn : FnId) (d : FnDecl), env.prog.fns[fn]? = some d → ¬ IsTimeoutFn d
+
 /-- Frame `g` is at a block that ends with a call of `with_timeout` (M10, U5). -/
 def AtTimeout (env : Env) (g : Frame) : Prop :=
   ∃ bd blk fn ty d args dest caps n u, env.prog.bodies[g.body]? = some bd ∧
@@ -290,6 +317,18 @@ def KStrict (tys : Tys) (bd : Body) (blk : Block) : Prop :=
 def NoSleepT (env : Env) (bd : Body) : Prop :=
   ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → ¬ SleepT env blk.term.kind
 
+/-- A terminator of the pre region of a `NestBody` body that is not a `resume`: a `Goto`,
+a `Return`, or a `perform` of an effect that is not a standard effect. The arguments of
+the `perform` do not move the continuation local, and its result does not go to the
+continuation local (stage N). -/
+def NestTerm (env : Env) (bd : Body) : TermKind → Prop
+  | .Goto _ => True
+  | .Return => True
+  | .Perform cap _ args dest _ _ => ∃ e, capE env.tys bd cap = some e ∧ isStd env e = false ∧
+    (∀ o ∈ args.toList, ∀ p, o = .Move p → ∀ kl t, bd.kont = some (kl, t) → p.local ≠ kl) ∧
+    ∀ kl t, bd.kont = some (kl, t) → dest.local ≠ kl
+  | _ => False
+
 /-- A clause body that runs while a fresh record is nested (stage N): it has a `resume`
 that is not in a cleanup block, and calls no `sleep`. Its pre region (`preRegion`) holds
 its entry block, has only `RegionStmt` statements, and holds the next blocks of each of
@@ -303,7 +342,7 @@ def NestBody (env : Env) (tys : Tys) (bd : Body) : Prop :=
   ∀ (b : BlockId) (blk : Block), b ∈ preRegion bd → bd.blocks[b]? = some blk →
     (∀ (j : Nat) (hj : j < blk.stmts.size), RegionStmt tys bd blk.stmts[j].kind) ∧
     ((∀ ko arg dest n u, blk.term.kind ≠ .Resume ko arg dest n u) →
-      ∀ m ∈ blk.term.kind.normalSuccs, m ∈ preRegion bd)
+      (∀ m ∈ blk.term.kind.normalSuccs, m ∈ preRegion bd) ∧ NestTerm env bd blk.term.kind)
 
 /-- The clause bodies of operation `op` of effect `e` can run while a fresh continuation
 is in the frames of another one (stage N). The effect is not a standard effect and the
@@ -319,16 +358,18 @@ def NestOp (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) : Prop :=
 
 /-- Block `b` of a clause body `bd` ends with a `perform` of an operation of `NestOp`,
 and goes on at a block `n` after it in `P` (stage N). The `perform` makes a fresh
-continuation whose frames hold the clause frame and its fresh clause mark. -/
+continuation whose frames hold the clause frame and its fresh clause mark. The program
+has no `multi` operation. -/
 def NestFwd (env : Env) (tys : Tys) (bd : Body) (P : BlockId → Prop) (b : BlockId)
     (k : TermKind) : Prop :=
   ∃ cap op args dest n u, k = .Perform cap op args dest n u ∧ b < n ∧ P n ∧
-    ∀ e, capE env.tys bd cap = some e → NestOp env tys e op
+    (∀ e, capE env.tys bd cap = some e → NestOp env tys e op) ∧ ¬ HasMulti env ∧ NoTmFn env
 
 /-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
 with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
 block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next
-blocks come after it and are in `P`, or with a call of `sleep` (`SleepPre`). A step on a
+blocks come after it and are in `P`, with a call of `sleep` (`SleepPre`), or with a
+`perform` that an outer user handler takes (`NestFwd`, stage N). A step on a
 forward edge does not end the quantum, so the continuation stays fresh in the running
 task. A `sleep` blocks the task with its continuation fresh. In a program with a `multi`
 operation, each block of `P` is `KStrict` (stage MM). -/
@@ -342,7 +383,7 @@ def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : Bl
           ∀ q ∈ arms.toList, b < q.2 ∧ P q.2) ∨
        (RootFwd env bd b blk.term.kind ∧
           ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n) ∨
-       SleepPre env tys bd ia P b blk))) ∧
+       SleepPre env tys bd ia P b blk ∨ NestFwd env tys bd P b blk.term.kind))) ∧
     (HasMulti env → ∀ b blk, P b → bd.blocks[b]? = some blk → KStrict tys bd blk)
 
 /-- A clause body `bd` resumes its continuation after some blocks with forward edges
@@ -2123,7 +2164,7 @@ def NestW (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
       (bd : Body),
       F = .code f1 :: .clause j :: Q1 ∧ s.conts[j]? = some r ∧ r.st = .fresh ∧
       r.multi = false ∧ r.frames = .code f0 :: (Q0 ++ [.handle i c o]) ∧ N = N' ++ r.frames ∧
-      ids = j :: ids' ∧ j ∉ ids' ∧ NestW env tys B ann n s r.frames N' ids' (Q1 ++ below) ∧
+      ids = j :: ids' ∧ (∀ x ∈ ids', x < j) ∧ NestW env tys B ann n s r.frames N' ids' (Q1 ++ below) ∧
       env.prog.bodies[f1.body]? = some bd ∧
       (∃ P, P (pendNext f1) ∧ PreRes env tys bd (ann f1.body).2 vk P) ∧
       List.Pairwise Disj (.code f1 :: .clause j :: (N' ++ r.frames ++ Q1 ++ below)) ∧
@@ -2132,7 +2173,9 @@ def NestW (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
       ChainF env tys B ann s f0.body f0.henv (Q0 ++ .handle i c o :: (Q1 ++ below)) ∧
       (∃ cl ∈ c, cl.body = f1.body) ∧ (∀ w ∈ Q0, isUnwind w = false) ∧
       Q0.head? ≠ some (.clause j) ∧
-      (N' ≠ [] → KontCell bd s f1 j ∧ NestBody env tys bd ∧ f1.block ∈ preRegion bd)
+      (N' ≠ [] → KontCell bd s f1 j ∧ NestBody env tys bd ∧ f1.block ∈ preRegion bd) ∧
+      f1.block < pendNext f1 ∧
+      ∀ x, Q0.head? = some (.clause x) → x ∈ ids' ∨ ∃ r', s.conts[x]? = some r' ∧ r'.st ≠ .fresh
 
 /-- The stack while a clause runs with a fresh continuation (M9 step B.2). The top
 frame `f` is the frame of the clause, at a block of its body before the `resume`
@@ -2145,8 +2188,9 @@ above `g`, because a parked frame can have lent cells of `g` or of a frame below
 The clause is a clause of the mark. At the entry block 0, after `Live` statements only,
 the cell of the continuation local holds `k` (`KontCell`). The other fresh records
 (stage N) are nested in the frames of `k` (`NestW`, their frames `N` and ids `ids`);
-each other record is `Settled`. The mark of `k` is in no other frame list. With nested
-records, the clause body is a body of `NestOp` and keeps its continuation local. -/
+each other record is `Settled`. The ids of the nested records are smaller than `k`.
+The mark of `k` is in no other frame list. With nested records, the clause body is a
+body of `NestOp` and keeps its continuation local. -/
 def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ (f : Frame) (ws : List SFrame) (bd : Body) (k : Nat) (r : ContRec) (f0 : Frame)
@@ -2173,10 +2217,9 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
     (LivePre bd f → KontCell bd s f k) ∧ (HasMulti env → RetT env bd ∨ KontCell bd s f k) ∧
     NestW env tys B ann n s r.frames N ids (.code g :: fs) ∧
-    Q.head? ≠ some (.clause k) ∧ k ∉ ids ∧
-    (N ≠ [] → KontCell bd s f k ∧ NestBody env tys bd ∧ f.block ∈ preRegion bd) ∧
-    -- Interim (stage N2): no nested records yet. N3 and N4 remove this conjunct.
-    N = []
+    Q.head? ≠ some (.clause k) ∧ (∀ j ∈ ids, j < k) ∧
+    (N ≠ [] → KontCell bd s f k ∧ NestBody env tys bd ∧ f.block ∈ preRegion bd ∧
+      ¬ HasMulti env ∧ NoTmFn env)
 
 /-- A frame that waits keeps its invariant in a new state where its cells and the
 cells of the frames below it have the same contents. -/
@@ -3027,6 +3070,17 @@ theorem onAbBase_mem {env : Env} {tys : Tys} {B : BodyId → Prop}
       | exact .inr (.inl ⟨_, _, _, rfl⟩)
       | exact .inr (.inr (.inl ⟨_, rfl⟩))
       | exact .inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
+
+/-- The record of the clause mark at the head of a chain is not fresh (stage N). -/
+theorem chain_clause_nf {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} {he : HEnv} {j : Nat}
+    {rest : List SFrame} (h : Chain env tys B ann s b he (.clause j :: rest)) :
+    ∃ r, s.conts[j]? = some r ∧ r.st ≠ .fresh := by
+  rcases rest with _ | ⟨w, fs⟩
+  · simp [Chain] at h
+  cases w <;> first
+    | (obtain ⟨-, ⟨r, hr, hst, -⟩, -⟩ := h; exact ⟨r, hr, hst⟩)
+    | (simp [Chain] at h; done)
 
 /-- The mark at the top of a `Chain` names a record (stage N). -/
 theorem chain_clause_rec {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -3995,6 +4049,31 @@ theorem ChainF.chain {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact h
   · exact (hnf k _ rfl hf).elim
 
+/-- The clauses of a mark below the frames `Q` of `ChainF` are clauses of a handler of the
+program (stage N). -/
+theorem chainF_clauseBody {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} {h : HEnv} {Q : List SFrame}
+    {i : Nat} {c : List Clause} {o : HEnv} {g : Frame} {fs : List SFrame}
+    (hc : ChainF env tys B ann s b h (Q ++ .handle i c o :: .code g :: fs))
+    (hQu : ∀ w ∈ Q, isUnwind w = false) : ∀ cl ∈ c, ClauseBody env cl.body := by
+  have hM : ∀ (Q' : List SFrame) (b' : BodyId) (h' : HEnv), (∀ w ∈ Q', isUnwind w = false) →
+      Chain env tys B ann s b' h' (Q' ++ .handle i c o :: .code g :: fs) →
+      ∀ cl ∈ c, ClauseBody env cl.body := by
+    intro Q' b' h' hu hch cl hcl
+    obtain ⟨-, -, hid, hd, hh, -, ⟨g0, hcg0, -⟩, -⟩ :=
+      chain_markAt Q'.length Q' b' h' (Nat.le_refl _) hu hch
+    exact ⟨hid, hd, hh, cl.op, (mem_siteClauses (hcg0 ▸ hcl)).1⟩
+  rcases hc with hc | ⟨j, g2, fs2, he, -, -, -, hc2, -⟩
+  · exact hM Q b h hQu hc
+  match Q, he with
+  | [], he => cases (List.cons.inj he).1
+  | [_], he => cases (List.cons.inj (List.cons.inj he).2).1
+  | w :: w2 :: Q3, he =>
+    have e2 := (List.cons.inj (List.cons.inj he).2)
+    cases e2.1
+    rw [← e2.2] at hc2
+    exact hM Q3 _ _ (fun x hx => hQu x (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx))) hc2
+
 /-- `rootFits_re` for `ChainF` (stage N). -/
 theorem ChainF.rootFits_re {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {g : Frame} {ws : List SFrame}
@@ -4024,7 +4103,8 @@ theorem ChainF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hct : s.conts.size ≤ s'.conts.size) (hnid : s.nextId ≤ s'.nextId)
     (hcs : ∀ j h, ClauseDone s j h → ClauseDone s' j h) (hsco : ScopesKeep s s')
     (hrf : RootFits s (botBody b ws) → RootFits s' (botBody b ws))
-    (hsz : s.sims.size ≤ s'.sims.size) (hfk : ∀ k, FreshK s k → FreshK s' k) :
+    (hsz : s.sims.size ≤ s'.sims.size)
+    (hfk : ∀ k rest, ws = .clause k :: rest → FreshK s k → FreshK s' k) :
     ChainF env tys B ann s' b he ws := by
   rcases h with h | ⟨k, g, fs, rfl, hw, hf, hhe, hc, hcb⟩
   · exact .inl (chain_keep ws b he h hh hkc hks hown hsub hlk hct hnid hcs hsco hrf hsz)
@@ -4033,7 +4113,7 @@ theorem ChainF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hw', -, hc'⟩ := chain_keep (.code g :: fs) b he ⟨hw, hhe, hc⟩
     (fun w hw => hh w (hm w hw)) hkc hks hown (fun w hw => hsub w (hm w hw))
     (fun w hw => hlk w (hm w hw)) hct hnid hcs hsco hrf hsz
-  exact .inr ⟨k, g, fs, rfl, hw', hfk k hf, hhe, hc', hcb⟩
+  exact .inr ⟨k, g, fs, rfl, hw', hfk k _ rfl hf, hhe, hc', hcb⟩
 
 /-- The parts of `FreshInv` below the clause frame keep their invariants in a new state
 where the cells of these frames keep their values (M9 step B.2). -/
@@ -4094,7 +4174,7 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun _ _ h => h.keep hcs) hsco (hcq.rootFits_re (hrt.imp id fun e => by
         rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
           (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))
-      hsz fun _ h => h.keep hcs⟩
+      hsz fun _ _ _ h => h.keep hcs⟩
   · rcases hr3 with e | ⟨hne, -⟩
     · rw [e, hrst]
     · exact absurd hrst hne
@@ -4158,6 +4238,39 @@ theorem head_of_handle {Q L rest : List SFrame} {i j : Nat} {c : List Clause} {o
   | nil => simp at h
   | cons w Q => simp only [List.cons_append, List.cons.injEq] at h; rw [h.1]; rfl
 
+/-- Each nested record of `NestW` is fresh and not `multi` (stage N). -/
+theorem NestW.multi {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} : (n : Nat) → {F N : List SFrame} →
+    {ids : List Nat} → {below : List SFrame} → NestW env tys B ann n s F N ids below →
+    ∀ j ∈ ids, ∀ r, s.conts[j]? = some r → r.multi = false ∧ r.st = .fresh
+  | 0, _, _, _, _, ⟨_, hids⟩ => by subst hids; intro j hj; cases hj
+  | n + 1, _, _, _, _, h => by
+    rcases h with ⟨-, hids⟩ | ⟨f1, j, Q1, r, f0, Q0, i, c, o, N', ids', vk, bd, -, hk, hst, hm, -, -,
+        hids, -, hW, -⟩
+    · subst hids; intro j hj; cases hj
+    intro j' hj' r' hr'
+    rw [hids] at hj'
+    rcases List.mem_cons.mp hj' with rfl | hj'
+    · rw [hk] at hr'; cases hr'; exact ⟨hm, hst⟩
+    · exact NestW.multi n hW j' hj' r' hr'
+
+
+/-- The ids of nested records are records of the state (stage N). -/
+theorem NestW.lt_size {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} : (n : Nat) → {F N : List SFrame} →
+    {ids : List Nat} → {below : List SFrame} → NestW env tys B ann n s F N ids below →
+    ∀ j ∈ ids, j < s.conts.size
+  | 0, _, _, _, _, ⟨_, hids⟩ => by subst hids; intro j hj; cases hj
+  | n + 1, _, _, _, _, h => by
+    rcases h with ⟨-, hids⟩ | ⟨f1, j, Q1, r, f0, Q0, i, c, o, N', ids', vk, bd, -, hk, -, -, -, -,
+        hids, -, hW, -⟩
+    · subst hids; intro j hj; cases hj
+    intro j' hj'
+    rw [hids] at hj'
+    rcases List.mem_cons.mp hj' with rfl | hj'
+    · exact lt_of_getElem? hk
+    · exact NestW.lt_size n hW j' hj'
+
 /-- With no nested frames, `NestW` has no nested records (stage N). -/
 theorem NestW.nil {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} {n : Nat} {F : List SFrame} {ids : List Nat} {below : List SFrame}
@@ -4206,13 +4319,51 @@ def FreshInvO (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     (LivePre bd f → KontCell bd s f k) ∧ (HasMulti env → RetT env bd ∨ KontCell bd s f k) ∧
     Q.head? ≠ some (.clause k)
 
-/-- In stage N2, `FreshInv` has no nested records, so it gives `FreshInvO`. -/
-theorem FreshInv.toO {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s) :
+/-- A block of `PreRes` does not end with `Return`. -/
+theorem preRes_not_return {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {vk : VTy}
+    {P : BlockId → Prop} {b : BlockId} {blk : Block} (h : PreRes env tys bd ia vk P) (hb : P b)
+    (hblk : bd.blocks[b]? = some blk) (hkR : blk.term.kind = .Return) : False := by
+  rcases h.1 b blk hb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+    ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, hk', -⟩ | ⟨_, _, _, _, _, _, hk', -⟩⟩
+  · rw [hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
+  all_goals (rw [hkR] at hk'; cases hk')
+
+/-- A `NestBody` body has a `resume` that is not in a cleanup block, so it is not
+`RetT`. -/
+theorem NestBody.not_retT {env : Env} {tys : Tys} {bd : Body} (h : NestBody env tys bd)
+    (hr : RetT env bd) : False := by
+  obtain ⟨⟨b, blk, ko, arg, dest, n, u, hblk, hcl, hk⟩, -⟩ := h
+  rcases hr.1 b blk hblk hcl with e | ⟨⟨_, _, _, _, _, _, _, _, e, -⟩, -⟩ <;> rw [hk] at e <;>
+    cases e
+
+/-- The records of the stack are nested (stage N): the frames of the fresh records are
+not only the frames of the record of the top clause mark. -/
+def Nested (s : State) : Prop :=
+  ∃ (f : Frame) (k : Nat) (ws : List SFrame) (r : ContRec), s.frames = .code f :: .clause k :: ws ∧
+    s.conts[k]? = some r ∧ contFrames s ≠ r.frames
+
+/-- `FreshInv` with no nested records gives `FreshInvO` (`hN`: no record is nested). -/
+theorem FreshInv.toO_of {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s)
+    (hN : ∀ (f : Frame) (bd : Body) (k : Nat) (r : ContRec) (ws : List SFrame) (N : List SFrame)
+      (vk : VTy) (P : BlockId → Prop),
+      s.frames = .code f :: .clause k :: ws → env.prog.bodies[f.body]? = some bd →
+      s.conts[k]? = some r → contFrames s = N ++ r.frames → N ≠ [] → NestBody env tys bd →
+      ¬ HasMulti env → P f.block → PreRes env tys bd (ann f.body).2 vk P → False) :
     FreshInvO env tys B ann s := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, N, ids, n, hfr, hws, hB, hb, hat, hch, hvw,
     hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc,
-    hmr, hNW, hnk, -, -, hN0⟩ := h
+    hmr, hNW, hnk, -, hnb⟩ := h
+  have hN0 : N = [] := by
+    cases hN' : N with
+    | nil => rfl
+    | cons w N' =>
+      have hne : N ≠ [] := by rw [hN']; exact List.cons_ne_nil _ _
+      obtain ⟨-, hnb', -, hnm, -⟩ := hnb hne
+      rcases hra with ⟨P, hPb, hPre⟩ | hRA
+      · exact (hN f bd k r _ N vk P (by rw [hfr, hws]) hb hk hcf hne hnb' hnm hPb hPre).elim
+      · exact (hnb'.not_retT hRA.1).elim
   subst hN0
   rw [List.nil_append] at hcf
   have hids := hNW.nil
@@ -4221,6 +4372,54 @@ theorem FreshInv.toO {env : Env} {tys : Tys} {B : BodyId → Prop}
     hfo, hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, fun j r' hj => hoth j r' hj
     List.not_mem_nil, hpk, hcq.chain fun j rest e hf => freshK_settled hoth (fun e' => hnk (by
       rw [← e']; exact head_of_handle e)) List.not_mem_nil hf, hcl0, hQu, hkc, hmr, hnk⟩
+
+/-- `FreshInv.toO_of` when the top body is not a `NestBody` body of a program with no
+`multi` operation. -/
+theorem FreshInv.toO {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s)
+    (hx : ∀ f ws bd, s.frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
+      NestBody env tys bd → ¬ HasMulti env → False) :
+    FreshInvO env tys B ann s :=
+  h.toO_of fun f bd _ _ _ _ _ _ hfr hb _ _ _ hnb hnm _ _ => hx f _ bd hfr hb hnb hnm
+
+/-- `FreshInv.toO_of` when the top frame is at a `Return` (a clause returns while its
+continuation is fresh only in `RetAbort`). -/
+theorem FreshInv.toO_ret {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s)
+    (hR : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
+    FreshInvO env tys B ann s :=
+  h.toO_of fun f bd _ _ _ _ _ _ hfr hb _ _ _ _ _ hPb hPre => hR fun f' ws' hfr' bd' blk hb' hblk e => by
+    rw [hfr] at hfr'
+    have e1 := (List.cons.inj hfr').1
+    injection e1 with e1
+    subst e1
+    rw [hb] at hb'; cases hb'
+    exact preRes_not_return hPre hPb hblk e
+
+/-- `FreshInv.toO` at a call of `sleep`: a `NestBody` body calls no `sleep`. -/
+theorem FreshInv.toO_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s)
+    (hsl : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+      bd.blocks[f.block]? = some blk ∧ SleepT env blk.term.kind) : FreshInvO env tys B ann s :=
+  h.toO fun f ws bd hfr hb hnb _ => by
+    obtain ⟨f', ws', bd', blk, hfr', hb', hblk, hsT⟩ := hsl
+    rw [hfr] at hfr'
+    have e1 := (List.cons.inj hfr').1
+    injection e1 with e1
+    subst e1
+    rw [hb] at hb'; cases hb'
+    exact hnb.2.1 _ blk hblk hsT
+
+/-- `FreshInv.toO_of` when no record is nested (`Nested`). -/
+theorem FreshInv.toO' {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s)
+    (hx : ¬ Nested s) : FreshInvO env tys B ann s :=
+  h.toO_of fun f _ k r ws N _ _ hfr _ hk hcf hne _ _ _ _ => hx ⟨f, k, ws, r, hfr, hk, fun e => hne (by
+    rw [e] at hcf
+    have := congrArg List.length hcf
+    simp only [List.length_append] at this
+    exact List.eq_nil_of_length_eq_zero (by omega))⟩
 
 /-- `FreshInvO` gives `FreshInv` with no nested records. -/
 theorem FreshInvO.toN {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -4232,7 +4431,7 @@ theorem FreshInvO.toN {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, [], [], 0, hfr, hws, hB, hb, hat, hch, hvw,
     hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, by rw [List.nil_append]; exact hcf,
     fun j r' hj _ => hoth j r' hj, hpk, .inl hcq, hcl0, hQu, hkc, hmr, ⟨rfl, rfl⟩, hnk,
-    List.not_mem_nil, fun h => absurd rfl h, rfl⟩
+    fun _ h => absurd h List.not_mem_nil, fun h => absurd rfl h⟩
 
 /-- The cells of the frames of the nested records of `NestW` are addresses of the heap
 (stage N). -/
@@ -4260,9 +4459,9 @@ theorem NestW.lt {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId →
         exact List.mem_append_right _ List.mem_cons_self
 
 /-- `NestW` holds in a new state where the cells of the frames of the nested records,
-of `F` and of the frames below keep their values, and the records are the same
-(stage N). -/
-theorem NestW.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+of `F` and of the frames below keep their values, and the records that are not fresh and
+the nested records are the same (stage N). -/
+theorem NestW.keepOn {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} : (n : Nat) → {F N : List SFrame} →
     {ids : List Nat} → {below : List SFrame} →
     NestW env tys B ann n s F N ids below →
@@ -4274,16 +4473,17 @@ theorem NestW.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsub : ∀ w ∈ N ++ F ++ below, w ∈ s'.frames ∨ w ∈ contFrames s') →
     (hlk : ∀ w ∈ N ++ F ++ below, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       LinKeepAt s s' a) →
-    (hcs : ContsSame s s') → (hnid : s.nextId ≤ s'.nextId) → (hsco : ScopesKeep s s') →
+    (hcs : ContsGrowOn s s' ids) → (hnid : s.nextId ≤ s'.nextId) → (hsco : ScopesKeep s s') →
     (hrt : RootOf s' = RootOf s ∨ ∀ A, RootOf s' = lastBody (A ++ below)) →
     (hsz : s.sims.size ≤ s'.sims.size) →
     NestW env tys B ann n s' F N ids below
   | 0, _, _, _, _, h, _, _, _, _, _, _, _, _, _, _, _ => h
   | n + 1, F, N, ids, below, h, hh, hkc, hks, hown, hsub, hlk, hcs, hnid, hsco, hrt, hsz => by
     rcases h with h | ⟨f1, j, Q1, r, f0, Q0, i, c, o, N', ids', vk, bd, hF, hk, hst, hm, hrf, hN,
-        hids, hjn, hW, hb, hpre, hd, hpk, hid, hcq, hcl, hQu, hnk, hkn⟩
+        hids, hjn, hW, hb, hpre, hd, hpk, hid, hcq, hcl, hQu, hnk, hkn, hlt1, hhd⟩
     · exact .inl h
-    obtain ⟨r', hk', hr1, hr2, hr3⟩ := hcs.2.1 j r hk
+    have hjI : j ∈ ids := by rw [hids]; exact List.mem_cons_self
+    obtain ⟨r', hk', hr1, hr2, hr3⟩ := hcs.2 j r hk (.inr hjI)
     have hst' : r'.st = .fresh := by
       rcases hr3 with e | ⟨hne, -⟩
       · rw [e, hst]
@@ -4309,9 +4509,23 @@ theorem NestW.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       rcases List.mem_cons.mp hw with rfl | hw
       · exact hN0 _ (by rw [hrf]; simp)
       · exact hQ1 w hw
-    have hct : s.conts.size ≤ s'.conts.size := Nat.le_of_eq hcs.1.symm
+    have hct : s.conts.size ≤ s'.conts.size := hcs.1
     have hfk : ∀ j' rest, Q0 ++ .handle i c o :: (Q1 ++ below) = .clause j' :: rest →
-        FreshK s j' → FreshK s' j' := fun _ _ _ h => h.keep hcs
+        FreshK s j' → FreshK s' j' := fun j' _ e h => by
+      rcases hhd j' (head_of_handle e) with hj' | ⟨r0, hr0, hst0⟩
+      · exact h.keepOn (by rw [hids]; exact List.mem_cons_of_mem _ hj') hcs
+      · obtain ⟨r1, hr1, hst1⟩ := h
+        rw [hr0] at hr1; cases hr1
+        exact absurd hst1 hst0
+    have hhd' : ∀ x, Q0.head? = some (.clause x) → x ∈ ids' ∨
+        ∃ r'', s'.conts[x]? = some r'' ∧ r''.st ≠ .fresh := fun x hx => by
+      rcases hhd x hx with hx' | ⟨r0, hr0, hst0⟩
+      · exact .inl hx'
+      · obtain ⟨r1, hr1, -, -, hs1⟩ := hcs.2 x r0 hr0 (.inl hst0)
+        refine .inr ⟨r1, hr1, ?_⟩
+        rcases hs1 with e | ⟨-, e⟩
+        · rw [e]; exact hst0
+        · rw [e]; intro h; cases h
     refine .inr ⟨f1, j, Q1, r', f0, Q0, i, c, o, N', ids', vk, bd, rfl, hk', hst', by rw [hr2]; exact hm,
       by rw [hr1]; exact hrf, by rw [hr1]; exact hN, hids, hjn, ?_, hb, hpre,
       by rw [hr1]; exact hd,
@@ -4320,12 +4534,12 @@ theorem NestW.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid,
       hcq.keep (fun w hw => hh w (hL w (List.mem_cons_of_mem _ hw))) hkc hks
         hown (fun w hw => hsub w (hL w (List.mem_cons_of_mem _ hw)))
-        (fun w hw => hlk w (hL w (List.mem_cons_of_mem _ hw))) hct hnid (fun _ _ h => h.keep hcs)
+        (fun w hw => hlk w (hL w (List.mem_cons_of_mem _ hw))) hct hnid (fun _ _ h => h.keepOn hcs)
         hsco (hcq.rootFits_re (hrt.imp id fun h => by
           rw [show SFrame.code f0 :: (Q0 ++ .handle i c o :: (Q1 ++ below)) =
             (SFrame.code f0 :: Q0 ++ .handle i c o :: Q1) ++ below by simp]
-          exact h _)) hsz fun _ h => h.keep hcs,
-      hcl, hQu, hnk, fun hne => ?_⟩
+          exact h _)) hsz hfk,
+      hcl, hQu, hnk, fun hne => ?_, hlt1, hhd'⟩
     · rw [hr1]
       have hM : ∀ w ∈ N' ++ r.frames ++ (Q1 ++ below),
           w ∈ N ++ (.code f1 :: .clause j :: Q1) ++ below := by
@@ -4335,12 +4549,32 @@ theorem NestW.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
           · exact hNN w hw
           · exact hN0 w hw
         · exact hQ1 w hw
-      exact NestW.keep n hW (fun w hw => hh w (hM w hw)) hkc hks hown (fun w hw => hsub w (hM w hw))
-        (fun w hw => hlk w (hM w hw)) hcs hnid hsco
+      exact NestW.keepOn n hW (fun w hw => hh w (hM w hw)) hkc hks hown (fun w hw => hsub w (hM w hw))
+        (fun w hw => hlk w (hM w hw)) (hcs.mono fun x hx => by rw [hids]; exact List.mem_cons_of_mem _ hx)
+        hnid hsco
         (hrt.imp id fun h A => by rw [← List.append_assoc]; exact h _) hsz
     obtain ⟨⟨kl, t, a, hkl, hc, hv⟩, hnb⟩ := hkn hne
     have hmem : SFrame.code f1 ∈ N ++ (.code f1 :: .clause j :: Q1) ++ below := by simp
     exact ⟨⟨kl, t, a, hkl, hc, keeps_kont (hh _ hmem kl a ((cellOf_code f1 kl a).mpr hc)).1 hv⟩, hnb⟩
+
+/-- `NestW.keepOn` with all the records of `s` (`ContsGrow`). -/
+theorem NestW.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (n : Nat) {F N : List SFrame}
+    {ids : List Nat} {below : List SFrame}
+    (h : NestW env tys B ann n s F N ids below)
+    (hh : ∀ w ∈ N ++ F ++ below, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hsub : ∀ w ∈ N ++ F ++ below, w ∈ s'.frames ∨ w ∈ contFrames s')
+    (hlk : ∀ w ∈ N ++ F ++ below, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      LinKeepAt s s' a)
+    (hcs : ContsGrow s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s ∨ ∀ A, RootOf s' = lastBody (A ++ below))
+    (hsz : s.sims.size ≤ s'.sims.size) :
+    NestW env tys B ann n s' F N ids below :=
+  NestW.keepOn n h hh hkc hks hown hsub hlk (hcs.on ids) hnid hsco hrt hsz
 
 /-- A step of a frame in block 0 after `Live` statements only gives `KontCell` to the
 frame after it, if the frame is still after `Live` statements only (U5g.7 part 3). -/
@@ -4663,7 +4897,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, N, ids, n, hfr, hws, hB, hb, hat, hch, hvw,
     hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc,
-    hmr, hW, hnk, hki, hnb, hN0⟩ := hs
+    hmr, hW, hnk, hki, hnb⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -4731,7 +4965,8 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hkst := fresh_live_kont env s f ws bd blk k hfr hb hblk hlt0' hkc hstep
   have hkm := fresh_strict_kont env s f ws blk k hfr hb hblk hlt0' hinv
     (fun hm => fresh_strict hra hblk hm) hmr hstep
-  have hkn := fresh_nest_kont env s f ws blk k (N ≠ []) hfr hb hblk hlt0' hinv hnb hstep
+  have hkn := fresh_nest_kont env s f ws blk k (N ≠ []) hfr hb hblk hlt0' hinv
+    (fun h => ⟨(hnb h).1, (hnb h).2.1, (hnb h).2.2.1⟩) hstep
   refine safe_mono _ s _ _ (safe_and _ _ _ _ (safe_and _ _ _ _ (safe_and _ _ _ _ hstep hkst) hkm)
     hkn) ?_
   rintro _ s' ⟨⟨⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hgbl, hgst⟩, hft⟩, hkS⟩, hkM⟩, hkN⟩
@@ -4784,8 +5019,8 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hcf]; exact List.mem_append_right _ hw
     · rw [hws]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
   have hW' := NestW.keep n hW (fun w hw => hbelow w (hNs w hw)) hcap hks hown'
-    (fun w hw => hsubW w (hNs w hw)) (fun w hw => hlk w (hNs w hw)) hcs _hcm.nextId _hcm.scopesLe
-    (.inl _hcm.rootOf) _hcm.simsLe
+    (fun w hw => hsubW w (hNs w hw)) (fun w hw => hlk w (hNs w hw)) hcs.grow _hcm.nextId
+    _hcm.scopesLe (.inl _hcm.rootOf) _hcm.simsLe
   refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, N, ids, n, hxs, hws, hgb ▸ hB, hgb ▸ hb,
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
@@ -4794,7 +5029,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans (by rw [hrf'])), hoth', hpk', hcq',
     hgb ▸ hcl0, hQu, fun hl => hkS g' xs hxs hgbl hgst hl, hkM g' xs hxs, by rw [hrf']; exact hW',
     hnk, hki, fun hne => ⟨hkN g' xs hxs hne, (hnb hne).2.1,
-      by rw [hgbl]; exact (hnb hne).2.2⟩, hN0⟩
+      by rw [hgbl]; exact (hnb hne).2.2.1, (hnb hne).2.2.2⟩⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
     rcases entry_lite hP hB hb hblk hle (fun h => absurd h (Nat.ne_of_lt hlt0')) with h | h
     · exact .inl (by rw [hgbl]; exact h)
@@ -7501,7 +7736,7 @@ theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} {h0 : List SFram
 and goes on at its next block. After it no continuation is fresh. -/
 theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
-    (hs : FreshInv env tys B ann s) (hO : Others s) (hT : TemplsOk env tys B ann s)
+    (hs : FreshInv env tys B ann s) (hnn : ¬ Nested s) (hO : Others s) (hT : TemplsOk env tys B ann s)
     (hm1 : ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.multi = false)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
@@ -7512,24 +7747,20 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnj : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind)
     (hns : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
-      bd.blocks[f.block]? = some blk → ¬ SleepT env blk.term.kind) :
+      bd.blocks[f.block]? = some blk → ¬ SleepT env blk.term.kind)
+    (hnp : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ∀ cap op args dest n u,
+        blk.term.kind ≠ .Perform cap op args dest n u) :
     Safe (step env) s fun _ s' => ∃ s4,
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
-  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, N, ids, n, hfr, hws, hB, hb, hat, hch, hvw,
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw,
     hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hk, hrst, -, hrf, hcf, hoth, hpk, hcq, hcl0x, hQux, hkcx,
-    hmrx, hNW, hnk, -, -, hN0⟩ := hs
+    hmrx, hnk⟩ := hs.toO' hnn
   have hcl0 := And.intro hcl0x (And.intro hQux (And.intro hkcx hmrx))
-  subst hN0
-  rw [List.nil_append] at hcf
-  have hids := hNW.nil
-  subst hids
   have hfkL : ∀ j rest, Q ++ .handle i c o :: .code g :: fs = .clause j :: rest →
-      FreshK s j → False := fun j rest e hf =>
-    freshK_settled hoth (fun e' => hnk (by rw [← e']; exact head_of_handle e)) List.not_mem_nil hf
-  replace hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' → Settled r' :=
-    fun j r' hj => hoth j r' hj List.not_mem_nil
-  replace hcq := hcq.chain hfkL
+      FreshK s j → False := fun j rest e ⟨r', hr', hst'⟩ =>
+    (hoth j r' (fun e' => hnk (by rw [← e']; exact head_of_handle e)) hr').1 hst'
   have hrm : r.multi = false := hm1 k r hk hrst
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -7553,12 +7784,13 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
     rcases hPre.1 f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
-        hSP⟩
+        hSP | ⟨cap, op, args, dest, n', u', hk', -⟩⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
     · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
+    · exact absurd hk' (hnp f ws hfr bd blk hb hblk cap op args dest n' u')
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra

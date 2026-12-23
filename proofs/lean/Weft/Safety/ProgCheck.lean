@@ -1207,6 +1207,39 @@ theorem noSleepTB_sound {env : Env} {bd : Body} (h : noSleepTB env bd = true) :
     Bool.not_true] at this
   cases this
 
+/-- The check of `NestTerm`. -/
+def nestTermB (env : Env) (bd : Body) : TermKind → Bool
+  | .Goto _ => true
+  | .Return => true
+  | .Perform cap _ args dest _ _ => (match capE env.tys bd cap with
+    | some e => !isStd env e
+    | none => false) && (args.toList.all fun o => match o, bd.kont with
+      | .Move p, some (kl, _) => p.local != kl
+      | _, _ => true) && match bd.kont with
+      | some (kl, _) => dest.local != kl
+      | none => true
+  | _ => false
+
+theorem nestTermB_sound {env : Env} {bd : Body} {k : TermKind} (h : nestTermB env bd k = true) :
+    NestTerm env bd k := by
+  cases k with
+  | Goto _ => trivial
+  | Return => trivial
+  | Perform cap _ args dest _ _ =>
+    simp only [nestTermB, Bool.and_eq_true] at h
+    obtain ⟨⟨h1, h2⟩, h4⟩ := h
+    split at h1
+    · rename_i e he
+      refine ⟨e, he, by simpa using h1, fun o ho p hp kl t hk => ?_, fun kl t hk => ?_⟩
+      · have h3 := List.all_eq_true.mp h2 o ho
+        subst hp
+        simp only [hk, bne_iff_ne, ne_eq] at h3
+        exact h3
+      · simp only [hk, bne_iff_ne, ne_eq] at h4
+        exact h4
+    · cases h1
+  | _ => simp [nestTermB] at h
+
 /-- The check of `NestOp` (stage N). -/
 def nestOpB (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) : Bool :=
   !isStd env e && (match env.tys.effects[e]? with
@@ -1223,7 +1256,7 @@ def nestOpB (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) : Bool :=
             | some blk => blk.stmts.toList.all (fun st => regionStmtB tys cbb st.kind) &&
                 match blk.term.kind with
                 | .Resume .. => true
-                | k => k.normalSuccs.all (preRegion cbb).contains
+                | k => k.normalSuccs.all (preRegion cbb).contains && nestTermB env cbb k
             | none => true
       | none => false
 
@@ -1262,16 +1295,30 @@ theorem nestOpB_sound {env : Env} {tys : Tys} {e : EffectId} {op : OpIdx}
         simp only [Bool.and_eq_true] at h3
         obtain ⟨h3, h4⟩ := h3
         refine ⟨fun j hj => regionStmtB_sound (List.all_eq_true.mp h3 _
-          (Array.mem_toList_iff.mpr (Array.getElem_mem hj))), fun hnr m hm => ?_⟩
+          (Array.mem_toList_iff.mpr (Array.getElem_mem hj))), fun hnr => ?_⟩
         split at h4
         · rename_i ko arg dest n u e
           exact absurd e (hnr ko arg dest n u)
-        · exact List.contains_iff_mem.mp (List.all_eq_true.mp h4 m hm)
+        · rename_i e
+          simp only [Bool.and_eq_true] at h4
+          exact ⟨fun m hm => List.contains_iff_mem.mp (List.all_eq_true.mp h4.1 m hm),
+            nestTermB_sound h4.2⟩
     · cases h2
+
+/-- The check of `NoTmFn` (stage N). -/
+def noTmFnB (env : Env) : Bool :=
+  env.prog.fns.toList.all fun d => !(d.body.isNone && match d.intrinsic with
+    | some .WithTimeout => true
+    | _ => false)
+
+theorem noTmFnB_sound {env : Env} (h : noTmFnB env = true) : NoTmFn env := by
+  intro fn d hd ⟨hb, hi⟩
+  have h1 := List.all_eq_true.mp h d (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hd))
+  simp [hb, hi] at h1
 
 /-- The check of the `perform` of `NestFwd`, without the next block (stage N). -/
 def nestFwdB (env : Env) (tys : Tys) (cb : Body) : TermKind → Bool
-  | .Perform cap op _ _ _ _ => match capE env.tys cb cap with
+  | .Perform cap op _ _ _ _ => !hasMultiB env && noTmFnB env && match capE env.tys cb cap with
     | some e => nestOpB env tys e op
     | none => false
   | _ => false
@@ -1282,11 +1329,13 @@ theorem nestFwdB_sound {env : Env} {tys : Tys} {cb : Body} {P : BlockId → Prop
     NestFwd env tys cb P b k := by
   cases k with
   | Perform cap op args dest n u =>
-    simp only [nestFwdB] at h
+    simp only [nestFwdB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨⟨hnm, htm⟩, h⟩ := h
     split at h
     · rename_i e he
       obtain ⟨h1, h2⟩ := hn cap op args dest n u rfl
-      refine ⟨cap, op, args, dest, n, u, rfl, h1, h2, fun e' he' => ?_⟩
+      refine ⟨cap, op, args, dest, n, u, rfl, h1, h2, fun e' he' => ?_,
+        (fun hm => by rw [hasMultiB_of hm] at hnm; cases hnm), noTmFnB_sound htm⟩
       rw [he] at he'; cases he'
       exact nestOpB_sound h
     · cases h
@@ -1300,7 +1349,8 @@ def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R :
     | .Goto n => decide (b < n) && R.contains n
     | .Switch _ arms o => decide (b < o) && R.contains o &&
         arms.toList.all (fun q => decide (b < q.2) && R.contains q.2)
-    | .Perform _ _ _ _ n _ => rootTB env cb blk.term.kind && decide (b < n) && R.contains n
+    | .Perform _ _ _ _ n _ => (rootTB env cb blk.term.kind || nestFwdB env tys cb blk.term.kind) &&
+        decide (b < n) && R.contains n
     | .Call (.Fn _ _) _ _ _ (some nn) _ =>
       sleepPreB env tys cb ia b blk && decide (b < nn) && R.contains nn
     | _ => false)
@@ -1336,14 +1386,18 @@ theorem resumeRB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {vk : 
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem, List.all_eq_true] at h1
     exact .inr (.inl ⟨on, arms, o, hk, h1.1.1, h1.1.2, fun q hq => h1.2 q hq⟩)
   · rename_i cap op args dest n u hk
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
-    refine .inr (.inr (.inl ⟨⟨rootTB_sound (hk ▸ h1.1.1), fun cap' op' args' dest' n' u' hk' => ?_⟩,
-      fun cap' op' args' dest' n' u' hk' => ?_⟩))
-    · rw [hk] at hk'; cases hk'; exact h1.1.2
-    · rw [hk] at hk'; cases hk'; exact h1.2
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
+    obtain ⟨⟨hrn, hlt⟩, hin⟩ := h1
+    rcases hrn with hrB | hnB
+    · refine .inr (.inr (.inl ⟨⟨rootTB_sound (hk ▸ hrB), fun cap' op' args' dest' n' u' hk' => ?_⟩,
+        fun cap' op' args' dest' n' u' hk' => ?_⟩))
+      · rw [hk] at hk'; cases hk'; exact hlt
+      · rw [hk] at hk'; cases hk'; exact hin
+    · refine .inr (.inr (.inr (.inr (nestFwdB_sound hnB fun cap' op' args' dest' n' u' hk' => ?_))))
+      rw [hk] at hk'; cases hk'; exact ⟨hlt, hin⟩
   · rename_i fn ty args dest caps nn u hk
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
-    exact .inr (.inr (.inr (sleepPreB_sound hk h1.1.1 h1.1.2 h1.2)))
+    exact .inr (.inr (.inr (.inl (sleepPreB_sound hk h1.1.1 h1.1.2 h1.2))))
   · cases h1
 
 /-- The Bool check of `SleepT` (U5f.6a). -/

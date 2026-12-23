@@ -212,7 +212,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, -⟩ := hs.toO
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, -⟩ := hs.toO_ret hR
   subst hws
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -244,7 +244,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exfalso
       rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
         ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ |
-          ⟨_, _, _, _, _, _, _, _, hk', -⟩⟩
+          ⟨_, _, _, _, _, _, _, _, hk', -⟩ | ⟨_, _, _, _, _, _, hk', -⟩⟩
       · rw [hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
       all_goals (rw [hkR] at hk'; cases hk')
     · exact hab

@@ -1962,8 +1962,19 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧
         (OthersKept s s4 ∧ Others s4 ∧ BgKeepG (TemplOut env tys B ann) s s4 ∧ MarkFrom s s4)) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
+  have hHM0 : HasMulti env := by
+    obtain ⟨_, _, _, k, r, _, _, _, _, _, _, _, _, _, ids, n, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, hk, _, hmf0, _, _, hoth, _, _, _, _, _, _, hNW, _⟩ := hs
+    obtain ⟨k1, r1, hk1, hst1, hm1⟩ := hmk
+    by_cases e : k1 = k
+    · subst e; rw [hk] at hk1; cases hk1
+      exact (hmf0.resolve_left (by rw [hm1]; exact Bool.noConfusion)).1
+    by_cases hi : k1 ∈ ids
+    · rw [(hNW.multi n k1 hi r1 hk1).1] at hm1; cases hm1
+    · exact absurd hst1 (hoth k1 r1 e hi hk1).1
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hmf0, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs.toO
+    hd, hra, hwg, hhe, hcg, hk, hrst, hmf0, hrf, hcf, hoth, hpk, hcq, hcl0⟩ :=
+    hs.toO fun _ _ _ _ _ _ hnm => hnm hHM0
   have hrm : r.multi = true := by
     obtain ⟨k1, r1, hk1, hst1, hm1⟩ := hmk
     by_cases e : k1 = k
@@ -1992,12 +2003,13 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
     rcases hPre.1 f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
-        hSP⟩
+        hSP | ⟨_, _, _, _, _, _, _, _, _, _, hnm⟩⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
     · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
+    · exact absurd hHM0 hnm.1
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra

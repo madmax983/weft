@@ -39,7 +39,8 @@ def FreshTail (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
 
 /-- `FreshInv` is the facts of its top frame and `FreshTail`. -/
 theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s) :
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshInv env tys B ann s)
+    (hsl : AtSleepT env s) :
     ∃ f ws bd vk, s.frames = .code f :: ws ∧ B f.body ∧ env.prog.bodies[f.body]? = some bd ∧
       At env tys bd (ann f.body).1 (ann f.body).2 s f ∧ f.chain = false ∧
       ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧ (∀ p ∈ f.henv, p.2 < s.nextId) ∧
@@ -48,7 +49,8 @@ theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
       (LivePre bd f → KontFresh bd s f) ∧ (HasMulti env → RetT env bd ∨ KontFresh bd s f) ∧
       FreshTail env tys B ann vk bd s f ws := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc, hmr, hnk⟩ := h.toO
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc, hmr, hnk⟩ :=
+    h.toO_sleep hsl
   have hcv : KontCell bd s f k → KontFresh bd s f := fun ⟨kl, t, a, h1, h2, h3⟩ =>
     ⟨kl, t, a, h1, h2, fun j r' hj hf => by
       by_cases e : j = k
@@ -271,7 +273,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk s) (hO : Others s) :
     Safe (step env) s fun _ s' => ∃ W, SleepF env tys B ann W ∧ Still s W ∧
       OthersStep s W ∧ ((∃ ms, s' = sleptState W t.waitSeq ms) ∨ LateFire W s') := by
-  obtain ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, _hpm, hid, hfo, hra, hkf, hmr, hT⟩ := fresh_tail hf
+  obtain ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, _hpm, hid, hfo, hra, hkf, hmr, hT⟩ := fresh_tail hf hsl
   obtain ⟨f', ws', bd', blk, hfr', hb', hblk, hsT⟩ := hsl
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -303,7 +305,8 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
       SleepPre env tys bd (ann f.body).2 P f.block blk := by
     obtain ⟨fn, ty, args, dest, caps, n, u, d, hk, -⟩ := hsT
     rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
-      ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ | h⟩
+      ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ | h |
+        ⟨_, _, _, _, _, _, hk', -⟩⟩
     · rw [hblk] at hblk2; cases hblk2; rw [hk] at hterm; cases hterm
     all_goals first
       | exact h

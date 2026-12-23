@@ -174,6 +174,34 @@ theorem opsKindM_step {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
       exact hinv2
     · cases h
 
+
+/-- The read of operands of the fragment, where no operand moves local `kl`, keeps the
+value of the cell of `kl` (stage N). -/
+theorem opsKindM_keepCell {tys : Tys} {bd : Body} {f : Frame} {c : Cells} (kl : LocalId)
+    (a : Addr) (ha : f.cells[kl]? = some (some a)) :
+    ∀ (os : List Operand) (i : Cells) (s : State) (ks : List VTy),
+      FrameInv tys bd s f c i → opsKindM tys bd i os = some ks →
+      (∀ o ∈ os, ∀ p, o = .Move p → p.local ≠ kl) →
+      Safe (os.mapM readOperand) s fun _ s' => s'.heap[a]? = s.heap[a]?
+  | [], i, s, ks, hinv, h, _ => by
+    simp only [opsKindM, Option.some.injEq] at h
+    subst h
+    exact safe_pure _ _ _ rfl
+  | o :: os, i, s, ks, hinv, h, hm => by
+    simp only [opsKindM] at h
+    split at h
+    · rename_i k ks' hk hks
+      cases h
+      rw [List.mapM_cons]
+      refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step (O := fun _ => True) hinv o k hk)
+        (opKindM_keepCell hinv o k hk kl a ha (hm o List.mem_cons_self))) ?_
+      rintro v s1 ⟨⟨-, hinv1, -⟩, he1⟩
+      refine safe_bind _ _ s1 _ _ (opsKindM_keepCell kl a ha os _ s1 ks' hinv1 hks
+        (fun o' ho' => hm o' (List.mem_cons_of_mem _ ho'))) ?_
+      rintro vs s2 he2
+      exact safe_pure _ _ _ (he2.trans he1)
+    · cases h
+
 /-- A loop that goes on at each element, with an invariant `P` on the elements that are
 left and the state. -/
 theorem safe_forIn_list {α β} (F : α → β → M (ForInStep β)) (P : List α → State → Prop)

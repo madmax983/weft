@@ -234,6 +234,49 @@ theorem FreshK.keep {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsSame s
   · rw [e, hst]
   · exact absurd hst hne
 
+/-- The continuations of `s` stay in `s'` up to `ContSame`, and `s'` can have more (a
+`perform` pushes a record, stage N). -/
+def ContsGrow (s s' : State) : Prop :=
+  s.conts.size ≤ s'.conts.size ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+
+theorem ContsSame.grow {s s' : State} (h : ContsSame s s') : ContsGrow s s' :=
+  ⟨Nat.le_of_eq h.1.symm, h.2.1⟩
+
+/-- `FreshK` holds in a state with more continuations (`ContsGrow`). -/
+theorem FreshK.keepG {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsGrow s s') :
+    FreshK s' k := by
+  obtain ⟨r, hr, hst⟩ := hd
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2 k r hr
+  refine ⟨r', hr', ?_⟩
+  rcases hs' with e | ⟨hne, -⟩
+  · rw [e, hst]
+  · exact absurd hst hne
+
+/-- The records of `s` that are not fresh, and the records `ids`, stay in `s'` up to
+`ContSame` (stage N: a `resume` of another fresh record changes only that record). -/
+def ContsGrowOn (s s' : State) (ids : List Nat) : Prop :=
+  s.conts.size ≤ s'.conts.size ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → (r.st ≠ .fresh ∨ k ∈ ids) →
+      ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+
+theorem ContsGrow.on {s s' : State} (h : ContsGrow s s') (ids : List Nat) : ContsGrowOn s s' ids :=
+  ⟨h.1, fun k r hr _ => h.2 k r hr⟩
+
+theorem ContsGrowOn.mono {s s' : State} {ids ids' : List Nat} (h : ContsGrowOn s s' ids)
+    (hs : ∀ x ∈ ids', x ∈ ids) : ContsGrowOn s s' ids' :=
+  ⟨h.1, fun k r hr hk => h.2 k r hr (hk.imp id (hs k))⟩
+
+/-- `FreshK` of a record of `ids` holds in a state with `ContsGrowOn`. -/
+theorem FreshK.keepOn {s s' : State} {k : Nat} {ids : List Nat} (hd : FreshK s k) (hk : k ∈ ids)
+    (hc : ContsGrowOn s s' ids) : FreshK s' k := by
+  obtain ⟨r, hr, hst⟩ := hd
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2 k r hr (.inr hk)
+  refine ⟨r', hr', ?_⟩
+  rcases hs' with e | ⟨hne, -⟩
+  · rw [e, hst]
+  · exact absurd hst hne
+
 /-- A fresh record is not `ClauseDone`. -/
 theorem FreshK.not_done {s : State} {k : Nat} {h : List SFrame → Prop} (hf : FreshK s k)
     (hd : ClauseDone s k h) : False := by
@@ -252,6 +295,26 @@ theorem ClauseDone.keep {s s' : State} {k : Nat} {h : List SFrame → Prop} (hd 
     (hc : ContsSame s s') : ClauseDone s' k h := by
   obtain ⟨r, hr, hst, ho⟩ := hd
   obtain ⟨r', hr', ef, -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
+  rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+  · exact hst
+  · intro h; cases h
+
+/-- `ClauseDone` holds in a state with more continuations (`ContsGrow`). -/
+theorem ClauseDone.keepG {s s' : State} {k : Nat} {h : List SFrame → Prop}
+    (hd : ClauseDone s k h) (hc : ContsGrow s s') : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2 k r hr
+  refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
+  rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+  · exact hst
+  · intro h; cases h
+
+/-- `ClauseDone` holds in a state with `ContsGrowOn`: the record is not fresh. -/
+theorem ClauseDone.keepOn {s s' : State} {k : Nat} {h : List SFrame → Prop} {ids : List Nat}
+    (hd : ClauseDone s k h) (hc : ContsGrowOn s s' ids) : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2 k r hr (.inl hst)
   refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst

@@ -3845,10 +3845,10 @@ another fresh continuation can not occur, because each other record is `Settled`
   `resume` are in the region. So a statement keeps `KontCell` (`fresh_nest_kont`), and
   a step of the top frame keeps the cells of `contFrames`, so it keeps `NestW`
   (`NestW.keep`, induction on `n`; `NestW.lt` gives the heap bound).
-- As built in N2, `FreshInv` has a last conjunct `N = []` (interim). `FreshInv.toO`
+- As built in N2, `FreshInv` had a last conjunct `N = []` (interim). `FreshInv.toO`
   gives the form before stage N (`FreshInvO`), and `FreshInvO.toN` gives `FreshInv`
   back. The users that do not keep the state use them. `stack_fresh_stmt` is general
-  in `N`. N3 and N4 remove the interim conjunct.
+  in `N`. N3 removed the interim conjunct.
 
 **Steps.**
 1. N1: the static rule (`NestOk`, `nestOkB`) and the yield trial with it.
@@ -3859,6 +3859,42 @@ another fresh continuation can not occur, because each other record is `Settled`
 4. N4: the `resume` of a record whose frames have a fresh clause mark gives `FreshInv`
    of that mark (`stack_resume` gets this case).
 5. N5: checks, mutations, yield (target 621), docs.
+
+### As built (stage N, steps N3 to N5)
+
+- **Static rule.** `NestTerm` is the terminator of a block of the pre region of a
+  `NestBody` body that does not `resume`: `Goto`, `Return`, or a `perform` of an effect
+  that is not a standard effect. The arguments of the `perform` do not move the
+  continuation local, and its result does not go to the continuation local (`nestTermB`
+  checks both). `NestFwd` also needs `¬ HasMulti env` and `NoTmFn env` (no function of
+  the program is `with_timeout`, `noTmFnB`). The two yield programs have no timeout.
+- **`FreshInv`.** The ids of the nested records are smaller than `k` (`∀ j ∈ ids,
+  j < k`), and `N ≠ []` gives `¬ HasMulti env` and `NoTmFn env` too. `NestW` stores
+  `∀ x ∈ ids', x < j`, `f1.block < pendNext f1` (so the value of the `resume` keeps
+  `flow`, `deliver_dropN`), and a head fact: if `Q0` starts with `clause x`, then `x` is
+  in `ids'` or its record is not fresh (`chain_clause_nf`). The interim `N = []` is gone.
+- **N3, `stack_fresh_perform` (Perform).** The `perform` of the top clause frame `f`
+  makes the new record `k'` with the frames of `f` up to the mark of the handler. The
+  new `FreshInv` has `N' = contFrames s`, `ids' = k :: ids` and the second case of
+  `NestW`. The arguments keep `KontCell` (`opsKindM_keepCell`), and `pairwise_disj_move`
+  gives `Disj` with `f` in its new place.
+- **N4, `stack_resume_nest` (new file `ResumeNest.lean`).** With `Nested s`, `N ≠ []`,
+  so `NestW` is in its second case: the parked frame `f0` of `k` is the clause frame of
+  `j`, `Q = clause j :: code gj :: Qv`, and `ChainF` of `Q` is in its fresh case. The
+  continuation local holds `k` (`KontCell`), so the `resume` is of `k`. After it,
+  `contFrames = N` (`contFrames_resume_nest`: the records after `k` are settled), and
+  the frame `f1` of the clause of `k` and its mark go below the mark `handle i c o` of
+  `Qv`: `chain_ins`, `chainF_ins`, `parked_mono` and `NestW.ins` put them in the chains
+  and lists of each level. `NestW.keepOn` keeps `NestW` with `ContsGrowOn s s' ids`:
+  the `resume` changes record `k`, so only the records of `ids` and the records that are
+  not fresh stay the same (the head fact of `NestW` gives that a fresh head mark is in
+  `ids`). The value goes to `f0`, which is the new top frame of the clause of `j`, at its
+  next block in the pre region (`NestBody`). The new `FreshInv` is for `j`, with
+  `N'`, `ids'` and the depth `n - 1`. No timeout fires after the value: with `NoTmFn`, a
+  chain has no timeout mark before its first unwinding (`chain_noTm`).
+- **Mutations.** `mn1` (`NestTerm` result in the continuation local), `mn2` (`NoTmFn`),
+  `mn3` (`NestW` head fact), `mn4` (`NestW` ids smaller than `j`), `mn5` (`nestTermB`
+  result check).
 
 ### 4.4s Plan: `sim.run` (stage S)
 

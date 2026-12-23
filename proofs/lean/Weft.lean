@@ -71,6 +71,7 @@ import Weft.Safety.Clause
 import Weft.Safety.Stack
 import Weft.Safety.MultiChain
 import Weft.Safety.ResumeMulti
+import Weft.Safety.ResumeNest
 import Weft.Safety.Switch
 import Weft.Safety.Perform
 import Weft.Safety.Sleep

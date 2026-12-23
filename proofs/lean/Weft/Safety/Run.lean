@@ -21,34 +21,52 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
     (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     FreshInv env tys B ann s' := by
-  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc, hmr, hnk⟩ := h.toO
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, N, ids, n, hfr, hws, hB, hb, hat, hch, hvw,
+    hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc,
+    hmr, hNW, hnk, hki, hnb⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
-  have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
+  have hLW : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs),
+      w ∈ ws ++ contFrames s := fun w hw => by
+    rcases List.mem_append.mp (fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws hrf
+      w hw) with h | h
+    · exact List.mem_append_left _ h
+    · rw [hcf]; exact List.mem_append_right _ (List.mem_append_right _ h)
+  have hsub : ∀ w ∈ ws ++ contFrames s, w ∈ s'.frames ∨ w ∈ contFrames s' := fun w hw =>
+    (List.mem_append.mp hw).elim (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
+      (fun h => .inr (by rw [hcfe]; exact h))
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_belowO hwg hcg hkk hrst hoth hpk hcq
+    fresh_below hwg hcg hkk hrst hoth hpk hcq
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
       (by rw [hh, hk]; exact hinv.ksz) hown'
-      (fun w hw => (List.mem_append.mp (hLW w hw)).elim
-        (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
-        (fun h => .inr (by rw [hcfe]; exact h)))
+      (fun w hw => hsub w (hLW w hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (.inl hrt)
-  refine FreshInvO.toN ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
+  have hNs : ∀ w ∈ N ++ r.frames ++ SFrame.code g :: fs, w ∈ ws ++ contFrames s := by
+    intro w hw
+    rcases List.mem_append.mp hw with hw | hw
+    · rw [hcf]; exact List.mem_append_right _ hw
+    · rw [hws]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+  have hNW' := NestW.keep n hNW (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+    (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
+    (by rw [hh, hk]; exact hinv.ksz) hown' (fun w hw => hsub w (hNs w hw))
+    (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct.grow hn hsc (.inl hrt) hsz
+  refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, N, ids, n, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hra, hwg',
-    hhe, hcg', hk', hrst', (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
-    hoth', hpk', hcq', hcl0, hQu, fun hl => by
+    hhe, hcg', hk', hrst', (by rw [hrm', hrf']; exact hrm), hrf'.trans hrf,
+    hcfe.trans (hcf.trans (by rw [hrf'])), hoth', hpk', hcq', hcl0, hQu, fun hl => by
       obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc hl
       exact ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩,
     fun hm => (hmr hm).imp id (fun ⟨kl, t, a, h1, h2, h3⟩ => ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩),
-    hnk⟩
+    by rw [hrf']; exact hNW', hnk, hki, fun hne => by
+      obtain ⟨⟨kl, t, a, h1, h2, h3⟩, h4⟩ := hnb hne
+      exact ⟨⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩, h4⟩⟩
 
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
