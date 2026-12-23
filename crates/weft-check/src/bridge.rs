@@ -138,6 +138,7 @@ pub fn each_fact(f: &FnFacts, emit: &mut dyn FnMut(&str, &[Arg])) {
         owner,
         moved_part,
         rest_linear,
+        renews_at,
         releases_at,
         spared_at,
         spawned_at,

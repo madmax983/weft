@@ -72,7 +72,7 @@
 
 use crate::dataflow::propagate;
 use crate::eff_embed::{EffInstr, EffProg, OpMode};
-use crate::flows::{adjacency, falses, mark, FlowFacts};
+use crate::flows::{adjacency, falses, mark, minus, FlowFacts};
 use crate::flows_linear::rows_of;
 use vstd::prelude::*;
 
@@ -263,7 +263,7 @@ pub open spec fn spec_cont(r: EffRefinement, v: int) -> bool {
 pub open spec fn spec_direct(f: &FlowFacts, v: int, n: int) -> bool {
     &&& !crate::flows::spec_has(f.scope_end@, v, n)
     &&& !crate::flows::spec_rebound_at(f, v, n)
-    &&& !crate::flows::spec_has(f.overwrites@, v, n)
+    &&& !crate::flows_linear::spec_overwrite_at(f, v, n)
     &&& !(crate::flows::spec_flag(f.may_abort@, n) && !crate::flows_linear::spec_ends_linear(f, v, n)
         && !crate::flows::spec_has(f.unwound_at@, v, n) && !crate::flows_linear::spec_has_on_abort(f, v)
         && !crate::flows::spec_spared_at(f, v, n))
@@ -286,7 +286,7 @@ pub open spec fn spec_live_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffR
             &&& s < a0.lin.len()
             &&& a0.lin[s as int] == Some(crate::flows_linear::spec_has_on_abort(f, v))
             &&& !crate::flows::spec_has(f.scope_end@, v, n)
-            &&& crate::flows::spec_rebound_at(f, v, n) || crate::flows::spec_has(f.overwrites@, v, n) ==> spec_acquire_kept(
+            &&& crate::flows::spec_rebound_at(f, v, n) || crate::flows_linear::spec_overwrite_at(f, v, n) ==> spec_acquire_kept(
                 blk,
                 at.first as int,
                 at.len as int,
@@ -547,22 +547,22 @@ pub open spec fn spec_eff_refines(f: &FlowFacts, p: crate::eff_embed::VProg, r: 
 // The flows of the facts
 // ---------------------------------------------------------------------------
 
-/// With no `moved_at` fact of `v`, `moved(v, _)` is empty: the empty set is
-/// closed.
+/// With no gen node of `moved(v, _)` (`spec_move_gen`), `moved(v, _)` is
+/// empty: the empty set is closed.
 pub proof fn lemma_no_moved(f: &FlowFacts, v: int)
     requires
-        forall|p: int| !#[trigger] crate::flows::spec_moved_at(f, v, p),
+        forall|p: int| !#[trigger] crate::flows_moves::spec_move_gen(f, v, p),
     ensures
         forall|q: int| !crate::flows_moves::spec_moved(f, v, q),
 {
     let e = Set::<int>::empty();
     assert forall|p: int, q: int|
-        crate::flows::spec_has(f.moved_at@, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q) implies e.contains(
+        crate::flows_moves::spec_move_gen(f, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q) implies e.contains(
         q,
     ) by {
-        assert(!crate::flows::spec_moved_at(f, v, p));
+        assert(!crate::flows_moves::spec_move_gen(f, v, p));
     }
-    assert(crate::flows_moves::spec_flow_closed(f, f.moved_at@, v, e));
+    assert(crate::flows_moves::spec_moved_closed(f, v, e));
 }
 
 /// The propagation with these gen and kill nodes gives `moved(V, _)`: the
@@ -575,16 +575,16 @@ pub proof fn lemma_moved(f: &FlowFacts, sv: Seq<Seq<usize>>, gen: Seq<bool>, kil
         kill.len() == f.nodes,
         forall|p: int, q: int| #[trigger]
             crate::dataflow::spec_edge(sv, p, q) == (0 <= p < f.nodes && crate::flows::spec_cfg_edge(f, p, q)),
-        forall|p: int| 0 <= p < f.nodes ==> #[trigger] gen[p] == crate::flows::spec_moved_at(f, v, p),
+        forall|p: int| 0 <= p < f.nodes ==> #[trigger] gen[p] == crate::flows_moves::spec_move_gen(f, v, p),
         forall|p: int| 0 <= p < f.nodes ==> #[trigger] kill[p] == crate::flows::spec_rebound_at(f, v, p),
     ensures
         forall|q: int| #[trigger] crate::dataflow::spec_in_lfp(sv, gen, kill, q) == crate::flows_moves::spec_moved(f, v, q),
 {
     assert forall|s: Set<int>| #[trigger]
-        crate::dataflow::spec_closed(sv, gen, kill, s) == crate::flows_moves::spec_flow_closed(f, f.moved_at@, v, s) by {
+        crate::dataflow::spec_closed(sv, gen, kill, s) == crate::flows_moves::spec_moved_closed(f, v, s) by {
         if crate::dataflow::spec_closed(sv, gen, kill, s) {
             assert forall|p: int, q: int|
-                crate::flows::spec_has(f.moved_at@, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q)
+                crate::flows_moves::spec_move_gen(f, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q)
                     implies s.contains(q) by {
                 let i = choose|i: int|
                     0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
@@ -605,7 +605,7 @@ pub proof fn lemma_moved(f: &FlowFacts, sv: Seq<Seq<usize>>, gen: Seq<bool>, kil
                 assert(!kill[p]);
             }
         }
-        if crate::flows_moves::spec_flow_closed(f, f.moved_at@, v, s) {
+        if crate::flows_moves::spec_moved_closed(f, v, s) {
             assert forall|p: int, q: int|
                 0 <= p < gen.len() && gen[p] && #[trigger] crate::dataflow::spec_edge(sv, p, q) implies s.contains(
                 q,
@@ -621,7 +621,7 @@ pub proof fn lemma_moved(f: &FlowFacts, sv: Seq<Seq<usize>>, gen: Seq<bool>, kil
     }
     assert forall|q: int| #[trigger] crate::dataflow::spec_in_lfp(sv, gen, kill, q) == crate::flows_moves::spec_moved(f, v, q) by {
         if crate::dataflow::spec_in_lfp(sv, gen, kill, q) {
-            assert forall|s: Set<int>| #[trigger] crate::flows_moves::spec_flow_closed(f, f.moved_at@, v, s) implies s.contains(q) by {
+            assert forall|s: Set<int>| #[trigger] crate::flows_moves::spec_moved_closed(f, v, s) implies s.contains(q) by {
                 assert(crate::dataflow::spec_closed(sv, gen, kill, s));
             }
         }
@@ -629,7 +629,7 @@ pub proof fn lemma_moved(f: &FlowFacts, sv: Seq<Seq<usize>>, gen: Seq<bool>, kil
             assert forall|s: Set<int>| #[trigger] crate::dataflow::spec_closed(sv, gen, kill, s) implies s.contains(
                 q,
             ) by {
-                assert(crate::flows_moves::spec_flow_closed(f, f.moved_at@, v, s));
+                assert(crate::flows_moves::spec_moved_closed(f, v, s));
             }
         }
     }
@@ -688,6 +688,9 @@ fn tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<Vec<bool>>, Vec<Vec<bo
     let mv = rows_of(f, &f.moved_at);
     let rs = rows_of(f, &f.rest_linear);
     let uw = rows_of(f, &f.unwound_at);
+    // The gen nodes of `moved`: `moved_at` with no `renews_at`.
+    let gm = minus(&f.moved_at, &f.renews_at);
+    let mg = rows_of(f, &gm);
     let mut lt: Vec<Vec<bool>> = Vec::new();
     let mut mt: Vec<Vec<bool>> = Vec::new();
     let mut v: usize = 0;
@@ -710,6 +713,8 @@ fn tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<Vec<bool>>, Vec<Vec<bo
             crate::flows_linear::spec_rows_of(f, mv@, f.moved_at@),
             crate::flows_linear::spec_rows_of(f, rs@, f.rest_linear@),
             crate::flows_linear::spec_rows_of(f, uw@, f.unwound_at@),
+            crate::flows_linear::spec_rows_of(f, mg@, gm@),
+            forall|w: int, p: int| #[trigger] crate::flows::spec_has(gm@, w, p) == crate::flows_moves::spec_move_gen(f, w, p),
             lt@.len() == v,
             mt@.len() == v,
             forall|w: int| 0 <= w < v ==> spec_table(#[trigger] lt@[w]@, f.nodes as int, |q: int| crate::flows_linear::spec_live_linear(f, w, q)),
@@ -769,12 +774,12 @@ fn tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<Vec<bool>>, Vec<Vec<bo
         }
         // `moved(v, _)` for a continuation.
         let cont = v < r.cont.len() && r.cont[v];
-        if cont && !mv[v].is_empty() {
-            let gen = crate::flows::mask_of(n, mv[v].as_slice());
+        if cont && !mg[v].is_empty() {
+            let gen = crate::flows::mask_of(n, mg[v].as_slice());
             let kill = crate::flows::mask_of(n, rb[v].as_slice());
             proof {
-                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] gen@[p] == crate::flows::spec_moved_at(f, vi, p) by {
-                    assert(crate::flows::spec_row_has(mv@[vi]@, p) == crate::flows::spec_moved_at(f, vi, p));
+                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] gen@[p] == crate::flows_moves::spec_move_gen(f, vi, p) by {
+                    assert(crate::flows::spec_row_has(mg@[vi]@, p) == crate::flows::spec_has(gm@, vi, p));
                 }
                 assert forall|p: int| 0 <= p < f.nodes implies #[trigger] kill@[p] == crate::flows::spec_rebound_at(f, vi, p) by {
                     assert(crate::flows::spec_row_has(rb@[vi]@, p) == crate::flows::spec_rebound_at(f, vi, p));
@@ -785,10 +790,11 @@ fn tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<Vec<bool>>, Vec<Vec<bo
             mt.push(moved);
         } else {
             proof {
-                if mv@[vi]@.len() == 0 {
-                    assert forall|p: int| !#[trigger] crate::flows::spec_moved_at(f, vi, p) by {
-                        if crate::flows::spec_moved_at(f, vi, p) {
-                            assert(crate::flows::spec_row_has(mv@[vi]@, p));
+                if mg@[vi]@.len() == 0 {
+                    assert forall|p: int| !#[trigger] crate::flows_moves::spec_move_gen(f, vi, p) by {
+                        if crate::flows_moves::spec_move_gen(f, vi, p) {
+                            assert(crate::flows::spec_has(gm@, vi, p));
+                            assert(crate::flows::spec_row_has(mg@[vi]@, p));
                         }
                     }
                     lemma_no_moved(f, vi);
@@ -1209,6 +1215,7 @@ struct Rows {
     sp: Vec<Vec<usize>>,
     us: Vec<Vec<usize>>,
     uw: Vec<Vec<usize>>,
+    rn: Vec<Vec<usize>>,
 }
 
 /// The rows are the relations of `f`.
@@ -1221,6 +1228,7 @@ spec fn spec_rows_ok(f: &FlowFacts, w: Rows) -> bool {
     &&& crate::flows_linear::spec_rows_of(f, w.sp@, f.spared_at@)
     &&& crate::flows_linear::spec_rows_of(f, w.us@, f.uses@)
     &&& crate::flows_linear::spec_rows_of(f, w.uw@, f.unwound_at@)
+    &&& crate::flows_linear::spec_rows_of(f, w.rn@, f.renews_at@)
 }
 
 /// The nodes that start a task that captures a linear variable with no
@@ -1385,7 +1393,9 @@ fn live_ok(
         assert(w.se@[vi]@ == w.se@[vi]@);
         let se = row_has(w.se[v].as_slice(), n);
         let rb = row_has(w.rb[v].as_slice(), n);
-        let ow = row_has(w.ow[v].as_slice(), n);
+        // An overwrite at a node of `renews_at` consumes the old value
+        // first (ADR 0026).
+        let ow = row_has(w.ow[v].as_slice(), n) && !row_has(w.rn[v].as_slice(), n);
         let ends = row_has(w.mv[v].as_slice(), n) && !row_has(w.rs[v].as_slice(), n);
         let sp = row_has(w.sp[v].as_slice(), n);
         // A value that the node ends with no move (`unwound_at`).
@@ -1395,7 +1405,7 @@ fn live_ok(
         proof {
             assert(se == crate::flows::spec_has(f.scope_end@, vi, n as int));
             assert(rb == crate::flows::spec_rebound_at(f, vi, n as int));
-            assert(ow == crate::flows::spec_has(f.overwrites@, vi, n as int));
+            assert(ow == crate::flows_linear::spec_overwrite_at(f, vi, n as int));
             assert(ends == crate::flows_linear::spec_ends_linear(f, vi, n as int));
             assert(sp == crate::flows::spec_spared_at(f, vi, n as int));
             assert(uw == crate::flows::spec_has(f.unwound_at@, vi, n as int));
@@ -1782,7 +1792,9 @@ fn tok_tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<bool>, Vec<Vec<boo
         assert(pv =~= Seq::new(pred@.len(), |i: int| pred@[i]@));
     }
     let rb = rows_of(f, &f.rebound_at);
-    let mv = rows_of(f, &f.moved_at);
+    // The gen nodes of `moved`: `moved_at` with no `renews_at`.
+    let gm = minus(&f.moved_at, &f.renews_at);
+    let mv = rows_of(f, &gm);
     let us = rows_of(f, &f.uses);
     let mut mt: Vec<Vec<bool>> = Vec::new();
     let mut lo: Vec<Vec<bool>> = Vec::new();
@@ -1809,7 +1821,8 @@ fn tok_tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<bool>, Vec<Vec<boo
             forall|p: int, j: int|
                 0 <= p < pv.len() && 0 <= j < pv[p].len() ==> (#[trigger] pv[p][j]) < pv.len(),
             crate::flows_linear::spec_rows_of(f, rb@, f.rebound_at@),
-            crate::flows_linear::spec_rows_of(f, mv@, f.moved_at@),
+            crate::flows_linear::spec_rows_of(f, mv@, gm@),
+            forall|w: int, p: int| #[trigger] crate::flows::spec_has(gm@, w, p) == crate::flows_moves::spec_move_gen(f, w, p),
             crate::flows_linear::spec_rows_of(f, us@, f.uses@),
             mt@.len() == v,
             lo@.len() == v,
@@ -1824,8 +1837,8 @@ fn tok_tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<bool>, Vec<Vec<boo
             let gen = crate::flows::mask_of(n, mv[v].as_slice());
             let kill = crate::flows::mask_of(n, rb[v].as_slice());
             proof {
-                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] gen@[p] == crate::flows::spec_moved_at(f, vi, p) by {
-                    assert(crate::flows::spec_row_has(mv@[vi]@, p) == crate::flows::spec_moved_at(f, vi, p));
+                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] gen@[p] == crate::flows_moves::spec_move_gen(f, vi, p) by {
+                    assert(crate::flows::spec_row_has(mv@[vi]@, p) == crate::flows::spec_has(gm@, vi, p));
                 }
                 assert forall|p: int| 0 <= p < f.nodes implies #[trigger] kill@[p] == crate::flows::spec_rebound_at(f, vi, p) by {
                     assert(crate::flows::spec_row_has(rb@[vi]@, p) == crate::flows::spec_rebound_at(f, vi, p));
@@ -1837,8 +1850,9 @@ fn tok_tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<bool>, Vec<Vec<boo
         } else {
             proof {
                 if mv@[vi]@.len() == 0 {
-                    assert forall|p: int| !#[trigger] crate::flows::spec_moved_at(f, vi, p) by {
-                        if crate::flows::spec_moved_at(f, vi, p) {
+                    assert forall|p: int| !#[trigger] crate::flows_moves::spec_move_gen(f, vi, p) by {
+                        if crate::flows_moves::spec_move_gen(f, vi, p) {
+                            assert(crate::flows::spec_has(gm@, vi, p));
                             assert(crate::flows::spec_row_has(mv@[vi]@, p));
                         }
                     }
@@ -2478,6 +2492,7 @@ pub fn eff_refines(f: &FlowFacts, m: &MovesMulti, p: &EffProg, r: &EffRefinement
         sp: rows_of(f, &f.spared_at),
         us: rows_of(f, &f.uses),
         uw: rows_of(f, &f.unwound_at),
+        rn: rows_of(f, &f.renews_at),
     };
     let st = starts(f);
     let (need, tm, tl) = tok_tables(f, r);
@@ -2578,7 +2593,8 @@ pub fn flow_wf(f: &FlowFacts) -> (ok: bool)
         && pairs_in(f.moved_at.as_slice(), v, n) && pairs_in(f.unset_at.as_slice(), v, n)
         && pairs_in(f.scope_end.as_slice(), v, n) && pairs_in(f.overwrites.as_slice(), v, n)
         && pairs_in(f.empty_at.as_slice(), v, n) && pairs_in(f.unwound_at.as_slice(), v, n)
-        && pairs_in(f.rest_linear.as_slice(), v, n) && pairs_in(f.spared_at.as_slice(), v, n);
+        && pairs_in(f.rest_linear.as_slice(), v, n) && pairs_in(f.spared_at.as_slice(), v, n)
+        && pairs_in(f.renews_at.as_slice(), v, n);
     let flags = f.linear.len() == v && f.has_on_abort.len() == v && f.once.len() == v
         && f.immovable.len() == v && f.may_abort.len() == n && f.multi_at.len() == n;
     let caps = pairs_in(f.performs_at.as_slice(), n, nc) && pairs_in(f.resumes_at.as_slice(), n, nc)

@@ -4123,6 +4123,10 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The runs of a clause that moves a linear value of the site and binds
     // a new value to it on each path ([`renew`]).
     let mut renews: Vec<(VarId, NodeId, bool)> = Vec::new();
+    // The pairs of `renews` of a clause that changes the value after its
+    // `resume`: they get no `renews_at` (ADR 0026 counts only the changes
+    // before the `resume`).
+    let mut renews_post: HashSet<VarAt> = HashSet::new();
     // The uses of the clauses that end a call with no resume, each with its
     // run node, the `AbortValue` node of its abort and its handler
     // (`Handlers::land_uses`), and the moves of each run at its node.
@@ -4381,6 +4385,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 // path, the move and the overwrite go ([`renew`]).
                 if moves && e.live && !e.moved {
                     renews.push((v, r.node, quiet));
+                    if r.post {
+                        renews_post.insert((v, r.node));
+                    }
                     mine.push(v);
                     continue;
                 }
@@ -4600,6 +4607,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         }
     }
     renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept), settle);
+    facts.renews_at.retain(|vn| !renews_post.contains(vn));
     // A variable that each run of a certain handler at a node moves on each
     // path, and that no other run there touches, is moved in full.
     let full: BTreeSet<(VarId, NodeId)> = certain_moves
@@ -5277,7 +5285,10 @@ type VarAt = (VarId, NodeId);
 /// of the old value still frees its memory: the run node gets `releases_at`
 /// of each root of `v`. Else (`v` can hold no value before the run node,
 /// such as `None`) the facts of `copy_part` stay: the overwrite makes the
-/// new value live. The facts stay too if another fact gives the move or the
+/// new value live. The run node then gets `renews_at` (ADR 0026): `v` is
+/// not moved after the node, and the overwrite drops no live value. A move
+/// before the node still goes through it, and the use at the node finds
+/// it. The facts stay too if another fact gives the move or the
 /// overwrite at that node (`kept`: the site itself, or a run of another
 /// clause at the same node that does not renew `v`).
 ///
@@ -5311,6 +5322,8 @@ fn renew(
     if moves.is_empty() && ows.is_empty() && settle.is_empty() {
         return;
     }
+    // The pairs where each run renews the variable, before the check below.
+    let all_moves = moves.clone();
     // Each drop needs the value live before its node on each path, and each
     // pair of `settle.quiet` needs the value not live before its node on
     // any path, on the facts with all the changes. A change that fails
@@ -5367,6 +5380,26 @@ fn renew(
         .collect();
     facts.moved_at.retain(|vn| !moves.contains(vn));
     facts.overwrites.retain(|vn| !ows.contains(vn));
+    // A pair where each run renews the variable, but the value is not live
+    // before the node on each path (such as `None`): the move and the
+    // overwrite stay, and `renews_at` says that each run moves the value
+    // and then gives the variable a new value (ADR 0026). The pair needs a
+    // use at the node, so a use after a move before the node stays an
+    // error (W0302), and each overwrite at the node comes after a move
+    // (not in `ow_kept`).
+    let renewed: Vec<VarAt> = all_moves
+        .iter()
+        .filter(|vn| {
+            !moves.contains(vn)
+                && !settle.quiet.contains_key(vn)
+                && !ow_kept.contains(vn)
+                && facts.moved_at.contains(vn)
+                && facts.overwrites.contains(vn)
+                && facts.uses.contains(vn)
+        })
+        .copied()
+        .collect();
+    facts.renews_at.extend(renewed);
     // An empty value at a node where the variable holds no linear value
     // before ([`may_live_before`]) is a new value there: the use after a
     // move before the node stays an error, and a use after the node is not.

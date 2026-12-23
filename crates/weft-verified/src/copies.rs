@@ -128,6 +128,8 @@ pub struct FactRows {
     pub moved_part: Vec<(usize, usize)>,
     /// `rest_linear(V, P)`.
     pub rest_linear: Vec<(usize, usize)>,
+    /// `renews_at(V, P)`.
+    pub renews_at: Vec<(usize, usize)>,
     /// `releases_at(P, M)`.
     pub releases_at: Vec<(usize, usize)>,
     /// `spared_at(V, P)`.
@@ -483,6 +485,7 @@ pub open spec fn spec_flow_of(r: FactRows, f: FlowFacts) -> bool {
     &&& f.empty_at@ == r.empty_at@
     &&& f.unwound_at@ == r.unwound_at@
     &&& f.rest_linear@ == r.rest_linear@
+    &&& f.renews_at@ == r.renews_at@
     &&& f.spared_at@ == r.spared_at@
     &&& f.linear@ == r.linear@
     &&& f.has_on_abort@ == r.has_on_abort@
@@ -567,6 +570,7 @@ pub fn flow_facts(r: &FactRows) -> (res: Option<FlowFacts>)
                 empty_at: copy_of(&r.empty_at),
                 unwound_at: copy_of(&r.unwound_at),
                 rest_linear: copy_of(&r.rest_linear),
+                renews_at: copy_of(&r.renews_at),
                 spared_at: copy_of(&r.spared_at),
                 linear: copy_of(&r.linear),
                 has_on_abort: copy_of(&r.has_on_abort),

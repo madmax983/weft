@@ -138,6 +138,7 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         let ends_at = pairs(&facts.scope_end);
         let unwound = pairs(&facts.unwound_at);
         let spared = pairs(&facts.spared_at);
+        let renews = pairs(&facts.renews_at);
         let ends_linear = |p: usize| moved.contains(&p) && !rest.contains(&p);
         // `live_linear` of the spec: the nodes where the value is live.
         let mut live = vec![false; n];
@@ -150,7 +151,11 @@ pub fn finish(facts: &mut FnFacts) -> Found {
             if p >= n || std::mem::replace(&mut live[p], true) {
                 continue;
             }
-            if ends_at.contains(&p) || rebound.contains(&p) || over.contains(&p) {
+            // A node of `renews_at` consumes the value before its overwrite.
+            if ends_at.contains(&p)
+                || rebound.contains(&p)
+                || (over.contains(&p) && !renews.contains(&p))
+            {
                 dropped = true;
             }
             if (may_abort.contains(&p) || multi.contains(&p))

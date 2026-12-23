@@ -805,6 +805,7 @@ fn ex_mut_rows(root: usize) -> (r: FactRows)
         owner: Vec::new(),
         moved_part: Vec::new(),
         rest_linear: Vec::new(),
+        renews_at: Vec::new(),
         releases_at: Vec::new(),
         spared_at: Vec::new(),
         resumes_at: Vec::new(),

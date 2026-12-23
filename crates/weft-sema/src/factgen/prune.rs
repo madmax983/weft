@@ -419,6 +419,7 @@ fn named_places(facts: &mut FnFacts, f: &mut dyn FnMut(&mut PlaceId)) {
         owner,
         moved_part,
         rest_linear: _,
+        renews_at: _,
         releases_at,
         may_abort: _,
         multi_at: _,
@@ -629,6 +630,7 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         owner: _,
         moved_part,
         rest_linear,
+        renews_at,
         releases_at,
         may_abort,
         multi_at,
@@ -691,6 +693,7 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         unset_at,
         unwound_at,
         rest_linear,
+        renews_at,
         spared_at,
     ] {
         out.extend(rel.iter().map(|x| x.1));
