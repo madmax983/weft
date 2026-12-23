@@ -22,7 +22,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := h
+    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
@@ -35,7 +35,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => (List.mem_append.mp (hLW w hw)).elim
         (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
         (fun h => .inr (by rw [hcfe]; exact h)))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc hrt
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (.inl hrt)
   refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
@@ -44,7 +44,9 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hra, hwg',
     hhe, hcg', hk', hrst', hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
-    hoth', hpk', hcq', hcl0⟩
+    hoth', hpk', hcq', hcl0, hQu, fun hl => by
+      obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc hl
+      exact ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩⟩
 
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -167,10 +169,10 @@ def InQ (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn 
      (t.st = .done ∧ (∃ r, t.result = some r) ∧ s.flow = .done))
 
 /-- The task sleeps (M10 part 1): the state `W` before the block has one task and the
-stack `SleepInv`, and the task is blocked with one timer. -/
+stack `SleepAny`, and the task is blocked with one timer. -/
 def Asleep (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  ∃ W ms t, One W t ∧ QEmpty W ∧ SleepInv env tys B ann W ∧ s = sleptState W t.waitSeq ms
+  ∃ W ms t, One W t ∧ QEmpty W ∧ SleepAny env tys B ann W ∧ s = sleptState W t.waitSeq ms
 
 /-- The state change of a round of a quantum before its step. -/
 def tick (s : State) : State :=
@@ -390,66 +392,56 @@ theorem stack_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     UnwFlat s.frames :=
   (stack_code h).elim AllCode.flat OnAbShape.flat
 
+/-- A stack whose unwindings are flat (their frames are code frames and marks), with no
+`sim` frame in it or in an unwinding in it, has no simulation frame. -/
+theorem simIn_flat (n : Nat) (fs : List SFrame) (hf : UnwFlat fs)
+    (hn : NoSimD fs) : simIn.go n fs = none := by
+  induction fs generalizing n with
+  | nil => cases n <;> rfl
+  | cons w fs ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      have ih' := ih n (fun W ab af p k hw => hf W ab af p k (List.mem_cons_of_mem _ hw))
+        (fun x hx => hn x (by
+          rcases mem_flatU.mp hx with hx | ⟨fs1, ds, a1, p1, xs1, hu, hm⟩
+          · exact mem_flatU_self (List.mem_cons_of_mem _ hx)
+          · exact mem_flatU.mpr (.inr ⟨fs1, ds, a1, p1, xs1, List.mem_cons_of_mem _ hu, hm⟩)))
+      cases w with
+      | sim si o => exact absurd rfl (hn _ (mem_flatU_self (List.mem_cons_self ..)) si o)
+      | unwind W ab af p k =>
+        have hW := hf W ab af p k (List.mem_cons_self ..)
+        simp only [simIn.go, simIn_code n W hW (fun x hx => hn x
+          (mem_flatU.mpr (.inr ⟨_, _, _, _, _, List.mem_cons_self .., hx⟩))), ih', Option.orElse]
+      | _ => simpa only [simIn.go] using ih'
+
 /-- A stack of code frames and marks, or of the frame of an `on abort` function on its
 unwinding, has no simulation frame. -/
 theorem simIn_shape {env : Env} {fs : List SFrame} (h : AllCode fs ∨ OnAbShape env fs)
-    (hn : NoSimD fs) : simIn.go deepFuel fs = none := by
-  have hT : ∀ w ∈ fs, ∀ si o, w ≠ .sim si o := fun w hw => hn w (mem_flatU_self hw)
-  have hI : ∀ W ab af p k, SFrame.unwind W ab af p k ∈ fs → ∀ w ∈ W, ∀ si o, w ≠ .sim si o :=
-    fun W ab af p k hu w hw => hn w (mem_flatU.mpr (.inr ⟨_, _, _, _, _, hu, hw⟩))
-  rcases h with h | ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩
-  · exact simIn_code _ _ h hT
-  have hWn := hI _ _ _ _ _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-  rcases hr with hr | ⟨g, W0, ab0, af0, p0, k0, rest0, rfl, hW0, hr0⟩
-  · rw [show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ hW hWn,
-      simIn_code _ _ hr (fun w hw => hT w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))),
-      Option.orElse]
-  · have hW0n := hI _ _ _ _ _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
-      (List.mem_cons_of_mem _ (List.mem_cons_self ..))))
-    rw [show deepFuel = 99996 + 1 + 1 + 1 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ hW hWn, simIn_code _ _ hW0 hW0n,
-      simIn_code _ _ hr0 (fun w hw => hT w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
-        (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))))), Option.orElse]
+    (hn : NoSimD fs) : simIn.go deepFuel fs = none :=
+  simIn_flat _ fs (h.elim AllCode.flat OnAbShape.flat) hn
 
 /-- The stack of an unwinding of `UnwAt` has no simulation frame. -/
 theorem unwAt_sim {env : Env} {after : After} {rest fr W : List SFrame}
     (h : UnwAt env after rest fr W) (hac : AllCode W) (hn : ∀ w ∈ W, ∀ si o, w ≠ .sim si o) :
     simIn.go deepFuel fr = none := by
-  have hnil : AllCode ([] : List SFrame) := fun w hw => absurd hw List.not_mem_nil
-  rcases h with ⟨fs, ab, pre, rfl, -, -, rfl⟩ | ⟨g, fs, rfl, -, rfl⟩ | ⟨g, fs, ab, rfl, -, -, rfl⟩
-  · rw [show deepFuel = 99999 + 1 from rfl]
-    simp only [simIn.go, simIn_code _ _ (fun w hw => hac w (List.mem_append_left _ hw))
-      (fun w hw => hn w (List.mem_append_left _ hw)),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hac w (List.mem_append_right _ hw))
-      (fun w hw => hn w (List.mem_append_right _ hw))
-  · rw [show deepFuel = 99998 + 1 + 1 from rfl]
-    simp only [simIn.go,
-      simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)))
-        (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
-      (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
-  · rw [show deepFuel = 99997 + 1 + 1 + 1 from rfl]
-    simp only [simIn.go,
-      simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)))
-        (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))),
-      Option.orElse]
-    exact simIn_code _ _ (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
-      (fun w hw => hn w (List.mem_cons_of_mem _ (List.mem_append_right _ hw)))
+  obtain ⟨hm, hi⟩ := h.memU hac.noU
+  refine simIn_flat _ fr (fun W' ab af p k hw x hx => hac x (hi W' ab af p k hw x hx))
+    (fun w hw si o e => ?_)
+  rcases hm w hw with hw | hu
+  · exact hn w hw si o e
+  · subst e; cases hu
 
 /-- The frames of the stack of an unwinding of `UnwAt` above its unwinding are code
 frames. -/
 theorem unwAt_live {env : Env} {after : After} {rest fr W : List SFrame}
     (h : UnwAt env after rest fr W) : AllCode (fr.takeWhile (fun f => !isUnwind f)) := by
-  rcases h with ⟨fs, ab, pre, rfl, -⟩ | ⟨g, fs, rfl, -⟩ | ⟨g, fs, ab, rfl, -⟩
+  rcases h with ⟨fs, ab, af, pre, Y, R, rfl, -⟩ | ⟨g, fs, af, Y, R, rfl, -⟩
   · intro w hw; simp [List.takeWhile, isUnwind] at hw
   · intro w hw
     simp only [List.takeWhile, isUnwind, Bool.not_false, Bool.not_true, List.mem_cons,
       List.not_mem_nil, or_false] at hw
     subst hw; exact .inl ⟨g, rfl⟩
-  · intro w hw; simp [List.takeWhile, isUnwind] at hw
 
 
 /-- The cases of `StackInv` with the two unwindings after a timeout in one case: only
@@ -475,7 +467,15 @@ theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OwnInvF s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTP_parts h
+    refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
+      (Nat.le_of_eq (by simp [vP, inlK]))
+    rcases isCell_clW.mp ha with hc | hc
+    · exact isCell_clW.mpr (.inl (((clW_vP hfr hk hac hr a).2).mp hc))
+    · exact isCell_clW.mpr (.inr hc)
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK]))
   rcases isCell_clW.mp ha with hc | hc
@@ -484,14 +484,26 @@ theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OthersF s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTP_parts h
+    exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vP hfr hk hac hr a).2).mp hc
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   exact others_of_clW (unwInvR_othersF hU) rfl rfl fun a hc => ((clW_vOf hfr hk hac hr a).2).mp hc
 
 /-- No frame of a stack of `UnwTF` is a simulation frame. -/
 theorem unwTF_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
     simIn.go deepFuel s.frames = none := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTF_parts h
+  rcases h with h | h
+  rotate_left
+  · obtain ⟨G1, W1, rest, hh, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTP_parts h
+    obtain ⟨-, hW⟩ := allCode_app.mp hac
+    rw [hfr, show deepFuel = 99998 + 1 + 1 from rfl]
+    simp only [simIn.go, simIn_code _ _ hr (fun w hw => hns w (by simp [hw])),
+      simIn_code _ _ hW (fun w hw => hns w (by simp [hw]))]
+    rfl
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, hns, -, -⟩ := unwTF0_parts h
   obtain ⟨⟨hX, -⟩, hW⟩ := allCode_app.mp hac |>.imp_left allCode_app.mp
   have hS : AllCode (X ++ SFrame.clause k :: W1) := fun w hw => by
     rcases List.mem_append.mp hw with h | h
@@ -591,7 +603,7 @@ theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun h => by rw [hO.ok.2.1] at h; cases h)
         (hO.scopes.of_view rfl) ?_
         (others_nil (taskFrames_one (s := tick s) hO.tasks hO.cur))
-        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1)) ?_
+        (fun ⟨⟨h0, _⟩, ha⟩ => hNS.not_at h0 ha) (fun _ => hO.ok.2.1) (fun _ => hO.ok.2.1)) ?_
       · intro i x hx
         simp only [tick, hO.tasks] at hx
         have hx' : x = t := by
@@ -718,7 +730,7 @@ def WokenC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   ∃ t : Weft.Sem.Task, s.tasks = #[t] ∧ t.handle = .live ∧ t.cancel = false ∧
     t.wake = some .unit ∧ (t.sim = none ∧ t.simWorker = 0) ∧ t.scope = none ∧ t.st = .ready ∧
     t.suspended = true ∧ s.cur = 0 ∧ s.sims = #[] ∧ s.expired = [] ∧ QAll0 s ∧
-    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepInv env tys B ann s
+    0 < s.queues.size ∧ s.timers = [] ∧ ScopesOk s ∧ SleepAny env tys B ann s
 
 /-- The woken task is the only entry of the run queues. -/
 def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -728,9 +740,9 @@ def Woken (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
 /-- The frames of a stack that waits for the result of `sleep` are code frames, or the
 frame of an `on abort` function on its unwinding. -/
 theorem sleep_code {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepInv env tys B ann s) :
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepAny env tys B ann s) :
     AllCode s.frames ∨ OnAbShape env s.frames :=
-  sleepInv0_code h.1
+  sleepAny_code h
 
 /-- The start of a quantum of the woken task gives it the value `()` of `sleep`. -/
 theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -758,22 +770,22 @@ theorem startQuantum_woken (env : Env) (tys : Tys) (B : BodyId → Prop)
       scope_none hso
   suffices hd : Safe (deliver env .unit) S2 fun _ s' => InQ env tys B ann s' by
     unfold Safe at hd ⊢; rw [e]; exact hd
-  have hW2 : SleepInv env tys B ann S2 := sleepInv_congr hW rfl rfl rfl rfl rfl
+  have hW2 : SleepAny env tys B ann S2 := sleepAny_congr hW rfl rfl rfl rfl rfl
     ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (s := S2) rfl hcur, taskFrames_size_one (by simp [ht]) hcur]⟩
     (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [S2]) (by first | rfl | simp [S2])
       (.of_scopes (by simp [S2, t2, ht])))
     (.inl (by simp [RootOf, S2, t2, ht, hcur]))
-  refine safe_mono _ _ _ _ (sleep_wake env tys B ann hP S2 hW2
+  refine safe_mono _ _ _ _ (sleepAny_wake env tys B ann hP S2 hW2
     (others_nil (taskFrames_size_one (s := S2) rfl hcur))) ?_
-  rintro _ s' ⟨⟨⟨⟨h0, hnf⟩, hc⟩, -⟩, -⟩
+  rintro _ s' ⟨⟨⟨h0, hc⟩, -⟩, -⟩
   have hv := hc.1
   simp only [schedView, Prod.mk.injEq] at hv
   obtain ⟨hvt, hvc, hvq, hvs, hvtm, -, -, -, hve⟩ := hv
   refine ⟨fun w q hq => hqe w q (hvq ▸ hq), t2,
     ⟨hvt, ⟨h1, h2, rfl, h4, h5⟩, hvc.trans hcur, hvs.trans hsims, hve.trans hexp,
       fun w q hq => hQ w q (hvq ▸ hq), hvq ▸ hqs, hvtm.trans htm,
-      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht]))⟩, .inl ⟨rfl, .inl ⟨h0, hnf⟩, ?_⟩⟩
+      ScopesOk.of_view hc.1 (hso.congr rfl (by simp [S2, ht]))⟩, .inl ⟨rfl, h0.elim .inl (.inr ∘ .inl), ?_⟩⟩
   rcases hc.2.1 with e | e
   · exact .inl e
   · exact .inr e
@@ -861,8 +873,8 @@ theorem ready_afterPick {env : Env} {tys : Tys} {B : BodyId → Prop}
       by simpa [afterPick] using hO.qsize, hO.timers, hO.scopes⟩, hst, stackInv_congr hS rfl rfl rfl rfl⟩
   · exact .inr ⟨t, ht, h1, h2, h3, h4, h5, hst, hsus, hcur, hsims, hexp, qAll0_afterPick s w hQ,
       by simpa [afterPick] using hqs, htm, hso,
-      sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
-        (Nat.le_refl _) (ScopesKeep.of_eq rfl rfl)⟩
+      sleepAny_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩, rfl⟩
+        (Nat.le_refl _) (ScopesKeep.of_eq rfl rfl) (.inl (by simp [RootOf]))⟩
 
 /-- A round of the scheduler with a ready task: it runs a quantum of the task. -/
 theorem sched_ready (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -940,7 +952,7 @@ theorem run_fireTimers_wake (S : State) (at_ sq : Nat) (tb : Weft.Sem.Task)
 waits for the result of `sleep`. -/
 theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (W : State) (ms n : Nat) (t : Weft.Sem.Task)
-    (hO : One W t) (hqe : QEmpty W) (hW : SleepInv env tys B ann W) :
+    (hO : One W t) (hqe : QEmpty W) (hW : SleepAny env tys B ann W) :
     Woken env tys B ann (wokeState { sleptState W t.waitSeq ms with now := n }
       { t with st := .blocked, wait := some .sleep, suspended := true }) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
@@ -948,7 +960,7 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨_, rfl, h1, h2, rfl, h4, h5, rfl, rfl, hO.cur, hO.sims, hO.expired, hq,
     by simpa [wokeState, sleptState] using hO.qsize, rfl,
     hO.scopes.congr rfl (by simp [wokeState, sleptState, hO.tasks]),
-    sleepInv_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
+    sleepAny_congr hW rfl rfl rfl rfl rfl ⟨rfl, fun k r h => ⟨r, h, contSame_refl r⟩,
       by rw [taskFrames_size_one (by simp [wokeState, sleptState, hO.tasks])
         (by simp [wokeState, sleptState, hO.cur]), taskFrames_size_one (by simp [hO.tasks]) hO.cur]⟩
       (Nat.le_refl _) (ScopesKeep.of_eqT (by first | rfl | simp [wokeState, sleptState])
@@ -960,7 +972,7 @@ theorem woken_woke (env : Env) (tys : Tys) (B : BodyId → Prop)
 scheduler moves the clock to the timer, and the timer wakes the task. -/
 theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (fuel : Nat) (W : State) (ms : Nat) (t : Weft.Sem.Task)
-    (hO : One W t) (hqe : QEmpty W) (hW : SleepInv env tys B ann W) :
+    (hO : One W t) (hqe : QEmpty W) (hW : SleepAny env tys B ann W) :
     Safe (schedRound env fuel) (sleptState W t.waitSeq ms) fun r s' =>
       r = false ∧ Woken env tys B ann s' := by
   have hcand : candidates W.queues = [] := by
@@ -970,7 +982,7 @@ theorem sched_asleep (env : Env) (tys : Tys) (B : BodyId → Prop)
       hqe w _ (Array.getElem?_eq_getElem hw)]
     rfl
   have hc := sleep_code hW
-  have hns : NoSimD W.frames := sleepInv0_noSim (by rw [hO.sims]; rfl) hW.1
+  have hns : NoSimD W.frames := sleepAny_noSim (by rw [hO.sims]; rfl) hW
   have hb : (TState.blocked == TState.done) = false := rfl
   have hst : ({ t with st := .blocked, wait := some .sleep, suspended := true } : Weft.Sem.Task).st
     = .blocked := rfl

@@ -467,4 +467,31 @@ theorem run_unwindStep_innerEnd (env : Env) (s : State) (g : Frame) (fs : List S
   · simp only [run_bind, hci, run_pure]
   · rfl
 
+/-- `run_unwindStep_innerEnd` for an inner unwinding that has not started (U5g.6a): it finds
+no child task in its frames, then it ends in the same way. -/
+theorem run_unwindStep_innerEndP (env : Env) (s : State) (g : Frame) (fs : List SFrame)
+    (after : After) (rest : List SFrame) (t : Weft.Sem.Task) (pre : Bool)
+    (hfr : s.frames = .unwind [] [] (.deliver .unit) pre [] :: .code g :: .unwind fs [] after true [] :: rest)
+    (hch : g.chain = true) (ht : s.tasks[s.cur]? = some t) :
+    StateT.run (ExceptT.run (unwindStep env)) s =
+      (.ok (), { s with frames := .code g :: .unwind fs [] after true [] :: rest }) := by
+  cases pre with
+  | true => exact run_unwindStep_innerEnd env s g fs after rest t hfr hch ht
+  | false =>
+    have hci := run_checkInterrupt_codeU { s with frames := .code g :: .unwind fs [] after true [] :: rest }
+      g fs [] after true [] rest t rfl ht
+    have hd := run_deliver_chain env { s with frames := .code g :: .unwind fs [] after true [] :: rest }
+      g _ .unit rfl hch (by simp [Flat, Data])
+    have hc0 : StateT.run (ExceptT.run (childrenIn [])) s = (.ok [], s) := by
+      rw [show childrenIn [] = childrenIn.go (99999 + 1) [] from rfl]; rfl
+    unfold unwindStep
+    simp only [run_bind, run_get, hfr, Bool.not_false, ↓reduceIte, hc0, run_filterM_nil,
+      run_modify, run_pure, Bool.not_true, Bool.false_eq_true,
+      List.isEmpty_nil, List.forIn_nil]
+    erw [hd]
+    dsimp only
+    split
+    · erw [run_bind, hci]; rfl
+    · rfl
+
 end Weft.Safety

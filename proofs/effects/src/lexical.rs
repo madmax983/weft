@@ -397,4 +397,30 @@ pub proof fn e4_lexical_resolution(prog: Prog, tr: Seq<State>)
     }
 }
 
+/// E4, the order of the steps: the `handle` that a perform (or a near
+/// perform) resolves to is an earlier step of the trace, and it minted the
+/// capability of the perform. A use of the conjuncts `minted_at` and `m < i`
+/// of `resolves_to` and `resolves_near`.
+pub proof fn e4_handle_before(prog: Prog, tr: Seq<State>, i: int)
+    requires
+        check(prog),
+        is_trace(prog, tr),
+        tr[0] == init(prog),
+        0 <= i < tr.len() - 1,
+        step_perform(prog, tr[i], tr[i + 1]) || step_near(prog, tr[i], tr[i + 1]),
+    ensures
+        exists|m: int|
+            0 <= m < i && #[trigger] minted_at(prog, tr, m, tf(tr[i]).env[instr_at(prog, tf(tr[i]))->Perform_cap as int]),
+{
+    e4_lexical_resolution(prog, tr);
+    let c = tf(tr[i]).env[instr_at(prog, tf(tr[i]))->Perform_cap as int];
+    if step_perform(prog, tr[i], tr[i + 1]) {
+        let m = choose|m: int| resolves_to(prog, tr, i, m) && forall|m2: int| #[trigger] minted_at(prog, tr, m2, c) ==> m2 == m;
+        assert(minted_at(prog, tr, m, c));
+    } else {
+        let m = choose|m: int| resolves_near(prog, tr, i, m) && forall|m2: int| #[trigger] minted_at(prog, tr, m2, c) ==> m2 == m;
+        assert(minted_at(prog, tr, m, c));
+    }
+}
+
 } // verus!

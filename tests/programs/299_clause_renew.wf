@@ -1,0 +1,139 @@
+// A handler clause that moves a linear value of the site and then gives it
+// a new value, on each path, at a call whose callee performs more than once
+// (ADR 0026, group 4). The node of the call has an edge to itself, and the
+// facts lose the order of the move and the new value in one run. Before,
+// when the value had no linear part before the call (`None`), the facts
+// kept the move and the overwrite at the node: the checker found W0601 (an
+// overwrite of the new value of the run before) and W0302 (a use after the
+// move) where the interpreter with `--oracle` found no error. Now the node
+// has `renews_at`: the value is not moved after the node, and the
+// overwrite drops no live value.
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { print(tx.id); let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+effect Ops { fn one(), fn two() }
+fn seq2() / Ops { one(); two(); two() }
+fn two_twice() / Ops { two(); two() }
+fn one_only() / Ops { one() }
+fn loop_two() / Ops {
+    let i = 0
+    while i < 2 { two(); i = i + 1 }
+}
+
+// The value is `None` before the call. Each run of `two` consumes the value
+// and gives a new one. The site consumes the last one.
+fn renew_none() {
+    let t: Option<Tx> = None
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); resume(()) }
+    } in { seq2() }
+    eat(t)
+}
+
+// The same with only the clause that renews.
+fn renew_none_twice() {
+    let t: Option<Tx> = None
+    handle Ops {
+        fn one() { resume(()) }
+        fn two() { eat(t); t = Some(begin(3)); resume(()) }
+    } in { two_twice() }
+    eat(t)
+}
+
+// On one path the clause leaves `t` moved: the next run uses a moved value.
+// The run is not a renew, so its overwrite stays too.
+fn renew_one_branch(d: bool) {
+    let t: Option<Tx> = None
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); if d { t = Some(begin(2)) }; resume(()) }
+    } in { seq2() }   //~ W0302 W0601
+    eat(t)
+}
+
+// The clause of `one` gives a new value with no move: it overwrites a live
+// value. The node has no `renews_at`.
+fn renew_and_over() {
+    let t = Some(begin(1))
+    handle Ops {
+        fn one() { t = Some(begin(3)); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); resume(()) }
+    } in { seq2() }   //~ W0302 W0601
+    eat(t)
+}
+
+// The site moves `t` before the call: the first run uses a moved value.
+fn renew_after_move() {
+    let t: Option<Tx> = None
+    eat(t)
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); resume(()) }
+    } in { seq2() }   //~ W0302
+    eat(t)
+}
+
+// The site does not consume the last new value.
+fn renew_leak() {
+    let t: Option<Tx> = None
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); resume(()) }
+    } in { seq2() }
+}   //~ W0601
+
+// The clause renews `t` and moves `u` with no new value: `u` stays moved
+// after the call. The node renews only `t`.
+fn renew_and_move() {
+    let t: Option<Tx> = None
+    let u: Option<Tx> = Some(begin(7))
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); eat(u); resume(()) }
+    } in { seq2() }   //~ W0302
+    eat(t)
+    eat(u)
+}
+
+// The clause renews `t` and gives `w` a new value with no move: the
+// overwrite of `w` drops a live value.
+fn renew_and_overwrite() {
+    let t: Option<Tx> = None
+    let w = Some(begin(4))
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); w = Some(begin(5)); resume(()) }
+    } in { loop_two() }   //~ W0601
+    eat(t)
+    eat(w)
+}
+
+// A node renews `t`. A later node overwrites the live value of `t` on one
+// path.
+fn renew_then_over(d: bool) {
+    let t: Option<Tx> = None
+    handle Ops {
+        fn one() { print(0); resume(()) }
+        fn two() { eat(t); t = Some(begin(2)); resume(()) }
+    } in { seq2() }
+    handle Ops {
+        fn one() { if d { t = Some(begin(3)) }; resume(()) }
+        fn two() { resume(()) }
+    } in { one_only() }   //~ W0601
+    eat(t)
+}
+
+fn main() {
+    renew_none()
+    renew_none_twice()
+    renew_one_branch(true)
+    renew_and_over()
+    renew_after_move()
+    renew_leak()
+    renew_and_move()
+    renew_and_overwrite()
+    renew_then_over(true)
+}

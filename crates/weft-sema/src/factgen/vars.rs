@@ -40,7 +40,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use weft_facts::{FnFacts, Span, VarId, VarInfo, VarKind};
+use weft_facts::{FnFacts, Span, VarFlags, VarId, VarInfo, VarKind};
 use weft_ir::ty::{AdtKind, Lang, TyProp};
 use weft_ir::{
     BlockId, BodyId, BodyKind, CaptureMode, IterSource, LocalDecl, LocalId, LocalKind, Operand,
@@ -588,16 +588,19 @@ impl Vars {
                     kind: var_kind(tys, d),
                     span: span(d.origin.span),
                     ty: tys.show(d.ty),
-                    linear,
-                    has_on_abort: linear && on_abort,
-                    once,
-                    // A value built in place does not move, unless a call
-                    // that does not build it in place takes it (W0604).
-                    immovable: d.props.immovable
-                        && !d.in_place
-                        && (!v.in_place.contains(&(bid, l)) || to_callee.contains(&(bid, l))),
-                    uniq: d.props.uniq,
-                    nonportable: d.props.nonportable,
+                    flags: VarFlags {
+                        linear,
+                        has_on_abort: linear && on_abort,
+                        once,
+                        // A value built in place does not move, unless a
+                        // call that does not build it in place takes it
+                        // (W0604).
+                        immovable: d.props.immovable
+                            && !d.in_place
+                            && (!v.in_place.contains(&(bid, l)) || to_callee.contains(&(bid, l))),
+                        nonportable: d.props.nonportable,
+                        uniq: d.props.uniq,
+                    },
                     callable: d.props.callable,
                     generic: weft_facts::Generic {
                         on_abort: if linear && on_abort && generic.is_empty() {
@@ -873,9 +876,9 @@ impl Vars {
                 let (linear, generic) = ty.map_or((false, Vec::new()), |t| {
                     generic_linear(tys, t, crate::props::ir_strict_linear(tys, t))
                 });
-                info.linear = linear;
-                info.has_on_abort = linear && props.on_abort;
-                info.once = linear && generic.is_empty();
+                info.flags.linear = linear;
+                info.flags.has_on_abort = linear && props.on_abort;
+                info.flags.once = linear && generic.is_empty();
                 info.generic.linear = generic;
                 self.add(facts, VarKey::D(bid, block, at), info);
             }
@@ -901,9 +904,9 @@ impl Vars {
                 let (linear, generic) = ret.map_or((false, Vec::new()), |t| {
                     generic_linear(tys, t, crate::props::ir_strict_linear(tys, t))
                 });
-                info.linear = linear;
-                info.has_on_abort = linear && props.on_abort;
-                info.once = linear && generic.is_empty();
+                info.flags.linear = linear;
+                info.flags.has_on_abort = linear && props.on_abort;
+                info.flags.once = linear && generic.is_empty();
                 info.generic.linear = generic;
                 self.add(facts, VarKey::D(bid, block, super::nodes::TERM), info);
             }
@@ -939,10 +942,10 @@ impl Vars {
                     info.kind = VarKind::Dropped;
                     let (linear, generic) =
                         generic_linear(tys, t, crate::props::ir_strict_linear(tys, t));
-                    info.linear = linear;
+                    info.flags.linear = linear;
                     // The pair ends at the node after the spawn: an abort or
                     // a `multi` node later is no error of the pair.
-                    info.has_on_abort = linear;
+                    info.flags.has_on_abort = linear;
                     info.generic.linear = generic;
                     self.add(facts, VarKey::D(bid, block, super::nodes::TERM), info);
                 }
@@ -1031,12 +1034,14 @@ impl Vars {
             kind: VarKind::Local,
             span: sp,
             ty,
-            linear: false,
-            has_on_abort: false,
-            once: false,
-            immovable: false,
-            uniq: false,
-            nonportable: false,
+            flags: VarFlags {
+                linear: false,
+                has_on_abort: false,
+                once: false,
+                immovable: false,
+                nonportable: false,
+                uniq: false,
+            },
             callable: false,
             generic: weft_facts::Generic::NONE,
         }
@@ -1186,17 +1191,17 @@ impl Vars {
                 );
                 let (linear, generic) =
                     generic_linear(tys, t, crate::props::ir_strict_linear(tys, t));
-                info.linear = linear;
-                info.has_on_abort = linear && props.on_abort;
-                info.once = props.once || is_task(tys, t);
+                info.flags.linear = linear;
+                info.flags.has_on_abort = linear && props.on_abort;
+                info.flags.once = props.once || is_task(tys, t);
                 if linear && props.on_abort && generic.is_empty() {
                     info.generic.on_abort = generic_abort(tys, t);
                 }
                 info.generic.nonportable = generic_nonportable(tys, t);
                 info.generic.linear = generic;
-                info.nonportable = props.nonportable;
+                info.flags.nonportable = props.nonportable;
                 // A move of the capture in the body moves the value again.
-                info.immovable = props.immovable;
+                info.flags.immovable = props.immovable;
                 self.add(facts, VarKey::E(bid, k), info);
             }
         }

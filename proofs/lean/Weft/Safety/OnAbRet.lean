@@ -14,6 +14,30 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+/-- The unwindings below an inner unwinding of a chain (U5g.6a): the frames below it have
+`UnwCtx` on the frames `rest'` of the outermost unwinding, with the kind of that
+unwinding. -/
+theorem chain_nest {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (n : Nat) :
+    ∀ {b : BodyId} {h : HEnv} {fs0 : List SFrame} {ab0 : List Val} {af0 : After} {p0 : Bool}
+      {k0 : List Nat} {rest0 : List SFrame}, rest0.length < n →
+      Chain env tys B ann s b h (.unwind fs0 ab0 af0 p0 k0 :: rest0) →
+      ∃ af' rest', UnwCtx env af' rest' rest0 (unwList rest0) af0 ∧ BotFits rest' ∧
+        (UnwKindL env tys B af' rest' ∨ ∃ g fs, rest' = .code g :: fs ∧
+          UnwKindH env tys B ann s af' g fs ∧ Chain env tys B ann s g.body g.henv fs) := by
+  induction n with
+  | zero => intro _ _ _ _ _ _ _ _ hn; cases hn
+  | succ n ih =>
+    intro b h fs0 ab0 af0 p0 k0 rest0 hn hc
+    obtain ⟨hB, hK⟩ := chain_unwind hc
+    have hbf : BotFits rest0 := hB.2.2.2.2.2.2.2.1
+    rcases hK with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, hCg, ⟨fs1, af1, rest1, rfl⟩, hc'⟩
+    · exact ⟨af0, rest0, by rw [unwList_of_noU hnu]; exact .base, hbf, hk⟩
+    · obtain ⟨af', rest', hY, hb', hk'⟩ := ih (by simp at hn; omega) hc'
+      refine ⟨af', rest', ?_, hb', hk'⟩
+      rw [unwList_cons_code, unwList_cons_unwind]
+      exact .inner hCg hY
+
 /-- The `Return` of a code frame on an unwinding: the result goes to the unwinding,
 which drops it. A flat result drops with no change of state. -/
 theorem run_onab_return (env : Env) (cb : Body) (s : State) (f : Frame) (W : List SFrame)
@@ -310,19 +334,21 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
         fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty⟩)
     · exact .inr (.inr (.inr ⟨g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
-  rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl, hnu0⟩, hC0⟩
+  rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl⟩, hC0⟩
   · rw [unwList_of_noU hnu] at hFU
     exact hfin af rest (unwInvR_one hPf habv (.inl rfl) hFU)
       (fun w hw => List.mem_cons_of_mem _ hw) hbf0 hk
   -- An `on abort` function of a value of `UnwindValue` (U5f.4): the inner unwinding on the
   -- frame `g` in chain mode, on the outer unwinding.
-  have hFU3 : FramesU env P (.code g :: (fs0 ++ rest0)) := by
-    simpa [unwList_cons_code, unwList_cons_unwind, unwList_of_noU hnu0] using hFU
-  obtain ⟨⟨-, -, -, -, -, -, -, hbf1, -⟩, hk0⟩ := chain_unwind hC0
-  rcases hk0 with ⟨-, hk0⟩ | ⟨g', fs', rfl, -, -, -, ⟨fs1, af1, rest1, rfl, -⟩, -⟩
-  · exact hfin af0 rest0 (unwInvR_three hPf habv hCg hFU3)
-      (fun w hw => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hbf1 hk0
-  · exact absurd (hnu0 _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))) (by simp [isUnwind])
+  -- The frames below the inner unwinding have `UnwCtx` on the frames of the outermost
+  -- unwinding (U5g.6a).
+  obtain ⟨af', rest', hY, hbf1, hk0⟩ := chain_nest _ (Nat.lt_succ_self _) hC0
+  have hFU3 : FramesU env P (W ++ .code g :: (fs0 ++ unwList rest0)) := by
+    simpa [unwList_cons_code, unwList_cons_unwind] using hFU
+  obtain ⟨⟨Q, hQ⟩, -⟩ := hY.suffix
+  exact hfin af' rest' (unwInvR_inner hPf hY habv (.inl rfl) hCg hFU3)
+    (fun w hw => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+      (by rw [hQ]; exact List.mem_append_right _ hw)))) hbf1 hk0
 
 /-- The frames `W` of an unwinding, with the frames `rest` below it, have no cell in common
 as a list with the unwinding frame in place of `W`: the code frames inside it have no
@@ -479,7 +505,7 @@ theorem chain_of_unwind {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ab : List Val} {af : After} {p : Bool} {k : List Nat} {rest : List SFrame}
     (hb : OnAbBase env B s b h W ab p k rest) (hk : UnwKinds env tys B ann s b W af rest) :
     Chain env tys B ann s b h (.unwind W ab af p k :: rest) := by
-  rcases hk with ⟨hnu, hk⟩ | ⟨g, fs, rfl, hW, haf, hga, hfs, hc⟩
+  rcases hk with ⟨hnu, hk⟩ | ⟨g, fs, rfl, haf, hga, hfs, hc⟩
   · rcases hk with hL | ⟨g, fs, rfl, hH, hc⟩
     · cases rest with
       | nil => exact ⟨hb, hnu, hL⟩
@@ -488,7 +514,7 @@ theorem chain_of_unwind {env : Env} {tys : Tys} {B : BodyId → Prop}
         | code g => exact ⟨hb, .inl ⟨hnu.tail, .inl hL⟩⟩
         | _ => exact ⟨hb, hnu, hL⟩
     · exact ⟨hb, .inl ⟨hnu.tail, .inr ⟨hH, hc⟩⟩⟩
-  · exact ⟨hb, .inr ⟨hW, haf, hga, hfs, hc⟩⟩
+  · exact ⟨hb, .inr ⟨haf, hga, hfs, hc⟩⟩
 
 /-- A frame of an unwinding is not an unwinding. -/
 theorem FramesU.noU {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) : NoU W := by
@@ -496,6 +522,85 @@ theorem FramesU.noU {env : Env} {s : State} {W : List SFrame} (h : FramesU env s
   rcases h.each w hw with ⟨g, rfl, -⟩ | hm
   · rfl
   · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;> rfl
+
+/-- `FramesUS` of a suffix. -/
+theorem FramesUS.suffix {env : Env} {s : State} (A : List SFrame) {X : List SFrame}
+    (h : FramesUS env s (A ++ X)) : FramesUS env s X :=
+  ⟨(List.pairwise_append.mp h.disj).2.1, fun w hw => h.each w (List.mem_append_right _ hw),
+    LentIn.suffix A h.lentIn⟩
+
+/-- The frames of `UnwCtx` with their unwindings in place of them are the frames `R`. -/
+theorem UnwCtx.unwList {env : Env} {after af : After} {rest Y R : List SFrame}
+    (h : UnwCtx env after rest Y R af) (hnu : NoU rest) : _root_.Weft.Safety.unwList Y = R := by
+  induction h with
+  | base => exact unwList_of_noU hnu
+  | @inner g fs Y R af _ _ ih =>
+    rw [unwList_cons_code, unwList_cons_unwind, ih]
+
+/-- The frames of `UnwCtx` have no cell in common when the frames `R` have none and each
+cell of a frame of `R` is a cell that it owns (U5g.6a). -/
+theorem UnwCtx.disj {env : Env} {after af : After} {rest Y R : List SFrame}
+    (h : UnwCtx env after rest Y R af) (hR : List.Pairwise Disj R)
+    (hl : ∀ w ∈ R, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ∃ l', w.ownCell l' = some a) :
+    List.Pairwise Disj Y := by
+  induction h with
+  | base => exact hR
+  | @inner g fs Y R af _ hY ih =>
+    obtain ⟨hg, hfR⟩ := List.pairwise_cons.mp hR
+    obtain ⟨-, hR2, hfsR⟩ := List.pairwise_append.mp hfR
+    have hl2 : ∀ w ∈ R, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+        ∃ l', w.ownCell l' = some a := fun w hw =>
+      hl w (List.mem_cons_of_mem _ (List.mem_append_right _ hw))
+    refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_,
+      List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_, ih hR2 hl2⟩⟩
+    · rcases List.mem_cons.mp hy with rfl | hy
+      · obtain ⟨w, hw, l', hl'⟩ := cellOf_unwind_mem h₂
+        exact hg w (List.mem_append_left _ hw) l₁ l' a h₁ hl'
+      · obtain ⟨w, hw, l', hl'⟩ := hY.cells y hy l₂ a h₂
+        exact hg w (List.mem_append_right _ hw) l₁ l' a h₁ hl'
+    · obtain ⟨w, hw, l', hl'⟩ :=
+        cellOf_unwind_mem (show (SFrame.unwind fs [] af true []).cellOf l₁ = some a from h₁)
+      obtain ⟨l'', ho⟩ := hl w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)) l' a hl'
+      obtain ⟨w', hw', l3, hl3⟩ := hY.cells y hy l₂ a h₂
+      exact hfsR w hw w' hw' l'' l3 a ho hl3
+
+/-- A chain on an unwinding on frames of `UnwCtx` (U5g.6a): each inner unwinding is on a
+frame `g` in chain mode, and the outermost one has the kind of `rest`. -/
+theorem chain_of_ctx {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {after : After} {rest : List SFrame}
+    (hK : UnwKindL env tys B after rest ∨ ∃ g fs, rest = .code g :: fs ∧
+      UnwKindH env tys B ann s after g fs ∧ Chain env tys B ann s g.body g.henv fs)
+    (hbf : BotFits rest) (hnu : NoU rest) {Y R : List SFrame} {af : After}
+    (hY : UnwCtx env after rest Y R af) :
+    ∀ {b : BodyId} {W : List SFrame} {ab : List Val}, B b → LeafB env b → AbVs env ab →
+      FramesUS env s (W ++ R) → Chain env tys B ann s b [] (.unwind W ab af true [] :: Y) ∧
+        LentIn Y ∧ BotFits Y := by
+  induction hY with
+  | base =>
+    intro b W ab hB hlf hab hU
+    have hLI : LentIn rest := LentIn.suffix W hU.lentIn
+    refine ⟨chain_of_unwind ⟨rfl, hab, rfl, rfl, hB, by rw [unwList_of_noU hnu]; exact hU,
+      hLI, hbf, hlf⟩ (.inl ⟨hnu, hK⟩), hLI, hbf⟩
+  | @inner g fs Y R af hCg hY ih =>
+    intro b W ab hB hlf hab hU
+    have hU2 : FramesUS env s (fs ++ R) := FramesUS.suffix (W ++ [.code g]) (by simpa using hU)
+    obtain ⟨hC, hLI, hBF⟩ := ih hB hlf abVs_nil hU2
+    have hgU : FrameU env s g := by
+      rcases hU.each (.code g) (List.mem_append_right _ (List.mem_cons_self ..)) with
+        ⟨g', e, hg⟩ | hm
+      · cases e; exact hg
+      · exact hm.not_code.elim
+    have hLI' : LentIn (.code g :: .unwind fs [] af true [] :: Y) :=
+      ⟨fun g' e => (by cases e; rw [hgU.lent_nil]; simp),
+        fun g' (e : SFrame.unwind fs [] af true [] = SFrame.code g') => (by cases e), hLI⟩
+    have hBF' : BotFits (.code g :: .unwind fs [] af true [] :: Y) := fun b => by
+      have := @lastBody_unw fs [] af true [] g.body g Y hBF
+      simpa [botBody] using this
+    have hR : _root_.Weft.Safety.unwList (.code g :: .unwind fs [] af true [] :: Y) =
+        .code g :: (fs ++ R) := by
+      rw [unwList_cons_code, unwList_cons_unwind, hY.unwList hnu]
+    refine ⟨chain_of_unwind ⟨rfl, hab, rfl, rfl, hB, by rw [hR]; exact hU, hLI', hBF', hlf⟩
+      (.inr ⟨g, _, rfl, rfl, hCg, ⟨fs, af, Y, rfl⟩, hC⟩), hLI', hBF'⟩
 
 /-- A step of an unwinding of `UnwInvR` with an abort list that is not empty runs an
 `on abort` function: no UB, and `StackInv0` after it (U5f.4c). The kind of the unwinding
@@ -513,56 +618,39 @@ theorem unw_onab (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hO := unwInvR_others hU
   obtain ⟨W', hA, hFU⟩ := hU
   obtain ⟨W, v, more, af, p0, k, r, hfr'⟩ := hab
-  rcases hA with ⟨fs, ab, pre, hfr, habv, hp, rfl⟩ | ⟨g, fs, hfr, -, -⟩ |
-    ⟨g, fs, ab, hfr, habv, hCg, rfl⟩
+  rcases hA with ⟨fs, ab, af1, pre, Y, R, hfr, hY, habv, hp, rfl⟩ | ⟨g, fs, af1, Y, R, hfr, -, -, -⟩
   · rw [hfr] at hfr'
     simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr'
     obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hfr'
     have hpre : pre = true := hp.resolve_right (by simp)
     subst hpre
-    have hnu : NoU rest := fun w hw => hFU.noU w (List.mem_append_right _ hw)
-    refine stack_onab_push env tys B ann hP s fs v more after rest hfr
-      (habv v (List.mem_cons_self ..)) htys (fun ob hB hlf => chain_of_unwind
-        ⟨rfl, fun x hx => habv x (List.mem_cons_of_mem _ hx), rfl, rfl, hB,
-          by rw [unwList_of_noU hnu]; exact ⟨hFU.disj, hFU.each, hFU.lentIn⟩,
-          LentIn.suffix fs hFU.lentIn, hbf, hlf⟩ (.inl ⟨hnu, hK⟩))
-      (pairwise_unwind hFU _ _ _ _) hown hks hFU.nf hO
+    obtain ⟨-, ⟨Q, hQ⟩⟩ := hY.suffix
+    have hnu : NoU rest := fun w hw =>
+      hFU.noU w (List.mem_append_right _ (by rw [hQ]; exact List.mem_append_right _ hw))
+    have hUS : FramesUS env s (fs ++ R) := ⟨hFU.disj, hFU.each, hFU.lentIn⟩
+    -- Each cell of a frame of the unwinding is a cell that the frame owns.
+    have hl : ∀ w ∈ fs ++ R, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+        ∃ l', w.ownCell l' = some a := by
+      intro w hw l a ha
+      rcases hFU.each w hw with ⟨g, rfl, hg⟩ | hm
+      · exact ⟨l, ownCell_of_cellOf ha (fun f e => by cases e; rw [hg.lent_nil]; simp)
+          ⟨g, rfl⟩⟩
+      · rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ <;>
+          simp [SFrame.cellOf] at ha
+    obtain ⟨-, hR2, hfsR⟩ := List.pairwise_append.mp hFU.disj
+    have hd : List.Pairwise Disj (.unwind fs more af1 true [] :: Y) := by
+      refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_,
+        hY.disj hR2 fun w hw => hl w (List.mem_append_right _ hw)⟩
+      obtain ⟨w, hw, l', hl'⟩ :=
+        cellOf_unwind_mem (show (SFrame.unwind fs more af1 true []).cellOf l₁ = some a from h₁)
+      obtain ⟨l'', ho⟩ := hl w (List.mem_append_left _ hw) l' a hl'
+      obtain ⟨w', hw', l3, hl3⟩ := hY.cells y hy l₂ a h₂
+      exact hfsR w hw w' hw' l'' l3 a ho hl3
+    exact stack_onab_push env tys B ann hP s fs v more af1 Y hfr
+      (habv v (List.mem_cons_self ..)) htys (fun ob hB hlf =>
+        (chain_of_ctx hK hbf hnu hY hB hlf (fun x hx => habv x (List.mem_cons_of_mem _ hx))
+          hUS).1)
+      hd hown hks hFU.nf hO
   · rw [hfr] at hfr'; cases hfr'
-  · rw [hfr] at hfr'
-    simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr'
-    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hfr'
-    have hnu : NoU rest := fun w hw => hFU.noU w (List.mem_cons_of_mem _ (List.mem_append_right _ hw))
-    have hF2 : FramesU env s (fs ++ rest) := framesU_tail hFU
-    have hgU : FrameU env s g := by
-      rcases hFU.each _ (List.mem_cons_self ..) with ⟨g', e, hg⟩ | hm
-      · cases e; exact hg
-      · exact hm.not_code.elim
-    have hdg := (List.pairwise_cons.mp hFU.disj).1
-    have hUS : FramesUS env s ([] ++ unwList (.code g :: .unwind fs [] after true [] :: rest)) := by
-      simpa [unwList_cons_code, unwList_cons_unwind, unwList_of_noU hnu] using
-        (⟨hFU.disj, hFU.each, hFU.lentIn⟩ : FramesUS env s (.code g :: (fs ++ rest)))
-    have hLI : LentIn (.code g :: .unwind fs [] after true [] :: rest) :=
-      ⟨fun g' e => (by cases e; rw [hgU.lent_nil]; simp),
-        fun g' (e : SFrame.unwind fs [] after true [] = SFrame.code g') => (by cases e),
-        LentIn.suffix fs hF2.lentIn⟩
-    have hBF : BotFits (.code g :: .unwind fs [] after true [] :: rest) := fun b => by
-      have := @lastBody_unw fs [] after true [] g.body g rest hbf
-      simpa [botBody] using this
-    refine stack_onab_push env tys B ann hP s [] v more (.deliver .unit)
-      (.code g :: .unwind fs [] after true [] :: rest) hfr
-      (habv v (List.mem_cons_self ..)) htys (fun ob hB hlf => chain_of_unwind
-        ⟨rfl, fun x hx => habv x (List.mem_cons_of_mem _ hx), rfl, rfl, hB, hUS, hLI, hBF, hlf⟩
-        (.inr ⟨g, _, rfl, rfl, rfl, hCg, ⟨fs, after, rest, rfl, hnu⟩, chain_of_unwind
-          ⟨rfl, abVs_nil, rfl, rfl, hB,
-            by rw [unwList_of_noU hnu]; exact ⟨hF2.disj, hF2.each, hF2.lentIn⟩,
-            LentIn.suffix fs hF2.lentIn, hbf, hlf⟩ (.inl ⟨hnu, hK⟩)⟩))
-      ?_ hown hks hFU.nf hO
-    refine List.pairwise_cons.mpr ⟨fun y _ l₁ l₂ x h₁ _ => by
-        simp [SFrame.ownCell] at h₁, List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ x h₁ h₂ => ?_,
-        pairwise_unwind hF2 _ _ _ _⟩⟩
-    rcases List.mem_cons.mp hy with rfl | hy
-    · obtain ⟨w, hw, l', hl'⟩ := cellOf_unwind_mem h₂
-      exact hdg w (List.mem_append_left _ hw) l₁ l' x h₁ hl'
-    · exact hdg y (List.mem_append_right _ hy) l₁ l₂ x h₁ h₂
 
 end Weft.Safety
