@@ -1,0 +1,68 @@
+// A handler of an effect with a `multi` operation and a `once` operation. Its
+// clause of the `multi` operation resumes two times, so a perform of that
+// operation is a `multi` point: a `once` value that is live across it is an
+// error (W0503). A perform of the `once` operation gives its clause a `once`
+// continuation: the clause resumes the perform at most once, so the perform
+// is not a `multi` point (`performs_once_at`). A call of a function that
+// performs through the handler stays a `multi` point: the callee can
+// perform each operation of the effect.
+effect Mix { multi fn pick() -> bool, fn note() }
+linear struct Token { id: u64 }
+    on abort = spend
+fn spend(t: Token) { let Token(i) = t }
+fn mint() -> Token { Token { id: 1 } }
+fn notes() / Mix { note() }
+
+// Bad: `t` is live across `pick`, and its clause resumes two times.
+fn across_pick() {
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn note() { resume(()) }
+    } in {
+        let t = mint()
+        let b = pick()   //~ W0503
+        spend(t)
+    }
+}
+
+// Bad: the call can perform `pick`.
+fn across_call() {
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn note() { resume(()) }
+    } in {
+        let t = mint()
+        notes()   //~ W0503
+        spend(t)   //~ W0302
+    }
+}
+
+// Clean: `t` is live only across `note`, a `once` operation.
+fn across_note() {
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn note() { resume(()) }
+    } in {
+        let t = mint()
+        note()
+        spend(t)
+    }
+}
+
+// Clean: `pick` resumes the rest two times, and each run makes its own `t`.
+fn note_after_pick() {
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn note() { resume(()) }
+    } in {
+        let b = pick()
+        let t = mint()
+        note()
+        spend(t)
+    }
+}
+
+fn main() {
+    across_note()
+    note_after_pick()
+}

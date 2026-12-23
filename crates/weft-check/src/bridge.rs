@@ -125,6 +125,7 @@ pub fn each_fact(f: &FnFacts, emit: &mut dyn FnMut(&str, &[Arg])) {
         mutates_at,
         reads_at,
         performs_at,
+        performs_once_at,
         footprint,
         rebound_at,
         uses,

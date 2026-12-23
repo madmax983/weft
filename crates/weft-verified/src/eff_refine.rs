@@ -2007,7 +2007,7 @@ fn find_touch(p: &EffProg, b: usize, first: usize, len: usize, s: usize) -> (r: 
 }
 
 /// The pair `(a, b)` is in `r`.
-fn has_pair(r: &[(usize, usize)], a: usize, b: usize) -> (res: bool)
+pub fn has_pair(r: &[(usize, usize)], a: usize, b: usize) -> (res: bool)
     ensures
         res == crate::flows::spec_has(r@, a as int, b as int),
 {

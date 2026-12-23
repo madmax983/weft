@@ -107,6 +107,9 @@ pub struct FlowFacts {
     pub multi_at: Vec<bool>,
     /// `performs_at(P, Cap)`.
     pub performs_at: Vec<(usize, usize)>,
+    /// `performs_once_at(P, Cap)`. The rows need not be in range: the rule
+    /// of `multi_at` only asks if a row of `performs_at` is there too.
+    pub performs_once_at: Vec<(usize, usize)>,
     /// `resumes_at(P, Cap)`.
     pub resumes_at: Vec<(usize, usize)>,
     /// `clause_multi(Cap)`, for each capability.

@@ -126,9 +126,14 @@ fn build(s: &Shape) -> FnFacts {
             0 => f.points_into.push((v(a), p(b))),
             1 => f.mutates_at.push((n(a), p(b))),
             2 => f.reads_at.push((n(a), p(b))),
-            3 => f
-                .performs_at
-                .push((n(a), CapId(u32::try_from(b).unwrap() % caps))),
+            3 => {
+                let x = (n(a), CapId(u32::try_from(b).unwrap() % caps));
+                f.performs_at.push(x);
+                // A perform of a `once` operation: no `multi` point.
+                if c % 3 == 1 {
+                    f.performs_once_at.push(x);
+                }
+            }
             4 => f
                 .footprint
                 .push((CapId(u32::try_from(a).unwrap() % caps), p(b))),

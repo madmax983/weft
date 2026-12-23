@@ -674,7 +674,7 @@ impl Index {
                 .chain(
                     f.performs_at
                         .iter()
-                        .filter(|&&(_, c)| clause_multi(c))
+                        .filter(|&&(p, c)| clause_multi(c) && !f.performs_once_at.contains(&(p, c)))
                         .map(|&(p, _)| p),
                 )
                 .chain(

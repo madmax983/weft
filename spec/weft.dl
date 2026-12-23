@@ -23,6 +23,8 @@
 //   mutates_at(P, M)         node P mutates place M.
 //   reads_at(P, A)           node P reads place A.
 //   performs_at(P, Cap)      node P performs through capability Cap.
+//   performs_once_at(P, Cap) node P performs a `once` operation through Cap: its clause gets a
+//                            `once` continuation and resumes P at most once.
 //   footprint(Cap, M)        the handler behind Cap mutates M.
 //   rebound_at(V, P)         node P gives V a new value.
 //   uses(V, P)               node P uses V.
@@ -282,7 +284,11 @@ live_out(V, P)       :- cfg_edge(P, Q), live_in(V, Q).
 // computation and, at its operations, the clauses again. A `once` continuation
 // is a `once` value, so a clause cannot hold one across such a node. An operation
 // of a local handler copies only the values of the handled body (`spared_at`).
-multi_at(P)          :- performs_at(P, Cap), clause_multi(Cap).
+// A perform of a `once` operation (`performs_once_at`) gives its clause a
+// `once` continuation: the clause resumes the node at most once, also when
+// another clause of the handler can resume more than once. A node that runs
+// clauses in another way (a call, a run of a function value) has no such fact.
+multi_at(P)          :- performs_at(P, Cap), clause_multi(Cap), !performs_once_at(P, Cap).
 multi_at(P)          :- resumes_at(P, Cap), body_multi(Cap).
 multi_at(P)          :- resumes_at(P, Cap), clause_multi(Cap).
 

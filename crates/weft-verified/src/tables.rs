@@ -162,6 +162,8 @@ pub struct Tables<'a> {
     pub mutates_at: &'a [(NodeId, PlaceId)],
     /// `performs_at(P, Cap)`.
     pub performs_at: &'a [(NodeId, CapId)],
+    /// `performs_once_at(P, Cap)`.
+    pub performs_once_at: &'a [(NodeId, CapId)],
     /// `footprint(Cap, M)`.
     pub footprint: &'a [(CapId, PlaceId)],
     /// `rebound_at(V, P)`.
@@ -275,6 +277,7 @@ pub open spec fn spec_rows_of(t: Tables, r: FactRows) -> bool {
     &&& r.points_into@ == crate::ids::spec_ix2(t.points_into@)
     &&& r.mutates_at@ == crate::ids::spec_ix2(t.mutates_at@)
     &&& r.performs_at@ == crate::ids::spec_ix2(t.performs_at@)
+    &&& r.performs_once_at@ == crate::ids::spec_ix2(t.performs_once_at@)
     &&& r.footprint@ == crate::ids::spec_ix2(t.footprint@)
     &&& r.rebound_at@ == crate::ids::spec_ix2(t.rebound_at@)
     &&& r.uses@ == crate::ids::spec_ix2(t.uses@)
@@ -432,6 +435,7 @@ pub fn fact_rows(t: &Tables) -> (r: FactRows)
         points_into: rows2(t.points_into),
         mutates_at: rows2(t.mutates_at),
         performs_at: rows2(t.performs_at),
+        performs_once_at: rows2(t.performs_once_at),
         footprint: rows2(t.footprint),
         rebound_at: rows2(t.rebound_at),
         uses: rows2(t.uses),
