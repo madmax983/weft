@@ -96,7 +96,7 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : SleepInv0 env tys B ann (swState s i))
     (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
+    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
     (hks : s'.kept.size ≤ s'.heap.size) :
     SleepInv0 env tys B ann (swState s' i) :=
   have hfr : (swState s' i).frames = (swState s i).frames := by
@@ -201,7 +201,7 @@ theorem UnwTS.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
 theorem unwTS_sw {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {i : Nat}
     (h : UnwTS env tys B (swState s i)) (hi : i ≠ s.cur) (hi' : i ≠ s'.cur)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') (hbg : BgKeep s s') : UnwTS env tys B (swState s' i) := by
+    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') : UnwTS env tys B (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
   refine h.keep hfr (fun w hw l a ha => ?_) hbg.2.1
@@ -319,7 +319,7 @@ theorem unwTHS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : UnwTHS env tys B ann (swState s i)) (hi : i ≠ s.cur) (hi' : i ≠ s'.cur)
     (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
+    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
     (hks : s'.kept.size ≤ s'.heap.size) :
     UnwTHS env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
@@ -536,7 +536,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {j : Nat}
     (h : TaskInv env tys B ann s j) (hj : j ≠ s.cur) (hcur : s'.cur = s.cur)
     (hc' : s'.cur < s'.tasks.size) (htk : s'.tasks[j]? = s.tasks[j]?)
-    (hOK : OthersKept s s') (hbg : BgKeep s s') (hmf : MarkFrom s s') (hms : MarkSep s)
+    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hmf : MarkFrom s s') (hms : MarkSep s)
     (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size)
     (hone : NoSpawnE env → s.tasks[j]? = none) :
     TaskInv env tys B ann s' j := by

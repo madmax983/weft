@@ -2492,13 +2492,21 @@ def CellsFrom (s s' : State) : Prop :=
 
 /-- The facts on the rest of the state that the frames of a stack that does not run
 need to keep their invariant (`chain_keep`): the capture cells keep their values and
-flags, no continuation goes, the next handler id does not get smaller, and a clause
-that is done stays done. -/
-def BgKeep (s s' : State) : Prop :=
+flags, no continuation goes, the next handler id does not get smaller, a clause that is
+done stays done, and the facts `T` on the templates. -/
+def BgKeepG (T : State → State → Prop) (s s' : State) : Prop :=
   (∀ a : Addr, s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true) ∧
   s.conts.size ≤ s'.conts.size ∧ s.nextId ≤ s'.nextId ∧
   (∀ j, ClauseDone s j → ClauseDone s' j) ∧ ScopesKeep s s' ∧ s.sims.size ≤ s'.sims.size ∧
-  templFrames s' = templFrames s
+  T s s'
+
+/-- The step keeps the templates of the `multi` continuations (stage MM). -/
+def TemplEq (s s' : State) : Prop := templFrames s' = templFrames s
+
+/-- `BgKeepG` with the same templates: the facts of most steps. A `resume` of a fresh
+`multi` continuation adds a template, and it gives `BgKeepG` with other facts on the
+templates (stage MM). -/
+def BgKeep (s s' : State) : Prop := BgKeepG TemplEq s s'
 
 /-- A step with `BgKeep` keeps `TemplsOk`. -/
 theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -2508,6 +2516,24 @@ theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨?_, by unfold TemplDrop; rw [e]; exact h.2⟩
   rw [e]
   exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw) l a hl).1
+
+/-- The program has a `multi` operation (stage MM). -/
+def HasMulti (env : Env) : Prop :=
+  ∃ (e : EffectId) (d : EffectDecl) (op : OpIdx) (od : OpDecl), env.tys.effects[e]? = some d ∧
+    d.ops[op]? = some od ∧ od.multi = true
+
+/-- The facts on the templates after a step of the running task (stage MM): the
+templates are good, and they are the same, or the program has a `multi` operation. -/
+def TemplOut (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s s' : State) : Prop :=
+  TemplsOk env tys B ann s' ∧ (templFrames s' = templFrames s ∨ HasMulti env)
+
+/-- A step with `BgKeep` gives `BgKeepG` with `TemplOut`. -/
+theorem BgKeep.out {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
+    (hbg : BgKeep s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' :=
+  ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keep hbg hok,
+    .inl hbg.2.2.2.2.2.2⟩
 
 /-- Timeout mark `x` is a frame of `fs`, or a frame of an unwinding in `fs` (U5b.2b). -/
 def TmIn (x : Nat) (fs : List SFrame) : Prop := ∃ th, SFrame.timeout x th ∈ flatU fs

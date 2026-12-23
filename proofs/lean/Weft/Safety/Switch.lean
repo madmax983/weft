@@ -323,7 +323,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : StackInv0 env tys B ann (swState s i)) (hpm : PreMoveS env tys (swState s i))
     (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') (hbg : BgKeep s s') (hown : OwnInvF s')
+    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
     (hks : s'.kept.size ≤ s'.heap.size) :
     StackInv0 env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by

@@ -916,7 +916,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hcT : UnwTH env tys B ann s → t.cancel = false)
     (hcF : FreshInv env tys B ann s → t.cancel = false) :
     Safe (step env) s fun _ s' =>
-      ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
+      ((StackInv env tys B ann s' ∧ Steady s s') ∧
+        (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s' ∨
             UnwTH env tys B ann s')) ∨
@@ -936,9 +937,9 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hso hO) ?_
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inl hW, ht, rfl, hv⟩))
-    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   -- A `sleep` in a clause whose continuation is fresh (U5g.7 part 2).
   by_cases hfz : FreshInv env tys B ann s ∧ AtSleepT env s ∧
       ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
@@ -948,15 +949,15 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inr hW, ht, rfl, hv⟩))
     · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inr (.inr h.1.1))))), h.1.2.steady⟩,
-        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+        others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
     rintro _ s' (h | h | h)
     · exact .inr (.inr (.inr (.inl h)))
-    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)

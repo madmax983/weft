@@ -1423,6 +1423,14 @@ theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Ste
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
   ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.2.2.2.2.2.2), h.2.2.1, h.2.2.2⟩
 
+/-- `others_ok` with the facts on the templates (`TemplOut`, stage MM). -/
+theorem others_okT {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hO : Others s)
+    (hT : TemplsOk env tys B ann s) (h : OthersStep s s') (hs : Steady s s') :
+    OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s' :=
+  let ⟨a, b, c, d⟩ := others_ok hO h hs
+  ⟨a, b, BgKeep.out hT c a, d⟩
+
 /-- A `Return` to a timeout mark (U5a): the value goes through the mark to the frame
 that waits below it, and the timer of the mark goes (`tmDel`). -/
 theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -1447,7 +1455,7 @@ theorem stack_timeout_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
 UB and keeps the stack invariant, but at the end of the task: the `Return` of the last
 frame, or the end of an unwinding of the task. The step keeps the cells of the other
 tasks (M10 part 2). -/
-theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
+theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hsw : t.simWorker = 0)
@@ -1626,5 +1634,32 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨_, _, hU⟩ := unwTX_inv h.1.1
       exact ⟨⟨.ofT h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩,
         .inl h.1.2.flow⟩
+
+/-- The main theorem of stage M5 with the facts on the templates (`TemplOut`, stage MM):
+`stack_step_eq` with `BgKeep.out`. -/
+theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) (he : ¬ UnwEnd s)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hsw : t.simWorker = 0)
+    (hca : t.cancel = true → AllAbort env tys B)
+    (hso : ScopesOk s)
+    (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
+    (hO : Others s) (hTo : TemplsOk env tys B ann s)
+    (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
+    (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
+    (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
+    (hnsm : StackInv0 env tys B ann s → NoFresh s → ¬ AtSimC env tys B ann s)
+    (hfsl : FreshInv env tys B ann s → AtSleepT env s → ∀ f ws, s.frames = .code f :: ws →
+      ∀ bd blk, env.prog.bodies[f.body]? = some bd → bd.blocks[f.block]? = some blk →
+        f.stmt < blk.stmts.size)
+    (hcT : UnwTH env tys B ann s → t.cancel = false) :
+    Safe (step env) s fun _ s' =>
+      (StackInv env tys B ann s' ∧ Steady s s') ∧
+        (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
+        (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
+          (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
+            UnwT env tys B s' ∨ UnwTH env tys B ann s') :=
+  safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hnw hnsp
+    hntc hnsm hfsl hcT) fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeep.out hTo hbg hok, hmf⟩, h3⟩
 
 end Weft.Safety

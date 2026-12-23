@@ -1629,10 +1629,11 @@ theorem SimAdd.vstep {s s' : State} (h : SimAdd s s') : VStep s s' := by
   · intro z hz; rw [a9, b9] at hz; exact hz
 
 /-- `RunBase` after a step of the running task that keeps the scheduler view. -/
-theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
+theorem runBase_after_vstepG {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
     (hsd : VStep s s') (hOK : OthersKept s s') (hO' : Others s') (hOF : OthersF s')
-    (hbg : BgKeep s s') (hmf : MarkFrom s s') (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size) :
+    {T : State → State → Prop} (hbg : BgKeepG T s s') (hTo : TemplsOk env tys B ann s')
+    (hmf : MarkFrom s s') (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size) :
     RunBase env tys B ann s' := by
   have htk := hsd.tasks
   have hcur := hsd.cur
@@ -1642,7 +1643,7 @@ theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hc' : s'.cur < s'.tasks.size := by rw [htk, hcur]; exact h.cur
   exact ⟨hc', hsm.ok h.sims, hq ▸ h.qsize,
     Sep.step h.sep hOF hcur (fun j hj => by rw [stackOf_ne (hcur ▸ hj), stackOf_ne hj, htk]) hmf
-      hbg.2.2.1, hO', h.templ.keep hbg hOK,
+      hbg.2.2.1, hO', hTo,
     fun j hj hjc => taskInv_step (h.task j (htk ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
       (by rw [htk]) hOK hbg hmf h.sep.2.2 hown hks (fun hn => h.one.none h.cur hn (hcur ▸ hjc)),
     h.q.congrQ htk hq hsm.simQ_eq, hsd.tm h.tm, ScopesUp.ok hsd.scopes (Nat.le_of_eq (by rw [htk])) h.scopes,
@@ -1650,6 +1651,14 @@ theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun _ t' _ hi hb hw _ => ⟨t', htk ▸ hi, hb, hw⟩) (fun _ tc htc => ⟨tc, by rw [htk]; exact htc, id⟩),
     fun hn => by rw [htk]; exact h.one hn,
     t, by rw [htk, hcur]; exact ht, hok.mono (by sims_le), hsus, hwk, hst⟩
+
+/-- `RunBase` after a step of the running task that keeps the scheduler view. -/
+theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
+    (hsd : VStep s s') (hOK : OthersKept s s') (hO' : Others s') (hOF : OthersF s')
+    (hbg : BgKeep s s') (hmf : MarkFrom s s') (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size) :
+    RunBase env tys B ann s' :=
+  runBase_after_vstepG h hsd hOK hO' hOF hbg (h.templ.keep hbg hOK) hmf hown hks
 
 /-- `RunBase` after a step of the running task that keeps the scheduler view. -/
 theorem runBase_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1663,12 +1672,13 @@ theorem runBase_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem run_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
     (hfl : s.flow = .cont) (hS' : StackInv env tys B ann s') (hsd : VStep s s')
-    (hOK : OthersKept s s') (hO' : Others s') (hbg : BgKeep s s') (hmf : MarkFrom s s')
+    (hOK : OthersKept s s') (hO' : Others s') {T : State → State → Prop} (hbg : BgKeepG T s s')
+    (hTo : TemplsOk env tys B ann s') (hmf : MarkFrom s s')
     (hpf : s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
       UnwT env tys B s' ∨ UnwTH env tys B ann s') :
     RunInv env tys B ann s' := by
   have hown := stackInv_own hS'
-  refine ⟨runBase_after_vstep h hsd hOK hO' (stackInv_othersF hS' hO') hbg hmf (stackInv_ownF hS')
+  refine ⟨runBase_after_vstepG h hsd hOK hO' (stackInv_othersF hS' hO') hbg hTo hmf (stackInv_ownF hS')
     hown.2, hS', ?_⟩
   rcases hpf with e | ⟨h0, hnf, hpm⟩ | hT | hT
   · exact .inl (e.trans hfl)
@@ -1683,6 +1693,17 @@ theorem run_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inr (.inr ⟨e, .inr hT⟩)
 
 /-- A step of the running task that keeps the scheduler view keeps `RunInv`. -/
+theorem run_after_stepG {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
+    (hfl : s.flow = .cont) (hS' : StackInv env tys B ann s') (hsd : Steady s s')
+    (hOK : OthersKept s s') (hO' : Others s') {T : State → State → Prop} (hbg : BgKeepG T s s')
+    (hTo : TemplsOk env tys B ann s') (hmf : MarkFrom s s')
+    (hpf : s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
+      UnwT env tys B s' ∨ UnwTH env tys B ann s') :
+    RunInv env tys B ann s' :=
+  run_after_vstep h hfl hS' hsd.vstep hOK hO' hbg hTo hmf hpf
+
+/-- `run_after_stepG` with `BgKeep`. -/
 theorem run_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : RunBase env tys B ann s)
     (hfl : s.flow = .cont) (hS' : StackInv env tys B ann s') (hsd : Steady s s')
@@ -1690,7 +1711,7 @@ theorem run_after_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hpf : s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
       UnwT env tys B s' ∨ UnwTH env tys B ann s') :
     RunInv env tys B ann s' :=
-  run_after_vstep h hfl hS' hsd.vstep hOK hO' hbg hmf hpf
+  run_after_stepG h hfl hS' hsd hOK hO' hbg (h.templ.keep hbg hOK) hmf hpf
 
 /-- The end of the running task, before the wakes: the task is done, and the other
 tasks have their invariants. -/
@@ -2975,7 +2996,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) (fun a => hjn ⟨h.1, a⟩)) (fun _ => hok.2.1)
       (fun _ => hok.2.1)) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg, hmf⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
-    · have hR' := run_after_step hR1.toRunBase rfl hS' hsd hOK hO' hbg hmf
+    · have hR' := run_after_stepG hR1.toRunBase rfl hS' hsd hOK hO' hbg hbg.2.2.2.2.2.2.1 hmf
         (by
           rcases hpf with e | h | h | h
           · exact .inl e
@@ -2997,16 +3018,16 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         · -- A call of `sim.run` adds a simulation (stage S).
           have hv := hsa.vstep
           have hO' := Others.step' hR1.oth hOS.1 hOS.2.1 (taskFrames_congr hv.tasks hv.cur hOS.2.2.1.2.2.2.2.2.2)
-          have hR' := run_after_vstep hR1.toRunBase rfl (.inl ⟨h0', hnf'⟩) hv hOS.1 hO'
-            hOS.2.2.1 hOS.2.2.2 (.inl (hv.flow.resolve_right fun e => by
+          have hR' := run_after_vstep hR1.toRunBase rfl (.inl ⟨h0', hnf'⟩) hv hOS.1 hO' hOS.2.2.1
+            (hR1.templ.keep hOS.2.2.1 hOS.1) hOS.2.2.2 (.inl (hv.flow.resolve_right fun e => by
               obtain ⟨W, -, -, hW, -, -, -, -, hfl, -, -⟩ := hsa
               rw [hfl, hW.2.1] at e; cases e))
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hv.cur⟩⟩
         · -- A call of `with_timeout` adds a timer (U5d).
           have hv := hta.vstep
           have hO' := Others.step' hR1.oth hOS.1 hOS.2.1 (taskFrames_congr hv.tasks hv.cur hOS.2.2.1.2.2.2.2.2.2)
-          have hR' := run_after_vstep hR1.toRunBase rfl (.inl ⟨h0', hnf'⟩) hv hOS.1 hO'
-            hOS.2.2.1 hOS.2.2.2 (.inl (hv.flow.resolve_right fun e => by
+          have hR' := run_after_vstep hR1.toRunBase rfl (.inl ⟨h0', hnf'⟩) hv hOS.1 hO' hOS.2.2.1
+            (hR1.templ.keep hOS.2.2.1 hOS.1) hOS.2.2.2 (.inl (hv.flow.resolve_right fun e => by
               obtain ⟨W, ms, hW, -, -, -, -, hfl, -, -⟩ := hta
               rw [hfl, hW.2.1] at e; cases e))
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hv.cur⟩⟩
