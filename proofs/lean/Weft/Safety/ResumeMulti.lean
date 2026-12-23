@@ -84,9 +84,9 @@ theorem parkedF_copy {env : Env} {tys : Tys} {B : BodyId → Prop}
     h7, h8, h11, hinv⟩ := h
   obtain ⟨bd', hbd', hfl, -, hloc, -, hkn, -⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
-  refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], topKont_of_ne hhd (fun bd' hb' => by
+  refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], .inl (topKont_of_ne hhd (fun bd' hb' => by
       change env.prog.bodies[g.body]? = _ at hb'
-      rw [h1] at hb'; cases hb'; exact hkn), bd, blk, c0, i0, cap, op,
+      rw [h1] at hb'; cases hb'; exact hkn)), bd, blk, c0, i0, cap, op,
     args, l, n, u, h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, ?_⟩
   · change env.prog.bodies[g.body]? = _ at hb'
     rw [h1] at hb'; cases hb'
@@ -1963,7 +1963,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
         (OthersKept s s4 ∧ Others s4 ∧ BgKeepG (TemplOut env tys B ann) s s4 ∧ MarkFrom s s4)) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hmf0, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hmf0, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs.toO
   have hrm : r.multi = true := by
     obtain ⟨k1, r1, hk1, hst1, hm1⟩ := hmk
     by_cases e : k1 = k
@@ -2085,7 +2085,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hd : r0.st = .dropped := by
         by_cases hmu : HasMulti env
         · exfalso
-          rcases hcl0.2.2.2 hmu with hrt | ⟨kl0, t0, a0, hk0', hc0', hv0⟩
+          rcases hcl0.2.2.2.1 hmu with hrt | ⟨kl0, t0, a0, hk0', hc0', hv0⟩
           · rcases hrt.1 f.block blk hblk hcl with hkR | hkR
             · exact hnr f ws hfr bd blk hb hblk hkR
             · exact hnrt f ws hfr bd blk hb hblk hkR.1

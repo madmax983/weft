@@ -219,6 +219,29 @@ chain of the clause frame says what they are (`TemplFor`). -/
 def ClauseDone (s : State) (k : Nat) (P : List SFrame → Prop) : Prop :=
   ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ TemplO r P
 
+/-- Continuation `k` of `s` is fresh (stage N): the clause mark of a fresh record can be
+in the frames of another fresh record. -/
+def FreshK (s : State) (k : Nat) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st = .fresh
+
+/-- `FreshK` holds in a state with the same continuations up to `ContsSame`. -/
+theorem FreshK.keep {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsSame s s') :
+    FreshK s' k := by
+  obtain ⟨r, hr, hst⟩ := hd
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_⟩
+  rcases hs' with e | ⟨hne, -⟩
+  · rw [e, hst]
+  · exact absurd hst hne
+
+/-- A fresh record is not `ClauseDone`. -/
+theorem FreshK.not_done {s : State} {k : Nat} {h : List SFrame → Prop} (hf : FreshK s k)
+    (hd : ClauseDone s k h) : False := by
+  obtain ⟨r, hr, hst⟩ := hf
+  obtain ⟨r', hr', hst', -⟩ := hd
+  rw [hr] at hr'; cases hr'
+  exact hst' hst
+
 /-- `ClauseDone`, and the continuation holds no frame: the end of its clause only drops
 it. -/
 def ClauseNil (s : State) (k : Nat) : Prop :=

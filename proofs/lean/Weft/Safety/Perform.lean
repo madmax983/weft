@@ -389,7 +389,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs.toO
   obtain ⟨f1, ws1, bd1, blk, hfr1, hb1, hblk, hrT⟩ := hrt
   rw [hfr] at hfr1
   have e1 := List.cons.inj hfr1
@@ -583,10 +583,10 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)
     · exact .inr (by rw [hcfe]; exact hw)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
+    fresh_belowO hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe
       (.inl _hcm.rootOf)
-  refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, hxs, hws, hgb ▸ hB, hgb ▸ hb,
+  refine FreshInvO.toN ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, hxs, hws, hgb ▸ hB, hgb ▸ hb,
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
@@ -601,7 +601,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
           cases e)
       (fun cal args dest caps n u e => by
         rcases hrT with ⟨_, _, _, _, _, _, _, _, h, -⟩ | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at e <;>
-          cases e) hm)⟩
+          cases e) hm), hcl0.2.2.2.2⟩
   · -- `PreMove`: the frame goes to the next block, which is not the entry block.
     rcases hpre with h | h
     · rcases hgv.2.2.2.1 with h' | ⟨blk2, hblk2, hs2⟩
@@ -1019,7 +1019,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         subst e3
         obtain ⟨cf, rfl, -⟩ := hQS w hw
         exact ⟨cf, rfl⟩
-    refine ⟨⟨⟨G, .clause k :: .code g :: fs, cbb, k,
+    refine ⟨⟨FreshInvO.toN ⟨G, .clause k :: .code g :: fs, cbb, k,
       (⟨od.multi, .fresh, .code f1 :: (Q ++ [.handle id' c o'])⟩ : ContRec), f1, Q, id', c, o', g, fs, vk,
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; simp [cFrameL, cFrame],
       viewsOk_nil hGv hok.isEnv, (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
@@ -1032,7 +1032,16 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact .inr h), ?_,
       hGh.trans hog, ?_, ?_, rfl, hFM, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7,
-      fun _ => .inr E7⟩,
+      fun _ => .inr E7, fun hq => by
+        cases Q with
+        | nil => cases hq
+        | cons w Q' =>
+          simp only [List.head?_cons, Option.some.injEq] at hq
+          subst hq
+          obtain ⟨r0, hr0⟩ := chain_clause_rec hc
+          have hlt0 := lt_of_getElem? hr0
+          have e : k = s.conts.size := hk1.trans _hcm1.conts.size
+          omega⟩,
       ?_⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]
@@ -1107,9 +1116,9 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hf1p : f1.pending = some ⟨⟨l, #[]⟩, some n⟩ := by rw [← hf1]
       have hf1ch : f1.chain = false := by rw [← hf1]; exact hch
       refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
-        topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
+        .inl (topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
           (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) hf1b
-          (by show pendNext f1 = n; simp [pendNext, hf1p]),
+          (by show pendNext f1 = n; simp [pendNext, hf1p])),
         bd, blk, c0, i0, cap,
         op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
@@ -1350,7 +1359,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inr (hInS w hw')
   have hRP : ((FreshInv env tys B ann R ∨ (UnwF env R ∧ AllAbort env tys B)) ∧ Still s R) ∧
       OthersStep s R := by
-    refine ⟨⟨.inl ⟨G, .clause s.conts.size :: .code g :: fs', cbb, s.conts.size,
+    refine ⟨⟨.inl (FreshInvO.toN ⟨G, .clause s.conts.size :: .code g :: fs', cbb, s.conts.size,
       (⟨false, .fresh, .code gT :: (Q ++ [.handle id' c o'])⟩ : ContRec), gT, Q,
       id', c, o', g, fs', VTy.unit,
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
@@ -1358,7 +1367,14 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
       by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl,
       hcfR, ?_, .inr ⟨⟨bT, ?_⟩, hat, hra⟩, ?_,
-      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7, fun _ => .inl hra.1⟩,
+      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7, fun _ => .inl hra.1, fun hq => by
+        cases Q with
+        | nil => cases hq
+        | cons w Q' =>
+          simp only [List.head?_cons, Option.some.injEq] at hq
+          subst hq
+          obtain ⟨r0, hr0⟩ := chain_clause_rec hC
+          exact Nat.lt_irrefl _ (lt_of_getElem? hr0)⟩),
       ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩⟩, hOS⟩
     · -- The frame of the clause at its entry.
       rw [hGb]

@@ -34,7 +34,8 @@ def FreshTail (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
         AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
-    (∃ cl ∈ c, cl.body = f.body) ∧ ∀ w ∈ Q, isUnwind w = false
+    (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
+    Q.head? ≠ some (.clause k)
 
 /-- `FreshInv` is the facts of its top frame and `FreshTail`. -/
 theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -47,7 +48,7 @@ theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
       (LivePre bd f → KontFresh bd s f) ∧ (HasMulti env → RetT env bd ∨ KontFresh bd s f) ∧
       FreshTail env tys B ann vk bd s f ws := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc, hmr⟩ := h
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc, hmr, hnk⟩ := h.toO
   have hcv : KontCell bd s f k → KontFresh bd s f := fun ⟨kl, t, a, h1, h2, h3⟩ =>
     ⟨kl, t, a, h1, h2, fun j r' hj hf => by
       by_cases e : j = k
@@ -56,7 +57,7 @@ theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, hpm, hid, hfo, hra, fun hl => hcv (hkc hl),
     fun hm => (hmr hm).imp id hcv,
     k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq,
-    hcl0, hQ⟩
+    hcl0, hQ, hnk⟩
 
 /-- The converse of `fresh_tail`. -/
 theorem fresh_of_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -70,10 +71,10 @@ theorem fresh_of_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hmr : HasMulti env → RetT env bd ∨ KontFresh bd s f) :
     FreshInv env tys B ann s := by
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk,
-    hcq, hcl0, hQ⟩ := hT
-  exact ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc k,
-    fun hm => (hmr hm).imp id fun ⟨kl, t, a, h1, h2, h3⟩ => ⟨kl, t, a, h1, h2, h3 k r hk hrst⟩⟩
+    hcq, hcl0, hQ, hnk⟩ := hT
+  exact FreshInvO.toN ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw,
+    hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQ, hkc k,
+    (fun hm => (hmr hm).imp id fun ⟨kl, t, a, h1, h2, h3⟩ => ⟨kl, t, a, h1, h2, h3 k r hk hrst⟩), hnk⟩
 
 /-- The cells of the frames of `FreshTail` and of its parked frames are addresses of the
 heap. -/
@@ -148,7 +149,7 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)
     · exact .inr (by rw [hcfe]; exact hw)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
+    fresh_belowO hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId
       _hcm.scopesLe (.inl _hcm.rootOf)
   refine ⟨k, r', f0, Q, i, c, o, g, fs, hws, ?_, hgb ▸ hwg', hhe.trans hhe0, hcg', hk', hrst',
@@ -527,7 +528,7 @@ theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcfe := hct.frames
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_below hwg hcg hkk hrst hoth hpk hcq
+    fresh_belowO hwg hcg hkk hrst hoth hpk hcq
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
       hks hown'
@@ -729,7 +730,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       isUnwind w = false := by
     intro w hw
     rcases List.mem_append.mp hw with hw | hw
-    · exact hQ w hw
+    · exact hQ.1 w hw
     simp only [List.mem_cons] at hw
     rcases hw with rfl | rfl | hw
     · rfl

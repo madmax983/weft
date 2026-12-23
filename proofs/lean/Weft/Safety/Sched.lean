@@ -612,7 +612,7 @@ theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact ⟨unwInvR_own hU, hks⟩
   · obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
     exact ⟨hinv.own, hinv.ksz⟩
-  · obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, -⟩ := hf
+  · obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, -⟩ := hf.toO
     obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
     exact ⟨hinv.own, hinv.ksz⟩
   · exact ⟨unwInvR_own hu, hks⟩

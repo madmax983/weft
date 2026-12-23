@@ -671,7 +671,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_left
   · -- A clause with a fresh continuation has frames below it.
     exfalso
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr, hws, -⟩ := hf
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr, hws, -⟩ := hf
     obtain ⟨_, _, _, hfr', -⟩ := hl
     rw [hfr, hws] at hfr'
     simp at hfr'
@@ -983,7 +983,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .inr (.inr (.inr (.inl h)))
     obtain ⟨after, pre, hfr⟩ := he
     obtain ⟨r, hr⟩ : ∃ r, after = .finish r := by
-      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
         ⟨⟨r, ⟨_, hA, -⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
       · rw [hfr] at hfr'; simp at hfr'
       · rw [hfr] at hfr'; simp at hfr'
@@ -991,7 +991,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · cases (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.1
     subst hr
     have hnf : NoFresh s := by
-      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
         ⟨⟨r, ⟨_, -, hU⟩, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
       · rw [hfr] at hfr'; simp at hfr'
       · rw [hfr] at hfr'; simp at hfr'
@@ -1000,7 +1000,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     -- An unwinding to the end of the task comes from a `Fail` (`AllAbort`): then no
     -- body makes a scope, and the task is not a child of a scope.
     have haa : AllAbort env tys B := by
-      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+      rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
         ⟨-, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩
       · rw [hfr] at hfr'; simp at hfr'
       · rw [hfr] at hfr'; simp at hfr'

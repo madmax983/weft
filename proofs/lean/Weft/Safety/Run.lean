@@ -22,13 +22,13 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     FreshInv env tys B ann s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc⟩ := h
+    hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc, hmr, hnk⟩ := h.toO
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_below hwg hcg hkk hrst hoth hpk hcq
+    fresh_belowO hwg hcg hkk hrst hoth hpk hcq
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
       (by rw [hh, hk]; exact hinv.ksz) hown'
@@ -36,7 +36,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
         (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
         (fun h => .inr (by rw [hcfe]; exact h)))
       (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (.inl hrt)
-  refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
+  refine FreshInvO.toN ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
@@ -45,9 +45,10 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hra, hwg',
     hhe, hcg', hk', hrst', (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm),
     hoth', hpk', hcq', hcl0, hQu, fun hl => by
-      obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc.1 hl
+      obtain ⟨kl, t, a, h1, h2, h3⟩ := hkc hl
       exact ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩,
-    fun hm => (hkc.2 hm).imp id fun ⟨kl, t, a, h1, h2, h3⟩ => ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩⟩
+    fun hm => (hmr hm).imp id (fun ⟨kl, t, a, h1, h2, h3⟩ => ⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩),
+    hnk⟩
 
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -304,7 +305,7 @@ theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     AllCode s.frames ∨ OnAbShape env s.frames := by
   rcases h with ⟨h, -⟩ | h
   · exact stackInv0_code h
-  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
+  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, _, _, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
       hwg, -, hcg, -⟩ := h
     refine .inl ?_
     rw [hfr, hws]
@@ -383,7 +384,7 @@ theorem stack_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
     SimBD s.sims.size s.frames := by
   rcases h with ⟨h, -⟩ | h
   · exact stackInv0_simB h
-  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
+  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, _, _, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
       -, -, hcg, -⟩ := h
     rw [hfr, hws]
     refine simBD_cons ?_ rfl (simBD_cons ?_ rfl (simBD_cons ?_ rfl
@@ -397,7 +398,7 @@ theorem stack_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
     NoSimD s.frames := by
   rcases h with ⟨h, -⟩ | h
   · exact stackInv0_noSim hz h
-  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
+  · obtain ⟨f, ws, _, k, _, _, _, _, _, _, g, fs, _, _, _, _, hfr, hws, -, -, -, -, -, -, -, -, -, -,
       -, -, hcg, -⟩ := h
     rw [hfr, hws]
     refine noSimD_cons ?_ rfl (noSimD_cons ?_ rfl (noSimD_cons ?_ rfl

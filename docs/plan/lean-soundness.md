@@ -3817,30 +3817,43 @@ local, and no wait writes it (`KontRule.dest`). With no nested record, a `resume
 another fresh continuation can not occur, because each other record is `Settled`.
 
 **Invariant.**
-- `TopKont` gets the case of a fresh mark: `ws = .clause k :: rest` gives `KontIf` or a
-  fresh record `k`. So `Parked` fits the clause frame `f` of `k` that waits at its
-  `perform`. With `NoFresh` (in `StackInv0`), the new case does not occur.
-- The clause case of `Chain` gets the same case: `ClauseDone` or a fresh record. It is
-  only in the frames of a fresh record. A frame never returns through it.
-- `FreshInv` gets the nested frames `N` and the facts `NestW n s r.frames N`.
+- `Parked.kont` gets the case of a fresh mark: `TopKont`, or the frames below start with
+  `.clause j` and `j` is fresh (`FreshK`). So `Parked` fits the clause frame `f` of `k`
+  that waits at its `perform`. With `NoFresh`, the new case does not occur
+  (`NoFresh.topKont`).
+- `Chain` does not change. `FreshInv` and `NestW` hold `ChainF` for the frames below a
+  parked frame: `Chain`, or the frames start with a fresh mark `clause j :: code g :: _`
+  with the facts of the clause case of `Chain` and `FreshK` in place of `ClauseDone`.
+  So a stack of another task (`StackInv0`) and its keep lemmas do not change.
+- `FreshInv` gets the nested frames `N` and the facts `NestW n s r.frames N ids`.
   `contFrames s = N ++ r.frames` (a nested record has a smaller index). `NestW` is by
-  recursion on the depth `n`: `N = []` and no clause mark of `r.frames` is fresh, or
+  recursion on the depth `n`: `N = []` and `ids = []`, or
   `r.frames = code f1 :: clause j :: Q1`, `j` is fresh with frames
-  `code f0 :: Q0 ++ [handle i c o]`, `N = N' ++ r_j.frames`, `NestW n' s r_j.frames N'`,
-  and the facts that `FreshInv` has for `j` and that do not read the top of the stack
-  (the pre facts at the next block of `f1`, `Parked` of `f0` and the `Chain` of its
-  frames, the clause of `c` with the body of `f1`, `KontCell` of `f1` if `N' ≠ []`).
-- The `Disj` facts of `FreshInv` take the logical frames: the frames of each nested
-  record go right below its clause mark (`inl`). Each frame of `contFrames` is in them.
-- A record that is not `k` and not nested is `Settled`.
-- `N ≠ []` gives the static facts of the top clause (`NestOp`), and `KontCell` of the
-  top frame. A step of the top frame keeps the cells of `contFrames`, so it keeps
-  `NestW` (`NestW.keep`, induction on `n`).
+  `code f0 :: Q0 ++ [handle i c o]`, `N = N' ++ r_j.frames`, `ids = j :: ids'`,
+  `NestW n' s r_j.frames N' ids'`, and the facts that `FreshInv` has for `j` and that
+  do not read the top of the stack (the pre facts at the next block of `f1`, `Disj`,
+  `Parked` of `f0` and the `ChainF` of its frames, the clause of `c` with the body of
+  `f1`, `Q0.head? ≠ some (.clause j)`, and if `N' ≠ []`: `KontCell` of `f1`,
+  `NestBody`, and the block of `f1` in the pre region).
+- A record that is not `k` and not in `ids` is `Settled`. `Q.head? ≠ some (.clause k)`
+  (a new record has a new index, and the head mark of a chain names a record:
+  `chain_clause_rec`). So the fresh case of `ChainF` and of `Parked.kont` names a record
+  of `ids`.
+- `N ≠ []` gives `KontCell` of the top frame, `NestBody` of its body, and its block in
+  the syntactic pre region (`preRegion`). `NestBody` says that the statements of these
+  blocks are `RegionStmt` and that the next blocks of each block that does not
+  `resume` are in the region. So a statement keeps `KontCell` (`fresh_nest_kont`), and
+  a step of the top frame keeps the cells of `contFrames`, so it keeps `NestW`
+  (`NestW.keep`, induction on `n`; `NestW.lt` gives the heap bound).
+- As built in N2, `FreshInv` has a last conjunct `N = []` (interim). `FreshInv.toO`
+  gives the form before stage N (`FreshInvO`), and `FreshInvO.toN` gives `FreshInv`
+  back. The users that do not keep the state use them. `stack_fresh_stmt` is general
+  in `N`. N3 and N4 remove the interim conjunct.
 
 **Steps.**
 1. N1: the static rule (`NestOk`, `nestOkB`) and the yield trial with it.
-2. N2: `TopKont` and `Chain` with a fresh mark, `NestW`, `FreshInv` with `N`. All users
-   of `FreshInv` take `N` (most with `N = []`, or with the static facts).
+2. N2: `Parked` with a fresh mark, `ChainF`, `NestW`, `FreshInv` with `N`. All users
+   of `FreshInv` take `N` (most through `FreshInvO`, with `N = []`).
 3. N3: `stack_fresh_perform`: a `perform` from a fresh clause gives `FreshInv` of the
    new record with `N = r_k.frames ++ N_k`.
 4. N4: the `resume` of a record whose frames have a fresh clause mark gives `FreshInv`

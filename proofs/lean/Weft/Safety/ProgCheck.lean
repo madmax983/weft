@@ -1002,23 +1002,6 @@ theorem rootTB_of {env : Env} {bd : Body} {k : TermKind} (h : RootT env bd k) :
   obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hm)
   exact hh i _ (Array.getElem?_eq_getElem hi)
 
-/-- The blocks of clause body `cb` before its `resume` (U5g.7): the blocks that the normal
-edges reach from the entry block, with no edge out of a block that ends with a `resume`.
-The search stops after one round for each block; the check `resumeRB` tests that the
-list is closed. -/
-def preRegion (cb : Body) : List BlockId := Id.run do
-  let mut r : List BlockId := [cb.entry]
-  for _ in [0:cb.blocks.size] do
-    let next := r.flatMap fun b => match cb.blocks[b]? with
-      | some blk => match blk.term.kind with
-        | .Resume .. => []
-        | k => k.normalSuccs
-      | none => []
-    let r' := (r ++ next).eraseDups
-    if r'.length == r.length then break
-    r := r'
-  return r
-
 /-- The check of `NoSpawnE`: no body of the program spawns. -/
 def noSpawnEB (env : Env) : Bool := env.prog.bodies.all noSpawnB
 
@@ -1235,9 +1218,12 @@ def nestOpB (env : Env) (tys : Tys) (e : EffectId) (op : OpIdx) : Bool :=
     hd.clauses.toList.all fun p => p.1 != op || match env.prog.bodies[p.2]? with
       | some cbb => cbb.blocks.any (fun blk => !blk.cleanup && match blk.term.kind with
             | .Resume .. => true
-            | _ => false) && noSleepTB env cbb &&
-          (resumeRegion cbb).all fun b => match cbb.blocks[b]? with
-            | some blk => blk.stmts.toList.all fun st => regionStmtB tys cbb st.kind
+            | _ => false) && noSleepTB env cbb && (preRegion cbb).contains cbb.entry &&
+          (preRegion cbb).all fun b => match cbb.blocks[b]? with
+            | some blk => blk.stmts.toList.all (fun st => regionStmtB tys cbb st.kind) &&
+                match blk.term.kind with
+                | .Resume .. => true
+                | k => k.normalSuccs.all (preRegion cbb).contains
             | none => true
       | none => false
 
@@ -1260,9 +1246,10 @@ theorem nestOpB_sound {env : Env} {tys : Tys} {e : EffectId} {op : OpIdx}
     simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, hop, not_true_eq_false, false_or] at h2
     split at h2
     · rename_i cbb hcb
-      simp only [Bool.and_eq_true, List.all_eq_true] at h2
-      obtain ⟨⟨hr, hns⟩, hreg⟩ := h2
-      refine ⟨cbb, hcb, ?_, noSleepTB_sound hns, fun b blk hb hblk j hj => ?_⟩
+      simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h2
+      obtain ⟨⟨⟨hr, hns⟩, hen⟩, hreg⟩ := h2
+      unfold NestBody
+      refine ⟨cbb, hcb, ?_, noSleepTB_sound hns, hen, fun b blk hb hblk => ?_⟩
       · obtain ⟨j, hj, e1⟩ := Array.any_eq_true.mp hr
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at e1
         obtain ⟨hcl, hres⟩ := e1
@@ -1272,8 +1259,14 @@ theorem nestOpB_sound {env : Env} {tys : Tys} {e : EffectId} {op : OpIdx}
         · cases hres
       · have h3 := hreg b hb
         rw [hblk] at h3
-        exact regionStmtB_sound (List.all_eq_true.mp h3 _
-          (Array.mem_toList_iff.mpr (Array.getElem_mem hj)))
+        simp only [Bool.and_eq_true] at h3
+        obtain ⟨h3, h4⟩ := h3
+        refine ⟨fun j hj => regionStmtB_sound (List.all_eq_true.mp h3 _
+          (Array.mem_toList_iff.mpr (Array.getElem_mem hj))), fun hnr m hm => ?_⟩
+        split at h4
+        · rename_i ko arg dest n u e
+          exact absurd e (hnr ko arg dest n u)
+        · exact List.contains_iff_mem.mp (List.all_eq_true.mp h4 m hm)
     · cases h2
 
 /-- The check of the `perform` of `NestFwd`, without the next block (stage N). -/

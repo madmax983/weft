@@ -35,6 +35,23 @@ def regionIter (bd : Body) : Nat → List BlockId → List BlockId
 normal edges (a candidate; `kontRuleB` checks that it is closed). -/
 def resumeRegion (bd : Body) : List BlockId := regionIter bd (bd.blocks.size + 1) (resumeBlocks bd)
 
+/-- The blocks of clause body `cb` before its `resume` (U5g.7): the blocks that the normal
+edges reach from the entry block, with no edge out of a block that ends with a `resume`.
+The search stops after one round for each block; the check `resumeRB` tests that the
+list is closed. -/
+def preRegion (cb : Body) : List BlockId := Id.run do
+  let mut r : List BlockId := [cb.entry]
+  for _ in [0:cb.blocks.size] do
+    let next := r.flatMap fun b => match cb.blocks[b]? with
+      | some blk => match blk.term.kind with
+        | .Resume .. => []
+        | k => k.normalSuccs
+      | none => []
+    let r' := (r ++ next).eraseDups
+    if r'.length == r.length then break
+    r := r'
+  return r
+
 /-- A statement of a resume region: `Live` or `Dead` of a local that is not the
 continuation local, and `Dead` only of a local with a flat shape. -/
 def RegionStmt (tys : Tys) (bd : Body) : StmtKind → Prop
