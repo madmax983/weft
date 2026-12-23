@@ -47,14 +47,17 @@ fn raw_after() {
     eat_raw(t)
 }
 
-// Clean: the handled body holds a linear value only before the copy.
+// Clean: the site holds `t` with no `on abort`, and the handled body
+// holds a linear value only before the copy.
 fn body_before(c: bool) {
+    let t = Some(raw(1))
     handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in {
         let u = Some(begin(2))
         print(1)
         eat(u)
         workm(c)
     }
+    eat_raw(t)
 }
 
 // Bad: the handled body holds a linear value across the copy.

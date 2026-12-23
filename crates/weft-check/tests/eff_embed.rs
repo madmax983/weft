@@ -2453,10 +2453,18 @@ fn main() { left_empty() }
 /// - `raw_site`: as `site`, with a value with no `on abort`: the body is
 ///   in. The `Post` node of the `handle` (the rest of the handled body runs
 ///   again) gets no `A`.
-/// - `before`: the handled body holds a linear value only before the copy:
+/// - `before`: the site holds `t` with no `on abort`, and the handled body
+///   holds a linear value only before the copy:
 ///   the body is in. The mutation `add a local copy` applies here.
 /// - `inside`: the handled body holds a linear value across the copy
 ///   (W0503): the checker rejects it, and the body is not accepted.
+/// - `held_stop`, `held_resume`: the handled body holds a value with `on
+///   abort` across a `once` operation of a handler whose effect has a
+///   `multi` operation, and no clause resumes more than once (no
+///   `multi_at`). The clause of the `once` operation stops the abort or
+///   resumes. The body is in: the glue tries the mirror with `once`
+///   capabilities first, so the multi rule does not apply at the `once`
+///   operation (review of PR #378).
 #[test]
 fn a_value_that_a_local_copy_spares_is_in_the_fragment() {
     let src = "linear struct Tx { id: u64 }
@@ -2471,6 +2479,21 @@ effect M { multi fn mone() -> bool, fn mtwo() }
 fn workm(c: bool) / M { if c { if mone() { print(1) } } else { mtwo() } }
 fn workm2(c: bool) / M { workm(c) }
 fn workma() / M { if mone() { mtwo() } }
+effect MO { multi fn mm() -> bool, fn mo() }
+fn held_stop() {
+    handle MO { fn mm() { resume(true) } fn mo() { print(1) } } in {
+        let u = Some(begin(2))
+        mo()
+        eat(u)
+    }
+}
+fn held_resume() {
+    handle MO { fn mm() { print(1) } fn mo() { resume(()) } } in {
+        let u = Some(begin(2))
+        mo()
+        eat(u)
+    }
+}
 fn site(c: bool) {
     let t = Some(begin(1))
     handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in { workm(c) }
@@ -2492,12 +2515,14 @@ fn raw_site(c: bool) {
     eat_raw(t)
 }
 fn before(c: bool) {
+    let t = Some(raw(1))
     handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in {
         let u = Some(begin(2))
         print(1)
         eat(u)
         workm(c)
     }
+    eat_raw(t)
 }
 fn inside(c: bool) {
     handle M { fn mone() { resume(true); resume(false) } fn mtwo() { print(1) } } in {
@@ -2516,7 +2541,15 @@ fn main() { site(true) }
             .map(|(_, v)| v)
             .expect("the function has a body")
     };
-    for f in ["site", "site2", "site_after", "raw_site", "before"] {
+    for f in [
+        "site",
+        "site2",
+        "site_after",
+        "raw_site",
+        "before",
+        "held_stop",
+        "held_resume",
+    ] {
         assert_eq!(entry(f), &Verdict::Accepted, "`{f}`");
     }
     assert_ne!(entry("inside"), &Verdict::Accepted, "`inside`");

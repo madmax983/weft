@@ -281,9 +281,16 @@ pub fn eff_mirrors(
             // Last, a value of the frame of a node that a local handler
             // spares there gets no frame of its own: the mirror counts it
             // at the suspension.
-            let run = |unw: bool, used: &mut bool| {
+            let run = |unw: bool, mixed: bool, used: &mut bool| {
                 let one = |near: bool, loose: bool, used: &mut bool| {
-                    one_body(p, f, &ix, (&body, &nodes, &cfg), (near, unw, loose), used)
+                    one_body(
+                        p,
+                        f,
+                        &ix,
+                        (&body, &nodes, &cfg),
+                        (near, unw, loose, mixed),
+                        used,
+                    )
                 };
                 match one(false, false, used) {
                     Err(SPARED) => match one(true, false, used) {
@@ -296,9 +303,25 @@ pub fn eff_mirrors(
             // A value that a node of a handled body ends with no move moves
             // into that body. If the body is then out, the glue tries again
             // with no such move.
-            let mut used = false;
-            match run(true, &mut used) {
-                Err(_) if used => run(false, &mut used),
+            // A handler with a `multi` operation ([`Site::multi`]): the
+            // glue first gives its capability only the `once` operation, as
+            // before. Only if the body is then out, or its mirror fails the
+            // check, does it try the effect `EFF_MIXED` (a local copy): with
+            // it, each node that passes up the capability also gets the
+            // multi rule, also at a `once` operation.
+            let tries = |mixed: bool| {
+                let mut used = false;
+                match run(true, mixed, &mut used) {
+                    Err(_) if used => run(false, mixed, &mut used),
+                    r => r,
+                }
+            };
+            let checks = |m: &EffMirror| weft_verified::eff_embed::eff_check(&m.prog).is_ok();
+            match tries(false) {
+                Ok(m) if cfg.sites.iter().any(|x| x.multi) && !checks(&m) => {
+                    Ok(tries(true).ok().filter(checks).unwrap_or(m))
+                }
+                Err(why) if cfg.sites.iter().any(|x| x.multi) => tries(true).map_err(|_| why),
                 r => r,
             }
         };
@@ -1212,9 +1235,12 @@ fn one_body(
     f: &FnFacts,
     ix: &Index,
     (body, nodes, cfg): (&Body, &[usize], &Cfg),
-    (near, unw, loose): (bool, bool, bool),
+    (near, unw, loose, mixed): (bool, bool, bool, bool),
     used: &mut bool,
 ) -> Result<EffMirror, Out> {
+    // The handler of site `s` gets the effect `EFF_MIXED` (only with
+    // `mixed`).
+    let smulti = |s: usize| mixed && site_multi(cfg, s);
     let in_body: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     // The sites of the island.
     let isl: Vec<usize> = (0..cfg.sites.len())
@@ -1645,7 +1671,7 @@ fn one_body(
                 }
                 g = fr.parent;
             }
-            toks.insert(local.map_or(Tok::Once, |s| Tok::Local(s, site_multi(cfg, s))));
+            toks.insert(local.map_or(Tok::Once, |s| Tok::Local(s, smulti(s))));
         }
         // The `Post` node of a handler whose clauses only resume: the code
         // of a clause after its resume. It suspends only to that handler.
@@ -1658,7 +1684,7 @@ fn one_body(
         let near_post = isl.iter().any(|&s| {
             cfg.sites
                 .get(s)
-                .is_some_and(|x| (x.near.is_some() || x.multi) && x.post == Some(n))
+                .is_some_and(|x| (x.near.is_some() || mixed && x.multi) && x.post == Some(n))
         });
         let only_near = !near_toks.is_empty()
             && near_toks.iter().any(|t| matches!(t, Tok::Near(_, true))) == flag(&ix.multi, n);
@@ -1672,7 +1698,7 @@ fn one_body(
             // A copy to a local handler with a `multi` operation: its
             // capability, and no `M` (the facts spare the values outside
             // its handled body).
-            match local_multi(f, cfg, &fs, n, fi) {
+            match local_multi(f, cfg, &fs, n, fi).filter(|_| mixed) {
                 Some(ss) => toks.extend(ss.into_iter().map(|s| Tok::Local(s, true))),
                 None => {
                     toks.insert(Tok::Multi);
@@ -1743,7 +1769,7 @@ fn one_body(
         let mut env: Vec<Tok> = penv.into_iter().filter(|t| need.contains(t)).collect();
         env.push(match cfg.sites.get(s).and_then(|x| x.near) {
             Some(m) => Tok::Near(s, m),
-            None => Tok::Local(s, site_multi(cfg, s)),
+            None => Tok::Local(s, smulti(s)),
         });
         if let Some(fr) = fs.list.get_mut(fi) {
             fr.env = env;
@@ -1929,7 +1955,7 @@ fn one_body(
         // A handler with a `multi` operation (`EFF_MIXED`): the clause stub
         // of the `multi` operation returns, so it drops the copy. The code
         // after the operation is in the static check of the body block.
-        if fr.site.is_some_and(|x| site_multi(cfg, x)) {
+        if fr.site.is_some_and(smulti) {
             heff = EFF_MIXED;
             clauses.push(b.clause_stub(&site_effs, true));
         }
