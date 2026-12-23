@@ -164,8 +164,10 @@ use weft_sema::Options;
 /// writes into a variant payload and of the results through an `Rc` handle
 /// brought in one more: 5319. The count after the programs 284 to 294 is
 /// 5427. Program 295, the runs of a handler that passes an operation on to
-/// a handler outside it, brings in 43 more: 5470.
-const BORROWING_BODIES: usize = 5470;
+/// a handler outside it, brings in 43 more: 5470. Program 308, a closure
+/// body or a clause body that reads a captured reference and then gives it
+/// a new value, brings in 14 more: 5484.
+const BORROWING_BODIES: usize = 5484;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -221,8 +223,9 @@ const BORROWING_BODIES: usize = 5470;
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5509 (program 283 has
 /// 29 bodies). The count after the programs 284 to 294 is 5613, and
-/// program 295 brings in 40 more: 5653.
-const EFFECTS_BODIES: usize = 5653;
+/// program 295 brings in 40 more: 5653. Program 308 brings in 14 more:
+/// 5667.
+const EFFECTS_BODIES: usize = 5667;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -335,8 +338,9 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// operation of a call, with their cases of program 273, brought in 17
 /// more. The count after the programs 274 to 283 is 5025 (program 283 has
 /// 28 bodies). The count after the programs 284 to 294 is 5118, and
-/// program 295 brings in 40 more: 5158.
-const PROVED_BODIES: usize = 5158;
+/// program 295 brings in 40 more: 5158. Program 308 brings in 14 more:
+/// 5172.
+const PROVED_BODIES: usize = 5172;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -402,8 +406,9 @@ const PROVED_BODIES: usize = 5158;
 /// the clean cases and callees of program 273 of the later runs at `Main`
 /// (five more). The count after the programs 274 to 283 is 2490 (program
 /// 283 has 16 functions). The count after the programs 284 to 294 is
-/// 2553, and program 295 brings in 14 more: 2567.
-const PROVED_FUNCTIONS: usize = 2567;
+/// 2553, and program 295 brings in 14 more: 2567. Program 308 brings in 9
+/// more: 2576.
+const PROVED_FUNCTIONS: usize = 2576;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

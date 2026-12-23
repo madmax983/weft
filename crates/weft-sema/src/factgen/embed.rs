@@ -5440,7 +5440,17 @@ fn one_body_with(
         // fact in the body and no place in an instruction other than as an
         // argument has no mirror variable (`drop_vars`): the facts can never
         // make it invalid in the body, so `ir_refine::refines` permits it.
-        let bound_here: BTreeSet<usize> = kill.iter().flatten().copied().collect();
+        //
+        // A captured reference that the body reads and then gives a new
+        // value (`let q = s; s = &z[0]` in the body) is bound in the body,
+        // but a node reads it before each binding: that node reads the
+        // value of the maker, so it is a parameter too.
+        let bound_here: BTreeSet<usize> = kill
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|&i| !read_before_bound(&out, i))
+            .collect();
         let mut unrun: Vec<usize> = Vec::new();
         for &i in uses.iter().flatten() {
             if !bound_here.contains(&i) && !params.contains(&i) && !unrun.contains(&i) {
@@ -6502,6 +6512,16 @@ fn unbound_at(out: &[EmbedNode], ends: &[(usize, usize)], params: &[usize], v: u
         }
     }
     unb
+}
+
+/// A node of the mirror `out` reads `v` on a path from the entry with no
+/// binding of `v` before the node: `v` must be a parameter, else the check
+/// of the embedding finds an `Unbound` error at that node.
+fn read_before_bound(out: &[EmbedNode], v: usize) -> bool {
+    let unb = unbound_at(out, &[], &[], v);
+    out.iter()
+        .zip(&unb)
+        .any(|(d, &u)| u && reads_var(&d.instr, v))
 }
 
 /// The uses of more than one version of one part at one node of the mirror
