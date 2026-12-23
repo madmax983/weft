@@ -232,7 +232,7 @@ def stmtReqs (tys : Tys) (bd : Body) (fr : Frame) (b blk : Nat) (cleanup : Bool)
       | .Assign d (.Use _), some (q, _) =>
         if d.proj.isEmpty then (copyBinds sts j q).flatMap (fr.mainAt b blk) else []
       | _, _ => []
-    operandReqs tys bd fr b ns o r !later moved
+    operandReqs tys bd fr b ns o r (!later) moved
   let dead : List Req :=
     match st.kind with
     | .Dead l =>
