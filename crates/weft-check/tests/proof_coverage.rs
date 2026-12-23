@@ -1252,10 +1252,14 @@ fn a_linear_value_live_on_one_path_into_a_join_gets_the_effects_proof() {
 /// Track P, item T12: the verified `cert::borrowing_cert` computes the
 /// homes of a mirror from the pairs of the glue (`ir_held::mirror_homes`).
 /// The body `through` is proved with the pairs of the glue. With one more
-/// pair that gives a mirror variable another home, no homes fit
-/// `spec_homes_of`, so the body is not proved (`Homes`). Before, the glue
-/// gave no home to each variable in this case, and the certificate did not
-/// see it.
+/// pair that gives a mirror variable the home of another variable of the
+/// facts, no homes fit `spec_homes_of`, so the body is not proved
+/// (`Homes`). Before, the glue gave no home to each variable in this case,
+/// and the certificate did not see it.
+///
+/// Trusted-base item T5: with one more pair that gives a variable of the
+/// facts a home that is not the root of its owner, the check
+/// `ir_held::homes_owned` refuses the body (`Owners`).
 #[test]
 fn a_body_whose_pairs_give_two_homes_is_not_proved() {
     use weft_verified::cert::{borrowing_cert, BorrowBody, BorrowVerdict};
@@ -1288,7 +1292,9 @@ fn through(w: &World) {
     let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the copy of the rows");
     // The glue builds the mirrors again for each run: a mirror has no
     // `Clone`.
-    let run = |extra: bool| {
+    // 0: the pairs of the glue; 1: one more pair with the home of another
+    // variable of the facts; 2: one more pair with a wrong home.
+    let run = |extra: u8| {
         let ms =
             weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
         let maps: Vec<_> = ms
@@ -1301,15 +1307,29 @@ fn through(w: &World) {
                 let keys = weft_sema::factgen::stores::ir_stores(&prog.program, comp, &one.keys);
                 let stores =
                     weft_sema::factgen::stores::to_verified(&prog.program, comp, &one, &keys);
-                let mut pairs = one.pairs;
-                if extra {
-                    let (v, h) = pairs.first().copied().expect("a pair");
-                    pairs.push((v, if h.is_some() { None } else { Some(0) }));
+                let (mut pairs, mut vars) = (one.pairs, one.home_vars);
+                let i = pairs
+                    .iter()
+                    .position(|p| p.1.is_some())
+                    .expect("a pair with a home");
+                let (v, h) = pairs[i];
+                if extra == 1 {
+                    let j = pairs
+                        .iter()
+                        .position(|p| p.1.is_some() && p.1 != h)
+                        .expect("a pair with another home");
+                    pairs.push((v, pairs[j].1));
+                    vars.push(vars[j]);
+                }
+                if extra == 2 {
+                    pairs.push((v, h.map(|x| x + 1)));
+                    vars.push(vars[i]);
                 }
                 BorrowBody {
                     mirror: one.mirror.ok(),
                     rc: one.rc,
                     pairs,
+                    vars,
                     stores,
                 }
             })
@@ -1325,6 +1345,7 @@ fn through(w: &World) {
         .map(|c| c.verdicts)
         .ok()
     };
-    assert_eq!(run(false), Some(vec![BorrowVerdict::Proved]));
-    assert_eq!(run(true), Some(vec![BorrowVerdict::Homes]));
+    assert_eq!(run(0), Some(vec![BorrowVerdict::Proved]));
+    assert_eq!(run(1), Some(vec![BorrowVerdict::Homes]));
+    assert_eq!(run(2), Some(vec![BorrowVerdict::Owners]));
 }

@@ -129,6 +129,12 @@ pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the chec
 /// into the slot on each path to the load.
 pub const HELD_FAILS: &str = "a load whose held reference is not the last store into its slot";
 
+/// The reason of a body with a home that is not the root of the owner of
+/// its variable of the facts.
+///
+/// The verified check `ir_held::homes_owned` fails (trusted-base item T5).
+pub const OWNERS_FAIL: &str = "a home of a variable that is not the root of its owner in the facts";
+
 /// The reason of a body whose pairs of the glue give two homes to one
 /// mirror variable (the verified `ir_held::mirror_homes` fails).
 pub const HOMES_FAIL: &str = "the variables of the facts of a mirror variable have different homes";
@@ -845,6 +851,7 @@ fn borrowing(
             mirror,
             rc: one.rc,
             pairs: one.pairs,
+            vars: one.home_vars,
             stores,
         });
     }
@@ -889,6 +896,11 @@ fn borrowing(
                 // Translation validation: the mirror must say at least what
                 // the facts of the checker say (`ir_refine::refines`).
                 BorrowVerdict::Refine => return Err(Unproved::Outside(REFINE_FAILS.into())),
+                // The home of each variable of the facts is the root of its
+                // owner in the facts (`ir_held::homes_owned`, theorem
+                // `thm_glue_w0301_owned`). Else a wrong root of a local can
+                // move the homes and the stores in the same way.
+                BorrowVerdict::Owners => return Err(Unproved::Outside(OWNERS_FAIL.into())),
                 // The pairs of the glue must give one home to each mirror
                 // variable (`ir_held::mirror_homes`).
                 BorrowVerdict::Homes => return Err(Unproved::Outside(HOMES_FAIL.into())),
