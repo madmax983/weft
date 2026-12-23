@@ -168,9 +168,10 @@ theorem dropT_cellsO {env : Env} {s t : State} {k : Nat} {r : ContRec}
     by_cases hm : x ∈ dropCells env r.frames
     · exact hm
     · exact absurd (hd.out x hm) hx
-  obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells hxS
-  have hw0T : w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hk hst hw0)
-  exact ⟨⟨w0, hw0T, l0, hl0⟩, fun w hw l => (ho w0 hw0T l0 x hl0).2 w hw l,
+  obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells_own (hF.rec_of hk hst).1 hxS
+  have hw0T : stripF w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hk hst hw0)
+  have hl0' : (stripF w0).cellOf l0 = some x := by rw [cellOf_stripF]; exact hl0
+  exact ⟨⟨stripF w0, hw0T, l0, hl0'⟩, fun w hw l => (ho _ hw0T l0 x hl0').2 w hw l,
     dropT_notLeft hF hk hst (templFr_dropRec r) hw0 hl0⟩
 
 /-! ## The return -/
@@ -430,9 +431,9 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hvP : ∀ x ∈ dropCells env r.frames, ∀ u, P.heap[x]? = some (some u) →
       RefOrFree u := by
     intro x hx u hu
-    obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells hx
-    have hw0T : w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hkr hst hw0)
-    rw [hTc0 w0 hw0T l0 x hl0] at hu
+    obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells_own hRs.1 hx
+    have hw0T : stripF w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hkr hst hw0)
+    rw [hTc0 _ hw0T l0 x (by rw [cellOf_stripF]; exact hl0)] at hu
     exact hRs.2.2 x hx u hu
   have hOP : Others P := by
     intro w hw l' x hx
@@ -443,11 +444,13 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact hno w' (List.mem_append_left _ (hsubm w' hw')) l2
   have hTFP : TemplFacts env P := by
     have e1 : templFrames P = templFrames s := by unfold templFrames; rw [hPct]
+    have e1R : templRs P = templRs s := by unfold templRs; rw [hPct]
     have e2 : otherTaskFrames P = otherTaskFrames s := by unfold otherTaskFrames; rw [hPtk, hPcur]
     obtain ⟨t1, t2, t3⟩ := hTF
     refine ⟨?_, e1 ▸ t2, by rw [e1, e2]; exact t3⟩
-    rw [e1]
-    exact t1.keep fun w hw l' x hx => keeps_of_eq (hTc0 w (List.mem_append_right _ hw) l' x hx)
+    rw [e1R]
+    exact t1.keep fun w hw l' x hx => keeps_of_eq (hTc0 (stripF w)
+      (List.mem_append_right _ (strip_mem_templFrames hw)) l' x (by rw [cellOf_stripF]; exact hx))
   obtain ⟨T, hT, hrun⟩ := return_dropT env bd s f g rest a v l b old n k r hfr hkr hst he ha hv
     hown1 hcl1 hnd1 (ownList_noTask hinv a hax ha (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg
     (plain_of_inv hinvg hbc) hrg hRs.1 hvP

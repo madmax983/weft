@@ -158,7 +158,7 @@ theorem run_dropFrames_flat (env : Env) (t0 : State) (fs : List SFrame) (hsh : C
   rw [show deepFuel = (deepFuel - 1) + 1 from rfl, dropFrames.go]
   refine run_inv_bind _ _ (DropKeep t0 (dropCells env fs)) _ (a := ⟨⟩) ?_ (fun u hu => ⟨u, rfl, hu⟩)
   refine run_forIn_inv _ _ _ (fun w hw u hu => ?_) t0 (dropKeep_refl t0 _ hv)
-  rcases hsh w hw with ⟨cf, bd, rfl, -, -, hb⟩ | ⟨i, cls, o, rfl, -⟩
+  rcases hsh w hw with ⟨cf, bd, rfl, -, -, hb, -⟩ | ⟨i, cls, o, rfl, -⟩
   · obtain ⟨t', h1, h2⟩ := run_endFrame_keep env t0 u (dropCells env fs) cf bd hb
       (fun a ha => List.mem_flatMap.mpr ⟨_, hw, ha⟩) hu
     simp only [run_bind, h1]

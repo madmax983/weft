@@ -163,10 +163,11 @@ def copyOwn (env : Env) (s : State) : SFrame → List Addr
 def ownedOf (env : Env) (s : State) (fs : List SFrame) : List Addr := fs.flatMap (copyOwn env s)
 
 /-- The frames of a template that the first cut copies: code frames with no view and
-no closure cell, and handler marks with no bind (stage MM). -/
+no closure cell, and handler marks with no bind (stage MM). Each lent cell of a code
+frame is a cell of a foreign local (stage MM-g): a copy and a drop do not own it. -/
 def CopyShape (env : Env) (fs : List SFrame) : Prop :=
   ∀ w ∈ fs, (∃ cf bd, w = .code cf ∧ cf.views = [] ∧ cf.owned = [] ∧
-      env.prog.bodies[cf.body]? = some bd) ∨
+      env.prog.bodies[cf.body]? = some bd ∧ ∀ l ∈ cf.lent, bd.foreign l = true) ∨
     (∃ i cls o, w = .handle i cls o ∧ ∀ c ∈ cls, c.binds = [])
 
 theorem clauseConts_of_shape {env : Env} {fs : List SFrame} (h : CopyShape env fs) :
@@ -507,7 +508,7 @@ theorem run_copyFrames_flat (env : Env) (s : State) (fs : List SFrame) (hsh : Co
   rw [run_forIn_append s (copyOwn env s) _ fs [] ?_]
   rotate_left
   · intro w hw acc
-    rcases hsh w hw with ⟨cf, bd, rfl, hvw, how, hb⟩ | ⟨i, cls, o, rfl, hbn⟩
+    rcases hsh w hw with ⟨cf, bd, rfl, hvw, how, hb, -⟩ | ⟨i, cls, o, rfl, hbn⟩
     · simp only [run_bind, run_ownCellsK env s cf bd hb, hvw, how, List.forIn_nil, List.append_nil]
       simp [copyOwn, hb]
       rfl

@@ -1455,7 +1455,7 @@ values, `Others` holds after the step, and the background facts of their stacks
 keep (`BgKeep`). -/
 theorem others_ok {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :
     OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s' :=
-  ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.2.2.2.2.2.2.1), h.2.2.1, h.2.2.2⟩
+  ⟨h.1, hO.step' h.1 h.2.1 (hs.taskFrames h.2.2.1.templ), h.2.2.1, h.2.2.2⟩
 
 /-- `others_ok` with `BgKeepS` (stage MM). -/
 theorem others_okS {s s' : State} (hO : Others s) (h : OthersStep s s') (hs : Steady s s') :

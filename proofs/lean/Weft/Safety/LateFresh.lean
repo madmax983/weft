@@ -174,12 +174,12 @@ theorem contFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
 theorem templFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) : templFrames (inlK s k r fr) = templFrames s :=
   templFrames_eq_of_map (map_templFr_set _ _ _ fun x hx => by
-    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+    rw [hk] at hx; cases hx; unfold templFr; rw [hst]; rfl)
 
 theorem templEq_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) : TemplEq s (inlK s k r fr) :=
-  templEq_of_map (map_templFr_set _ _ _ fun x hx => by
-    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+  templEq_of_map (map_templR_set _ _ _ fun x hx => by
+    rw [hk] at hx; cases hx; unfold templR; rw [hst])
 
 /-- `inlK` of a fresh record keeps `TemplDrop`. -/
 theorem TemplDrop.inlK {env : Env} {s : State} (h : TemplDrop env s) {k : Nat} {r : ContRec}
@@ -188,12 +188,12 @@ theorem TemplDrop.inlK {env : Env} {s : State} (h : TemplDrop env s) {k : Nat} {
   have e := templFrames_inlK (fr := fr) hk hst
   obtain ⟨h1, h2, h3⟩ := h
   refine ⟨?_, by rw [e]; exact h2, fun w hw w' hw' => h3 w (e ▸ hw) w' hw'⟩
-  rw [e]; exact h1.congr rfl
+  rw [(templEq_inlK (fr := fr) hk hst).1]; exact h1.congr rfl
 
 theorem taskFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) : taskFrames (inlK s k r fr) = taskFrames s :=
   taskFrames_eq_of_map rfl rfl (map_templFr_set _ _ _ fun x hx => by
-    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+    rw [hk] at hx; cases hx; unfold templFr; rw [hst]; rfl)
 
 theorem tmIn_app {x : Nat} {as bs : List SFrame} :
     TmIn x (as ++ bs) ↔ TmIn x as ∨ TmIn x bs := by
@@ -596,7 +596,8 @@ theorem templFrames_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.
 
 theorem templEq_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push rec)
     (hst : rec.st = .fresh) : TemplEq s R :=
-  ⟨templFrames_push hRc hst, .push hRc (by unfold templFr; rw [hst])⟩
+  ⟨by unfold templRs; rw [hRc, Array.toList_push, List.flatMap_append]; simp [templR, hst],
+    .push hRc (by unfold templR; rw [hst])⟩
 
 /-- The records of a push: the old records do not change. -/
 theorem push_old {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push rec) {j : Nat}

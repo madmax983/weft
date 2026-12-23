@@ -157,7 +157,17 @@ theorem map_templFr_dropConts {c : Array ContRec} {k : Nat} {r : ContRec}
   · rw [hr] at hx; cases hx; unfold templFr; rw [hst]
   · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
       (lt_of_getElem? hr)] at hx
-    cases hx; unfold templFr; rw [hst]
+    cases hx; unfold templFr; rw [hst]; rfl
+
+theorem map_templR_dropConts {c : Array ContRec} {k : Nat} {r : ContRec}
+    (hr : c[k]? = some r) (hst : r.st = .fresh) :
+    (dropConts c k r).toList.map templR = c.toList.map templR := by
+  unfold dropConts
+  rw [map_templR_set _ _ _ fun x hx => ?_, map_templR_set _ _ _ fun x hx => ?_]
+  · rw [hr] at hx; cases hx; unfold templR; rw [hst]
+  · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+      (lt_of_getElem? hr)] at hx
+    cases hx; unfold templR; rw [hst]
 
 theorem templFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : templFrames s' = templFrames s :=
@@ -165,7 +175,7 @@ theorem templFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.con
 
 theorem templEq_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : TemplEq s s' :=
-  templEq_of_map (by rw [hc]; exact map_templFr_dropConts hr hst)
+  templEq_of_map (by rw [hc]; exact map_templR_dropConts hr hst)
 
 theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) (ht : s'.tasks = s.tasks)

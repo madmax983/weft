@@ -1377,7 +1377,7 @@ def TemplRec (env : Env) (s : State) (fs : List SFrame) : Prop :=
 (`TemplRec`), the frames of the templates have no cell in common, and they have no cell
 in common with the frames of the other tasks. -/
 def TemplFacts (env : Env) (s : State) : Prop :=
-  TemplRec env s (templFrames s) ∧ (templFrames s).Pairwise DisjR ∧
+  TemplRec env s (templRs s) ∧ (templFrames s).Pairwise DisjR ∧
     ∀ w ∈ templFrames s, ∀ w' ∈ otherTaskFrames s, DisjR w w'
 
 /-- No frames are good frames of templates. -/
@@ -1385,7 +1385,7 @@ theorem templRec_nil (env : Env) (s : State) : TemplRec env s [] :=
   ⟨(fun _ h => by cases h), List.nodup_nil, (fun _ h => by cases h)⟩
 
 theorem TemplFacts.of_nil {env : Env} {s : State} (h : templFrames s = []) : TemplFacts env s := by
-  unfold TemplFacts; rw [h]
+  unfold TemplFacts; rw [h, templRs_nil h]
   exact ⟨templRec_nil env s, List.Pairwise.nil, fun _ hw => by cases hw⟩
 
 /-- The facts of the templates of the `multi` continuations that a drop of a template
@@ -1394,6 +1394,19 @@ def TemplDrop (env : Env) (s : State) : Prop := TemplFacts env s
 
 theorem TemplDrop.of_nil {env : Env} {s : State} (h : templFrames s = []) : TemplDrop env s :=
   TemplFacts.of_nil h
+
+/-- The `flatMap` of a list of records with one record changed: the frames before it, the
+frames of the record, and the frames after it. -/
+theorem flatMap_split (F : ContRec → List SFrame) (c : Array ContRec) (k : Nat) (hk : k < c.size)
+    (r' : ContRec) :
+    ∃ A C : List SFrame, c.toList.flatMap F = A ++ F c[k] ++ C ∧
+      (c.set! k r').toList.flatMap F = A ++ F r' ++ C := by
+  refine ⟨(c.toList.take k).flatMap F, (c.toList.drop (k+1)).flatMap F, ?_, ?_⟩
+  · conv => lhs; rw [← List.take_append_drop k c.toList]
+    rw [List.drop_eq_getElem_cons (by simpa using hk)]
+    simp
+  · rw [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.set_eq_take_append_cons_drop]
+    simp [hk]
 
 /-- The templates of a state with one record changed: the frames before it, its template,
 and the frames after it. -/
@@ -1411,31 +1424,28 @@ theorem templFrames_split (c : Array ContRec) (k : Nat) (hk : k < c.size) (r' : 
 the frames of the other tasks or of the other templates. -/
 theorem dropT_notLeft {env : Env} {s : State} {k : Nat} {r r' : ContRec} (hF : TemplFacts env s)
     (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) (hr' : templFr r' = [])
-    {w0 : SFrame} (hw0 : w0 ∈ r.frames) {l0 : LocalId} {x : Addr} (hx : w0.cellOf l0 = some x) :
+    {w0 : SFrame} (hw0 : w0 ∈ r.frames) {l0 : LocalId} {x : Addr} (hx : w0.ownCell l0 = some x) :
     ∀ w ∈ taskFrames { s with conts := s.conts.set! k r' }, ∀ l : LocalId, w.cellOf l ≠ some x := by
   have hlt : k < s.conts.size := lt_of_getElem? hk
   have hrk : s.conts[k] = r := by
     rw [Array.getElem?_eq_getElem hlt] at hk; cases hk; rfl
   obtain ⟨A, C, e1, e2⟩ := templFrames_split s.conts k hlt r'
   rw [hrk] at e1
-  have hT : templFr r = r.frames := by
-    unfold templFr
-    cases e : r.st with
-    | fresh => exact absurd e hst
-    | _ => rfl
-  rw [hT] at e1; rw [hr', List.append_nil] at e2
-  have h1 : templFrames s = A ++ r.frames ++ C := e1
+  rw [templFr_of_ne hst] at e1; rw [hr', List.append_nil] at e2
+  have h1 : templFrames s = A ++ r.frames.map stripF ++ C := e1
   have h2 : templFrames { s with conts := s.conts.set! k r' } = A ++ C := e2
+  have hw0' : stripF w0 ∈ r.frames.map stripF := List.mem_map_of_mem hw0
+  have hx' : (stripF w0).cellOf l0 = some x := by rw [cellOf_stripF]; exact hx
   intro w hw l hl
   unfold taskFrames at hw
   rcases List.mem_append.mp hw with hw | hw
-  · exact hF.2.2 w0 (by rw [h1]; simp [hw0]) w hw l0 l x hx hl
+  · exact hF.2.2 _ (by rw [h1]; simp [hw0']) w hw l0 l x hx' hl
   · rw [h2] at hw
     have hp := hF.2.1
     rw [h1, List.pairwise_append, List.pairwise_append] at hp
     rcases List.mem_append.mp hw with hw | hw
-    · exact hp.1.2.2 w hw w0 hw0 l l0 x hl hx
-    · exact hp.2.2 w0 (List.mem_append_right _ hw0) w hw l0 l x hx hl
+    · exact hp.1.2.2 w hw _ hw0' l l0 x hl hx'
+    · exact hp.2.2 _ (List.mem_append_right _ hw0') w hw l0 l x hx' hl
 
 
 /-- The record of a template that the end of a clause drops (stage MM). -/
@@ -1447,6 +1457,9 @@ abbrev endRecS (s : State) (k : Nat) (r : ContRec) : State :=
 
 theorem templFr_dropRec (r : ContRec) : templFr (dropRec r) = [] := by
   unfold templFr; rfl
+
+theorem templR_dropRec (r : ContRec) : templR (dropRec r) = [] := by
+  unfold templR; rfl
 
 /-- The end of a record that is not fresh keeps the records up to `ContsSameD`. -/
 theorem contsSameD_endRec {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
@@ -1462,16 +1475,14 @@ theorem contsSameD_endRec {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? 
 
 /-- A frame of the template of a record that is not fresh is a frame of a template. -/
 theorem mem_templFrames_of {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
-    (hst : r.st ≠ .fresh) {w : SFrame} (hw : w ∈ r.frames) : w ∈ templFrames s := by
+    (hst : r.st ≠ .fresh) {w : SFrame} (hw : w ∈ r.frames) : stripF w ∈ templFrames s := by
   have hmem : r ∈ s.conts.toList := by
     obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
     rw [← e]; exact Array.getElem_mem_toList hlt
   unfold templFrames
   refine List.mem_flatMap.mpr ⟨r, hmem, ?_⟩
-  unfold templFr
-  cases e : r.st with
-  | fresh => exact absurd e hst
-  | _ => exact hw
+  rw [templFr_of_ne hst]
+  exact List.mem_map_of_mem hw
 
 
 /-- The frames `fs` are flat (stage MM): code frames of the bodies of a flat set `S`, with
@@ -1542,8 +1553,8 @@ def TParked (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cell
 /-- Each template of `s` has the facts of `TParked` (stage MM, MM-e4b). -/
 def TemplsP (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → templFr r ≠ [] →
-    TParked env tys B ann s (templFr r)
+  ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → templR r ≠ [] →
+    TParked env tys B ann s (templR r)
 
 /-- `ParkedF` in a new state where the cells of the frame keep their values or shapes. -/
 theorem ParkedF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1665,6 +1676,60 @@ theorem TParked.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn,
     hch.keep hn Q _ _ fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))⟩
 
+/-- The code frames of a chain of a template have no lent cells. -/
+theorem ChainT.lent {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {i : Nat} {c : List Clause} {o : HEnv} :
+    ∀ (Q : List SFrame) (b : BodyId) (h : HEnv), ChainT env tys B ann s i c o b h Q →
+      ∀ w ∈ Q, ∀ g, w = .code g → g.lent = []
+  | [], _, _, _, _, hw, _, _ => by cases hw
+  | .code _ :: Q, _, _, ⟨hw, _, hc⟩, w, hm, g, hg => by
+    rcases List.mem_cons.mp hm with e | hm
+    · rw [e] at hg; cases hg; exact hw.lent
+    · exact ChainT.lent Q _ _ hc w hm g hg
+  | .handle .. :: _, _, _, hc, _, _, _, _ => hc.elim
+  | .clause .. :: _, _, _, hc, _, _, _, _ => hc.elim
+  | .unwind .. :: _, _, _, hc, _, _, _, _ => hc.elim
+
+/-- The frames of a template with `TParked` have no lent cells: the strip does not change
+them. -/
+theorem strip_templ_of {f0 : Frame} {Q : List SFrame} {i : Nat} {c : List Clause} {o : HEnv}
+    (h0 : f0.lent = []) (hQ : ∀ w ∈ Q, ∀ g, w = .code g → g.lent = []) :
+    ∀ w ∈ SFrame.code f0 :: (Q ++ [.handle i c o]), stripF w = w := by
+  intro w hw
+  apply stripF_of_nil
+  intro g hg
+  rcases List.mem_cons.mp hw with e | hw
+  · rw [e] at hg; cases hg; exact h0
+  rcases List.mem_append.mp hw with hw | hw
+  · exact hQ w hw g hg
+  · rw [List.mem_singleton] at hw; rw [hw] at hg; cases hg
+
+theorem TParked.strip {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {fs : List SFrame}
+    (h : TParked env tys B ann s fs) : ∀ w ∈ fs, stripF w = w := by
+  obtain ⟨f0, Q, i, c, o, vk, rfl, -, hpk, -, hch⟩ := h
+  exact strip_templ_of hpk.lent (ChainT.lent _ _ _ hch)
+
+/-- The strip of frames with no lent cell keeps them. -/
+theorem strip_list_id : ∀ {fs : List SFrame}, (∀ w ∈ fs, stripF w = w) → fs.map stripF = fs
+  | [], _ => rfl
+  | w :: ws, h => by
+    rw [List.map_cons, h w (List.mem_cons_self ..),
+      strip_list_id fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+/-- The template of a record with `TParked` has no lent cell: the stripped template is the
+template. -/
+theorem TParked.templFr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {r : ContRec}
+    (h : TParked env tys B ann s (templR r)) : templFr r = templR r := by
+  rw [templFr_eq]; exact strip_list_id h.strip
+
+/-- The strip of a frame of the template of a record is a frame of the stripped
+template. -/
+theorem strip_mem_templFr {r : ContRec} {w : SFrame} (hw : w ∈ templR r) :
+    stripF w ∈ templFr r := by
+  rw [templFr_eq]; exact List.mem_map_of_mem hw
+
 /-- A frame of the template of a record is a frame of the templates. -/
 theorem mem_templFrames_fr {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
     {w : SFrame} (hw : w ∈ templFr r) : w ∈ templFrames s := by
@@ -1682,7 +1747,7 @@ theorem templFr_nil_of {s : State} (h : templFrames s = []) {k : Nat} {r : ContR
 theorem TemplsP.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsP env tys B ann s :=
-  fun _ _ hk hne => absurd (templFr_nil_of h hk) hne
+  fun _ _ hk hne => absurd ((templFr_nil_iff _).mp (templFr_nil_of h hk)) hne
 
 /-- A step that makes no new template (`TemplBack`) and keeps the cells of the templates
 keeps `TemplsP`. -/
@@ -1695,8 +1760,11 @@ theorem TemplsP.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   intro k r' hk hne
   obtain ⟨r, hr, e⟩ := hb k r' hk hne
   rw [← e]
-  refine (h k r hr (by rw [e]; exact hne)).keep (fun w hw => hh w (mem_templFrames_fr hr hw)
-    (mem_templFrames_fr hk (e ▸ hw))) hn
+  have hp := h k r hr (by rw [e]; exact hne)
+  refine hp.keep (fun w hw l a ha => ?_) hn
+  rw [← hp.strip w hw] at ha
+  exact hh _ (mem_templFrames_fr hr (strip_mem_templFr hw))
+    (mem_templFrames_fr hk (strip_mem_templFr (e ▸ hw))) l a ha
 
 /-- The templates of the `multi` continuations are good (stage MM): the flat facts of
 all the template frames (`TemplRec`), the facts of `TemplDrop`, a program with a
@@ -1704,7 +1772,7 @@ template has a `multi` operation, and each template has the facts of its frames
 (`TemplsP`). -/
 def TemplsOk (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  TemplRec env s (templFrames s) ∧ (templFrames s).Pairwise DisjR ∧
+  TemplRec env s (templRs s) ∧ (templFrames s).Pairwise DisjR ∧
     (templFrames s ≠ [] → HasMulti env) ∧ TemplsP env tys B ann s
 
 /-- The frames of the templates have no cell in common with the frames of the other
@@ -1723,7 +1791,7 @@ theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem TemplsOk.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsOk env tys B ann s :=
-  ⟨by rw [h]; exact templRec_nil env s, by rw [h]; exact List.Pairwise.nil,
+  ⟨by rw [templRs_nil h]; exact templRec_nil env s, by rw [h]; exact List.Pairwise.nil,
     fun hne => absurd h hne, .of_nil h⟩
 
 /-- A cell that a drop of frames can free is a cell of one of the frames. -/
@@ -1768,35 +1836,79 @@ theorem ownPredK_keep {s s' : State} {bd : Body} {cf : Frame} {l : LocalId}
         · rw [hk]
         · rw [h1, h2]
 
+/-- In frames of the copy shape, the cell of a local that is not foreign is an own
+cell (stage MM-g): a lent cell is the cell of a foreign local. -/
+theorem ownCell_of_shape {env : Env} {fs : List SFrame} (hsh : CopyShape env fs) {cf : Frame}
+    {bd : Body} {l : LocalId} {a : Addr} (hw : .code cf ∈ fs) (hb : env.prog.bodies[cf.body]? = some bd)
+    (hl : bd.foreign l = false) (ha : cf.cells[l]? = some (some a)) :
+    (SFrame.code cf).ownCell l = some a := by
+  rcases hsh _ hw with ⟨cf', bd', e, -, -, hb', hlf⟩ | ⟨_, _, _, e, -⟩
+  · cases e
+    rw [hb] at hb'; cases hb'
+    have hn : l ∉ cf.lent := fun h => by rw [hlf l h] at hl; cases hl
+    show (if l ∈ cf.lent then none else cf.cells[l]?.join) = some a
+    simp only [hn, ↓reduceIte, ha]; rfl
+  · cases e
+
+/-- In frames of the copy shape, a cell that a drop can free is an own cell of a frame. -/
+theorem mem_dropCells_own {env : Env} {fs : List SFrame} (hsh : CopyShape env fs) {a : Addr}
+    (h : a ∈ dropCells env fs) : ∃ w ∈ fs, ∃ l : LocalId, w.ownCell l = some a := by
+  obtain ⟨w, hw, ha⟩ := List.mem_flatMap.mp h
+  refine ⟨w, hw, ?_⟩
+  cases w with
+  | code cf =>
+    cases hb : env.prog.bodies[cf.body]? with
+    | none => simp only [ownLocalCells, hb] at ha; cases ha
+    | some bd =>
+      simp only [ownLocalCells, hb] at ha
+      obtain ⟨l, -, hl⟩ := List.mem_filterMap.mp ha
+      cases hf : bd.foreign l with
+      | true => simp only [hf, ↓reduceIte] at hl; cases hl
+      | false =>
+        simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
+        refine ⟨l, ownCell_of_shape hsh hw hb hf ?_⟩
+        cases e : cf.cells[l]? with
+        | none => rw [e] at hl; cases hl
+        | some c => rw [e] at hl; cases c with
+          | none => cases hl
+          | some x => cases hl; rfl
+  | _ => simp [ownLocalCells] at ha
+
 /-- The cells that a copy copies are the same in a state where the cells of the frames
 keep their values or shapes. -/
-theorem ownedOf_keep {env : Env} {s s' : State} {fs : List SFrame}
-    (h : ∀ w ∈ fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → Keeps s s' a) :
+theorem ownedOf_keep {env : Env} {s s' : State} {fs : List SFrame} (hsh : CopyShape env fs)
+    (h : ∀ w ∈ fs, ∀ (l : LocalId) (a : Addr), w.ownCell l = some a → Keeps s s' a) :
     ownedOf env s' fs = ownedOf env s fs := by
   unfold ownedOf
   induction fs with
   | nil => rfl
   | cons w ws ih =>
     simp only [List.flatMap_cons]
-    rw [ih fun w' hw' => h w' (List.mem_cons_of_mem _ hw')]
+    rw [ih (fun w' hw' => hsh w' (List.mem_cons_of_mem _ hw'))
+      fun w' hw' => h w' (List.mem_cons_of_mem _ hw')]
     congr 1
     cases w with
     | code cf =>
       simp only [copyOwn]
       split
-      · refine filterMap_congr' fun l _ => ownPredK_keep fun a ha =>
-          h _ (List.mem_cons_self ..) l a ((cellOf_code cf l a).mpr ha)
+      · rename_i bd hb
+        refine filterMap_congr' fun l _ => ?_
+        cases hf : bd.foreign l with
+        | true => unfold ownPredK; simp only [hf, ↓reduceIte]
+        | false =>
+          exact ownPredK_keep fun a ha => h _ (List.mem_cons_self ..) l a
+            (ownCell_of_shape hsh (List.mem_cons_self ..) hb hf ha)
       · rfl
     | _ => rfl
 
 /-- `TemplRec` holds in a state where the cells of the frames keep their values or
 their flat shapes. -/
 theorem TemplRec.keep {env : Env} {s s' : State} {fs : List SFrame} (h : TemplRec env s fs)
-    (hk : ∀ w ∈ fs, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → Keeps s s' a) :
+    (hk : ∀ w ∈ fs, ∀ (l : LocalId) (a : Addr), w.ownCell l = some a → Keeps s s' a) :
     TemplRec env s' fs := by
   obtain ⟨hsh, hnd, hv⟩ := h
-  refine ⟨hsh, by rw [ownedOf_keep hk]; exact hnd, fun a ha v hav => ?_⟩
-  obtain ⟨w, hw, l, hl⟩ := mem_dropCells ha
+  refine ⟨hsh, by rw [ownedOf_keep hsh hk]; exact hnd, fun a ha v hav => ?_⟩
+  obtain ⟨w, hw, l, hl⟩ := mem_dropCells_own hsh ha
   rcases hk w hw l a hl with e | ⟨k, w0, w', ⟨-, hf⟩, -, h2, -, hv'⟩
   · exact hv a ha v (e ▸ hav)
   · rw [h2] at hav; cases hav; exact .inl (addrFree_of_flat hf hv')
@@ -1827,15 +1939,9 @@ theorem TemplFacts.rec_of {env : Env} {s : State} (h : TemplFacts env s) {k : Na
   have hlt : k < s.conts.size := lt_of_getElem? hk
   have hrk : s.conts[k] = r := by
     rw [Array.getElem?_eq_getElem hlt] at hk; cases hk; rfl
-  obtain ⟨A, C, e1, -⟩ := templFrames_split s.conts k hlt r
-  rw [hrk] at e1
-  have hT : templFr r = r.frames := by
-    unfold templFr
-    cases e : r.st with
-    | fresh => exact absurd e hst
-    | _ => rfl
-  rw [hT] at e1
-  have h1 : templFrames s = A ++ r.frames ++ C := e1
+  obtain ⟨A, C, e1, -⟩ := flatMap_split templR s.conts k hlt r
+  rw [hrk, templR_of_ne hst] at e1
+  have h1 : templRs s = A ++ r.frames ++ C := e1
   refine h.1.sub ?_
   rw [h1]
   exact (List.sublist_append_right A r.frames).trans (List.sublist_append_left _ C)
@@ -1852,13 +1958,11 @@ theorem settled_dropped_nil {s : State} (h0 : templFrames s = []) {k : Nat}
       obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
       rw [← e]; exact Array.getElem_mem_toList hlt
     obtain ⟨w, hw⟩ := List.exists_mem_of_ne_nil _ hne
-    have : w ∈ templFrames s := by
+    have : stripF w ∈ templFrames s := by
       unfold templFrames
       refine List.mem_flatMap.mpr ⟨r, hmem, ?_⟩
-      unfold templFr
-      cases e : r.st with
-      | fresh => exact absurd e hS.1
-      | _ => exact hw
+      rw [templFr_of_ne hS.1]
+      exact List.mem_map_of_mem hw
     rw [h0] at this; cases this
 
 /-- In a program with no `multi` operation, a settled `multi` record is dropped. -/
@@ -2990,14 +3094,18 @@ def BgKeepG (T : State → State → Prop) (s s' : State) : Prop :=
   T s s'
 
 /-- The step keeps the templates of the `multi` continuations (stage MM). -/
-def TemplEq (s s' : State) : Prop := templFrames s' = templFrames s ∧ TemplBack s s'
+def TemplEq (s s' : State) : Prop := templRs s' = templRs s ∧ TemplBack s s'
+
+/-- With the same templates, the stripped templates are the same. -/
+theorem TemplEq.fr {s s' : State} (h : TemplEq s s') : templFrames s' = templFrames s := by
+  rw [templFrames_eq, templFrames_eq, h.1]
 
 theorem templEq_of_map {s s' : State}
-    (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) : TemplEq s s' :=
-  ⟨templFrames_eq_of_map h, .of_map h⟩
+    (h : s'.conts.toList.map templR = s.conts.toList.map templR) : TemplEq s s' :=
+  ⟨templRs_eq_of_map h, .of_map h⟩
 
 theorem templEq_of_conts {s s' : State} (h : s'.conts = s.conts) : TemplEq s s' :=
-  ⟨templFrames_of_conts h, .of_conts h⟩
+  ⟨templRs_of_conts h, .of_conts h⟩
 
 theorem TemplEq.refl (s : State) : TemplEq s s := templEq_of_conts rfl
 
@@ -3018,31 +3126,45 @@ theorem TemplsOk.congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     by rw [templFrames_of_conts hc]; exact h.2.2.1,
     h.2.2.2.keep (.of_conts hc) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (Nat.le_of_eq hn.symm)⟩
-  rw [templFrames_of_conts hc]; exact h.1.congr hh
+  rw [templRs_of_conts hc]; exact h.1.congr hh
+
+/-- The strip of a frame of a template is a frame of the stripped templates. -/
+theorem strip_mem_templFrames {s : State} {w : SFrame} (hw : w ∈ templRs s) :
+    stripF w ∈ templFrames s := by
+  rw [templFrames_eq]; exact List.mem_map_of_mem hw
 
 /-- A step with `BgKeep` keeps `TemplsOk`. -/
 theorem TemplsOk.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
   have e := hbg.2.2.2.2.2.2.1
-  refine ⟨?_, by rw [e]; exact h.2.1, by rw [e]; exact h.2.2.1,
+  have ef := TemplEq.fr hbg.2.2.2.2.2.2
+  refine ⟨?_, by rw [ef]; exact h.2.1, by rw [ef]; exact h.2.2.1,
     h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
       let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
       ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
   rw [e]
-  exact h.1.keep fun w hw l a hl => (hok w (List.mem_append_right _ hw)
-    (List.mem_append_right _ (e ▸ hw)) l a hl).1
+  exact h.1.keep fun w hw l a hl => (hok (stripF w)
+    (List.mem_append_right _ (strip_mem_templFrames hw))
+    (List.mem_append_right _ (strip_mem_templFrames (e ▸ hw))) l a
+    (by rw [cellOf_stripF]; exact hl)).1
 
 
 /-- The templates after the step are a sublist of the templates before it: the end of a
 clause drops a template (stage MM). -/
-def TemplSub (s s' : State) : Prop := (templFrames s').Sublist (templFrames s) ∧ TemplBack s s'
+def TemplSub (s s' : State) : Prop := (templRs s').Sublist (templRs s) ∧ TemplBack s s'
+
+/-- Under `TemplSub` the stripped templates are a sublist. -/
+theorem TemplSub.fr {s s' : State} (h : TemplSub s s') :
+    (templFrames s').Sublist (templFrames s) := by
+  rw [templFrames_eq, templFrames_eq]; exact h.1.map _
 
 /-- `BgKeepG` with `TemplSub`: the facts of the steps that do not resume a `multi`
 continuation (stage MM). -/
 def BgKeepS (s s' : State) : Prop := BgKeepG TemplSub s s'
 
-theorem ContsSameD.templS {s s' : State} (h : ContsSameD s s') : TemplSub s s' := ⟨h.templ, h.tback⟩
+theorem ContsSameD.templS {s s' : State} (h : ContsSameD s s') : TemplSub s s' :=
+  ⟨h.templSubR, h.tback⟩
 
 theorem BgKeep.toS {s s' : State} (h : BgKeep s s') : BgKeepS s s' :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
@@ -3052,9 +3174,12 @@ theorem BgKeep.toS {s s' : State} (h : BgKeep s s') : BgKeepS s s' :=
 theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : TemplsOk env tys B ann s)
     (hbg : BgKeepS s s') (hok : OthersKept s s') : TemplsOk env tys B ann s' := by
-  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2.1
-  refine ⟨(h.1.sub e).keep fun w hw l a hl => (hok w (List.mem_append_right _ (e.subset hw))
-      (List.mem_append_right _ hw) l a hl).1, ?_, fun hne => h.2.2.1 fun h0 => ?_,
+  have eR : (templRs s').Sublist (templRs s) := hbg.2.2.2.2.2.2.1
+  have e : (templFrames s').Sublist (templFrames s) := TemplSub.fr hbg.2.2.2.2.2.2
+  refine ⟨(h.1.sub eR).keep fun w hw l a hl => (hok (stripF w)
+      (List.mem_append_right _ (strip_mem_templFrames (eR.subset hw)))
+      (List.mem_append_right _ (strip_mem_templFrames hw)) l a
+      (by rw [cellOf_stripF]; exact hl)).1, ?_, fun hne => h.2.2.1 fun h0 => ?_,
     h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
       let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
       ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
@@ -3073,13 +3198,13 @@ theorem BgKeep.out {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
     (hbg : BgKeep s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' :=
   ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keep hbg hok,
-    .inl hbg.2.2.2.2.2.2.1, .of_eq hbg.2.2.2.2.2.2.1⟩
+    .inl (TemplEq.fr hbg.2.2.2.2.2.2), .of_eq (TemplEq.fr hbg.2.2.2.2.2.2)⟩
 
 /-- A step with `BgKeepS` gives `BgKeepG` with `TemplOut`. -/
 theorem BgKeepS.out {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (hT : TemplsOk env tys B ann s)
     (hbg : BgKeepS s s') (hok : OthersKept s s') : BgKeepG (TemplOut env tys B ann) s s' := by
-  have e : (templFrames s').Sublist (templFrames s) := hbg.2.2.2.2.2.2.1
+  have e : (templFrames s').Sublist (templFrames s) := TemplSub.fr hbg.2.2.2.2.2.2
   refine ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1, hbg.2.2.2.2.2.1, hT.keepS hbg hok,
     ?_, fun w hw => .inl (e.subset hw)⟩
   by_cases h0 : templFrames s = []
@@ -3126,9 +3251,10 @@ def OthersStep (s s' : State) : Prop :=
   OthersKept s s' ∧ CellsFrom s s' ∧ BgKeep s s' ∧ MarkFrom s s'
 
 theorem BgKeep.templ {s s' : State} (h : BgKeep s s') : templFrames s' = templFrames s :=
-  h.2.2.2.2.2.2.1
+  TemplEq.fr h.2.2.2.2.2.2
 
-theorem ContsSame.templEq {s s' : State} (h : ContsSame s s') : TemplEq s s' := ⟨h.templ, h.tback⟩
+theorem ContsSame.templEq {s s' : State} (h : ContsSame s s') : TemplEq s s' :=
+  ⟨by unfold templRs; simp only [List.flatMap_def, h.map _ fun _ _ hs => hs.frR], h.tback⟩
 
 theorem OthersStep.templ {s s' : State} (h : OthersStep s s') : templFrames s' = templFrames s :=
   h.2.2.1.templ
@@ -6388,18 +6514,18 @@ other tasks. -/
 theorem templFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
     (hst : r.st = .fresh) : templFrames (resumeState s k r) = templFrames s :=
   templFrames_eq_of_map (map_templFr_set _ _ _ fun x hx => by
-    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+    rw [hk] at hx; cases hx; unfold templFr; rw [hst]; rfl)
 
 theorem templEq_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
     (hst : r.st = .fresh) : TemplEq s (resumeState s k r) :=
-  templEq_of_map (map_templFr_set _ _ _ fun x hx => by
-    rw [hk] at hx; cases hx; unfold templFr; rw [hst])
+  templEq_of_map (map_templR_set _ _ _ fun x hx => by
+    rw [hk] at hx; cases hx; unfold templR; rw [hst])
 
 theorem taskFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
     (hst : r.st = .fresh) : taskFrames (resumeState s k r) = taskFrames s := by
   unfold resumeState
   rw [taskFrames_setFrames]
-  exact taskFrames_conts_set hk (by unfold templFr; rw [hst])
+  exact taskFrames_conts_set hk (by unfold templFr; rw [hst]; rfl)
 
 theorem run_resume_fresh (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hm : r.multi = false) :
@@ -6845,11 +6971,8 @@ theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [h1.1] at hm0; cases hm0
       · exact h2
       · refine absurd ?_ h2
-        have e := hnt r0 hr0
-        unfold templFr at e
-        cases e' : r0.st with
-        | fresh => exact absurd e' hs0
-        | _ => rw [e'] at e; exact e
+        have e := (templFr_nil_iff r0).mp (hnt r0 hr0)
+        rwa [templR_of_ne hs0] at e
     rcases e3 with e | ⟨-, e⟩
     · rw [e, hd]
     · exact e

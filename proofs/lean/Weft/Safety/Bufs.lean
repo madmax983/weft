@@ -865,11 +865,61 @@ def freshFr (r : ContRec) : List SFrame := match r.st with
   | .fresh => r.frames
   | _ => []
 
+/-- A stack frame with only the cells that it owns (stage MM-g): the cells of its lent
+locals are cells of a frame of the stack. -/
+def stripF : SFrame → SFrame
+  | .code f => .code { f with
+      cells := f.cells.mapIdx fun l o => if l ∈ f.lent then none else o, lent := [] }
+  | w => w
+
+/-- A cell of a frame with only its own cells is a cell that the frame owns. -/
+theorem cellOf_stripF (w : SFrame) (l : LocalId) : (stripF w).cellOf l = w.ownCell l := by
+  cases w with
+  | code f =>
+    simp only [stripF, SFrame.cellOf, SFrame.ownCell, Array.getElem?_mapIdx]
+    by_cases hl : l ∈ f.lent
+    · cases f.cells[l]? <;> simp [hl]
+    · cases f.cells[l]? <;> simp [hl]
+  | _ => rfl
+
+/-- A frame with no lent local is its own stripped frame. -/
+theorem stripF_of_nil {w : SFrame} (h : ∀ g, w = .code g → g.lent = []) : stripF w = w := by
+  cases w with
+  | code f =>
+    have e := h f rfl
+    cases f
+    simp only at e
+    subst e
+    simp only [stripF, List.not_mem_nil, ite_false, SFrame.code.injEq, Frame.mk.injEq, and_true]
+    exact ⟨trivial, trivial, trivial, Array.ext (by simp) (fun i _ _ => by simp)⟩
+  | _ => rfl
+
 /-- The frames of a continuation record that is not fresh (the template of a `multi`
-continuation, stage MM), or none. -/
+continuation, stage MM), or none. Only the cells that the frames own count: a lent cell
+of a template is a cell of the site frame on the stack (MM-g). -/
 def templFr (r : ContRec) : List SFrame := match r.st with
   | .fresh => []
+  | _ => r.frames.map stripF
+
+/-- The frames of the template of a record that is not fresh, with their lent cells
+(stage MM-g): the frames that a copy copies. -/
+def templR (r : ContRec) : List SFrame := match r.st with
+  | .fresh => []
   | _ => r.frames
+
+theorem templFr_eq (r : ContRec) : templFr r = (templR r).map stripF := by
+  unfold templFr templR; cases r.st <;> rfl
+
+theorem templFr_nil_iff (r : ContRec) : templFr r = [] ↔ templR r = [] := by
+  rw [templFr_eq]; exact List.map_eq_nil_iff
+
+theorem templR_of_ne {r : ContRec} (h : r.st ≠ .fresh) : templR r = r.frames := by
+  unfold templR; cases e : r.st with
+  | fresh => exact absurd e h
+  | _ => rfl
+
+theorem templFr_of_ne {r : ContRec} (h : r.st ≠ .fresh) : templFr r = r.frames.map stripF := by
+  rw [templFr_eq, templR_of_ne h]
 
 /-- A continuation record that is not fresh (stage MM): a `once` record holds no frames,
 and a `multi` record is dropped or holds its template. -/
@@ -912,6 +962,25 @@ def templFrames (s : State) : List SFrame := s.conts.toList.flatMap templFr
 theorem templFrames_of_conts {s s' : State} (h : s'.conts = s.conts) :
     templFrames s' = templFrames s := by
   unfold templFrames; rw [h]
+
+/-- The frames of the templates with their lent cells (stage MM-g): the frames that a copy
+or a drop reads. -/
+def templRs (s : State) : List SFrame := s.conts.toList.flatMap templR
+
+theorem templRs_of_conts {s s' : State} (h : s'.conts = s.conts) : templRs s' = templRs s := by
+  unfold templRs; rw [h]
+
+theorem templFrames_eq (s : State) : templFrames s = (templRs s).map stripF := by
+  unfold templFrames templRs
+  rw [List.map_flatMap]
+  congr 1; funext r; exact templFr_eq r
+
+theorem templRs_nil {s : State} (h : templFrames s = []) : templRs s = [] := by
+  rw [templFrames_eq] at h; exact List.map_eq_nil_iff.mp h
+
+theorem mem_templFrames_iff {s : State} {w : SFrame} :
+    w ∈ templFrames s ↔ ∃ w0 ∈ templRs s, stripF w0 = w := by
+  rw [templFrames_eq]; exact List.mem_map
 
 theorem contFrames_of_conts {s s' : State} (h : s'.conts = s.conts) :
     contFrames s' = contFrames s := by
@@ -1004,6 +1073,26 @@ theorem map_templFr_set (c : Array ContRec) (k : Nat) (r' : ContRec)
       exact h _ (Array.getElem?_eq_getElem hj)
     · rw [Array.getElem_setIfInBounds_ne hj (Ne.symm ej)]
 
+/-- A change of one continuation record that keeps its template with the lent cells keeps
+those templates. -/
+theorem map_templR_set (c : Array ContRec) (k : Nat) (r' : ContRec)
+    (h : ∀ x, c[k]? = some x → templR r' = templR x) :
+    (c.set! k r').toList.map templR = c.toList.map templR := by
+  apply List.ext_getElem
+  · simp
+  · intro j h1 h2
+    simp only [List.getElem_map, Array.getElem_toList, Array.set!_eq_setIfInBounds]
+    have hj : j < c.size := by simpa using h2
+    by_cases ej : j = k
+    · subst ej
+      rw [Array.getElem_setIfInBounds_self]
+      exact h _ (Array.getElem?_eq_getElem hj)
+    · rw [Array.getElem_setIfInBounds_ne hj (Ne.symm ej)]
+
+theorem templRs_eq_of_map {s s' : State}
+    (h : s'.conts.toList.map templR = s.conts.toList.map templR) : templRs s' = templRs s := by
+  unfold templRs; simp only [List.flatMap_def, h]
+
 theorem templFrames_eq_of_map {s s' : State}
     (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) :
     templFrames s' = templFrames s := by
@@ -1012,11 +1101,11 @@ theorem templFrames_eq_of_map {s s' : State}
 /-- Each template of `s'` is the template of the same record in `s` (stage MM, MM-e4b):
 a step that does not resume a fresh `multi` continuation makes no new template. -/
 def TemplBack (s s' : State) : Prop :=
-  ∀ (k : Nat) (r' : ContRec), s'.conts[k]? = some r' → templFr r' ≠ [] →
-    ∃ r, s.conts[k]? = some r ∧ templFr r = templFr r'
+  ∀ (k : Nat) (r' : ContRec), s'.conts[k]? = some r' → templR r' ≠ [] →
+    ∃ r, s.conts[k]? = some r ∧ templR r = templR r'
 
 theorem TemplBack.of_map {s s' : State}
-    (h : s'.conts.toList.map templFr = s.conts.toList.map templFr) : TemplBack s s' := by
+    (h : s'.conts.toList.map templR = s.conts.toList.map templR) : TemplBack s s' := by
   intro k r' hk _
   have hlt : k < s'.conts.size := (Array.getElem?_eq_some_iff.mp hk).1
   have hsz : s'.conts.size = s.conts.size := by
@@ -1042,7 +1131,7 @@ theorem TemplBack.trans {s s' s'' : State} (h1 : TemplBack s s') (h2 : TemplBack
 
 /-- A push of a record with no template keeps `TemplBack`. -/
 theorem TemplBack.push {s s' : State} {rec : ContRec} (h : s'.conts = s.conts.push rec)
-    (hr : templFr rec = []) : TemplBack s s' := by
+    (hr : templR rec = []) : TemplBack s s' := by
   intro k r' hk hne
   rw [h, Array.getElem?_push] at hk
   split at hk
@@ -1161,6 +1250,17 @@ theorem ContSame.fr {r r' : ContRec} (h : ContSame r r') : freshFr r' = freshFr 
     | fresh => exact absurd h hn
     | _ => exact ⟨rfl, rfl⟩
 
+/-- `ContSame` keeps the template of a record with its lent cells. -/
+theorem ContSame.frR {r r' : ContRec} (h : ContSame r r') : templR r' = templR r := by
+  obtain ⟨e1, -, e3⟩ := h
+  unfold templR
+  rcases e3 with e | ⟨hn, e⟩
+  · rw [e, e1]
+  · rw [e, e1]
+    cases h : r.st with
+    | fresh => exact absurd h hn
+    | _ => rfl
+
 theorem ContsSame.map {s s' : State} (h : ContsSame s s') (F : ContRec → List SFrame)
     (hF : ∀ r r', ContSame r r' → F r' = F r) :
     s'.conts.toList.map F = s.conts.toList.map F := by
@@ -1185,7 +1285,7 @@ theorem ContsSame.templ {s s' : State} (h : ContsSame s s') : templFrames s' = t
   simp only [List.flatMap_def, h.map _ fun _ _ hs => hs.fr.2]
 
 theorem ContsSame.tback {s s' : State} (h : ContsSame s s') : TemplBack s s' :=
-  .of_map (h.map _ fun _ _ hs => hs.fr.2)
+  .of_map (h.map _ fun _ _ hs => hs.frR)
 
 /-- States with the same continuations and other tasks up to `ContsSame` have the same
 parked frames. -/
@@ -1221,12 +1321,19 @@ theorem ContSameD.fr {r r' : ContRec} (h : ContSameD r r') : freshFr r' = freshF
   rcases h with h | ⟨hn, hd, -, hf⟩
   · obtain ⟨e1, e2⟩ := h.fr
     exact ⟨e1, e2 ▸ List.Sublist.refl _⟩
-  · have e : templFr r' = [] := by unfold templFr; rw [hd, hf]
+  · have e : templFr r' = [] := by unfold templFr; rw [hd, hf]; rfl
     refine ⟨?_, e ▸ List.nil_sublist _⟩
     unfold freshFr; rw [hd]
     cases h : r.st with
     | fresh => exact absurd h hn
     | _ => rfl
+
+/-- `ContSameD` keeps the template of a record with its lent cells, or drops it. -/
+theorem ContSameD.frR {r r' : ContRec} (h : ContSameD r r') : (templR r').Sublist (templR r) := by
+  rcases h with h | ⟨-, hd, -, hf⟩
+  · rw [h.frR]; exact List.Sublist.refl _
+  · have e : templR r' = [] := by unfold templR; rw [hd, hf]
+    rw [e]; exact List.nil_sublist _
 
 /-- The flatten of a list of lists that are sublists of the lists of another list of the
 same length is a sublist of its flatten. -/
@@ -1269,6 +1376,16 @@ theorem ContsSameD.templ {s s' : State} (h : ContsSameD s s') :
   simp only [List.getElem_map, Array.getElem_toList]
   exact (h.get k (by simpa using h1) (by simpa using h2)).fr.2
 
+/-- Under `ContsSameD` the templates of `s'` with their lent cells are a sublist of those
+of `s`. -/
+theorem ContsSameD.templSubR {s s' : State} (h : ContsSameD s s') :
+    (templRs s').Sublist (templRs s) := by
+  unfold templRs
+  simp only [List.flatMap_def]
+  refine flatten_sublist_of_get _ _ (by simpa using h.1) fun k h1 h2 => ?_
+  simp only [List.getElem_map, Array.getElem_toList]
+  exact (h.get k (by simpa using h1) (by simpa using h2)).frR
+
 /-- Under `ContsSameD` each template of `s'` is the template of the same record in `s`. -/
 theorem ContsSameD.tback {s s' : State} (h : ContsSameD s s') : TemplBack s s' := by
   intro k r' hk hne
@@ -1278,8 +1395,8 @@ theorem ContsSameD.tback {s s' : State} (h : ContsSameD s s') : TemplBack s s' :
   rw [Array.getElem?_eq_getElem hlt] at hk; cases hk
   refine ⟨s.conts[k], Array.getElem?_eq_getElem hlt2, ?_⟩
   rcases hg with hg | ⟨-, hd, -, hf⟩
-  · exact hg.fr.2.symm
-  · exact absurd (by unfold templFr; rw [hd, hf]) hne
+  · exact hg.frR.symm
+  · exact absurd (by unfold templR; rw [hd, hf]) hne
 
 /-- Under `ContsSameD` each frame of the other tasks or of a template of `s'` is such a
 frame of `s`. -/

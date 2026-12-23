@@ -1366,9 +1366,10 @@ theorem dropT_cells {env : Env} {s t : State} {W : List SFrame} {k : Nat} {r : C
     by_cases hm : x ∈ dropCells env r.frames
     · exact hm
     · exact absurd (hd.out x hm) hx
-  obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells hxS
-  have hw0T : w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hk hst hw0)
-  refine ⟨⟨w0, hw0T, l0, hl0⟩, fun w hw l => (h.ot w0 hw0T l0 x hl0).2 w hw l,
+  obtain ⟨w0, hw0, l0, hl0⟩ := mem_dropCells_own (hF.rec_of hk hst).1 hxS
+  have hw0T : stripF w0 ∈ taskFrames s := List.mem_append_right _ (mem_templFrames_of hk hst hw0)
+  have hl0' : (stripF w0).cellOf l0 = some x := by rw [cellOf_stripF]; exact hl0
+  refine ⟨⟨stripF w0, hw0T, l0, hl0'⟩, fun w hw l => (h.ot _ hw0T l0 x hl0').2 w hw l,
     dropT_notLeft hF hk hst (templFr_dropRec r) hw0 hl0⟩
 
 
