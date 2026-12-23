@@ -199,7 +199,10 @@ inductive Timer where
 
 /-- A simulation (`SimState`). -/
 structure SimSt where
+  /-- The time of the machine when the simulation started. -/
   start : Nat
+  /-- The time that `sim.clock.advance` added to the clock of the simulation. -/
+  skew : Nat := 0
   sched : UInt64
   rand : UInt64
   queues : Array (List Nat)
@@ -239,10 +242,16 @@ structure State where
   /-- The timers, by time and number. -/
   timers : List ((Nat × Nat) × Timer) := []
   timerSeq : Nat := 0
+  /-- The simulation whose clock each `with_timeout` block uses, by the id of the block:
+  `none` is the clock of the run (`TimerRec::sim`). -/
+  timeoutSims : List (Nat × Option Nat) := []
   /-- The `with_timeout` blocks whose deadline passed. -/
   expired : List Nat := []
-  /-- The virtual time in milliseconds. -/
+  /-- The virtual time of the machine in milliseconds. -/
   now : Nat := 0
+  /-- The time that `sim.clock.advance` outside a simulation added to the clock of the
+  run. -/
+  skew : Nat := 0
   sched : UInt64 := 0
   rand : UInt64 := 0
   sims : Array SimSt := #[]
@@ -1350,6 +1359,10 @@ def simOf (t : Nat) : M (Option Nat) := do
   | some s => return some s
   | none => return ((← get).tasks[t]?).bind (·.sim)
 
+/-- The simulation that the running task is in. -/
+def curSim (s : State) : Option Nat :=
+  (simIn s.frames).orElse fun _ => (s.tasks[s.cur]?).bind (·.sim)
+
 /-- Puts ready task `t` in the run queue of its worker (`enqueue`). -/
 def enqueue (t : Nat) : M Unit := do
   let task ← taskOf t
@@ -1474,7 +1487,7 @@ def addTimer (at_ : Nat) (tm : Timer) : M Unit := do
   let after := ts.filter fun (k, _) => !(k.1 < at_ || (k.1 == at_ && k.2 < n))
   modify fun s => { s with timerSeq := n, timers := before ++ [(key, tm)] ++ after }
 
-/-- Fires each timer that is due (`fire_timers`). -/
+/-- Fires each timer that is due (`advance_to_next_timer`). -/
 def fireTimers : M Unit := do
   for _ in [0:(← get).timers.length + 1] do
     match (← get).timers with
@@ -1503,6 +1516,34 @@ def advanceToNextTimer : M Bool := do
     if at_ > (← get).now then modify fun s => { s with now := at_ }
     fireTimers
     return true
+
+/-- The simulation whose clock timer `tm` uses. A task that sleeps keeps its frames, so
+its simulation is the one that it had when it went to sleep. -/
+def timerSim : Timer → M (Option Nat)
+  | .wake t _ _ => simOf t
+  | .timeout _ id => return ((← get).timeoutSims.lookup id).getD none
+
+/-- `sim.clock.advance`: moves only the clock of simulation `sim`, or of the run
+(`advance_clock`). The time of the machine stays, so each timer of this clock comes `ms`
+closer, and the timers of the other clocks do not change. -/
+def advanceClock (sim : Option Nat) (ms : Nat) : M Unit := do
+  match sim with
+  | some si => modify fun s => { s with sims := s.sims.modify si fun sm =>
+      { sm with skew := sm.skew + ms } }
+  | none => modify fun s => { s with skew := s.skew + ms }
+  let now := (← get).now
+  let mut due := []
+  let mut kept := []
+  let mut later := []
+  for ((at_, n), tm) in (← get).timers do
+    if (← timerSim tm) != sim then kept := kept ++ [((at_, n), tm)]
+    else if at_ ≤ now + ms then due := due ++ [((at_, n), tm)]
+    else later := later ++ [((at_ - ms, n), tm)]
+  -- The timers that are due fire first: each of them comes before the others.
+  modify fun s => { s with timers := due.map fun ((_, n), tm) => ((0, n), tm) }
+  fireTimers
+  let rest := (kept ++ later).mergeSort fun a b => a.1.1 < b.1.1 || (a.1.1 == b.1.1 && a.1.2 ≤ b.1.2)
+  modify fun s => { s with timers := rest }
 
 /-! ## Interrupts -/
 
@@ -1762,8 +1803,11 @@ def rootOp (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) : M Unit 
     abortTask (.failed msg)
   | "Clock", "now" =>
     let sims := (← get).sims
-    let start := (sim.bind fun si => sims[si]?.map (·.start)).getD 0
-    deliver env (.dur ((← get).now - start))
+    let s ← get
+    let t := match sim.bind fun si => sims[si]? with
+      | some sm => s.now - sm.start + sm.skew
+      | none => s.now + s.skew
+    deliver env (.dur t)
   | "Clock", "sleep" =>
     let ms ← match args with
       | a :: _ => durArg a
@@ -1869,6 +1913,7 @@ def copyTimeout (old new : Nat) : M Unit := do
     | .timeout task x => if x == old then some (k.1, task) else none
     | _ => none
   if let some (at_, task) := deadline then addTimer at_ (.timeout task new)
+  modify fun s => { s with timeoutSims := (new, (s.timeoutSims.lookup old).getD none) :: s.timeoutSims }
   if (← get).expired.contains old then
     modify fun s => { s with expired := s.expired ++ [new] }
 
@@ -2132,7 +2177,8 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
     | "with_timeout", [dv, body] =>
       let ms ← durArg dv
       let id := (← get).nextId
-      modify fun s => { s with nextId := s.nextId + 1 }
+      modify fun s => { s with nextId := s.nextId + 1
+                               timeoutSims := (s.nextId, curSim s) :: s.timeoutSims }
       addTimer ((← get).now + ms) (.timeout (← get).cur id)
       await dest next
       push (.timeout id henv)
@@ -2163,13 +2209,16 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
         let op := ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "sleep"))).getD 0
         perform env e op [dv] henv
       | none => sleepFor (← durArg dv)
-    | "sim.clock.advance", [dv] =>
+    -- The IR names a native function by the last part of its path: `advance` is
+    -- `sim.clock.advance`, `partition` and `heal` are functions of `sim.net`.
+    | "advance", [dv] =>
+      if env.externs.any (·.f == f) then unsupported s!"a user function `{d.name}`"
       let ms ← durArg dv
-      modify fun s => { s with now := s.now + ms }
-      fireTimers
+      advanceClock (curSim (← get)) ms
       await dest next
       deliver env .unit
-    | "sim.net.partition", _ | "sim.net.heal", _ =>
+    | "partition", _ | "heal", _ =>
+      if env.externs.any (·.f == f) then unsupported s!"a user function `{d.name}`"
       for a in args do dropVal a
       await dest next
       deliver env .unit

@@ -494,6 +494,7 @@ impl super::Machine<'_, '_> {
     pub(crate) fn enter_sim(&mut self, seed: u64, workers: usize) -> SimId {
         self.sims.push(super::SimState {
             start: self.now,
+            skew: 0,
             partition: None,
             rand: crate::rng::Rng::new(seed ^ super::RAND_SALT),
             ready: super::ReadyTasks::new(seed, workers),
@@ -1547,8 +1548,7 @@ impl super::Machine<'_, '_> {
                 }))
             }
             ("Clock", "now") => {
-                let start = sim.and_then(|s| self.sims.get(s)).map_or(0, |s| s.start);
-                let now = self.now.saturating_sub(start);
+                let now = self.clock(sim);
                 self.deliver(Value::Dur(now))
             }
             ("Clock", "sleep") => {
@@ -1578,9 +1578,8 @@ impl super::Machine<'_, '_> {
         }
         let task = self.cur;
         let seq = self.wait_seq();
-        let at = self.now.saturating_add(d);
         self.add_timer(
-            at,
+            d,
             Timer::Wake {
                 task,
                 seq,
