@@ -39,7 +39,7 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hl)] at hj; simp at hj
   | succ n ih =>
     intro ws hl b H hc e id j hm hj
-    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
+    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe, -⟩ |
       ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩ | ⟨si, so, rfl, -, hHe, -, -⟩⟩ |
       ⟨W, ab, af, p, k, rest, rfl, hB, -⟩
     rotate_right

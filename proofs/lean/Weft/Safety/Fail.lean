@@ -78,7 +78,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hm0.waits⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
-  | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc⟩, hac, w, hw => by
+  | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc, _⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · obtain ⟨r, hr, -⟩ := hcd
       exact .inr (.inr (.inl ⟨k, r, rfl, hr⟩))

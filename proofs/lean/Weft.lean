@@ -68,6 +68,7 @@ import Weft.Safety.EntryMove
 import Weft.Safety.Handle
 import Weft.Safety.Clause
 import Weft.Safety.Stack
+import Weft.Safety.MultiChain
 import Weft.Safety.Switch
 import Weft.Safety.Perform
 import Weft.Safety.Sleep

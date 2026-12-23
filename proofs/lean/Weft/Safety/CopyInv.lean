@@ -159,4 +159,31 @@ theorem cp_inj {H : Nat} {xs : List Addr} (hnd : xs.Nodup) {x y : Addr} (hx : x 
     exact absurd hx (Nat.not_lt.mpr (e' ▸ Nat.le_add_right H j'))
   · rw [ex, ey] at e; exact e
 
+/-- Body `bb` is not the handled body or a clause body of a handler (stage MM). -/
+def NotHB (env : Env) (bb : BodyId) : Prop :=
+  ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
+    hd.handled ≠ bb ∧ ∀ op, (op, bb) ∉ hd.clauses.toList
+
+/-- A terminator of a body of the flat set `S` (stage MM): no `handle`, `scope` or
+`resume`, and a call is a direct call of a function with a body in `S`. That body is
+not the body of a handler. -/
+def FlatTerm (env : Env) (S : List BodyId) : TermKind → Prop
+  | .Handle .. => False
+  | .Scope .. => False
+  | .Resume .. => False
+  | .Call (.Fn fn _) .. =>
+    ∃ d bb, env.prog.fns[fn]? = some d ∧ d.body = some bb ∧ bb ∈ S ∧ NotHB env bb
+  | .Call (.Value _) .. => False
+  | _ => True
+
+/-- Body `b` is in the flat set `S` (stage MM): its locals are flat, each local has a
+flat kind and is not an environment local, and its terminators are flat. -/
+def FlatOk (env : Env) (tys : Tys) (S : List BodyId) (b : BodyId) : Prop :=
+  ∃ bd, env.prog.bodies[b]? = some bd ∧ FlatBody tys bd ∧
+    (∀ l, l < bd.locals.size → (kindOf tys bd l).isSome) ∧ (∀ l, isEnvL bd l = false) ∧
+    ∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind
+
+/-- Each body of `S` is flat in `S` (stage MM). -/
+def FlatClosed (env : Env) (tys : Tys) (S : List BodyId) : Prop := ∀ b ∈ S, FlatOk env tys S b
+
 end Weft.Safety
