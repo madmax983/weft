@@ -1959,7 +1959,7 @@ that postcondition.
 | rh3 | B1rc: `cell_call` accepts a shared argument that is a reference to the handle (exec only). | no | `weft-verified ir_rc.rs` |
 | rh4 | B1rc: a move of a borrowed handle is in B1rc at each node that is not a `Call` (`spec_cell_call`; spec only). | no | `weft-verified ir_rc.rs`, `rc_link.rs` |
 | ru1 | Track P `rups`: `v_handle_ok` does not need a quiet body for a clause with `rups` (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Handle`) |
-| ru2 | Track P `rups`: `v_quiet_body` lets a successor of a perform be any node (spec only). | yes | `eff_link.rs` (`lemma_quiet_body`) |
+| ru2 | Track P `rups`: `v_quiet_body` lets a successor of a perform be any node (spec only). | no | `weft-verified eff_embed.rs` (the exact postcondition of `quiet_body`), `eff_link.rs` (`lemma_quiet_body`) |
 | ru3 | Track P `rups`: the `Resume` rule of `v_instr_ok` does not need the indexes of `rups` in the environment (spec only). | yes | `eff_link.rs` (`lemma_instr`, `Resume`) |
 | ru4 | Track P `rups`: at a `resume`, `spec_abort_point` counts the whole environment, not only the effects that the `resume` passes up (spec and exec). | yes | `eff_refine_link.rs` (W0602) |
 | ru5 | Track P `rups`: at a `resume`, `spec_copy_point` counts the whole environment (spec and exec). | yes | `affine_link.rs` (`lemma_no_live_copy`) |
