@@ -13,7 +13,7 @@
 //! time").
 //!
 //! The row of an `extern fn` is a claim that nothing can check. So a
-//! dependency that declares one needs the grant `foreign` too ([`FOREIGN`]).
+//! dependency that declares one needs the grant `foreign` too.
 
 use std::collections::BTreeSet;
 use std::fs;
