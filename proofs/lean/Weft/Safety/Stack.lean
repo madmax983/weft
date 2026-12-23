@@ -7299,6 +7299,140 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [e, h3flow]; exact .inl _hcm1.2.1
     · exact .inr e
 
+/-- The facts of a step that gives a value to the parked frame `f0` on top of the frames
+`W` (stage MM): the step changes only one cell of `f0`, the records stay the same, and
+`f0` goes on at its next block. -/
+def DelivOut (f0 : Frame) (W : List SFrame) (s3 s4 : State) : Prop :=
+  CalmP s3 s4 ∧ s4.kept = s3.kept ∧ s4.capture = s3.capture ∧ s4.lins = s3.lins ∧
+    s4.heap.size = s3.heap.size ∧
+    (∃ f0' : Frame, s4.frames = .code f0' :: W ∧ f0'.cells = f0.cells) ∧
+    ∃ (l0 : LocalId) (b : Addr), f0.cells[l0]? = some (some b) ∧
+      ∀ x, x ≠ b → s4.heap[x]? = s3.heap[x]?
+
+/-- The value of a `resume` goes to the parked frame `f0` on top of the stack (stage MM,
+the end of `stack_resume` for any stack): the stack gets `StackInv0`. -/
+theorem deliver_parked (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s3 : State)
+    (f0 : Frame) (W W0 : List SFrame) (vk : VTy) (v : Val) (back : Nat)
+    (h3fr : s3.frames = .code f0 :: W) (hpk3 : Parked env tys B ann s3 f0 W0 vk)
+    (hmem3 : ∀ w ∈ W0, w ∈ W) (hhd : W.head? = W0.head?)
+    (hch3 : Chain env tys B ann s3 f0.body f0.henv W)
+    (hd3 : List.Pairwise Disj s3.frames) (hown3 : OwnInv s3)
+    (hks3 : s3.kept.size ≤ s3.heap.size) (hvv : ValOk vk v)
+    (hid0 : ∀ p ∈ f0.henv, p.2 < s3.nextId) (hNF3 : NoFresh s3) (htys : env.tys = tys) :
+    Safe (deliver env v >>= fun _ => lateTimeoutFrom back >>= fun _ => pure ()) s3 fun _ s' =>
+      ∃ s4, ((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ PreMoveS env tys s4 ∧
+        DelivOut f0 W s3 s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
+  obtain ⟨hvw0, hB0, hwo0, htk0, bd0, blk0, c00, i00, cap, op, args, l0, n0, u0, hb0, hblk0, hc00, hi00,
+    hcl00, hst0, hterm0, hpend0, hch0, hkl0, hinv0⟩ := hpk3
+  have hfrag0 := (frag_unique hP f0.body bd0 hB0 hb0).1
+  have hrg := (frag_unique hP f0.body bd0 hB0 hb0).2
+  have hltg : f0.block < bd0.blocks.size := lt_of_getElem? hblk0
+  have hbeg : bd0.blocks[f0.block] = blk0 := by
+    rw [Array.getElem?_eq_getElem hltg] at hblk0; exact Option.some.inj hblk0
+  obtain ⟨hug, hul, hn1, hn2, hedge⟩ :=
+    perform_facts (cap := cap) (op := op) (args := args) (l := l0) (n := n0) (u := u0)
+  rw [← hterm0] at hug hul hn1 hn2 hedge
+  obtain ⟨-, hops, -, hsucc⟩ := (hbeg ▸ hfrag0.cells.2.2 f0.block hltg) c00 hc00
+  rw [blockOpsE, opsOk_append, run_envOps, ← stmtsOps_all] at hops
+  have hcl : (c00.run (stmtsOps bd0 blk0 blk0.stmts.size)).has l0 = true := by
+    simp only [Bool.and_eq_true] at hops
+    exact opsOk_uses bd0 _ _ (fun op ho => hug op (List.mem_filter.mp ho).1) hops.2 l0
+      (mem_envOps hul (hfrag0.pdests _ _ hblk0 _ _ _ _ _ _ hterm0))
+  have h3tl : ∀ w ∈ W0, w ∈ s3.frames.tail := by
+    intro w hw; rw [h3fr]; exact hmem3 w hw
+  have h1 := inv_keepT (s' := s3) hinv0 ⟨_, h3fr⟩ (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) hks3
+    (fun a ⟨w, hw, y, hy⟩ => ⟨w, h3tl w hw, y, hy⟩) (fun _ _ _ _ _ => keeps_of_eq rfl) hown3
+    (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _)
+  obtain ⟨b, hbc⟩ := h1.cell l0 hcl
+  obtain ⟨-, old, ho, hcv⟩ := h1.live l0 b hbc
+  have hB : bufsAt s3.heap b = [] :=
+    bufsAt_some ho (flat_tree _ (hcv.flat (vecOf_of_kind hkl0) (ownOf_of_kind hkl0)
+      (fnOf_of_kind hkl0) (tskOf_of_kind hkl0)))
+  have hdrop : dropBufs s3.heap s3 b = s3 := by simp [dropBufs, dropAt_nil hB]
+  rw [h3fr] at hd3
+  have hdf0 := (List.pairwise_cons.mp hd3).1
+  -- The parked frame at its next block.
+  obtain ⟨t, ht, hsub⟩ := hsucc n0 hn1
+  obtain ⟨-, -, hisucc⟩ := (hbeg ▸ hfrag0.init.2.2 f0.block hltg) i00 hi00
+  obtain ⟨t', ht', -, hsub'⟩ := hisucc n0 hn1
+  have hnl : n0 < bd0.blocks.size := hfrag0.cells.1 ▸ lt_of_getElem? ht
+  have hncl : bd0.blocks[n0].cleanup = false := by
+    obtain ⟨b', hb', hc'⟩ := (hfrag0.blocks f0.block blk0 c00 i00 hblk0 hc00 hi00 hcl00).2.2 n0
+      hn2
+    rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub
+  rw [Body.initBlockOps, run_append, ← stmtsInit_all, hedge] at hsub'
+  have hlsz : l0 < ((i00.run (stmtsInit blk0 blk0.stmts.size)).run
+      (blk0.term.kind.initOps bd0.ret)).size := by
+    rw [← h1.fsz]; exact lt_of_getElem? hbc
+  have h2 := store_inv h1 l0 b hbc vk hkl0 v hvv hlsz
+  -- The value goes to the parked frame.
+  refine safe_bind _ _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
+    (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
+  rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
+  rw [hdrop] at hheap
+  obtain ⟨xs, hxs⟩ := htop
+  rw [hxs] at htl; simp only [List.tail_cons] at htl; rw [htl] at hxs
+  -- After the value goes to the frame, an expired timeout can fire (U5b.2a).
+  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutFromF _ s4) ?_
+  intro _ s5 h5
+  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2) (fun h => h.2)⟩
+  have h3 := inv_move (s' := s4)
+    (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
+    h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)
+    hli hcm.conts rfl
+  have htc := hfrag0.tedges f0.block blk0 c00 hblk0 hc00 n0 hn1 t ht
+  rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at htc
+  have h4 := inv_sub h3 hsub hsub' (hfrag0.closed n0 t' ht') htc
+  -- A cell of a frame below the parked frame keeps its value.
+  have hkx : ∀ w ∈ W, ∀ (y : LocalId) (x : Addr), w.cellOf y = some x →
+      Keeps s3 s4 x ∧ s4.kept.getD x false = s3.kept.getD x false := by
+    intro w hw y x hx
+    have hxb : b ≠ x := fun e => hdf0 w hw l0 y x
+      (ownCell_code (h1.notLent (hfrag0.udests _ _ hblk0 _ (by rw [hterm0]; rfl))) (e ▸ hbc)) hx
+    refine ⟨keeps_of_eq ?_, by rw [hkept]⟩
+    rw [hheap, storeCell_heap]
+    simp [hxb]
+  have hkc4 : ∀ a : Addr, s3.capture.getD a false = true →
+      Keeps s3 s4 a ∧ s4.capture.getD a false = true := by
+    intro a ha
+    have hcb : IsCell s3 b := .inl ⟨.code f0, by rw [h3fr]; exact List.mem_cons_self ..,
+      l0, (cellOf_code f0 l0 b).mpr hbc⟩
+    have hxb : b ≠ a := fun e => by rw [← e, hown3.capC b hcb] at ha; cases ha
+    refine ⟨keeps_of_eq ?_, by rw [hcapt]; exact ha⟩
+    rw [hheap, storeCell_heap]
+    simp [hxb]
+  have hne0 : n0 ≠ bd0.entry := fun e => hfrag0.entry _ _ hblk0 (by
+    show bd0.entry ∈ blk0.term.kind.succs
+    rw [← e]; exact hn1)
+  have hbs : b < s3.heap.size := addr_lt h1 hbc
+  refine ⟨⟨⟨{ f0 with pending := none, chain := false, block := n0, stmt := 0 },
+    W, bd0, hxs, hB0, hb0,
+    ⟨hb0, hrg, ⟨bd0.blocks[n0], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
+      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_, ?_, ?_, hwo0,
+      topKont_head (topKont_ret htk0 hb0 hblk0 (by rw [hterm0]; rfl) (by simp [pendNext, hpend0])
+        rfl rfl rfl fun y x hy hx => by
+          have hxb : x ≠ b := fun e => hy (h1.distinct y l0 x hx (e ▸ hbc))
+          rw [hheap, storeCell_heap]
+          simp [Ne.symm hxb]) ?_⟩,
+      hNF3.keep hcm.conts⟩, preMoveS_top hxs hb0 (.inl hne0),
+      hcm, hkept, hcapt, hli, by rw [hheap]; simp [storeCell], ⟨_, hxs, rfl⟩, l0, b, hbc,
+      fun x hx => by rw [hheap, storeCell_heap]; simp [Ne.symm hx]⟩
+  · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
+    exact h4
+  · exact chain_keep _ f0.body f0.henv hch3 hkx hkc4 h4.ksz h4.own
+      (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw))
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) (Nat.le_of_eq hcm.conts.size.symm) hcm.2.2.2
+      (fun _ _ h => h.keep hcm.conts)
+  · rw [hxs]
+    exact List.pairwise_cons.mpr ⟨fun w hw => hdf0 w hw, (List.pairwise_cons.mp hd3).2⟩
+  · exact views_keep (viewsOk_mono (hvw0 bd0 hb0) hmem3) rfl (fun x a hx => .inl ⟨x, hx⟩)
+      (fun w hw y a hy => (hkx w hw y a hy).1) hkc4
+  · exact .inl hne0
+  · exact fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) hcm.2.2.2
+  · exact hhd
+
 /-- The top frame is at the end of a block whose terminator calls `sleep` (`SleepCall`,
 M10 part 1). -/
 def AtSleep (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : State) : Prop :=
