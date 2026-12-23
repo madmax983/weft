@@ -102,6 +102,8 @@ pub struct FactRows {
     pub mutates_at: Vec<(usize, usize)>,
     /// `performs_at(P, Cap)`.
     pub performs_at: Vec<(usize, usize)>,
+    /// `performs_once_at(P, Cap)`.
+    pub performs_once_at: Vec<(usize, usize)>,
     /// `footprint(Cap, M)`.
     pub footprint: Vec<(usize, usize)>,
     /// `rebound_at(V, P)`.
@@ -494,6 +496,7 @@ pub open spec fn spec_flow_of(r: FactRows, f: FlowFacts) -> bool {
     &&& f.multi_at@.len() == r.nodes
     &&& forall|i: int| #[trigger] crate::flows::spec_flag(f.multi_at@, i) == spec_item(r.multi_at@, i)
     &&& f.performs_at@ == r.performs_at@
+    &&& f.performs_once_at@ == r.performs_once_at@
     &&& f.resumes_at@ == r.resumes_at@
     &&& forall|i: int| #[trigger] crate::flows::spec_flag(f.clause_multi@, i) == spec_item(r.clause_multi@, i)
     &&& forall|i: int| #[trigger] crate::flows::spec_flag(f.body_multi@, i) == spec_item(r.body_multi@, i)
@@ -576,6 +579,7 @@ pub fn flow_facts(r: &FactRows) -> (res: Option<FlowFacts>)
                 may_abort,
                 multi_at,
                 performs_at: copy_of(&r.performs_at),
+                performs_once_at: copy_of(&r.performs_once_at),
                 resumes_at: copy_of(&r.resumes_at),
                 clause_multi,
                 body_multi,

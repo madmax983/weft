@@ -234,6 +234,7 @@ pub fn ex_rows(edge: bool) -> (r: FactRows)
         points_into,
         mutates_at: Vec::new(),
         performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
         footprint: Vec::new(),
         rebound_at: Vec::new(),
         uses,
