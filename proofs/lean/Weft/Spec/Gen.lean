@@ -11,316 +11,316 @@ namespace Weft.Spec.Gen
 
 open Weft.Spec
 
-/-- Line 127: `alias(P, P) :- place(P).` -/
+/-- Line 129: `alias(P, P) :- place(P).` -/
 def r0 : Rule := ⟨⟨"alias", [.var "P", .var "P"]⟩, [.pos ⟨"place", [.var "P"]⟩]⟩
 
-/-- Line 128: `alias(P, Q) :- parent(P, P1), parent(Q, Q1), alias(P1, Q1), step_alias(P, Q).` -/
+/-- Line 130: `alias(P, Q) :- parent(P, P1), parent(Q, Q1), alias(P1, Q1), step_alias(P, Q).` -/
 def r1 : Rule := ⟨⟨"alias", [.var "P", .var "Q"]⟩, [.pos ⟨"parent", [.var "P", .var "P1"]⟩, .pos ⟨"parent", [.var "Q", .var "Q1"]⟩, .pos ⟨"alias", [.var "P1", .var "Q1"]⟩, .pos ⟨"step_alias", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 131: `prefix(M, P) :- alias(M, P).` -/
+/-- Line 133: `prefix(M, P) :- alias(M, P).` -/
 def r2 : Rule := ⟨⟨"prefix", [.var "M", .var "P"]⟩, [.pos ⟨"alias", [.var "M", .var "P"]⟩]⟩
 
-/-- Line 132: `prefix(M, P) :- parent(P, Q), prefix(M, Q).` -/
+/-- Line 134: `prefix(M, P) :- parent(P, Q), prefix(M, Q).` -/
 def r3 : Rule := ⟨⟨"prefix", [.var "M", .var "P"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"prefix", [.var "M", .var "Q"]⟩]⟩
 
-/-- Line 134: `strict_prefix(M, P) :- parent(P, Q), prefix(M, Q).` -/
+/-- Line 136: `strict_prefix(M, P) :- parent(P, Q), prefix(M, Q).` -/
 def r4 : Rule := ⟨⟨"strict_prefix", [.var "M", .var "P"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"prefix", [.var "M", .var "Q"]⟩]⟩
 
-/-- Line 137: `crosses_unstable(M, P) :- parent(P, Q), prefix(M, Q), unstable(P).` -/
+/-- Line 139: `crosses_unstable(M, P) :- parent(P, Q), prefix(M, Q), unstable(P).` -/
 def r5 : Rule := ⟨⟨"crosses_unstable", [.var "M", .var "P"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"prefix", [.var "M", .var "Q"]⟩, .pos ⟨"unstable", [.var "P"]⟩]⟩
 
-/-- Line 138: `crosses_unstable(M, P) :- parent(P, Q), crosses_unstable(M, Q).` -/
+/-- Line 140: `crosses_unstable(M, P) :- parent(P, Q), crosses_unstable(M, Q).` -/
 def r6 : Rule := ⟨⟨"crosses_unstable", [.var "M", .var "P"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"crosses_unstable", [.var "M", .var "Q"]⟩]⟩
 
-/-- Line 140: `overlaps(P, Q) :- prefix(P, Q).` -/
+/-- Line 142: `overlaps(P, Q) :- prefix(P, Q).` -/
 def r7 : Rule := ⟨⟨"overlaps", [.var "P", .var "Q"]⟩, [.pos ⟨"prefix", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 141: `overlaps(P, Q) :- prefix(Q, P).` -/
+/-- Line 143: `overlaps(P, Q) :- prefix(Q, P).` -/
 def r8 : Rule := ⟨⟨"overlaps", [.var "P", .var "Q"]⟩, [.pos ⟨"prefix", [.var "Q", .var "P"]⟩]⟩
 
-/-- Line 145: `in_one(W, W) :- one_place(W), wildcard(W).` -/
+/-- Line 147: `in_one(W, W) :- one_place(W), wildcard(W).` -/
 def r9 : Rule := ⟨⟨"in_one", [.var "W", .var "W"]⟩, [.pos ⟨"one_place", [.var "W"]⟩, .pos ⟨"wildcard", [.var "W"]⟩]⟩
 
-/-- Line 146: `in_one(P, W) :- parent(P, Q), in_one(Q, W).` -/
+/-- Line 148: `in_one(P, W) :- parent(P, Q), in_one(Q, W).` -/
 def r10 : Rule := ⟨⟨"in_one", [.var "P", .var "W"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"in_one", [.var "Q", .var "W"]⟩]⟩
 
-/-- Line 147: `same_one(M, P) :- in_one(M, W), in_one(P, W).` -/
+/-- Line 149: `same_one(M, P) :- in_one(M, W), in_one(P, W).` -/
 def r11 : Rule := ⟨⟨"same_one", [.var "M", .var "P"]⟩, [.pos ⟨"in_one", [.var "M", .var "W"]⟩, .pos ⟨"in_one", [.var "P", .var "W"]⟩]⟩
 
-/-- Line 151: `wild_at(P, B) :- wildcard(P), parent(P, B).` -/
+/-- Line 153: `wild_at(P, B) :- wildcard(P), parent(P, B).` -/
 def r12 : Rule := ⟨⟨"wild_at", [.var "P", .var "B"]⟩, [.pos ⟨"wildcard", [.var "P"]⟩, .pos ⟨"parent", [.var "P", .var "B"]⟩]⟩
 
-/-- Line 152: `wild_at(P, B) :- parent(P, Q), wild_at(Q, B).` -/
+/-- Line 154: `wild_at(P, B) :- parent(P, Q), wild_at(Q, B).` -/
 def r13 : Rule := ⟨⟨"wild_at", [.var "P", .var "B"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"wild_at", [.var "Q", .var "B"]⟩]⟩
 
-/-- Line 153: `overlaps(P, Q) :- wild_at(P, B), overlaps(B, Q), !same_one(P, Q).` -/
+/-- Line 155: `overlaps(P, Q) :- wild_at(P, B), overlaps(B, Q), !same_one(P, Q).` -/
 def r14 : Rule := ⟨⟨"overlaps", [.var "P", .var "Q"]⟩, [.pos ⟨"wild_at", [.var "P", .var "B"]⟩, .pos ⟨"overlaps", [.var "B", .var "Q"]⟩, .neg ⟨"same_one", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 154: `overlaps(P, Q) :- wild_at(Q, B), overlaps(P, B), !same_one(P, Q).` -/
+/-- Line 156: `overlaps(P, Q) :- wild_at(Q, B), overlaps(P, B), !same_one(P, Q).` -/
 def r15 : Rule := ⟨⟨"overlaps", [.var "P", .var "Q"]⟩, [.pos ⟨"wild_at", [.var "Q", .var "B"]⟩, .pos ⟨"overlaps", [.var "P", .var "B"]⟩, .neg ⟨"same_one", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 157: `pointwise(P, P) :- place(P).` -/
+/-- Line 159: `pointwise(P, P) :- place(P).` -/
 def r16 : Rule := ⟨⟨"pointwise", [.var "P", .var "P"]⟩, [.pos ⟨"place", [.var "P"]⟩]⟩
 
-/-- Line 158: `pointwise(P, D) :- parent(P, Q), parent(D, E), pointwise(Q, E), step_within(P, D).` -/
+/-- Line 160: `pointwise(P, D) :- parent(P, Q), parent(D, E), pointwise(Q, E), step_within(P, D).` -/
 def r17 : Rule := ⟨⟨"pointwise", [.var "P", .var "D"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"parent", [.var "D", .var "E"]⟩, .pos ⟨"pointwise", [.var "Q", .var "E"]⟩, .pos ⟨"step_within", [.var "P", .var "D"]⟩]⟩
 
-/-- Line 161: `within(P, D) :- pointwise(P, D).` -/
+/-- Line 163: `within(P, D) :- pointwise(P, D).` -/
 def r18 : Rule := ⟨⟨"within", [.var "P", .var "D"]⟩, [.pos ⟨"pointwise", [.var "P", .var "D"]⟩]⟩
 
-/-- Line 162: `within(P, D) :- parent(P, Q), within(Q, D).` -/
+/-- Line 164: `within(P, D) :- parent(P, Q), within(Q, D).` -/
 def r19 : Rule := ⟨⟨"within", [.var "P", .var "D"]⟩, [.pos ⟨"parent", [.var "P", .var "Q"]⟩, .pos ⟨"within", [.var "Q", .var "D"]⟩]⟩
 
-/-- Line 168: `mutates_at(P, M) :- performs_at(P, Cap), footprint(Cap, M).` -/
+/-- Line 170: `mutates_at(P, M) :- performs_at(P, Cap), footprint(Cap, M).` -/
 def r20 : Rule := ⟨⟨"mutates_at", [.var "P", .var "M"]⟩, [.pos ⟨"performs_at", [.var "P", .var "Cap"]⟩, .pos ⟨"footprint", [.var "Cap", .var "M"]⟩]⟩
 
-/-- Line 173: `invalidated_at(R, P) :- points_into(R, Path), mutates_at(P, M), strict_prefix(M, Path), crosses_unstable(M, Path), !writes_via(P, R).` -/
+/-- Line 175: `invalidated_at(R, P) :- points_into(R, Path), mutates_at(P, M), strict_prefix(M, Path), crosses_unstable(M, Path), !writes_via(P, R).` -/
 def r21 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"mutates_at", [.var "P", .var "M"]⟩, .pos ⟨"strict_prefix", [.var "M", .var "Path"]⟩, .pos ⟨"crosses_unstable", [.var "M", .var "Path"]⟩, .neg ⟨"writes_via", [.var "P", .var "R"]⟩]⟩
 
-/-- Line 179: `part_moved_at(V, P) :- moved_part(M, P), owner(Rt, V), prefix(Rt, M).` -/
+/-- Line 181: `part_moved_at(V, P) :- moved_part(M, P), owner(Rt, V), prefix(Rt, M).` -/
 def r22 : Rule := ⟨⟨"part_moved_at", [.var "V", .var "P"]⟩, [.pos ⟨"moved_part", [.var "M", .var "P"]⟩, .pos ⟨"owner", [.var "Rt", .var "V"]⟩, .pos ⟨"prefix", [.var "Rt", .var "M"]⟩]⟩
 
-/-- Line 180: `frees_at(P, M) :- moved_part(M, P).` -/
+/-- Line 182: `frees_at(P, M) :- moved_part(M, P).` -/
 def r23 : Rule := ⟨⟨"frees_at", [.var "P", .var "M"]⟩, [.pos ⟨"moved_part", [.var "M", .var "P"]⟩]⟩
 
-/-- Line 181: `frees_at(P, Rt) :- owner(Rt, V), moved_at(V, P), !part_moved_at(V, P).` -/
+/-- Line 183: `frees_at(P, Rt) :- owner(Rt, V), moved_at(V, P), !part_moved_at(V, P).` -/
 def r24 : Rule := ⟨⟨"frees_at", [.var "P", .var "Rt"]⟩, [.pos ⟨"owner", [.var "Rt", .var "V"]⟩, .pos ⟨"moved_at", [.var "V", .var "P"]⟩, .neg ⟨"part_moved_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 182: `frees_at(P, Rt) :- owner(Rt, V), scope_end(V, P).` -/
+/-- Line 184: `frees_at(P, Rt) :- owner(Rt, V), scope_end(V, P).` -/
 def r25 : Rule := ⟨⟨"frees_at", [.var "P", .var "Rt"]⟩, [.pos ⟨"owner", [.var "Rt", .var "V"]⟩, .pos ⟨"scope_end", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 183: `frees_at(P, Rt) :- owner(Rt, V), unwound_at(V, P).` -/
+/-- Line 185: `frees_at(P, Rt) :- owner(Rt, V), unwound_at(V, P).` -/
 def r26 : Rule := ⟨⟨"frees_at", [.var "P", .var "Rt"]⟩, [.pos ⟨"owner", [.var "Rt", .var "V"]⟩, .pos ⟨"unwound_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 184: `frees_at(P, M) :- releases_at(P, M).` -/
+/-- Line 186: `frees_at(P, M) :- releases_at(P, M).` -/
 def r27 : Rule := ⟨⟨"frees_at", [.var "P", .var "M"]⟩, [.pos ⟨"releases_at", [.var "P", .var "M"]⟩]⟩
 
-/-- Line 186: `invalidated_at(R, P) :- points_into(R, Path), frees_at(P, M), prefix(M, Path).` -/
+/-- Line 188: `invalidated_at(R, P) :- points_into(R, Path), frees_at(P, M), prefix(M, Path).` -/
 def r28 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"frees_at", [.var "P", .var "M"]⟩, .pos ⟨"prefix", [.var "M", .var "Path"]⟩]⟩
 
-/-- Line 192: `invalidated_at(R, P) :- points_into(R, Path), frees_at(P, M), moved_part(M, P), overlaps(M, Path).` -/
+/-- Line 194: `invalidated_at(R, P) :- points_into(R, Path), frees_at(P, M), moved_part(M, P), overlaps(M, Path).` -/
 def r29 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"frees_at", [.var "P", .var "M"]⟩, .pos ⟨"moved_part", [.var "M", .var "P"]⟩, .pos ⟨"overlaps", [.var "M", .var "Path"]⟩]⟩
 
-/-- Line 199: `invalidated_at(R, P) :- points_into(R, Path), wild_at(Path, B), mutates_at(P, M), overlaps(M, B), !same_one(M, Path), !writes_via(P, R).` -/
+/-- Line 201: `invalidated_at(R, P) :- points_into(R, Path), wild_at(Path, B), mutates_at(P, M), overlaps(M, B), !same_one(M, Path), !writes_via(P, R).` -/
 def r30 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"wild_at", [.var "Path", .var "B"]⟩, .pos ⟨"mutates_at", [.var "P", .var "M"]⟩, .pos ⟨"overlaps", [.var "M", .var "B"]⟩, .neg ⟨"same_one", [.var "M", .var "Path"]⟩, .neg ⟨"writes_via", [.var "P", .var "R"]⟩]⟩
 
-/-- Line 201: `invalidated_at(R, P) :- points_into(R, Path), wild_at(Path, B), frees_at(P, M), overlaps(M, B), !same_one(M, Path).` -/
+/-- Line 203: `invalidated_at(R, P) :- points_into(R, Path), wild_at(Path, B), frees_at(P, M), overlaps(M, B), !same_one(M, Path).` -/
 def r31 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"wild_at", [.var "Path", .var "B"]⟩, .pos ⟨"frees_at", [.var "P", .var "M"]⟩, .pos ⟨"overlaps", [.var "M", .var "B"]⟩, .neg ⟨"same_one", [.var "M", .var "Path"]⟩]⟩
 
-/-- Line 203: `invalidated_at(R, P) :- points_into(R, Path), mutates_at(P, M), wild_at(M, B), strict_prefix(B, Path), !same_one(M, Path), !writes_via(P, R).` -/
+/-- Line 205: `invalidated_at(R, P) :- points_into(R, Path), mutates_at(P, M), wild_at(M, B), strict_prefix(B, Path), !same_one(M, Path), !writes_via(P, R).` -/
 def r32 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"mutates_at", [.var "P", .var "M"]⟩, .pos ⟨"wild_at", [.var "M", .var "B"]⟩, .pos ⟨"strict_prefix", [.var "B", .var "Path"]⟩, .neg ⟨"same_one", [.var "M", .var "Path"]⟩, .neg ⟨"writes_via", [.var "P", .var "R"]⟩]⟩
 
-/-- Line 208: `invalidated_at(R, P) :- points_into(R, Path), lends_mut(P, M), strict_prefix(M, Path), crosses_unstable(M, Path).` -/
+/-- Line 210: `invalidated_at(R, P) :- points_into(R, Path), lends_mut(P, M), strict_prefix(M, Path), crosses_unstable(M, Path).` -/
 def r33 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"lends_mut", [.var "P", .var "M"]⟩, .pos ⟨"strict_prefix", [.var "M", .var "Path"]⟩, .pos ⟨"crosses_unstable", [.var "M", .var "Path"]⟩]⟩
 
-/-- Line 210: `invalidated_at(R, P) :- points_into(R, Path), wild_at(Path, B), lends_mut(P, M), overlaps(M, B), !same_one(M, Path).` -/
+/-- Line 212: `invalidated_at(R, P) :- points_into(R, Path), wild_at(Path, B), lends_mut(P, M), overlaps(M, B), !same_one(M, Path).` -/
 def r34 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"wild_at", [.var "Path", .var "B"]⟩, .pos ⟨"lends_mut", [.var "P", .var "M"]⟩, .pos ⟨"overlaps", [.var "M", .var "B"]⟩, .neg ⟨"same_one", [.var "M", .var "Path"]⟩]⟩
 
-/-- Line 212: `invalidated_at(R, P) :- points_into(R, Path), lends_mut(P, M), wild_at(M, B), strict_prefix(B, Path), !same_one(M, Path).` -/
+/-- Line 214: `invalidated_at(R, P) :- points_into(R, Path), lends_mut(P, M), wild_at(M, B), strict_prefix(B, Path), !same_one(M, Path).` -/
 def r35 : Rule := ⟨⟨"invalidated_at", [.var "R", .var "P"]⟩, [.pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"lends_mut", [.var "P", .var "M"]⟩, .pos ⟨"wild_at", [.var "M", .var "B"]⟩, .pos ⟨"strict_prefix", [.var "B", .var "Path"]⟩, .neg ⟨"same_one", [.var "M", .var "Path"]⟩]⟩
 
-/-- Line 214: `invalid(R, Q) :- invalidated_at(R, P), cfg_edge(P, Q).` -/
+/-- Line 216: `invalid(R, Q) :- invalidated_at(R, P), cfg_edge(P, Q).` -/
 def r36 : Rule := ⟨⟨"invalid", [.var "R", .var "Q"]⟩, [.pos ⟨"invalidated_at", [.var "R", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 215: `invalid(R, Q) :- invalid(R, P), cfg_edge(P, Q), !rebound_at(R, P).` -/
+/-- Line 217: `invalid(R, Q) :- invalid(R, P), cfg_edge(P, Q), !rebound_at(R, P).` -/
 def r37 : Rule := ⟨⟨"invalid", [.var "R", .var "Q"]⟩, [.pos ⟨"invalid", [.var "R", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .neg ⟨"rebound_at", [.var "R", .var "P"]⟩]⟩
 
-/-- Line 216: `error(R, P) :- uses(R, P), invalid(R, P).` -/
+/-- Line 218: `error(R, P) :- uses(R, P), invalid(R, P).` -/
 def r38 : Rule := ⟨⟨"error", [.var "R", .var "P"]⟩, [.pos ⟨"uses", [.var "R", .var "P"]⟩, .pos ⟨"invalid", [.var "R", .var "P"]⟩]⟩
 
-/-- Line 223: `moved(V, Q) :- moved_at(V, P), cfg_edge(P, Q).` -/
-def r39 : Rule := ⟨⟨"moved", [.var "V", .var "Q"]⟩, [.pos ⟨"moved_at", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩]⟩
+/-- Line 227: `moved(V, Q) :- moved_at(V, P), cfg_edge(P, Q), !renews_at(V, P).` -/
+def r39 : Rule := ⟨⟨"moved", [.var "V", .var "Q"]⟩, [.pos ⟨"moved_at", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .neg ⟨"renews_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 224: `moved(V, Q) :- moved(V, P), cfg_edge(P, Q), !rebound_at(V, P).` -/
+/-- Line 228: `moved(V, Q) :- moved(V, P), cfg_edge(P, Q), !rebound_at(V, P).` -/
 def r40 : Rule := ⟨⟨"moved", [.var "V", .var "Q"]⟩, [.pos ⟨"moved", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .neg ⟨"rebound_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 225: `use_after_move(V, P) :- uses(V, P), moved(V, P).` -/
+/-- Line 229: `use_after_move(V, P) :- uses(V, P), moved(V, P).` -/
 def r41 : Rule := ⟨⟨"use_after_move", [.var "V", .var "P"]⟩, [.pos ⟨"uses", [.var "V", .var "P"]⟩, .pos ⟨"moved", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 228: `unset(V, Q) :- unset_at(V, P), cfg_edge(P, Q).` -/
+/-- Line 232: `unset(V, Q) :- unset_at(V, P), cfg_edge(P, Q).` -/
 def r42 : Rule := ⟨⟨"unset", [.var "V", .var "Q"]⟩, [.pos ⟨"unset_at", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 229: `unset(V, Q) :- unset(V, P), cfg_edge(P, Q), !rebound_at(V, P).` -/
+/-- Line 233: `unset(V, Q) :- unset(V, P), cfg_edge(P, Q), !rebound_at(V, P).` -/
 def r43 : Rule := ⟨⟨"unset", [.var "V", .var "Q"]⟩, [.pos ⟨"unset", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .neg ⟨"rebound_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 230: `use_before_set(V, P) :- uses(V, P), unset(V, P).` -/
+/-- Line 234: `use_before_set(V, P) :- uses(V, P), unset(V, P).` -/
 def r44 : Rule := ⟨⟨"use_before_set", [.var "V", .var "P"]⟩, [.pos ⟨"uses", [.var "V", .var "P"]⟩, .pos ⟨"unset", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 233: `moved_immovable(V, P) :- moved_at(V, P), immovable(V).` -/
+/-- Line 237: `moved_immovable(V, P) :- moved_at(V, P), immovable(V).` -/
 def r45 : Rule := ⟨⟨"moved_immovable", [.var "V", .var "P"]⟩, [.pos ⟨"moved_at", [.var "V", .var "P"]⟩, .pos ⟨"immovable", [.var "V"]⟩]⟩
 
-/-- Line 248: `ends_linear(V, P) :- moved_at(V, P), !rest_linear(V, P).` -/
+/-- Line 254: `ends_linear(V, P) :- moved_at(V, P), !rest_linear(V, P).` -/
 def r46 : Rule := ⟨⟨"ends_linear", [.var "V", .var "P"]⟩, [.pos ⟨"moved_at", [.var "V", .var "P"]⟩, .neg ⟨"rest_linear", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 249: `live_linear(V, Q) :- linear(V), rebound_at(V, P), !empty_at(V, P), cfg_edge(P, Q).` -/
+/-- Line 255: `live_linear(V, Q) :- linear(V), rebound_at(V, P), !empty_at(V, P), cfg_edge(P, Q).` -/
 def r47 : Rule := ⟨⟨"live_linear", [.var "V", .var "Q"]⟩, [.pos ⟨"linear", [.var "V"]⟩, .pos ⟨"rebound_at", [.var "V", .var "P"]⟩, .neg ⟨"empty_at", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 250: `live_linear(V, Q) :- linear(V), overwrites(V, P), cfg_edge(P, Q).` -/
+/-- Line 256: `live_linear(V, Q) :- linear(V), overwrites(V, P), cfg_edge(P, Q).` -/
 def r48 : Rule := ⟨⟨"live_linear", [.var "V", .var "Q"]⟩, [.pos ⟨"linear", [.var "V"]⟩, .pos ⟨"overwrites", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 251: `live_linear(V, Q) :- live_linear(V, P), cfg_edge(P, Q), !ends_linear(V, P), !unwound_at(V, P).` -/
+/-- Line 257: `live_linear(V, Q) :- live_linear(V, P), cfg_edge(P, Q), !ends_linear(V, P), !unwound_at(V, P).` -/
 def r49 : Rule := ⟨⟨"live_linear", [.var "V", .var "Q"]⟩, [.pos ⟨"live_linear", [.var "V", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .neg ⟨"ends_linear", [.var "V", .var "P"]⟩, .neg ⟨"unwound_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 253: `unconsumed(V, P) :- live_linear(V, P), scope_end(V, P).` -/
+/-- Line 259: `unconsumed(V, P) :- live_linear(V, P), scope_end(V, P).` -/
 def r50 : Rule := ⟨⟨"unconsumed", [.var "V", .var "P"]⟩, [.pos ⟨"live_linear", [.var "V", .var "P"]⟩, .pos ⟨"scope_end", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 254: `overwritten(V, P) :- live_linear(V, P), rebound_at(V, P).` -/
+/-- Line 260: `overwritten(V, P) :- live_linear(V, P), rebound_at(V, P).` -/
 def r51 : Rule := ⟨⟨"overwritten", [.var "V", .var "P"]⟩, [.pos ⟨"live_linear", [.var "V", .var "P"]⟩, .pos ⟨"rebound_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 255: `overwritten(V, P) :- live_linear(V, P), overwrites(V, P).` -/
-def r52 : Rule := ⟨⟨"overwritten", [.var "V", .var "P"]⟩, [.pos ⟨"live_linear", [.var "V", .var "P"]⟩, .pos ⟨"overwrites", [.var "V", .var "P"]⟩]⟩
+/-- Line 261: `overwritten(V, P) :- live_linear(V, P), overwrites(V, P), !renews_at(V, P).` -/
+def r52 : Rule := ⟨⟨"overwritten", [.var "V", .var "P"]⟩, [.pos ⟨"live_linear", [.var "V", .var "P"]⟩, .pos ⟨"overwrites", [.var "V", .var "P"]⟩, .neg ⟨"renews_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 256: `abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P), !has_on_abort(V), !spared_at(V, P).` -/
+/-- Line 262: `abort_unhandled(V, P) :- live_linear(V, P), may_abort(P), !ends_linear(V, P), !unwound_at(V, P), !has_on_abort(V), !spared_at(V, P).` -/
 def r53 : Rule := ⟨⟨"abort_unhandled", [.var "V", .var "P"]⟩, [.pos ⟨"live_linear", [.var "V", .var "P"]⟩, .pos ⟨"may_abort", [.var "P"]⟩, .neg ⟨"ends_linear", [.var "V", .var "P"]⟩, .neg ⟨"unwound_at", [.var "V", .var "P"]⟩, .neg ⟨"has_on_abort", [.var "V"]⟩, .neg ⟨"spared_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 268: `abort_unhandled(V, P) :- spawned_at(T, P), moved_at(V, P), linear(V), !has_on_abort(V), captures(T, X), linear(X), !has_on_abort(X).` -/
+/-- Line 274: `abort_unhandled(V, P) :- spawned_at(T, P), moved_at(V, P), linear(V), !has_on_abort(V), captures(T, X), linear(X), !has_on_abort(X).` -/
 def r54 : Rule := ⟨⟨"abort_unhandled", [.var "V", .var "P"]⟩, [.pos ⟨"spawned_at", [.var "T", .var "P"]⟩, .pos ⟨"moved_at", [.var "V", .var "P"]⟩, .pos ⟨"linear", [.var "V"]⟩, .neg ⟨"has_on_abort", [.var "V"]⟩, .pos ⟨"captures", [.var "T", .var "X"]⟩, .pos ⟨"linear", [.var "X"]⟩, .neg ⟨"has_on_abort", [.var "X"]⟩]⟩
 
-/-- Line 275: `live_in(V, P) :- uses(V, P).` -/
+/-- Line 281: `live_in(V, P) :- uses(V, P).` -/
 def r55 : Rule := ⟨⟨"live_in", [.var "V", .var "P"]⟩, [.pos ⟨"uses", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 276: `live_in(V, P) :- live_out(V, P), !rebound_at(V, P).` -/
+/-- Line 282: `live_in(V, P) :- live_out(V, P), !rebound_at(V, P).` -/
 def r56 : Rule := ⟨⟨"live_in", [.var "V", .var "P"]⟩, [.pos ⟨"live_out", [.var "V", .var "P"]⟩, .neg ⟨"rebound_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 277: `live_out(V, P) :- cfg_edge(P, Q), live_in(V, Q).` -/
+/-- Line 283: `live_out(V, P) :- cfg_edge(P, Q), live_in(V, Q).` -/
 def r57 : Rule := ⟨⟨"live_out", [.var "V", .var "P"]⟩, [.pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .pos ⟨"live_in", [.var "V", .var "Q"]⟩]⟩
 
-/-- Line 285: `multi_at(P) :- performs_at(P, Cap), clause_multi(Cap).` -/
+/-- Line 291: `multi_at(P) :- performs_at(P, Cap), clause_multi(Cap).` -/
 def r58 : Rule := ⟨⟨"multi_at", [.var "P"]⟩, [.pos ⟨"performs_at", [.var "P", .var "Cap"]⟩, .pos ⟨"clause_multi", [.var "Cap"]⟩]⟩
 
-/-- Line 286: `multi_at(P) :- resumes_at(P, Cap), body_multi(Cap).` -/
+/-- Line 292: `multi_at(P) :- resumes_at(P, Cap), body_multi(Cap).` -/
 def r59 : Rule := ⟨⟨"multi_at", [.var "P"]⟩, [.pos ⟨"resumes_at", [.var "P", .var "Cap"]⟩, .pos ⟨"body_multi", [.var "Cap"]⟩]⟩
 
-/-- Line 287: `multi_at(P) :- resumes_at(P, Cap), clause_multi(Cap).` -/
+/-- Line 293: `multi_at(P) :- resumes_at(P, Cap), clause_multi(Cap).` -/
 def r60 : Rule := ⟨⟨"multi_at", [.var "P"]⟩, [.pos ⟨"resumes_at", [.var "P", .var "Cap"]⟩, .pos ⟨"clause_multi", [.var "Cap"]⟩]⟩
 
-/-- Line 291: `once_var(V) :- immovable(V).` -/
+/-- Line 297: `once_var(V) :- immovable(V).` -/
 def r61 : Rule := ⟨⟨"once_var", [.var "V"]⟩, [.pos ⟨"immovable", [.var "V"]⟩]⟩
 
-/-- Line 293: `live_across_multi(V, P) :- multi_at(P), live_out(V, P), once_var(V), !spared_at(V, P).` -/
+/-- Line 299: `live_across_multi(V, P) :- multi_at(P), live_out(V, P), once_var(V), !spared_at(V, P).` -/
 def r62 : Rule := ⟨⟨"live_across_multi", [.var "V", .var "P"]⟩, [.pos ⟨"multi_at", [.var "P"]⟩, .pos ⟨"live_out", [.var "V", .var "P"]⟩, .pos ⟨"once_var", [.var "V"]⟩, .neg ⟨"spared_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 298: `live_across_multi(V, P) :- multi_at(P), live_out(R, P), points_into(R, Path), owner(Rt, V), prefix(Rt, Path), immovable(V), !spared_at(V, P).` -/
+/-- Line 304: `live_across_multi(V, P) :- multi_at(P), live_out(R, P), points_into(R, Path), owner(Rt, V), prefix(Rt, Path), immovable(V), !spared_at(V, P).` -/
 def r63 : Rule := ⟨⟨"live_across_multi", [.var "V", .var "P"]⟩, [.pos ⟨"multi_at", [.var "P"]⟩, .pos ⟨"live_out", [.var "R", .var "P"]⟩, .pos ⟨"points_into", [.var "R", .var "Path"]⟩, .pos ⟨"owner", [.var "Rt", .var "V"]⟩, .pos ⟨"prefix", [.var "Rt", .var "Path"]⟩, .pos ⟨"immovable", [.var "V"]⟩, .neg ⟨"spared_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 300: `live_across_multi(V, P) :- multi_at(P), call_arg(P, Path, I), owner(Rt, V), prefix(Rt, Path), immovable(V), !spared_at(V, P).` -/
+/-- Line 306: `live_across_multi(V, P) :- multi_at(P), call_arg(P, Path, I), owner(Rt, V), prefix(Rt, Path), immovable(V), !spared_at(V, P).` -/
 def r64 : Rule := ⟨⟨"live_across_multi", [.var "V", .var "P"]⟩, [.pos ⟨"multi_at", [.var "P"]⟩, .pos ⟨"call_arg", [.var "P", .var "Path", .var "I"]⟩, .pos ⟨"owner", [.var "Rt", .var "V"]⟩, .pos ⟨"prefix", [.var "Rt", .var "Path"]⟩, .pos ⟨"immovable", [.var "V"]⟩, .neg ⟨"spared_at", [.var "V", .var "P"]⟩]⟩
 
-/-- Line 307: `needs_decl(P, M) :- mutates_at(P, M), param_rooted(M).` -/
+/-- Line 313: `needs_decl(P, M) :- mutates_at(P, M), param_rooted(M).` -/
 def r65 : Rule := ⟨⟨"needs_decl", [.var "P", .var "M"]⟩, [.pos ⟨"mutates_at", [.var "P", .var "M"]⟩, .pos ⟨"param_rooted", [.var "M"]⟩]⟩
 
-/-- Line 308: `covered(M) :- needs_decl(_, M), declared_mut(D), within(M, D).` -/
+/-- Line 314: `covered(M) :- needs_decl(_, M), declared_mut(D), within(M, D).` -/
 def r66 : Rule := ⟨⟨"covered", [.var "M"]⟩, [.pos ⟨"needs_decl", [.wild, .var "M"]⟩, .pos ⟨"declared_mut", [.var "D"]⟩, .pos ⟨"within", [.var "M", .var "D"]⟩]⟩
 
-/-- Line 309: `unauthorized_mut(P, M) :- has_signature(), needs_decl(P, M), !covered(M).` -/
+/-- Line 315: `unauthorized_mut(P, M) :- has_signature(), needs_decl(P, M), !covered(M).` -/
 def r67 : Rule := ⟨⟨"unauthorized_mut", [.var "P", .var "M"]⟩, [.pos ⟨"has_signature", []⟩, .pos ⟨"needs_decl", [.var "P", .var "M"]⟩, .neg ⟨"covered", [.var "M"]⟩]⟩
 
-/-- Line 311: `unauthorized_effect(P, E) :- has_signature(), escapes_at(P, E), !declared_effect(E).` -/
+/-- Line 317: `unauthorized_effect(P, E) :- has_signature(), escapes_at(P, E), !declared_effect(E).` -/
 def r68 : Rule := ⟨⟨"unauthorized_effect", [.var "P", .var "E"]⟩, [.pos ⟨"has_signature", []⟩, .pos ⟨"escapes_at", [.var "P", .var "E"]⟩, .neg ⟨"declared_effect", [.var "E"]⟩]⟩
 
-/-- Line 313: `shared_mutation(P, M) :- mutates_at(P, M), shared_root(S), within(M, S).` -/
+/-- Line 319: `shared_mutation(P, M) :- mutates_at(P, M), shared_root(S), within(M, S).` -/
 def r69 : Rule := ⟨⟨"shared_mutation", [.var "P", .var "M"]⟩, [.pos ⟨"mutates_at", [.var "P", .var "M"]⟩, .pos ⟨"shared_root", [.var "S"]⟩, .pos ⟨"within", [.var "M", .var "S"]⟩]⟩
 
-/-- Line 317: `arg_effect_outside(P, I, E) :- fn_arg_effect(P, I, E), !param_effect(P, I, E).` -/
+/-- Line 323: `arg_effect_outside(P, I, E) :- fn_arg_effect(P, I, E), !param_effect(P, I, E).` -/
 def r70 : Rule := ⟨⟨"arg_effect_outside", [.var "P", .var "I", .var "E"]⟩, [.pos ⟨"fn_arg_effect", [.var "P", .var "I", .var "E"]⟩, .neg ⟨"param_effect", [.var "P", .var "I", .var "E"]⟩]⟩
 
-/-- Line 321: `flow_effect_outside(P, K, E) :- fn_flow_effect(P, K, E), !flow_effect(P, K, E).` -/
+/-- Line 327: `flow_effect_outside(P, K, E) :- fn_flow_effect(P, K, E), !flow_effect(P, K, E).` -/
 def r71 : Rule := ⟨⟨"flow_effect_outside", [.var "P", .var "K", .var "E"]⟩, [.pos ⟨"fn_flow_effect", [.var "P", .var "K", .var "E"]⟩, .neg ⟨"flow_effect", [.var "P", .var "K", .var "E"]⟩]⟩
 
-/-- Line 331: `inside_stated(A, D) :- pointwise(A, D), !wildcard(D).` -/
+/-- Line 337: `inside_stated(A, D) :- pointwise(A, D), !wildcard(D).` -/
 def r72 : Rule := ⟨⟨"inside_stated", [.var "A", .var "D"]⟩, [.pos ⟨"pointwise", [.var "A", .var "D"]⟩, .neg ⟨"wildcard", [.var "D"]⟩]⟩
 
-/-- Line 332: `inside_stated(A, D) :- parent(A, Q), inside_stated(Q, D), !unstable(A).` -/
+/-- Line 338: `inside_stated(A, D) :- parent(A, Q), inside_stated(Q, D), !unstable(A).` -/
 def r73 : Rule := ⟨⟨"inside_stated", [.var "A", .var "D"]⟩, [.pos ⟨"parent", [.var "A", .var "Q"]⟩, .pos ⟨"inside_stated", [.var "Q", .var "D"]⟩, .neg ⟨"unstable", [.var "A"]⟩]⟩
 
-/-- Line 333: `inside_stated(A, D) :- wildcard(D), parent(D, B), within(A, B).` -/
+/-- Line 339: `inside_stated(A, D) :- wildcard(D), parent(D, B), within(A, B).` -/
 def r74 : Rule := ⟨⟨"inside_stated", [.var "A", .var "D"]⟩, [.pos ⟨"wildcard", [.var "D"]⟩, .pos ⟨"parent", [.var "D", .var "B"]⟩, .pos ⟨"within", [.var "A", .var "B"]⟩]⟩
 
-/-- Line 335: `arg_inside(P, I, A) :- arg_at(P, I, A), param_in(P, I, D), inside_stated(A, D).` -/
+/-- Line 341: `arg_inside(P, I, A) :- arg_at(P, I, A), param_in(P, I, D), inside_stated(A, D).` -/
 def r75 : Rule := ⟨⟨"arg_inside", [.var "P", .var "I", .var "A"]⟩, [.pos ⟨"arg_at", [.var "P", .var "I", .var "A"]⟩, .pos ⟨"param_in", [.var "P", .var "I", .var "D"]⟩, .pos ⟨"inside_stated", [.var "A", .var "D"]⟩]⟩
 
-/-- Line 336: `arg_outside(P, I, A) :- arg_at(P, I, A), !arg_inside(P, I, A).` -/
+/-- Line 342: `arg_outside(P, I, A) :- arg_at(P, I, A), !arg_inside(P, I, A).` -/
 def r76 : Rule := ⟨⟨"arg_outside", [.var "P", .var "I", .var "A"]⟩, [.pos ⟨"arg_at", [.var "P", .var "I", .var "A"]⟩, .neg ⟨"arg_inside", [.var "P", .var "I", .var "A"]⟩]⟩
 
-/-- Line 341: `ref_inside(P, A) :- ref_at(P, A), ref_in(P, D), inside_stated(A, D).` -/
+/-- Line 347: `ref_inside(P, A) :- ref_at(P, A), ref_in(P, D), inside_stated(A, D).` -/
 def r77 : Rule := ⟨⟨"ref_inside", [.var "P", .var "A"]⟩, [.pos ⟨"ref_at", [.var "P", .var "A"]⟩, .pos ⟨"ref_in", [.var "P", .var "D"]⟩, .pos ⟨"inside_stated", [.var "A", .var "D"]⟩]⟩
 
-/-- Line 342: `ref_outside(P, A) :- ref_at(P, A), !ref_inside(P, A).` -/
+/-- Line 348: `ref_outside(P, A) :- ref_at(P, A), !ref_inside(P, A).` -/
 def r78 : Rule := ⟨⟨"ref_outside", [.var "P", .var "A"]⟩, [.pos ⟨"ref_at", [.var "P", .var "A"]⟩, .neg ⟨"ref_inside", [.var "P", .var "A"]⟩]⟩
 
-/-- Line 350: `not_uniq(P, I) :- uniq_param(P, I), arg_aliased(P, I).` -/
+/-- Line 356: `not_uniq(P, I) :- uniq_param(P, I), arg_aliased(P, I).` -/
 def r79 : Rule := ⟨⟨"not_uniq", [.var "P", .var "I"]⟩, [.pos ⟨"uniq_param", [.var "P", .var "I"]⟩, .pos ⟨"arg_aliased", [.var "P", .var "I"]⟩]⟩
 
-/-- Line 356: `alias_conflict(P, M, A) :- call_mut(P, M, I), call_arg(P, A, J), I != J, overlaps(M, A).` -/
+/-- Line 362: `alias_conflict(P, M, A) :- call_mut(P, M, I), call_arg(P, A, J), I != J, overlaps(M, A).` -/
 def r80 : Rule := ⟨⟨"alias_conflict", [.var "P", .var "M", .var "A"]⟩, [.pos ⟨"call_mut", [.var "P", .var "M", .var "I"]⟩, .pos ⟨"call_arg", [.var "P", .var "A", .var "J"]⟩, .ne (.var "I") (.var "J"), .pos ⟨"overlaps", [.var "M", .var "A"]⟩]⟩
 
-/-- Line 362: `active(T, Q) :- spawned_at(T, P), cfg_edge(P, Q).` -/
+/-- Line 368: `active(T, Q) :- spawned_at(T, P), cfg_edge(P, Q).` -/
 def r81 : Rule := ⟨⟨"active", [.var "T", .var "Q"]⟩, [.pos ⟨"spawned_at", [.var "T", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩]⟩
 
-/-- Line 363: `active(T, Q) :- active(T, P), cfg_edge(P, Q), !joined_at(T, P).` -/
+/-- Line 369: `active(T, Q) :- active(T, P), cfg_edge(P, Q), !joined_at(T, P).` -/
 def r82 : Rule := ⟨⟨"active", [.var "T", .var "Q"]⟩, [.pos ⟨"active", [.var "T", .var "P"]⟩, .pos ⟨"cfg_edge", [.var "P", .var "Q"]⟩, .neg ⟨"joined_at", [.var "T", .var "P"]⟩]⟩
 
-/-- Line 365: `accesses(P, A) :- reads_at(P, A).` -/
+/-- Line 371: `accesses(P, A) :- reads_at(P, A).` -/
 def r83 : Rule := ⟨⟨"accesses", [.var "P", .var "A"]⟩, [.pos ⟨"reads_at", [.var "P", .var "A"]⟩]⟩
 
-/-- Line 366: `accesses(P, A) :- mutates_at(P, A).` -/
+/-- Line 372: `accesses(P, A) :- mutates_at(P, A).` -/
 def r84 : Rule := ⟨⟨"accesses", [.var "P", .var "A"]⟩, [.pos ⟨"mutates_at", [.var "P", .var "A"]⟩]⟩
 
-/-- Line 368: `task_accesses(T, A) :- task_reads(T, A).` -/
+/-- Line 374: `task_accesses(T, A) :- task_reads(T, A).` -/
 def r85 : Rule := ⟨⟨"task_accesses", [.var "T", .var "A"]⟩, [.pos ⟨"task_reads", [.var "T", .var "A"]⟩]⟩
 
-/-- Line 369: `task_accesses(T, A) :- task_writes(T, A).` -/
+/-- Line 375: `task_accesses(T, A) :- task_writes(T, A).` -/
 def r86 : Rule := ⟨⟨"task_accesses", [.var "T", .var "A"]⟩, [.pos ⟨"task_writes", [.var "T", .var "A"]⟩]⟩
 
-/-- Line 371: `task_conflict(T, P) :- active(T, P), task_writes(T, M), accesses(P, A), overlaps(M, A).` -/
+/-- Line 377: `task_conflict(T, P) :- active(T, P), task_writes(T, M), accesses(P, A), overlaps(M, A).` -/
 def r87 : Rule := ⟨⟨"task_conflict", [.var "T", .var "P"]⟩, [.pos ⟨"active", [.var "T", .var "P"]⟩, .pos ⟨"task_writes", [.var "T", .var "M"]⟩, .pos ⟨"accesses", [.var "P", .var "A"]⟩, .pos ⟨"overlaps", [.var "M", .var "A"]⟩]⟩
 
-/-- Line 372: `task_conflict(T, P) :- active(T, P), task_reads(T, A), mutates_at(P, M), overlaps(M, A).` -/
+/-- Line 378: `task_conflict(T, P) :- active(T, P), task_reads(T, A), mutates_at(P, M), overlaps(M, A).` -/
 def r88 : Rule := ⟨⟨"task_conflict", [.var "T", .var "P"]⟩, [.pos ⟨"active", [.var "T", .var "P"]⟩, .pos ⟨"task_reads", [.var "T", .var "A"]⟩, .pos ⟨"mutates_at", [.var "P", .var "M"]⟩, .pos ⟨"overlaps", [.var "M", .var "A"]⟩]⟩
 
-/-- Line 375: `task_conflict(T, P) :- active(T, P), task_accesses(T, A), frees_at(P, M), overlaps(M, A), !kept(T, M).` -/
+/-- Line 381: `task_conflict(T, P) :- active(T, P), task_accesses(T, A), frees_at(P, M), overlaps(M, A), !kept(T, M).` -/
 def r89 : Rule := ⟨⟨"task_conflict", [.var "T", .var "P"]⟩, [.pos ⟨"active", [.var "T", .var "P"]⟩, .pos ⟨"task_accesses", [.var "T", .var "A"]⟩, .pos ⟨"frees_at", [.var "P", .var "M"]⟩, .pos ⟨"overlaps", [.var "M", .var "A"]⟩, .neg ⟨"kept", [.var "T", .var "M"]⟩]⟩
 
-/-- Line 377: `task_conflict(T, P) :- active(T, P), task_accesses(T, A), lends_mut(P, M), overlaps(M, A).` -/
+/-- Line 383: `task_conflict(T, P) :- active(T, P), task_accesses(T, A), lends_mut(P, M), overlaps(M, A).` -/
 def r90 : Rule := ⟨⟨"task_conflict", [.var "T", .var "P"]⟩, [.pos ⟨"active", [.var "T", .var "P"]⟩, .pos ⟨"task_accesses", [.var "T", .var "A"]⟩, .pos ⟨"lends_mut", [.var "P", .var "M"]⟩, .pos ⟨"overlaps", [.var "M", .var "A"]⟩]⟩
 
-/-- Line 383: `nonportable_capture(T, V) :- fork_task(T), captures(T, V), nonportable(V).` -/
+/-- Line 389: `nonportable_capture(T, V) :- fork_task(T), captures(T, V), nonportable(V).` -/
 def r91 : Rule := ⟨⟨"nonportable_capture", [.var "T", .var "V"]⟩, [.pos ⟨"fork_task", [.var "T"]⟩, .pos ⟨"captures", [.var "T", .var "V"]⟩, .pos ⟨"nonportable", [.var "V"]⟩]⟩
 
-/-- Line 384: `shared_mut_capture(T, V) :- fork_task(T), captures(T, V), mut_through(T, V), !uniq(V).` -/
+/-- Line 390: `shared_mut_capture(T, V) :- fork_task(T), captures(T, V), mut_through(T, V), !uniq(V).` -/
 def r92 : Rule := ⟨⟨"shared_mut_capture", [.var "T", .var "V"]⟩, [.pos ⟨"fork_task", [.var "T"]⟩, .pos ⟨"captures", [.var "T", .var "V"]⟩, .pos ⟨"mut_through", [.var "T", .var "V"]⟩, .neg ⟨"uniq", [.var "V"]⟩]⟩
 
-/-- Line 390: `pinned(T) :- captures(T, V), nonportable(V).` -/
+/-- Line 396: `pinned(T) :- captures(T, V), nonportable(V).` -/
 def r93 : Rule := ⟨⟨"pinned", [.var "T"]⟩, [.pos ⟨"captures", [.var "T", .var "V"]⟩, .pos ⟨"nonportable", [.var "V"]⟩]⟩
 
-/-- Line 391: `pinned(T) :- captures(T, V), mut_through(T, V), !uniq(V).` -/
+/-- Line 397: `pinned(T) :- captures(T, V), mut_through(T, V), !uniq(V).` -/
 def r94 : Rule := ⟨⟨"pinned", [.var "T"]⟩, [.pos ⟨"captures", [.var "T", .var "V"]⟩, .pos ⟨"mut_through", [.var "T", .var "V"]⟩, .neg ⟨"uniq", [.var "V"]⟩]⟩
 
-/-- Line 394: `pinned(T) :- opaque(T).` -/
+/-- Line 400: `pinned(T) :- opaque(T).` -/
 def r95 : Rule := ⟨⟨"pinned", [.var "T"]⟩, [.pos ⟨"opaque", [.var "T"]⟩]⟩
 
-/-- Line 395: `pinned(T) :- spawns_in(T, U), pinned(U).` -/
+/-- Line 401: `pinned(T) :- spawns_in(T, U), pinned(U).` -/
 def r96 : Rule := ⟨⟨"pinned", [.var "T"]⟩, [.pos ⟨"spawns_in", [.var "T", .var "U"]⟩, .pos ⟨"pinned", [.var "U"]⟩]⟩
 
-/-- Line 396: `stealable(T) :- task(T), !pinned(T).` -/
+/-- Line 402: `stealable(T) :- task(T), !pinned(T).` -/
 def r97 : Rule := ⟨⟨"stealable", [.var "T"]⟩, [.pos ⟨"task", [.var "T"]⟩, .neg ⟨"pinned", [.var "T"]⟩]⟩
 
-/-- Line 406: `forwards(H) :- sim_root(H).` -/
+/-- Line 412: `forwards(H) :- sim_root(H).` -/
 def r98 : Rule := ⟨⟨"forwards", [.var "H"]⟩, [.pos ⟨"sim_root", [.var "H"]⟩]⟩
 
-/-- Line 407: `forwards(H) :- handler(H, E), clause_performs(H, E).` -/
+/-- Line 413: `forwards(H) :- handler(H, E), clause_performs(H, E).` -/
 def r99 : Rule := ⟨⟨"forwards", [.var "H"]⟩, [.pos ⟨"handler", [.var "H", .var "E"]⟩, .pos ⟨"clause_performs", [.var "H", .var "E"]⟩]⟩
 
-/-- Line 408: `root_handler_in_lib(H) :- library(), handler(H, E), std_effect(E), !forwards(H).` -/
+/-- Line 414: `root_handler_in_lib(H) :- library(), handler(H, E), std_effect(E), !forwards(H).` -/
 def r100 : Rule := ⟨⟨"root_handler_in_lib", [.var "H"]⟩, [.pos ⟨"library", []⟩, .pos ⟨"handler", [.var "H", .var "E"]⟩, .pos ⟨"std_effect", [.var "E"]⟩, .neg ⟨"forwards", [.var "H"]⟩]⟩
 
-/-- Line 411: `sim_in_lib(P) :- library(), sim_run_at(P).` -/
+/-- Line 417: `sim_in_lib(P) :- library(), sim_run_at(P).` -/
 def r101 : Rule := ⟨⟨"sim_in_lib", [.var "P"]⟩, [.pos ⟨"library", []⟩, .pos ⟨"sim_run_at", [.var "P"]⟩]⟩
 
-/-- Line 419: `unhandled_effect(P, E) :- started(), escapes_at(P, E), !std_effect(E).` -/
+/-- Line 425: `unhandled_effect(P, E) :- started(), escapes_at(P, E), !std_effect(E).` -/
 def r102 : Rule := ⟨⟨"unhandled_effect", [.var "P", .var "E"]⟩, [.pos ⟨"started", []⟩, .pos ⟨"escapes_at", [.var "P", .var "E"]⟩, .neg ⟨"std_effect", [.var "E"]⟩]⟩
 
-/-- Line 420: `embedded_effect(P, E) :- started(), no_runtime(), escapes_at(P, E), std_effect(E).` -/
+/-- Line 426: `embedded_effect(P, E) :- started(), no_runtime(), escapes_at(P, E), std_effect(E).` -/
 def r103 : Rule := ⟨⟨"embedded_effect", [.var "P", .var "E"]⟩, [.pos ⟨"started", []⟩, .pos ⟨"no_runtime", []⟩, .pos ⟨"escapes_at", [.var "P", .var "E"]⟩, .pos ⟨"std_effect", [.var "E"]⟩]⟩
 
 /-- The rules, in the order of the spec. -/
@@ -489,6 +489,7 @@ def arities : List (String × Nat) := [
   ("ref_inside", 2),
   ("ref_outside", 2),
   ("releases_at", 2),
+  ("renews_at", 2),
   ("rest_linear", 2),
   ("resumes_at", 2),
   ("root_handler_in_lib", 1),

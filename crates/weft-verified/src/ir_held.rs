@@ -37,6 +37,7 @@
 //!
 //! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
+use crate::copies::FactRows;
 use crate::dataflow::propagate;
 use crate::ir_embed::{EmbedBody, EmbedInstr};
 use vstd::prelude::*;
@@ -823,6 +824,174 @@ pub fn held_ok(b: &EmbedBody, homes: &[Option<usize>]) -> (r: bool)
         n += 1;
     }
     true
+}
+
+// ---------------------------------------------------------------------------
+// The homes of the variables of the facts (trusted-base item T5)
+// ---------------------------------------------------------------------------
+
+/// Row `i` of `owner(Rt, V)` is a row of variable `v` of the facts, and its
+/// place has the root `x`.
+pub open spec fn spec_owner_row(rows: FactRows, i: int, v: usize, x: usize) -> bool {
+    &&& rows.owner@[i].1 == v
+    &&& rows.owner@[i].0 < rows.places@.len()
+    &&& rows.places@[rows.owner@[i].0 as int].root == x
+}
+
+/// The facts own variable `v` of the facts at the root `x`: a row
+/// `owner(q, v)` has a place `q` with the root `x`. The storage of that root
+/// holds the value of `v` (`spec/weft.dl`, `owner`).
+pub open spec fn spec_owned(rows: FactRows, v: usize, x: usize) -> bool {
+    exists|i: int| 0 <= i < rows.owner@.len() && #[trigger] spec_owner_row(rows, i, v, x)
+}
+
+/// The home `h` of variable `v` of the facts is the root of its owner:
+/// `h` is `Some(x)` exactly when the facts own `v` at the root `x`. So a
+/// variable with a home has one owner root, and a variable with no home
+/// has no owner row.
+pub open spec fn spec_home_owned(rows: FactRows, v: usize, h: Option<usize>) -> bool {
+    &&& h is Some ==> spec_owned(rows, v, h->0)
+    &&& forall|x: usize| #[trigger] spec_owned(rows, v, x) ==> h == Some(x)
+}
+
+/// **The homes of the pairs are the owner roots of the facts.** `pairs`
+/// are the pairs of `mirror_homes` (a mirror variable and a home), and
+/// `vars[i]` is the variable of the facts of pair `i`. The home of each
+/// pair is the root of the owner of its variable of the facts.
+pub open spec fn spec_homes_owned(rows: FactRows, vars: Seq<usize>, pairs: Seq<(usize, Option<usize>)>) -> bool {
+    &&& vars.len() == pairs.len()
+    &&& forall|i: int| 0 <= i < pairs.len() ==> #[trigger] spec_home_owned(rows, vars[i], pairs[i].1)
+}
+
+/// True exactly when `spec_home_owned` holds.
+pub fn home_owned(rows: &FactRows, v: usize, h: Option<usize>) -> (r: bool)
+    ensures
+        r == spec_home_owned(*rows, v, h),
+{
+    let n = rows.owner.len();
+    let mut found = false;
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            n == rows.owner@.len(),
+            i <= n,
+            forall|j: int, x: usize| 0 <= j < i && #[trigger] spec_owner_row(*rows, j, v, x) ==> h == Some(x),
+            found == (h is Some && exists|j: int| 0 <= j < i && #[trigger] spec_owner_row(*rows, j, v, h->0)),
+        decreases n - i,
+    {
+        let (q, w) = rows.owner[i];
+        proof {
+            if !(w == v && q < rows.places@.len()) {
+                assert forall|x: usize| !spec_owner_row(*rows, i as int, v, x) by {}
+            }
+        }
+        if w == v && q < rows.places.len() {
+            let x = rows.places[q].root;
+            let same = if let Some(y) = h {
+                y == x
+            } else {
+                false
+            };
+            proof {
+                assert(spec_owner_row(*rows, i as int, v, x));
+                assert(spec_owned(*rows, v, x));
+            }
+            if !same {
+                return false;
+            }
+            found = true;
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|x: usize| #[trigger] spec_owned(*rows, v, x) implies h == Some(x) by {
+            let j = choose|j: int| 0 <= j < rows.owner@.len() && #[trigger] spec_owner_row(*rows, j, v, x);
+        }
+    }
+    match h {
+        Some(_) => found,
+        None => true,
+    }
+}
+
+/// True exactly when `spec_homes_owned` holds: the home of each pair is the
+/// root of the owner of its variable of the facts.
+pub fn homes_owned(rows: &FactRows, vars: &[usize], pairs: &[(usize, Option<usize>)]) -> (r: bool)
+    ensures
+        r == spec_homes_owned(*rows, vars@, pairs@),
+{
+    if vars.len() != pairs.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < pairs.len()
+        invariant
+            vars@.len() == pairs@.len(),
+            i <= pairs@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] spec_home_owned(*rows, vars@[j], pairs@[j].1),
+        decreases pairs.len() - i,
+    {
+        if !home_owned(rows, vars[i], pairs[i].1) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Pair `p` is in `s`.
+pub open spec fn spec_has_pair(s: Seq<(usize, Option<usize>)>, p: (usize, Option<usize>)) -> bool {
+    exists|k: int| 0 <= k < s.len() && #[trigger] s[k] == p
+}
+
+/// `named` has the pairs of `pairs` with a home, and only these. A pair
+/// with no home makes no claim: the facts do not say where the value of
+/// its variable is (`spec_home_owned`).
+pub open spec fn spec_named_of(pairs: Seq<(usize, Option<usize>)>, named: Seq<(usize, Option<usize>)>) -> bool {
+    &&& forall|k: int| 0 <= k < named.len() ==> (#[trigger] named[k]).1 is Some && spec_has_pair(pairs, named[k])
+    &&& forall|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1 is Some ==> spec_has_pair(named, pairs[i])
+}
+
+/// The pairs of `pairs` with a home (`spec_named_of`), in their order.
+pub fn named_pairs(pairs: &[(usize, Option<usize>)]) -> (r: Vec<(usize, Option<usize>)>)
+    ensures
+        spec_named_of(pairs@, r@),
+{
+    let mut r: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut i: usize = 0;
+    while i < pairs.len()
+        invariant
+            i <= pairs@.len(),
+            forall|k: int| 0 <= k < r@.len() ==> (#[trigger] r@[k]).1 is Some && spec_has_pair(pairs@, r@[k]),
+            forall|j: int| 0 <= j < i && (#[trigger] pairs@[j]).1 is Some ==> spec_has_pair(r@, pairs@[j]),
+        decreases pairs.len() - i,
+    {
+        let p = pairs[i];
+        let ghost before = r@;
+        if p.1.is_some() {
+            r.push(p);
+        }
+        proof {
+            if p.1.is_some() {
+                assert(r@[before.len() as int] == pairs@[i as int]);
+                assert forall|j: int| 0 <= j < i + 1 && (#[trigger] pairs@[j]).1 is Some implies spec_has_pair(r@, pairs@[j]) by {
+                    if j < i {
+                        let k = choose|k: int| 0 <= k < before.len() && #[trigger] before[k] == pairs@[j];
+                        assert(r@[k] == pairs@[j]);
+                    }
+                }
+                assert forall|k: int| 0 <= k < r@.len() implies (#[trigger] r@[k]).1 is Some && spec_has_pair(pairs@, r@[k]) by {
+                    if k == before.len() {
+                        assert(pairs@[i as int] == r@[k]);
+                    } else {
+                        assert(r@[k] == before[k]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    r
 }
 
 } // verus!

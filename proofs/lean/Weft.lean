@@ -58,6 +58,7 @@ import Weft.Safety.Late
 import Weft.Safety.Root
 import Weft.Safety.OnAbRet
 import Weft.Safety.LateFresh
+import Weft.Safety.PadFresh
 import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.EntryMove
@@ -67,6 +68,7 @@ import Weft.Safety.Stack
 import Weft.Safety.Switch
 import Weft.Safety.Perform
 import Weft.Safety.Sleep
+import Weft.Safety.SleepFresh
 import Weft.Safety.Timeout
 import Weft.Safety.Sim
 import Weft.Safety.Sched

@@ -252,33 +252,42 @@ def DropG (env : Env) (s : State) (G : Frame) : Prop :=
   ∃ bd, env.prog.bodies[G.body]? = some bd ∧ NoPad bd G ∧ G.owned = [] ∧
     ∀ a ∈ ownList s bd G, ∃ v, s.heap[a]? = some (some v) ∧ NoLinT flatDepth v
 
+/-- Frame `G` waits at a terminator with a pad, and the pad starts with `UnwindKont` of a
+local whose cell holds the fresh continuation `k` (U5g.7 part 3). The record `r` of `k`
+has frames. -/
+def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) : Prop :=
+  ∃ (bd : Body) (blk : Block) (p : BlockId) (pblk : Block) (st : Stmt) (kl : LocalId) (a : Addr),
+    env.prog.bodies[G.body]? = some bd ∧ G.chain = false ∧ bd.blocks[G.block]? = some blk ∧
+    blk.stmts.size ≤ G.stmt ∧ blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧
+    pblk.stmts[0]? = some st ∧ st.kind = .UnwindKont kl ∧ G.cells[kl]? = some (some a) ∧
+    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ []
+
 /-- An unwinding after a timeout that holds the clause mark of a fresh continuation `k`
 (U5f.6c): above the mark is nothing, or the frame `G` of the clause at its entry. The
 virtual state (`vOf`) has the invariant `UnwT` or `UnwTH`. -/
-def UnwTF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ (X W1 rest : List SFrame) (h : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
     s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ SFrame.clause k ∉ r.frames ∧ SFrame.clause k ∉ W1 ∧
-    ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ DropG env s G) ∧
+    ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ (DropG env s G ∨ PadG env s G k r)) ∧
     (UnwT env tys B (vOf s X W1 rest h pre k r) ∨ UnwTH env tys B ann (vOf s X W1 rest h pre k r))
 
 /-- The frames of the unwinding on top of a state of `UnwInvR` whose unwinding is not at
 the end of a clause, with the frames below it, have `FramesU`. -/
-theorem unwInvR_top {env : Env} {after af : After} {rest0 rest A : List SFrame} {s : State}
+theorem unwInvR_topF {env : Env} {after af : After} {rest0 rest A : List SFrame} {s : State}
     {p : Bool} (h : UnwInvR env after rest0 s)
     (hfr : s.frames = .unwind A [] af p [] :: rest) (haf : ∀ v, af ≠ .deliver v) :
     FramesU env s (A ++ rest) := by
   obtain ⟨W, hA, hU⟩ := h
-  rcases hA with ⟨fs, ab, pre, hf, -, -, rfl⟩ | ⟨g, fs, hf, -⟩ | ⟨g, fs, ab, hf, -⟩
+  rcases hA with ⟨fs, ab, af1, pre, Y, R, hf, hY, -, -, rfl⟩ | ⟨g, fs, af1, Y, R, hf, -⟩
   · rw [hfr] at hf
     simp only [List.cons.injEq, SFrame.unwind.injEq] at hf
-    obtain ⟨⟨rfl, -, -, -, -⟩, rfl⟩ := hf
-    exact hU
+    obtain ⟨⟨rfl, -, rfl, -, -⟩, rfl⟩ := hf
+    cases hY with
+    | base => exact hU
+    | inner _ _ => exact absurd rfl (haf _)
   · rw [hfr] at hf; cases hf
-  · rw [hfr] at hf
-    simp only [List.cons.injEq, SFrame.unwind.injEq] at hf
-    exact absurd hf.1.2.2.1 (haf _)
 
 /-- The `UnwInvR` part of `UnwT` or `UnwTH`. -/
 theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -296,7 +305,7 @@ theorem vOf_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hv : UnwT env tys B (vOf s X W1 rest h pre k r) ∨ UnwTH env tys B ann (vOf s X W1 rest h pre k r)) :
     FramesU env (vOf s X W1 rest h pre k r) ((X ++ r.frames ++ W1) ++ rest) := by
   obtain ⟨after, rest0, hU⟩ := unwTX_inv hv
-  exact unwInvR_top hU rfl (fun v e => by cases e)
+  exact unwInvR_topF hU rfl (fun v e => by cases e)
 
 /-- The other records of `inlK` are the records of the state. -/
 theorem inlK_ne {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat} (e : j ≠ k) :
@@ -415,7 +424,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
       UnwTH env tys B ann (vOf s [.code G] W1 rest h pre k r))
     (htk : ∃ t, s.tasks[s.cur]? = some t) :
     Safe (step env) s fun _ s' =>
-      (UnwTF env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwTF0 env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨bd, hb, hpad, hfo, hnl⟩ := hG
   have hU := vOf_framesU hv
   have hGU : FrameU env (vOf s [.code G] W1 rest h pre k r) G := by
@@ -565,7 +574,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hRl : R.lins = s.lins) (hRv : schedView R = schedView s) (hRfl : R.flow = s.flow)
     (hRn : R.nextId = s.nextId) (hown : OwnInv R) (hks : R.kept.size ≤ R.heap.size)
     (hGU : FrameU env R G) (hGd : DropG env R G) (hOS : OthersStep s R) (hL : LateFire R S') :
-    UnwTF env tys B ann S' ∧ StillD s S' ∧ OthersStep s S' := by
+    UnwTF0 env tys B ann S' ∧ StillD s S' ∧ OthersStep s S' := by
   have hnc : contFrames s = [] := hFU.nc
   have hLn := hL.nextId
   have hmL := markFrom_late hL
@@ -768,7 +777,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     · simp at hm
   refine ⟨⟨[.code G], .code g :: (P ++ [.timeout id h]), rest, h, false, s.conts.size, rec, hSf, hk',
     hrs, hnk, hnw,
-    .inr ⟨G, rfl, by rw [hS']; exact hGd⟩, hV⟩, hStill, ?_, ?_, ?_, ?_⟩
+    .inr ⟨G, rfl, .inl (by rw [hS']; exact hGd)⟩, hV⟩, hStill, ?_, ?_, ?_, ?_⟩
   · rw [hS']; exact hOS.1
   · rw [hS']
     intro w hw l a ha
@@ -983,8 +992,8 @@ theorem others_of_clW {s t : State} (h : Others t) (ht : taskFrames s = taskFram
 
 /-- The parts of `UnwTF` that the scheduler uses: the virtual state has `UnwInvR`, and the
 frames of the unwinding and below it are code frames and marks. -/
-theorem unwTF_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
+theorem unwTF0_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF0 env tys B ann s) :
     ∃ (X W1 rest : List SFrame) (hh : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
       s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" hh) pre [] :: rest ∧
       s.conts[k]? = some r ∧ AllCode (X ++ r.frames ++ W1) ∧ AllCode rest ∧
@@ -999,24 +1008,24 @@ theorem unwTF_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
     rcases hv with ⟨_, _, _, hks, -⟩ | ⟨_, _, _, _, _, _, _, hks, -⟩ <;> exact hks
   exact ⟨X, W1, rest, hh, pre, k, r, hfr, hk, h1, h2, hns, unwTX_inv hv, hks⟩
 
-theorem unwTF_own {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
+theorem unwTF0_own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF0 env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, hks⟩ := unwTF_parts h
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, hks⟩ := unwTF0_parts h
   refine ⟨own_cells (unwInvR_own hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK])), hks⟩
   rcases isCell_clW.mp ha with hc | hc
   · exact isCell_clW.mpr (.inl (((clW_vOf hfr hk hac hr a).1).mp hc))
   · exact isCell_clW.mpr (.inr hc)
 
-theorem unwTF_others {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : Others s := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF_parts h
+theorem unwTF0_others {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF0 env tys B ann s) : Others s := by
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   exact others_of_clW (unwInvR_others hU) rfl rfl fun a hc => ((clW_vOf hfr hk hac hr a).1).mp hc
 
 /-- The frames of a stack of `UnwTF` above its unwinding: none. -/
-theorem unwTF_live {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
+theorem unwTF0_live {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF0 env tys B ann s) :
     AllCode (s.frames.takeWhile (fun f => !isUnwind f)) := by
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, -⟩ := h
   rw [hfr]
@@ -1024,13 +1033,13 @@ theorem unwTF_live {env : Env} {tys : Tys} {B : BodyId → Prop}
   simp [List.takeWhile, isUnwind] at hw
 
 /-- `UnwTF` does not depend on the parts of the state that the scheduler changes. -/
-theorem unwTF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwTF env tys B ann s)
+theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : UnwTF0 env tys B ann s)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
-    UnwTF env tys B ann s' := by
+    UnwTF0 env tys B ann s' := by
   obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hkr, hst, hnk, hnw, hX, hv⟩ := h
   obtain ⟨r', hr', hrs⟩ := hct.2.1 k r hkr
   have e : r' = r := by
@@ -1053,19 +1062,21 @@ theorem unwTF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     · simp only [ej, ↓reduceIte] at hj ⊢
       exact hct.2.1 j r0 hj
   refine ⟨X, W1, rest, h0, pre, k, r, hf.trans hfr, hr', hst, hnk, hnw, ?_, ?_⟩
-  · rcases hX with hX | ⟨G, hG, bd, hb, hnp, hGo, hall⟩
+  · rcases hX with hX | ⟨G, hG, ⟨bd, hb, hnp, hGo, hall⟩ | ⟨bd, blk, p, pblk, st, kl, a, hP⟩⟩
     · exact .inl hX
-    · refine .inr ⟨G, hG, bd, hb, hnp, hGo, fun a ha => ?_⟩
+    · refine .inr ⟨G, hG, .inl ⟨bd, hb, hnp, hGo, fun a ha => ?_⟩⟩
       rw [hol] at ha
       rw [hh]
       exact hall a ha
+    · refine .inr ⟨G, hG, .inr ⟨bd, blk, p, pblk, st, kl, a, ?_⟩⟩
+      rw [hh]; exact hP
   · rcases hv with hv | hv
     · exact .inl (unwT_congr hv hh hk hcp rfl hl hcs)
     · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt hsz)
 
 /-- A stack of `UnwTF` is not at the end of an unwinding, and not at the last `Return`. -/
-theorem unwTF_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :
+theorem unwTF0_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF0 env tys B ann s) :
     ¬ UnwEnd s ∧ ¬ LastReturn env s := by
   obtain ⟨X, W1, rest, h0, pre, k, r, hfr, -⟩ := h
   constructor

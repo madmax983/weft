@@ -1,5 +1,5 @@
 # DESC: kept slots: a call drops the rule that a stop capability of the callee is one of the caller.
-# EXPECT: 254 verified, 1 error
+# EXPECT: 261 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/checker.rs"

@@ -133,10 +133,10 @@ pub fn ex_input_places_not_vacuous() {
     s3.push(f0);
     s3.push(el);
     let mut places: Vec<TPlace> = Vec::new();
-    places.push(TPlace { root: RootId(0), parent: None, steps: s0.as_slice() });
-    places.push(TPlace { root: RootId(0), parent: Some(PlaceId(0)), steps: s1.as_slice() });
-    places.push(TPlace { root: RootId(0), parent: Some(PlaceId(0)), steps: s2.as_slice() });
-    places.push(TPlace { root: RootId(0), parent: Some(PlaceId(1)), steps: s3.as_slice() });
+    places.push(TPlace { root: RootId(0), parent: None, steps: s0, display: String::new(), wild_base: None, one: None });
+    places.push(TPlace { root: RootId(0), parent: Some(PlaceId(0)), steps: s1, display: String::new(), wild_base: None, one: None });
+    places.push(TPlace { root: RootId(0), parent: Some(PlaceId(0)), steps: s2, display: String::new(), wild_base: None, one: None });
+    places.push(TPlace { root: RootId(0), parent: Some(PlaceId(1)), steps: s3, display: String::new(), wild_base: None, one: None });
     let mut root_kinds: Vec<RootKind> = Vec::new();
     root_kinds.push(RootKind::Param);
     let t = Tables {
@@ -144,7 +144,7 @@ pub fn ex_input_places_not_vacuous() {
         roots: 1,
         tasks: 0,
         caps: 0,
-        places,
+        places: places.as_slice(),
         vars: Vec::new(),
         root_kinds,
         task_kinds: Vec::new(),
@@ -165,6 +165,7 @@ pub fn ex_input_places_not_vacuous() {
         empty_at: e5.as_slice(),
         unwound_at: e5.as_slice(),
         rest_linear: e5.as_slice(),
+        renews_at: e5.as_slice(),
         spared_at: e5.as_slice(),
         owner: e6.as_slice(),
         moved_part: e7.as_slice(),

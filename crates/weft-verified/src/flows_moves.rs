@@ -4,7 +4,7 @@
 //! The spec rules:
 //!
 //! ```text
-//! moved(V, Q)           :- moved_at(V, P), cfg_edge(P, Q).
+//! moved(V, Q)           :- moved_at(V, P), cfg_edge(P, Q), !renews_at(V, P).
 //! moved(V, Q)           :- moved(V, P), cfg_edge(P, Q), !rebound_at(V, P).
 //! use_after_move(V, P)  :- uses(V, P), moved(V, P).
 //! unset(V, Q)           :- unset_at(V, P), cfg_edge(P, Q).
@@ -13,9 +13,14 @@
 //! moved_immovable(V, P) :- moved_at(V, P), immovable(V).
 //! ```
 //!
-//! `moved` and `unset` have the same form: a gen relation (`moved_at` or
-//! `unset_at`) and the kill relation `rebound_at`. `spec_flow_from` is the
-//! least set that is closed under the two rules, for one variable.
+//! `moved` and `unset` have the same form: a gen relation and the kill
+//! relation `rebound_at`. The gen nodes of `moved` are the nodes of
+//! `moved_at` that are not in `renews_at` (`spec_move_gen`, ADR 0026), and
+//! the gen relation of `unset` is `unset_at`. `spec_flow_from` is the
+//! least set that is closed under the two rules, for one variable and a
+//! gen list. `spec_moved` is the same for the gen nodes of `moved`, and
+//! `lemma_moved_gen` gives it from the gen list of [`moves_violations`]
+//! (`minus` of `moved_at` and `renews_at`).
 //! [`moves_violations`] gives exactly the pairs of `spec_use_after_move`,
 //! `spec_use_before_set` and `spec_moved_immovable`. For each variable with
 //! a gen node and a use, it runs `reach_targets` of `flows.rs`: two verified
@@ -23,7 +28,7 @@
 //!
 //! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
-use crate::flows::{adjacency, check_monotone, falses, reach_targets, zeros, FlowFacts};
+use crate::flows::{adjacency, check_monotone, falses, minus, reach_targets, zeros, FlowFacts};
 use crate::flows_linear::rows_of;
 use vstd::prelude::*;
 
@@ -49,9 +54,58 @@ pub open spec fn spec_flow_from(f: &FlowFacts, g: Seq<(usize, usize)>, v: int, q
     forall|s: Set<int>| #[trigger] spec_flow_closed(f, g, v, s) ==> s.contains(q)
 }
 
-/// `moved(V, Q)`.
+/// A gen node of `moved(V, _)`: `moved_at(V, P)` and not `renews_at(V, P)`.
+pub open spec fn spec_move_gen(f: &FlowFacts, v: int, p: int) -> bool {
+    crate::flows::spec_moved_at(f, v, p) && !crate::flows::spec_has(f.renews_at@, v, p)
+}
+
+/// The set `s` is closed under the two rules of `moved(V, _)`.
+pub open spec fn spec_moved_closed(f: &FlowFacts, v: int, s: Set<int>) -> bool {
+    &&& forall|p: int, q: int| spec_move_gen(f, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q) ==> s.contains(q)
+    &&& forall|p: int, q: int|
+        s.contains(p) && !crate::flows::spec_rebound_at(f, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q)
+            ==> s.contains(q)
+}
+
+/// `moved(V, Q)`: `q` is in each set that is closed under the rules.
 pub open spec fn spec_moved(f: &FlowFacts, v: int, q: int) -> bool {
-    spec_flow_from(f, f.moved_at@, v, q)
+    forall|s: Set<int>| #[trigger] spec_moved_closed(f, v, s) ==> s.contains(q)
+}
+
+/// The flow of a gen list with exactly the gen nodes of `moved` is
+/// `moved`: the closed sets of the two are the same.
+pub proof fn lemma_moved_gen(f: &FlowFacts, g: Seq<(usize, usize)>)
+    requires
+        forall|v: int, p: int| #[trigger] crate::flows::spec_has(g, v, p) == spec_move_gen(f, v, p),
+    ensures
+        forall|v: int, q: int| #[trigger] spec_flow_from(f, g, v, q) == spec_moved(f, v, q),
+{
+    assert forall|v: int, s: Set<int>| #[trigger] spec_flow_closed(f, g, v, s) == spec_moved_closed(f, v, s) by {
+        if spec_flow_closed(f, g, v, s) {
+            assert forall|p: int, q: int| spec_move_gen(f, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q)
+                implies s.contains(q) by {
+                assert(crate::flows::spec_has(g, v, p));
+            }
+        }
+        if spec_moved_closed(f, v, s) {
+            assert forall|p: int, q: int| crate::flows::spec_has(g, v, p) && #[trigger] crate::flows::spec_cfg_edge(f, p, q)
+                implies s.contains(q) by {
+                assert(spec_move_gen(f, v, p));
+            }
+        }
+    }
+    assert forall|v: int, q: int| #[trigger] spec_flow_from(f, g, v, q) == spec_moved(f, v, q) by {
+        if spec_flow_from(f, g, v, q) {
+            assert forall|s: Set<int>| #[trigger] spec_moved_closed(f, v, s) implies s.contains(q) by {
+                assert(spec_flow_closed(f, g, v, s));
+            }
+        }
+        if spec_moved(f, v, q) {
+            assert forall|s: Set<int>| #[trigger] spec_flow_closed(f, g, v, s) implies s.contains(q) by {
+                assert(spec_moved_closed(f, v, s));
+            }
+        }
+    }
 }
 
 /// `unset(V, Q)`.
@@ -551,7 +605,14 @@ pub fn moves_violations(f: &FlowFacts, rank: &[usize]) -> (r: MovesOut)
     } else {
         zero.as_slice()
     };
-    let (uam, s1, r1) = reached_uses(f, ss, &pred, &f.moved_at, &ub, &rb, rk);
+    // The gen nodes of `moved`: a node of `renews_at` gives the variable
+    // a new value after its move (ADR 0026).
+    let gm = minus(&f.moved_at, &f.renews_at);
+    proof {
+        assert forall|w: int, p: int| #[trigger] crate::flows::spec_has(gm@, w, p) == spec_move_gen(f, w, p) by {}
+        lemma_moved_gen(f, gm@);
+    }
+    let (uam, s1, r1) = reached_uses(f, ss, &pred, &gm, &ub, &rb, rk);
     let (ubs, s2, r2) = reached_uses(f, ss, &pred, &f.unset_at, &ub, &rb, rk);
     let searches = if s1 <= usize::MAX - s2 {
         s1 + s2

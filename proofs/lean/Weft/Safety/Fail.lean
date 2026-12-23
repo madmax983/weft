@@ -333,7 +333,7 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     · have e : s1.expired = s.expired := hcm1.expired
       show x ∈ s1.expired
       rw [e]; exact hx
-  refine ⟨⟨⟨r, ⟨_, .inl ⟨_, [], false, rfl, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hinv1.ksz⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
+  refine ⟨⟨⟨r, ⟨_, .inl ⟨_, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hinv1.ksz⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
     othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
     fun w hw y a hy => ?_,
     (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) =>

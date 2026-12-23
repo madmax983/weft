@@ -144,6 +144,9 @@ logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
   core IR. It is the dynamic semantics, not the Phase 2 runtime.
 - Phase 2 (native compiler, `std.rt` on io_uring/kqueue/IOCP, HTTP/2/3, TLS) and Phase 3
   (GC tier) are not started. See `docs/adr/0001-phase-1-scope.md`.
+- Track V (contracts and proofs for the programs of users, with simulation and mutation
+  tests) is a proposal and is not started. See `docs/adr/0021-built-in-verification.md`
+  and `docs/plan/verification.md`.
 
 ## Development
 
