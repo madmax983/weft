@@ -220,16 +220,16 @@ def envRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
     | _ => none
   | _ => none
 
-/-- The element kind of the target of field `j` of the environment of closure `c`, if
-the field is a reference `&Vec<T>` with flat elements, as `vrefOf` (M7 part 3). -/
+/-- The target shape of field `j` of the environment of closure `c`, if the field is a
+reference `&T` to a heavy shape, as `vrefOf` (M7 part 3, stage O4). -/
 def envVRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
   match (tys.envs[c]?).bind (·[j]?) with
   | some (some t) =>
     match STy.unfold tys 64 (.mk t []) with
     | some (.Ref t', env) =>
       match vtyOf tys 16 (.mk t' env) with
-      | some (.vec e) => if e.flat ∧ e.depth < flatDepth then some e else none
-      | _ => none
+      | some k => if k.heavy then some k else none
+      | none => none
     | _ => none
   | _ => none
 
@@ -244,12 +244,12 @@ def envVecKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
   | _ => none
 
 /-- The shape of a field of an environment (M7): a value of a flat kind, a reference
-to a value of a flat kind, a reference to a `Vec` with flat elements, or a `Vec` with
-flat elements that the closure owns (part 5). -/
+to a value of a flat kind, a reference to a value of a heavy shape `k` (`VTy.heavy`), or a
+`Vec` with flat elements that the closure owns (part 5). -/
 inductive EnvF where
   | val (k : VTy)
   | ref (k : VTy)
-  | vref (e : VTy)
+  | vref (k : VTy)
   | vec (e : VTy)
   deriving DecidableEq, Repr
 
