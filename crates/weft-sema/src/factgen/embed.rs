@@ -86,6 +86,11 @@
 //!   body, which ends after each node that can run the other body
 //!   (`split_rebinds`, in a retry only; `docs/plan/core-ir.md` 6, "New
 //!   values of a captured reference in another body as built").
+//! - The `Ret` node of a call that runs a closure body that gives a
+//!   captured reference `s` a new value uses the old value of `s` and
+//!   rebinds `s` in the facts. No code runs at the `Ret` node, so its
+//!   instruction does not read `s`. If a later node reads `s`, the `Ret`
+//!   node binds it with a borrow of one of its groups (`frame_binds`).
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -4892,10 +4897,21 @@ fn one_body_with(
             // facts of the node). A node of the body that reads `c` after
             // it is an `Unbound` error: the mirror does not know the new
             // value.
-            let clos_used: Vec<usize> = if key.is_some_and(|k| k.phase == Phase::Ret) {
-                clos_used.into_iter().filter(|c| !k.contains(c)).collect()
+            //
+            // The same for a reference that the closure body gives a new
+            // value (`s = &z[0]` in the body of `twice(|| ..)`): the facts
+            // use the old value of `s` at the `Ret` node and rebind `s`
+            // there, but no code runs there. The node ends `s`, and if a
+            // later node reads `s`, the `Ret` node binds it
+            // (`frame_binds`).
+            let at_ret = key.is_some_and(|k| k.phase == Phase::Ret);
+            let (clos_used, used): (Vec<usize>, Vec<usize>) = if at_ret {
+                (
+                    clos_used.into_iter().filter(|c| !k.contains(c)).collect(),
+                    used.into_iter().filter(|v| !k.contains(v)).collect(),
+                )
             } else {
-                clos_used
+                (clos_used, used)
             };
             let ms = muts.get(n).map_or(&[][..], Vec::as_slice);
             let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);

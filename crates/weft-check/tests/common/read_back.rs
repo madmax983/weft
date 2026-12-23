@@ -225,7 +225,8 @@ pub fn differences(f: &FnFacts) -> Vec<String> {
             x.$m(stringify!($name), $src.$name.to_vec());
         )*};
     }
-    rels!(rel2, t: cfg_edge, points_into, mutates_at, reads_at, performs_at, footprint,
+    rels!(rel2, t: cfg_edge, points_into, mutates_at, reads_at, performs_at, performs_once_at,
+        footprint,
         rebound_at, uses, moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at,
         owner, moved_part, rest_linear, renews_at, releases_at, spared_at, spawned_at, joined_at,
         task_reads, task_writes, captures, mut_through, kept, spawns_in, lends_mut,

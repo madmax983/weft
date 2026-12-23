@@ -219,6 +219,7 @@ fn ex_owner_rows() -> (r: FactRows)
         points_into: Vec::new(),
         mutates_at: Vec::new(),
         performs_at: Vec::new(),
+        performs_once_at: Vec::new(),
         footprint: Vec::new(),
         rebound_at: Vec::new(),
         uses: Vec::new(),
