@@ -1584,7 +1584,7 @@ What stays trusted: the names of the fields (a relation of the rows is the field
 `bridge::each_fact`), the copies of the place and variable records and of the counts
 into the tables, the keys of the cover (`bridge::violation_keys` and the facts of the
 diagnostics; a difference adds an error, it cannot remove one), the loop that adds the
-diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W0805, W0803, W0801, W0802) and the input flags (`param_rooted`, `fork_task`, `nonportable`, `uniq`) are verified now (`eff_names`, `tables::param_rooted`, `tables::task_flags`; see "The effect names and the input flags as built" in `docs/plan/core-ir.md`); `FnFacts::eff_tables` copies the fields of the records, and the kinds of the roots and the tasks, into the verified tables.
+diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W0805, W0803, W0801, W0802) and the input flags (`param_rooted`, `fork_task`, `nonportable`, `uniq`) are verified now (`eff_names`, `tables::param_rooted`, `tables::task_flags`; see "The effect names and the input flags as built" in `docs/plan/core-ir.md`); `FnFacts` keeps the records in the verified types (`TPlace`, `VarFlags`, `THandler`, `RootKind`, `TaskKind`), and `FnFacts::tables` and `FnFacts::eff_tables` give them to the verified tables with no copy of a field (trusted-base item T3, `docs/plan/trusted-base.md`).
 
 ## Mutation tests
 

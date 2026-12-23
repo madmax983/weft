@@ -73,12 +73,12 @@ fn build(s: &Shape) -> FnFacts {
     }
     for (i, flags) in s.vars.iter().enumerate() {
         let mut v = VarInfo::plain(format!("x{i}"), VarKind::Local, Span::default(), "T");
-        v.linear = flags[0];
-        v.has_on_abort = flags[1];
-        v.once = flags[2];
-        v.immovable = flags[3];
-        v.nonportable = flags[4];
-        v.uniq = flags[5];
+        v.flags.linear = flags[0];
+        v.flags.has_on_abort = flags[1];
+        v.flags.once = flags[2];
+        v.flags.immovable = flags[3];
+        v.flags.nonportable = flags[4];
+        v.flags.uniq = flags[5];
         f.add_var(v);
     }
     for _ in 0..s.nodes {
@@ -97,8 +97,10 @@ fn build(s: &Shape) -> FnFacts {
     }
     for &(sim_root, e) in &s.handlers {
         f.handlers.push(HandlerInfo {
-            effect: format!("E{}", e % 2),
-            sim_root,
+            rec: weft_facts::THandler {
+                effect: format!("E{}", e % 2),
+                sim_root,
+            },
             span: Span::default(),
         });
     }

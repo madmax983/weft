@@ -358,8 +358,10 @@ fn ids(em: &mut Em<'_>, h: HandlerId) -> (weft_facts::HandlerId, CapId) {
     );
     let hid = weft_facts::HandlerId(u32::try_from(em.facts.handlers.len()).unwrap_or(u32::MAX));
     em.facts.handlers.push(HandlerInfo {
-        effect,
-        sim_root: false,
+        rec: weft_facts::THandler {
+            effect,
+            sim_root: false,
+        },
         span,
     });
     let cap = em.facts.add_cap();
@@ -428,7 +430,7 @@ pub fn handle_exit(
             // The value leaves the handled body (to a `resume` of a clause,
             // or to the destination): a linear value of `_0` ends there, so
             // a re-run of a `multi` handler gives `_0` a new one.
-            if em.facts.var(s).linear {
+            if em.facts.var(s).flags.linear {
                 em.facts.moved_at.push((s, n));
             }
         }
@@ -493,7 +495,7 @@ pub fn handle_post(
 /// value.
 pub fn handle_post_value(em: &mut Em<'_>, n: NodeId, bound: &[VarId]) {
     for &v in bound {
-        if !em.facts.var(v).linear {
+        if !em.facts.var(v).flags.linear {
             em.facts.rebound_at.push((v, n));
         }
     }
@@ -1970,7 +1972,7 @@ pub fn copy_node(
     // `handle`, so a linear value there ends before the next run binds it.
     if let Some(BodyKind::Handled(h)) = p.body(hb).map(|b| b.kind) {
         if let Some(v) = handle_dest_var(em, h) {
-            if em.facts.var(v).linear {
+            if em.facts.var(v).flags.linear {
                 em.facts.moved_at.push((v, c));
             }
         }
@@ -2633,7 +2635,7 @@ fn reentry_args(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, m: &MapCx<'_
                 .filter(|(v, q)| {
                     kept(v) && clause_of(facts, *q) == Some(cb) && {
                         let info = facts.var(*v);
-                        !info.linear && !info.immovable
+                        !info.flags.linear && !info.flags.immovable
                     }
                 })
                 .map(|&(v, q)| (v, q, 0))
@@ -4001,7 +4003,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .filter_map(|k| t.vars.get(k).map(|v| (key_body(k), v)))
         .filter(|&(_, v)| {
             let info = facts.var(v);
-            info.linear || info.immovable || info.callable
+            info.flags.linear || info.flags.immovable || info.callable
         })
         .collect();
     // A run node in a clause gets the facts of the clauses that it runs
@@ -4205,7 +4207,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 nodes.contains(x)
                     && !own.contains(v)
                     && locals.contains(v)
-                    && (facts.var(*v).linear || moves_of(*v))
+                    && (facts.var(*v).flags.linear || moves_of(*v))
             })
             .map(|&(v, _)| v)
             .collect();
@@ -4214,7 +4216,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .iter()
             .map(|&(v, _)| v)
             .chain(renewed.iter().copied())
-            .map(|v| (v, facts.var(v).has_on_abort, facts.var(v).linear))
+            .map(|v| {
+                (
+                    v,
+                    facts.var(v).flags.has_on_abort,
+                    facts.var(v).flags.linear,
+                )
+            })
             .collect();
         let ends = kept_on_a_path((&facts.cfg_edge, &leave), part, (nodes, entry), &moved);
         let in_part = |rows: &[(VarId, NodeId)], v: VarId| {
@@ -4244,7 +4252,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             // The move is a move in part (`rest_linear`): if the value is
             // live before the node, the abort is an error there (W0602).
             // If not, the move in part changes nothing.
-            let raw = facts.var(v).linear && !facts.var(v).has_on_abort;
+            let raw = facts.var(v).flags.linear && !facts.var(v).flags.has_on_abort;
             if moves && raw && hx.early_aborts.contains(&(r.node, r.handler)) {
                 new.rest_linear.push((v, r.node));
             }
@@ -4252,7 +4260,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             // ([`Settle`]). A move needs a use at the run node: the use
             // after a move before the node stays an error (W0302).
             let used = new.uses.iter().any(|&(w, _)| w == v);
-            if facts.var(v).linear && renewed.contains(&v) {
+            if facts.var(v).flags.linear && renewed.contains(&v) {
                 let kind = if moves && used && !e.over_old && e.only(Held::Empty) {
                     Some(0)
                 } else if moves && used && e.only(Held::New) {
@@ -5533,7 +5541,7 @@ fn live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
     // new value: `empty_at` only says that it has no linear part. An
     // `overwrites` (a new value on some paths) does not stop `moved` for it.
     let none: [(VarId, NodeId); 0] = [];
-    let linear = facts.var(v).linear;
+    let linear = facts.var(v).flags.linear;
     let (rb, empty, ow) = (
         at(&facts.rebound_at),
         at(if linear { &facts.empty_at } else { &none }),
