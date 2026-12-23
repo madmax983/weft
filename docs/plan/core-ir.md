@@ -18314,3 +18314,39 @@ The R stages start after one review round.
 | The oracle cannot run 93 of 134 corpus programs (no `main`, no tests) | certain | the corpus markers protect them; a `lost-clean` needs a signed entry |
 | `SCRATCH` goes away before the migration ends | high | rule 9: the repository holds each file that a stage reads; the tier-2 probes are in an archive with a committed hash (§2.1) |
 | A stale oracle cache makes `cargo test` red after an interpreter change | medium | rule 3: the stage that changes the interpreter regenerates the cache in its commit; `tier1.rs` names the stale key |
+
+### A `once` operation of a handler with a `multi` operation (track P, as built)
+
+The problem. The rule `multi_at(P) :- performs_at(P, Cap), clause_multi(Cap)`
+reads only the capability. In a handler of an effect with a `multi` operation
+and a `once` operation, each perform of the `once` operation is a `multi_at`
+node. The effects mirror copied the frame there. A handled body that holds a
+linear value across a perform of the `once` operation, whose clause stops, is
+clean for the checker: the code after the perform is not reached, so it has
+no facts (`frame_reached`). The mirror had that code, so it failed the check
+(a disagreement in `eff_embed.rs`).
+
+Hole or glue. The interpreter runs each such body with no fault (several
+seeds): a `once` operation gives its clause a `once` continuation, so the
+clause resumes the node at most once. A body that holds a value across a
+perform of the `multi` operation is rejected (W0503) and faults when it runs
+with `--unchecked`. So it is glue, not a hole.
+
+The change (`crates/weft-sema/src/factgen/eff_embed.rs`). `once_performs`
+marks the `Main` node of each `perform` of a `once` operation (the effect of
+the row, or of the handler of each capability of the node). The `multi` flag
+of the index of the mirror leaves out the rule of `performs_at` at such a
+node. A call node keeps the rule: the callee can perform each operation.
+`eff_refines` validates the mirror as before: if the flag is wrong, the
+validation fails and the body is out. No change of `spec/weft.dl`.
+
+Tests. `a_once_operation_of_a_handler_with_a_multi_operation_copies_no_frame`
+(`crates/weft-check/tests/eff_embed.rs`): `held_stop`, `held_before_mm`,
+`mm_then_held` and `mm_branch_held` are in, and the guard `held_mm` stays out.
+`clause_values.rs` has the callees `held` and `held_m` in `multi_cases`. The
+corpus counts of `proof_coverage.rs` do not change.
+
+Not changed: the checker is too strict at the same nodes. If the clause of
+the `once` operation resumes, the checker gives W0503 for a value that the
+body holds across the perform, but no run copies it. A precise rule needs the
+mode of the operation in the facts: a change of the spec, for Mark.
