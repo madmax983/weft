@@ -347,7 +347,7 @@ its buffers (stage U1). -/
 theorem cellVal_unw {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (h : CellVal tys bd l v)
     (hu : unwL tys bd l = true) : NoLinT flatDepth v := by
   simp only [unwL, Bool.and_eq_true, Bool.not_eq_true'] at hu
-  rcases h with h | ⟨-, b, rfl⟩ | ⟨k, hk, hv⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
+  rcases h with ⟨h, -⟩ | ⟨-, b, rfl⟩ | ⟨k, hk, hv⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
   · exact noLinT_of_noLinD _ _ h
   · simp [NoLinT]
   · rw [hk] at hu

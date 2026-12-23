@@ -64,7 +64,8 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     by_cases he : l = l'
     · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
       subst ha'
-      exact ⟨.inr (.inr (he ▸ plainL_of_kind hk)), v, hv, .inl (noLin_of_valOk' hvk hkd)⟩
+      exact ⟨.inr (.inr (he ▸ plainL_of_kind hk)), v, hv,
+        he ▸ cellVal_of (noLin_of_valOk' hvk hkd) (vrefOf_of_kind hk)⟩
     · simp only [he, ↓reduceIte] at ha'
       exact hinv.live l' a' ha'
   · intro l₁ l₂ b h₁ h₂

@@ -69,7 +69,7 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases he : a = a'
     · subst he
       obtain ⟨_, b, ps, _, _, _, rfl, _⟩ := hv
-      exact ⟨.ref ⟨b, ps⟩, by simp, .inl (noLin_ref _)⟩
+      exact ⟨.ref ⟨b, ps⟩, by simp, cellVal_ref _⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     have hne : r ≠ l' := by

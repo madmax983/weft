@@ -32,7 +32,7 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   refine ⟨v, hv, ?_, fun hl => absurd hl hnl⟩
   rcases hab.2.1 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩
   · exact .inl (cellVal_unw hcv hu)
-  rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
+  rcases hcv with ⟨h, -⟩ | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
   · exact .inl (noLinT_of_noLinD _ _ h)
   · exact .inl (by simp [NoLinT])
   · rw [hk] at hk'; cases hk'

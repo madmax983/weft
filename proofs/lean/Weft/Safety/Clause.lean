@@ -186,7 +186,8 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' _ hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨_, by simp, .inl (noLin_kont k)⟩
+    · subst he; obtain rfl := h.distinct l l' a ha ha'
+      exact ⟨_, by simp, cellVal_of (noLin_kont k) (vrefOf_of_kont hk)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     by_cases he : l' = l

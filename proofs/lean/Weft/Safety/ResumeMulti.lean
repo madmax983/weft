@@ -171,7 +171,7 @@ theorem NoLin.linId {v : Val} (h : NoLin v) : linIdOf v = none := by
 /-- The value of a cell of a local of a flat shape has no linear part. -/
 theorem cellVal_noLin {tys : Tys} {bd : Body} {l : LocalId} {v : Val} {k : VTy}
     (h : CellVal tys bd l v) (hk : kindOf tys bd l = some k) : NoLin v := by
-  rcases h with h | ⟨hv, -⟩ | ⟨k', ho, -⟩ | ⟨hf, -⟩ | ⟨ht, -⟩
+  rcases h with ⟨h, -⟩ | ⟨hv, -⟩ | ⟨k', ho, -⟩ | ⟨hf, -⟩ | ⟨ht, -⟩
   · exact h
   · rw [vecOf_of_kind hk] at hv; cases hv
   · rw [ownOf_of_kind hk] at ho; cases ho

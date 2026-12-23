@@ -982,12 +982,12 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
     (h : ArgR tys cb s H l v) : CellVal tys cb l v := by
   rcases h with ⟨-, rfl⟩ | ⟨k, hk, hv⟩ | ⟨k, b, ps, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hfl, hv, -⟩ |
       ⟨k, hk, hv, -⟩
-  · exact .inl noLin_moved
-  · exact .inl (noLin_of_valOk' hv (kindOf_depth hk))
-  · exact .inl (noLin_ref _)
+  · exact cellVal_moved
+  · exact cellVal_valOk hk hv
+  · exact cellVal_ref _
   · exact .inr (.inl ⟨by rw [he]; rfl, b, rfl⟩)
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
-    · exact .inl (by simp [NoLin, NoLinD])
+    · exact cellVal_of (by simp [NoLin, NoLinD]) (vrefOf_of_fn hfl)
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
   · exact .inr (.inr (.inl ⟨k, hk, hv⟩))
 
@@ -1446,8 +1446,8 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     refine ⟨.inl ?_, v, hv, ?_⟩
     · rw [hSk]; exact hP2.newk a hge
     · rcases hq with ⟨-, rfl⟩ | ⟨k, hk, hvk⟩ | ⟨k, hk, hvk⟩
-      · exact .inl noLin_moved
-      · exact .inl (noLin_of_valOk' hvk (kindOf_depth hk))
+      · exact cellVal_moved
+      · exact cellVal_valOk hk hvk
       · exact .inr (.inr (.inl ⟨k, hk, hvk⟩))
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
   · intro l hl _ _ _ hon _ _ _ _
