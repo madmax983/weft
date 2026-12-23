@@ -342,16 +342,16 @@ theorem inlK_ne {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat}
 theorem clauseDone_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) {j : Nat} (h : ClauseDone s j) :
     ClauseDone (inlK s k r fr) j := by
-  obtain ⟨r', hr', h1, h2⟩ := h
+  obtain ⟨r', hr', h1⟩ := h
   by_cases e : j = k
   · subst e; rw [hk] at hr'; cases hr'; exact absurd hst h1
-  · exact ⟨r', by rw [inlK_ne e]; exact hr', h1, h2⟩
+  · exact ⟨r', by rw [inlK_ne e]; exact hr', h1⟩
 
 /-- A clause that is done in `inlK` is done in `s`, for each record but `k`. -/
 theorem clauseDone_of_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat}
     (e : j ≠ k) (h : ClauseDone (inlK s k r fr) j) : ClauseDone s j := by
-  obtain ⟨r', hr', h1, h2⟩ := h
-  exact ⟨r', by rw [← inlK_ne (fr := fr) (r := r) e]; exact hr', h1, h2⟩
+  obtain ⟨r', hr', h1⟩ := h
+  exact ⟨r', by rw [← inlK_ne (fr := fr) (r := r) e]; exact hr', h1⟩
 
 /-- The drop of the clause mark of `UnwTF` (no frame `G` above it): the state after the
 step is the virtual state, with `UnwT` or `UnwTH` (U5f.6c). -/
@@ -792,8 +792,8 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hrt : RootOf V0 = RootOf s := by
       show RootOf S' = _; rw [hS']; exact rootOf_of_view (s' := R) hRv
     have hcs : ∀ j, ClauseDone s j → ClauseDone V0 j := by
-      rintro j ⟨r', hr', h1, h2⟩
-      exact ⟨r', by rw [hV0c j (Nat.ne_of_lt (lt_of_getElem? hr'))]; exact hr', h1, h2⟩
+      rintro j ⟨r', hr', h1⟩
+      exact ⟨r', by rw [hV0c j (Nat.ne_of_lt (lt_of_getElem? hr'))]; exact hr', h1⟩
     have hnid : s.nextId ≤ V0.nextId := by
       show s.nextId ≤ S'.nextId; rw [hLn, hRn]; exact Nat.le_refl _
     exact .inr ⟨g2, fs2, b', hU2,

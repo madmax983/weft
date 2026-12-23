@@ -210,17 +210,22 @@ theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
-/-- Continuation `k` of `s` has resumed or is dropped, and it holds no frame (M9): the
-end of its clause only drops it. -/
+/-- Continuation `k` of `s` has resumed or is dropped (M9): the end of its clause drops
+it, and its template if it has one (stage MM). -/
 def ClauseDone (s : State) (k : Nat) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh
+
+/-- `ClauseDone`, and the continuation holds no frame: the end of its clause only drops
+it. -/
+def ClauseNil (s : State) (k : Nat) : Prop :=
   ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = []
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSame`. -/
 theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
     ClauseDone s' k := by
-  obtain ⟨r, hr, hst, hfr⟩ := h
-  obtain ⟨r', hr', hf', -, hs'⟩ := hc.2.1 k r hr
-  refine ⟨r', hr', ?_, hf'.trans hfr⟩
+  obtain ⟨r, hr, hst⟩ := h
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
   · intro h; cases h
@@ -228,14 +233,14 @@ theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : Cont
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSameD`. -/
 theorem ClauseDone.keepD {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSameD s s') :
     ClauseDone s' k := by
-  obtain ⟨r, hr, hst, hfr⟩ := h
+  obtain ⟨r, hr, hst⟩ := h
   obtain ⟨r', hr', hs'⟩ := hc.2.1 k r hr
-  rcases hs' with ⟨hf', -, hs'⟩ | ⟨-, hd, -, hf⟩
-  · refine ⟨r', hr', ?_, hf'.trans hfr⟩
+  rcases hs' with ⟨-, -, hs'⟩ | ⟨-, hd, -, -⟩
+  · refine ⟨r', hr', ?_⟩
     rcases hs' with e | ⟨-, e⟩ <;> rw [e]
     · exact hst
     · intro h; cases h
-  · exact ⟨r', hr', by rw [hd]; exact (fun h => by cases h), hf⟩
+  · exact ⟨r', hr', by rw [hd]; exact (fun h => by cases h)⟩
 
 /-- The state after the end of the clause of continuation `k` (M9): the continuation
 is dropped. -/
@@ -336,7 +341,7 @@ none, one `handle` mark, the clause mark of a continuation that has resumed, a `
 mark, a timeout mark (U5a), or a `sim` mark of worker 0 of a task with worker 0
 (stage S). -/
 def MarkList (s : State) (ms : List SFrame) : Prop :=
-  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
+  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseNil s k) ∨
     (∃ sid, ms = [.scope sid]) ∨ (∃ id h, ms = [.timeout id h]) ∨
     ∃ si, ms = [.sim si 0] ∧ ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0
 

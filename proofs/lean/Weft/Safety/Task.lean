@@ -576,8 +576,8 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · rw [hct]; exact hbg.2.1
   · rw [hn]; exact hbg.2.2.1
-  · obtain ⟨r0, hr0, h1, h2⟩ := hbg.2.2.2.1 j hj
-    exact ⟨r0, by rw [hct]; exact hr0, h1, h2⟩
+  · obtain ⟨r0, hr0, h1⟩ := hbg.2.2.2.1 j hj
+    exact ⟨r0, by rw [hct]; exact hr0, h1⟩
   · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
       by rw [hE.simsz]; exact hbg.2.2.2.2.2.1,
       (templFrames_of_conts hct).trans hbg.2.2.2.2.2.2⟩
@@ -835,8 +835,8 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     · have hc' := hown1.capB y c (hcl1 y hy) hm
       have hcs : (storeCell s a .moved).capture = s.capture := rfl
       rw [hcs, hc] at hc'; cases hc'
-    · obtain ⟨r0, hr0, h1, h2⟩ := hj
-      exact ⟨r0, by rw [hPct]; exact hr0, h1, h2⟩
+    · obtain ⟨r0, hr0, h1⟩ := hj
+      exact ⟨r0, by rw [hPct]; exact hr0, h1⟩
   refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
     (hnb.congr ht2 hc2)) ?_
   rintro _ s' ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩

@@ -6391,8 +6391,8 @@ theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} (hk : ¬ ClauseD
     (h : ClauseDone s j) : ClauseDone (resumeState s k r) j := by
   by_cases e : j = k
   · subst e; exact absurd h hk
-  · obtain ⟨r0, hr0, h1, h2⟩ := h
-    refine ⟨r0, ?_, h1, h2⟩
+  · obtain ⟨r0, hr0, h1⟩ := h
+    refine ⟨r0, ?_, h1⟩
     rw [resumeState_conts]
     simp [e, hr0]
 
@@ -6637,7 +6637,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro j hj
     rw [← hS3]
     refine clauseDone_resume ?_ (hj.keep hcs2)
-    rintro ⟨r0, hr0, hne, -⟩
+    rintro ⟨r0, hr0, hne⟩
     rw [hk''] at hr0; cases hr0
     exact hne hst''
   -- The cells of the old lists keep their values.
@@ -6683,7 +6683,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun h => h.of_eq hrt3)
   -- The clause frame waits at the `resume` for the handled body.
   have hcdk : ClauseDone s3 k' := by
-    refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp, rfl⟩
+    refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp⟩
     rw [← hS3, resumeState_conts]
     have hlt3 : k' < ({ s1 with frames := .code f1 :: ws } : State).conts.size :=
       lt_of_getElem? hk''
@@ -7156,9 +7156,10 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact (stack_return env tys B ann hP s f g rest bd [.handle i c o]
           (.inr (.inl ⟨i, c, o, rfl⟩)) hfr hB hb hat ⟨hw, hc'⟩
           (fun p hp => Nat.lt_trans (hlt p (hog ▸ hp)) hi) hd blk hblk hst hkd hnc hO)
-      · exact (stack_return env tys B ann hP s f g rest bd [.clause k]
-          (.inr (.inr (.inl ⟨k, rfl, hcd⟩))) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp))
-          hd blk hblk hst hkd hnc hO)
+      · obtain ⟨r, hr, hrs⟩ := hcd
+        exact (stack_return env tys B ann hP s f g rest bd [.clause k]
+          (.inr (.inr (.inl ⟨k, rfl, r, hr, hrs, hT.toD.nil hr hrs⟩))) hfr hB hb hat ⟨hw, hc'⟩
+          (fun p hp => hid p (hhe ▸ hp)) hd blk hblk hst hkd hnc hO)
       · exact (stack_return env tys B ann hP s f g rest bd [.scope sid]
           (.inr (.inr (.inr (.inl ⟨sid, rfl⟩)))) hfr hB hb hat ⟨hw, hc'⟩ (fun p hp => hid p (hhe ▸ hp))
           hd blk hblk hst hkd hnc hO)
