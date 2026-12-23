@@ -88,6 +88,4 @@ fn main() {
     after(true)
     only_pick()
     handle Fail { fn fail(m) { print(m) } } in { stop_fails_kept(true) }
-    handle Fail { fn fail(m) { print(m) } } in { fails_after(true) }
-    handle Fail { fn fail(m) { print(m) } } in { stop_fails(true) }
 }

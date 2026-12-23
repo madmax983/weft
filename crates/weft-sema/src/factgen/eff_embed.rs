@@ -379,7 +379,9 @@ struct Site {
     /// The handler.
     handler: weft_ir::HandlerId,
     /// `None` for a handler whose clause stops an abort (the `Landing` node
-    /// has a predecessor). `Some(multi)` for a handler whose clauses only
+    /// has a predecessor), and for a handler with a `multi` operation and a
+    /// `once` operation whose handled body performs through it
+    /// ([`Site::quiet`]). `Some(multi)` for a handler whose clauses only
     /// resume (no predecessor of the `Landing` node): `multi` when each
     /// operation of its effect is `multi`, else each one is `once`. The
     /// mirror gives the handled body of such a handler a frame only for a
@@ -392,6 +394,11 @@ struct Site {
     multi: bool,
     /// The capabilities of the handler in the facts (`performs_at`).
     caps: Vec<usize>,
+    /// The `Landing` node has no predecessor: a handler with a `multi`
+    /// operation and a `once` operation whose clauses only resume. The
+    /// mirror uses the site only with the effect [`EFF_MIXED`] ([`one_body`]
+    /// with `mixed`).
+    quiet: bool,
 }
 
 /// The `handle` sites of component `c` whose `Landing` node has a
@@ -447,6 +454,36 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
         let Some(main) = at(Phase::Main) else {
             continue;
         };
+        let caps: Vec<usize> = c
+            .emitted
+            .handler_caps
+            .iter()
+            .filter(|&&(h, _)| h == *handler)
+            .map(|&(_, x)| x.index())
+            .collect();
+        // A handler with a `multi` operation whose clauses only resume is a
+        // site only if its handled body itself performs through it (a
+        // `perform` of the handled body, not of a closure or a callee).
+        let quiet = !flag(&has_pred, node.index()) && near.is_none();
+        let direct = quiet
+            && table.iter().any(|(k, n)| {
+                k.body == handled
+                    && k.at == super::nodes::TERM
+                    && k.phase == Phase::Main
+                    && k.dest == NORMAL
+                    && p.bodies
+                        .get(k.body.index())
+                        .and_then(|b| b.blocks.get(k.block.index()))
+                        .is_some_and(|blk| {
+                            matches!(blk.term.kind, weft_ir::TermKind::Perform { .. })
+                        })
+                    && f.performs_at
+                        .iter()
+                        .any(|&(m, cap)| m == *n && caps.contains(&cap.index()))
+            });
+        if quiet && !direct {
+            continue;
+        }
         let dest = Dest::Handler {
             handler: *handler,
             value: true,
@@ -495,13 +532,8 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
             handler: *handler,
             near,
             multi: near.is_none() && ops.is_some_and(|o| o.contains(&true)),
-            caps: c
-                .emitted
-                .handler_caps
-                .iter()
-                .filter(|&&(h, _)| h == *handler)
-                .map(|&(_, x)| x.index())
-                .collect(),
+            caps,
+            quiet,
         });
     }
     out
@@ -1316,9 +1348,9 @@ fn one_body(
     // The sites of the island.
     let isl: Vec<usize> = (0..cfg.sites.len())
         .filter(|&s| {
-            cfg.sites
-                .get(s)
-                .is_some_and(|x| in_body.contains_key(&x.main) && (near || x.near.is_none()))
+            cfg.sites.get(s).is_some_and(|x| {
+                in_body.contains_key(&x.main) && (near || x.near.is_none()) && (mixed || !x.quiet)
+            })
         })
         .collect();
     let landing_of = |r: usize| {
