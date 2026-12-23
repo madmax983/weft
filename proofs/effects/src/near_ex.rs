@@ -454,4 +454,15 @@ pub proof fn example_near_sound()
     assert(tr_near()[8].res.contains_key(0));
 }
 
+/// **E2 is not vacuous for a near step.** Step 2 is a near perform: it
+/// makes continuation `n2().next_k` and resumes it at once (`resumes`).
+pub proof fn example_near_resumes()
+    ensures
+        resumes(p_near_ok(), tr_near(), 2, n2().next_k),
+{
+    example_near_trace();
+    assert(tr_near()[2] == n2());
+    assert(tr_near()[3] == n3());
+}
+
 } // verus!

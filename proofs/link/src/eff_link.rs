@@ -363,6 +363,7 @@ pub proof fn lemma_quiet_body(p: VProg, b: nat)
     let nn = vb.nodes.len() as int;
     assert(pr.blocks[b] == e_block(vb));
     if nn > 0 {
+        assert(v_quiet_node(p, b, 0));
         assert(!(vb.nodes[0].instr is Resume));
     }
     assert forall|pc: int| 0 <= pc < code.len() implies (#[trigger] code[pc] is Perform && quiet_at(code, pc + 1))
@@ -375,6 +376,7 @@ pub proof fn lemma_quiet_body(p: VProg, b: nat)
                 let n = (pc - 1) / 2;
                 let nd = vb.nodes[n];
                 lemma_code_at(vb, n);
+                assert(v_quiet_node(p, b, n));
                 if nd.instr is Perform {
                     assert(code[pc + 1] == (Instr::Goto { targets: e_targets(vb, nd, n) }));
                     let ts = e_targets(vb, nd, n);
