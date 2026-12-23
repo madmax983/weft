@@ -3167,6 +3167,166 @@ the depth 1 only. The 3 bodies of `clause_abort.wf` need on abort at depth 2. Th
 several days of work for 3 bodies, so stage S (below) comes first. The work in progress
 is in the project files (`track-m/u5g6a-nested-unw-wip.patch`).
 
+**As built (U5g.6a, 2026-12-22).** Unwindings nest to any depth:
+- `UnwAt` has 2 cases on `UnwCtx` (`base`, and `inner`: a frame `g` in chain mode on an
+  inner unwinding with frames). `unwInvR_top`, `unwInvR_chain` and `unwInvR_inner` make
+  it. `UnwCtx.memU`, `UnwCtx.unwIn`, `UnwAt.memU`, `UnwCtx.cells`, `UnwCtx.disj` and
+  `UnwCtx.unwList` are its facts.
+- The case `.unwind` of `Chain` on a frame `g` in chain mode lost `W = []` and
+  `NoU rest0`: the chain below `g` is again a chain on an unwinding, so the depth has no
+  bound.
+- `CodeNest` (code frames and marks, or a code frame on an inner unwinding on such frames)
+  is the shape of the frames below the unwinding of `OnAbShape`. `chain_unwind_code`
+  gives it (induction on the length of the frames). `simIn_flat` replaces the fixed fuel
+  steps of `simIn_shape` and `unwAt_sim`.
+- `chain_nest` (from a chain to `UnwCtx` and the kind of the outermost unwinding) and
+  `chain_of_ctx` (the converse) let `stack_onab_ret` and `unw_onab` run an `on abort`
+  function at any depth.
+- The yield does not change (578): the `Bool` checks are the same. U5g.6b and U5g.6c
+  use this.
+
+**Deferral of U5g.6b and U5g.6c (2026-12-22).** These steps are deferred, not dropped. They
+give 3 bodies (`clause_abort.wf`) for several days of work: the abort of the task while
+`k` is still fresh needs its own invariant (like `UnwTF`, but with the kind `.finish r`),
+with a case for each step before the `UnwindKont` of the pad. An inner unwinding always
+has `pre = true` (a pad goes on only after the first step of the unwinding), so `UnwCtx`
+needs no change for them. The next stage is the `perform` through a capability that a
+closure captures (about 7 bodies).
+
+**As built (captured capability, 2026-12-22).** A `perform` can go through a capability
+field `env.j` of the environment local of a closure body (a `Cap` capture). `CapAt` has a
+3rd case, `capEff` and `capE` read the effect of the field (`envCapB`), and
+`perform_cap_run` loads the capability from view cell `j` (`ViewVals`,
+`run_perform_env`). `root_frame` takes the `ViewVals` of the frame. Mutations `mvi` (the
+check reads field 0) and `mvj` (the field is not of the environment local). Yield: 832
+bodies in the scalar fragment (was 816) and 580 in the program fragment (was 578). The
+`spawn` bodies of these closures now stop at "spawn: env (captures)" (9): a `spawn` takes
+only a closure with no capture. The next stage is a `spawn` of a closure whose captures
+are all `Cap` captures.
+
+**Correction and as built (standard effects with handlers, 2026-12-22).** A trial of the
+`spawn` of a closure with `Cap` captures gave no body: those children fail into the
+handlers of their parent scope (a `fail` of a child, ADR 0010), and the clauses of these
+handlers and the abort of a body with a scope are not done. So that stage waits. Trials of
+other stages: the abort of a body with a scope, a spawn or a simulation (`abortB`), +1; a
+`perform` of a standard effect that a handler of the program can take, +6. The second one
+is done. `ProgFrag.perform` has a 3rd case for the user path: a standard effect whose root
+handler gives a value of the kind of the result (`RootKind`). If a handler on the stack
+takes the operation, the clause runs as for a user effect. If not, the step is a step of
+`root_step`: `RootAt` now holds the run-time fact that `findH` finds no handler
+(`findH_code`), and `RootD` (`RootOk` without the check of the handlers of the program).
+`RootT` (a root `perform` in a fresh clause or an `on abort` function) now needs that no
+handler of the program takes the effect, because there a clause can not run. Mutations
+`mvk` (no `RootKind`) and `mvl` (`RootT` with no check of the handlers); `m9h`, `m9i` and
+`muz` are moved to the new text. Yield: 586 bodies in the program fragment (was 580).
+
+**Design and as built (U5g.7 part 1, clauses that resume after some blocks, 2026-12-22).**
+Trials: a clause that resumes after blocks with forward edges and no calls, +8 (5 of them
+in `perform_local.wf`, which performs a user operation from the clause: nested
+continuations, not done); with calls of functions of the fragment, +21. Part 1 is done.
+`ResumeIn` is `ResumeAt` at any block. `PreRes P` says that each block of `P` ends with a
+`resume` (`ResumeIn`), or is not a cleanup block and ends with a `Goto`, a `Switch` or a
+root `perform` (`RootFwd`) whose next blocks come after it and are in `P`. `ProgFrag` takes
+`ResumeR` (the entry block is in such a `P`) in place of `ResumeAt`, and `FreshInv` has
+`∃ P, P f.block ∧ PreRes ... P` in place of `f.block = entry ∧ ResumeAt`. `jump_at` is the
+step of a forward jump (the flow does not change). `stack_fresh_fwd` (was
+`stack_fresh_root`) does the root `perform` and the jump. `stack_resume` takes the `resume`
+at any block of `P`, and `stack_clause_ret` refutes a `Return` in `P`. The check
+`resumeRB` computes the blocks before the `resume` (`preRegion`) and tests that the list is
+closed. Mutations `mvm` (a back edge) and `mvn` (the target is not in `P`); `m9k` is moved.
+Yield: 589 (was 586). Part 2: calls of functions of the fragment from the clause (a chain
+on top of a clause frame with a fresh continuation).
+
+**Design of U5g.7 part 2 (2026-12-22): a clause that sleeps before it resumes.** A trial
+that lets a block of `PreRes` end with a call gives 602 (13 bodies more than 589). All 13
+come from calls of the native `sleep` (`timeout_continuation.wf`, `timeout_advance.wf`,
+`interrupt_clause_value.wf`, `interrupt_wait_clause_value.wf`): the clause sleeps while
+its continuation is fresh, and resumes after the sleep. So part 2 is a task that sleeps
+while its continuation is fresh. No callee frame goes on the stack, but the task blocks, so
+the scheduler sees a fresh continuation. Today `SchedN.nf` says that between two rounds no
+continuation is fresh.
+
+The first cut:
+1. `PreRes` gets a case for a block that calls `sleep` (`SleepCall`) with a next block
+   after it and in `P`. The case also needs: the block has no pad (`unwindSucc = none`),
+   each local of the body is `unwL` (so an outer timeout that fires during the sleep can
+   drop the clause frame, `DropG`), and no body of the program has a `Spawn` terminator
+   (`NoSpawnE`: the program has one task).
+2. `SleepF`: the stack of the task while it sleeps in the clause (the facts of
+   `SleepInv0` for the top frame, and the facts of `FreshInv` for the clause mark, the
+   handler frame and the parked frames). `sleep_fresh`: the step at the call gives
+   `SleepF` and blocks the task, or an outer timeout fires (`UnwTF` with the clause frame
+   as `G`, `late_sleepF`). `sleep_wakeF`: the unit goes to the clause frame, and the
+   stack has `FreshInv` at the next block.
+3. The scheduler: `SchedN.nf` becomes `NoFresh s ∨ FreshSl s` (one task, and it is
+   asleep or woken in the clause: two new cases of `TaskSt`). The scheduler lemmas keep
+   it (timers, wakes, the clock); `startQuantumN` starts the woken task with
+   `sleep_wakeF` or with a late fire (`late_sleepF`). `RunBase` gets
+   `NoSpawnE env → s.tasks.size = 1`.
+4. The checks (`preBlockB`), mutations, yield (target 600), docs.
+
+**As built (U5g.7 part 2, 2026-12-22).** As in the design. `PreRes` has a 4th case
+`SleepPre` (`Stack.lean`); its check is `sleepPreB` in `preBlockB` (`ProgCheck.lean`,
+`sleepPreB_sound`, `noSpawnEB`, `allUnwLB`). `SleepFresh.lean` has `SleepF`, the step at
+the call (`sleep_fresh_pre`, `sleep_fresh_step`), the wake (`sleep_wakeF`: the stack has
+`FreshInv` and the flow does not change, because the next block is after the call block)
+and a late fire during the sleep (`late_sleepF`: `UnwTF` with the clause frame as `G`).
+The scheduler: `SleepAny0`/`SleepAny` (`SleepInv0 ∨ SleepF`) in the sleeper cases of
+`TaskSt` and in `Asleep`/`WokenC`; `OneTask` (`NoSpawnE env → s.tasks.size = 1`) in
+`SchedN`, `SchedN0` and `RunBase`; `SchedN.nf` is `NoFresh s ∨ FreshSl s`.
+`runBase_start` gives `NoFresh X ∨ FreshSl X`; the cases of `startQuantumN` that are not
+a sleeper refute `FreshSl` (`not_stackInv0_sleepF`, `not_unwTS_sleepF`,
+`not_unwTHS_sleepF`). Mutations `mvo`, `mvp`.
+
+Yield: 589, no change. Each of the 13 calls of `sleep` in the trial has a pad: the
+cleanup block runs `UnwindKont` on the continuation local, then `Dead`s, then
+`UnwindExit`. The trial did not check the pad. So the next step (part 3) is the pad of a
+clause frame whose continuation is fresh: when an outer timeout fires during the sleep,
+the unwinder enters the pad, `UnwindKont` drops the continuation and pushes an inner
+unwinding of its frames on top of the pad frame (an `UnwCtx` level), and after
+`UnwindExit` the clause mark has a dropped continuation with no frames. This is the
+work that U5g.6b deferred. A body of `interrupt_clause_value.wf` also has a local that
+is not `unwL`.
+
+**Design of U5g.7 part 3 (2026-12-22): the pad of a clause that sleeps.** Each of the
+13 calls has the pad `[UnwindKont kl, Dead kl]`, then `Dead`s and `UnwindExit` (`kl` is
+the continuation local of the clause). The sleep is in the entry block (block 0), after
+`Live` statements only. When an outer timeout fires during the sleep:
+1. `unwindFrame` of the clause frame `G` pushes `G1` (chain mode, the pad block, statement
+   0) on the unwinding `.unwind (.clause k :: W1)`. A new shape `UnwTP` keeps the virtual
+   state of `UnwTF` with `G1` in place of `G`. `UnwTF` becomes `UnwTF0 ∨ UnwTP`.
+2. `UnwindKont kl` reads `.kont k`, drops `k` and pushes `.unwind r.frames [] (.deliver ())
+   false []` on `G1`. After this step no continuation is fresh, and the stack is an
+   unwinding of `UnwT` or `UnwTH` with an inner level (`UnwCtx.inner`). The rest of the
+   pad, the inner unwinding and the clause mark (now dropped, with no frames) are steps
+   of the present proof.
+3. Step 2 needs the fact that the cell of `kl` holds `.kont k` (`KontCell`). No present
+   invariant says which continuation the cell names. `FreshInv` gets a conjunct: at the
+   entry block 0, after `Live` statements of other locals only, `KontCell` holds. The
+   clause entry gives it; a `Live` step keeps it; other steps leave block 0 forward or
+   stay out of it, so the premise is false. `SleepF` carries `KontCell`.
+4. `SleepPre` gets a second form: block 0 is the entry, its statements are `Live`s of
+   other locals, and the pad block starts with `UnwindKont kl`. No `unwL` condition: the
+   frame `G1` is a frame of `FrameU` (`TmOk` gives `Abortable` for each body), and its
+   linear cells go to the abort list at `UnwindExit` as in other pads.
+5. Checks, mutations, yield (target 602), docs.
+
+**As built (U5g.7 part 3, 2026-12-22).** As in the design, with these changes. The
+second form of `SleepPre` is `SleepPad` (`Stack.lean`): the call ends block 0, the
+statements of the block are `Live` statements of other locals, the arguments are
+constants (so the read of the arguments does not change the cell of the continuation
+local, `safe_mapM_const`), and the pad starts with `UnwindKont` of the continuation
+local. Its check is `sleepPadB` in `sleepPreB`. `FreshInv` has the conjunct
+`LivePre bd f → KontCell bd s f k` (`fresh_live_kont` for the `Live` step; the clause
+entry gives it, `clause_entry`). `fresh_tail` gives `KontFresh` (the cell holds each
+fresh continuation), and `SleepF` keeps it in `PadS`. `PadFresh.lean`: `UnwTF0` (the old
+`UnwTF`) has `DropG ∨ PadG` for the frame `G`; `unwTF_stepP` takes `G` to its pad
+(`UnwTP`, with the virtual state `vP`); `unwTP_step` runs `UnwindKont`
+(`run_unwindKont_fresh`) and gives `UnwT` or `UnwTH` with an inner level
+(`UnwCtx.inner`): the frames of the virtual state go in another order with the clause
+mark (`framesU_perm`). `UnwTF` is `UnwTF0 ∨ UnwTP`. Mutations `mvq` to `mvt`; `mvo`
+and `mvp` have new texts. Yield: 602 (223 with a call), 13 more.
+
 ### 4.4s Plan: `sim.run` (stage S)
 
 A trial that accepts each `sim.run` call whose body is a closure of the fragment gives

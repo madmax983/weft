@@ -117,13 +117,18 @@ def CalleeEnv (tys : Tys) (src : FnSrc) (cb : Body) : Prop :=
     -- is not in the fragment yet).
     ∀ c, src = .clo c → vecEnv tys c = false
 
+/-- Block `b` of body `bd` ends with a `resume` of a whole local, and the argument of the
+`resume` has the shape `vk` (M9 step B.2, U5g.7). -/
+def ResumeIn (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (b : BlockId) : Prop :=
+  ∃ (blk : Block) (i0 : Cells) (kl : LocalId) (arg : Operand) (l : LocalId) (n : BlockId)
+    (u : Option BlockId), bd.blocks[b]? = some blk ∧ ia[b]? = some (some i0) ∧
+    blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
+    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+
 /-- The entry block of body `bd` ends with a `resume` of a whole local, and the
 argument of the `resume` has the shape `vk` (M9 step B.2). -/
 def ResumeAt (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
-  ∃ (blk : Block) (i0 : Cells) (kl : LocalId) (arg : Operand) (l : LocalId) (n : BlockId)
-    (u : Option BlockId), bd.blocks[bd.entry]? = some blk ∧ ia[bd.entry]? = some (some i0) ∧
-    blk.term.kind = .Resume ⟨kl, #[]⟩ arg ⟨l, #[]⟩ n u ∧
-    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+  ResumeIn tys bd ia vk bd.entry
 
 /-- No block of body `bd` ends with a `Scope` terminator (M10 part 2). -/
 def NoScopeTerm (bd : Body) : Prop :=
@@ -197,6 +202,70 @@ def AtSim (env : Env) (g : Frame) : Prop :=
 whose next block comes after `b` (U5g): the step does not end the quantum. -/
 def RootFwd (env : Env) (bd : Body) (b : BlockId) (k : TermKind) : Prop :=
   RootT env bd k ∧ ∀ cap op args dest n u, k = .Perform cap op args dest n u → b < n
+
+/-- No body of the program has a `Spawn` terminator (U5g.7 part 2): a run of the program
+has one task. -/
+def NoSpawnE (env : Env) : Prop :=
+  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoSpawnTerm bd
+
+/-- The second form of a call of `sleep` in a clause (U5g.7 part 3): the call ends the
+entry block `b` (block 0), whose statements are `Live` statements of locals that are not
+the continuation local, its arguments are constants, and its pad starts with
+`UnwindKont` of the continuation local. A timeout that fires while the clause sleeps runs
+the pad, and the pad drops the fresh continuation. -/
+def SleepPad (bd : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Prop :=
+  b = bd.entry ∧ bd.entry = 0 ∧
+    (∀ (j : Nat) (hj : j < blk.stmts.size), ∃ l, blk.stmts[j].kind = .Live l ∧
+      ∀ t, bd.kont ≠ some (l, t)) ∧
+    (∀ o ∈ args.toList, ∃ c, o = .Const c) ∧
+    ∃ (p : BlockId) (pblk : Block) (st : Stmt) (kl : LocalId) (t : Bool),
+      blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧ pblk.stmts[0]? = some st ∧
+      st.kind = .UnwindKont kl ∧ bd.kont = some (kl, t)
+
+/-- Block `b` of clause body `bd` calls `sleep` and goes on at a block `nn` after it in
+`P` (U5g.7 part 2). The block has no pad and each local of the body is a local that the
+unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
+frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). The program has one task
+(`NoSpawnE`). -/
+def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
+    (b : BlockId) (blk : Block) : Prop :=
+  ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
+    ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ SleepPad bd b blk args) ∧
+    ia[b]? = some (some i0) ∧
+    SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
+    b < nn ∧ P nn ∧ NoSpawnE env
+
+theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
+    {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by
+  obtain ⟨fn, ty, args, dest, caps, nn, u, i0, hk, -, -, ⟨d, _, _, _, -, hd, hdb, hi, hnm, -⟩, -⟩ := h
+  exact ⟨fn, ty, args, dest, caps, some nn, u, d, hk, hd, hdb, hi, hnm⟩
+
+/-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
+with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
+block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next
+blocks come after it and are in `P`, or with a call of `sleep` (`SleepPre`). A step on a
+forward edge does not end the quantum, so the continuation stays fresh in the running
+task. A `sleep` blocks the task with its continuation fresh. -/
+def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : BlockId → Prop) :
+    Prop :=
+  ∀ b blk, P b → bd.blocks[b]? = some blk →
+    ResumeIn tys bd ia vk b ∨
+    (blk.cleanup = false ∧
+      ((∃ n, blk.term.kind = .Goto n ∧ b < n ∧ P n) ∨
+       (∃ on arms o, blk.term.kind = .Switch on arms o ∧ b < o ∧ P o ∧
+          ∀ q ∈ arms.toList, b < q.2 ∧ P q.2) ∨
+       (RootFwd env bd b blk.term.kind ∧
+          ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n) ∨
+       SleepPre env tys bd ia P b blk))
+
+/-- A clause body `bd` resumes its continuation after some blocks with forward edges
+(U5g.7): its entry block is in a set `P` of `PreRes`. -/
+def ResumeR (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) : Prop :=
+  ∃ P : BlockId → Prop, P bd.entry ∧ PreRes env tys bd ia vk P
+
+theorem ResumeAt.r {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {vk : VTy}
+    (h : ResumeAt tys bd ia vk) : ResumeR env tys bd ia vk :=
+  ⟨(· = bd.entry), rfl, fun b _ hb _ => by subst hb; exact .inl h⟩
 
 /-- Each block of body `bd` that is not a cleanup block ends with `Return` or with a
 `perform` that the root handler takes (`RootFwd`, U5g). An entry block with no statement
@@ -403,9 +472,11 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   stage U3), a `perform` of `Fail` in a program with no handler of `Fail` (`FailOk`, M9
   step D part 3), or a `perform` that the root handler takes (`RootOk`).
   For an effect that is not a standard effect, the result goes to a whole local of a
-  shape `vk`. Each clause of a handler of the effect for the operation has a body of `B`
+  shape `vk`. A standard effect can have handlers too, if the root handler gives a value
+  of the shape `vk` (`RootKind`) when no handler on the stack takes the operation. Each clause of a handler of the effect for the operation has a body of `B`
   of `ClauseOk` with parameters of the shapes of the arguments, whose entry block ends
-  with a `resume` of an argument of the shape `vk` (`ResumeAt`). -/
+  with a `resume` of an argument of the shape `vk` (`ResumeAt`), or after some blocks with
+  forward edges (`ResumeR`). -/
   perform : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
@@ -414,12 +485,14 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       opsKindM tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (capOps cap)) args.toList =
         some ks ∧ env.tys.effects[e]? = some d ∧
       ((∃ l vk od, dest = ⟨l, #[]⟩ ∧ kindOf tys bd l = some vk ∧ d.ops[op]? = some od ∧
-        od.multi = false ∧ (isStd env e = false ∨ FailRoot env tys B e d ks) ∧
+        od.multi = false ∧
+          (isStd env e = false ∨ FailRoot env tys B e d ks ∨
+            (isStd env e = true ∧ RootKind d op vk)) ∧
         ∀ (hid : HandlerId) (hd : HandlerDecl), env.prog.handlers[hid]? = some hd →
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-            (ResumeAt tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
+            (ResumeR env tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
         FailOk env tys B e d ks ∨ RootOk env tys bd e d op dest)
   /-- Each `Scope` of a body of `B` (M10 part 3) has a scope body of `B` of `ScopeBodyOk`,
   whose result fits the destination. -/
@@ -625,6 +698,14 @@ def lastBody (fs : List SFrame) : Option BodyId :=
   | some (.code g) => some g.body
   | _ => none
 
+theorem lastBody_suffix (A : List SFrame) (g : Frame) (fs : List SFrame) :
+    lastBody (A ++ (.code g :: fs)) = lastBody (.code g :: fs) := by
+  unfold lastBody
+  rw [List.getLast?_append]
+  cases h : (SFrame.code g :: fs).getLast? with
+  | none => simp at h
+  | some x => rfl
+
 /-- The body of the bottom frame of the record of the running task (M10 part 3, step 3f).
 The record keeps the frames of the last switch from the task (or of its spawn), and the
 bottom frame of a stack does not change while the task runs. -/
@@ -829,8 +910,8 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     OnAbBase env B s b h W ab pre kids (.code g :: fs) ∧
       ((NoU fs ∧ (UnwKindL env tys B after (.code g :: fs) ∨
         (UnwKindH env tys B ann s after g fs ∧ Chain env tys B ann s g.body g.henv fs))) ∨
-      (W = [] ∧ after = .deliver .unit ∧ ChainAt env g ∧
-        (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0 ∧ NoU rest0) ∧
+      (after = .deliver .unit ∧ ChainAt env g ∧
+        (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0) ∧
         Chain env tys B ann s b [] fs))
   | b, h, .unwind W ab after pre kids :: rest =>
     OnAbBase env B s b h W ab pre kids rest ∧ NoU rest ∧ UnwKindL env tys B after rest
@@ -1065,15 +1146,30 @@ structure Parked (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId →
       (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret))
 
+/-- Frame `f` is in the entry block of body `bd`, which is block 0, after `Live`
+statements of locals that are not the continuation local (U5g.7 part 3). -/
+def LivePre (bd : Body) (f : Frame) : Prop :=
+  f.block = bd.entry ∧ bd.entry = 0 ∧ ∀ blk, bd.blocks[f.block]? = some blk →
+    ∀ (j : Nat) (hj : j < blk.stmts.size), j < f.stmt →
+      ∃ l, blk.stmts[j].kind = .Live l ∧ ∀ t, bd.kont ≠ some (l, t)
+
+/-- The cell of the continuation local of body `bd` in frame `f` holds each fresh
+continuation (U5g.7 part 3). -/
+def KontFresh (bd : Body) (s : State) (f : Frame) : Prop :=
+  ∃ (kl : LocalId) (t : Bool) (a : Addr), bd.kont = some (kl, t) ∧ f.cells[kl]? = some (some a) ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh →
+      s.heap[a]? = some (some (.kont k))
+
 /-- The stack while a clause runs with a fresh continuation (M9 step B.2). The top
-frame `f` is the frame of the clause, at the entry block of its body, which ends with
-a `resume` (`ResumeAt`). Below it are the mark of continuation `k` and the frame `g`
+frame `f` is the frame of the clause, at a block of its body before the `resume`
+(`PreRes`), or the clause can return while the continuation is fresh (`RetAbort`). Below it are the mark of continuation `k` and the frame `g`
 that waits at the `handle`. Continuation `k` is the only fresh one, and it holds the
 parked frames: the frame `f0` that waits at the `perform` (`Parked`), then the frames
 `Q` and the `handle` mark. These frames make a chain down to `g`. No two frames of the
 stack and of the continuation have a cell in common: in `Disj` order the parked frames
 are below the clause mark and above `g`, because a parked frame can have lent cells of
-`g` or of a frame below it. The clause is a clause of the mark. -/
+`g` or of a frame below it. The clause is a clause of the mark. At the entry block 0,
+after `Live` statements only, the cell of the continuation local holds `k` (`KontCell`). -/
 def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ (f : Frame) (ws : List SFrame) (bd : Body) (k : Nat) (r : ContRec) (f0 : Frame)
@@ -1084,7 +1180,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     f.chain = false ∧ ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     List.Pairwise Disj (.code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
-    ((f.block = bd.entry ∧ ResumeAt tys bd (ann f.body).2 vk) ∨ RetAbort env tys B bd) ∧
+    ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
@@ -1096,7 +1192,8 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
       ((∃ b0, Waits env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) b0) ∧
         AtTimeout env f0 ∧ RetAbort env tys B bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
-    (∃ cl ∈ c, cl.body = f.body) ∧ ∀ w ∈ Q, isUnwind w = false
+    (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
+    (LivePre bd f → KontCell bd s f k)
 
 /-- A frame that waits keeps its invariant in a new state where its cells and the
 cells of the frames below it have the same contents. -/
@@ -1402,13 +1499,13 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
           hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
           (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco
           hrf hsz⟩⟩)
-      fun ⟨hW, haf, hca, hfs, hc⟩ => ⟨hW, haf, hca, hfs,
+      fun ⟨haf, hca, hfs, hc⟩ => ⟨haf, hca, hfs,
         chain_keep ws _ [] hc
           (fun w hw => hh w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
           hkc hks hown (fun w hw => hsub w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
           (fun w hw => hlk w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) hct hnid hcs hsco
           (fun hr => by
-            obtain ⟨fs0, af0, rest0, e, -⟩ := hfs
+            obtain ⟨fs0, af0, rest0, e⟩ := hfs
             rw [e] at hr ⊢
             rw [botBody_unwind _ g.body] at hr ⊢
             rw [← e] at hr ⊢
@@ -1471,12 +1568,12 @@ frame below; or the inner unwinding of a frame `g` that runs its cleanup chain o
 unwinding (`UnwindValue` of a live linear value), whose frames below are the chain of the
 `on abort` function on that outer unwinding. -/
 def UnwKinds (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
-    (s : State) (b : BodyId) (W : List SFrame) (af : After) (rest : List SFrame) : Prop :=
+    (s : State) (b : BodyId) (_W : List SFrame) (af : After) (rest : List SFrame) : Prop :=
   (NoU rest ∧ (UnwKindL env tys B af rest ∨
     ∃ g fs, rest = .code g :: fs ∧ UnwKindH env tys B ann s af g fs ∧
       Chain env tys B ann s g.body g.henv fs)) ∨
-  ∃ g fs, rest = .code g :: fs ∧ W = [] ∧ af = .deliver .unit ∧ ChainAt env g ∧
-    (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0 ∧ NoU rest0) ∧
+  ∃ g fs, rest = .code g :: fs ∧ af = .deliver .unit ∧ ChainAt env g ∧
+    (∃ fs0 af0 rest0, fs = .unwind fs0 [] af0 true [] :: rest0) ∧
     Chain env tys B ann s b [] fs
 
 /-- The base facts of a chain on an unwinding frame (U5f.2b). -/
@@ -2658,7 +2755,8 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
     (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs))
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
     (∃ r', s'.conts[k]? = some r' ∧ r'.st = .fresh ∧ r'.multi = r.multi ∧
       r'.frames = r.frames) ∧
@@ -2682,14 +2780,16 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hgL w hw)) (fun w hw => hlk w (hgL w hw)) hct hsco,
     chain_keep fs g.body g.henv hcg (fun w hw => hh w (hfL w hw)) hkc hks hown
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt),
+      (fun _ h => h.keep hcs) hsco (rootFits_re hcg hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
     hpk.imp (fun ⟨hpk, hi⟩ => ⟨parked_keep f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
         fun p hp => Nat.lt_of_lt_of_le (hi p hp) hnid⟩)
       (fun ⟨⟨b0, hw0⟩, hx⟩ => ⟨⟨b0, waits_keep f0 _ b0 hw0 hh hkc hks hown hsub hlk hct hsco⟩, hx⟩),
     chain_keep _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
-      (fun _ h => h.keep hcs) hsco (fun h => h.of_eq hrt)⟩
+      (fun _ h => h.keep hcs) hsco (rootFits_re hcq (hrt.imp id fun e => by
+        rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
+          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))⟩
   · rcases hr3 with e | ⟨hne, -⟩
     · rw [e, hrst]
     · exact absurd hrst hne
@@ -2701,6 +2801,57 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     · rw [e]; exact h1
     · rw [e]; exact fun h => by cases h
 
+/-- A step of a frame in block 0 after `Live` statements only gives `KontCell` to the
+frame after it, if the frame is still after `Live` statements only (U5g.7 part 3). -/
+theorem fresh_live_kont (env : Env) {P : Unit → State → Prop} (s : State) (f : Frame)
+    (ws : List SFrame) (bd : Body) (blk : Block) (k : Nat) (hfr : s.frames = .code f :: ws)
+    (hb : env.prog.bodies[f.body]? = some bd) (hblk : bd.blocks[f.block]? = some blk)
+    (hk : f.stmt < blk.stmts.size) (hkc : LivePre bd f → KontCell bd s f k)
+    (hsafe : Safe (step env) s P) :
+    Safe (step env) s fun _ s' => ∀ g xs, s'.frames = .code g :: xs → g.block = f.block →
+      g.stmt = f.stmt + 1 → LivePre bd g → KontCell bd s' g k := by
+  have hiff : ∀ g : Frame, g.block = f.block → g.stmt = f.stmt + 1 →
+      (LivePre bd g ↔ LivePre bd { f with stmt := f.stmt + 1 }) := by
+    intro g hgb hgs
+    unfold LivePre; rw [hgb, hgs]
+  by_cases hLP : LivePre bd { f with stmt := f.stmt + 1 }
+  · obtain ⟨l, hlv, hlk⟩ := hLP.2.2 blk hblk f.stmt hk (Nat.lt_succ_self _)
+    have hLf : LivePre bd f := ⟨hLP.1, hLP.2.1, fun blk' hb' j hj hjs =>
+      hLP.2.2 blk' hb' j hj (Nat.lt_succ_of_lt hjs)⟩
+    obtain ⟨kl, t, a, hkl, hca, hva⟩ := hkc hLf
+    have hlk' : l ≠ kl := fun e => hlk t (e ▸ hkl)
+    have ht1 : TopIs (withTop s { f with stmt := f.stmt + 1 }) { f with stmt := f.stmt + 1 } :=
+      topIs_withTop s f _ ⟨ws, hfr⟩
+    unfold Safe at hsafe ⊢
+    rw [run_step_code env s f ws bd blk hfr hb hblk] at hsafe ⊢
+    simp only [hk, ↓reduceDIte, run_bind, run_setTop s f _ ⟨ws, hfr⟩] at hsafe ⊢
+    rw [hlv] at hsafe ⊢
+    by_cases hl : l < f.cells.size
+    · rw [run_live env bd _ _ l ht1 hl]
+      intro g xs hg _ _ _
+      have hg' : g = { f with stmt := f.stmt + 1, cells := f.cells.set! l (some s.heap.size) } := by
+        simp only [withTop, allocState, hfr, List.cons.injEq, SFrame.code.injEq] at hg
+        exact hg.1.symm
+      subst hg'
+      have hal : a < s.heap.size := lt_of_getElem? hva
+      refine ⟨kl, t, a, hkl, ?_, ?_⟩
+      · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne hlk']
+        exact hca
+      · simp only [withTop, allocState, hfr]
+        rw [Array.getElem?_push_lt hal, ← Array.getElem?_eq_getElem]; exact hva
+    · exfalso
+      have hub : StateT.run (ExceptT.run (execStmt env bd (.Live l)))
+          (withTop s { f with stmt := f.stmt + 1 }) =
+          (.error (.ub s!"no local _{l}"), allocState (withTop s { f with stmt := f.stmt + 1 }) .moved) := by
+        show StateT.run (ExceptT.run (alloc .moved >>= fun a => setCell l (some a))) _ = _
+        simp only [run_bind, run_alloc]
+        unfold setCell
+        simp only [run_bind, run_top _ _ (topIs_alloc _ _ _ ht1), hl, ↓reduceIte]
+        rfl
+      rw [hub] at hsafe
+      exact hsafe
+  · exact safe_mono _ _ _ _ hsafe fun _ s' _ g xs _ hgb hgs hl => absurd ((hiff g hgb hgs).mp hl) hLP
+
 /-- A statement of the clause frame while its continuation is fresh keeps `FreshInv`
 (M9 step B.2). The step changes only the cells of the frame and their buffers, so the
 frames below and the parked frames keep their invariants. -/
@@ -2711,7 +2862,7 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) :
     Safe (step env) s fun _ s' => (FreshInv env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc⟩ := hs
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
   rw [hb] at hb'; cases hb'
@@ -2768,8 +2919,9 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       (cellOf_code f l a).mpr h⟩), hb⟩)
     (hP.clo f.body bd hB hb f.block) hlt0 (fun blk' h' => by
       rw [hblk] at h'; cases h'; exact hlt0')
-  refine safe_mono _ s _ _ hstep ?_
-  rintro _ s' ⟨⟨g', hat', hnew, hgb, hgc, hgv, hgbl⟩, hft⟩
+  have hkst := fresh_live_kont env s f ws bd blk k hfr hb hblk hlt0' hkc hstep
+  refine safe_mono _ s _ _ (safe_and _ _ _ _ hstep hkst) ?_
+  rintro _ s' ⟨⟨⟨g', hat', hnew, hgb, hgc, hgv, hgbl, hgst⟩, hft⟩, hkS⟩
   have _hcm : Calm s s' := hft.2.2.2.1
   have hcs : ContsSame s s' := _hcm.conts
   have hcfe : contFrames s' = contFrames s := hcs.frames
@@ -2812,14 +2964,14 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
     fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe
-      _hcm.rootOf
+      (.inl _hcm.rootOf)
   refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, hxs, hws, hgb ▸ hB, hgb ▸ hb,
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
-    hgv.2.1.trans hfo, ?_, hra.imp (fun h => ⟨hgbl.trans h.1, hgb ▸ h.2⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
+    hgv.2.1.trans hfo, ?_, hra.imp (fun ⟨P, hp, hpr⟩ => ⟨P, by rw [hgbl]; exact hp, by rw [hgb]; exact hpr⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     hrm'.trans hrm, hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
-    hgb ▸ hcl0⟩
+    hgb ▸ hcl0, hQu, fun hl => hkS g' xs hxs hgbl hgst hl⟩
   · -- `PreMove`: the frame stays at the entry block, before the terminator.
     rcases entry_lite hP hB hb hblk hle (fun h => absurd h (Nat.ne_of_lt hlt0')) with h | h
     · exact .inl (by rw [hgbl]; exact h)
@@ -4610,39 +4762,85 @@ theorem FramesUS.code {env : Env} {s : State} {W : List SFrame} (h : FramesUS en
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
   · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
 
-/-- The frames of a chain on an unwinding (U5f.2b): the frames of the unwinding and the
-frames below it are code frames and marks. -/
+/-- The frames below an unwinding (U5g.6a): code frames and marks, or a code frame on an
+inner unwinding (of code frames and marks) on such frames again. -/
+inductive CodeNest : List SFrame → Prop
+  | flat {fs : List SFrame} : AllCode fs → CodeNest fs
+  | nest {g : Frame} {W0 : List SFrame} {ab0 : List Val} {af0 : After} {p0 : Bool}
+      {k0 : List Nat} {rest0 : List SFrame} :
+      AllCode W0 → CodeNest rest0 → CodeNest (.code g :: .unwind W0 ab0 af0 p0 k0 :: rest0)
+
+/-- The frames of each unwinding of `CodeNest` are code frames and marks. -/
+theorem CodeNest.unw {fs : List SFrame} (h : CodeNest fs) :
+    ∀ W ab af p k, SFrame.unwind W ab af p k ∈ fs → AllCode W := by
+  induction h with
+  | flat hc =>
+    intro W ab af p k hw
+    rcases hc _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | nest hW0 _ ih =>
+    intro W ab af p k hw
+    rcases List.mem_cons.mp hw with h | hw
+    · cases h
+    rcases List.mem_cons.mp hw with h | hw
+    · cases h; exact hW0
+    · exact ih W ab af p k hw
+
+/-- A frame of `CodeNest` that is no unwinding is a code frame or a mark. -/
+theorem CodeNest.code {fs : List SFrame} (h : CodeNest fs) :
+    ∀ w ∈ fs, isUnwind w = false → AllCode [w] := by
+  induction h with
+  | flat hc =>
+    intro w hw _ x hx
+    rw [List.mem_singleton.mp hx]; exact hc w hw
+  | nest _ _ ih =>
+    intro w hw hu x hx
+    rw [List.mem_singleton.mp hx]
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inl ⟨_, rfl⟩
+    rcases List.mem_cons.mp hw with rfl | hw
+    · cases hu
+    · exact ih w hw hu w (List.mem_singleton_self _)
+
+theorem chain_unwind_code_n {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} (n : Nat) :
+    ∀ {h : HEnv} {W : List SFrame} {ab : List Val} {af : After} {p : Bool} {k : List Nat}
+      {rest : List SFrame}, rest.length < n →
+      Chain env tys B ann s b h (.unwind W ab af p k :: rest) → AllCode W ∧ CodeNest rest := by
+  induction n with
+  | zero => intro _ _ _ _ _ _ _ hn; cases hn
+  | succ n ih =>
+    intro h W ab af p k rest hn hc
+    obtain ⟨hB, hK⟩ := chain_unwind hc
+    have hU := hB.2.2.2.2.2.1
+    have hW : AllCode (W ++ unwList rest) := hU.code
+    refine ⟨fun w hw => hW w (List.mem_append_left _ hw), ?_⟩
+    rcases hK with ⟨hnu, _ | ⟨g, fs, rfl, ⟨b', hw0, -⟩, hc'⟩⟩ |
+      ⟨g, fs, rfl, -, -, ⟨fs0, af0, rest0, rfl⟩, hc'⟩
+    · rw [unwList_of_noU hnu] at hW
+      exact .flat fun w hw => hW w (List.mem_append_right _ hw)
+    · rcases chain_code fs g.body g.henv hc' with hfs | ⟨_, _, _, _, _, _, -, hl⟩
+      · refine .flat fun w hw => ?_
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact .inl ⟨g, rfl⟩
+        · exact hfs w hw
+      · exact (hw0.not_leaf hl).elim
+    · obtain ⟨hW0, hr0⟩ := ih (by simp at hn; omega) hc'
+      exact .nest hW0 hr0
+
+/-- The frames of a chain on an unwinding (U5f.2b, U5g.6a): the frames of the unwinding are
+code frames and marks, and the frames below it have `CodeNest`. -/
 theorem chain_unwind_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {b : BodyId} {h : HEnv} {W : List SFrame}
     {ab : List Val} {af : After} {p : Bool} {k : List Nat} {rest : List SFrame}
     (hc : Chain env tys B ann s b h (.unwind W ab af p k :: rest)) :
-    AllCode W ∧ (AllCode rest ∨ ∃ g W0 ab0 af0 p0 k0 rest0,
-      rest = .code g :: .unwind W0 ab0 af0 p0 k0 :: rest0 ∧ AllCode W0 ∧ AllCode rest0) := by
-  obtain ⟨hB, hK⟩ := chain_unwind hc
-  have hU := hB.2.2.2.2.2.1
-  have hW : AllCode (W ++ unwList rest) := hU.code
-  refine ⟨fun w hw => hW w (List.mem_append_left _ hw), ?_⟩
-  rcases hK with ⟨hnu, _ | ⟨g, fs, rfl, ⟨b', hw0, -⟩, hc'⟩⟩ | ⟨g, fs, rfl, -, -, -, ⟨fs0, af0, rest0, rfl, hnu⟩, hc'⟩
-  · rw [unwList_of_noU hnu] at hW
-    exact .inl fun w hw => hW w (List.mem_append_right _ hw)
-  · rcases chain_code fs g.body g.henv hc' with hfs | ⟨_, _, _, _, _, _, -, hl⟩
-    · refine .inl fun w hw => ?_
-      rcases List.mem_cons.mp hw with rfl | hw
-      · exact .inl ⟨g, rfl⟩
-      · exact hfs w hw
-    · exact (hw0.not_leaf hl).elim
-  · have hU' : AllCode (fs0 ++ unwList rest0) := (chain_unwind_base hc').2.2.2.2.2.1.code
-    rw [unwList_of_noU hnu] at hU'
-    exact .inr ⟨g, fs0, [], af0, true, [], rest0, rfl,
-      fun w hw => hU' w (List.mem_append_left _ hw), fun w hw => hU' w (List.mem_append_right _ hw)⟩
+    AllCode W ∧ CodeNest rest :=
+  chain_unwind_code_n (rest.length + 1) (Nat.lt_succ_self _) hc
 
-/-- The shape of a stack of an `on abort` function (U5f.2b): its frame on its unwinding,
-on code frames and marks. -/
+/-- The shape of a stack of an `on abort` function (U5f.2b, U5g.6a): its frame on its
+unwinding, on frames of `CodeNest`. -/
 def OnAbShape (env : Env) (fs : List SFrame) : Prop :=
   ∃ f W ab af p k rest, fs = .code f :: .unwind W ab af p k :: rest ∧ AllCode W ∧
-    (AllCode rest ∨ ∃ g W0 ab0 af0 p0 k0 rest0,
-      rest = .code g :: .unwind W0 ab0 af0 p0 k0 :: rest0 ∧ AllCode W0 ∧ AllCode rest0) ∧
-    LeafB env f.body
+    CodeNest rest ∧ LeafB env f.body
 
 /-- The frames of a chain below a top frame `f`: code frames and marks, or the shape of
 the stack of an `on abort` function. -/
@@ -4822,9 +5020,10 @@ theorem not_leaf_of_term {env : Env} {b : BodyId} {bd : Body} {j : Nat} {blk : B
 /-- The effect of a capability operand with a value is its effect from the types. -/
 theorem capE_of_capAt {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e : EffectId}
     (h : CapAt tys bd i cap e) : capE tys bd cap = some e := by
-  rcases h with rfl | ⟨x, rfl, hk, -⟩
+  rcases h with rfl | ⟨x, rfl, hk, -⟩ | ⟨x, j, rfl, hx, hk⟩
   · rfl
   · simp [capE, hk]
+  · simp [capE, hx, hk]
 
 /-- A `perform` of `Fail` is not a terminator of an `on abort` function (U5f.6a). -/
 theorem not_onAbT_fail {env : Env} {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand}
@@ -4832,7 +5031,7 @@ theorem not_onAbT_fail {env : Env} {tys : Tys} {bd : Body} {i : Cells} {cap : Ca
     {e : EffectId} {d : EffectDecl} (htys : env.tys = tys) (hcap : CapAt tys bd i cap e)
     (hd : env.tys.effects[e]? = some d) (hn : d.name = "Fail") :
     ¬ OnAbT env bd (.Perform cap op args dest n u) := by
-  rintro (h | ⟨cap', _, _, _, _, _, e', d', e1, hce, hd', -, hn'⟩ | ⟨_, _, _, _, _, _, _, _, e1, -⟩)
+  rintro (h | ⟨cap', _, _, _, _, _, e', d', e1, hce, hd', -, hn', -⟩ | ⟨_, _, _, _, _, _, _, _, e1, -⟩)
   · rcases h with h | h | h | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
   · injection e1 with e2; subst e2
     rw [htys, capE_of_capAt hcap] at hce; cases hce
@@ -5349,7 +5548,11 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return)
     (hnrt : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
-      bd.blocks[f.block]? = some blk → ¬ RootT env bd blk.term.kind) :
+      bd.blocks[f.block]? = some blk → ¬ RootT env bd blk.term.kind)
+    (hnj : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind)
+    (hns : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ SleepT env blk.term.kind) :
     Safe (step env) s fun _ s' => ∃ s4,
       ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
         PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
@@ -5373,12 +5576,21 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hrt.1 f.block blk hblk hcl with hkR | hkR
     · exact hnr f ws hfr bd blk hb hblk hkR
     · exact hnrt f ws hfr bd blk hb hblk hkR.1
-  obtain ⟨hent, hra⟩ := hra.resolve_right hnrA
+  obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnrA
+  -- The block ends with the `resume`: it is not a jump and not a root `perform`.
+  have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
+    rcases hPre f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
+        hSP⟩
+    · exact h
+    · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
+    · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
+    · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
+    · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, _, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
-  rw [← hent, hblk] at hblk2; cases hblk2
-  rw [← hent, hi0] at hi02; cases hi02
+  rw [hblk] at hblk2; cases hblk2
+  rw [hi0] at hi02; cases hi02
   obtain ⟨a, k', -, -, ha, hv, hlt, -⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hterm
   -- The frames below the clause frame and the parked frames.
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
@@ -5672,7 +5884,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hch3 : Chain env tys B ann s3 f0.body f0.henv
       (Q ++ .handle i c o :: .code f1 :: .clause k' :: .code g :: fs) :=
     chain_ins hown3 hW ⟨hf1b ▸ hwg3, hcdk, hf1h.trans hhe, hcg3⟩ Q.length Q
-      f0.body f0.henv (Nat.le_refl _) hcl0.2
+      f0.body f0.henv (Nat.le_refl _) hcl0.2.1
       (fun w hw => .inl (by rw [h3fr]; exact List.mem_cons_of_mem _ hw)) hcq3
   -- The parked frame at the `perform`.
   obtain ⟨hvw0, hB0, hwo0, bd0, blk0, c00, i00, cap, op, args, l0, n0, u0, hb0, hblk0, hc00, hi00,
@@ -5876,6 +6088,11 @@ def AtSleep (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (s : S
     (ann f.body).2[f.block]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
 
+/-- The top frame ends its block with a call of `sleep` (U5g.7 part 2). -/
+def AtSleepT (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+    bd.blocks[f.block]? = some blk ∧ SleepT env blk.term.kind
+
 /-- The top frame is at a call of `with_timeout` (U5d). -/
 def AtTimeoutC (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
@@ -5924,6 +6141,11 @@ def AtSpawn (env : Env) (s : State) : Prop :=
   ∃ f ws bd blk site sc task dest n, s.frames = .code f :: ws ∧
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Spawn site sc task dest n
+
+/-- A program with a `spawn` at the top frame is no program with no `spawn`. -/
+theorem AtSpawn.not_noSpawn {env : Env} {s : State} (h : AtSpawn env s) : ¬ NoSpawnE env := by
+  obtain ⟨f, ws, bd, blk, site, sc, task, dest, n, -, hb, hblk, -, hk⟩ := h
+  exact fun hn => hn f.body bd hb f.block blk site sc task dest n hblk hk
 
 /-- The top frame is at the end of a block whose terminator is a `join` (M10 part 3, step
 3f). -/
