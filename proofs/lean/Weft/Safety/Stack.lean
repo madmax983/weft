@@ -691,21 +691,53 @@ theorem views_keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {fs : Li
     · exact hnf l' hl'
     · exact absurd (lt_of_getElem? hw') (Nat.not_lt.mpr hge)
 
-/-- A frame `f` right above the mark `.clause k` holds `k` in its continuation cell
-while it is in its resume region, after a first `resume` (MM-d1). -/
-def TopKont (env : Env) (s : State) (f : Frame) (ws : List SFrame) : Prop :=
-  ∀ k rest, ws = .clause k :: rest → KontIf env s f k
+/-- A frame of a body with a continuation local is right above a mark `.clause` (stage
+MM, step 4): only the entry of a clause makes a frame of such a body. -/
+def KontTop (env : Env) (f : Frame) (ws : List SFrame) : Prop :=
+  ∀ bd, env.prog.bodies[f.body]? = some bd → bd.kont.isSome = true →
+    ∃ k rest, ws = .clause k :: rest
 
-/-- `TopKont` holds when no mark `.clause` is right below the frame. -/
+theorem KontTop.body {env : Env} {f g : Frame} {ws : List SFrame} (h : KontTop env f ws)
+    (e : g.body = f.body) : KontTop env g ws := fun bd hb => h bd (e ▸ hb)
+
+theorem KontTop.head {env : Env} {f : Frame} {ws ws' : List SFrame} (h : KontTop env f ws)
+    (hhd : ws'.head? = ws.head?) : KontTop env f ws' := by
+  intro bd hb hs
+  obtain ⟨k, rest, rfl⟩ := h bd hb hs
+  cases ws' with
+  | nil => cases hhd
+  | cons w rest' =>
+    simp only [List.head?_cons, Option.some.injEq] at hhd
+    exact ⟨k, rest', by rw [hhd]⟩
+
+/-- A frame right above a mark `.clause` has `KontTop`. -/
+theorem kontTop_clause {env : Env} {f : Frame} {ws rest : List SFrame} {k : Nat}
+    (h : ws = .clause k :: rest) : KontTop env f ws := fun _ _ _ => ⟨k, rest, h⟩
+
+/-- A frame of a body with no continuation local has `KontTop`. -/
+theorem kontTop_of_none {env : Env} {f : Frame} {ws : List SFrame}
+    (h : ∀ bd, env.prog.bodies[f.body]? = some bd → bd.kont = none) : KontTop env f ws :=
+  fun bd hb hs => by rw [h bd hb] at hs; cases hs
+
+/-- A frame `f` of a body with a continuation local is right above a mark `.clause k`
+(`KontTop`), and it holds `k` in its continuation cell while it is in its resume region,
+after a first `resume` (MM-d1). -/
+def TopKont (env : Env) (s : State) (f : Frame) (ws : List SFrame) : Prop :=
+  KontTop env f ws ∧ ∀ k rest, ws = .clause k :: rest → KontIf env s f k
+
+/-- `TopKont` holds when no mark `.clause` is right below the frame of a body with no
+continuation local. -/
 theorem topKont_of_ne {env : Env} {s : State} {f : Frame} {ws : List SFrame}
-    (h : ∀ k rest, ws ≠ .clause k :: rest) : TopKont env s f ws :=
-  fun k rest e => absurd e (h k rest)
+    (h : ∀ k rest, ws ≠ .clause k :: rest)
+    (hn : ∀ bd, env.prog.bodies[f.body]? = some bd → bd.kont = none) : TopKont env s f ws :=
+  ⟨kontTop_of_none hn, fun k rest e => absurd e (h k rest)⟩
 
 /-- `TopKont` holds when the frame is not in its resume region. -/
 theorem topKont_of_out {env : Env} {s : State} {f : Frame} {ws : List SFrame}
+    (hkt : KontTop env f ws)
     (h : ∀ bd, env.prog.bodies[f.body]? = some bd → f.block ∉ resumeRegion bd) :
     TopKont env s f ws :=
-  fun _ _ _ bd hbd _ hr => absurd hr (h bd hbd)
+  ⟨hkt, fun _ _ _ bd hbd _ hr => absurd hr (h bd hbd)⟩
 
 /-- The block where a frame that waits goes on: the block of its pending result, or its
 own block. -/
@@ -723,14 +755,16 @@ theorem notRegion_of_term {env : Env} {s : State} {f : Frame} {ws : List SFrame}
     {blk : Block} (htk : TopKont env s f ws) (hb : env.prog.bodies[f.body]? = some bd)
     (hblk : bd.blocks[f.block]? = some blk) (ht : ¬ RegionTerm blk.term.kind) :
     KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd :=
-  fun hK ⟨k, rest, hws⟩ hr => ht (hK.inR _ blk hr (htk k rest hws bd hb hK hr).1 hblk).2.1
+  fun hK ⟨k, rest, hws⟩ hr => ht (hK.inR _ blk hr (htk.2 k rest hws bd hb hK hr).1 hblk).2.1
 
 /-- A step of the top frame out of its resume region stays out of it, so `TopKont`
 holds after it. -/
 theorem topKont_moved {env : Env} {s : State} {f g : Frame} {ws : List SFrame} {bd : Body}
+    (hkt : KontTop env f ws)
     (hb : env.prog.bodies[f.body]? = some bd) (hgb : g.body = f.body) (hm : Moved bd f g)
     (hout : KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) :
     TopKont env s g ws := by
+  refine ⟨hkt.body hgb, ?_⟩
   intro k rest hws bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   refine absurd ?_ (hout hK ⟨k, rest, hws⟩)
@@ -743,20 +777,22 @@ theorem topKont_keep {env : Env} {s s' : State} {g : Frame} {fs : List SFrame}
     (h : TopKont env s g fs)
     (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a) :
     TopKont env s' g fs := by
+  refine ⟨h.1, ?_⟩
   intro k rest hfs bd hbd hK hr
-  obtain ⟨hf, kl, t, a, h1, h2, h3⟩ := h k rest hfs bd hbd hK hr
+  obtain ⟨hf, kl, t, a, h1, h2, h3⟩ := h.2 k rest hfs bd hbd hK hr
   exact ⟨hf, kl, t, a, h1, h2, keeps_kont (hk kl a h2) h3⟩
 
 /-- `TopKont` holds with other frames below that start with the same frame. -/
 theorem topKont_head {env : Env} {s : State} {g : Frame} {fs fs' : List SFrame}
     (h : TopKont env s g fs) (hhd : fs'.head? = fs.head?) : TopKont env s g fs' := by
+  refine ⟨h.1.head hhd, ?_⟩
   intro k rest hfs
   cases fs with
   | nil => rw [hfs] at hhd; cases hhd
   | cons w fs0 =>
     rw [hfs] at hhd
     simp only [List.head?_cons, Option.some.injEq] at hhd
-    exact h k fs0 (by rw [← hhd])
+    exact h.2 k fs0 (by rw [← hhd])
 
 /-- A frame at a successor of a block whose terminator is not a jump or a `resume` has
 `TopKont` when the frame at the block has it: neither is in the resume region. -/
@@ -765,6 +801,7 @@ theorem topKont_term {env : Env} {s s' : State} {f g : Frame} {ws : List SFrame}
     (hb : env.prog.bodies[f.body]? = some bd) (hblk : bd.blocks[f.block]? = some blk)
     (ht : ¬ RegionTerm blk.term.kind) (hn : n ∈ blk.term.kind.succs) (hgb : g.body = f.body)
     (hgn : g.block = n) : TopKont env s' g ws := by
+  refine ⟨htk.1.body hgb, ?_⟩
   intro k rest hws bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   exact absurd (hK.closed _ blk _ hblk hn (hgn ▸ hr))
@@ -779,11 +816,12 @@ theorem topKont_next {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame
     (hgc : g'.cells = g.cells)
     (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a) :
     TopKont env s' g' fs := by
+  refine ⟨h.1.body hgb, ?_⟩
   intro k rest hfs bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   have hr0 : g.block ∈ resumeRegion bd :=
     hK.closed _ blk _ hblk hn (hgn ▸ hr)
-  obtain ⟨hf, kl, t, a, h1, h2, h3⟩ := h k rest hfs bd hb hK hr0
+  obtain ⟨hf, kl, t, a, h1, h2, h3⟩ := h.2 k rest hfs bd hb hK hr0
   exact ⟨hgn ▸ hK.fwd _ blk _ hblk hn hf, kl, t, a, h1, hgc ▸ h2, keeps_kont (hk kl a h2) h3⟩
 
 /-- The local that a terminator of `WTerm` writes. -/
@@ -858,6 +896,31 @@ def MarkOk (env : Env) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAn
     HandleSite env B ann hid ∧ c = plainClauses hd ∧ h = (hd.effect, i) :: o ∧ o = gh ∧
     i < s.nextId ∧ (∀ p ∈ o, p.2 < i) ∧ hd.handled = b ∧
     ∀ b', (b' = b ∨ ClauseOf hd b') → W b'
+
+/-- The frame `f0` waits at a `perform` whose result goes to a whole local of the kind
+`vk` (stage MM). -/
+def ParkedKind (env : Env) (tys : Tys) (f0 : Frame) (vk : VTy) : Prop :=
+  ∃ (bd0 : Body) (blk0 : Block) (cap : CapOperand) (op : OpIdx) (args : Array Operand)
+    (l0 : LocalId) (n0 : BlockId) (u0 : Option BlockId), env.prog.bodies[f0.body]? = some bd0 ∧
+    bd0.blocks[f0.block]? = some blk0 ∧ blk0.term.kind = .Perform cap op args ⟨l0, #[]⟩ n0 u0 ∧
+    kindOf tys bd0 l0 = some vk
+
+/-- The argument of each `resume` of body `b` has the kind `vk` (stage MM). -/
+def ResumeAll (env : Env) (tys : Tys) (ia : CellAnn) (b : BodyId) (vk : VTy) : Prop :=
+  ∀ (cbb : Body) (kb : BlockId) (blk : Block) (i0 : Cells) (kont : Place) (arg : Operand)
+    (dest : Place) (n : BlockId) (u : Option BlockId), env.prog.bodies[b]? = some cbb →
+    cbb.blocks[kb]? = some blk → ia[kb]? = some (some i0) →
+    blk.term.kind = .Resume kont arg dest n u →
+    opKindM tys cbb (i0.run (stmtsInit blk blk.stmts.size)) arg = some vk
+
+/-- The facts of the template of the record of a clause frame of body `b` with the outer
+handlers `h` (stage MM): the frames of a `perform`, a `handle` mark with the outer
+handlers `h` and a clause of body `b`, and each `resume` of `b` gives a value of the kind
+of the result of the `perform`. -/
+def TemplFor (env : Env) (tys : Tys) (ann : BodyId → CellAnn × CellAnn) (h : HEnv)
+    (b : BodyId) (fs : List SFrame) : Prop :=
+  ∃ f0 Q i c, fs = .code f0 :: (Q ++ [.handle i c h]) ∧ (∃ cl ∈ c, cl.body = b) ∧
+    ∃ vk, ParkedKind env tys f0 vk ∧ ResumeAll env tys (ann b).2 b vk
 
 /-- The body of the bottom frame of a list of frames, if it is a code frame. -/
 def lastBody (fs : List SFrame) : Option BodyId :=
@@ -1062,7 +1125,7 @@ def Chain (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     MarkOk env B ann s h i c o g.henv b (Waits env tys B ann s g fs) ∧
       Chain env tys B ann s g.body g.henv fs
   | b, h, .clause k :: .code g :: fs =>
-    Waits env tys B ann s g fs b ∧ ClauseDone s k h ∧ h = g.henv ∧
+    Waits env tys B ann s g fs b ∧ ClauseDone s k (TemplFor env tys ann h b) ∧ h = g.henv ∧
       Chain env tys B ann s g.body g.henv fs ∧ ClauseBody env b
   | b, h, .scope _ :: .code g :: fs =>
     Waits env tys B ann s g fs b ∧ AtScope env g ∧ h = g.henv ∧
@@ -1321,12 +1384,11 @@ theorem TemplFacts.of_nil {env : Env} {s : State} (h : templFrames s = []) : Tem
   exact ⟨templRec_nil env s, List.Pairwise.nil, fun _ hw => by cases hw⟩
 
 /-- The facts of the templates of the `multi` continuations that a drop of a template
-needs (stage MM): `TemplFacts`. First cut: there is no template. -/
-def TemplDrop (env : Env) (s : State) : Prop :=
-  TemplFacts env s ∧ templFrames s = []
+needs (stage MM): `TemplFacts`. -/
+def TemplDrop (env : Env) (s : State) : Prop := TemplFacts env s
 
 theorem TemplDrop.of_nil {env : Env} {s : State} (h : templFrames s = []) : TemplDrop env s :=
-  ⟨.of_nil h, h⟩
+  TemplFacts.of_nil h
 
 /-- The templates of a state with one record changed: the frames before it, its template,
 and the frames after it. -/
@@ -1580,7 +1642,7 @@ template has a `multi` operation, and each template has the facts of its frames
 (`TemplsP`). -/
 def TemplsOk (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  TemplRec env s (templFrames s) ∧ ((templFrames s).Pairwise DisjR ∧ templFrames s = []) ∧
+  TemplRec env s (templFrames s) ∧ (templFrames s).Pairwise DisjR ∧
     (templFrames s ≠ [] → HasMulti env) ∧ TemplsP env tys B ann s
 
 /-- The frames of the templates have no cell in common with the frames of the other
@@ -1593,13 +1655,13 @@ theorem TemplSepO.of_nil {s : State} (h : templFrames s = []) : TemplSepO s := b
 
 theorem TemplsOk.toD {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s)
-    (hS : TemplSepO s) : TemplDrop env s := ⟨⟨h.1, h.2.1.1, hS⟩, h.2.1.2⟩
+    (hS : TemplSepO s) : TemplDrop env s := ⟨h.1, h.2.1, hS⟩
 
 /-- With no template, `TemplsOk` holds. -/
 theorem TemplsOk.of_nil {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : templFrames s = []) :
     TemplsOk env tys B ann s :=
-  ⟨by rw [h]; exact templRec_nil env s, ⟨by rw [h]; exact List.Pairwise.nil, h⟩,
+  ⟨by rw [h]; exact templRec_nil env s, by rw [h]; exact List.Pairwise.nil,
     fun hne => absurd h hne, .of_nil h⟩
 
 /-- A cell that a drop of frames can free is a cell of one of the frames. -/
@@ -1737,11 +1799,6 @@ theorem settled_dropped_nil {s : State} (h0 : templFrames s = []) {k : Nat}
       | _ => exact hw
     rw [h0] at this; cases this
 
-/-- With `TemplDrop` (first cut), a settled `multi` record is dropped. -/
-theorem TemplDrop.dropped {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
-    {r : ContRec} (hk : s.conts[k]? = some r) (hS : Settled r) (hm : r.multi = true) :
-    r.st = .dropped := settled_dropped_nil h.2 hk hS hm
-
 /-- In a program with no `multi` operation, a settled `multi` record is dropped. -/
 theorem TemplsOk.dropped {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : TemplsOk env tys B ann s)
@@ -1752,22 +1809,6 @@ theorem TemplsOk.dropped {env : Env} {tys : Tys} {B : BodyId → Prop}
   cases e : templFrames s with
   | nil => rfl
   | cons w ws => exact absurd (h.2.2.1 (by rw [e]; exact List.cons_ne_nil w ws)) hnm
-
-/-- With `TemplDrop` (first cut), a record that is not fresh holds no frames. -/
-theorem TemplDrop.nil {env : Env} {s : State} (h : TemplDrop env s) {k : Nat}
-    {r : ContRec} (hk : s.conts[k]? = some r) (hst : r.st ≠ .fresh) : r.frames = [] := by
-  have hmem : r ∈ s.conts.toList := by
-    obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
-    rw [← e]; exact Array.getElem_mem_toList hlt
-  refine List.eq_nil_iff_forall_not_mem.mpr fun w hw => ?_
-  have : w ∈ templFrames s := by
-    unfold templFrames
-    refine List.mem_flatMap.mpr ⟨r, hmem, ?_⟩
-    unfold templFr
-    cases e : r.st with
-    | fresh => exact absurd e hst
-    | _ => exact hw
-  rw [h.2] at this; cases this
 
 theorem NoFresh.frames {s : State} (h : NoFresh s) : contFrames s = [] := by
   unfold contFrames
@@ -2433,7 +2474,7 @@ theorem chain_cases {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
       ((ws = .code g :: fs ∧ he = g.henv) ∨
         (∃ i c o, ws = .handle i c o :: .code g :: fs ∧
           MarkOk env B ann s he i c o g.henv b (Waits env tys B ann s g fs)) ∨
-        (∃ k, ws = .clause k :: .code g :: fs ∧ ClauseDone s k he ∧ he = g.henv ∧ ClauseBody env b) ∨
+        (∃ k, ws = .clause k :: .code g :: fs ∧ ClauseDone s k (TemplFor env tys ann he b) ∧ he = g.henv ∧ ClauseBody env b) ∨
         (∃ sid, ws = .scope sid :: .code g :: fs ∧ AtScope env g ∧ he = g.henv) ∨
         (∃ id th, ws = .timeout id th :: .code g :: fs ∧ (AtTimeout env g ∧ TmOk env tys B) ∧
           he = g.henv ∧ th = g.henv) ∨
@@ -2933,7 +2974,7 @@ theorem TemplsOk.keepS {env : Env} {tys : Tys} {B : BodyId → Prop}
     h.2.2.2.keep hbg.2.2.2.2.2.2.2 (fun w hw hw' l a hl =>
       let x := hok w (List.mem_append_right _ hw) (List.mem_append_right _ hw') l a hl
       ⟨x.1, x.2.1⟩) hbg.2.2.1⟩
-  · exact ⟨h.2.1.1.sublist e, List.sublist_nil.mp (h.2.1.2 ▸ e)⟩
+  · exact h.2.1.sublist e
   · rw [h0] at e; exact hne (List.sublist_nil.mp e)
 
 /-- The facts on the templates after a step of the running task (stage MM): the
@@ -3490,6 +3531,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hpm : f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (hO : Others s)
     (hfe : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs)
+    (hkt : KontTop env f ws)
     (hreg : (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
       ∀ P, Safe (step env) s P → Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws →
         TopKont env s' g ws)
@@ -3502,7 +3544,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
   hreg.elim
     (fun hreg => safe_mono _ s _ _ hstep fun _ s' h =>
       stack_framePost env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO hfe s'
-        (fun _ _ hgb hm => topKont_moved hb hgb hm hreg) h)
+        (fun _ _ hgb hm => topKont_moved hkt hb hgb hm hreg) h)
     (fun hk => safe_mono _ s _ _ (safe_and _ _ _ _ hstep (hk _ hstep)) fun _ s' ⟨h, h'⟩ =>
       stack_framePost env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO hfe s'
         (fun g hg _ _ => h' g hg) h)
@@ -3519,6 +3561,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
     (hnc : contFrames s = []) (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s)
+    (hkt : KontTop env f ws)
     (hreg : (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
       ∀ P, Safe (step env) s P → Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws →
         TopKont env s' g ws) :
@@ -3535,7 +3578,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact lt_park hnc hO hw hx
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
   exact stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO
-    (frag_unique hP f.body bd hB hb).1.entry hreg
+    (frag_unique hP f.body bd hB hb).1.entry hkt hreg
     (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals
       (fun l caps hl j hj k b ps hek hrf hb' => by
         rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb') hnr
@@ -3880,7 +3923,7 @@ theorem region_topKont {env : Env} {s : State} {f : Frame} {ws : List SFrame} {b
     (h : Safe (step env) s fun _ s' => ∀ g xs, s'.frames = .code g :: xs → g.body = f.body ∧
       (g.block = f.block ∨ g.block ∈ blk.term.kind.succs) ∧ KontCell bd s' g k) :
     Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws → TopKont env s' g ws := by
-  refine safe_mono _ s _ _ h fun _ s' hk g hg => ?_
+  refine safe_mono _ s _ _ h fun _ s' hk g hg => ⟨kontTop_clause hws, ?_⟩
   intro k' rest' hws' bd' hbd' _ _
   rw [hws] at hws'
   simp only [List.cons.injEq, SFrame.clause.injEq] at hws'
@@ -4263,7 +4306,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hend] at hinv
     obtain ⟨b, hbc⟩ := hinv.cell l hcl'
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
-      (frag_unique hP f.body bd hB hb).1.entry
+      (frag_unique hP f.body bd hB hb).1.entry htk.1
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
       (new_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty l caps nn u hk d hd' hdb hi hx
         hnm e he hch hlt0 b hbc (hfrag.udests _ _ hblk _ (by rw [hk]; rfl)) fun l a h x hx =>
@@ -4274,7 +4317,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hproj
     have hfrag := (frag_unique hP f.body bd hB hb).1
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
-      (frag_unique hP f.body bd hB hb).1.entry
+      (frag_unique hP f.body bd hB hb).1.entry htk.1
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
       (push_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
         hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
@@ -4285,7 +4328,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     subst hproj
     have hfrag := (frag_unique hP f.body bd hB hb).1
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
-      (frag_unique hP f.body bd hB hb).1.entry
+      (frag_unique hP f.body bd hB hb).1.entry htk.1
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
       (len_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
         hx hnm hch fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
@@ -4379,7 +4422,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       subst hc
       exact absurd hj (by simp)),
     by rw [← hGdef]; exact fun p hp => Nat.lt_of_lt_of_le (hid p hp) _hcm.nextId,
-    by rw [← hGdef]; rfl, topKont_of_ne fun _ _ h => by simp at h⟩
+    by rw [← hGdef]; rfl, topKont_of_ne (fun _ _ h => by simp at h)
+      fun bd' hb' => by rw [hGb, he.body] at hb'; cases hb'; exact he.kont⟩
   · have hfc := (frag_unique hP cb_id cb hBc he.body).1
     exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
@@ -4560,7 +4604,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [he'] at hef; cases hef; exact hyf.elim
       · rw [hef] at he'; rw [vecEnv_of_field he'] at hnv; cases hnv),
     by rw [← hGdef]; exact fun p hp => Nat.lt_of_lt_of_le (hid p hp) _hcm.nextId,
-    by rw [← hGdef]; rfl, topKont_of_ne fun _ _ h => by simp at h⟩
+    by rw [← hGdef]; rfl, topKont_of_ne (fun _ _ h => by simp at h)
+      fun bd' hb' => by rw [hGb, he.body] at hb'; cases hb'; exact he.kont⟩
   · have hfc := (frag_unique hP cb_id cb hBc he.body).1
     exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
@@ -4854,11 +4899,12 @@ theorem topKont_ret {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame}
     (hh : ∀ (y : LocalId) (x : Addr), y ≠ l → g.cells[y]? = some (some x) →
       s'.heap[x]? = s.heap[x]?) :
     TopKont env s' g' fs := by
+  refine ⟨htk.1.body (g := g') hgb, ?_⟩
   intro k rest hfs bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   have hr0 : (waitTop g).block ∈ resumeRegion bd := by
     show pendNext g ∈ _; rw [hpn, ← hgn]; exact hr
-  obtain ⟨hf, kl, t, x, h1, h2, h3⟩ := htk k rest hfs bd hb hK hr0
+  obtain ⟨hf, kl, t, x, h1, h2, h3⟩ := htk.2 k rest hfs bd hb hK hr0
   have hlk := hK.dest _ blk hblk l kl t hdst h1
   refine ⟨?_, kl, t, x, h1, hgc ▸ h2, by rw [hh kl x (Ne.symm hlk) h2]; exact h3⟩
   rw [hgn, ← hpn]; exact hf
@@ -5393,11 +5439,12 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The caller in its resume region keeps its continuation cell: the result goes to
   -- another cell.
   have htk' : TopKont env s' { g with pending := none, chain := false, block := n, stmt := 0 } xs := by
+    refine ⟨htkg.1.body rfl, ?_⟩
     intro k rest' hxs' bd' hbd' hK hr
     rw [hbg] at hbd'; cases hbd'
     have hr0 : (waitTop g).block ∈ resumeRegion bdg := by
       show pendNext g ∈ _; simp only [pendNext, hpg]; exact hr
-    obtain ⟨hf, kl, t0, x, h1, h2, h3⟩ := htkg k rest' hxs' bdg hbg hK hr0
+    obtain ⟨hf, kl, t0, x, h1, h2, h3⟩ := htkg.2 k rest' hxs' bdg hbg hK hr0
     have hlk := region_wterm_dest hK hblkg hwt h1
     have hx := (cellOf_code g kl x).mpr h2
     have hn := hnf (.code g) (List.mem_cons_self ..) kl x hx
@@ -5609,7 +5656,8 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_cons.mp hp with rfl | hp
       · exact Nat.lt_succ_self _
       · exact Nat.lt_succ_of_lt (hid p hp),
-    by rw [← hG]; rfl, topKont_of_ne fun _ _ h => by simp at h⟩
+    by rw [← hG]; rfl, topKont_of_ne (fun _ _ h => by simp at h)
+      fun bd' hb' => by rw [hGb, hok.body] at hb'; cases hb'; exact hok.kont⟩
   · -- The frame of the handled body at its entry.
     have hfc := (frag_unique hP hd'.handled cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
@@ -5789,7 +5837,8 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
     viewsOk_nil hGv hok.isEnv,
     (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
     fun p hp => by rw [hGh] at hp; rw [hRn]; exact hid p hp,
-    by rw [← hG]; simp, topKont_of_ne fun _ _ h => by simp at h⟩
+    by rw [← hG]; simp, topKont_of_ne (fun _ _ h => by simp at h)
+      fun bd' hb' => by rw [hGb, hok.body] at hb'; cases hb'; exact hok.kont⟩
   · -- The frame of the scope body at its entry.
     have hfc := (frag_unique hP sd.body cb hBc hok.body).1
     exact at_entryCI env tys cb _ _ R G _ _ (hGb ▸ hok.body) (hGb ▸ hok.reg) htys (hGb ▸ hfc)
@@ -6627,6 +6676,16 @@ theorem resume_facts {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨a, k, ha, hv, hlt⟩ := hinv.konts kl hhas hko
   exact ⟨a, k, vk, rfl, ha, hv, hlt, hvk⟩
 
+/-- The top frame is at a `resume` of a continuation whose record holds a template
+(stage MM, step 4): the `resume` copies the template again. -/
+def AtReResume (env : Env) (s : State) : Prop :=
+  ∃ (f : Frame) (ws : List SFrame) (bd : Body) (blk : Block) (kont : Place) (arg : Operand)
+    (dest : Place) (n : BlockId) (u : Option BlockId) (a : Addr) (k : Nat) (r : ContRec),
+    s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Resume kont arg dest n u ∧
+    f.cells[kont.local]? = some (some a) ∧ s.heap[a]? = some (some (.kont k)) ∧
+    s.conts[k]? = some r ∧ templFr r ≠ []
+
 /-- A `resume` with no fresh continuation (M9 step B.2): the continuation was resumed or
 dropped, so the machine stops with a fault, not UB. -/
 theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -6637,13 +6696,19 @@ theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
     (blk : Block) (hblk : bd.blocks[f.block]? = some blk) (hst : f.stmt = blk.stmts.size)
     (kont : Place) (arg : Operand) (dest : Place) (n : BlockId) (u : Option BlockId)
     (hkd : blk.term.kind = .Resume kont arg dest n u)
-    (hT : TemplsOk env tys B ann s) (Q : Unit → State → Prop) :
+    (hnrr : ¬ AtReResume env s) (Q : Unit → State → Prop) :
     Safe (step env) s Q := by
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   rw [hst] at hinv
   obtain ⟨a, k, vk, hkont, ha, hv, hlt, hvk⟩ :=
     resume_facts hP hB hb hblk hc0 hi0 hcl hinv hkd
+  have hnt : ∀ r, s.conts[k]? = some r → templFr r = [] := fun r hr => by
+    cases e : templFr r with
+    | nil => rfl
+    | cons w ws' =>
+      exact absurd ⟨f, ws, bd, blk, kont, arg, dest, n, u, a, k, r, hfr, hb, hblk, hst, hkd, ha, hv,
+        hr, by rw [e]; exact List.cons_ne_nil w ws'⟩ hnrr
   rw [hkont] at hkd
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
@@ -6665,7 +6730,17 @@ theorem stack_resume_done (env : Env) (tys : Tys) (B : BodyId → Prop)
   cases hm : (withTop s1 { f with pending := some ⟨dest, some n⟩ }).conts[k].multi
   · exact .inl rfl
   · refine .inr ?_
-    have hd := settled_dropped_nil hT.2.1.2 hr0 (hnf k r0 hr0) (by rw [← e2, hm])
+    have hm0 : r0.multi = true := by rw [← e2, hm]
+    have hd : r0.st = .dropped := by
+      obtain ⟨hs0, h1 | ⟨-, h2 | h2⟩⟩ := hnf k r0 hr0
+      · rw [h1.1] at hm0; cases hm0
+      · exact h2
+      · refine absurd ?_ h2
+        have e := hnt r0 hr0
+        unfold templFr at e
+        cases e' : r0.st with
+        | fresh => exact absurd e' hs0
+        | _ => rw [e'] at e; exact e
     rcases e3 with e | ⟨-, e⟩
     · rw [e, hd]
     · exact e
@@ -6702,7 +6777,7 @@ theorem noFresh_resume {s : State} {k : Nat} {r : ContRec} (hm : r.multi = false
     · exact hoth j r' hj h
 
 /-- A clause mark that is done stays done over a `resume` of another continuation. -/
-theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} {h0 : HEnv}
+theorem clauseDone_resume {s : State} {k j : Nat} {r : ContRec} {h0 : List SFrame → Prop}
     (hk : ∀ r0, s.conts[k]? = some r0 → r0.st = .fresh)
     (h : ClauseDone s j h0) : ClauseDone (resumeState s k r) j h0 := by
   by_cases e : j = k
@@ -7015,7 +7090,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     hown3 (fun w hw => .inl (hL3 w (hQL w hw))) (fun w hw => hlk3 w (hQL w hw)) hct3 hnid3 hcd3 hsc3
     (fun h => h.of_eq hrt3)
   -- The clause frame waits at the `resume` for the handled body.
-  have hcdk : ClauseDone s3 k' f1.henv := by
+  have hcdk : ClauseDone s3 k' (TemplFor env tys ann f1.henv f1.body) := by
     refine ⟨{ r'' with st := .resumed, frames := [] }, ?_, by simp, .inl rfl⟩
     rw [← hS3, resumeState_conts]
     have hlt3 : k' < ({ s1 with frames := .code f1 :: ws } : State).conts.size :=
@@ -7070,6 +7145,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       by rw [← hf1] at hf1inv ⊢; exact hf1inv⟩
     rotate_left
     · -- The clause frame keeps its continuation in its cell.
+      refine ⟨kontTop_clause rfl, ?_⟩
       intro k0 rest hws' bd' hbd' hK _
       cases hws'
       change env.prog.bodies[f1.body]? = _ at hbd'
@@ -7565,7 +7641,7 @@ theorem region_or {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
   by_cases hin : ∃ k rest, ws = .clause k :: rest ∧ f.block ∈ resumeRegion bd
   · obtain ⟨k, rest, hws, hr⟩ := hin
     have hK := hP.kontRule hB hb
-    obtain ⟨hF, hkc⟩ := htk k rest hws bd hb hK hr
+    obtain ⟨hF, hkc⟩ := htk.2 k rest hws bd hb hK hr
     obtain ⟨-, hRT, hRS⟩ := hK.inR f.block blk hr hF hblk
     refine .inr fun P hS => region_topKont hws hb hblk hK hF ?_
     by_cases hlt : f.stmt < blk.stmts.size
@@ -7588,9 +7664,10 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv0 env tys B ann s) (hnf : NoFresh s) (hl : ¬ LastReturn env s)
     (hnp : ¬ AtPerform env s) (hns : ¬ AtSleep env tys ann s) (hnsc : ¬ AtScopeT env s)
-    (hO : Others s) (hT : TemplsOk env tys B ann s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
+    (hO : Others s) (_hT : TemplsOk env tys B ann s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
     (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s)
     (hnor : ¬ AtOnAbRet env s) (hnsm : ¬ AtSimC env tys B ann s) (hncr : ¬ AtClauseRet env s)
+    (hnrr : ¬ AtReResume env s)
     (hsw : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
@@ -7663,7 +7740,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
         hblk hst h dest n u hkd hnc hO hid hfo htk)
     | Resume kont arg dest n u =>
       exact stack_resume_done env tys B ann hP s f ws bd hfr hB hb hat hnf blk hblk hst kont arg
-        dest n u hkd hT _
+        dest n u hkd hnrr _
     | Perform cap op args dest n u =>
       exact absurd ⟨f, ws, bd, blk, cap, op, args, dest, n, u, hfr, hb, hblk, hst, hkd⟩ hnp
     | Scope sc dest n u =>
@@ -7675,14 +7752,14 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by
-          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO hso hwb
+          rw [hkd] at hk'; cases hk') hid hfo ?_ hnc hO hso hwb htk.1
         (region_or hP hfr hB hb hblk hinv0 hle htk fun _ _ _ _ _ _ he => by
           rw [hkd] at he; cases he))
       intro blk' hblk' _
       rw [hblk] at hblk'; cases hblk'
       rw [hkd]; rfl
   · refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO hso hwb
+      (entry_lite hP hB hb hblk hle fun h => absurd h hst) hid hfo ?_ hnc hO hso hwb htk.1
       (region_or hP hfr hB hb hblk hinv0 hle htk fun h => absurd h hst))
     intro blk' hblk' he
     rw [hblk] at hblk'; cases hblk'

@@ -241,7 +241,7 @@ def FlatOk (env : Env) (tys : Tys) (S : List BodyId) (b : BodyId) : Prop :=
     (∀ l, l < bd.locals.size → (kindOf tys bd l).isSome) ∧
     (∀ l, isEnvL bd l = false ∧ bd.foreign l = false ∧
       ∀ k, kindOf tys bd l = some k → k.flat) ∧
-    ∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind
+    (∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind) ∧ bd.kont = none
 
 /-- Each body of `S` is flat in `S` (stage MM). -/
 def FlatClosed (env : Env) (tys : Tys) (S : List BodyId) : Prop := ∀ b ∈ S, FlatOk env tys S b

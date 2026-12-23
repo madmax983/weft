@@ -8,6 +8,7 @@ has the invariant `FreshInv`. `stack_step` is the main theorem of the stack: eac
 keeps `StackInv`.
 -/
 import Weft.Safety.ReturnT
+import Weft.Safety.ResumeMulti
 
 namespace Weft.Safety
 
@@ -336,7 +337,7 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hb] at hb'; cases hb'
   refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
-      rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry
+      rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry htk.1
     (.inl (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]))) ?_
   exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
     dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h =>
@@ -1543,13 +1544,27 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact .ofT (.inr h)
     by_cases hcr : AtClauseRet env s
     · -- A `Return` through a clause mark drops the record and its template (stage MM).
-      refine safe_mono _ s _ _ (stack_clause_retT env tys B ann hP s h0 hnf hO (hTo.toD hTS).1 hcr) ?_
+      refine safe_mono _ s _ _ (stack_clause_retT env tys B ann hP s h0 hnf hO (hTo.toD hTS) hcr) ?_
       rintro _ s' ⟨⟨h0', hst, hcD⟩, hOS, hpf⟩
       have hnf' := hnf.keepD hcD
       exact ⟨⟨.inl ⟨h0', hnf'⟩, hst⟩, ⟨hOS.1, hO.stepS hOS.1 hOS.2.1 hcD.task, hOS.2.2⟩,
         hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
+    by_cases hrr : AtReResume env s
+    · -- A new `resume` of a template copies it again (stage MM, step 4).
+      refine safe_mono _ s _ _ (stack_reresume env tys B ann hP s h0 hnf hO hTo hrr) ?_
+      rintro _ s' ⟨s4, h, rfl | hL⟩
+      · exact ⟨⟨.inl h.1.1.1, h.1.1.2⟩, others_okS hO h.1.2 h.1.1.2,
+          .inr (.inl ⟨h.1.1.1.1, h.1.1.1.2, h.2⟩)⟩
+      · -- An expired timeout fires after the resume (U5b.2a).
+        have hO4 := others_okS hO h.1.2 h.1.1.2
+        have hML := hO4.2.2.2.trans (markFrom_late hL) hO4.2.2.1.2.2.1
+          (Nat.le_of_eq hL.nextId.symm)
+        obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 hL
+        obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
+        exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
+          ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hTo hso (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) hcr ⟨t, ht, hsw⟩) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) hcr hrr ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_okS hO hOS hcm.steady,

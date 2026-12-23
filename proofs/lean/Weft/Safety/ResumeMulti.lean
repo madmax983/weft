@@ -75,9 +75,11 @@ theorem parkedF_copy {env : Env} {tys : Tys} {B : BodyId → Prop}
     Parked env tys B ann s2 (cpF m g) ws vk := by
   obtain ⟨hB, hwo, hln, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv⟩ := h
-  obtain ⟨bd', hbd', hfl, -, hloc, -⟩ := hS g.body hgS
+  obtain ⟨bd', hbd', hfl, -, hloc, -, hkn⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
-  refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], topKont_of_ne hhd, bd, blk, c0, i0, cap, op,
+  refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], topKont_of_ne hhd (fun bd' hb' => by
+      change env.prog.bodies[g.body]? = _ at hb'
+      rw [h1] at hb'; cases hb'; exact hkn), bd, blk, c0, i0, cap, op,
     args, l, n, u, h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, ?_⟩
   · change env.prog.bodies[g.body]? = _ at hb'
     rw [h1] at hb'; cases hb'
@@ -101,9 +103,11 @@ theorem waitsF_copy {env : Env} {tys : Tys} {B : BodyId → Prop}
     Waits env tys B ann s2 (cpF m g) ws b := by
   obtain ⟨hB, hwo, hln, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
-  obtain ⟨bd', hbd', hfl, -, hloc, -⟩ := hS g.body hgS
+  obtain ⟨bd', hbd', hfl, -, hloc, -, hkn⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
-  refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], topKont_of_ne hhd, bd, blk, c0, i0, args, l,
+  refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], topKont_of_ne hhd (fun bd' hb' => by
+      change env.prog.bodies[g.body]? = _ at hb'
+      rw [h1] at hb'; cases hb'; exact hkn), bd, blk, c0, i0, args, l,
     n, cb, h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, h12, ?_⟩
   · change env.prog.bodies[g.body]? = _ at hb'
     rw [h1] at hb'; cases hb'
@@ -668,6 +672,31 @@ theorem run_resume_multi (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Va
   simp only [run_bind, run_get, hk, ↓reduceIte, run_modify, run_pure]
   rw [hcp]
 
+/-- A new `resume` of a `multi` continuation that has resumed: the record stays the same,
+and a copy of its template goes on top of the stack. -/
+theorem run_resume_again (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
+    (hk : s.conts[k]? = some r) (hst : r.st = .resumed) (hm : r.multi = true)
+    {fr : List SFrame} {sC : State}
+    (hcp : StateT.run (ExceptT.run (copyFrames env r.frames)) s = (.ok fr, sC)) :
+    StateT.run (ExceptT.run (resume env k v)) s =
+      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>=
+        fun _ => pure ())) { sC with frames := fr ++ sC.frames } := by
+  obtain ⟨m, st, frs⟩ := r
+  simp only at hm hst
+  subst hm hst
+  have hset : s.conts.set! k ⟨true, .resumed, frs⟩ = s.conts := by
+    obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
+    simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds, hlt, ↓reduceDIte]
+    rw [← e]; exact Array.set_getElem_self hlt
+  have hs : ({ s with conts := s.conts.set! k ⟨true, .resumed, frs⟩ } : State) = s := by
+    rw [hset]
+  unfold resume
+  simp only [run_bind, run_get, hk, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    run_modify, run_pure]
+  rw [hs]
+  simp only at hcp
+  rw [hcp]
+
 /-- The pairs of old and new cells of a copy of the frames `fs` from state `s`. -/
 def tmM (env : Env) (s : State) (fs : List SFrame) : List (Addr × Addr) :=
   pairsFrom s.heap.size (ownedOf env s fs)
@@ -681,6 +710,45 @@ theorem copyFr_cellOf {m : List (Addr × Addr)} {w : SFrame} {l : LocalId} {a : 
     obtain ⟨x, hx, e⟩ := (cpF_cells m g l a).mp h
     exact ⟨x, (cellOf_code g l x).mpr hx, e⟩
   · simp [copyFr, SFrame.cellOf] at h
+
+/-- The chain of a template ends at its `handle` mark: the mark has the facts of
+`MarkOk`. -/
+theorem ChainT.markOk {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {i : Nat} {c : List Clause} {o : HEnv} :
+    ∀ (Q : List SFrame) (b : BodyId) (h : HEnv), ChainT env tys B ann s i c o b h Q →
+      ∃ b' h', MarkOk env B ann s h' i c o o b' (fun _ => True)
+  | [], b, h, hc => ⟨b, h, hc⟩
+  | .code _ :: Q, _, _, ⟨_, _, hc⟩ => ChainT.markOk Q _ _ hc
+  | .handle .. :: _, _, _, hc => hc.elim
+  | .clause .. :: _, _, _, hc => hc.elim
+  | .scope .. :: _, _, _, hc => hc.elim
+  | .timeout .. :: _, _, _, hc => hc.elim
+  | .sim .. :: _, _, _, hc => hc.elim
+  | .unwind .. :: _, _, _, hc => hc.elim
+
+/-- The copy of a template with the facts of `TParked` has no fault (stage MM). -/
+theorem copy_runs (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (sR : State)
+    (fs : List SFrame) (htp : TParked env tys B ann sR fs) (hdfs : fs.Pairwise DisjR)
+    (hks : sR.kept.size ≤ sR.heap.size) (hown : OwnInv sR) :
+    ∃ fr sC, StateT.run (ExceptT.run (copyFrames env fs)) sR = (.ok fr, sC) := by
+  have hrec := htp.rec hP (hdfs.imp DisjR.disj)
+  obtain ⟨_, _, _, _, _, _, -, ⟨S, hS, hfl'⟩, -⟩ := id htp
+  have hv : ∀ a ∈ ownedOf env sR fs, ∃ v, sR.heap[a]? = some (some v) ∧ AddrFree flatDepth v := by
+    intro a ha
+    obtain ⟨w, hw, haw⟩ := List.mem_flatMap.mp ha
+    obtain ⟨v, hv⟩ := copyOwn_mem haw
+    obtain ⟨l, hl⟩ := copyOwn_cell haw
+    refine ⟨v, hv, ?_⟩
+    rcases htp.mem w hw with ⟨g, rfl, hg⟩ | ⟨_, _, _, rfl⟩
+    · rcases hfl' _ hw with ⟨cf, e, hcS, -⟩ | ⟨_, _, _, e, -⟩
+      · cases e
+        exact hg.addrFree hP hS hcS l a v ((cellOf_code _ l a).mp hl) hv
+      · cases e
+    · simp [SFrame.cellOf] at hl
+  obtain ⟨sC, hrun, -⟩ := run_copyFrames_flat env sR fs hrec.1 hrec.2.1 hv hks
+    (Nat.le_of_eq hown.csz)
+  exact ⟨_, sC, hrun⟩
 
 /-- The `resume` of a template `fs` (stage MM): the copy of `fs` goes on top of the frame
 `f1` that resumes, and the value goes to the copy of the parked frame. The stack gets
@@ -919,5 +987,334 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact deliver_parked env tys B ann hP sD (cpF m f0) W W vk v sC.frames.length hDfr hpkD
     (fun w hw => hw) rfl hchD hdD hownD hksD hvv (fun p hp => by rw [hDnid]; exact hid0 p hp)
     (fun k r h => hNF k r (by rw [← hDconts]; exact h)) htys
+
+/-- A new `resume` of a template (stage MM, step 4): the clause frame resumes the record
+of its continuation again. The record holds its template, and the `resume` puts a new
+copy of it on top of the clause frame. -/
+theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s)
+    (hT : TemplsOk env tys B ann s) (hrr : AtReResume env s) :
+    Safe (step env) s fun _ s' => ∃ s4,
+      ((((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ Steady s s4) ∧ OthersStep s s4) ∧
+        PreMoveS env tys s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
+  obtain ⟨f', ws', bd', blk, kont, arg, dest, n, u, a, k, r, hfr', hb', hblk, hst, hkd, ha, hv, hk,
+    hne⟩ := hrr
+  rw [hfr] at hfr'
+  have e1 := List.cons.inj hfr'
+  injection e1.1 with e3
+  subst e3; have e2 := e1.2; subst e2
+  rw [hb] at hb'; cases hb'
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := id hat
+  rw [hblk] at hblk'; cases hblk'
+  rw [hst] at hinv
+  obtain ⟨a', k', vk, hkont, ha', hv', hlt, hvk⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hkd
+  rw [ha] at ha'; cases ha'
+  rw [hv] at hv'; cases hv'
+  obtain ⟨kl, kp⟩ := kont
+  simp only [Place.mk.injEq, true_and] at hkont
+  subst hkont
+  -- The clause frame is right above the mark of its record `k`.
+  have hK := hP.kontRule hB hb
+  obtain ⟨t, hkt, hmv⟩ := kont_of_resume hK hblk hkd
+  have hRF := hK.res _ blk hblk _ _ _ _ _ hkd
+  obtain ⟨k0, rest, hws⟩ := htk.1 bd hb (by rw [hkt]; rfl)
+  obtain ⟨-, kl0, t0, a0, h1, h2, h3⟩ := htk.2 k0 rest hws bd hb hK hRF.1
+  rw [hkt] at h1; cases h1
+  rw [ha] at h2; cases h2
+  rw [hv] at h3; cases h3
+  rcases chain_cases hc with hnil | ⟨g, fs, hwg, hcg, hcase⟩ | ⟨W, ab, af, p, kk, rest', hu, -⟩
+  · rw [hws] at hnil; cases hnil
+  rotate_left
+  · rw [hws] at hu; cases hu
+  rcases hcase with ⟨e, -⟩ | ⟨_, _, _, e, -⟩ | ⟨k1, e, hcd, hhe, hcb⟩ | ⟨_, e, -⟩ | ⟨_, _, e, -⟩ |
+      ⟨_, _, e, -⟩
+  all_goals (try (rw [hws] at e; cases e; done))
+  rw [hws] at e; cases e
+  -- The template of record `k` and its facts.
+  obtain ⟨r1, hr1, hst1, hto⟩ := hcd
+  rw [hk] at hr1; cases hr1
+  have hfrT : templFr r = r.frames := by
+    unfold templFr
+    cases e : r.st with
+    | fresh => exact absurd e hst1
+    | resumed => rfl
+    | dropped => rfl
+  obtain ⟨f0, Q, i, c, o, vk0, htfT, hfl, hpkF, hid0, hchT⟩ := hT.2.2.2 k r hk hne
+  have htf : r.frames = .code f0 :: (Q ++ [.handle i c o]) := hfrT ▸ htfT
+  rcases hto with hnil | ⟨f0', Q', i', c', htf', ⟨cl, hclm, hclb⟩, vk1, hpkd, hRA⟩
+  · exact absurd (by rw [hfrT, hnil]) hne
+  rw [htf] at htf'
+  have e4 := List.cons.inj htf'
+  injection e4.1 with e5
+  subst e5
+  obtain ⟨-, e6⟩ := List.append_inj' e4.2 rfl
+  simp only [List.cons.injEq, SFrame.handle.injEq, and_true] at e6
+  obtain ⟨rfl, rfl, rfl⟩ := e6
+  have hmul : r.multi = true := by
+    rcases (hnf k r hk).2 with ⟨-, h0⟩ | ⟨h1, -⟩
+    · exact absurd (by rw [hfrT, h0]) hne
+    · exact h1
+  -- The kind of the value of the `resume` is the kind of the result of the `perform`.
+  have hvk1 : vk1 = vk0 := by
+    obtain ⟨bd0, blk0, cap, op, args, l0, n0, u0, h1, h2, h3, h4⟩ := hpkd
+    obtain ⟨-, -, -, bd0', blk0', -, -, cap', op', args', l0', n0', u0', h1', h2', -, -, -, -, h3', -,
+      -, h4', -⟩ := id hpkF
+    rw [h1] at h1'; cases h1'
+    rw [h2] at h2'; cases h2'
+    rw [h3] at h3'; cases h3'
+    rw [h4] at h4'; cases h4'
+    rfl
+  subst hvk1
+  have hvk0 : vk = vk1 := by
+    have := hRA bd f.block blk i0 _ arg dest n u hb hblk hi0 hkd
+    rw [hvk] at this; cases this; rfl
+  subst hvk0
+  -- The destination of the `resume` is a whole local.
+  obtain ⟨dl, dp⟩ := dest
+  have hdp : dp = #[] := by
+    obtain ⟨b', h', hid1, hd1, hh1, hsite, hcc, -⟩ := ChainT.markOk Q _ _ hchT
+    obtain ⟨b2, bd2, k2, blk2, c2, i2, dest2, n2, u2, hB2, hb2, hblk2, hc2, hi2, hterm2⟩ := hsite
+    obtain ⟨hd2, _, _, hh2, -, -, -, -, -, hres, -⟩ :=
+      hP.handle b2 bd2 hB2 hb2 k2 blk2 c2 i2 hblk2 hc2 hi2 hid1 dest2 n2 u2 hterm2
+    rw [hh1] at hh2; cases hh2
+    rw [hcc] at hclm
+    have hmem := mem_plainClauses hclm
+    rw [hclb] at hmem
+    exact (hres _ hmem bd hb f.block blk hblk _ _ _ _ _ hkd).1
+  subst hdp
+  -- The step: the continuation local, the argument, the wait, and the `resume`.
+  refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
+  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hkd]
+  refine (safe_congr _ _ s _ (run_resume_term env bd s f ws kl arg ⟨dl, #[]⟩ n u a k hfr
+    (plain_of_inv hinv ha) hv)).mpr ?_
+  refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step
+    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
+    (opKindM_keepCellIf hinv arg vk hvk kl a ha (KontRule env.tys bd) fun _ => hmv)) ?_
+  rintro v s1 ⟨⟨hvv, hinv1, hft⟩, hka⟩
+  refine safe_bind _ _ s1 _
+    (fun _ s' => s' = withTop s1 { f with pending := some ⟨⟨dl, #[]⟩, some n⟩ })
+    (by unfold await Safe; simp only [run_bind, run_top s1 f hinv1.top, run_setTop s1 f _ hinv1.top])
+    ?_
+  rintro _ s2 rfl
+  have _hcm1 : Calm s s1 := hft.2.2.2.1
+  have hftW := foot_withTop f { f with pending := some ⟨⟨dl, #[]⟩, some n⟩ } s s1 hft
+  have hs1f : s1.frames = .code f :: ws := by
+    obtain ⟨xs, hxs⟩ := hinv1.top
+    have htl := hft.2.2.1
+    rw [hxs, hfr] at htl
+    simp only [List.tail_cons] at htl
+    rw [hxs, htl]
+  have hw2 : withTop s1 { f with pending := some ⟨⟨dl, #[]⟩, some n⟩ } =
+      { s1 with frames := .code { f with pending := some ⟨⟨dl, #[]⟩, some n⟩ } :: ws } := by
+    unfold withTop; rw [hs1f]
+  rw [hw2] at hftW ⊢
+  obtain ⟨r'', hk'', hr1, hr2, hr3⟩ := _hcm1.conts.2.1 k r hk
+  cases hs'' : r''.st with
+  | fresh =>
+    exfalso
+    rcases hr3 with e | ⟨-, e⟩ <;> rw [hs''] at e
+    · exact hst1 e.symm
+    · cases e
+  | dropped =>
+    exact safe_resume_done env _ k r'' v _ hk'' (by rw [hs'']; exact fun e => by cases e) (.inr hs'')
+  | resumed =>
+  generalize hf1 : ({ f with pending := some ⟨⟨dl, #[]⟩, some n⟩ } : Frame) = f1 at hftW ⊢
+  have hf1c : f1.cells = f.cells := by rw [← hf1]
+  have hf1v : f1.views = f.views := by rw [← hf1]
+  have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
+  have hf1h : f1.henv = f.henv := by rw [← hf1]
+  have hf1b : f1.body = f.body := by rw [← hf1]
+  have hf1l : f1.lent = f.lent := by rw [← hf1]
+  have hRm : r''.multi = true := hr2.trans hmul
+  have hRf : r''.frames = .code f0 :: (Q ++ [.handle i c f.henv]) := hr1.trans htf
+  have hinvR : FrameInv tys bd { s1 with frames := .code f1 :: ws } f1
+      (c0.run (stmtsOps bd blk blk.stmts.size)) ((i0.run (stmtsInit blk blk.stmts.size)).run arg.initOps) :=
+    inv_move hinv1 ⟨ws, rfl⟩ hf1c hf1e hf1v rfl rfl rfl (by show ws = s1.frames.tail; rw [hs1f]; rfl)
+  obtain ⟨hcR, hdR, hvwR⟩ := frame_keep (g := f1) hfr (show ({ s1 with frames := .code f1 :: ws } : State).frames = _ from rfl)
+    hinv.own hinvR.own hinvR.ksz hc hd hvw (fun l' a' h => .inl ⟨l', by rw [← hf1c]; exact h,
+      fun h => by rw [hf1l]; exact h⟩)
+    ⟨by rw [hf1v], by rw [← hf1], hf1h, .inl (by rw [← hf1]), hf1l⟩ hftW
+  generalize hSR : ({ s1 with frames := .code f1 :: ws } : State) = sR at hftW hinvR hcR hdR hvwR ⊢
+  have hRheap : sR.heap = s1.heap := by rw [← hSR]
+  have hRkept : sR.kept = s1.kept := by rw [← hSR]
+  have hRlins : sR.lins = s1.lins := by rw [← hSR]
+  have hRnid : sR.nextId = s1.nextId := by rw [← hSR]
+  have hRfr : sR.frames = .code f1 :: ws := by rw [← hSR]
+  have hkR : sR.conts[k]? = some r'' := by rw [← hSR]; exact hk''
+  have hcsR : ContsSame s sR := hftW.2.2.2.1.conts
+  have hRtask : taskFrames sR = taskFrames s := hcsR.2.2
+  have hRcf : contFrames sR = [] := by rw [hcsR.frames]; exact hnf.frames
+  -- The cells of the template keep their values from `s` to `sR`.
+  have hnotO : ∀ x, IsCell s x → ¬ ∃ a' : Addr, IsCell s a' ∧ x ∈ bufsAt s.heap a' :=
+    notBuf_of_own hinv.own
+  have hTm : ∀ w ∈ templFr r, w ∈ taskFrames s := fun w hw => by
+    unfold taskFrames; exact List.mem_append_right _ (mem_templFrames_fr hk hw)
+  have hkeepT : ∀ w ∈ templFr r, ∀ (l : LocalId) (x : Addr), w.cellOf l = some x →
+      Keeps s sR x ∧ sR.kept.getD x false = s.kept.getD x false := by
+    intro w hw l x hx
+    obtain ⟨hlt, hno⟩ := hO w (hTm w hw) l x hx
+    have hnf' : ∀ l' : LocalId, l' ∉ f.lent → f.cells[l']? ≠ some (some x) := fun l' _ hl' =>
+      hno (.code f) (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) l'
+        ((cellOf_code f l' x).mpr hl')
+    obtain ⟨k1, k2, -⟩ := hftW.2.1 x hlt hnf' (hnotO x (isCell_task (hTm w hw) hx))
+    exact ⟨k1, k2⟩
+  have hnR : s.nextId ≤ sR.nextId := hftW.2.2.2.1.2.2.2
+  rw [htfT] at hfl hkeepT hTm
+  have hpkR := hpkF.keep (fun l x hx => hkeepT _ (List.mem_cons_self ..) l x hx)
+  have hchR := hchT.keep hnR Q _ _ (fun w hw => hkeepT w
+    (List.mem_cons_of_mem _ (List.mem_append_left _ hw)))
+  have hid0R : ∀ p ∈ f0.henv, p.2 < sR.nextId := fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) hnR
+  have hdfs : (SFrame.code f0 :: (Q ++ [.handle i c f.henv])).Pairwise DisjR := by
+    rw [← htfT]
+    have hmem : r ∈ s.conts.toList := by
+      obtain ⟨hlt', e⟩ := Array.getElem?_eq_some_iff.mp hk
+      rw [← e]; exact Array.getElem_mem_toList hlt'
+    exact (List.pairwise_flatMap.mp hT.2.1).1 r hmem
+  have hcellR : ∀ w ∈ SFrame.code f0 :: (Q ++ [.handle i c f.henv]), ∀ (l : LocalId) (x : Addr),
+      w.cellOf l = some x → IsCell sR x := fun w hw l x hx =>
+    .inr ⟨w, by unfold parkFrames; rw [hRcf, hRtask, List.nil_append]; exact hTm w hw, l, hx⟩
+  have hltR : ∀ x, IsCell sR x → x < sR.heap.size := by
+    rintro x (⟨w, hw, y, hy⟩ | ⟨w, hw, y, hy⟩)
+    · rw [hRfr] at hw
+      rw [hRheap]
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact addr_lt hinv1 (by rw [← hf1c]; exact (cellOf_code f1 y x).mp hy)
+      · exact Nat.lt_of_lt_of_le (chain_lt ws f.body hc w hw y x hy) hft.1
+    · unfold parkFrames at hw
+      rw [hRcf, hRtask, List.nil_append] at hw
+      rw [hRheap]; exact Nat.lt_of_lt_of_le (hO w hw y x hy).1 hft.1
+  -- The clause frame waits for the copy of the handled body.
+  have hW : ∀ h' b W, MarkOk env B ann sR h' i c f.henv f.henv b W →
+      MarkOk env B ann sR h' i c f.henv f1.henv b (Waits env tys B ann sR f1 ws) := by
+    rintro h' b W ⟨hid1, hd1, hh1, hsite, hcc, hh, -, hlt1, hlt2, hhb, -⟩
+    refine ⟨hid1, hd1, hh1, hsite, hcc, hh, hf1h.symm, hlt1, hlt2, hhb, fun b' hb' => ?_⟩
+    obtain ⟨b2, bd2, k2, blk2, c2, i2, dest2, n2, u2, hB2, hb2, hblk2, hc2, hi2, hterm2⟩ := hsite
+    obtain ⟨hd2, cb, capL, hh2, -, -, hok, -, hcls, hres, -⟩ :=
+      hP.handle b2 bd2 hB2 hb2 k2 blk2 c2 i2 hblk2 hc2 hi2 hid1 dest2 n2 u2 hterm2
+    rw [hh1] at hh2; cases hh2
+    have hcl1 := hclm
+    rw [hcc] at hcl1
+    have hmem := mem_plainClauses hcl1
+    rw [hclb] at hmem
+    obtain ⟨-, hroH, hroC⟩ := hres _ hmem bd hb f.block blk hblk _ _ _ _ _ hkd
+    obtain ⟨cb', hbody, hro⟩ : ∃ cb', env.prog.bodies[b']? = some cb' ∧ RetOk tys cb' bd dl := by
+      rcases hb' with rfl | ⟨op, hop⟩
+      · exact ⟨cb, by rw [← hhb]; exact hok.body, hroH⟩
+      · obtain ⟨cbb, hcbb, -⟩ := hcls _ hop
+        exact ⟨cbb, hcbb, hroC _ hop cbb hcbb⟩
+    refine ⟨fun bd' hb'' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo, ?_, bd, blk, c0, i0, #[arg], dl,
+      n, cb', hf1b ▸ hb, by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0,
+      by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
+      .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hkd, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
+        ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)), by rw [← hf1], by rw [← hf1]; exact hch, hbody, hro, ?_⟩
+    · rw [hf1b, hb] at hb''; cases hb''; exact hvwR
+    · refine ⟨htk.1.body (by rw [← hf1]; rfl), ?_⟩
+      intro k0 rest0 hws' bd' hbd' hK' _
+      change env.prog.bodies[f1.body]? = _ at hbd'
+      rw [hf1b, hb] at hbd'; cases hbd'
+      have hpn : (waitTop f1).block = n := by rw [← hf1]; rfl
+      rw [hws] at hws'; cases hws'
+      refine ⟨hpn ▸ hRF.2, kl, t, a, hkt, by show f1.cells[kl]? = _; rw [hf1c]; exact ha, ?_⟩
+      rw [hRheap, hka hK']; exact hv
+    · have e : (#[arg].toList.flatMap Operand.initOps) = arg.initOps := by simp
+      rw [e, ← hRfr]; exact hinvR
+  -- The `resume` copies the template.
+  obtain ⟨fr, sC, hcp⟩ := copy_runs env tys B ann hP sR _
+    ⟨f0, Q, i, c, f.henv, _, rfl, hfl, hpkR, hid0R, hchR⟩ hdfs hinvR.ksz hinvR.own
+  unfold Safe
+  rw [run_resume_again env sR k r'' v hkR hs'' hRm (by rw [hRf]; exact hcp)]
+  change Safe (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>= fun _ => pure ())
+    { sC with frames := fr ++ sC.frames } _
+  obtain ⟨⟨hfrE, hco⟩, hsafe⟩ := copy_resume env tys B ann hP sR f1 ws f0 Q i c f.henv _ v hfl hpkR
+    hid0R hchR hdfs hRfr hcellR hltR hdR hinvR.own hinvR.ksz (hnf.keep hcsR) hW (hf1b ▸ hcR) hvv
+    hat.tyEq fr sC hcp
+  refine safe_mono _ _ _ _ hsafe ?_
+  rintro _ s' ⟨s4, ⟨⟨hI4, hN4⟩, hPM4, hDO⟩, hlate⟩
+  -- The cells of the copies are new cells.
+  have htp : TParked env tys B ann sR (.code f0 :: (Q ++ [.handle i c f.henv])) :=
+    ⟨f0, Q, i, c, f.henv, _, rfl, hfl, hpkR, hid0R, hchR⟩
+  have hnd := (htp.rec hP (hdfs.imp DisjR.disj)).2.1
+  generalize hm : tmM env sR (.code f0 :: (Q ++ [.handle i c f.henv])) = m at hDO
+  have hmx : m = pairsFrom sR.heap.size (ownedOf env sR (.code f0 :: (Q ++ [.handle i c f.henv]))) := by
+    rw [← hm]; rfl
+  have hnewF : ∀ w ∈ SFrame.code f0 :: (Q ++ [.handle i c f.henv]), ∀ (l : LocalId) (y : Addr),
+      (copyFr m [] w).cellOf l = some y → sR.heap.size ≤ y := by
+    intro w hw l y hy
+    obtain ⟨x, hx, rfl⟩ := copyFr_cellOf ((htp.mem w hw).imp (fun ⟨g, e, _⟩ => ⟨g, e⟩) id) hy
+    rw [hmx]; exact cpA_ge hnd (htp.owned w hw l x hx)
+  obtain ⟨hcD, hk4, hc4, hl4, hz4, ⟨f0', hfr4, hc0'⟩, l0, b, hb0, hb4⟩ := hDO
+  have hbge : sR.heap.size ≤ b := by
+    have := hnewF (.code f0) (List.mem_cons_self ..) l0 b (by
+      rw [copyFr_code, cellOf_code]; exact hb0)
+    exact this
+  obtain ⟨hh, hstr, hkk, hcc, hsC⟩ := hco.rest
+  have hDheap : ({ sC with frames := fr ++ sC.frames } : State).heap = sC.heap := rfl
+  have hold : ∀ x : Addr, x < sR.heap.size →
+      s4.heap[x]? = sR.heap[x]? ∧ s4.kept.getD x false = sR.kept.getD x false ∧
+        s4.capture.getD x false = sR.capture.getD x false := by
+    intro x hx
+    refine ⟨?_, ?_, ?_⟩
+    · rw [hb4 x (fun e => absurd hbge (by rw [← e]; exact Nat.not_le.mpr hx))]; exact hco.old x hx
+    · rw [hk4]; exact hco.keptOld x hx
+    · rw [hc4]; exact hco.capOld x hx
+  have hRD : Calm sR { sC with frames := fr ++ sC.frames } := by
+    rw [hsC]; exact calm_same rfl rfl
+  have hcp4 : CalmP s s4 := CalmP.trans hcD (hRD.trans hftW.2.2.2.1)
+  have hl4' : s4.lins = sR.lins := by rw [hl4, hsC]
+  have hcf4 : contFrames s4 = [] := by
+    rw [hcp4.conts.frames]; exact hnf.frames
+  refine ⟨s4, ⟨⟨⟨⟨hI4, hN4⟩, hcp4.steady⟩, ?_⟩, hPM4⟩, hlate⟩
+  -- What the other tasks see.
+  have hkc : ∀ x : Addr, s.capture.getD x false = true →
+      Keeps s s4 x ∧ s4.capture.getD x false = true := by
+    intro x hx
+    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b' ⟨a', ha', hm'⟩ => hinv.own.capB a' b' ha' hm')
+      hftW x hx
+    have hxl : x < sR.heap.size := lt_of_capture hinvR.own h2
+    obtain ⟨e1, -, e3⟩ := hold x hxl
+    exact ⟨keeps_trans h1 (keeps_of_eq e1), by rw [e3]; exact h2⟩
+  have hmem4 : ∀ w ∈ s4.frames, (∃ y, w = .code y ∧ ∀ (l : LocalId) (x : Addr),
+      y.cells[l]? = some (some x) → sR.heap.size ≤ x) ∨ (∃ i' c' o', w = .handle i' c' o') ∨
+      w = .code f1 ∨ w ∈ ws := by
+    intro w hw
+    rw [hfr4] at hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · refine .inl ⟨f0', rfl, fun l x hx => ?_⟩
+      rw [hc0'] at hx
+      exact hnewF (.code f0) (List.mem_cons_self ..) l x (by rw [copyFr_code, cellOf_code]; exact hx)
+    rcases List.mem_append.mp hw with hw | hw
+    · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hw
+      have hqm : q ∈ SFrame.code f0 :: (Q ++ [.handle i c f.henv]) :=
+        List.mem_cons_of_mem _ (List.mem_append_left _ hq)
+      rcases htp.mem q hqm with ⟨g', rfl, -⟩ | ⟨i', c', o', rfl⟩
+      · refine .inl ⟨cpF m g', rfl, fun l x hx => ?_⟩
+        exact hnewF _ hqm l x (by rw [copyFr_code, cellOf_code]; exact hx)
+      · exact .inr (.inl ⟨_, _, _, rfl⟩)
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (.inl ⟨_, _, _, rfl⟩)
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (.inr (.inl rfl))
+    · exact .inr (.inr (.inr hw))
+  have hsle : s.heap.size ≤ sR.heap.size := hftW.1
+  refine ⟨othersKept_of_foot hfr hO hnotO hftW (fun x hx _ => ⟨(hold x hx).1, (hold x hx).2.1⟩) hl4',
+    fun w hw l x hx => ?_, bgKeep_of_calmP hkc hcp4, markFrom_sub (fun w hw => ?_) (fun x hx => .inl ?_)⟩
+  · rw [hcf4, List.append_nil] at hw
+    rcases hmem4 w hw with ⟨y, rfl, hy⟩ | ⟨_, _, _, rfl⟩ | rfl | hw
+    · exact .inr (Nat.le_trans hsle (hy l x ((cellOf_code y l x).mp hx)))
+    · simp [SFrame.cellOf] at hx
+    · refine .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..), l, ?_⟩
+      rw [cellOf_code] at hx ⊢; rw [← hf1c]; exact hx
+    · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l, hx⟩
+  · rw [hcf4, List.append_nil] at hw
+    rcases hmem4 w hw with ⟨y, rfl, -⟩ | ⟨_, _, _, rfl⟩ | rfl | hw
+    · exact .inl rfl
+    · exact .inl rfl
+    · exact .inl rfl
+    · exact .inr (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw))
+  · have e := hcp4.1
+    simp only [schedView, Prod.mk.injEq] at e
+    rw [e.2.2.2.2.2.2.2.2]; exact hx
 
 end Weft.Safety

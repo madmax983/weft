@@ -729,7 +729,7 @@ theorem run_childrenIn_nil {env : Env} (fs : List SFrame) (s : State)
     · rfl
     rotate_right
     · rfl
-    · have hr := (hTd.1.rec_of hk (hnf k r hk).1).1.ch
+    · have hr := (hTd.rec_of hk (hnf k r hk).1).1.ch
       simp only [run_bind, run_get, hk, Option.map_some, Option.getD_some]
       rw [show (99999 : Nat) = 99998 + 1 from rfl, run_childrenIn_ch _ r.frames _ hr]
       rfl
@@ -1723,7 +1723,7 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
   · unfold Safe
     have hr := h.nf k r hk
     -- The template of the record drops (stage MM). In the first cut it has no frames.
-    have hF0 : TemplFacts env { s with frames := .unwind more [] af true [] :: Y } := hTd.1
+    have hF0 : TemplFacts env { s with frames := .unwind more [] af true [] :: Y } := hTd
     have hR := hF0.rec_of hk hr.1
     obtain ⟨t, hrun, hd⟩ := run_unwindFrame_clauseT env { s with frames := .unwind more [] af true [] :: Y }
       k r hk hr.1 hR.1 hR.2.2

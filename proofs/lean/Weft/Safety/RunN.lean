@@ -2687,7 +2687,8 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨pr, hpr, hokr, hsusr, hwkr, hstr⟩ := hR.run
   have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
   refine ⟨⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_,
-    .of_nil (by rw [templFrames_of_conts ect]; exact hR.templ.2.1.2),
+    hR.templ.keep hbg (fun _ _ _ _ _ _ =>
+      ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli⟩),
     ?_, ?_, ?_, ?_, ?_, fun hn => absurd hn hns,
     pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
     .inl ⟨hS0, hnfS⟩, ?_⟩
@@ -3204,9 +3205,15 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
         omega
       rw [tv_self hc0.symm] at e
       exact nf_seq (.inr hfs) (hp.seq.trans e)
-  have hTX : TemplsOk env tys B ann X := .of_nil (by
-    rw [templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))]
-    exact hS.templ.2.1.2)
+  have hTX : TemplsOk env tys B ann X := by
+    have ec : X.conts = S.conts := e.conts.trans ((tv_conts P c).trans hp.seq.conts)
+    have eh : X.heap = S.heap := by rw [e.heap, tv_heap, hp.seq.heap]
+    have ek : X.kept = S.kept := by rw [e.kept, tv_kept, hp.seq.kept]
+    refine ⟨by rw [templFrames_of_conts ec]; exact hS.templ.1.congr eh,
+      by rw [templFrames_of_conts ec]; exact hS.templ.2.1,
+      by rw [templFrames_of_conts ec]; exact hS.templ.2.2.1,
+      hS.templ.2.2.2.keep (.of_conts ec) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [eh]), by rw [ek]⟩)
+        hnX⟩
   have htmX : templFrames X = templFrames S :=
     templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))
   have hsep : Sep X ∧ Others X := by
@@ -3217,11 +3224,11 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     · have hc0 : X.cur = 0 := by
         have h1 : X.cur < 1 := by rw [← hfs.1]; exact hcl
         omega
-      refine ⟨⟨fun j k hjk w hw w' hw' => hS.sep.1 j k hjk w (hstk j ▸ hw) w' (hstk k ▸ hw'),
+      have hsX : Sep X := ⟨fun j k hjk w hw w' hw' => hS.sep.1 j k hjk w (hstk j ▸ hw) w' (hstk k ▸ hw'),
         fun j hj w hw l a ha => ?_, hS.sep.2.2.1.of_same hstk hnX ?_ ?_,
         hS.sep.2.2.2.of_same hstk htmX (by unfold contFrames; rw [e.conts, tv_conts, hp.seq.conts])
-          (by rw [e.heap, tv_heap, hp.seq.heap])⟩,
-        others_nil ((taskFrames_size_one hfs.1 hc0).trans hTX.2.1.2)⟩
+          (by rw [e.heap, tv_heap, hp.seq.heap])⟩
+      · exact ⟨hsX, hsX.others_one (taskFrames_size_one hfs.1 hc0)⟩
       · have hj1 : X.tasks[j]? = none := Array.getElem?_eq_none (by rw [hfs.1]; omega)
         have : StackOf X j = [] := by simp [StackOf, hj, hj1]
         rw [this] at hw; cases hw
@@ -3818,7 +3825,10 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
         have := envViews_caps _ _ _ _ hl
         subst this
         exact absurd hj (by simp)), fun p hp => by simp [entryFrame] at hp, rfl,
-          topKont_of_ne fun _ _ h => by simp at h⟩, ?_⟩
+          topKont_of_ne (fun _ _ h => by simp at h) fun bd' hb' => by
+            have e : env.prog.bodies[b]? = some cb := he.body
+            change env.prog.bodies[b]? = _ at hb'
+            rw [e] at hb'; cases hb'; exact he.kont⟩, ?_⟩
     rotate_right
     · exact NoFresh.keep (fun k r h => by simp [startState] at h)
         ((calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl)

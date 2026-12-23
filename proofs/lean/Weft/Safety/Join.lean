@@ -390,7 +390,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hftQ : FootP f O S0 Q :=
     footP_retask hfp s.tasks hRT.symm.taskFrames hRS.taskFrames
   have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw hpm' hid hfo hO
-    hfrag.entry Q (fun _ _ hgb hm => topKont_moved hb hgb hm
+    hfrag.entry Q (fun _ _ hgb hm => topKont_moved htk.1 hb hgb hm
       (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]))) ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
       footP_trans hftK hftQ⟩
   obtain ⟨xs, hxs⟩ := hatQ.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top

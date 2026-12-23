@@ -34,7 +34,7 @@ theorem waits_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     {fs : List SFrame} {b : BodyId} (hS : FlatClosed env tys S)
     (hw : Waits env tys B ann s g fs b) (hg : g.body ∈ S) :
     b ∈ S ∧ NotHB env b ∧ g.views = [] := by
-  obtain ⟨bd, hbd, -, -, henv, hterm⟩ := hS g.body hg
+  obtain ⟨bd, hbd, -, -, henv, hterm, -⟩ := hS g.body hg
   obtain ⟨bd', blk, _, _, _, _, _, _, hbd', hblk, -, -, -, -, hwt, -⟩ := hw.pos
   rw [hbd] at hbd'; cases hbd'
   have hmem : blk ∈ bd.blocks.toList := by
@@ -59,7 +59,7 @@ theorem waits_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem flat_not_at {env : Env} {tys : Tys} {S : List BodyId} {g : Frame}
     (hS : FlatClosed env tys S) (hg : g.body ∈ S) :
     ¬ AtScope env g ∧ ¬ AtTimeout env g ∧ ¬ AtSim env g := by
-  obtain ⟨bd, hbd, -, -, -, hterm⟩ := hS g.body hg
+  obtain ⟨bd, hbd, -, -, -, hterm, -⟩ := hS g.body hg
   have hft : ∀ blk, bd.blocks[g.block]? = some blk → FlatTerm env S blk.term.kind := by
     intro blk hblk
     obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hblk
@@ -210,7 +210,7 @@ def flatLocalB (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
 def flatOkB (env : Env) (tys : Tys) (S : List BodyId) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
   | some bd => (List.range bd.locals.size).all (flatLocalB tys bd) &&
-      bd.blocks.all fun blk => flatTermB env S blk.term.kind
+      (bd.blocks.all fun blk => flatTermB env S blk.term.kind) && bd.kont.isNone
   | none => false
 
 theorem flatOkB_sound {env : Env} {tys : Tys} {S : List BodyId} {b : BodyId}
@@ -221,12 +221,13 @@ theorem flatOkB_sound {env : Env} {tys : Tys} {S : List BodyId} {b : BodyId}
   | some bd =>
     rw [hb] at h
     simp only [Bool.and_eq_true] at h
-    obtain ⟨hl, ht⟩ := h
+    obtain ⟨⟨hl, ht⟩, hkn⟩ := h
     have hloc : ∀ l, l < bd.locals.size → flatLocalB tys bd l = true := fun l hl' =>
       List.all_eq_true.mp hl l (List.mem_range.mpr hl')
     have hout : ∀ l, ¬ l < bd.locals.size → bd.locals[l]? = none := fun l hl' =>
       Array.getElem?_eq_none (Nat.not_lt.mp hl')
-    refine ⟨bd, hb, fun l => ?_, fun l hl' => ?_, fun l => ?_, fun blk hblk => ?_⟩
+    refine ⟨bd, hb, fun l => ?_, fun l hl' => ?_, fun l => ?_, fun blk hblk => ?_,
+      Option.isNone_iff_eq_none.mp hkn⟩
     · by_cases hl' : l < bd.locals.size
       · have := hloc l hl'
         simp only [flatLocalB, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true',

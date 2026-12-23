@@ -185,7 +185,10 @@ theorem templEq_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
 theorem TemplDrop.inlK {env : Env} {s : State} (h : TemplDrop env s) {k : Nat} {r : ContRec}
     {fr : List SFrame} (hk : s.conts[k]? = some r) (hst : r.st = .fresh) :
     TemplDrop env (inlK s k r fr) := by
-  exact .of_nil (by rw [templFrames_inlK hk hst]; exact h.2)
+  have e := templFrames_inlK (fr := fr) hk hst
+  obtain ⟨h1, h2, h3⟩ := h
+  refine ⟨?_, by rw [e]; exact h2, fun w hw w' hw' => h3 w (e ▸ hw) w' hw'⟩
+  rw [e]; exact h1.congr rfl
 
 theorem taskFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) : taskFrames (inlK s k r fr) = taskFrames s :=
@@ -345,7 +348,7 @@ theorem inlK_ne {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat}
 
 /-- A clause that is done in `s` is done in `inlK`, when `k` is fresh in `s`. -/
 theorem clauseDone_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
-    (hk : s.conts[k]? = some r) (hst : r.st = .fresh) {j : Nat} {h0 : HEnv}
+    (hk : s.conts[k]? = some r) (hst : r.st = .fresh) {j : Nat} {h0 : List SFrame → Prop}
     (h : ClauseDone s j h0) : ClauseDone (inlK s k r fr) j h0 := by
   obtain ⟨r', hr', h1, h2⟩ := h
   by_cases e : j = k
@@ -354,7 +357,7 @@ theorem clauseDone_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
 
 /-- A clause that is done in `inlK` is done in `s`, for each record but `k`. -/
 theorem clauseDone_of_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat}
-    {h0 : HEnv} (e : j ≠ k) (h : ClauseDone (inlK s k r fr) j h0) : ClauseDone s j h0 := by
+    {h0 : List SFrame → Prop} (e : j ≠ k) (h : ClauseDone (inlK s k r fr) j h0) : ClauseDone s j h0 := by
   obtain ⟨r', hr', h1, h2⟩ := h
   exact ⟨r', by rw [← inlK_ne (fr := fr) (r := r) e]; exact hr', h1, h2⟩
 
@@ -440,7 +443,7 @@ theorem noKids_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · have e : j ≠ k := fun e => hne (by rw [e])
     have hj' : s.conts[j]? = some r' := by rw [← inlK_ne (fr := fr) (r := r) e]; exact hj
-    exact .inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.1.rec_of hj' (hU.nf j r' hj).1).1.ch⟩))
+    exact .inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.rec_of hj' (hU.nf j r' hj).1).1.ch⟩))
   · exact .inr (.inr (.inr ⟨id, th, rfl⟩))
 
 /-- The drop of the frame `G` of `UnwTF`: the state after the step has `UnwTF` with no

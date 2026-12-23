@@ -570,6 +570,17 @@ theorem MarkSep.step {s s' : State} (h : MarkSep s) (hmf : MarkFrom s s') (hn : 
     rw [hst j ej] at hx
     exact h.not_run hmf ej hx (tmIn_append.mpr (.inr hx'))
 
+/-- With only the templates as frames that do not run, `Sep` gives `Others`: the cells of
+a template are not cells of the stack or of a fresh continuation (stage MM). -/
+theorem Sep.others_one {s : State} (h : Sep s) (ht : taskFrames s = templFrames s) : Others s := by
+  intro w hw l a ha
+  rw [ht] at hw
+  obtain ⟨h1, h2, h3⟩ := h.2.2.2 w hw
+  refine ⟨h1 l a ha, fun w' hw' l' e => ?_⟩
+  rcases List.mem_append.mp hw' with hw' | hw'
+  · exact h2 s.cur w' (by rw [stackOf_cur]; exact mem_flatU_self hw') l l' a ha e
+  · exact h3 w' hw' l l' a ha e
+
 /-- With no frame in a continuation, `Sep` gives `OthersF`. -/
 theorem Sep.othersF {s : State} (h : Sep s) (hc : contFrames s = []) :
     OthersF s := by

@@ -614,7 +614,10 @@ theorem spawn_child (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun j hj => absurd hj (by simp)), (.inr fun l c hl j hj e he => by
         have := envViews_caps _ _ _ _ hl
         subst this
-        exact absurd hj (by simp)), hid, rfl, topKont_of_ne fun _ _ h => by simp at h⟩,
+        exact absurd hj (by simp)), hid, rfl, topKont_of_ne (fun _ _ h => by simp at h)
+          fun bd' hb' => by
+            have e : env.prog.bodies[G.body]? = some cb := he.body
+            rw [e] at hb'; cases hb'; exact he.kont⟩,
     preMoveS_top hVfr he.body (.inr fun j e h => by have := envFieldB_lt h; omega),
     own_cells hinv.own rfl rfl rfl (fun a ha => .inl (((isCell_sw htc hSc).mpr ha.toF).of_noUnwind
       (by rw [hVfr]; intro w hw; simp at hw; subst hw; rfl))) (linsUp_of_eq rfl)⟩
@@ -867,7 +870,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hpar := stack_framePost env tys B ann (pushT s (vRec sid)) f ws bd hfr hB hb hatv hchv hcv hdv
     hvwv (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by rw [hkd] at hk'; cases hk')
     hidv hfov ((others_pushT rfl).mpr hO) hfrag.entry (pushT (gotoSt env Q f n) (vRec sid))
-    (fun _ _ hgb hm => topKont_moved hb hgb hm
+    (fun _ _ hgb hm => topKont_moved htk.1 hb hgb hm
       (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm])))
     ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hftQ.1), hgb, hgc, hgm⟩, hftP⟩
   have hPf : (gotoSt env Q f n).frames = .code { f with block := n, stmt := 0 } :: ws := by

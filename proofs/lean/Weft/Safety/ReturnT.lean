@@ -835,11 +835,12 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The caller in its resume region keeps its continuation cell: the result goes to
   -- another cell.
   have htk' : TopKont env s' { g with pending := none, chain := false, block := n, stmt := 0 } xs := by
+    refine ⟨htkg.1.body rfl, ?_⟩
     intro k rest' hxs' bd' hbd' hK hr
     rw [hbg] at hbd'; cases hbd'
     have hr0 : (waitTop g).block ∈ resumeRegion bdg := by
       show pendNext g ∈ _; simp only [pendNext, hpg]; exact hr
-    obtain ⟨hf, kl, t0, x, h1, h2, h3⟩ := htkg k rest' hxs' bdg hbg hK hr0
+    obtain ⟨hf, kl, t0, x, h1, h2, h3⟩ := htkg.2 k rest' hxs' bdg hbg hK hr0
     have hlk := region_wterm_dest hK hblkg hwt h1
     have hx := (cellOf_code g kl x).mpr h2
     have hn := hnf (.code g) (List.mem_cons_self ..) kl x hx

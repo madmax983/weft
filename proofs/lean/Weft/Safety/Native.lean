@@ -210,17 +210,14 @@ theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
-/-- The template of record `r` (stage MM) has the shape of the frames of a `perform`:
-the frame at the `perform`, frames that wait, and the `handle` mark of the operation,
-whose outer handlers are `h`. A record with no frames has no template. -/
-def TemplO (r : ContRec) (h : HEnv) : Prop :=
-  r.frames = [] ∨ ∃ f0 Q i c, r.frames = .code f0 :: (Q ++ [.handle i c h])
+/-- Record `r` holds no frames, or its template has the facts `P` (stage MM). -/
+def TemplO (r : ContRec) (P : List SFrame → Prop) : Prop := r.frames = [] ∨ P r.frames
 
 /-- Continuation `k` of `s` has resumed or is dropped (M9): the end of its clause drops
-it, and its template if it has one (stage MM). The template ends with a `handle` mark
-whose outer handlers are `h`, the handlers of the clause frame. -/
-def ClauseDone (s : State) (k : Nat) (h : HEnv) : Prop :=
-  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ TemplO r h
+it, and its template if it has one (stage MM). The template has the facts `P`: the
+chain of the clause frame says what they are (`TemplFor`). -/
+def ClauseDone (s : State) (k : Nat) (P : List SFrame → Prop) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ TemplO r P
 
 /-- `ClauseDone`, and the continuation holds no frame: the end of its clause only drops
 it. -/
@@ -228,7 +225,7 @@ def ClauseNil (s : State) (k : Nat) : Prop :=
   ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = []
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSame`. -/
-theorem ClauseDone.keep {s s' : State} {k : Nat} {h : HEnv} (hd : ClauseDone s k h)
+theorem ClauseDone.keep {s s' : State} {k : Nat} {h : List SFrame → Prop} (hd : ClauseDone s k h)
     (hc : ContsSame s s') : ClauseDone s' k h := by
   obtain ⟨r, hr, hst, ho⟩ := hd
   obtain ⟨r', hr', ef, -, hs'⟩ := hc.2.1 k r hr
@@ -238,7 +235,7 @@ theorem ClauseDone.keep {s s' : State} {k : Nat} {h : HEnv} (hd : ClauseDone s k
   · intro h; cases h
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSameD`. -/
-theorem ClauseDone.keepD {s s' : State} {k : Nat} {h : HEnv} (hd : ClauseDone s k h)
+theorem ClauseDone.keepD {s s' : State} {k : Nat} {h : List SFrame → Prop} (hd : ClauseDone s k h)
     (hc : ContsSameD s s') : ClauseDone s' k h := by
   obtain ⟨r, hr, hst, ho⟩ := hd
   obtain ⟨r', hr', hs'⟩ := hc.2.1 k r hr

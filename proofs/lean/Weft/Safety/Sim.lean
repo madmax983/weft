@@ -531,7 +531,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [he'] at he; cases he; cases hnv'
   refine ⟨G, .sim s1.sims.size 0 :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
     cb, hTfr, hGb ▸ hBc, hGb ▸ hen.body, hAt, by rw [← hGdef]; rfl, hChain, hDisj, hViews, hPre,
-    fun p hp => ?_, by rw [← hGdef]; rfl, topKont_of_ne fun _ _ h => by simp at h⟩
+    fun p hp => ?_, by rw [← hGdef]; rfl, topKont_of_ne (fun _ _ h => by simp at h)
+      fun bd' hb' => by rw [hGb, hen.body] at hb'; cases hb'; exact hen.kont⟩
   rw [hGh] at hp
   exact Nat.lt_of_lt_of_le (hid p hp) hnid
 
