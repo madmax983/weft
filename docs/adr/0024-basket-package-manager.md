@@ -3,9 +3,9 @@
 Status: proposed. Date: 2026-12-22. Plan: `docs/plan/basket.md`.
 
 What Mark asked for: a package manager and build tool for Weft, like `cargo`, with the
-name `basket`. On 2026-12-23 Mark chose minimal version selection (section 3). The rest of
-this ADR is a proposal. Section "Open choices" lists what Mark
-still decides.
+name `basket`. On 2026-12-23 Mark chose minimal version selection (section 3), and git
+first with a registry later (section 9). The rest of this ADR is a proposal. Section "Open
+choices" lists what Mark still decides.
 
 ## Context
 
@@ -172,7 +172,7 @@ union. A caller with a smaller grant stays safe: a function that calls `/ net` c
   each package with foreign code. This closes hole 2 of the context.
 - **Only code that the project can reach needs a grant.** `performs` holds for the
   functions that the root can reach through calls, function values, handler clauses and
-  `on abort`. Code that is not reached cannot run. (Open choice 2.)
+  `on abort`. Code that is not reached cannot run. (Open choice 1.)
 - **`async`, `fail` and `par` need no grant.** They touch nothing outside the program, and
   the caller sees them in the row.
 
@@ -258,6 +258,8 @@ each dependency.
 
 ### 9. Where packages live
 
+Mark decided this order on 2026-12-23.
+
 1. **First: paths and git.** `git = "URL"` with `version = "1.2"` uses the tag `v1.2.0`. No
    server is needed.
 2. **Later: a registry.** A static index of files that any web server can hold, with a
@@ -273,13 +275,11 @@ moved after the first fetch. The first fetch and the 7 days need the registry.
 
 ## Open choices
 
-Each one has a recommendation. The first is hard to change later.
+Each one has a recommendation.
 
-1. **Where packages live first.** Recommended: git first, with `owner/name` from the
-   start, and the registry when other people publish packages.
-2. **Which code needs a grant.** Recommended: only the code that the project can reach. The
+1. **Which code needs a grant.** Recommended: only the code that the project can reach. The
    design today says each function, also one that is not used.
-3. **When.** Recommended: the `foreign` grant soon, because it closes a hole. The rest
+2. **When.** Recommended: the `foreign` grant soon, because it closes a hole. The rest
    when Phase 2 starts. It needs no native compiler, but few people need it before that.
 
 ## Options that we did not take
