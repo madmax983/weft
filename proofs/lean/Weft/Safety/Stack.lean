@@ -531,6 +531,15 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   /-- The shapes `tys` are the types of the program (U5f.4c: the frame of an `on abort`
   function on an unwinding needs it). -/
   tyEq : env.tys = tys
+  /-- Each body of `B` keeps the rule for its continuation local (MM-d1). -/
+  kontR : ∀ b bd, B b → env.prog.bodies[b]? = some bd → KontRule tys bd
+
+/-- The rule for the continuation local of a body of `B`, with the types of the
+program. -/
+theorem ProgFrag.kontRule {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) {b : BodyId} {bd : Body}
+    (hB : B b) (hb : env.prog.bodies[b]? = some bd) : KontRule env.tys bd :=
+  hP.tyEq ▸ hP.kontR b bd hB hb
 
 /-- The callee of a call of the fragment: an item, or a copy of a whole local (that holds
 a function value, M7 part 1). An item with no body is an intrinsic (`with_timeout`): a
@@ -657,43 +666,38 @@ theorem topKont_of_ne {env : Env} {s : State} {f : Frame} {ws : List SFrame}
     (h : ∀ k rest, ws ≠ .clause k :: rest) : TopKont env s f ws :=
   fun k rest e => absurd e (h k rest)
 
-/-- `TopKont` holds in a program that does not keep the rule. -/
-theorem topKont_of_not {env : Env} {s : State} {f : Frame} {ws : List SFrame}
-    (h : ¬ KontsAll env) : TopKont env s f ws :=
-  fun _ _ _ => kontIf_of_not h
-
 /-- `TopKont` holds when the frame is not in its resume region. -/
 theorem topKont_of_out {env : Env} {s : State} {f : Frame} {ws : List SFrame}
     (h : ∀ bd, env.prog.bodies[f.body]? = some bd → f.block ∉ resumeRegion bd) :
     TopKont env s f ws :=
-  fun _ _ _ _ bd hbd hr => absurd hr (h bd hbd)
+  fun _ _ _ bd hbd _ hr => absurd hr (h bd hbd)
 
 /-- A block whose terminator is not a jump or a `resume` is not in the resume region. -/
 theorem notRegion_of_term {env : Env} {b : BodyId} {bd : Body} {k : BlockId} {blk : Block}
     (hb : env.prog.bodies[b]? = some bd) (hblk : bd.blocks[k]? = some blk)
-    (ht : ¬ RegionTerm blk.term.kind) : KontsAll env → k ∉ resumeRegion bd :=
-  fun hK hr => ht ((hK b bd hb).inR k blk hr hblk).2.1
+    (ht : ¬ RegionTerm blk.term.kind) : KontRule env.tys bd → k ∉ resumeRegion bd :=
+  fun hK hr => ht (hK.inR k blk hr hblk).2.1
 
 /-- A step of the top frame out of its resume region stays out of it, so `TopKont`
 holds after it. -/
 theorem topKont_moved {env : Env} {s : State} {f g : Frame} {ws : List SFrame} {bd : Body}
     (hb : env.prog.bodies[f.body]? = some bd) (hgb : g.body = f.body) (hm : Moved bd f g)
-    (hout : KontsAll env → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) :
+    (hout : KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) :
     TopKont env s g ws := by
-  intro k rest hws hK bd' hbd' hr
+  intro k rest hws bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   refine absurd ?_ (hout hK ⟨k, rest, hws⟩)
   rcases hm.2.2.2.1 with e | ⟨blk, hblk, hs⟩
   · exact e ▸ hr
-  · exact (hK f.body bd hb).closed _ blk _ hblk hs hr
+  · exact hK.closed _ blk _ hblk hs hr
 
 /-- `TopKont` holds in a new state where the cells of the frame keep their values. -/
 theorem topKont_keep {env : Env} {s s' : State} {g : Frame} {fs : List SFrame}
     (h : TopKont env s g fs)
     (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a) :
     TopKont env s' g fs := by
-  intro k rest hfs hK bd hbd hr
-  obtain ⟨kl, t, a, h1, h2, h3⟩ := h k rest hfs hK bd hbd hr
+  intro k rest hfs bd hbd hK hr
+  obtain ⟨kl, t, a, h1, h2, h3⟩ := h k rest hfs bd hbd hK hr
   exact ⟨kl, t, a, h1, h2, keeps_kont (hk kl a h2) h3⟩
 
 /-- `TopKont` holds with other frames below that start with the same frame. -/
@@ -712,7 +716,7 @@ theorem topKont_head {env : Env} {s : State} {g : Frame} {fs fs' : List SFrame}
 theorem topKont_term {env : Env} {s : State} {g : Frame} {fs : List SFrame} {bd : Body}
     {blk : Block} (hb : env.prog.bodies[g.body]? = some bd) (hblk : bd.blocks[g.block]? = some blk)
     (ht : ¬ RegionTerm blk.term.kind) : TopKont env s g fs := by
-  intro k rest _ hK bd' hbd' hr
+  intro k rest _ bd' hbd' hK hr
   rw [hb] at hbd'; cases hbd'
   exact absurd hr (notRegion_of_term hb hblk ht hK)
 
@@ -725,11 +729,11 @@ theorem topKont_next {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame
     (hgc : g'.cells = g.cells)
     (hk : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → Keeps s s' a) :
     TopKont env s' g' fs := by
-  intro k rest hfs hK bd' hbd' hr
+  intro k rest hfs bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   have hr0 : g.block ∈ resumeRegion bd :=
-    (hK g.body bd hb).closed _ blk _ hblk hn (hgn ▸ hr)
-  obtain ⟨kl, t, a, h1, h2, h3⟩ := h k rest hfs hK bd hb hr0
+    hK.closed _ blk _ hblk hn (hgn ▸ hr)
+  obtain ⟨kl, t, a, h1, h2, h3⟩ := h k rest hfs bd hb hK hr0
   exact ⟨kl, t, a, h1, hgc ▸ h2, keeps_kont (hk kl a h2) h3⟩
 
 /-- A frame that goes on to a successor of a block whose terminator is not a jump or a
@@ -740,36 +744,36 @@ theorem topKont_succ {env : Env} {s : State} {g g' : Frame} {fs : List SFrame} {
     (ht : ¬ RegionTerm blk.term.kind)
     (hn : n ∈ blk.term.kind.succs) (hgb : g'.body = g.body) (hgn : g'.block = n) :
     TopKont env s g' fs := by
-  intro k rest _ hK bd' hbd' hr
+  intro k rest _ bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
-  exact absurd ((hK g.body bd hb).closed _ blk _ hblk hn (hgn ▸ hr))
+  exact absurd (hK.closed _ blk _ hblk hn (hgn ▸ hr))
     (notRegion_of_term hb hblk ht hK)
 
 /-- A frame in its resume region that waits writes a local that is not its continuation
 local: its terminator is a `resume` (MM-d1). -/
 theorem region_wterm_dest {env : Env} {b gb : BodyId} {bd : Body} {kb : BlockId} {blk : Block}
-    {args : Array Operand} {l kl : LocalId} {n : BlockId} {t : Bool} (hK : KontsAll env)
-    (hb : env.prog.bodies[gb]? = some bd) (hblk : bd.blocks[kb]? = some blk)
+    {args : Array Operand} {l kl : LocalId} {n : BlockId} {t : Bool} (hK : KontRule env.tys bd)
+    (_hb : env.prog.bodies[gb]? = some bd) (hblk : bd.blocks[kb]? = some blk)
     (hr : kb ∈ resumeRegion bd) (hw : WTerm env b gb blk.term.kind args l n)
     (hkl : bd.kont = some (kl, t)) : l ≠ kl := by
-  have hrt := ((hK gb bd hb).inR kb blk hr hblk).2.1
+  have hrt := (hK.inR kb blk hr hblk).2.1
   rcases hw with ⟨callee, caps, u, he, -⟩ | ⟨hh, hd, u, he, -⟩ |
       ⟨kl', arg, u, hh, hd, he, -⟩ | ⟨sc, sd, u, he, -⟩
   · rw [he] at hrt; exact absurd hrt id
   · rw [he] at hrt; exact absurd hrt id
-  · obtain ⟨kl0, t0, h0, -, hd0, -⟩ := (hK gb bd hb).kont kb blk hblk _ _ _ _ _ he
+  · obtain ⟨kl0, t0, h0, -, hd0, -⟩ := hK.kont kb blk hblk _ _ _ _ _ he
     rw [hkl] at h0; cases h0
     exact hd0
   · rw [he] at hrt; exact absurd hrt id
 
 /-- A `resume` reads the continuation local of its body and does not move it
 (`KontRule.kont`). -/
-theorem kont_of_resume {env : Env} {b : BodyId} {bd : Body} {kb : BlockId} {blk : Block}
+theorem kont_of_resume {env : Env} {bd : Body} {kb : BlockId} {blk : Block}
     {kl : LocalId} {arg : Operand} {dest : Place} {n : BlockId} {u : Option BlockId}
-    (hK : KontsAll env) (hb : env.prog.bodies[b]? = some bd) (hblk : bd.blocks[kb]? = some blk)
+    (hK : KontRule env.tys bd) (hblk : bd.blocks[kb]? = some blk)
     (hk : blk.term.kind = .Resume ⟨kl, #[]⟩ arg dest n u) :
     ∃ t, bd.kont = some (kl, t) ∧ ∀ p, arg = .Move p → p.local ≠ kl := by
-  obtain ⟨kl0, t, h0, hkk, -, hm⟩ := (hK b bd hb).kont kb blk hblk _ _ _ _ _ hk
+  obtain ⟨kl0, t, h0, hkk, -, hm⟩ := hK.kont kb blk hblk _ _ _ _ _ hk
   cases hkk
   exact ⟨t, h0, hm⟩
 
@@ -2796,7 +2800,7 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hpm : f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (hO : Others s)
     (hfe : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs)
-    (hreg : (KontsAll env → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
+    (hreg : (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
       ∀ P, Safe (step env) s P → Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws →
         TopKont env s' g ws)
     (hstep : Safe (step env) s fun _ s' =>
@@ -2825,7 +2829,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false)
     (hnc : contFrames s = []) (hO : Others s) (hso : ScopesOk s) (hwb : ¬ AtWaitB env s)
-    (hreg : (KontsAll env → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
+    (hreg : (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
       ∀ P, Safe (step env) s P → Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws →
         TopKont env s' g ws) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
@@ -3187,7 +3191,7 @@ theorem region_topKont {env : Env} {s : State} {f : Frame} {ws : List SFrame} {b
       KontCell bd s' g k) :
     Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws → TopKont env s' g ws := by
   refine safe_mono _ s _ _ h fun _ s' hk g hg => ?_
-  intro k' rest' hws' _ bd' hbd' _
+  intro k' rest' hws' bd' hbd' _ _
   rw [hws] at hws'
   simp only [List.cons.injEq, SFrame.clause.injEq] at hws'
   obtain ⟨hgb, hkc⟩ := hk g ws hg
@@ -4094,11 +4098,11 @@ theorem topKont_ret {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame}
     (hh : ∀ (y : LocalId) (x : Addr), y ≠ l → g.cells[y]? = some (some x) →
       s'.heap[x]? = s.heap[x]?) :
     TopKont env s' g' fs := by
-  intro k rest hfs hK bd' hbd' hr
+  intro k rest hfs bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   have hr0 : g.block ∈ resumeRegion bd :=
-    (hK g.body bd hb).closed _ blk _ hblk (wterm_facts hw).2.2.1 (hgn ▸ hr)
-  obtain ⟨kl, t, x, h1, h2, h3⟩ := htk k rest hfs hK bd hb hr0
+    hK.closed _ blk _ hblk (wterm_facts hw).2.2.1 (hgn ▸ hr)
+  obtain ⟨kl, t, x, h1, h2, h3⟩ := htk k rest hfs bd hb hK hr0
   have hlk := region_wterm_dest hK hb hblk hr0 hw h1
   exact ⟨kl, t, x, h1, hgc ▸ h2, by rw [hh kl x (Ne.symm hlk) h2]; exact h3⟩
 
@@ -4632,10 +4636,10 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The caller in its resume region keeps its continuation cell: the result goes to
   -- another cell.
   have htk' : TopKont env s' { g with pending := none, chain := false, block := n, stmt := 0 } xs := by
-    intro k rest' hxs' hK bd' hbd' hr
+    intro k rest' hxs' bd' hbd' hK hr
     rw [hbg] at hbd'; cases hbd'
-    have hr0 : g.block ∈ resumeRegion bdg := (hK g.body bdg hbg).closed _ blkg _ hblkg hn1 hr
-    obtain ⟨kl, t0, x, h1, h2, h3⟩ := htkg k rest' hxs' hK bdg hbg hr0
+    have hr0 : g.block ∈ resumeRegion bdg := hK.closed _ blkg _ hblkg hn1 hr
+    obtain ⟨kl, t0, x, h1, h2, h3⟩ := htkg k rest' hxs' bdg hbg hK hr0
     have hlk := region_wterm_dest hK hbg hblkg hr0 hwt h1
     have hx := (cellOf_code g kl x).mpr h2
     have hn := hnf (.code g) (List.mem_cons_self ..) kl x hx
@@ -6038,8 +6042,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (plain_of_inv hinv ha) hv)).mpr ?_
   refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step
     (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
-    (opKindM_keepCellIf hinv arg vk hvk kl a ha (KontsAll env)
-      fun hK => by obtain ⟨_, _, hm⟩ := kont_of_resume hK hb hblk hterm; exact hm)) ?_
+    (opKindM_keepCellIf hinv arg vk hvk kl a ha (KontRule env.tys bd)
+      fun hK => by obtain ⟨_, _, hm⟩ := kont_of_resume hK hblk hterm; exact hm)) ?_
   rintro v s1 ⟨⟨hvv, hinv1, hft⟩, hka⟩
   refine safe_bind _ _ s1 _
     (fun _ s' => s' = withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ })
@@ -6270,10 +6274,10 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       by rw [← hf1] at hf1inv ⊢; exact hf1inv⟩
     rotate_left
     · -- The clause frame keeps its continuation in its cell.
-      intro k0 rest hws' hK bd' hbd' _
+      intro k0 rest hws' bd' hbd' hK _
       cases hws'
       rw [hf1b, hb] at hbd'; cases hbd'
-      obtain ⟨t, hkl, -⟩ := kont_of_resume hK hb hblk hterm
+      obtain ⟨t, hkl, -⟩ := kont_of_resume hK hblk hterm
       refine ⟨kl, t, a, hkl, by rw [hf1c]; exact ha, ?_⟩
       rw [h3heap, hka hK]; exact hv
     rw [hf1b, hb] at hb'; cases hb'
@@ -6612,13 +6616,14 @@ theorem region_or {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hinv : FrameInv tys bd s f c i) (hle : f.stmt ≤ blk.stmts.size) (htk : TopKont env s f ws)
     (hnres : f.stmt = blk.stmts.size → ∀ kont arg dest n u,
       blk.term.kind ≠ .Resume kont arg dest n u) :
-    (KontsAll env → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
+    (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
       ∀ P, Safe (step env) s P → Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws →
         TopKont env s' g ws := by
-  by_cases hin : KontsAll env ∧ ∃ k rest, ws = .clause k :: rest ∧ f.block ∈ resumeRegion bd
-  · obtain ⟨hK, k, rest, hws, hr⟩ := hin
-    have hkc := htk k rest hws hK bd hb hr
-    obtain ⟨-, hRT, hRS⟩ := (hK f.body bd hb).inR f.block blk hr hblk
+  by_cases hin : ∃ k rest, ws = .clause k :: rest ∧ f.block ∈ resumeRegion bd
+  · obtain ⟨k, rest, hws, hr⟩ := hin
+    have hK := hP.kontRule hB hb
+    have hkc := htk k rest hws bd hb hK hr
+    obtain ⟨-, hRT, hRS⟩ := hK.inR f.block blk hr hblk
     refine .inr fun P hS => region_topKont hws hb ?_
     by_cases hlt : f.stmt < blk.stmts.size
     · exact region_stmt_kont env s f ws blk k hfr hb hblk hlt hinv (hP.tyEq ▸ hRS f.stmt hlt) hkc hS
@@ -6630,7 +6635,7 @@ theorem region_or {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
           (frag_unique hP f.body bd hB hb).2 hkc
       | Resume kont arg dest n u => exact absurd hkd (hnr kont arg dest n u)
       | _ => rw [hkd] at hRT; exact absurd hRT id
-  · exact .inl fun hK ⟨k, rest, hws⟩ hr => hin ⟨hK, k, rest, hws, hr⟩
+  · exact .inl fun _ ⟨k, rest, hws⟩ hr => hin ⟨k, rest, hws, hr⟩
 
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
 a `perform` not at a `Scope` and not at a `spawn`. -/

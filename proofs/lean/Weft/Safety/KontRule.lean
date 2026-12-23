@@ -3,10 +3,10 @@ import Weft.Safety.Clause
 /-! # The rule for continuation locals (stage MM, MM-d1)
 
 A `resume` of a `multi` continuation copies its template onto the frame that resumes.
-The proof needs that frame to be the clause frame of the record. So a program with a
-`multi` operation keeps a static rule: a frame comes to a `resume` only in its resume
-region, and there it runs only `Live` and `Dead` statements of other locals. The cell
-of its continuation local then holds the continuation of its clause mark. -/
+The proof needs that frame to be the clause frame of the record. So each body of the
+fragment keeps a static rule (`ProgFrag.kontR`): a frame comes to a `resume` only in its
+resume region, and there it runs only `Live` and `Dead` statements of other locals. The
+cell of its continuation local then holds the continuation of its clause mark. -/
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
@@ -173,27 +173,10 @@ theorem kontRuleB_sound {tys : Tys} {bd : Body} (h : kontRuleB tys bd = true) : 
     refine ⟨hcl, regionTermB_sound ht, fun j hj => regionStmtB_sound ?_⟩
     exact List.all_eq_true.mp hs _ (Array.mem_toList_iff.mpr (Array.getElem_mem hj))
 
-/-- Each body of the program keeps the rule for continuation locals (MM-d1). A program
-may perform a `multi` operation only then, and the new facts of the proofs have this
-guard: a program that does not keep the rule keeps its proofs as they are. -/
-def KontsAll (env : Env) : Prop :=
-  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → KontRule env.tys bd
-
-/-- The check of `KontsAll`. -/
-def kontsAllB (env : Env) : Bool := env.prog.bodies.toList.all (kontRuleB env.tys)
-
-theorem kontsAllB_sound {env : Env} (h : kontsAllB env = true) : KontsAll env := by
-  intro b bd hb
-  exact kontRuleB_sound (List.all_eq_true.mp h bd (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)))
-
 /-- Frame `f` in its resume region holds the continuation `k` in the cell of its
-continuation local (MM-d1), in a program that keeps the rule. -/
+continuation local (MM-d1), when its body keeps the rule. -/
 def KontIf (env : Env) (s : State) (f : Frame) (k : Nat) : Prop :=
-  KontsAll env → ∀ bd, env.prog.bodies[f.body]? = some bd → f.block ∈ resumeRegion bd →
+  ∀ bd, env.prog.bodies[f.body]? = some bd → KontRule env.tys bd → f.block ∈ resumeRegion bd →
     KontCell bd s f k
-
-/-- With no rule, `KontIf` holds. -/
-theorem kontIf_of_not {env : Env} {s : State} {f : Frame} {k : Nat} (h : ¬ KontsAll env) :
-    KontIf env s f k := fun hm => absurd hm h
 
 end Weft.Safety
