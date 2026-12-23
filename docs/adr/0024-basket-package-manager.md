@@ -3,7 +3,8 @@
 Status: proposed. Date: 2026-12-22. Plan: `docs/plan/basket.md`.
 
 What Mark asked for: a package manager and build tool for Weft, like `cargo`, with the
-name `basket`. The rest of this ADR is a proposal. Section "Open choices" lists what Mark
+name `basket`. On 2026-12-23 Mark chose minimal version selection (section 3). The rest of
+this ADR is a proposal. Section "Open choices" lists what Mark
 still decides.
 
 ## Context
@@ -105,7 +106,9 @@ authority = ["fs"]
 
 ### 3. Version selection: the smallest version that everyone accepts
 
-This is minimal version selection (MVS), as in Go. Each manifest names the oldest version
+Mark decided this on 2026-12-23. It is minimal version selection (MVS), as in Go. The other
+choice was the newest release that fits, as in Cargo: fixes then arrive sooner, and so do
+bad releases. Each manifest names the oldest version
 that it accepts. The build uses the newest of these named versions, not the newest
 release.
 
@@ -169,7 +172,7 @@ union. A caller with a smaller grant stays safe: a function that calls `/ net` c
   each package with foreign code. This closes hole 2 of the context.
 - **Only code that the project can reach needs a grant.** `performs` holds for the
   functions that the root can reach through calls, function values, handler clauses and
-  `on abort`. Code that is not reached cannot run. (Open choice 3.)
+  `on abort`. Code that is not reached cannot run. (Open choice 2.)
 - **`async`, `fail` and `par` need no grant.** They touch nothing outside the program, and
   the caller sees them in the row.
 
@@ -270,15 +273,13 @@ moved after the first fetch. The first fetch and the 7 days need the registry.
 
 ## Open choices
 
-Each one has a recommendation. The first two are hard to change later.
+Each one has a recommendation. The first is hard to change later.
 
-1. **Version selection.** Recommended: MVS. The other choice is the newest release that
-   fits, as in Cargo. Fixes then arrive sooner, and so do bad releases.
-2. **Where packages live first.** Recommended: git first, with `owner/name` from the
+1. **Where packages live first.** Recommended: git first, with `owner/name` from the
    start, and the registry when other people publish packages.
-3. **Which code needs a grant.** Recommended: only the code that the project can reach. The
+2. **Which code needs a grant.** Recommended: only the code that the project can reach. The
    design today says each function, also one that is not used.
-4. **When.** Recommended: the `foreign` grant soon, because it closes a hole. The rest
+3. **When.** Recommended: the `foreign` grant soon, because it closes a hole. The rest
    when Phase 2 starts. It needs no native compiler, but few people need it before that.
 
 ## Options that we did not take
