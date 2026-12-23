@@ -8082,6 +8082,14 @@ fn apply_value_at(
                 Given::Opaque(..) => Vec::new(),
             };
             sigma.ret_ty = ret_ty;
+            // A callee runs the value and can give the result back
+            // (`call0(f)`). A value of a type parameter has no other place
+            // there.
+            if ret_ty.is_none() && !ir_props(cx.tys, fn_ret).holds_refs {
+                if let Some(g) = gret_key(cx.tys, fv, fn_ret) {
+                    sigma.result = Some(result_place(cx, r.body, fv, g, fn_ret));
+                }
+            }
             let mut ret = match ret_ty {
                 Some(t) => {
                     let mut v = super::apply::ret_value(cx, &summary, &sigma, t)?;
@@ -8101,17 +8109,7 @@ fn apply_value_at(
                     }
                     Some(v)
                 }
-                None => {
-                    // A callee runs the value and can give the result back
-                    // (`call0(f)`). A value of a type parameter has no other
-                    // place there.
-                    if !ir_props(cx.tys, fn_ret).holds_refs {
-                        if let Some(g) = gret_key(cx.tys, fv, fn_ret) {
-                            sigma.result = Some(result_place(cx, r.body, fv, g, fn_ret));
-                        }
-                    }
-                    None
-                }
+                None => None,
             };
             let run = match (fv, given) {
                 (
