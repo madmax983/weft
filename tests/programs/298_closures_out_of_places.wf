@@ -234,7 +234,58 @@ fn result_of_a_plain_closure() {
     z()
 }
 
+// A closure that runs one capture and gives back another one: the result
+// owns only the values of the capture that it gives back.
+
+fn runs_one_and_gives_another() {
+    let t = begin(1)
+    let f = || t
+    let h = || 3
+    let g = || { commit(f()); h }
+    let y = g()
+}
+
+fn runs_a_copy_and_gives_another() {
+    let t = begin(1)
+    let f = || t
+    let f2 = f
+    let h = || 3
+    let h2 = h
+    let g = || { commit(f2()); h2 }
+    let y = g()
+}
+
+fn runs_a_nested_one_and_gives_another() {
+    let t = begin(1)
+    let f0 = || t
+    let f = || f0
+    let h = || 3
+    let g = || { let r = f(); commit(r()); h }
+    let y = g()
+}
+
+fn gives_a_copy_of_the_linear_one() {
+    let t = begin(1)
+    let f = || t
+    let f2 = f
+    let h = || 3
+    let g = || { print(h()); f2 }
+    let y = g()
+}   //~ W0601
+
+fn gives_the_nested_one() {
+    let t = begin(1)
+    let f0 = || t
+    let f = || f0
+    let h = || 3
+    let g = || { print(h()); f }
+    let y = g()
+}   //~ W0601
+
 fn main() {
+    runs_one_and_gives_another()
+    runs_a_copy_and_gives_another()
+    runs_a_nested_one_and_gives_another()
     element_runs()
     callee_gives_it_back_and_it_runs()
     callee_gives_it_back_in_a_tuple_and_it_runs()

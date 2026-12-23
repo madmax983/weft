@@ -172,7 +172,7 @@ use weft_sema::Options;
 /// reference and then gives it a new value, brings in 14 more: 5548.
 /// The programs 296, 298 and 320 (values through carriers) give the last
 /// count.
-const BORROWING_BODIES: usize = 5726;
+const BORROWING_BODIES: usize = 5751;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -236,7 +236,7 @@ const BORROWING_BODIES: usize = 5726;
 /// Program 308 brings in 14 more: 5723.
 /// The programs 296, 298 and 320 (values through carriers) give the last
 /// count.
-const EFFECTS_BODIES: usize = 5916;
+const EFFECTS_BODIES: usize = 5939;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -355,7 +355,7 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// Program 308 brings in 14 more: 5228.
 /// The programs 296, 298 and 320 (values through carriers) give the last
 /// count.
-const PROVED_BODIES: usize = 5377;
+const PROVED_BODIES: usize = 5400;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -426,7 +426,7 @@ const PROVED_BODIES: usize = 5377;
 /// Program 308 brings in 9 more: 2600.
 /// The programs 296, 298 and 320 (values through carriers) give the last
 /// count.
-const PROVED_FUNCTIONS: usize = 2655;
+const PROVED_FUNCTIONS: usize = 2660;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

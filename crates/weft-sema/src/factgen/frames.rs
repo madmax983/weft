@@ -1586,7 +1586,7 @@ fn stable_param_at(
     if key.0 != root {
         return None;
     }
-    let writes = local_writes(p, key)?;
+    let writes = local_writes(p, key, false)?;
     match p.body(root)?.local(key.1)?.kind {
         LocalKind::Param(i) if writes.is_empty() => Some(i),
         // A temporary or a variable of the function body whose each write
@@ -1611,10 +1611,18 @@ fn stable_param_at(
     }
 }
 
-/// The values of each write of local `key` in the program ([`stable_param`]),
-/// or `None` if code takes a reference to it, captures it, or writes it
+/// The values of each write of local `key` in the program ([`stable_param`]).
+///
+/// `None` if code takes a reference to it, captures it, or writes it
 /// (or a part of it) in another way than an assignment of the whole local.
-fn local_writes(p: &Program, key: (BodyId, weft_ir::LocalId)) -> Option<Vec<weft_ir::Rvalue>> {
+///
+/// With `by_move`, a `ByMove` capture is no such reason: it takes the value
+/// out of the local, and the code of the closure has its own cell.
+pub fn local_writes(
+    p: &Program,
+    key: (BodyId, weft_ir::LocalId),
+    by_move: bool,
+) -> Option<Vec<weft_ir::Rvalue>> {
     use weft_ir::{Rvalue, StmtKind};
     let mine = |b: BodyId, l: weft_ir::LocalId| -> bool {
         // A local whose owner the walk does not know can be this local.
@@ -1664,6 +1672,7 @@ fn local_writes(p: &Program, key: (BodyId, weft_ir::LocalId)) -> Option<Vec<weft
     let captured = p.closures.iter().any(|d| {
         d.captures
             .iter()
+            .filter(|c| !by_move || c.mode != weft_ir::CaptureMode::ByMove)
             .any(|c| super::alpha::owner_local(p, d.maker, c.source.local).ok() == Some(key))
     });
     (!captured).then_some(out)

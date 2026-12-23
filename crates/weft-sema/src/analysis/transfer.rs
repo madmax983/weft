@@ -8705,11 +8705,18 @@ fn apply_value_at(
                     let callee_v = operand(cx, cb, st, callee)?.flat();
                     let mut callee_refs = callee_v.refs.clone();
                     callee_refs.extend(reach_refs(cx, cb, st, callee)?);
-                    let fs = ret_fns(cx, r, &summary, given, &mut |cx, k| {
+                    let mut fs = ret_fns(cx, r, &summary, given, &mut |cx, k| {
                         let fns = capture_fns(cx, r, *c, k, made, &callee_v.fns)?;
                         let refs = capture_refs(cx, r, *c, k, made, &callee_refs)?;
                         Ok((fns, refs))
                     })?;
+                    // A closure that only the environment of the callee holds
+                    // does not run here: it gives back no linear closure.
+                    if fs.0.iter().any(|f| linear_closure(cx, f))
+                        && !can_be_literal(cx, cb, callee, *c)
+                    {
+                        fs.0.retain(|f| !linear_closure(cx, f));
+                    }
                     Some(with_fns(cx, v, t, fs))
                 }
                 None => None,
@@ -9349,10 +9356,92 @@ fn capture_fns(
         _ => {
             let mut out = callee.clone();
             out.remove(&FnVal::Closure(c));
+            // A linear closure that is only in another capture is not in
+            // this one (`|| { commit(f()); h }` gives back `h`, not `f`).
+            if out.iter().any(|f| linear_closure(cx, f)) {
+                let mut held = BTreeSet::new();
+                let known = decl.captures.get(k as usize).is_some_and(|cap| {
+                    literals_in(cx, decl.maker, &cap.source, true, &mut held, 0)
+                });
+                if known {
+                    out.retain(|f| {
+                        matches!(f, FnVal::Closure(x) if held.contains(x)) || !linear_closure(cx, f)
+                    });
+                }
+            }
             out.insert(FnVal::Unknown);
             Ok(out)
         }
     }
+}
+
+/// True if operand `callee` of body `b` can be the closure literal `c`. The
+/// function values of a closure value hold the closures in its environment
+/// too, and a call does not run those.
+fn can_be_literal(cx: &mut Cx<'_>, b: BodyId, callee: &Operand, c: weft_ir::ClosureId) -> bool {
+    let (Operand::Copy(q) | Operand::Move(q)) = callee else {
+        return true;
+    };
+    let mut held = BTreeSet::new();
+    !literals_in(cx, b, q, false, &mut held, 0) || held.contains(&c)
+}
+
+/// Puts into `out` the closure literals that place `q` of body `b` can be:
+/// each write of the local is a closure literal, a function item or the
+/// value of such a local. With `deep`, the literals that the `ByMove`
+/// captures of these literals own are there too. Returns false if the place
+/// can be (or own) another function value.
+///
+/// Only a linear closure uses the answer. It has one value and goes into
+/// one capture, so a later run of the code cannot put it into another one.
+fn literals_in(
+    cx: &mut Cx<'_>,
+    b: BodyId,
+    q: &weft_ir::Place,
+    deep: bool,
+    out: &mut BTreeSet<weft_ir::ClosureId>,
+    depth: usize,
+) -> bool {
+    /// The most copies and captures that the walk follows.
+    const DEPTH: usize = 16;
+    let p = cx.p;
+    let owned = p.body(b).and_then(|x| x.local(q.local)).is_some_and(|d| {
+        matches!(
+            d.kind,
+            weft_ir::LocalKind::User | weft_ir::LocalKind::Temp(_)
+        )
+    });
+    if depth > DEPTH || !q.proj.is_empty() || !owned {
+        return false;
+    }
+    let Some(writes) = crate::factgen::frames::local_writes(p, (b, q.local), true) else {
+        return false;
+    };
+    writes.iter().all(|w| match w {
+        Rvalue::Use(Operand::Const(_)) => true,
+        Rvalue::Use(Operand::Copy(x) | Operand::Move(x)) => {
+            literals_in(cx, b, x, deep, out, depth + 1)
+        }
+        Rvalue::Aggregate(AggKind::Closure(x), _) => {
+            let Some(decl) = p.closures.get(x.index()).filter(|d| d.maker == b) else {
+                return false;
+            };
+            if !out.insert(*x) || !deep {
+                return true;
+            }
+            decl.captures.iter().enumerate().all(|(k, cap)| {
+                if cap.mode != weft_ir::CaptureMode::ByMove {
+                    return true;
+                }
+                let k = u32::try_from(k).unwrap_or(u32::MAX);
+                let plain = crate::factgen::alpha::capture_ty(p, cx.tys, *x, k).is_some_and(|t| {
+                    !crate::props::ir_has_fns(cx.tys, t) && !cx.tys.mentions_param(t)
+                });
+                plain || literals_in(cx, b, &cap.source, deep, out, depth + 1)
+            })
+        }
+        _ => false,
+    })
 }
 
 /// The places that the environments of the function values of capture `k`
