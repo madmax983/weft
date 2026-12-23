@@ -41,7 +41,7 @@ theorem waits_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hblk
     rw [← e]; exact Array.getElem_mem_toList hlt
   have hft := hterm blk hmem
-  have hv := views_nil_of_env (hw.views bd hbd).vals henv
+  have hv := views_nil_of_env (hw.views bd hbd).vals fun l => (henv l).1
   rcases hwt with ⟨callee, caps, u, hk, -, hcb⟩ | ⟨_, _, _, hk, -⟩ | ⟨_, _, _, _, _, hk, -⟩ |
       ⟨_, _, _, hk, -⟩
   · rw [hk] at hft
@@ -203,7 +203,8 @@ kind, and no environment local). -/
 def flatLocalB (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
   (refKindOf tys bd l).isNone && (vecOf tys bd l).isNone && (vrefOf tys bd l).isNone &&
     (ownOf tys bd l).isNone && !fnOf tys bd l && !kontOf tys bd l && !scpOf tys bd l &&
-    !tskOf tys bd l && (kindOf tys bd l).isSome && !isEnvL bd l
+    !tskOf tys bd l && (kindOf tys bd l).isSome && !isEnvL bd l && !bd.foreign l &&
+    (kindOf tys bd l).all (fun k => decide k.flat)
 
 /-- `FlatOk` as a check. -/
 def flatOkB (env : Env) (tys : Tys) (S : List BodyId) (b : BodyId) : Bool :=
@@ -230,18 +231,23 @@ theorem flatOkB_sound {env : Env} {tys : Tys} {S : List BodyId} {b : BodyId}
       · have := hloc l hl'
         simp only [flatLocalB, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true',
           Option.isSome_iff_exists] at this
-        exact ⟨this.1.1.1.1.1.1.1.1.1, this.1.1.1.1.1.1.1.1.2, this.1.1.1.1.1.1.1.2,
-          this.1.1.1.1.1.1.2, this.1.1.1.1.1.2, this.1.1.1.1.2, this.1.1.1.2, this.1.1.2⟩
+        exact ⟨this.1.1.1.1.1.1.1.1.1.1.1, this.1.1.1.1.1.1.1.1.1.1.2, this.1.1.1.1.1.1.1.1.1.2, this.1.1.1.1.1.1.1.1.2,
+          this.1.1.1.1.1.1.1.2, this.1.1.1.1.1.1.2, this.1.1.1.1.1.2, this.1.1.1.1.2⟩
       · have e := hout l hl'
         simp [refKindOf, vecOf, vrefOf, ownOf, fnOf, kontOf, scpOf, tskOf, e]
     · have := hloc l hl'
       simp only [flatLocalB, Bool.and_eq_true] at this
-      exact this.1.2
+      exact this.1.1.1.2
     · by_cases hl' : l < bd.locals.size
       · have := hloc l hl'
         simp only [flatLocalB, Bool.and_eq_true, Bool.not_eq_true'] at this
-        exact this.2
-      · simp [isEnvL, hout l hl']
+        refine ⟨this.1.1.2, this.1.2, fun k hk => ?_⟩
+        have h2 := this.2
+        rw [hk] at h2
+        simpa using h2
+      · refine ⟨by simp [isEnvL, hout l hl'], by simp [Body.foreign, Body.localKind?, hout l hl'],
+          fun k hk => ?_⟩
+        simp [kindOf, hout l hl'] at hk
     · obtain ⟨j, hj, ej⟩ := List.getElem_of_mem hblk
       rw [Array.length_toList] at hj
       have := (Array.all_eq_true.mp ht) j hj

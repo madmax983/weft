@@ -1402,6 +1402,8 @@ structure ParkedF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId �
     (s : State) (g : Frame) (vk : VTy) : Prop where
   inB : B g.body
   owned : g.owned = []
+  /-- The frame has no upvar local: a copy owns all its cells. -/
+  lent : g.lent = []
   pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (cap : CapOperand) (op : OpIdx)
       (args : Array Operand) (l : LocalId) (n : BlockId) (u : Option BlockId),
     env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
@@ -1419,6 +1421,8 @@ structure WaitsF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId →
     (s : State) (g : Frame) (b : BodyId) : Prop where
   inB : B g.body
   owned : g.owned = []
+  /-- The frame has no upvar local: a copy owns all its cells. -/
+  lent : g.lent = []
   pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (args : Array Operand) (l : LocalId)
       (n : BlockId) (cb : Body),
     env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
@@ -1462,9 +1466,9 @@ theorem ParkedF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : ∀ (l : LocalId) (a : Addr), (SFrame.code g).cellOf l = some a →
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) :
     ParkedF env tys B ann s' g vk := by
-  obtain ⟨hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hB, hwo, hln, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv⟩ := h
-  exact ⟨hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+  exact ⟨hB, hwo, hln, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv.keep fun l a ha => hh l a ((cellOf_code g l a).mpr ha)⟩
 
 /-- `WaitsF` in a new state where the cells of the frame keep their values or shapes. -/
@@ -1474,9 +1478,9 @@ theorem WaitsF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : ∀ (l : LocalId) (a : Addr), (SFrame.code g).cellOf l = some a →
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) :
     WaitsF env tys B ann s' g b := by
-  obtain ⟨hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hB, hwo, hln, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
-  exact ⟨hB, hwo, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  exact ⟨hB, hwo, hln, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv.keep fun l a ha => hh l a ((cellOf_code g l a).mpr ha)⟩
 
 /-- `MarkOk` with more ids. -/

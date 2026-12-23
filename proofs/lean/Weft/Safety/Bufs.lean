@@ -880,6 +880,13 @@ def Settled (r : ContRec) : Prop :=
 theorem settled_of_nil {r : ContRec} (hst : r.st ≠ .fresh) (hf : r.frames = [])
     (hm : r.multi = false) : Settled r := ⟨hst, .inl ⟨hm, hf⟩⟩
 
+/-- A dropped record with no frames is settled, `once` or `multi`. -/
+theorem settled_dropped {r : ContRec} (hst : r.st = .dropped) (hf : r.frames = []) : Settled r := by
+  refine ⟨by rw [hst]; simp, ?_⟩
+  cases hm : r.multi
+  · exact .inl ⟨rfl, hf⟩
+  · exact .inr ⟨rfl, .inl hst⟩
+
 /-- A settled `once` record holds no frames. -/
 theorem Settled.nil {r : ContRec} (h : Settled r) (hm : r.multi = false) : r.frames = [] := by
   rcases h.2 with ⟨_, e⟩ | ⟨e, _⟩

@@ -234,10 +234,13 @@ def FlatTerm (env : Env) (S : List BodyId) : TermKind → Prop
   | _ => True
 
 /-- Body `b` is in the flat set `S` (stage MM): its locals are flat, each local has a
-flat kind and is not an environment local, and its terminators are flat. -/
+kind, the kind is flat (so the value has no linear id), the local is not an environment
+or upvar local (so a copy copies its cell), and its terminators are flat. -/
 def FlatOk (env : Env) (tys : Tys) (S : List BodyId) (b : BodyId) : Prop :=
   ∃ bd, env.prog.bodies[b]? = some bd ∧ FlatBody tys bd ∧
-    (∀ l, l < bd.locals.size → (kindOf tys bd l).isSome) ∧ (∀ l, isEnvL bd l = false) ∧
+    (∀ l, l < bd.locals.size → (kindOf tys bd l).isSome) ∧
+    (∀ l, isEnvL bd l = false ∧ bd.foreign l = false ∧
+      ∀ k, kindOf tys bd l = some k → k.flat) ∧
     ∀ blk ∈ bd.blocks.toList, FlatTerm env S blk.term.kind
 
 /-- Each body of `S` is flat in `S` (stage MM). -/

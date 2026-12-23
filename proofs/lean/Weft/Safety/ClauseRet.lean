@@ -174,14 +174,14 @@ theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.cont
 
 /-- After the drop of the fresh continuation `k`, no continuation is fresh or holds
 frames. -/
-theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec} (hm : r.multi = false)
+theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec}
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
       Settled r')
     (hc : s'.conts = dropConts s.conts k r) : NoFresh s' := by
   intro j r' hj
   rw [hc, dropConts_get] at hj
   split at hj
-  · cases hj; exact settled_of_nil (by simp) rfl hm
+  · cases hj; exact settled_dropped rfl rfl
   · rename_i hn
     by_cases e : j = k
     · subst e
@@ -292,7 +292,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- continuations.
   let W := r.frames ++ .code g :: fs
   let S1 : State := { storeCell s a .moved with conts := dropConts s.conts k r }
-  have hnf1 : NoFresh S1 := noFresh_dropConts hrm hoth rfl
+  have hnf1 : NoFresh S1 := noFresh_dropConts hoth rfl
   have htS1 : taskFrames S1 = taskFrames s :=
     taskFrames_dropConts (s' := S1) hk hrst rfl rfl rfl
   have hd2 : List.Pairwise Disj (.code f :: W) := by
