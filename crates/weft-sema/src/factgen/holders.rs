@@ -696,6 +696,7 @@ impl Holders {
         spread(&mut facts.unset_at, false);
         spread(&mut facts.empty_at, false);
         spread(&mut facts.rest_linear, false);
+        spread(&mut facts.renews_at, false);
         let mut via = Vec::with_capacity(facts.writes_via.len());
         for &(n, v) in &facts.writes_via {
             match part_of(v) {

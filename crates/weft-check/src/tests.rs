@@ -313,7 +313,7 @@ fn w0501_once_continuation_resumed_twice() {
     let mut b = B::new();
     let k = b.var_with("resume", |v| {
         v.kind = VarKind::Continuation;
-        v.once = true;
+        v.flags.once = true;
     });
     let n0 = b.start("clause");
     b.bind(k, n0);
@@ -327,7 +327,7 @@ fn w0501_once_continuation_resumed_twice() {
 #[test]
 fn w0604_immovable_value_cannot_move() {
     let mut b = B::new();
-    let fr = b.var_with("frame", |v| v.immovable = true);
+    let fr = b.var_with("frame", |v| v.flags.immovable = true);
     let n0 = b.node("let frame");
     b.bind(fr, n0);
     let n1 = b.node("give(frame)");
@@ -338,9 +338,9 @@ fn w0604_immovable_value_cannot_move() {
 fn linear_facts(consume: bool, on_abort: bool, abort_node: bool) -> (B, VarId) {
     let mut b = B::new();
     let tx = b.var_with("tx", |v| {
-        v.linear = true;
-        v.once = true;
-        v.has_on_abort = on_abort;
+        v.flags.linear = true;
+        v.flags.once = true;
+        v.flags.has_on_abort = on_abort;
     });
     let n0 = b.node("let tx");
     b.bind(tx, n0);
@@ -371,7 +371,7 @@ fn w0601_linear_value_must_be_consumed() {
 #[test]
 fn w0601_overwriting_a_live_linear_value() {
     let mut b = B::new();
-    let tx = b.var_with("tx", |v| v.linear = true);
+    let tx = b.var_with("tx", |v| v.flags.linear = true);
     let n0 = b.node("let tx");
     b.bind(tx, n0);
     let n1 = b.node("tx = other");
@@ -396,9 +396,9 @@ fn w0602_abort_needs_on_abort() {
 fn w0503_linear_value_live_across_multi() {
     let mut b = B::new();
     let tx = b.var_with("tx", |v| {
-        v.linear = true;
-        v.once = true;
-        v.has_on_abort = true;
+        v.flags.linear = true;
+        v.flags.once = true;
+        v.flags.has_on_abort = true;
     });
     let n0 = b.node("let tx");
     b.bind(tx, n0);
@@ -408,8 +408,8 @@ fn w0503_linear_value_live_across_multi() {
     b.mv(tx, n2);
     assert!(check(&b.f).violations.live_across_multi.contains(&(tx, n1)));
     // A `many` value is fine.
-    b.f.vars[tx.index()].once = false;
-    b.f.vars[tx.index()].linear = false;
+    b.f.vars[tx.index()].flags.once = false;
+    b.f.vars[tx.index()].flags.linear = false;
     assert!(check(&b.f).violations.live_across_multi.is_empty());
 }
 
@@ -692,8 +692,8 @@ fn w0405_split_halves_are_disjoint() {
 #[test]
 fn w0401_w0403_fork_captures_and_stealable() {
     let mut b = B::new();
-    let rc = b.var_with("node", |v| v.nonportable = true);
-    let l = b.var_with("l", |v| v.uniq = true);
+    let rc = b.var_with("node", |v| v.flags.nonportable = true);
+    let l = b.var_with("l", |v| v.flags.uniq = true);
     let w = b.var("world");
     let tf = b.f.add_task(TaskKind::Fork, Span::default());
     let ts = b.f.add_task(TaskKind::Spawn, Span::default());
@@ -741,7 +741,7 @@ fn w0405_a_task_keeps_a_captured_copy_variable() {
 #[test]
 fn stealable_follows_opaque_and_spawns_in() {
     let mut b = B::new();
-    let rc = b.var_with("r", |v| v.nonportable = true);
+    let rc = b.var_with("r", |v| v.flags.nonportable = true);
     let outer = b.f.add_task(TaskKind::Spawn, Span::default());
     let inner = b.f.add_task(TaskKind::Spawn, Span::default());
     let runs_param = b.f.add_task(TaskKind::Spawn, Span::default());
@@ -764,18 +764,24 @@ fn w0801_root_handler_in_library() {
     // `Net` is a standard effect, and `main.Log` is a user effect.
     b.f.std_effects.push("Net".into());
     b.f.handlers.push(HandlerInfo {
-        effect: "Net".into(),
-        sim_root: false,
+        rec: weft_facts::THandler {
+            effect: "Net".into(),
+            sim_root: false,
+        },
         span: Span::default(),
     });
     b.f.handlers.push(HandlerInfo {
-        effect: "Net".into(),
-        sim_root: true,
+        rec: weft_facts::THandler {
+            effect: "Net".into(),
+            sim_root: true,
+        },
         span: Span::default(),
     });
     b.f.handlers.push(HandlerInfo {
-        effect: "main.Log".into(),
-        sim_root: false,
+        rec: weft_facts::THandler {
+            effect: "main.Log".into(),
+            sim_root: false,
+        },
         span: Span::default(),
     });
     let v = check(&b.f).violations;
