@@ -39,10 +39,11 @@
 //!   hypotheses of `thm_held_slot_trace`. `mirror_homes` gives the homes of
 //!   the guard from its pairs.
 //!
-//! What stays glue: the home of each variable of the facts (`homes_of`:
-//! the root of the storage of each version) and the mirror variable of
-//! each variable of the facts. The homes of the mirror variables are
-//! verified (`mirror_homes`, `thm_homes_faithful`). That the cells of the
+//! What stays glue: the mirror variable of each variable of the facts.
+//! The homes of the mirror variables are verified (`mirror_homes`,
+//! `thm_homes_faithful`), and `homes_link.rs` checks the home of each
+//! variable of the facts against the owner rows of the facts
+//! (`ir_held::homes_owned`, `thm_homes_owned`). That the cells of the
 //! IR change as a slot trace says is no premise now: `stores_link.rs`
 //! proves it from the stores of the IR and the verified check
 //! `ir_stores::stores_ok` (`thm_ir_trace_slot_trace`).

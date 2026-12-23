@@ -1,5 +1,5 @@
 # DESC: near perform: a cancel can come at a near perform.
-# EXPECT: 251 verified, 4 errors
+# EXPECT: 258 verified, 4 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/model.rs"
