@@ -36,6 +36,8 @@ pub struct FieldDef {
     pub ty: Ty,
     /// For a reference field of a `!Move` struct: the place in terms of `self`.
     pub place: Option<SigPlace>,
+    /// The field is `pub`: each module can name it.
+    pub is_pub: bool,
     /// The declaration.
     pub span: Span,
 }
@@ -86,6 +88,8 @@ pub struct AdtDef {
     pub copy: bool,
     /// The type is declared `nonportable`.
     pub nonportable: bool,
+    /// The type is `pub`: a module outside its module can name it.
+    pub is_pub: bool,
     /// The module that declares it.
     pub module: ModId,
     /// The declaration.
@@ -124,7 +128,7 @@ pub struct EffectDef {
     pub ops: Vec<OpDef>,
     /// The effect is a standard effect.
     pub is_std: bool,
-    /// The effect is `pub`: another unit can name it.
+    /// The effect is `pub`: a module outside its module can name it.
     pub is_pub: bool,
 }
 
@@ -461,6 +465,15 @@ pub enum ItemRef {
     Mod(ModId),
 }
 
+/// What a path names ([`Program::resolve_path`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedPath {
+    /// The item.
+    pub item: ItemRef,
+    /// The index of the first name whose item is private there.
+    pub hidden: Option<usize>,
+}
+
 /// A module: a namespace.
 #[derive(Clone, Debug, Default)]
 pub struct ModDef {
@@ -470,6 +483,9 @@ pub struct ModDef {
     pub parent: Option<ModId>,
     /// The items by name.
     pub items: HashMap<String, ItemRef>,
+    /// The module is `pub`: a module outside its parent can name it. The top
+    /// module of a unit has no parent and is always open.
+    pub is_pub: bool,
     /// The module is a standard module.
     pub is_std: bool,
     /// The source unit: [`PRELUDE_UNIT`](weft_syntax::diag::PRELUDE_UNIT),
@@ -662,6 +678,196 @@ impl Program {
         self.mods[module].items.get(name).copied()
     }
 
+    /// Returns true if module `from` is module `owner` or is inside it.
+    fn within(&self, from: ModId, owner: ModId) -> bool {
+        std::iter::successors(Some(from), |&m| self.mods[m].parent).any(|m| m == owner)
+    }
+
+    /// Returns the module that declares item `r`. The top module of a unit
+    /// has none.
+    fn module_of(&self, r: ItemRef) -> Option<ModId> {
+        match r {
+            ItemRef::Fn(f) => Some(self.fns[f].module),
+            ItemRef::Adt(a) => Some(self.adts[a].module),
+            ItemRef::Effect(e) => Some(self.effects[e].module),
+            ItemRef::Mod(m) => self.mods[m].parent,
+        }
+    }
+
+    /// Returns true if the privacy of item `r` lets code in module `from`
+    /// name it (ADR 0027): `r` is `pub`, or `from` is the module that
+    /// declares it or a module inside that module. Each item of the prelude
+    /// is open.
+    pub fn visible(&self, from: ModId, r: ItemRef) -> bool {
+        let is_pub = match r {
+            ItemRef::Fn(f) => self.fns[f].is_pub,
+            ItemRef::Adt(a) => self.adts[a].is_pub,
+            ItemRef::Effect(e) => self.effects[e].is_pub,
+            ItemRef::Mod(m) => self.mods[m].is_pub,
+        };
+        is_pub
+            || self
+                .module_of(r)
+                .is_none_or(|m| self.mods[m].is_std || self.within(from, m))
+    }
+
+    /// Returns true if `from` can see item `r` ([`Program::visible`]) and
+    /// each module around it. No path from `from` can name another item.
+    pub fn reachable(&self, from: ModId, r: ItemRef) -> bool {
+        std::iter::successors(Some(r), |&r| self.module_of(r).map(ItemRef::Mod))
+            .all(|r| self.visible(from, r))
+    }
+
+    /// Returns true if code in module `from` can name field `i` of struct `a`
+    /// (ADR 0027). A field of the prelude has no exception.
+    pub fn field_visible(&self, from: ModId, a: AdtId, i: usize) -> bool {
+        let def = &self.adts[a];
+        let AdtKind::Struct(fields) = &def.kind else {
+            return true;
+        };
+        fields.get(i).is_none_or(|f| f.is_pub) || self.within(from, def.module)
+    }
+
+    /// Returns the first field of struct `a` that `from` cannot name. Code with
+    /// such a field cannot make the struct or take it apart.
+    pub fn hidden_field(&self, from: ModId, a: AdtId) -> Option<&FieldDef> {
+        let AdtKind::Struct(fields) = &self.adts[a].kind else {
+            return None;
+        };
+        if self.within(from, self.adts[a].module) {
+            return None;
+        }
+        fields.iter().find(|f| !f.is_pub)
+    }
+
+    /// Resolves path `path` from module `from`: the first name from `from`
+    /// outward, each other name inside the module before it. Only the last name
+    /// can be an item that is not a module.
+    pub fn resolve_path(&self, from: ModId, path: &[&str]) -> Option<ResolvedPath> {
+        let mut module = from;
+        let mut hidden = None;
+        for (i, seg) in path.iter().enumerate() {
+            let item = if i == 0 {
+                self.lookup(module, seg)?
+            } else {
+                self.lookup_in(module, seg)?
+            };
+            if hidden.is_none() && !self.visible(from, item) {
+                hidden = Some(i);
+            }
+            match item {
+                _ if i + 1 == path.len() => return Some(ResolvedPath { item, hidden }),
+                ItemRef::Mod(s) => module = s,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Finds the variant that the bare name `name` names in module `from`: the
+    /// first one whose enum `from` can name. If there is none, the first
+    /// variant with this name: its enum is private, and the caller reports it
+    /// ([`Program::reachable`]).
+    pub fn variant_named(&self, from: ModId, name: &str) -> Option<(AdtId, usize)> {
+        let all = self.variants.get(name)?;
+        all.iter()
+            .find(|(a, _)| self.reachable(from, ItemRef::Adt(*a)))
+            .or_else(|| all.first())
+            .copied()
+    }
+
+    /// Returns the path of module `m` as a message shows it.
+    fn module_text(&self, m: ModId) -> String {
+        let mut names: Vec<&str> = std::iter::successors(Some(m), |&m| self.mods[m].parent)
+            .map(|m| self.mods[m].name.as_str())
+            .filter(|n| !n.is_empty())
+            .collect();
+        names.reverse();
+        if names.is_empty() {
+            "the root module".to_string()
+        } else {
+            format!("module `{}`", names.join("."))
+        }
+    }
+
+    /// W0122 at `span` for an item that `from` cannot name, written `text`.
+    /// It names the item itself, or else the private module around it.
+    pub fn private_item(&self, from: ModId, r: ItemRef, text: &str, span: Span) -> Diagnostic {
+        let hidden = std::iter::successors(Some(r), |&r| self.module_of(r).map(ItemRef::Mod))
+            .find(|&r| !self.visible(from, r))
+            .unwrap_or(r);
+        let owner = self
+            .module_of(hidden)
+            .map_or_else(|| "its module".to_string(), |m| self.module_text(m));
+        let message = match hidden {
+            ItemRef::Mod(m) if hidden != r => format!(
+                "`{text}` is in module `{}`, which is private to {owner}",
+                self.mods[m].name
+            ),
+            _ => format!("`{text}` is private to {owner}"),
+        };
+        Diagnostic::error(Code::W0122, message, span)
+            .note("code outside a module can name only its `pub` items; add `pub` to the declaration to open it")
+    }
+
+    /// W0122 at `span`: `from` makes struct `a` or takes it apart, as `verb`
+    /// says, but it cannot name field `f`.
+    pub fn private_parts(&self, a: AdtId, f: &FieldDef, verb: &str, span: Span) -> Diagnostic {
+        let def = &self.adts[a];
+        Diagnostic::error(
+            Code::W0122,
+            format!(
+                "cannot {verb} `{}` here: its field `{}` is private to {}",
+                def.name,
+                f.name,
+                self.module_text(def.module)
+            ),
+            span,
+        )
+        .note("use a function of that module, or add `pub` to each field of the struct")
+    }
+
+    /// W0122 at `span` if `from` cannot name the member `name` of a value of
+    /// type `ty`: a private field, or a payload of a private enum. `ty` and
+    /// `name` are as for [`field_step`].
+    pub fn private_member(
+        &self,
+        from: ModId,
+        ty: &Ty,
+        name: &str,
+        span: Span,
+    ) -> Option<Diagnostic> {
+        let Ty::Adt(a, args) = ty else {
+            return None;
+        };
+        let def = &self.adts[*a];
+        match &def.kind {
+            AdtKind::Struct(_) => {
+                let i = self.field_index(*a, name)?;
+                (!self.field_visible(from, *a, i)).then(|| {
+                    Diagnostic::error(
+                        Code::W0122,
+                        format!(
+                            "field `{name}` of `{}` is private to {}",
+                            def.name,
+                            self.module_text(def.module)
+                        ),
+                        span,
+                    )
+                    .note("use a function of that module, or add `pub` to the field")
+                })
+            }
+            AdtKind::Enum(_) => {
+                let r = ItemRef::Adt(*a);
+                (!self.reachable(from, r)).then(|| self.private_item(from, r, &def.name, span))
+            }
+            AdtKind::Extern { deref: Some(d), .. } if *d != Deref::Group => {
+                self.private_member(from, args.first()?, name, span)
+            }
+            AdtKind::Extern { .. } => None,
+        }
+    }
+
     /// Finds the built-in definitions.
     pub fn builtins(&self) -> Builtins {
         let find = |n: &str| match self.mods[PRELUDE].items.get(n) {
@@ -767,7 +973,7 @@ impl Collector {
         let mut unit_mods = Vec::new();
         for (i, u) in units.iter().enumerate() {
             // A dependency sees its own items and the prelude, not the root.
-            let m = c.new_mod(&u.name, None, u.is_std, i);
+            let m = c.new_mod(&u.name, None, true, u.is_std, i);
             if i == ROOT_UNIT {
                 c.prog.root = m;
             }
@@ -982,6 +1188,7 @@ impl Collector {
             immovable: false,
             copy: true,
             nonportable: true,
+            is_pub: true,
             module: PRELUDE,
             span: Span::default(),
         });
@@ -1009,11 +1216,19 @@ impl Collector {
         self.marked = self.diags.len();
     }
 
-    fn new_mod(&mut self, name: &str, parent: Option<ModId>, is_std: bool, unit: usize) -> ModId {
+    fn new_mod(
+        &mut self,
+        name: &str,
+        parent: Option<ModId>,
+        is_pub: bool,
+        is_std: bool,
+        unit: usize,
+    ) -> ModId {
         self.prog.mods.push(ModDef {
             name: name.into(),
             parent,
             items: HashMap::new(),
+            is_pub,
             is_std,
             unit,
         });
@@ -1044,7 +1259,7 @@ impl Collector {
         for it in items {
             match &it.kind {
                 ItemKind::Struct(s) => {
-                    let id = self.new_adt(&s.name.name, &s.generics, m, it.span);
+                    let id = self.new_adt(&s.name.name, &s.generics, it.is_pub, m, it.span);
                     self.prog.adts[id].linear = s.is_linear;
                     self.prog.adts[id].immovable = s.is_immovable;
                     self.prog.adts[id].on_abort = s.on_abort.as_ref().map(|i| i.name.clone());
@@ -1055,11 +1270,11 @@ impl Collector {
                     self.insert(m, &s.name, ItemRef::Adt(id));
                 }
                 ItemKind::Enum(e) => {
-                    let id = self.new_adt(&e.name.name, &e.generics, m, it.span);
+                    let id = self.new_adt(&e.name.name, &e.generics, it.is_pub, m, it.span);
                     self.insert(m, &e.name, ItemRef::Adt(id));
                 }
                 ItemKind::ExternType(x) => {
-                    let id = self.new_adt(&x.name.name, &x.generics, m, it.span);
+                    let id = self.new_adt(&x.name.name, &x.generics, it.is_pub, m, it.span);
                     self.apply_props(id, x);
                     self.insert(m, &x.name, ItemRef::Adt(id));
                 }
@@ -1090,7 +1305,7 @@ impl Collector {
                         self.push_in(m, d);
                     }
                     let unit = self.prog.mods[m].unit;
-                    let sub = self.new_mod(&md.name.name, Some(m), is_std, unit);
+                    let sub = self.new_mod(&md.name.name, Some(m), it.is_pub, is_std, unit);
                     self.insert(m, &md.name, ItemRef::Mod(sub));
                     self.declare_items(&md.items, sub, is_std);
                 }
@@ -1099,7 +1314,14 @@ impl Collector {
         }
     }
 
-    fn new_adt(&mut self, name: &str, generics: &[ast::Ident], m: ModId, span: Span) -> AdtId {
+    fn new_adt(
+        &mut self,
+        name: &str,
+        generics: &[ast::Ident],
+        is_pub: bool,
+        m: ModId,
+        span: Span,
+    ) -> AdtId {
         report_duplicates(&mut self.diags, "type parameter", generics);
         self.prog.adts.push(AdtDef {
             name: name.into(),
@@ -1111,6 +1333,7 @@ impl Collector {
             immovable: false,
             copy: false,
             nonportable: false,
+            is_pub,
             module: m,
             span,
         });
@@ -1169,6 +1392,7 @@ impl Collector {
                             name: f.name.name.clone(),
                             ty,
                             place: None,
+                            is_pub: f.is_pub,
                             span: f.span,
                         });
                     }
@@ -1357,7 +1581,8 @@ impl Collector {
 
     /// Resolves the `in` places of the parameters of each operation. A place
     /// that does not resolve is no place, with no diagnostic: the old
-    /// lowering does not use them (R3RT7, plan stage F14).
+    /// lowering does not use them (R3RT7, plan stage F14). A private field in a
+    /// place is an error here too (W0122).
     fn resolve_op_places(&mut self) {
         let pending = std::mem::take(&mut self.pending_ops);
         for (e, oi, m, ps) in pending {
@@ -1398,7 +1623,14 @@ impl Collector {
                     }
                 }
             }
-            self.diags.truncate(before);
+            let private: Vec<Diagnostic> = self
+                .diags
+                .drain(before..)
+                .filter(|d| d.code == Code::W0122)
+                .collect();
+            for d in private {
+                self.push_in(m, d);
+            }
             if let Some(op) = self.prog.effects[e].ops.get_mut(oi) {
                 op.places = places;
             }
@@ -1761,6 +1993,11 @@ impl Collector {
                         ));
                         return None;
                     };
+                    if let Some(d) = self.prog.private_member(m, &ty, &id.name, id.span) {
+                        self.diags.push(d.note(format!(
+                            "a signature can name the part around it: `mut({text})`, or `in {text}..` for a reference"
+                        )));
+                    }
                     for s in step {
                         steps.push(SigStep::Step(s.0, s.1));
                     }
@@ -2163,36 +2400,34 @@ impl TyResolver<'_> {
                         return Ty::Bool;
                     }
                 }
-                let mut module = m;
-                for (i, seg) in segments.iter().enumerate() {
-                    let found = if i == 0 {
-                        self.prog.lookup(module, &seg.name)
-                    } else {
-                        self.prog.lookup_in(module, &seg.name)
-                    };
-                    match found {
-                        Some(ItemRef::Mod(sub)) if i + 1 < segments.len() => module = sub,
-                        Some(ItemRef::Adt(a)) if i + 1 == segments.len() => {
-                            let want = self.prog.adts[a].generics.len();
-                            if want != args.len() && !args.is_empty() {
-                                self.diags.push(Diagnostic::error(
-                                    Code::W0103,
-                                    format!("`{}` takes {want} type arguments", seg.name),
-                                    t.span,
-                                ));
-                                return Ty::Error;
-                            }
-                            let args = if args.is_empty() {
-                                vec![Ty::Error; want]
-                            } else {
-                                args
-                            };
-                            return Ty::Adt(a, args);
-                        }
-                        _ => break,
-                    }
-                }
                 let text: Vec<&str> = segments.iter().map(|s| s.name.as_str()).collect();
+                if let Some(ResolvedPath {
+                    item: ItemRef::Adt(a),
+                    hidden,
+                }) = self.prog.resolve_path(m, &text)
+                {
+                    if hidden.is_some() {
+                        let d = self
+                            .prog
+                            .private_item(m, ItemRef::Adt(a), &text.join("."), t.span);
+                        self.diags.push(d);
+                    }
+                    let want = self.prog.adts[a].generics.len();
+                    if want != args.len() && !args.is_empty() {
+                        self.diags.push(Diagnostic::error(
+                            Code::W0103,
+                            format!("`{}` takes {want} type arguments", self.prog.adts[a].name),
+                            t.span,
+                        ));
+                        return Ty::Error;
+                    }
+                    let args = if args.is_empty() {
+                        vec![Ty::Error; want]
+                    } else {
+                        args
+                    };
+                    return Ty::Adt(a, args);
+                }
                 self.diags.push(Diagnostic::error(
                     Code::W0101,
                     format!("unknown type `{}`", text.join(".")),

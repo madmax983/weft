@@ -68,7 +68,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     h.konts.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
       (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) (Nat.le_of_eq hct.size.symm),
     h.scps.keep (fun _ hl _ => hl) (fun _ _ _ => by rw [hc])
-      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) hsc,
+      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh])) hsc hhv,
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => by rw [hc])
       (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc,
     lent_mono h.lent (.of_eq htl) hle (fun l _ => by rw [hc])⟩
@@ -795,29 +795,37 @@ theorem all_isDone {s : State} {sc : ScopeRec} (h : ChildrenDone s sc) :
   | none => rfl
   | some tc => simp only [h c hc tc e, Option.map_some, Option.getD_some]; rfl
 
-/-- A `ScopeWait` on a scope with no failure whose children are all done goes to its
+/-- A `ScopeWait` on a scope with no failure (or whose failure went to the owner before)
+whose children are all done goes to its
 next block. -/
 theorem run_scopeWait_term (env : Env) (bd : Body) (s : State) (f : Frame) (x : LocalId)
     (orphans : Array LocalId) (n : BlockId) (u : Option BlockId) (a : Addr) (sid : Nat)
     (sc : ScopeRec) (ht : TopIs s f) (hpl : PlainLocal f x a)
     (hv : s.heap[a]? = some (some (.scope sid))) (hsc : s.scopes[sid]? = some sc)
-    (hfl : sc.failure = none) (hcd : ChildrenDone s sc) :
+    (hfl : sc.failure = none ∨ sc.propagated = true) (hcd : ChildrenDone s sc) :
     StateT.run (ExceptT.run (execTerm env bd (.ScopeWait ⟨x, #[]⟩ orphans n u))) s =
       StateT.run (ExceptT.run (goto env n)) s := by
   unfold execTerm
   simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f x a 99999 ht hpl,
     run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
-    hfl, run_allM_isDone, all_isDone hcd, ↓reduceIte]
+    run_allM_isDone, all_isDone hcd, ↓reduceIte]
+  rcases hfl with h | h
+  · rw [h]
+  · cases sc.failure with
+    | none => rfl
+    | some m => simp only [h]; rfl
 
 /-- The top frame is at a `ScopeWait` whose scope has a child task that is not done
-(M10 part 3): the task blocks there. -/
+(M10 part 3), or whose failure the owner did not see (stage X4): the task blocks there,
+or it runs `fail`. -/
 def AtWaitB (env : Env) (s : State) : Prop :=
   ∃ (f : Frame) (ws : List SFrame) (bd : Body) (blk : Block) (x : LocalId) (o : Array LocalId)
     (n : BlockId) (u : Option BlockId) (a : Addr) (sid : Nat) (sc : ScopeRec),
     s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
     bd.blocks[f.block]? = some blk ∧ f.stmt = blk.stmts.size ∧
     blk.term.kind = .ScopeWait ⟨x, #[]⟩ o n u ∧ f.cells[x]? = some (some a) ∧
-    s.heap[a]? = some (some (.scope sid)) ∧ s.scopes[sid]? = some sc ∧ ¬ ChildrenDone s sc
+    s.heap[a]? = some (some (.scope sid)) ∧ s.scopes[sid]? = some sc ∧
+    (¬ ChildrenDone s sc ∨ (sc.failure ≠ none ∧ sc.propagated = false))
 
 /-- A statement step of a frame at block `blk` of body `bd` whose statements are of the
 fragment: no UB, and the frame invariant holds at the next statement (M9 step D: for a
@@ -907,7 +915,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
       StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size)
-    (hso : ScopesOk s) (hwb : ¬ AtWaitB env s) :
+    (hwb : ¬ AtWaitB env s) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s' := by
@@ -1008,9 +1016,16 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         by_cases hd : tc.st = .done
         · exact hd
         · exact absurd ⟨f, fs, bd, blk, x, orphans, n, u, a, sid, sc, hfr, hb, hblk, he, htk, ha, hv,
-            hsc, fun h => hd (h c hc tc htc)⟩ hwb
+            hsc, .inl fun h => hd (h c hc tc htc)⟩ hwb
+      have hfl : sc.failure = none ∨ sc.propagated = true := by
+        by_cases h1 : sc.failure = none
+        · exact .inl h1
+        by_cases h2 : sc.propagated = true
+        · exact .inr h2
+        exact absurd ⟨f, fs, bd, blk, x, orphans, n, u, a, sid, sc, hfr, hb, hblk, he, htk, ha, hv,
+          hsc, .inr ⟨h1, by simpa using h2⟩⟩ hwb
       refine (safe_congr _ _ s _ (run_scopeWait_term env bd s f x orphans n u a sid _ ⟨fs, hfr⟩
-        (plain_of_inv hinv ha) hv hsc (hso sid _ hsc).1 hcd)).mpr ?_
+        (plain_of_inv hinv ha) hv hsc hfl hcd)).mpr ?_
       refine hga (fun _ => rfl) s ?_ (foot_refl f s) n (by simp [TermKind.normalSuccs])
       rw [TermKind.initOps, run_usesOnly _ _ (usesOnly_readOps _)]
       exact hinv

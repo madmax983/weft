@@ -3,7 +3,7 @@
 //! A project grants each dependency a set of standard effects. The code of
 //! the dependency must stay inside that set. This applies to the row of each
 //! function, also a private one: the root can call only a `pub` function
-//! (W0101), but a public function or a returned closure can run a private
+//! (W0122), but a public function or a returned closure can run a private
 //! one. It also applies to the effects that its body infers beyond its
 //! signature. It also applies to each effect that a closure
 //! in a body performs, because the closure can leave the dependency as a

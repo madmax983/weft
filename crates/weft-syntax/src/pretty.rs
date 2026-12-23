@@ -337,6 +337,9 @@ impl Printer {
         }
         self.push(" ");
         self.brace_items(&s.fields, |p, f| {
+            if f.is_pub {
+                p.push("pub ");
+            }
             p.push(&f.name.name);
             p.push(": ");
             p.ty(&f.ty);

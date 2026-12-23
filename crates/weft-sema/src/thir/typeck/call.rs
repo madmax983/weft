@@ -66,11 +66,12 @@ impl Tc<'_> {
                 }
                 Some(ItemRef::Adt(a)) => {
                     self.rec.res(callee.id, RawRes::Struct(a));
-                    return self.positional_struct(a, args, trailing, span);
+                    return self.positional_struct((a, true), args, trailing, span);
                 }
                 _ => {}
             }
-            if let Some(&(adt, vi)) = self.prog.variants.get(&id.name).and_then(|v| v.first()) {
+            if let Some((adt, vi)) = self.prog.variant_named(self.module, &id.name) {
+                self.check_enum(adt, &id.name, id.span);
                 self.rec.res(callee.id, RawRes::Variant(adt, vi));
                 return self.variant_ctor(adt, vi, args, trailing, span);
             }
@@ -166,8 +167,8 @@ impl Tc<'_> {
         span: Span,
     ) -> Val {
         if let Some(pr) = self.path_ref(recv) {
-            self.rec_path(recv);
-            return self.method_on_path(pr, method, args, trailing, span);
+            let open = self.rec_path(recv);
+            return self.method_on_path((pr, open), method, args, trailing, span);
         }
         let rv = match self.place_expr(recv) {
             Some(lv) => Val::of(lv.ty),
@@ -211,7 +212,7 @@ impl Tc<'_> {
         else {
             return self.no_method(&rty, method, args);
         };
-        self.check_visible(f, method.span);
+        self.check_visible(ItemRef::Fn(f), &self.prog.fns[f].path, method.span);
         self.call_fn_as(f, Some(rv), None, args, trailing, span)
     }
 
@@ -232,10 +233,12 @@ impl Tc<'_> {
         Val::error()
     }
 
-    /// A call `M.f(...)` on a module, a type or an effect `pr`.
+    /// A call `M.f(...)` on a module, a type or an effect `pr`. `open` is false
+    /// if the path to it has a private name: that is one error (W0122), so
+    /// the member of it gets no second one.
     fn method_on_path(
         &mut self,
-        pr: PathRef,
+        (pr, open): (PathRef, bool),
         method: &ast::Ident,
         args: &[Arg],
         trailing: Option<&Expr>,
@@ -244,13 +247,17 @@ impl Tc<'_> {
         match pr {
             PathRef::Mod(m) => match self.prog.lookup_in(m, &method.name) {
                 Some(ItemRef::Fn(f)) => {
-                    self.check_visible(f, method.span);
+                    let _ = open
+                        && self.check_visible(ItemRef::Fn(f), &self.prog.fns[f].path, method.span);
                     if self.is_sim_run(f) {
                         return self.sim_run(f, args, trailing, span);
                     }
                     self.call_fn_as(f, None, None, args, trailing, span)
                 }
-                Some(ItemRef::Adt(a)) => self.positional_struct(a, args, trailing, span),
+                Some(r @ ItemRef::Adt(a)) => {
+                    let open = open && self.check_visible(r, &method.name, method.span);
+                    self.positional_struct((a, open), args, trailing, span)
+                }
                 _ => {
                     self.err(
                         Code::W0101,
@@ -262,7 +269,8 @@ impl Tc<'_> {
             },
             PathRef::Adt(a) => {
                 if let Some(&f) = self.prog.methods.get(&(a, method.name.clone())) {
-                    self.check_visible(f, method.span);
+                    let _ = open
+                        && self.check_visible(ItemRef::Fn(f), &self.prog.fns[f].path, method.span);
                     return self.call_fn_as(f, None, None, args, trailing, span);
                 }
                 if let Some(vi) = self.prog.variant_index(a, &method.name) {
@@ -277,14 +285,6 @@ impl Tc<'_> {
                 Val::error()
             }
             PathRef::Effect(e) => {
-                // A path into another unit names only a `pub` effect.
-                if !effects::visible(self.prog, self.module, e) {
-                    let msg = format!(
-                        "effect `{}` is private: it is not `pub` in its package",
-                        effects::identity(self.prog, e)
-                    );
-                    self.err(Code::W0101, msg, method.span);
-                }
                 if let Some(op) = self.prog.effects[e]
                     .ops
                     .iter()
@@ -303,17 +303,37 @@ impl Tc<'_> {
         }
     }
 
-    /// Reports W0101 if function `f` is private in another unit.
-    pub(super) fn check_visible(&mut self, f: FnId, span: Span) {
-        let def = &self.prog.fns[f];
-        let (here, there) = (
-            self.prog.mods[self.module].unit,
-            self.prog.mods[def.module].unit,
-        );
-        if !def.is_pub && !def.is_std && here != there {
-            let msg = format!("`{}` is private: it is not `pub` in its package", def.path);
-            self.err(Code::W0101, msg, span);
+    /// Reports W0122 if item `r`, written `text`, is private to a module that
+    /// this code is not in (ADR 0027). Then the result is false.
+    pub(super) fn check_visible(&mut self, r: ItemRef, text: &str, span: Span) -> bool {
+        let open = self.prog.visible(self.module, r);
+        if !open {
+            let d = self.prog.private_item(self.module, r, text, span);
+            self.diags.push(d);
         }
+        open
+    }
+
+    /// Reports W0122 if this code cannot name enum `a`, whose variant `name` it
+    /// uses with no path or in a pattern.
+    pub(super) fn check_enum(&mut self, a: AdtId, name: &str, span: Span) {
+        let r = ItemRef::Adt(a);
+        if !self.prog.reachable(self.module, r) {
+            let text = format!("{}.{name}", self.prog.adts[a].name);
+            let d = self.prog.private_item(self.module, r, &text, span);
+            self.diags.push(d);
+        }
+    }
+
+    /// Reports W0122 if struct `a` has a field that this code cannot name: then
+    /// it cannot make the struct or take it apart, as `verb` says.
+    pub(super) fn check_parts(&mut self, a: AdtId, verb: &str, span: Span) -> bool {
+        let prog = self.prog;
+        let hidden = prog.hidden_field(self.module, a);
+        if let Some(f) = hidden {
+            self.diags.push(prog.private_parts(a, f, verb, span));
+        }
+        hidden.is_none()
     }
 
     /// Calls a function item. `recv` is the checked receiver of a method
@@ -609,7 +629,7 @@ impl Tc<'_> {
 
     fn positional_struct(
         &mut self,
-        a: AdtId,
+        (a, open): (AdtId, bool),
         args: &[Arg],
         trailing: Option<&Expr>,
         span: Span,
@@ -619,6 +639,7 @@ impl Tc<'_> {
             self.err(Code::W0105, "this type has no constructor", span);
             return Val::error();
         };
+        let open = open && self.check_parts(a, "make", span);
         let targs = self.fresh_args(a);
         self.rec_call(RawCallee::Struct(a, targs.clone()), args, trailing);
         // A named argument gives the field with its name (ADR 0009).
@@ -628,7 +649,16 @@ impl Tc<'_> {
             names: defs.iter().map(|d| d.name.as_str()).collect(),
             first: 0,
         };
+        let before = self.diags.len();
         let order = self.order_args(&names, args, trailing, span);
+        if !open {
+            // The number of fields is not for this code to know.
+            let mut i = 0;
+            self.diags.retain(|d| {
+                i += 1;
+                i <= before || d.code != Code::W0103
+            });
+        }
         self.rec.args(&order);
         let given: Vec<(usize, &Expr)> = slot_exprs(&order, args, trailing)
             .into_iter()

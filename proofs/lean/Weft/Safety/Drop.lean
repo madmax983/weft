@@ -245,6 +245,10 @@ theorem lins_dropState (h : Array (Option Val)) (s : State) (a : Addr) :
     (dropState h s a).lins = s.lins := by
   rw [dropState_eq]
 
+theorem tasks_dropState (h : Array (Option Val)) (s : State) (a : Addr) :
+    (dropState h s a).tasks = s.tasks := by
+  rw [dropState_eq]
+
 /-- The drop of a cell keeps the invariant: the cell has no value after it and owns
 no buffer, and the buffers and values of the other cells stay. -/
 theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
