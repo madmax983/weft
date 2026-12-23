@@ -18,6 +18,10 @@
 //!   the site consumes the value after the handle moved it. The checker
 //!   rejects the program (`post` of the handle removes the moved slot), and
 //!   the execution reaches `err_use_moved`.
+//! * `example_release_needs_kept`, `example_release_needs_stop`: the
+//!   unwinder gives a value back to its site only from a kept slot and at
+//!   the handler of a stop capability (`releasable`). With only one of the
+//!   two, the value with no `on abort` is `err_no_on_abort`.
 
 #![allow(non_snake_case)]
 
@@ -74,11 +78,17 @@ pub open spec fn p_stop(oa: bool, tail: Seq<Instr>) -> Prog {
 /// The program with the kept slots `kept` of the body (`keep.rs`). Its
 /// capability is a stop capability when `kept` is not empty.
 pub open spec fn p_stopk(oa: bool, tail: Seq<Instr>, kept: Seq<bool>) -> Prog {
+    p_stopks(oa, tail, kept, kept)
+}
+
+/// The program with the kept slots `kept` and the stop capabilities `stops`
+/// of the body.
+pub open spec fn p_stopks(oa: bool, tail: Seq<Instr>, kept: Seq<bool>, stops: Seq<bool>) -> Prog {
     Prog {
         effs: map![SE() => seq![Mode::Once]],
         blocks: map![
             SMAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code: smain(oa, tail) },
-            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None, kept, stops: kept, near: false }, code: sbody() },
+            SBODY() => Block { sig: Sig { caps: seq![SE()], rets: seq![], kmode: None, lins: seq![oa], rups: None, kept, stops, near: false }, code: sbody() },
             SCLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![], rups: None, kept: seq![], stops: seq![], near: false }, code: seq![Instr::Return] },
         ],
         main: SMAIN(),
@@ -285,7 +295,20 @@ pub proof fn lemma_stopk_steps_0_4(oa: bool, tail: Seq<Instr>, kept: Seq<bool>)
         step(p_stopk(oa, tail, kept), t2(oa), t3(oa)),
         step(p_stopk(oa, tail, kept), t3(oa), t4(oa)),
 {
-    let prog = p_stopk(oa, tail, kept);
+    lemma_stopks_steps_0_4(oa, tail, kept, kept);
+}
+
+/// Steps 0 to 4 for the program with flag `oa`, tail `tail`, the kept slots
+/// `kept` and the stop capabilities `stops` of the body.
+pub proof fn lemma_stopks_steps_0_4(oa: bool, tail: Seq<Instr>, kept: Seq<bool>, stops: Seq<bool>)
+    ensures
+        init(p_stopks(oa, tail, kept, stops)) == t0(),
+        step(p_stopks(oa, tail, kept, stops), t0(), t1(oa)),
+        step(p_stopks(oa, tail, kept, stops), t1(oa), t2(oa)),
+        step(p_stopks(oa, tail, kept, stops), t2(oa), t3(oa)),
+        step(p_stopks(oa, tail, kept, stops), t3(oa), t4(oa)),
+{
+    let prog = p_stopks(oa, tail, kept, stops);
     let code = smain(oa, tail);
     assert(code[0] == Instr::Acquire { slot: 0, on_abort: oa });
     assert(code[1] == handle_moves());
@@ -463,6 +486,44 @@ pub proof fn example_stop_no_on_abort_is_error()
     assert(!holds_fresh(s, pf(s)));
     assert(max_slot(pf(s).slots, 0));
     assert(slot_live(s, pf(s), 0));
+}
+
+/// The unwinder gives a value back to its site only from a kept slot
+/// (`releasable`, `is_kept`): with a stop capability but no kept slot, the
+/// value with no `on abort` is an error.
+pub proof fn example_release_needs_kept()
+    ensures
+        err_no_on_abort(p_stopks(false, seq![], seq![false], seq![true]), t4(false)),
+{
+    let prog = p_stopks(false, seq![], seq![false], seq![true]);
+    lemma_stopks_steps_0_4(false, seq![], seq![false], seq![true]);
+    let s = t4(false);
+    assert(!holds_fresh(s, pf(s)));
+    assert(max_slot(pf(s).slots, 0));
+    assert(slot_live(s, pf(s), 0));
+    assert(!is_kept(prog.blocks[SBODY()].sig, 0));
+}
+
+/// The unwinder gives a value back to its site only when the abort stops at
+/// the handler of a stop capability of the frame (`releasable`,
+/// `stop_base`): with a kept slot but no stop capability, the value with no
+/// `on abort` is an error.
+pub proof fn example_release_needs_stop()
+    ensures
+        err_no_on_abort(p_stopks(false, seq![], seq![true], seq![false]), t4(false)),
+{
+    let prog = p_stopks(false, seq![], seq![true], seq![false]);
+    lemma_stopks_steps_0_4(false, seq![], seq![true], seq![false]);
+    let s = t4(false);
+    assert(!holds_fresh(s, pf(s)));
+    assert(max_slot(pf(s).slots, 0));
+    assert(slot_live(s, pf(s), 0));
+    assert(!stop_h(prog, pf(s), 0)) by {
+        if stop_h(prog, pf(s), 0) {
+            let j = choose|j: int| #[trigger] is_stop(prog.blocks[pf(s).block].sig, j) && j < pf(s).env.len() && pf(s).env[j] == 0;
+            assert(j == 0);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
