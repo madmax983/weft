@@ -118,9 +118,14 @@ Each item has one of these risks:
   roots of the stores (`factgen::stores::target`) both read `Roots::local_roots`. A wrong
   root of a local moves both in the same way, and `stores_ok` does not see it.
 - **Status**: open.
-- **To close it**: a verified check of the root of each local against the facts (the
-  root of the place of the local in the place records), so that the two sides do not
-  read one table.
+- **To close it**: a check of the root of each local against a source that does not
+  read `Roots::local_roots`. The `owner` facts are not such a source: the fact generator
+  makes `owner(Rt, V)` of each local from `Roots::local_roots` too
+  (`factgen::mod`, "Each local with a root owns it"). A check of the homes against
+  `owner` compares the table with itself. α (`factgen::alpha::alpha`) is not such a
+  source either: it reads the same `Roots` table. So this item needs a new source of
+  the root of each local, for example a verified map from the IR locals to the roots
+  (with T2).
 
 ### T6. The mirror variable of each variable of the facts (`Mirrored::vars`)
 
@@ -151,15 +156,24 @@ Each item has one of these risks:
 - **What it does**: it lists the writes of the IR at the nodes of a mirror, with the
   root that each write can hit.
 - **Risk**: wrong proof. A write that the list does not have is not in the premise of
-  the IR traces, and `stores_ok` can not see it. `written` has a default arm
-  (`_ => Vec::new()`), so a new terminator with a destination gives no store, with no
-  error. `to_verified` drops a store of a value with no reference: correct for the cell
-  abstraction, but it depends on the type of the place (`props::ir_has_refs`).
-- **Status**: open. The corpus test `crates/weft-check/tests/ir_stores.rs` compares the
-  list with the bindings of the facts and with α.
-- **To close it**: a verified form of the writes of each IR statement (with T2), or at
-  least a match with no default arm, so that a new kind of statement does not compile
-  until it has its stores.
+  the IR traces, and `stores_ok` can not see it. `to_verified` drops a store of a value
+  with no reference: correct for the cell abstraction, but it depends on the type of
+  the place (`props::ir_has_refs`).
+- **Status**: partly closed. `written` has no default arm now: the matches name each
+  kind of statement and each kind of terminator, so a new kind does not compile until
+  it has its stores. A node whose key names no block or no statement, or a pair of a
+  terminator and a phase that the list does not know, gives a store
+  `StoreTo::Unknown`, which `to_verified` gives as `StoreRoot::Any`: a store that can
+  write each root. So `stores_ok` refuses the mirror if a load reads a root. Before, such
+  a node gave no store, with no error. The known pairs are the pairs that the node
+  table gives on the corpus. The tests: `a_location_that_the_list_does_not_know_is_a_store_to_each_root`
+  and the corpus test of `crates/weft-check/tests/ir_stores.rs` (no store of the corpus
+  is unknown).
+- **What stays**: the list of the writes of each known pair is glue, tested against
+  the bindings of the facts and against α. These statements write no store in the
+  list: `Drop`, `Consume` and `Uninit` (the place has no value after them; the facts
+  give the move), `Bounds`, `Mention`, `Print`, `UnwindValue` and `UnwindKont`.
+- **To close it**: a verified form of the writes of each IR statement (with T2).
 
 ### T9. The variable of a store through a reference (`StoreRoot::Via`)
 
@@ -208,16 +222,41 @@ Each item has one of these risks:
 
 ### T12. The composition of the certificates
 
-- **File**: `crates/weft-check/src/proof.rs` (`borrowing`, `effects`, `one`, `fit`).
+- **Files**: `crates/weft-verified/src/cert.rs` (`borrowing_cert`, `effects_cert`),
+  `proofs/link/src/cert_link.rs`, `crates/weft-check/src/proof.rs` (`borrowing`,
+  `effects`, `one`, `fit`).
 - **What it does**: it runs the verified checks in order and gives a status for each
   body.
-- **Risk**: wrong proof. A wrong branch can give `Ok(())` without a check, or call a
-  check on other inputs than those that the theorems name.
-- **Status**: open. The unit tests of `proof.rs` and `crates/weft-check/tests/proof_coverage.rs`
-  check it.
-- **To close it**: one verified function for each certificate whose result implies the
-  hypotheses of `thm_glue_w0301_via` and `thm_glue_tokens`, with the glue only as the
-  inputs.
+- **Risk**: closed for a wrong proof. The verified `cert::borrowing_cert` and
+  `cert::effects_cert` run all the checks of a certificate on one component: the
+  copies of the rows, the gen sets before and after the prune step, the prune step,
+  the cover, the rest, and the checks of each body. Their postconditions
+  (`spec_borrowing_cert_ok`, `spec_effects_cert_ok`) give the hypotheses of the glue
+  theorems for each body with the verdict `Proved`. `proof.rs` gives the status `Ok`
+  only for that verdict. The theorems of `cert_link.rs` state the claim from the
+  verdicts alone: `thm_cert_borrowing_body` (`thm_glue_w0301_via`: no W0301 error of
+  the facts at a node of the body or at a node in no body, and no fact trace of the
+  mirror has UB), `thm_cert_borrowing_rc` (`thm_ir_rc_no_ub_checked`),
+  `thm_cert_borrowing_all` (`thm_copies_w0301_pruned`, when each body of the component
+  is proved), `thm_cert_effects_body` (`thm_glue_tokens`) and `thm_cert_effects_all`
+  (`thm_copies_effects_pruned`). The mutations `tc1` to `tc13` of `proofs/link`
+  remove a check or change an input of `cert.rs`.
+- **Holes that the change closed**:
+  - The homes of a mirror were not checked against `spec_homes_of`. When the pairs of
+    the glue gave two homes to one mirror variable, `factgen::embed::mirror_homes` gave
+    no home to each variable, and the body could still be proved (for example with no
+    load). `thm_glue_w0301_via` needs `spec_homes_of`. Now `borrowing_cert` computes
+    the homes from the pairs with the verified `ir_held::mirror_homes`, and a body
+    whose pairs do not agree is outside (`HOMES_FAIL`).
+  - `thm_glue_w0301_pruned` and `thm_glue_effects_all` need the cover of exactly the
+    maps of the bodies. The glue gave the maps in its own order. `effects_cert` now
+    checks that body `k` has map `k` when each body has a map (`maps_fit`), and that
+    the component has a body.
+- **What stays**: the inputs are glue: the mirrors (T2), the maps (a witness that the
+  checks validate), the pairs and the homes of the facts (T5, T6), the stores of the
+  IR (T8, T9). `proof.rs` still chooses the kind (`Rejected`, `Disagreement`,
+  `Outside`) and the text of a status that is not `Ok`: no effect on the verdict.
+- **Status**: closed.
 
 ### T13. The standard library specs of Verus and the tools
 
@@ -240,4 +279,4 @@ Each item has one of these risks:
 ## Order of work
 
 The items with a risk of a wrong proof, from the smallest to the largest: T9 (closed),
-T12, T5, T8, T3, then T2, T10 and T1. T1 and T2 need a semantics of the IR (track M).
+T12 (closed), T5, T8 (partly closed), T3, then T2, T10 and T1. T1 and T2 need a semantics of the IR (track M).
