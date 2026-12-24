@@ -1625,7 +1625,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hcR, hdR, hvwR⟩ := frame_keep (g := f1) hfr (show ({ s1 with frames := .code f1 :: ws } : State).frames = _ from rfl)
     hinv.own hinvR.own hinvR.ksz hc hd hvw (fun l' a' h => .inl ⟨l', by rw [← hf1c]; exact h,
       fun h => by rw [hf1l]; exact h⟩)
-    ⟨by rw [hf1v], by rw [← hf1], hf1h, .inl (by rw [← hf1]), hf1l⟩ hftW
+    ⟨by rw [hf1v], hf1h⟩ hftW
   generalize hSR : ({ s1 with frames := .code f1 :: ws } : State) = sR at hftW hinvR hcR hdR hvwR ⊢
   have hRheap : sR.heap = s1.heap := by rw [← hSR]
   have hRkept : sR.kept = s1.kept := by rw [← hSR]

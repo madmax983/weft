@@ -471,7 +471,7 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
     hch hp hinv .unit hkl .unit trivial) ?_
-  rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, hgn⟩, hft, hfl, hhx⟩
+  rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, hgn, hg0⟩, hft, hfl, hhx⟩
   have _hcm : CalmP s s' := hft.2.2.2.1
   have hinvg := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2
   obtain ⟨xs, hxs⟩ := hinvg.top
@@ -480,7 +480,7 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [List.tail_cons] at htl
   subst htl
   have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
-    rcases hgv.2.2.2.1 with h' | ⟨blk', hblk', hs⟩
+    rcases hgv.2.2.2.1 with ⟨h', -⟩ | ⟨blk', hblk', hs, -⟩
     · rcases hpm with h | h
       · exact .inl (by rw [h']; exact h)
       · exact .inr h
@@ -504,7 +504,7 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
     cellsFrom_top hfr hxs hnew _hcm.conts.frames,
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft,
     markFrom_top hfr hxs _hcm.conts.frames _hcm.expired⟩,
-    preMoveS_top hxs (hgb ▸ hb) hpmS, hfl hfn⟩
+    preMoveS_top hxs (hgb ▸ hb) hpmS (noGuard_zero hg0), hfl hfn⟩
   exact fresh_of_tail hxs (hgb ▸ hB) (hgb ▸ hb) (hgb ▸ hat') (hgch ▸ hch) hvw'
     (hpmS.imp id entryLoose_noVec) (fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId)
     (hgv.2.1.trans hfo) (.inl ⟨P, by rw [hgn]; exact hPn, by rw [hgb]; exact hPre⟩) hT'

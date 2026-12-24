@@ -315,7 +315,8 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [hfr]; exact List.mem_cons_of_mem _ hw
   obtain ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv⟩ := hat.pos
   refine ⟨f, ws, bd, hfr'.trans hfr, hB, hb,
-    ⟨hat.body, hat.noRegion, ⟨blk, c0, i0, h1, h2, h3, h4, h5, ?_⟩, hat.tyEq⟩, hch,
+    ⟨hat.body, hat.noRegion, ⟨blk, c0, i0, h1, h2, h3, h4, h5, ?_⟩, hat.tyEq,
+      (hpm f ws bd hfr hb).2.guard _ _⟩, hch,
     chain_keep ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
@@ -330,7 +331,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])
       (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
       (fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.2) hct hsco
-  · rcases hpm f ws bd hfr hb with h | h
+  · rcases (hpm f ws bd hfr hb).1 with h | h
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
 

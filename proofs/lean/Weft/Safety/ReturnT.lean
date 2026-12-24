@@ -859,7 +859,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨⟨h0, hstdy, hcmD⟩, hOS, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_⟩
+      Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
   · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own

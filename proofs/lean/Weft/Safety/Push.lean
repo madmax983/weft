@@ -305,9 +305,10 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
-      by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
+      by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys,
+      noGuard_start rfl⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hns⟩, rfl⟩⟩, ?_⟩
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hns, rfl⟩, rfl⟩⟩, ?_⟩
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = s.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]; exact congrArg Array.size (heap_withTop _ _)

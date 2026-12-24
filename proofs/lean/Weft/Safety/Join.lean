@@ -259,8 +259,8 @@ theorem FrameInv.retask {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : C
 theorem At.retask {env : Env} {tys : Tys} {bd : Body} {ca ia : CellAnn} {X : State} {g : Frame}
     (h : At env tys bd ca ia X g) {T : Array Weft.Sem.Task} (hT : Retask X T) :
     At env tys bd ca ia { X with tasks := T } g := by
-  obtain ⟨hb, hr, ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv⟩, ht⟩ := h
-  exact ⟨hb, hr, ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv.retask hT⟩, ht⟩
+  obtain ⟨hb, hr, ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv⟩, ht, hgd⟩ := h
+  exact ⟨hb, hr, ⟨blk, c0, i0, h1, h2, h3, h4, h5, hinv.retask hT⟩, ht, hgd⟩
 
 /-- The facts of a step at a `join` of a task that is done (M10 part 3, step 3f): the
 state `Q` of the frame after its step, with the stack invariant and the facts of a
@@ -363,7 +363,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       · simp only [Bool.false_eq_true, ↓reduceIte]
         unfold block setTask
         simp only [run_bind, run_get, run_modify, run_pure]
-        exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm', rfl, hxr, hdn, hct, hac.noU⟩)
+        exact .inr (.inl ⟨t, xr, h0', hnf, preMoveS_top hfr hb hpm' (noGuard_term hblk hst), rfl, hxr, hdn, hct, hac.noU⟩)
       · simp only [↓reduceIte, run_pure]
         exact .inr (.inr (.inr (.inl (late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv htys hso hL))))
     · rw [run_join_cancel env bd s f ws x d n u a t xr hfr hpl hv hxr hdn pt hpt hcn hac]
@@ -439,7 +439,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) pt hpt1
       x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux (some ⟨⟨d, #[]⟩, some n⟩) m sc'
       (by rw [scopes_withTop, cur_withTop] at hup; exact hup)) ?_
-    exact fun _ s' h => .inr (.inr (.inr (.inr ⟨t, xr, hxr, hdn, hxsc, hct, preMoveS_top hfr hb hpm', h⟩)))
+    exact fun _ s' h => .inr (.inr (.inr (.inr ⟨t, xr, hxr, hdn, hxsc, hct, preMoveS_top hfr hb hpm' (noGuard_term hblk hst), h⟩)))
   intro v hv
   have hvk : ValOk k v := by
     rcases hres with (h | ⟨v', h1, h2⟩) | ⟨h, -⟩
@@ -462,14 +462,16 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     footP_retask hfp s.tasks hRT.symm.taskFrames hRS.taskFrames
   have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw hpm' hid hfo hO
     hfrag.entry Q (fun _ _ hgb hm => topKont_moved htk.1 hb hgb hm
-      (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]))) ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
+      (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm])))
+    (fun h => absurd (h blk hblk) (by omega)) ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
       footP_trans hftK hftQ⟩
   obtain ⟨xs, hxs⟩ := hatQ.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have hpmQ : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
-    rcases hmv.2.2.2 with e | ⟨blk2, hb2, hs2⟩
+    rcases hmv.2.2.2.1 with ⟨e, -⟩ | ⟨blk2, hb2, hs2, -⟩
     · rw [e]; exact hpm'
     · exact .inl fun he => hfrag.entry _ _ hb2 (he ▸ hs2)
-  refine ⟨Q, t, xr, ?_, hpar.1, preMoveS_top hxs (hgb ▸ hb) hpmQ, hxr, hdn, hxsc, hct⟩
+  refine ⟨Q, t, xr, ?_, hpar.1, preMoveS_top hxs (hgb ▸ hb) hpmQ
+    (noGuard_moved hatQ hmv hblk hst), hxr, hdn, hxsc, hct⟩
   have e : ({ S' with tasks := joinT s.tasks t } : State) = S' := by rw [← hS'T]
   exact e.symm
 

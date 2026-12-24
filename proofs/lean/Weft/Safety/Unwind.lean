@@ -151,11 +151,11 @@ theorem stmtC_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Stat
   obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, hch, htys⟩ := hat
   have hbf := hcf.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
   have hk := hk0 blk hblk
-  refine safe_mono _ s _ _ (stmt_gen env tys bd s f hb htys blk c0 i0 hblk hbf.1 hinv hvw hvr hO
-    hclo hlt hk) ?_
-  rintro _ s' ⟨⟨cs, h3, hnc⟩, hfoot⟩
+  refine safe_mono _ s _ _ (stmt_gen env tys bd s f hb htys blk c0 i0 hblk hk
+    (.inl (hbf.1 f.stmt hk)) hinv hvw hvr hO hclo hlt) ?_
+  rintro _ s' ⟨⟨cs, h3, hnc, -⟩, hfoot⟩
   exact ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-    hcl, hk, h3⟩, hch, htys⟩, hnc, rfl, ⟨rfl, rfl, rfl, Or.inl rfl, rfl⟩, rfl⟩, hfoot⟩
+    hcl, hk, h3⟩, hch, htys⟩, hnc, rfl, ⟨rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩, rfl⟩, rfl⟩, hfoot⟩
 
 /-- A `Goto` from the end of a cleanup block to a cleanup block comes to the start of the
 successor, in chain mode. -/
@@ -184,7 +184,7 @@ theorem gotoC_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Stat
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, hch, htys⟩,
-    fun l a h => Or.inl ⟨l, h, id⟩, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩, rfl⟩⟩,
+    fun l a h => Or.inl ⟨l, h, id⟩, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs, rfl⟩, rfl⟩⟩,
     footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')

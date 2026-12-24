@@ -339,7 +339,8 @@ theorem root_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw
     (entry_lite hP hB hb hblk (by omega) fun _ fn ty args' dest' caps n' u' d' cb hk' _ _ => by
       rw [hkd] at hk'; cases hk') hid hfo hO (frag_unique hP f.body bd hB hb).1.entry htk.1
-    (.inl (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]))) ?_
+    (.inl (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm])))
+    (fun h => absurd (h blk hblk) (by omega)) ?_
   exact safe_mono _ _ _ _ (root_frame env tys B ann hP s f ws bd hfr hB hb hat hch hvw.vals blk cap op args
     dest n u i0' e d hblk hst hkd hi0' hcapR hdR hRo hfh t ht) fun _ _ h =>
     ⟨h.1.1.imp fun _ h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩, h.1.2⟩
@@ -666,7 +667,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact h⟩
   · -- `PreMove`: the frame goes to the next block, which is not the entry block.
     rcases hpre with h | h
-    · rcases hgv.2.2.2.1 with h' | ⟨blk2, hblk2, hs2⟩
+    · rcases hgv.2.2.2.1 with ⟨h', -⟩ | ⟨blk2, hblk2, hs2, -⟩
       · exact .inl (by rw [h']; exact h)
       · exact .inl fun he => (frag_unique hP f.body bd hB hb).1.entry _ _ hblk2 (he ▸ hs2)
     · exact .inr (entryLoose_noVec h)

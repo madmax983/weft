@@ -145,7 +145,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · simp only [Bool.false_eq_true, ↓reduceIte]
       unfold block setTask
       simp only [run_bind, run_get, run_modify, run_pure]
-      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm', rfl, hsc, how.1, hnd, hac.noU⟩
+      exact .inl ⟨sid, sc, h0', hnf, preMoveS_top hfr hb hpm' (noGuard_term hblk hst), rfl, hsc, how.1, hnd, hac.noU⟩
     · simp only [↓reduceIte, run_pure]
       exact .inr (.inr (.inl (late_here hP hfr hB hb hat.noRegion hfo hc hd hnf hO hinv hat.tyEq hso hL)))
   · rw [run_scopeWait_cancel env bd s f x o n u a sid sc ⟨ws, hfr⟩ (plain_of_inv hinv ha) hv hsc hnd
