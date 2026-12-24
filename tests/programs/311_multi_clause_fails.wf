@@ -1,0 +1,100 @@
+// A local handler of an effect with a `multi` operation and a `once`
+// operation, whose clause of the `multi` operation can fail past the
+// function before its first `resume`. The failure unwinds `t`, a value
+// before the `handle`, so `t` needs `on abort` (W0602). But the clause
+// resumes only the handled body: a copy of the continuation copies only
+// the frames of the handled body, not `t`. So `t` is spared from the
+// copies (no W0503). A linear value of the handled body is live across the
+// copy: W0503. A clause that performs a `multi` operation of a handler
+// outside the function before its `resume` copies the frames up to that
+// handler, with `t`: W0503.
+effect Mix { multi fn pick() -> bool, fn stop() }
+effect Far { multi fn far() }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+fn fail_if(c: bool) / fail { if c { fail("x") } }
+fn work(c: bool) / Mix { if c { if pick() { print(2) } } else { stop() } }
+
+// Clean: the clause of `pick` fails before its `resume`. The handled body
+// performs `pick` on one branch and `stop` on the other.
+fn fails_first(c: bool) / fail {
+    let t = Some(begin(1))
+    handle Mix {
+        fn pick() { fail("y"); resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { if c { if pick() { print(2) } } else { stop() } }
+    eat(t)
+}
+
+// Clean: the clause can fail through a call, and the handled body
+// performs through a call.
+fn fails_call(c: bool, d: bool) / fail {
+    let t = Some(begin(1))
+    handle Mix {
+        fn pick() { fail_if(d); resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { work(c) }
+    eat(t)
+}
+
+// Clean: the clause of `stop` fails, next to the copy of `pick`.
+fn stop_fails(c: bool, d: bool) / fail {
+    let t = Some(begin(1))
+    handle Mix {
+        fn pick() { resume(true); resume(false) }
+        fn stop() { fail_if(d) }
+    } in { work(c) }
+    eat(t)
+}
+
+// Clean: a local handler outside the `handle` stops the failure.
+fn fails_local(c: bool, d: bool) {
+    let t = Some(begin(1))
+    handle Fail { fn fail(m) { print(m) } } in {
+        handle Mix {
+            fn pick() { fail_if(d); resume(true); resume(false) }
+            fn stop() { print(1) }
+        } in { work(c) }
+    }
+    eat(t)
+}
+
+// Bad: the handled body holds a linear value across the copy.
+fn body_held(c: bool, d: bool) / fail {
+    handle Mix {
+        fn pick() { fail_if(d); resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in {
+        let u = Some(begin(2))
+        work(c)   //~ W0503
+        eat(u)
+    }
+}
+
+// Bad: the clause performs `far` before its `resume`. A handler outside
+// the function can resume `far` two times: each copy holds `t`.
+fn copies_far(c: bool, d: bool) / Far, fail {
+    let t = Some(begin(1))
+    handle Mix {
+        fn pick() { fail_if(d); far(); resume(true); resume(false) }
+        fn stop() { print(1) }
+    } in { work(c) }   //~ W0503
+    eat(t)   //~ W0302
+}
+
+fn main() {
+    handle Fail { fn fail(m) { print(m) } } in { fails_first(true) }
+    handle Fail { fn fail(m) { print(m) } } in { fails_first(false) }
+    handle Fail { fn fail(m) { print(m) } } in { fails_call(true, true) }
+    handle Fail { fn fail(m) { print(m) } } in { fails_call(true, false) }
+    handle Fail { fn fail(m) { print(m) } } in { fails_call(false, true) }
+    handle Fail { fn fail(m) { print(m) } } in { stop_fails(false, true) }
+    handle Fail { fn fail(m) { print(m) } } in { stop_fails(true, true) }
+    handle Fail { fn fail(m) { print(m) } } in { stop_fails(false, false) }
+    fails_local(true, true)
+    fails_local(true, false)
+    fails_local(false, false)
+}

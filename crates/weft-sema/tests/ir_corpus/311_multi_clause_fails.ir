@@ -1,0 +1,1243 @@
+fn f0 rollback(Tx) -> (): b0
+fn f1 begin(u64) -> Tx: b1
+fn f2 eat(Option<Tx>) -> (): b2
+fn f3 fail_if(bool) -> () / Fail: b3
+fn f4 work(bool) -> () / main.Mix: b4
+fn f5 fails_first(bool) -> () / Fail: b5
+fn f6 fails_call(bool, bool) -> () / Fail: b9
+fn f7 stop_fails(bool, bool) -> () / Fail: b13
+fn f8 fails_local(bool, bool) -> (): b17
+fn f9 body_held(bool, bool) -> () / Fail: b23
+fn f10 copies_far(bool, bool) -> () / Fail, main.Far: b27
+fn f11 main() -> (): b31
+handler h0 main.Mix: handled b6, site b5, clauses [pick: b7, stop: b8], multi
+handler h1 main.Mix: handled b10, site b9, clauses [pick: b11, stop: b12], multi
+handler h2 main.Mix: handled b14, site b13, clauses [pick: b15, stop: b16], multi
+handler h3 Fail: handled b18, site b17, clauses [fail: b19]
+handler h4 main.Mix: handled b20, site b18, clauses [pick: b21, stop: b22], multi
+handler h5 main.Mix: handled b24, site b23, clauses [pick: b25, stop: b26], multi
+handler h6 main.Mix: handled b28, site b27, clauses [pick: b29, stop: b30], multi
+handler h7 Fail: handled b32, site b31, clauses [fail: b33]
+handler h8 Fail: handled b34, site b31, clauses [fail: b35]
+handler h9 Fail: handled b36, site b31, clauses [fail: b37]
+handler h10 Fail: handled b38, site b31, clauses [fail: b39]
+handler h11 Fail: handled b40, site b31, clauses [fail: b41]
+handler h12 Fail: handled b42, site b31, clauses [fail: b43]
+handler h13 Fail: handled b44, site b31, clauses [fail: b45]
+handler h14 Fail: handled b46, site b31, clauses [fail: b47]
+cap_env e0
+cap_env e1: parent e0, main.Mix _1
+cap_env e2: parent e0, main.Mix _1
+cap_env e3: parent e0, main.Mix _1
+cap_env e4: parent e0, Fail _1
+cap_env e5: parent e4, main.Mix _1
+cap_env e6: parent e0, main.Mix _1
+cap_env e7: parent e0, main.Mix _1
+cap_env e8: parent e0, Fail _1
+cap_env e9: parent e0, Fail _1
+cap_env e10: parent e0, Fail _1
+cap_env e11: parent e0, Fail _1
+cap_env e12: parent e0, Fail _1
+cap_env e13: parent e0, Fail _1
+cap_env e14: parent e0, Fail _1
+cap_env e15: parent e0, Fail _1
+
+body b0: fn rollback; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Tx (Param(0) `tx`)
+  _2: u64 (User `i`)
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn begin; cap_env e0; unwind_exit bb1
+  _0: Tx (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = Tx { copy _1 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn eat; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Option<Tx> (Param(0) `o`)
+  _2: usize (Temp(Scrutinee))
+  _3: Tx (User `x`)
+  _4: usize (Temp(Scrutinee))
+  bb0:
+    Live(_2)
+    _2 = Discriminant(_1)
+    switch move _2 -> [0: bb1, otherwise: bb6]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = move (_1 as #0).0
+    _0 = call rollback(move _3) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_3)
+    Goto(bb9)
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue((_1 as #0).0, OnAbort(rollback))
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+  bb6:
+    Dead(_2)
+    Goto(bb7)
+  bb7:
+    Live(_4)
+    _4 = Discriminant(_1)
+    switch move _4 -> [1: bb8, otherwise: bb10]
+  bb8:
+    Dead(_4)
+    Consume(_1)
+    _0 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_1)
+    Return
+  bb10:
+    Dead(_4)
+    Goto(bb11)
+  bb11:
+    Unreachable
+
+body b3: fn fail_if; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: () (Temp(Discarded))
+  bb0:
+    switch copy _1 -> [1: bb1, otherwise: bb6]
+  bb1:
+    Live(_2)
+    _2 = perform Row(Fail).fail(const "x") -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    _0 = const ()
+    Goto(bb7)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+  bb6:
+    _0 = const ()
+    Goto(bb7)
+  bb7:
+    Dead(_1)
+    Return
+
+body b4: fn work; cap_env e0; unwind_exit bb11
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: bool (Temp(Operand))
+  _3: () (Temp(Discarded))
+  bb0:
+    switch copy _1 -> [1: bb1, otherwise: bb7]
+  bb1:
+    Live(_2)
+    _2 = perform Row(main.Mix).pick() -> [bb2, unwind: bb6]
+  bb2:
+    switch move _2 -> [1: bb3, otherwise: bb4]
+  bb3:
+    Live(_3)
+    Print(const 2i64)
+    _3 = const ()
+    Dead(_3)
+    _0 = const ()
+    Goto(bb5)
+  bb4:
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_2)
+    Goto(bb9)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb10)
+  bb7:
+    _0 = perform Row(main.Mix).stop() -> [bb8, unwind: bb10]
+  bb8:
+    Goto(bb9)
+  bb9:
+    Dead(_1)
+    Return
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b5: fn fails_first; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Option<Tx> (User `t`)
+  _3: Tx (Temp(Operand))
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 1u64) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    Live(_4)
+    _4 = handle h0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_4)
+    _0 = call eat(move _2) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb5 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b6: handled h0; parent b5; cap_env e1; unwind_exit bb11
+  _0: () (Return)
+  _1: Cap<main.Mix> (Cap(main.Mix) `Mix`)
+  _2: bool (Upvar(_1) `c`)
+  _3: bool (Temp(Operand))
+  _4: () (Temp(Discarded))
+  bb0:
+    switch copy _2 -> [1: bb1, otherwise: bb7]
+  bb1:
+    Live(_3)
+    _3 = perform Local(_1).pick() -> [bb2, unwind: bb6]
+  bb2:
+    switch move _3 -> [1: bb3, otherwise: bb4]
+  bb3:
+    Live(_4)
+    Print(const 2i64)
+    _4 = const ()
+    Dead(_4)
+    _0 = const ()
+    Goto(bb5)
+  bb4:
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_3)
+    Goto(bb9)
+  bb6 (cleanup):
+    Dead(_3)
+    Goto(bb10)
+  bb7:
+    _0 = perform Local(_1).stop() -> [bb8, unwind: bb10]
+  bb8:
+    Goto(bb9)
+  bb9:
+    Dead(_1)
+    Return
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b7: clause h0 pick; parent b5; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = perform Row(Fail).fail(const "y") -> [bb1, unwind: bb7]
+  bb1:
+    Dead(_2)
+    Live(_3)
+    _3 = resume _1(const true) -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_3)
+    _0 = resume _1(const false) -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_3)
+    Goto(bb9)
+  bb7 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b8: clause h0 stop; parent b5; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 1i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b9: fn fails_call; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: bool (Param(1) `d`)
+  _3: Option<Tx> (User `t`)
+  _4: Tx (Temp(Operand))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = call begin(const 1u64) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    _3 = Option<Tx>::Some(move _4)
+    Dead(_4)
+    Live(_5)
+    _5 = handle h1 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_5)
+    _0 = call eat(move _3) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb5 (cleanup):
+    UnwindValue(_4, OnAbort(rollback))
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_3 as #0).0, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b10: handled h1; parent b9; cap_env e2; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Mix> (Cap(main.Mix) `Mix`)
+  _2: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = call work(copy _2) / e2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b11: clause h1 pick; parent b9; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  _3: bool (Upvar(_2) `d`)
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call fail_if(copy _3) / e0 -> [bb1, unwind: bb7]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = resume _1(const true) -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_4)
+    _0 = resume _1(const false) -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb9)
+  bb7 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b12: clause h1 stop; parent b9; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 1i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b13: fn stop_fails; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: bool (Param(1) `d`)
+  _3: Option<Tx> (User `t`)
+  _4: Tx (Temp(Operand))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = call begin(const 1u64) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    _3 = Option<Tx>::Some(move _4)
+    Dead(_4)
+    Live(_5)
+    _5 = handle h2 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_5)
+    _0 = call eat(move _3) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb5 (cleanup):
+    UnwindValue(_4, OnAbort(rollback))
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_3 as #0).0, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b14: handled h2; parent b13; cap_env e3; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Mix> (Cap(main.Mix) `Mix`)
+  _2: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = call work(copy _2) / e3 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b15: clause h2 pick; parent b13; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = resume _1(const true) -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    _0 = resume _1(const false) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b16: clause h2 stop; parent b13; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: bool (Upvar(_2) `d`)
+  bb0:
+    _0 = call fail_if(copy _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b17: fn fails_local; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: bool (Param(1) `d`)
+  _3: Option<Tx> (User `t`)
+  _4: Tx (Temp(Operand))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = call begin(const 1u64) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    _3 = Option<Tx>::Some(move _4)
+    Dead(_4)
+    Live(_5)
+    _5 = handle h3 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_5)
+    _0 = call eat(move _3) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb5 (cleanup):
+    UnwindValue(_4, OnAbort(rollback))
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_3 as #0).0, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b18: handled h3; parent b17; cap_env e4; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: bool (Upvar(_2) `d`)
+  _3: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = handle h4 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b19: clause h3 fail; parent b17; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b20: handled h4; parent b18; cap_env e5; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Mix> (Cap(main.Mix) `Mix`)
+  _2: bool (Upvar(_3) `c`)
+  bb0:
+    _0 = call work(copy _2) / e5 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b21: clause h4 pick; parent b18; cap_env e4; unwind_exit bb10
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  _3: bool (Upvar(_2) `d`)
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call fail_if(copy _3) / e4 -> [bb1, unwind: bb7]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = resume _1(const true) -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_4)
+    _0 = resume _1(const false) -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb9)
+  bb7 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b22: clause h4 stop; parent b18; cap_env e4; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 1i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b23: fn body_held; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: bool (Param(1) `d`)
+  bb0:
+    _0 = handle h5 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b24: handled h5; parent b23; cap_env e6; unwind_exit bb8
+  _0: () (Return)
+  _1: Cap<main.Mix> (Cap(main.Mix) `Mix`)
+  _2: Option<Tx> (User `u`)
+  _3: Tx (Temp(Operand))
+  _4: () (Temp(Discarded))
+  _5: bool (Upvar(_1) `c`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = call begin(const 2u64) / e6 -> [bb1, unwind: bb5]
+  bb1:
+    _2 = Option<Tx>::Some(move _3)
+    Dead(_3)
+    Live(_4)
+    _4 = call work(copy _5) / e6 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_4)
+    _0 = call eat(move _2) / e6 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb5 (cleanup):
+    UnwindValue(_3, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_2 as #0).0, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b25: clause h5 pick; parent b23; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  _3: bool (Upvar(_2) `d`)
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call fail_if(copy _3) / e0 -> [bb1, unwind: bb7]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = resume _1(const true) -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_4)
+    _0 = resume _1(const false) -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb9)
+  bb7 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b26: clause h5 stop; parent b23; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 1i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b27: fn copies_far; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: bool (Param(1) `d`)
+  _3: Option<Tx> (User `t`)
+  _4: Tx (Temp(Operand))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = call begin(const 1u64) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    _3 = Option<Tx>::Some(move _4)
+    Dead(_4)
+    Live(_5)
+    _5 = handle h6 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_5)
+    _0 = call eat(move _3) / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb5 (cleanup):
+    UnwindValue(_4, OnAbort(rollback))
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue((_3 as #0).0, OnAbort(rollback))
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b28: handled h6; parent b27; cap_env e7; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Mix> (Cap(main.Mix) `Mix`)
+  _2: bool (Upvar(_1) `c`)
+  bb0:
+    _0 = call work(copy _2) / e7 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b29: clause h6 pick; parent b27; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  _3: bool (Upvar(_2) `d`)
+  _4: () (Temp(Discarded))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call fail_if(copy _3) / e0 -> [bb1, unwind: bb10]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = perform Row(main.Far).far() -> [bb2, unwind: bb8]
+  bb2:
+    Dead(_4)
+    Live(_5)
+    _5 = resume _1(const true) -> [bb3, unwind: bb6]
+  bb3:
+    Dead(_5)
+    _0 = resume _1(const false) -> [bb4, unwind: bb5]
+  bb4:
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb12)
+  bb6 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb8 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_4)
+    Goto(bb12)
+  bb10 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_2)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+
+body b30: clause h6 stop; parent b27; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 1i64)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b31: fn main; cap_env e0; unwind_exit bb23
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  _5: () (Temp(Discarded))
+  _6: () (Temp(Discarded))
+  _7: () (Temp(Discarded))
+  _8: () (Temp(Discarded))
+  _9: () (Temp(Discarded))
+  _10: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = handle h7 -> [bb1, unwind: bb21]
+  bb1:
+    Dead(_1)
+    Live(_2)
+    _2 = handle h8 -> [bb2, unwind: bb20]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    _3 = handle h9 -> [bb3, unwind: bb19]
+  bb3:
+    Dead(_3)
+    Live(_4)
+    _4 = handle h10 -> [bb4, unwind: bb18]
+  bb4:
+    Dead(_4)
+    Live(_5)
+    _5 = handle h11 -> [bb5, unwind: bb17]
+  bb5:
+    Dead(_5)
+    Live(_6)
+    _6 = handle h12 -> [bb6, unwind: bb16]
+  bb6:
+    Dead(_6)
+    Live(_7)
+    _7 = handle h13 -> [bb7, unwind: bb15]
+  bb7:
+    Dead(_7)
+    Live(_8)
+    _8 = handle h14 -> [bb8, unwind: bb14]
+  bb8:
+    Dead(_8)
+    Live(_9)
+    _9 = call fails_local(const true, const true) / e0 -> [bb9, unwind: bb13]
+  bb9:
+    Dead(_9)
+    Live(_10)
+    _10 = call fails_local(const true, const false) / e0 -> [bb10, unwind: bb12]
+  bb10:
+    Dead(_10)
+    _0 = call fails_local(const false, const false) / e0 -> [bb11, unwind: bb22]
+  bb11:
+    Return
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb22)
+  bb13 (cleanup):
+    Dead(_9)
+    Goto(bb22)
+  bb14 (cleanup):
+    Dead(_8)
+    Goto(bb22)
+  bb15 (cleanup):
+    Dead(_7)
+    Goto(bb22)
+  bb16 (cleanup):
+    Dead(_6)
+    Goto(bb22)
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb22)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb22)
+  bb19 (cleanup):
+    Dead(_3)
+    Goto(bb22)
+  bb20 (cleanup):
+    Dead(_2)
+    Goto(bb22)
+  bb21 (cleanup):
+    Dead(_1)
+    Goto(bb22)
+  bb22 (cleanup):
+    Dead(_0)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindExit
+
+body b32: handled h7; parent b31; cap_env e8; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call fails_first(const true) / e8 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b33: clause h7 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b34: handled h8; parent b31; cap_env e9; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call fails_first(const false) / e9 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b35: clause h8 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b36: handled h9; parent b31; cap_env e10; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call fails_call(const true, const true) / e10 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b37: clause h9 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b38: handled h10; parent b31; cap_env e11; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call fails_call(const true, const false) / e11 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b39: clause h10 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b40: handled h11; parent b31; cap_env e12; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call fails_call(const false, const true) / e12 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b41: clause h11 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b42: handled h12; parent b31; cap_env e13; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call stop_fails(const false, const true) / e13 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b43: clause h12 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b44: handled h13; parent b31; cap_env e14; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call stop_fails(const true, const true) / e14 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b45: clause h13 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b46: handled h14; parent b31; cap_env e15; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call stop_fails(const false, const false) / e15 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b47: clause h14 fail; parent b31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
