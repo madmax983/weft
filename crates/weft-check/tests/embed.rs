@@ -5996,3 +5996,105 @@ fn main() {
         );
     }
 }
+
+/// A task that gives back a reference or a closure value (`task_binds`,
+/// `task_ret_instr`). In `refret`, `h.join()` gives back the reference `r`
+/// that the task captures. The mirror copies the task closure into the
+/// handle at the spawn (`CopyClo`), and the join is an `InvokeRet` of the
+/// handle: its result is below the captured reference, so a change of `v`
+/// makes it invalid. In `cloret`, the join gives back the closure value `f`:
+/// the mirror copies the handle into the result. Mutation: with an `Invoke`
+/// with no result in place of the `InvokeRet`, or with no copy of a closure
+/// value, the check fails. In `refbad` and `clobad`, a push after the join
+/// invalidates the result: the checker rejects the bodies (W0301) and the
+/// bodies have no proof.
+#[test]
+fn a_task_gives_back_a_reference_or_a_closure_value() {
+    let src = "fn refret(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = scope { s => let h = s.spawn(|| r); h.join() }
+    print(x)
+}
+fn cloret(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || print(r)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+    g()
+}
+fn refbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = scope { s => let h = s.spawn(|| r); h.join() }
+    v.push(9)
+    print(x)
+}
+fn clobad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || print(r)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+    v.push(9)
+    g()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let r = body("refret").unwrap_or_else(|e| panic!("`refret` is out: {e}"));
+    assert!(embed_errors(&r).is_empty(), "{:?}", embed_errors(&r));
+    assert!(accepts(&r), "{r:?}");
+    let runs: Vec<usize> = (0..r.nodes.len())
+        .filter(|&n| matches!(r.nodes[n].instr, EmbedInstr::InvokeRet { .. }))
+        .collect();
+    assert_eq!(runs.len(), 1, "{r:?}");
+    let mut cut = body("refret").expect("in");
+    for &n in &runs {
+        if let EmbedInstr::InvokeRet { clo, .. } = cut.nodes[n].instr {
+            cut.nodes[n].instr = EmbedInstr::Invoke { clo, args: vec![] };
+        }
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "a run with no result"
+    );
+    let g = body("cloret").unwrap_or_else(|e| panic!("`cloret` is out: {e}"));
+    assert!(embed_errors(&g).is_empty(), "{:?}", embed_errors(&g));
+    assert!(accepts(&g), "{g:?}");
+    let copies: Vec<usize> = (0..g.nodes.len())
+        .filter(|&n| matches!(g.nodes[n].instr, EmbedInstr::CopyClo { .. }))
+        .collect();
+    assert!(!copies.is_empty(), "{g:?}");
+    let mut cut = body("cloret").expect("in");
+    for &n in &copies {
+        cut.nodes[n].instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "no copy of the closure value"
+    );
+    for name in ["refbad", "clobad"] {
+        if let Ok(b) = body(name) {
+            assert!(
+                !embed_errors(&b).is_empty() || !accepts(&b),
+                "`{name}` has a proof: {b:?}"
+            );
+        }
+    }
+    let codes = mirrors_of(src).1;
+    assert!(
+        codes.iter().filter(|c| *c == "W0301").count() >= 2,
+        "{codes:?}"
+    );
+}

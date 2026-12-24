@@ -4354,6 +4354,84 @@ fn exit_dest(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, LocalId)> {
     }
 }
 
+/// The task local and the handle local of the `spawn` whose `Main` node
+/// has the key `key`, if the task is a whole local and the handle goes to a
+/// whole local.
+fn spawn_locals(
+    p: &weft_ir::Program,
+    key: NodeKey,
+) -> Option<((BodyId, LocalId), (BodyId, LocalId))> {
+    if key.phase != Phase::Main || key.at != TERM {
+        return None;
+    }
+    let blk = p
+        .bodies
+        .get(key.body.index())?
+        .blocks
+        .get(key.block.index())?;
+    match &blk.term.kind {
+        TermKind::Spawn {
+            task: Operand::Copy(q) | Operand::Move(q),
+            dest: Some(d),
+            ..
+        } if q.proj.is_empty() && d.proj.is_empty() => {
+            Some((own(p, key.body, q.local), own(p, key.body, d.local)))
+        }
+        _ => None,
+    }
+}
+
+/// The handle local of the `join` whose `Main` node has the key `key`, if
+/// the handle is a whole local.
+fn join_handle(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, LocalId)> {
+    if key.phase != Phase::Main || key.at != TERM {
+        return None;
+    }
+    let blk = p
+        .bodies
+        .get(key.body.index())?
+        .blocks
+        .get(key.block.index())?;
+    match &blk.term.kind {
+        TermKind::Join {
+            task: Operand::Copy(q) | Operand::Move(q),
+            ..
+        } if q.proj.is_empty() => Some(own(p, key.body, q.local)),
+        _ => None,
+    }
+}
+
+/// The handle local and the destination local of the `join` whose `Ret`
+/// node has the key `key`, if the destination is a whole local that can
+/// hold a function value (`Props::callable`): the task gives a closure
+/// value back.
+fn join_clo_result(
+    p: &weft_ir::Program,
+    key: NodeKey,
+) -> Option<((BodyId, LocalId), (BodyId, LocalId))> {
+    if key.phase != Phase::Ret || key.at != TERM {
+        return None;
+    }
+    let body = p.bodies.get(key.body.index())?;
+    let blk = body.blocks.get(key.block.index())?;
+    match &blk.term.kind {
+        TermKind::Join {
+            task: Operand::Copy(q) | Operand::Move(q),
+            dest,
+            ..
+        } if q.proj.is_empty()
+            && dest.proj.is_empty()
+            && body
+                .locals
+                .get(dest.local.index())
+                .is_some_and(|d| d.props.callable) =>
+        {
+            Some((own(p, key.body, q.local), own(p, key.body, dest.local)))
+        }
+        _ => None,
+    }
+}
+
 /// The variables of a relation of the facts at each node (global index).
 type NodeVars = BTreeMap<usize, Vec<VarId>>;
 
@@ -4397,6 +4475,52 @@ fn closure_values_with(
             if let Some(dest) = keys.get(&g).and_then(|&k| exit_dest(p, k)) {
                 let used_here = used.get(&g).map_or(&[][..], Vec::as_slice);
                 if used_here.iter().any(|v| out.contains(v)) {
+                    for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
+                        if locals.get(&v) == Some(&dest) && !banned.contains(&v) {
+                            out.insert(v);
+                        }
+                    }
+                }
+                continue;
+            }
+            // The closure value that a task gives back is a copy of the
+            // handle (`task_binds`): the task can reach only what it
+            // captures.
+            if let Some((h, dest)) = keys.get(&g).and_then(|&k| join_clo_result(p, k)) {
+                let main = keys.get(&g).and_then(|k| {
+                    nodes.iter().copied().find(|m| {
+                        keys.get(m).is_some_and(|mk| {
+                            mk.phase == Phase::Main
+                                && mk.at == TERM
+                                && mk.body == k.body
+                                && mk.block == k.block
+                        })
+                    })
+                });
+                let used_main = main
+                    .and_then(|m| used.get(&m))
+                    .map_or(&[][..], Vec::as_slice);
+                if used_main
+                    .iter()
+                    .any(|v| out.contains(v) && locals.get(v) == Some(&h))
+                {
+                    for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
+                        if locals.get(&v) == Some(&dest) && !banned.contains(&v) {
+                            out.insert(v);
+                        }
+                    }
+                }
+                continue;
+            }
+            // The handle of a task is a copy of the closure value of the
+            // task (`task_binds`): a run of the handle (its `join`) runs the
+            // task, with the captured references of the task.
+            if let Some((task, dest)) = keys.get(&g).and_then(|&k| spawn_locals(p, k)) {
+                let used_here = used.get(&g).map_or(&[][..], Vec::as_slice);
+                if used_here
+                    .iter()
+                    .any(|v| out.contains(v) && locals.get(v) == Some(&task))
+                {
                     for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
                         if locals.get(&v) == Some(&dest) && !banned.contains(&v) {
                             out.insert(v);
@@ -4868,7 +4992,7 @@ fn one_body_with(
     // root of the capability local and the scope body.
     let mut scope_starts: Vec<(usize, usize, BodyId)> = Vec::new();
     let mut out: Vec<EmbedNode> = Vec::with_capacity(nn);
-    let rets = call_rets(
+    let mut rets = call_rets(
         p,
         &keys,
         nodes,
@@ -4877,6 +5001,26 @@ fn one_body_with(
         &|i| group_of(i).is_some(),
         &local_of,
     )?;
+    // The result of a `join` is a result of a run of the handle only when
+    // the handle is a closure value (`task_binds`) and the result is a
+    // reference (`task_rets`). Else its kill stays an end.
+    let join_of = |main: usize| {
+        nodes
+            .get(main)
+            .and_then(|g| keys.get(g))
+            .and_then(|&k| join_handle(p, k))
+    };
+    rets.retain(|_, &mut (main, dst)| {
+        let Some(h) = join_of(main) else {
+            return true;
+        };
+        !is_clo(dst)
+            && uses
+                .get(main)
+                .is_some_and(|u| u.iter().any(|&i| is_clo(i) && local_of(i) == Some(h)))
+    });
+    // The `Main` nodes of the `join`s with a result (`task_rets`).
+    let mut task_rets: Vec<usize> = Vec::new();
     // The new references of the calls that change a local in place: the
     // node of the call, the borrow and its group.
     let mut temps: Vec<(usize, EmbedInstr, EmbedGroup)> = Vec::new();
@@ -5553,10 +5697,15 @@ fn one_body_with(
                 // (`EmbedInstr::Invoke` and `EmbedInstr::CallClo` bind
                 // nothing). The `Ret` node gets the result as a new
                 // reference (`fresh_results`).
-                if result.is_some() {
+                // The `join` of a task with a result: a run of the handle
+                // with a result (`task_rets`), not a new result.
+                let joined = result.and(key).and_then(|k| join_handle(p, k));
+                if joined.is_some() {
+                    task_rets.push(n);
+                } else if result.is_some() {
                     fresh.push(n);
                 }
-                let callee = key.and_then(|k| callee_local(p, k));
+                let callee = key.and_then(|k| callee_local(p, k)).or(joined);
                 let invoked: Vec<usize> = clos_used
                     .iter()
                     .copied()
@@ -5833,6 +5982,15 @@ fn one_body_with(
     // give the part its values): on each edge into the node, the mirror
     // copies the version that is bound there into a new variable, and the
     // node uses that variable (`part_joins`).
+    // The handle of a task (`task_binds`): a new node after the `spawn`
+    // node copies the closure value of the task into the handle.
+    let task_bound = task_binds(
+        &mut out,
+        &ends,
+        (&keys, nodes, p),
+        &|i| is_clo(i),
+        &local_of,
+    );
     let joins = part_joins(&out, &ends, &params, &|i| {
         if is_clo(i) {
             None
@@ -5928,6 +6086,24 @@ fn one_body_with(
     )?;
     if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &clo_local) {
         return Err(KEPT_RUNS);
+    }
+    // The `join` of a task with a result: a run of the handle whose result
+    // is below a captured reference of the task (`task_ret_instr`).
+    for &n in &task_rets {
+        let dst = rets
+            .values()
+            .find(|&&(main, _)| main == n)
+            .map(|&(_, d)| d)
+            .ok_or(TASK_RET)?;
+        let clo = match out.get(n).map(|d| &d.instr) {
+            Some(EmbedInstr::Invoke { clo, args }) if args.is_empty() => *clo,
+            _ => return Err(TASK_RET),
+        };
+        let caps = clos.get(clo).cloned().flatten().ok_or(TASK_RET)?;
+        let instr = task_ret_instr(clo, &caps, dst, &|i| group_of(i)).ok_or(TASK_RET)?;
+        if let Some(d) = out.get_mut(n) {
+            d.instr = instr;
+        }
     }
     // B1m: a closure value has one group for each captured reference, and
     // the flag `is_mut` changes each place of the reference.
@@ -6151,7 +6327,11 @@ fn one_body_with(
                 let key = keys.get(g)?;
                 let runs_clo = matches!(
                     out.get(n).map(|d| &d.instr),
-                    Some(EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. })
+                    Some(
+                        EmbedInstr::Invoke { .. }
+                            | EmbedInstr::InvokeRet { .. }
+                            | EmbedInstr::CallClo { .. }
+                    )
                 );
                 if !runs_clo && !runs_code(p, *key, fn_roots.contains(g)) {
                     return None;
@@ -6284,6 +6464,11 @@ fn one_body_with(
     }
     if stored_copy && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(KILL_NOT_BOUND);
+    }
+    // The handle of a task and the result of its `join`: the mirror must
+    // hold with them (`task_binds`, `task_rets`).
+    if (task_bound || !task_rets.is_empty()) && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(TASK_MIRROR);
     }
     // A variable with no mirror variable, or a borrow through a copied
     // handle at a `Copy` node: the mirror must hold with them.
@@ -7538,6 +7723,7 @@ fn free_aliases<'g>(
     let in_args = |d: &EmbedNode, v: usize| match &d.instr {
         EmbedInstr::Call { .. }
         | EmbedInstr::Invoke { .. }
+        | EmbedInstr::InvokeRet { .. }
         | EmbedInstr::CallClo { .. }
         | EmbedInstr::Nop
         | EmbedInstr::Alloc { .. }
@@ -7602,6 +7788,7 @@ fn drop_vars(out: &mut [EmbedNode], vs: &[usize]) -> Vec<usize> {
         let only_args = out.iter().all(|d| match &d.instr {
             EmbedInstr::Call { .. }
             | EmbedInstr::Invoke { .. }
+            | EmbedInstr::InvokeRet { .. }
             | EmbedInstr::CallClo { .. }
             | EmbedInstr::Nop
             | EmbedInstr::Alloc { .. }
@@ -7971,6 +8158,117 @@ fn insert_from(
     *from = Some(vec![k]);
 }
 
+/// The handle of a task (`docs/plan/core-ir.md` 6, "Tasks that give a
+/// value back as built"). The `spawn` node runs the closure value of the
+/// task (a `CallClo` or an `Invoke`) and ends the handle `h`, a closure
+/// value too (`closure_values`). If a later node reads `h`, a new node
+/// right after the `spawn` node binds it: a `CopyClo` of the closure value
+/// of the task. So the handle holds the captured references of the task,
+/// and its `join` is a run of them (`task_rets`). The new node uses the
+/// closure value of the task, and the `spawn` node has one successor.
+///
+/// A closure value that the `join` gives back (`join_clo_result`) is a
+/// copy of the handle: the task can reach only what it captures, so the
+/// closure value captures at most the captured references of the task. A
+/// new node right after the `Ret` node of the `join` binds it.
+///
+/// The caller uses the mirror only if `embed_errors` and `accepts` hold.
+///
+/// Returns true if a node is new.
+fn task_binds(
+    out: &mut Vec<EmbedNode>,
+    ends: &[(usize, usize)],
+    (keys, nodes, p): (&BTreeMap<usize, NodeKey>, &[usize], &weft_ir::Program),
+    is_clo: &dyn Fn(usize) -> bool,
+    local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+) -> bool {
+    let mut any = false;
+    for (n, g) in nodes.iter().enumerate() {
+        let Some((task, dest)) = keys.get(g).and_then(|&k| spawn_locals(p, k)) else {
+            continue;
+        };
+        let Some(d) = out.get(n) else { continue };
+        let clos: &[usize] = match &d.instr {
+            EmbedInstr::Invoke { clo, .. } => std::slice::from_ref(clo),
+            EmbedInstr::CallClo { clos, .. } => clos,
+            _ => continue,
+        };
+        let srcs: Vec<usize> = clos
+            .iter()
+            .copied()
+            .filter(|&c| local_of(c) == Some(task))
+            .collect();
+        let hs: Vec<usize> = ends
+            .iter()
+            .filter(|&&(m, v)| {
+                m == n && is_clo(v) && local_of(v) == Some(dest) && !ends_unread(out, &[(m, v)])
+            })
+            .map(|&(_, v)| v)
+            .collect();
+        let (&[src], &[h], &[next]) = (srcs.as_slice(), hs.as_slice(), d.succs.as_slice()) else {
+            continue;
+        };
+        let k = out.len();
+        insert_from(
+            out,
+            &mut Some(vec![n]),
+            next,
+            EmbedInstr::CopyClo { dst: h, src },
+        );
+        if let Some(x) = out.get_mut(k) {
+            x.kill = vec![h];
+            x.uses = vec![src];
+        }
+        any = true;
+    }
+    // The closure value that a `join` gives back: a new node right after
+    // the `Ret` node copies the handle into it. The `Main` node of the
+    // `join` is the one node before the `Ret` node, and it runs the handle.
+    for (n, g) in nodes.iter().enumerate() {
+        let Some((handle, dest)) = keys.get(g).and_then(|&k| join_clo_result(p, k)) else {
+            continue;
+        };
+        let Some(d) = out.get(n) else { continue };
+        let preds: Vec<usize> = (0..out.len())
+            .filter(|&m| out.get(m).is_some_and(|x| x.succs.contains(&n)))
+            .collect();
+        let [main] = preds.as_slice() else { continue };
+        let srcs: &[usize] = match out.get(*main).map(|x| &x.instr) {
+            Some(EmbedInstr::Invoke { clo, args }) if args.is_empty() => std::slice::from_ref(clo),
+            Some(EmbedInstr::CallClo { args, clos }) if args.is_empty() => clos,
+            _ => continue,
+        };
+        let srcs: Vec<usize> = srcs
+            .iter()
+            .copied()
+            .filter(|&c| local_of(c) == Some(handle))
+            .collect();
+        let gs: Vec<usize> = ends
+            .iter()
+            .filter(|&&(m, v)| {
+                m == n && is_clo(v) && local_of(v) == Some(dest) && !ends_unread(out, &[(m, v)])
+            })
+            .map(|&(_, v)| v)
+            .collect();
+        let (&[src], &[dst], &[next]) = (srcs.as_slice(), gs.as_slice(), d.succs.as_slice()) else {
+            continue;
+        };
+        let k = out.len();
+        insert_from(
+            out,
+            &mut Some(vec![n]),
+            next,
+            EmbedInstr::CopyClo { dst, src },
+        );
+        if let Some(x) = out.get_mut(k) {
+            x.kill = vec![dst];
+            x.uses = vec![src];
+        }
+        any = true;
+    }
+    any
+}
+
 /// Makes each closure value again right before each node that runs it or
 /// passes it to a call (`Retry::remake`): a new `MkClosure` node with the
 /// captured references of the closure value. A closure captures its
@@ -8088,7 +8386,7 @@ fn split_versions(
         for (n, d) in out.iter_mut().enumerate() {
             let at = r.get(n).map_or(&[][..], Vec::as_slice);
             let reads_c = match &d.instr {
-                EmbedInstr::Invoke { clo, .. } => *clo == c,
+                EmbedInstr::Invoke { clo, .. } | EmbedInstr::InvokeRet { clo, .. } => *clo == c,
                 EmbedInstr::CallClo { clos: cs, .. } => cs.contains(&c),
                 EmbedInstr::CopyClo { src, .. } => *src == c,
                 EmbedInstr::JoinClo { srcs, .. } => srcs.contains(&c),
@@ -8102,7 +8400,7 @@ fn split_versions(
                 _ => return Err(OTHER_CAPTURES),
             };
             match &mut d.instr {
-                EmbedInstr::Invoke { clo, .. } => *clo = v,
+                EmbedInstr::Invoke { clo, .. } | EmbedInstr::InvokeRet { clo, .. } => *clo = v,
                 EmbedInstr::CallClo { clos: cs, .. } => {
                     for x in cs.iter_mut().filter(|x| **x == c) {
                         *x = v;
@@ -8203,6 +8501,7 @@ fn rename_var(instr: &mut EmbedInstr, from: usize, to: usize) {
                 r(&mut a.0);
             }
         }
+        EmbedInstr::InvokeRet { clo, .. } => r(clo),
         EmbedInstr::CallClo { args, clos } => {
             for a in args.iter_mut() {
                 r(&mut a.0);
@@ -8254,6 +8553,7 @@ fn reads_var(instr: &EmbedInstr, v: usize) -> bool {
             args.iter().any(|a| a.0 == v)
         }
         EmbedInstr::Invoke { clo, args } => *clo == v || args.iter().any(|a| a.0 == v),
+        EmbedInstr::InvokeRet { clo, .. } => *clo == v,
         EmbedInstr::CallClo { args, clos } => args.iter().any(|a| a.0 == v) || clos.contains(&v),
         EmbedInstr::MkClosure { caps, .. } => caps.iter().any(|a| a.0 == v),
         EmbedInstr::JoinClo { srcs, .. } => srcs.contains(&v),
@@ -8593,6 +8893,7 @@ fn coarse_gens(m: &mut EmbedBody) {
                 (args.clone(), Vec::new())
             }
             EmbedInstr::Invoke { clo, args } => (args.clone(), caps(*clo)),
+            EmbedInstr::InvokeRet { clo, .. } => (Vec::new(), caps(*clo)),
             EmbedInstr::CallClo { args, clos: cs } => {
                 (args.clone(), cs.iter().flat_map(|&c| caps(c)).collect())
             }
@@ -8648,6 +8949,7 @@ fn temp_gens(out: &mut [EmbedNode], groups: &[Vec<EmbedGroup>], clos: &[VarKind]
                 EmbedInstr::Invoke { clo, args } => {
                     args.iter().copied().chain(caps(*clo)).collect()
                 }
+                EmbedInstr::InvokeRet { clo, .. } => caps(*clo),
                 EmbedInstr::CallClo { args, clos: cs } => args
                     .iter()
                     .copied()
@@ -8847,6 +9149,9 @@ fn call_rets(
         // follows the `Main` node of the `perform` alone. A `resume` is the
         // same: its result is the value of the handled body (`docs/ir.md`
         // 6.4), a new result for the clause.
+        // The `join` of a task gives the result of the task: a run of the
+        // handle (`task_rets`). As for a `perform`, a result that does not
+        // fit stays an end.
         let Some((dest, perform)) = p
             .bodies
             .get(key.body.index())
@@ -8854,7 +9159,8 @@ fn call_rets(
             .and_then(|blk| match &blk.term.kind {
                 weft_ir::TermKind::Call { dest, .. } => Some((dest, false)),
                 weft_ir::TermKind::Perform { dest, .. }
-                | weft_ir::TermKind::Resume { dest, .. } => Some((dest, true)),
+                | weft_ir::TermKind::Resume { dest, .. }
+                | weft_ir::TermKind::Join { dest, .. } => Some((dest, true)),
                 _ => None,
             })
         else {
@@ -8945,7 +9251,29 @@ fn call_ret_instr<'g>(
     dst: usize,
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
 ) -> Result<Option<EmbedInstr>, Out> {
-    let gd = group_of(dst).ok_or("no group")?;
+    group_of(dst).ok_or("no group")?;
+    Ok(
+        ret_anchor(args, dst, group_of, true).map(|(arg, up, path)| EmbedInstr::CallRet {
+            args: args.to_vec(),
+            arg,
+            up,
+            path,
+        }),
+    )
+}
+
+/// The argument of `args` below whose anchor the result `dst` is, the
+/// number of labels up to the anchor and the path of the result
+/// ([`call_ret_instr`]). With `own`, a mutable argument that is the
+/// argument of the result itself does not count for its anchor (rule 4 of
+/// W0301 for the explicit arguments of a call).
+fn ret_anchor<'g>(
+    args: &[(usize, bool)],
+    dst: usize,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
+    own: bool,
+) -> Option<(usize, usize, Vec<u32>)> {
+    let gd = group_of(dst)?;
     let mut best: Option<(usize, usize, Vec<u32>)> = None;
     for (k, &(i, _)) in args.iter().enumerate() {
         let Some(ga) = group_of(i) else { continue };
@@ -8963,10 +9291,11 @@ fn call_ret_instr<'g>(
                 path: Vec::new(),
                 wild: g.wild,
             };
-            // The argument itself does not count: its anchor is above it.
+            // With `own`, the argument itself does not count: its anchor
+            // is above it.
             args.iter().any(|&(m, is_mut)| {
                 is_mut
-                    && m != i
+                    && !(own && m == i)
                     && group_of(m).is_some_and(|gm| gm.iter().any(|x| group_below(x, &a)))
             })
         });
@@ -8996,12 +9325,37 @@ fn call_ret_instr<'g>(
             }
         }
     }
-    Ok(best.map(|(arg, up, path)| EmbedInstr::CallRet {
-        args: args.to_vec(),
-        arg,
-        up,
-        path,
-    }))
+    best
+}
+
+/// The handle of a task or the result of its `join`, with a mirror that
+/// does not hold (`task_binds`, `task_rets`).
+const TASK_MIRROR: Out = "a task handle or a task result that the mirror does not state";
+
+/// The result of a task that the mirror cannot state: no captured
+/// reference of the task is above it (`task_ret_instr`).
+const TASK_RET: Out = "a result of a task that no captured reference is above";
+
+/// The `Main` node of the `join` of a task whose result `dst` is a
+/// reference: an `InvokeRet` of the handle `clo`, with the captured
+/// references `caps` of the task. The task can reach only what it captures,
+/// so its result is below a captured reference. As for a `CallRet`
+/// ([`call_ret_instr`]), the result is below the groups of the captured
+/// reference with the longest group paths, its anchor is the root of each
+/// group, and each group of the captured reference with the path of the
+/// result must be a group of `dst`. A run has no explicit argument, so no
+/// mutable captured reference can be at or above the anchor
+/// (`spec_anchor_cap_one` of `ir_embed`). `None` if no captured reference
+/// fits. The mirror then has no result (no new result: that would read the
+/// task rules of the checker).
+fn task_ret_instr<'g>(
+    clo: usize,
+    caps: &[(usize, bool)],
+    dst: usize,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
+) -> Option<EmbedInstr> {
+    let (arg, up, path) = ret_anchor(caps, dst, group_of, false)?;
+    Some(EmbedInstr::InvokeRet { clo, arg, up, path })
 }
 
 /// A change of place `m` that no used reference names (for example
@@ -9265,7 +9619,7 @@ fn closure_kinds(
                     return Err(OTHER_CAPTURES);
                 }
             }
-            EmbedInstr::Invoke { clo, .. } => {
+            EmbedInstr::Invoke { clo, .. } | EmbedInstr::InvokeRet { clo, .. } => {
                 let fam = find(&up, *clo);
                 runs.entry(fam).or_default().push(n);
             }
