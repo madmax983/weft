@@ -138,7 +138,7 @@ The interpreter runs the IR (`crates/weft-interp/src/compile_ir.rs`, ADR 0010).
 | Continuations are `once` by default | `use_after_move` of the continuation (W0501) | `body/call.rs` `resume` | `lifecycle::Continuation` | 05, 05b; `once_twice` | `lifecycle::Continuation` (verified); effects E2; link L3 `resume_linked` | yes |
 | A continuation does not leave its clause | none | W0313, W0314 | the record ends with its clause | 62, 122 | effects rule 3 | yes; W0313 and W0314 stay in sema (ADR 0002) |
 | A clause of `fail` cannot resume | none | W0504 | none | 121 | none | yes |
-| Dependency authority | none | none | none | `units.rs`, `tests/packages/hidden`, `w0901_says_that_only_standard_effects_need_authority` | none | `weft-cli` `package.rs` (W0901, W0902); only the standard effects need authority |
+| Dependency authority, foreign code of a dependency | none | none | none | `units.rs`, `tests/packages/hidden`, `w0901_says_that_only_standard_effects_need_authority` | none | `weft-cli` `package.rs` (W0901, W0902); only the standard effects need authority, and an `extern fn` needs the grant `foreign` |
 | Module files (`mod name` loads `name.wf` or `name/mod.wf`) | none | W0903 with no loader (`program.rs`) | none | 96; `crates/weft-cli/tests/modules.rs` | none | `weft-cli` `package.rs` (W0903, W0904, W0905); ADR 0015 |
 | A user effect of a dependency needs a handler of the caller | none | the caller names it with a path (`pub` effects only) | none | `units.rs` | none | yes (round 2, RR11) |
 
