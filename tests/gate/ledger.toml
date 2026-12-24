@@ -6281,13 +6281,6 @@ reason = "stage R0d (reason D2): handlers in closure bodies come into scope. The
 stage = "R0d"
 
 [[entry]]
-class = "changed"
-files = ["tests/gate/probes/verify/s5/R2c/repro/V1_spared_by_value_capture.wf"]
-codes = ["W0601"]
-reason = "stage R0d (reason D2): a clause of an inner handler performs an operation of an outer local handler whose clause ends with no `resume`. The `ir` pipeline gives W0602 at the perform of the inner operation (the abort of the outer clause goes past it) and W0601 at the end of the function (on the path of that abort `l` is never consumed); the old pipeline gives W0602 at the perform of `ask`. The interpreter faults (a linear value with no `on abort`). Rejected in both"
-stage = "R0d"
-
-[[entry]]
 class = "lost-clean"
 files = [
     "tests/gate/probes/r3/oracle/repro/O3-8_fp_closure_inner_multi.wf",
@@ -11510,3 +11503,15 @@ reason_class = "stricter"
 reason = "ADR 0027 (an item with no `pub` is private to its module): the root module makes `Circle(1)`, a variant of the private enum `Hidden` of module `c`. The probe records the missing error (review finding Q3-3): its comment expects W0101, and ADR 0027 gives the new code W0122"
 signed_by = "review agent, stage F1 of ADR 0027 (independent)"
 stage = "F1 (ADR 0027)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/f15/abort/e02_clause_moves_then_fails_outer.wf",
+    "tests/gate/probes/fixes/f15/twice/d03_post_moves_nested_inner_twice.wf",
+    "tests/gate/probes/verify/s5/R2c/p/o4.wf",
+    "tests/gate/probes/verify/s5/R2c/repro/V1_spared_by_value_capture.wf",
+]
+codes = ["W0601", "W0602"]
+reason = "track P (program 312): an abort of the code of a clause that lands at a local handler outside the `handle` does not unwind a value outside that handler. The `ir` pipeline gives no W0602 for such a value at the node that runs the clause. In `e02`, `o4` and `V1` the abort skips the consume of the value, and the `ir` pipeline gives W0601 at the end of the function (the oracle fault is the leak there). In `d03` the clause of `ask` cannot abort: W0302 stays. Rejected in both"
+stage = "P"

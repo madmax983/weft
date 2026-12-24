@@ -4251,6 +4251,11 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // node aborts (W0602) or copies more frames (W0503).
     let mut spare_runs: Vec<(NodeId, &[BodyId])> = Vec::new();
     let mut abort_at: HashSet<NodeId> = HashSet::new();
+    // The nodes of the clause parts that can abort, for each run node with
+    // a local handler. An abort at such a node can land at a local handler
+    // outside the handled bodies of the run node: then it does not reach a
+    // value outside that handler.
+    let mut abort_via: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     let mut copy_at: HashSet<NodeId> = HashSet::new();
     let mut loud_posts: Vec<(NodeId, HandlerId)> = Vec::new();
     let mut spare_post: Vec<(NodeId, BodyId)> = Vec::new();
@@ -4497,10 +4502,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 .or_default()
                 .push((r.clause, OwnRows::of(&new, None)));
         }
-        let abort = part
+        let abort_nodes: Vec<NodeId> = part
             .may_abort
             .iter()
-            .any(|x| nodes.contains(x) && !resumes.contains(x));
+            .filter(|x| nodes.contains(x) && !resumes.contains(x))
+            .copied()
+            .collect();
+        let abort = !abort_nodes.is_empty();
         if copies_more(facts, part, nodes, &resumes) {
             copy_at.insert(r.node);
         }
@@ -4575,8 +4583,11 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if let Some(c) = clause_of.get(&r.node) {
             add_rows(parts.entry(*c).or_default(), &new);
         }
-        if abort {
+        if abort && r.spares.is_none() {
             abort_at.insert(r.node);
+        }
+        if abort {
+            abort_via.entry(r.node).or_default().extend(abort_nodes);
         }
         if let Some(hs) = &r.spares {
             spare_runs.push((r.node, hs));
@@ -4634,18 +4645,47 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     for (n, hb) in spare_post {
         spare(p, facts, &raw_free, (n, &[hb]));
     }
+    // The pairs (variable, run node) that no abort and no copy of the run
+    // node reaches. The runs come with the deepest clauses first, so the
+    // pairs of the nodes of a clause part are known before its run node.
+    let mut full: HashSet<(VarId, NodeId)> = HashSet::new();
     for (n, hs) in spare_runs {
-        if !abort_at.contains(&n) {
-            spare(p, facts, &cands, (n, hs));
-        } else if !copy_at.contains(&n) {
-            // The clause can abort past the function, but it copies no
-            // frame outside the handled bodies `hs`: the copies of the
-            // node do not reach a value outside them (W0503). The abort
-            // unwinds the value, so a linear value with no `on abort` is
-            // not spared (W0602). The other values are spared: the abort
-            // finishes a linear value with its `on abort`, and W0602 does
-            // not apply to a value that is not linear.
-            spare(p, facts, &raw_free, (n, hs));
+        // An abort of the clause part reaches `v` if it is at a node that
+        // does not spare `v` in full: the abort can go past the function,
+        // or to a local handler whose handled body holds `v`.
+        let reached = |full: &HashSet<(VarId, NodeId)>, v: VarId| {
+            abort_at.contains(&n)
+                || abort_via
+                    .get(&n)
+                    .is_some_and(|xs| xs.iter().any(|&x| !full.contains(&(v, x))))
+        };
+        let outside: Vec<(BodyId, VarId)> = cands
+            .iter()
+            .filter(|(b, _)| !hs.iter().any(|&hb| inside(p, *b, hb)))
+            .copied()
+            .collect();
+        let quiet_vars: Vec<(BodyId, VarId)> = outside
+            .iter()
+            .filter(|&&(_, v)| !reached(&full, v))
+            .copied()
+            .collect();
+        full.extend(quiet_vars.iter().map(|&(_, v)| (v, n)));
+        spare(p, facts, &quiet_vars, (n, hs));
+        if !copy_at.contains(&n) {
+            // The clause can abort past the function, or to a local handler
+            // that holds the value, but it copies no frame outside the
+            // handled bodies `hs`: the copies of the node do not reach a
+            // value outside them (W0503). The abort unwinds the value, so a
+            // linear value with no `on abort` is not spared (W0602). The
+            // other values are spared: the abort finishes a linear value
+            // with its `on abort`, and W0602 does not apply to a value that
+            // is not linear.
+            let rest: Vec<(BodyId, VarId)> = raw_free
+                .iter()
+                .filter(|&&(_, v)| !full.contains(&(v, n)))
+                .copied()
+                .collect();
+            spare(p, facts, &rest, (n, hs));
         }
     }
     // A use of a clause that ends the call with no resume, of a value that
