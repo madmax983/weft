@@ -126,9 +126,11 @@ pub enum TraceEvent {
     },
     /// The simulated network was healed.
     Heal,
-    /// The virtual clock moved forward.
+    /// A virtual clock moved forward: the time of the machine moved to the next
+    /// timer, or `sim.clock.advance` moved one clock.
     Advance {
-        /// The new time in milliseconds.
+        /// The new time of the machine, or of the clock that the advance moved, in
+        /// milliseconds.
         now: u64,
     },
     /// A task finished.
