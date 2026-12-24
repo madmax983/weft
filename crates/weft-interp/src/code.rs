@@ -99,7 +99,7 @@ pub enum Op {
     /// Pushes `()`.
     Unit,
     /// Pushes an integer.
-    Int(i64),
+    Int(i128),
     /// Pushes a boolean.
     Bool(bool),
     /// Pushes a string.

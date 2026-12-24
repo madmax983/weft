@@ -105,24 +105,6 @@ const fn bin_prec(op: BinOp) -> u8 {
     }
 }
 
-const fn bin_text(op: BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Rem => "%",
-        BinOp::Eq => "==",
-        BinOp::Ne => "!=",
-        BinOp::Lt => "<",
-        BinOp::Le => "<=",
-        BinOp::Gt => ">",
-        BinOp::Ge => ">=",
-        BinOp::And => "&&",
-        BinOp::Or => "||",
-    }
-}
-
 /// True if the inner type of `*T` needs parentheses.
 fn wrap_ptr_inner(inner: &TypeExpr) -> bool {
     !inner.modes.is_empty() || matches!(inner.kind, TypeExprKind::Fn { .. })
@@ -767,7 +749,7 @@ impl Printer {
                 };
                 self.expr(lhs, lhs_min, head);
                 self.push(" ");
-                self.push(bin_text(*op));
+                self.push(op.text());
                 self.push(" ");
                 self.expr(rhs, p + 1, head);
             }
@@ -913,7 +895,7 @@ impl Printer {
         }
         let p = bin_prec(*op);
         self.push(" ");
-        self.push(bin_text(*op));
+        self.push(op.text());
         self.push(" ");
         self.expr(rhs, p + 1, head);
     }

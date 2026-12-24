@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use weft_facts::VarId;
-use weft_syntax::ast::{self, Block, Expr, ExprKind, Span, Stmt, StmtKind};
+use weft_syntax::ast::{self, AssignOp, BinOp, Block, Expr, ExprKind, Span, Stmt, StmtKind};
 use weft_syntax::diag::{Code, Diagnostic};
 
 use super::record::Recorder;
@@ -164,6 +164,43 @@ enum PathRef {
     Effect(crate::program::EffectId),
 }
 
+/// An operator that takes only some types.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Oper {
+    /// `-x`.
+    Neg,
+    /// An arithmetic operator or an order, also of a compound assignment.
+    Bin(BinOp),
+}
+
+impl Oper {
+    /// The operator of the compound assignment `op`.
+    const fn assign(op: AssignOp) -> Self {
+        Self::Bin(match op {
+            // `x = v` has no operator and does not come here.
+            AssignOp::Add | AssignOp::Assign => BinOp::Add,
+            AssignOp::Sub => BinOp::Sub,
+            AssignOp::Mul => BinOp::Mul,
+        })
+    }
+
+    /// Returns true for `<`, `<=`, `>` and `>=`.
+    const fn is_order(self) -> bool {
+        matches!(
+            self,
+            Self::Bin(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+        )
+    }
+
+    /// The operator as the source writes it.
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Neg => "-",
+            Self::Bin(op) => op.text(),
+        }
+    }
+}
+
 /// The most passes of one loop.
 const LOOP_PASSES: usize = 8;
 
@@ -198,6 +235,9 @@ pub(super) struct Tc<'p> {
     /// Each integer literal: its value, negated, its type and its span.
     int_lits: Vec<(u64, bool, Ty, Span)>,
     lit_span: Span,
+    /// Each operator with an operand type that is not known where the operator
+    /// is: the operator, the type and the span.
+    late_ops: Vec<(Oper, Ty, Span)>,
     self_fn: Option<FnId>,
     ret_ty: Ty,
 }
@@ -225,6 +265,7 @@ impl<'p> Tc<'p> {
             open_item_rows: false,
             int_lits: Vec::new(),
             lit_span: Span::default(),
+            late_ops: Vec::new(),
             self_fn: None,
             ret_ty: Ty::Unit,
         }
@@ -298,6 +339,7 @@ impl<'p> Tc<'p> {
 
     fn finish(mut self) -> Typed {
         self.check_int_lits();
+        self.check_late_ops();
         self.rec.settle(&self.inf);
         // A diagnostic is in the unit of the body.
         let unit = self.prog.mods[self.module].unit;
@@ -331,6 +373,19 @@ impl<'p> Tc<'p> {
                     format!("`{shown}` does not fit in `{}`", it.name()),
                     span,
                 );
+            }
+        }
+    }
+
+    /// Checks each operator with an operand type that was not known where the
+    /// operator is, such as `a < b` in `|a, b| a < b`.
+    fn check_late_ops(&mut self) {
+        let mut seen = BTreeSet::new();
+        for (op, ty, span) in std::mem::take(&mut self.late_ops) {
+            // Two passes over a loop body give the same operator two times.
+            if seen.insert((span.lo, span.hi, op.text())) {
+                let ty = self.deref_ty(&ty);
+                self.check_operands(op, &ty, span);
             }
         }
     }
@@ -673,6 +728,7 @@ impl<'p> Tc<'p> {
             let head: Vec<Local> = self.locals[..outer].to_vec();
             let frames: Vec<usize> = self.frames.iter().map(Vec::len).collect();
             let (diags, lits, live) = (self.diags.len(), self.int_lits.len(), self.live);
+            let late_ops = self.late_ops.len();
             let (jumps, loops) = (self.jumps.clone(), self.loops.clone());
             let shapes: Vec<Ty> = (0..outer).map(|l| self.shape(&self.locals[l].ty)).collect();
             pass(self);
@@ -694,6 +750,7 @@ impl<'p> Tc<'p> {
             self.rec.next_pass();
             self.diags.truncate(diags);
             self.int_lits.truncate(lits);
+            self.late_ops.truncate(late_ops);
             self.live = live;
             self.jumps = jumps;
             self.loops = loops;

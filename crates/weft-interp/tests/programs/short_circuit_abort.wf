@@ -1,0 +1,67 @@
+// `a && b` and `a || b` as the value of a frame, where `b` can abort. Before,
+// `a` was in the value of the frame while `b` ran, the IR broke rule V16, and
+// the program passed the checker but did not run.
+effect Ask { fn ask() -> bool }
+struct Pair { a: bool, b: bool }
+
+linear struct Token { n: u64 }
+    on abort = lost
+fn lost(t: Token) {
+    let Token(n) = t
+    print("lost {n}")
+}
+fn done(t: Token) {
+    let Token(n) = t
+    print("done {n}")
+}
+
+fn check(ok: bool) -> bool / fail {
+    if !ok { fail("no") }
+    true
+}
+
+fn due() -> bool / clock { true && Clock.now() > 0.s }
+fn early(a: bool) -> bool / clock { return a || Clock.now() > 0.s }
+fn branches(a: bool) -> bool / clock {
+    if a { (a || a) && (a && Clock.now() >= 0.s) } else {
+        match a {
+            true => a && Clock.now() > 0.s,
+            false => a || Clock.now() > 0.s,
+        }
+    }
+}
+fn parts(a: bool) -> Pair / clock {
+    Pair { a: a && Clock.now() >= 0.s, b: a || Clock.now() > 0.s }
+}
+fn handled() -> bool {
+    handle Ask { fn ask() { resume(true) && true } } in { true && Ask.ask() }
+}
+fn clause() -> bool {
+    handle Ask { fn ask() { false || resume(true) } } in { false || Ask.ask() }
+}
+fn scoped(a: bool) -> bool / async {
+    scope { s =>
+        let t = s.spawn(|| 1)
+        let v = t.join()
+        a && v == 1
+    }
+}
+// The abort of `check` finishes the token and drops the left side.
+fn holds(ok: bool) -> bool / fail {
+    let t = Token { n: 7 }
+    let r = true && check(ok)
+    done(t)
+    r && check(ok)
+}
+fn tail(ok: bool) -> bool / fail { true && check(ok) }
+
+fn main() / io {
+    print(due(), early(true), early(false), branches(true), branches(false))
+    print(parts(true), handled(), clause(), scoped(true))
+    let f = |a: bool| a && Clock.now() >= 0.s
+    print(f(true), f(false))
+    for ok in [true, false][] {
+        handle Fail { fn fail(m) { print("failed: {m}") } } in { print(tail(ok)) }
+        handle Fail { fn fail(m) { print("failed: {m}") } } in { print(holds(ok)) }
+    }
+}

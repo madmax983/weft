@@ -9,13 +9,17 @@ body b0: fn and; cap_env e0; unwind_exit bb3
   _0: bool (Return)
   _1: bool (Param(0) `a`)
   _2: bool (Param(1) `b`)
+  _3: bool (Temp(Operand))
   bb0:
-    _0 = copy _1
-    switch copy _0 -> [0: bb2, otherwise: bb1]
+    Live(_3)
+    _3 = copy _1
+    switch copy _3 -> [0: bb2, otherwise: bb1]
   bb1:
-    _0 = copy _2
+    _3 = copy _2
     Goto(bb2)
   bb2:
+    _0 = move _3
+    Dead(_3)
     Dead(_2)
     Dead(_1)
     Return
@@ -26,13 +30,17 @@ body b1: fn or; cap_env e0; unwind_exit bb3
   _0: bool (Return)
   _1: bool (Param(0) `a`)
   _2: bool (Param(1) `b`)
+  _3: bool (Temp(Operand))
   bb0:
-    _0 = copy _1
-    switch copy _0 -> [1: bb2, otherwise: bb1]
+    Live(_3)
+    _3 = copy _1
+    switch copy _3 -> [1: bb2, otherwise: bb1]
   bb1:
-    _0 = copy _2
+    _3 = copy _2
     Goto(bb2)
   bb2:
+    _0 = move _3
+    Dead(_3)
     Dead(_2)
     Dead(_1)
     Return
@@ -44,18 +52,22 @@ body b2: fn mixed; cap_env e0; unwind_exit bb5
   _1: bool (Param(0) `a`)
   _2: &bool (Param(1) `b`)
   _3: u64 (Param(2) `n`)
+  _4: bool (Temp(Operand))
   bb0:
-    _0 = copy _1
-    switch copy _0 -> [0: bb2, otherwise: bb1]
+    Live(_4)
+    _4 = copy _1
+    switch copy _4 -> [0: bb2, otherwise: bb1]
   bb1:
-    _0 = copy (*_2)
+    _4 = copy (*_2)
     Goto(bb2)
   bb2:
-    switch copy _0 -> [1: bb4, otherwise: bb3]
+    switch copy _4 -> [1: bb4, otherwise: bb3]
   bb3:
-    _0 = Gt(copy _3, const 1u64)
+    _4 = Gt(copy _3, const 1u64)
     Goto(bb4)
   bb4:
+    _0 = move _4
+    Dead(_4)
     Dead(_3)
     Dead(_2)
     Dead(_1)
