@@ -96,16 +96,8 @@ stage = "G6"
 # and of q1_held.wf (R3RT3): the `ir` pipeline rejects them (`fixed`; claims
 # R3RT2 and R3RT3).
 
-[[entry]]
-class = "edge"
-issue = 63
-files = [
-    "tests/gate/probes/r3/interp/probe/h3_div_min.wf",
-    "tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/adv/p/c14_big.wf",
-]
-finding = "unclassified"
-reason = "interpreter: the literal 18446744073709551615 (u64 max) is a runtime error (`integer literal is too large`). The checker is correct; stage C1: issue #63 names this defect"
-stage = "G6"
+# The entry of h3_div_min.wf and c14_big.wf (issue #63) is gone: an integer of
+# the interpreter has the full range of `u64`.
 
 # ----------------------------------------------------------------------------
 # Stage F8: group A is on. Each entry is one rule for a class of programs that
@@ -8274,7 +8266,6 @@ stage = "R0i-b"
 [[entry]]
 class = "changed"
 files = [
-    "tests/gate/probes/fixes/r0i/rb/a20_two_level_closure_ret.wf",
     "tests/gate/probes/fixes/r0i/rb/d6a_arm_drops.wf",
     "tests/gate/probes/fixes/r0i/rb/d6b_r_dropped.wf",
     "tests/gate/probes/fixes/r0i/rb/d6c_clause_copy_drop.wf",
@@ -11487,6 +11478,40 @@ files = [
 ]
 codes = ["W0602"]
 reason = "track P (kept slots and stop capabilities, `docs/plan/core-ir.md`): a call whose aborts each go to a local handler gives `spared_at` at the call node, as a `perform` does (ADR 0005, `factgen::handlers::call_clauses`). `t` lives outside the handled body of the local handler of `Tick`, so an abort of `work()` does not reach it, and the false W0602 at the calls of `work` goes away. The program stays rejected with the W0302 of claim F15-TWICE (the second run of the clause moves `t` again)"
+stage = "track P"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-generic/g05_gret_ret_bad.wf",
+]
+codes = ["W0301"]
+reason = "values that go through carriers (`docs/plan/core-ir.md`): the callee runs `k` and gives its result back, or puts it behind `s`. The run node now has the places that `k` gives back (`apply::Sigma::gives`), so the value that `main` reads after the call points into `w[]`, which the other closure cleared: W0301 at the read, with the W0312 at the call. The new error is true, and the program stays rejected"
+stage = "track P"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0i/rb/a20_two_level_closure_ret.wf"]
+codes = ["W0301"]
+reason = "closures in containers (`docs/plan/core-ir.md`): the analysis now keeps the function values that only a closure owns (`AbsVal::inner`) apart from the values that the closure can be. `f` owns `c` by moves through two closures and holds no place of the caller. The runs are clean on the abort and, with a handler that resumes, on the normal path. The twins with two calls (W0502) and with no call (W0601) stay rejected"
+signed_by = "independent review, Track P lead (not the author of this change): no references in the program; f owns c by moves through mk and m2, c owns tx; on abort the unwinder rolls back tx once, on resume f() commits it once; W0301 was a false positive, acceptance is correct"
+stage = "closures in containers"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-generic/g10_gret_put_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-generic/g11_gret_put_concrete_bad.wf",
+]
+codes = ["W0301", "W0312"]
+reason = "values that go through carriers (`docs/plan/core-ir.md`): the callee runs `k` and puts its result behind `s`. The run node now has the places that `k` gives back (`apply::Sigma::gives`), so `s[1]` points into `w[]`, which the other closure cleared: W0301 at the read. The values of the call also see what `k` stored (`transfer::state_in_call`): `s` points into `w[]` while `h` clears `w`, which is a second W0312 at the same call. Both errors are true, and the program stays rejected"
+stage = "track P"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/verify/review_core/Core_S1/rt1/esc_fn_param_ret.wf"]
+codes = ["W0312"]
+reason = "results that a callee holds (`docs/plan/core-ir.md`): `via_param` holds the result of `f` while it clears `world.entities` (`Run::over`), and `pick` gives back a reference into this list. The call has W0312, with the W0301 in the callee. The new error is true (the run reads a freed element), and the program stays rejected"
 stage = "track P"
 
 [[entry]]

@@ -195,17 +195,22 @@ fn stated(
     out.forks.clone_from(&body.forks);
     out.runs.clone_from(&body.runs);
     out.ret_fns.clone_from(&body.ret_fns);
+    out.ret_unsure.clone_from(&body.ret_unsure);
     out.ret_places.clone_from(&body.ret_places);
     out.ret_linear = body.ret_linear;
+    out.ret_many = body.ret_many;
+    out.ret_given = body.ret_given;
     out.puts.clone_from(&body.puts);
     out.reads.clone_from(&body.reads);
     out.put_fns.clone_from(&body.put_fns);
+    out.put_many = body.put_many;
     out.lends.clone_from(&body.lends);
     out.gives_frame = body.gives_frame;
     out.frame_held.clone_from(&body.frame_held);
     out.row_refs.clone_from(&body.row_refs);
     out.caller_muts = body.caller_muts;
     out.unknown_runs = body.unknown_runs;
+    out.dups.clone_from(&body.dups);
     out.pins = body.pins;
     out.joins.clone_from(&body.joins);
     out.abort_joins.clone_from(&body.abort_joins);
@@ -261,6 +266,9 @@ fn summary_of(
             sum.runs.clone_from(&inf.runs);
             sum.ret.fns = inf.ret_fns.iter().cloned().collect();
             sum.ret.linear = inf.ret_linear;
+            sum.ret.many = inf.ret_many;
+            sum.ret.sure = inf.ret_sure();
+            sum.ret.given = inf.ret_given;
             for p in &inf.ret_places {
                 if !sum.ret.places.contains(p) {
                     sum.ret.places.push(p.clone());
@@ -273,6 +281,7 @@ fn summary_of(
             sum.row_refs.clone_from(&inf.row_refs);
             sum.caller_muts = inf.caller_muts;
             sum.unknown_runs = inf.unknown_runs;
+            sum.dups = inf.dups.iter().copied().collect();
             sum.pins = inf.pins;
             sum.joins.clone_from(&inf.joins);
             sum.abort_joins.clone_from(&inf.abort_joins);
@@ -568,6 +577,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 returns: &e.returns,
                                 code_multi: e.code_multi,
                                 code_unknown: e.code_unknown,
+                                dup_args: &e.dup_args,
                                 caller_muts: e.caller_muts,
                                 made: e.made.as_ref(),
                                 run_nodes: &[],
@@ -598,6 +608,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 &e.roots,
                                 n.body,
                                 e.entry_nodes,
+                                &e.value_lends,
                             ),
                         );
                         let mut body = body;

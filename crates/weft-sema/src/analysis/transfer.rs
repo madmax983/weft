@@ -21,6 +21,7 @@
 //!   into ([`held_at`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use weft_facts::{FnFacts, PlaceId};
 use weft_ir::ty::AdtKind;
@@ -29,6 +30,7 @@ use weft_ir::{
     TyId, TyTable,
 };
 
+use super::apply::Give;
 use super::domain::{AbsVal, FnVal, Key, PathStep, State, Tree};
 use crate::factgen::alpha::{self, Alpha, AlphaError, Role, Roots};
 use crate::props::ir_props;
@@ -452,7 +454,14 @@ pub fn place_value(
     place: &Place,
 ) -> Result<Tree, AlphaError> {
     if let Some((k, path)) = move_path(cx.p, body, place)? {
-        return Ok(st.value(k, &path));
+        let mut v = st.value(k, &path);
+        // The whole value above the part can hold more than one function
+        // value (`let w = two(); w.0`), and the part only one.
+        if v.top.many && !path.is_empty() {
+            let t = place_ty(cx, body, place)?;
+            v.top.many = super::apply::several_fns(cx.tys, t);
+        }
+        return Ok(v);
     }
     if let Some(v) = copy_env_value(cx, body, st, place)? {
         return Ok(v);
@@ -509,11 +518,14 @@ pub fn place_value(
                 continue;
             };
             let fs = fns_at(cx, st, holder);
-            if has_closure(&fs) {
+            if has_env(&fs) {
                 handle_refs.extend(held_at(cx.p, st, cx.facts, cx.roots, holder, None)?);
             }
             by_handle.extend(fs);
         }
+        v.many =
+            a.places.iter().any(|&at| many_at(cx, st, at)) && super::apply::several_fns(cx.tys, t);
+        let mut inner = BTreeSet::new();
         for &at in &a.places {
             let group = cx
                 .facts
@@ -526,7 +538,7 @@ pub fn place_value(
                 }
                 v.fns.extend(by_handle.iter().cloned());
                 let slot = stored_fns_at(cx.facts, st, at);
-                if !props.holds_refs && has_closure(&slot) {
+                if !props.holds_refs && has_env(&slot) {
                     let stored = stored_at(cx.facts, st, at);
                     // A closure in an `rc` object that points into the group
                     // can point into the object itself: the copy depends on
@@ -544,31 +556,64 @@ pub fn place_value(
                     }
                     v.refs.extend(stored);
                 }
+                // The copy of a closure that owns a linear value moves it
+                // out of the object, as out of an element (below).
+                if super::apply::owns_fns(cx.tys, t)
+                    && by_handle.iter().chain(&slot).any(|f| linear_closure(cx, f))
+                {
+                    v.linear = true;
+                    v.empty = false;
+                }
                 v.fns.extend(slot);
                 continue;
             }
-            let fs = fns_of_role(cx, st, at);
+            let mut fs = fns_of_role(cx, st, at);
             // The places that the environments of the closures there point
             // into (hole H2 of the review of the ABC preview: `fs[0]`). The
             // environment of a value of a caller is the place of the caller.
-            if !props.holds_refs && has_closure(&fs) {
+            if !props.holds_refs && has_env(&fs) {
                 v.refs
                     .extend(held_at(cx.p, st, cx.facts, cx.roots, at, None)?);
+            }
+            // A closure that owns a linear value (`fs[0]` with
+            // `let fs = [|| t]`): the copy of the element moves it out.
+            let linear = cx
+                .roots
+                .path_of(cx.facts, at)
+                .is_some_and(|(k, path)| st.value(k, &path).flat().linear);
+            if linear
+                && super::apply::owns_fns(cx.tys, t)
+                && (has_unknown(&fs) || fs.iter().any(|f| linear_closure(cx, f)))
+            {
+                v.linear = true;
+                v.empty = false;
+            }
+            // A value that only a closure there owns ([`AbsVal::inner`]).
+            if let Some(x) = local_at(cx, st, at) {
+                inner.extend(x.inner.iter().cloned());
+                fs.retain(|f| !x.inner.contains(f));
             }
             v.fns.extend(fs);
             // A place that no local owns: the values of its heap slot, with
             // the references that the store put there (stage F13).
             if cx.roots.path_of(cx.facts, at).is_none() {
                 let slot = stored_fns_at(cx.facts, st, at);
-                if !props.holds_refs && has_closure(&slot) {
+                if !props.holds_refs && has_env(&slot) {
                     v.refs.extend(stored_at(cx.facts, st, at));
                 }
                 v.fns.extend(slot);
             }
         }
+        inner.retain(|f| !v.fns.contains(f));
+        v.fns.extend(inner.iter().cloned());
+        v.inner = inner;
     }
-    if props.holds_refs {
+    // A value of a type parameter can be a result of a function value of the
+    // interface (`let b = [f()]; b[0]` with `f: fn() -> T`): only its places
+    // are of interest there.
+    if props.holds_refs || props.generic {
         let a = alpha(cx, body, st, place)?;
+        let mut held = Vec::new();
         let field = match place.proj.split_last() {
             Some((Proj::Field(f), base)) => {
                 let base = Place {
@@ -583,11 +628,88 @@ pub fn place_value(
             _ => None,
         };
         for &at in &a.places {
-            v.refs
-                .extend(held_at(cx.p, st, cx.facts, cx.roots, at, field)?);
+            held.extend(held_at(cx.p, st, cx.facts, cx.roots, at, field)?);
         }
+        held.extend(handles_held(cx, st, &a.handles)?);
+        if !props.holds_refs {
+            held.retain(|&q| is_result(cx, q));
+        }
+        v.refs.extend(held);
     }
     Ok(Tree::leaf(v))
+}
+
+/// True if place `q` is a result of a function value of the interface
+/// ([`Role::Gret`]).
+pub(crate) fn is_result(cx: &Cx<'_>, q: PlaceId) -> bool {
+    cx.facts
+        .places
+        .get(q.index())
+        .is_some_and(|i| matches!(cx.roots.role(i.root), Some(Role::Gret(..))))
+}
+
+/// The results of function values of the interface ([`Role::Gret`]) that code
+/// with the arguments and the captures of `sigma` can reach.
+///
+/// The body of a closure does not see that a value of a type parameter can hold
+/// a reference. So `|| { y = x }` with `x: T` does not say what it puts into
+/// `y`. The run node uses these places for it ([`generic_place`]).
+fn results_in_reach(
+    cx: &mut Cx<'_>,
+    st: &State,
+    sigma: &super::apply::Sigma,
+) -> Result<Vec<PlaceId>, AlphaError> {
+    if cx.roots.grets().next().is_none() {
+        return Ok(Vec::new());
+    }
+    let mut work: Vec<PlaceId> = sigma
+        .args
+        .iter()
+        .chain(&sigma.captures)
+        .flatten()
+        .chain(&sigma.others)
+        .copied()
+        .collect();
+    let mut seen = BTreeSet::new();
+    while let Some(q) = work.pop() {
+        if !seen.insert(q) || is_result(cx, q) {
+            continue;
+        }
+        work.extend(held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
+    }
+    seen.retain(|&q| is_result(cx, q));
+    Ok(seen.into_iter().collect())
+}
+
+/// True if place `q` is in a local whose type names a type parameter.
+fn generic_place(cx: &Cx<'_>, q: PlaceId) -> bool {
+    cx.roots
+        .path_of(cx.facts, q)
+        .and_then(|(k, _)| cx.p.body(k.0)?.local(k.1))
+        .is_some_and(|d| cx.tys.mentions_param(d.ty))
+}
+
+/// What the `rc` objects of the handle places `handles` hold, as far as the
+/// handles know it: the places that the references in each handle value
+/// point into.
+///
+/// `Rc.new(G { x: r })` moves the reference `r` into the object, and the
+/// handle value then has the places of `r`. A place in the object is a place
+/// of the group, and [`held_at`] gives only the places of the group and of the
+/// stores there. So a read of a reference through a handle needs these
+/// places too.
+fn handles_held(
+    cx: &mut Cx<'_>,
+    st: &State,
+    handles: &[PlaceId],
+) -> Result<Vec<PlaceId>, AlphaError> {
+    let mut out = Vec::new();
+    for h in handles {
+        if let Some(holder) = cx.facts.places.get(h.index()).and_then(|i| i.parent) {
+            out.extend(held_at(cx.p, st, cx.facts, cx.roots, holder, None)?);
+        }
+    }
+    Ok(out)
 }
 
 /// The value of capture `e.k` through the environment local `e` of a copy
@@ -648,7 +770,7 @@ fn copy_env_value(
             v.fns.insert(FnVal::Unknown);
         }
     }
-    if props.holds_refs || fns_ty {
+    if props.holds_refs || fns_ty || props.generic {
         v.refs = whole.refs;
     }
     // A `Kept` capture whose variable is a variable of the frame of the
@@ -682,7 +804,7 @@ fn copy_env_value_of(
 ) -> Result<Option<Tree>, AlphaError> {
     let props = ir_props(cx.tys, t);
     let mut v = AbsVal::of_type(props.linear);
-    if props.holds_refs || fns_ty {
+    if props.holds_refs || fns_ty || props.generic {
         v.refs.clone_from(&whole.refs);
     }
     // The closures that the value can be in this state (plan stage R0z Z3,
@@ -818,10 +940,14 @@ pub fn next_value(
     dest: &Place,
 ) -> Result<Tree, AlphaError> {
     let t = place_ty(cx, body, dest)?;
-    if !ir_props(cx.tys, t).holds_refs {
+    let props = ir_props(cx.tys, t);
+    if !props.holds_refs && !props.generic {
         return Ok(Tree::leaf(AbsVal::plain()));
     }
-    let it = place_value(cx, body, st, iter)?.flat();
+    let mut it = place_value(cx, body, st, iter)?.flat();
+    if !props.holds_refs {
+        it.refs.retain(|&q| is_result(cx, q));
+    }
     let mut v = AbsVal::refs(it.refs);
     v.uniq = it.uniq;
     Ok(Tree::leaf(v))
@@ -882,8 +1008,18 @@ fn aggregate(
         }
         AggKind::Array | AggKind::Vec => {
             let mut v = AbsVal::plain();
+            let mut holders = 0_usize;
             for x in &parts {
-                v.join(&x.flat());
+                let x = x.flat();
+                holders = holders.saturating_add(usize::from(!x.fns.is_empty()));
+                v.join(&x);
+            }
+            v.many = holders > 1;
+            for (op, x) in ops.iter().zip(&parts) {
+                if let (true, Operand::Copy(q) | Operand::Move(q)) = (x.flat().many, op) {
+                    let t = place_ty(cx, body, q)?;
+                    v.many |= super::apply::several_fns(cx.tys, t);
+                }
             }
             Ok(Tree::leaf(v))
         }
@@ -944,7 +1080,10 @@ fn closure_value(
                 // A function value that the closure owns: the closure runs
                 // it through its value (stage F12), so the value of the
                 // closure can be it too (a call of the closure applies it).
+                v.inner
+                    .extend(f.fns.iter().filter(|x| **x != FnVal::Closure(c)).cloned());
                 v.fns.extend(f.fns);
+                v.many |= f.many;
                 v.caps.extend(f.caps);
                 v.tasks.extend(f.tasks);
                 v.linear |= f.linear;
@@ -1142,7 +1281,11 @@ pub fn assign(
         .filter_map(|&q| cx.roots.path_of(cx.facts, q))
         .collect();
     for (k, path) in targets {
+        let had = !st.value(k, &path).flat().fns.is_empty();
         st.add(k, &path, &flat);
+        if had && !flat.top.fns.is_empty() {
+            st.add(k, &path, &Tree::leaf(AbsVal::several()));
+        }
     }
     if let Some(a) = &a {
         let refs: Vec<PlaceId> = flat.top.refs.iter().copied().collect();
@@ -1442,28 +1585,9 @@ pub fn term(
         TermKind::Call { .. } if cx.p.resume_run_at(body, block).is_some() => {
             super::clause::runtime_resume_term(cx, (body, block), st, t)
         }
-        TermKind::Call {
-            callee: weft_ir::Callee::Fn(f, targs),
-            args,
-            dest,
-            ..
-        } => {
-            let before = super::clause::runs_clauses(cx, body, t).then(|| st.clone());
-            call(cx, body, block, st, *f, targs, args, dest)?;
-            super::clause::call_clauses(cx, (body, block), before.as_ref(), st, t)
-        }
-        TermKind::Call {
-            callee: weft_ir::Callee::Value(f),
-            args,
-            dest,
-            ..
-        } => {
-            // A function item or a parameter runs the clauses of a local
-            // handler of its row (plan stage F17.2): they get the places of
-            // the state before the call.
-            let before = super::clause::runs_clauses(cx, body, t).then(|| st.clone());
-            call_value(cx, body, block, st, f, args, dest)?;
-            super::clause::call_clauses(cx, (body, block), before.as_ref(), st, t)
+        TermKind::Call { .. } => {
+            *st = state_in_call(cx, (body, block), st, t)?;
+            call_term(cx, (body, block), st, t)
         }
         TermKind::Perform {
             cap: weft_ir::CapOperand::Row(e),
@@ -1530,6 +1654,98 @@ pub fn term(
             super::clause::call_clauses(cx, (body, block), before.as_ref(), st, t)
         }
     }
+}
+
+/// The transfer of the call `t` from the state `st` where its callee runs
+/// ([`state_in_call`]): the call, then the clauses that it runs.
+///
+/// # Errors
+///
+/// The errors of the transfer functions.
+fn call_term(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    st: &mut State,
+    t: &TermKind,
+) -> Result<(), AlphaError> {
+    match t {
+        TermKind::Call {
+            callee: weft_ir::Callee::Fn(f, targs),
+            args,
+            dest,
+            ..
+        } => {
+            let before = super::clause::runs_clauses(cx, body, t).then(|| st.clone());
+            call(cx, body, block, st, *f, targs, args, dest)?;
+            super::clause::call_clauses(cx, (body, block), before.as_ref(), st, t)
+        }
+        TermKind::Call {
+            callee: weft_ir::Callee::Value(f),
+            args,
+            dest,
+            ..
+        } => {
+            // A function item or a parameter runs the clauses of a local
+            // handler of its row (plan stage F17.2): they get the places of
+            // the state before the call.
+            let before = super::clause::runs_clauses(cx, body, t).then(|| st.clone());
+            call_value(cx, body, block, st, f, args, dest)?;
+            super::clause::call_clauses(cx, (body, block), before.as_ref(), st, t)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The state that the callee of the call `t` can see, from the state `st`
+/// before the call.
+///
+/// The callee can perform an operation of a local handler, or run a function
+/// value, and then run a function value. So the last one can see what the
+/// clause or the other function value changed (`two(|| s, || { s = &z[0] })`).
+/// The state is `st` with the values after these changes: a fixpoint. It is
+/// `st` if the call runs no function value. A linear value does not come in
+/// ([`State::join_values`]).
+///
+/// # Errors
+///
+/// The errors of the transfer functions, and [`AlphaError::Later`] if the
+/// state does not reach a fixpoint.
+pub fn state_in_call(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    st: &State,
+    t: &TermKind,
+) -> Result<State, AlphaError> {
+    let runs = match t {
+        TermKind::Call {
+            callee: weft_ir::Callee::Fn(f, _),
+            ..
+        } => cx.sums.get(*f).map_or(true, |s| !s.runs.is_empty()),
+        TermKind::Call { .. } => true,
+        _ => false,
+    };
+    if !runs {
+        return Ok(st.clone());
+    }
+    let clauses = super::clause::runs_clauses(cx, body, t);
+    let p = cx.p;
+    let mut from = st.clone();
+    let mut rounds = super::widen::Rounds::<()>::default();
+    for _ in 0..super::widen::Rounds::<()>::MOST {
+        rounds.next();
+        let mut after = from.clone();
+        call_term(cx, (body, block), &mut after, t)?;
+        let to = (&mut *cx.facts, &*cx.roots);
+        let once = |f: &FnVal| once_value(p, f);
+        if !rounds.join(to, (), &mut from, &mut |s| {
+            s.join_values(&after, &once, clauses)
+        }) {
+            return Ok(from);
+        }
+    }
+    Err(AlphaError::Later(
+        "the values that a call changes do not reach a fixpoint (stage F17)",
+    ))
 }
 
 /// `Goto`: no change.
@@ -1693,6 +1909,7 @@ pub fn call_out(
         .and_then(|b| b.blocks.get(block.index()))
         .is_some_and(|blk| crate::factgen::frames::row_local(p, cx.tys, sums, &blk.term.kind));
     let ret_ty = place_ty(cx, body, dest)?;
+    sigma.ret_ty = Some(ret_ty);
     let ret = super::apply::ret_value(cx, &summary, &sigma, ret_ty)?;
     let muts = super::apply::muts(cx, &summary, &sigma)?;
     let mut stores = super::apply::stores(cx, &summary, &sigma, &muts)?;
@@ -1729,6 +1946,12 @@ pub fn call_out(
     // The places that the values of the runs give back, where the callee
     // changes the result (issue #156).
     back.into_sigma(&mut sigma);
+    let mut ret = ret;
+    super::apply::add_gives(cx, &summary, &sigma, &mut ret);
+    if !sigma.gives.is_empty() {
+        stores.extend(super::apply::stores(cx, &summary, &sigma, &muts)?);
+        stores.extend(put_gives(cx, &summary, &sigma, &[])?.stores);
+    }
     add_served(cx, (body, block), &mut apps.out);
     let late = nested_slots(
         cx,
@@ -1749,22 +1972,34 @@ pub fn call_out(
     }
     // A result of a type parameter can be a function value of an argument
     // (`Box.new(f)`, `v.pop()`).
-    let mut ret = ret;
     if crate::props::ir_has_fns(cx.tys, ret_ty) && cx.tys.mentions_param(decl.ret) {
+        // The function values of each argument that can hold a linear closure
+        // of a type parameter.
+        let mut linear = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            fs.0.extend(reach_fns(cx, body, st, a)?);
+            let fns = reach_fns(cx, body, st, a)?;
+            fs.0.extend(fns.iter().cloned());
             fs.1.extend(reach_refs(cx, body, st, a)?);
-            // A linear closure of an argument of a type parameter can come
-            // back (plan stage F20: `keep(|| commit(t))`).
             if decl
                 .params
                 .get(i)
                 .is_some_and(|&t| cx.tys.mentions_param(t))
                 && operand(cx, body, st, a)?.flat().linear
             {
-                ret.top.linear = true;
-                ret.top.empty = false;
+                linear.push(fns);
             }
+        }
+        // A linear closure of an argument of a type parameter can come back
+        // (plan stage F20: `keep(|| commit(t))`), but not a closure that the
+        // callee only runs (`fn run<T>(f: fn() -> T) -> T { f() }`).
+        let mut back = fs.0.clone();
+        drop_makers(cx, &mut back, ret_ty);
+        if linear
+            .iter()
+            .any(|fns| has_unknown(fns) || fns.is_subset(&back))
+        {
+            ret.top.linear = true;
+            ret.top.empty = false;
         }
     }
     // A task handle of an argument of a type parameter can come back in a
@@ -1799,7 +2034,26 @@ pub fn call_out(
         }
         ret.top.tasks.extend(back_tasks.iter().copied());
     }
-    let ret = back_ret(cx, inst, with_fns(cx, ret, ret_ty, fs), ret_ty);
+    let same = if cx.hx.given_back.contains_key(&(body, block)) {
+        None
+    } else {
+        same_value(cx.tys, decl).and_then(|i| args.get(i))
+    };
+    let ret = if let Some(a) = same {
+        let mut same = operand(cx, body, st, a)?;
+        // The argument says by itself if it is linear.
+        ret.top.linear = false;
+        ret.top.empty = true;
+        same.join(&ret);
+        same
+    } else {
+        let mut ret = with_fns(cx, ret, ret_ty, fs);
+        ret.top.many |= rets_many(cx, r, (&summary.ret.fns, summary.ret.many), given)?;
+        let inner = args_inner(cx, body, st, args)?;
+        ret.top.inner = inner.intersection(&ret.top.fns).cloned().collect();
+        ret
+    };
+    let ret = back_ret(cx, inst, ret, ret_ty);
     Ok(CallOut {
         sigma,
         summary,
@@ -1811,6 +2065,26 @@ pub fn call_out(
         back_tasks,
         late,
     })
+}
+
+/// The parameter whose value a result of `decl` always is: the result has the
+/// type of a type parameter `T`, one parameter has type `T`, and no other
+/// parameter names a type parameter. The body can make no other value of
+/// type `T` (`fn id<T>(x: T) -> T`). So the result has each part of the
+/// argument where the argument has it: `id((f, g)).0` is `f`.
+fn same_value(tys: &TyTable, decl: &weft_ir::FnDecl) -> Option<usize> {
+    if !matches!(tys.try_get(decl.ret), Some(Ty::Param(_))) {
+        return None;
+    }
+    let mut named = decl
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, &t)| tys.mentions_param(t));
+    match (named.next(), named.next()) {
+        (Some((i, &t)), None) if t == decl.ret => Some(i),
+        _ => None,
+    }
 }
 
 /// The nested slots of the run node of a call of a function item at block
@@ -1915,7 +2189,7 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
                 st.store_behind(*q, refs.iter().copied());
             }
         }
-        apply_put_fns(cx, st, &app.put_fns);
+        apply_put_fns(cx, st, &app.put_fns, &app.summary, &BTreeSet::new());
         // A change of a closure through a capture gives the place of the
         // capture a value of the type of the capture: no linear value goes
         // there if the type can hold no linear value and no function value
@@ -1943,9 +2217,46 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
     }
 }
 
+/// The run node runs one value in place of the other ones. Each entry of
+/// `runs` has the new apps of one of these values and its entries of
+/// [`Apps::reached`].
+///
+/// A `once` value that a capture of one of them holds moves for sure only if
+/// each of them moves it (`let q = if b { || g() } else { noop }; q()` does
+/// not run `g` on each path). A value moves what the values that it runs move
+/// (`|| h()` with `let h = || g()`).
+fn once_of_each(apps: &mut Apps, runs: &[(Range<usize>, Range<usize>)]) {
+    if runs.len() < 2 {
+        return;
+    }
+    let of: Vec<BTreeSet<usize>> = runs
+        .iter()
+        .map(|(out, asked)| apps.runs_of(out, asked))
+        .collect();
+    let moves = |apps: &Apps, at: &BTreeSet<usize>, src: &(BodyId, Place)| {
+        at.iter()
+            .filter_map(|&i| apps.out.get(i))
+            .any(|a| a.once.contains(src))
+    };
+    let all: BTreeSet<usize> = of.iter().flatten().copied().collect();
+    for i in all {
+        let once = apps.out.get(i).map(|a| a.once.clone()).unwrap_or_default();
+        for src in once {
+            if of.iter().all(|at| moves(apps, at, &src)) {
+                continue;
+            }
+            if let Some(a) = apps.out.get_mut(i) {
+                if !a.once_unsure.contains(&src) {
+                    a.once_unsure.push(src);
+                }
+            }
+        }
+    }
+}
+
 /// True if the function value `f` is a closure that moves a value that can
 /// be linear into its environment (a `ByMove` capture of such a type).
-fn linear_closure(cx: &mut Cx<'_>, f: &FnVal) -> bool {
+pub(crate) fn linear_closure(cx: &mut Cx<'_>, f: &FnVal) -> bool {
     let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
         return false;
     };
@@ -1962,6 +2273,64 @@ fn linear_closure(cx: &mut Cx<'_>, f: &FnVal) -> bool {
             crate::factgen::alpha::capture_ty(p, cx.tys, *c, k)
                 .is_some_and(|t| crate::props::ir_maybe_linear(cx.tys, t))
         })
+}
+
+/// Takes the linear closures out of `fns`, the function values of a result
+/// (or of a place) of type `t`, that cannot be there.
+///
+/// [`with_results`] keeps the maker beside the values that its runs give
+/// back. The run used up the maker `f` of `let f = || { commit(t); || () }`,
+/// so the result of `|| f()` is not linear. The type tells the two apart: a
+/// run gives back a value with fewer levels of functions
+/// ([`super::apply::fn_depth`]). A closure that stays can own the maker
+/// (`|| { f(); () }`): then the maker stays too.
+fn drop_makers(cx: &mut Cx<'_>, fns: &mut BTreeSet<FnVal>, t: TyId) {
+    let most = super::apply::fn_depth(cx.tys, t, usize::MAX);
+    let mut makers = BTreeSet::new();
+    for f in fns.iter() {
+        if linear_closure(cx, f) && least_depth(cx, f) > most {
+            makers.insert(f.clone());
+        }
+    }
+    if !makers.is_empty() && !fns.difference(&makers).any(|f| can_hold_fns(cx, f)) {
+        fns.retain(|f| !makers.contains(f));
+    }
+}
+
+/// The smallest depth ([`super::apply::fn_depth`]) that the type of the
+/// closure `f` can have; 0 for another function value.
+fn least_depth(cx: &mut Cx<'_>, f: &FnVal) -> usize {
+    let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+        return 0;
+    };
+    let p = cx.p;
+    let ret = p
+        .closures
+        .get(c.index())
+        .and_then(|d| p.bodies.get(d.body.index()))
+        .and_then(|b| b.locals.get(b.ret.index()));
+    ret.map_or(0, |l| {
+        super::apply::fn_depth(cx.tys, l.ty, 0).saturating_add(1)
+    })
+}
+
+/// True if the environment of `f` can hold a function value. An item has no
+/// environment. The environment of a value of a caller is not known.
+fn can_hold_fns(cx: &mut Cx<'_>, f: &FnVal) -> bool {
+    let c = match f {
+        FnVal::Closure(c) | FnVal::Made(c) => *c,
+        FnVal::Item(..) => return false,
+        _ => return true,
+    };
+    let p = cx.p;
+    let Some(decl) = p.closures.get(c.index()) else {
+        return true;
+    };
+    (0..decl.captures.len()).any(|k| {
+        let k = u32::try_from(k).unwrap_or(u32::MAX);
+        crate::factgen::alpha::capture_ty(p, cx.tys, c, k)
+            .is_none_or(|t| super::apply::fn_depth(cx.tys, t, usize::MAX) > 0)
+    })
 }
 
 /// The places of the captures of the closure of `app` (`Sigma::captures`:
@@ -2008,6 +2377,8 @@ fn plain_env(cx: &mut Cx<'_>, app: &Applied) -> BTreeSet<PlaceId> {
 /// function values of the arguments (a weak update).
 ///
 /// A place that no local owns gets the values in its heap slot (stage F13).
+/// `results` has the values that runs of the arguments give back
+/// ([`arg_results`]): they can go there too.
 ///
 /// # Errors
 ///
@@ -2015,11 +2386,16 @@ fn plain_env(cx: &mut Cx<'_>, app: &Applied) -> BTreeSet<PlaceId> {
 fn store_fns(
     cx: &mut Cx<'_>,
     body: BodyId,
-    st: &mut State,
+    (before, st): (&State, &mut State),
     args: &[Operand],
+    results: &AbsVal,
     changed: &[PlaceId],
 ) -> Result<(), AlphaError> {
     let mut fns = BTreeSet::new();
+    let inner = args_inner(cx, body, st, args)?;
+    // The number of arguments that hold a function value.
+    let mut sources = 0_usize;
+    let mut many = false;
     // The places that the environments of the function values point into:
     // the stored value holds them (hole H2 of the review of the ABC preview:
     // `fs.push(mk())`).
@@ -2036,19 +2412,27 @@ fn store_fns(
                 }
                 if !is_ref_ty(cx.tys, t) {
                     let v = operand(cx, body, st, a)?.flat();
+                    sources = sources.saturating_add(usize::from(!v.fns.is_empty()));
+                    many |= v.many;
                     fns.extend(v.fns);
                     refs.extend(v.refs);
                 }
             }
         }
         if let Operand::Const(Const::Fn(f, t)) = a {
+            sources = sources.saturating_add(1);
             fns.insert(FnVal::Item(*f, t.clone()));
         }
     }
+    fns.extend(results.fns.iter().cloned());
+    refs.extend(results.refs.iter().copied());
     if fns.is_empty() {
         return Ok(());
     }
+    many |= sources > 1;
     for &q in changed {
+        // The call can store a value next to the ones that the place had.
+        let several = many || holds_fns(cx, before, q);
         match cx.roots.path_of(cx.facts, q) {
             Some((k, path)) => {
                 let holds =
@@ -2059,7 +2443,9 @@ fn store_fns(
                 if holds {
                     let mut v = AbsVal::none();
                     v.fns.clone_from(&fns);
+                    v.inner = inner.intersection(&fns).cloned().collect();
                     v.refs.clone_from(&refs);
+                    v.many = several;
                     st.add(k, &path, &Tree::leaf(v));
                 }
             }
@@ -2068,6 +2454,9 @@ fn store_fns(
             None if behind => {
                 st.store_fns_behind(q, fns.iter().cloned());
                 st.store_behind(q, refs.iter().copied());
+                if several {
+                    st.store_many_behind(q);
+                }
             }
             None => {}
         }
@@ -2100,6 +2489,8 @@ pub(crate) fn call(
     dest: &Place,
 ) -> Result<(), AlphaError> {
     let fns = args_linear(cx, body, st, args)?;
+    let before = st.clone();
+    let inner = args_inner(cx, body, st, args)?;
     let out = call_out(cx, body, block, st, f, targs, args, dest)?;
     // The nested slots of the node (plan stage R0z Z9c-C, part 2): the fact
     // generator makes their task nodes after the last run of the analysis.
@@ -2111,15 +2502,24 @@ pub(crate) fn call(
             st.store_behind(*q, refs.iter().copied());
         }
     }
-    apply_put_fns(cx, st, &out.put_fns);
+    apply_put_fns(cx, st, &out.put_fns, &out.summary, &inner);
     let mut changed: Vec<PlaceId> = out.muts.iter().map(|(q, _)| *q).collect();
+    let mut results = AbsVal::none();
+    if !changed.is_empty() {
+        let params = cx.p.fns.get(f.index()).map(|d| d.params.clone());
+        for i in 0..args.len() {
+            let params = params.as_deref().unwrap_or_default();
+            results.join(&arg_results(cx, (body, block), &before, params, args, i)?);
+        }
+    }
+    let fns = fns || results.linear;
     for (k, path) in can_get_linear_with(cx, &changed, fns) {
         st.add(k, &path, &Tree::leaf(AbsVal::of_type(true)));
     }
     apply_apps(cx, st, &out.apps, fns);
     note_multi_apps(cx, (body, block), &out.apps)?;
     changed.extend(out.apps.iter().flat_map(|a| a.muts.iter().map(|(q, _)| *q)));
-    store_fns(cx, body, st, args, &changed)?;
+    store_fns(cx, body, (&before, st), args, &results, &changed)?;
     bind_result(cx, body, st, args, dest, out.ret)?;
     st.find_tasks(&out.back_tasks);
     Ok(())
@@ -2596,6 +2996,11 @@ pub struct RunOf {
     /// The body reads a place that a result of the run points into
     /// (`Run::ret_read`, issue #156).
     pub ret_read: bool,
+    /// The run node discards the result (`Run::ret_dropped`).
+    pub ret_dropped: bool,
+    /// The result has a root of its own (`Role::Gret`), so the values of the
+    /// body show where it goes (`Run::ret_local`).
+    pub ret_rooted: bool,
     /// The places behind each position of the run (`Run::held_by_arg`,
     /// issue #157); `None` if they are not known.
     pub held_by_arg: Option<Vec<Vec<PlaceId>>>,
@@ -2739,6 +3144,16 @@ pub struct Applied {
     pub during_writes: Vec<PlaceId>,
     /// The places that the tasks of the callee read while it runs the value.
     pub during_reads: Vec<PlaceId>,
+    /// The places that the callee can change after it runs the value
+    /// (`Run::rest`): a task that the value starts can still run then.
+    pub rest_writes: Vec<PlaceId>,
+    /// The places that the callee can read after it runs the value.
+    pub rest_reads: Vec<PlaceId>,
+    /// `Run::rest_caught` of the callee.
+    pub rest_caught: bool,
+    /// The places that the callee changes while it holds a result of the
+    /// value (`Run::over`).
+    pub over: Vec<PlaceId>,
     /// The callee only gives the value to code of a caller (`Run::via_only`),
     /// and that code can run it more than once (stage R0e fix 3, H19): the
     /// worst way unless the run node knows the code (`transfer::via_twice`).
@@ -2795,6 +3210,15 @@ pub struct Applied {
     /// plan stage R0z O97B, part 2): the callee itself, or the run node
     /// through another app, applies the values that it can be.
     pub stand_in: bool,
+    /// The callee can return with no run of the value (`Run::maybe`, a run
+    /// as a task, or a value that it only gives to code of a caller): a
+    /// closure that owns a linear value and that the callee takes from a
+    /// place of the caller can go away with no run.
+    pub unsure: bool,
+    /// The sources in `once` that the closure moves on some paths only.
+    pub once_unsure: Vec<(BodyId, Place)>,
+    /// The sources in `once` that the closure runs more than once.
+    pub once_twice: Vec<(BodyId, Place)>,
     /// The operations of each effect that the value can perform to the
     /// handlers of the frame that runs it (a function item:
     /// [`crate::factgen::frames::item_row_ops`], plan stage R0z O97B,
@@ -3026,6 +3450,146 @@ fn rc_stored(cx: &mut Cx<'_>, st: &State, t: TyId) -> (BTreeSet<FnVal>, BTreeSet
     (fns, refs)
 }
 
+/// The function values that the value of operand `op` can be at one time
+/// ([`reach_fns`]), with no value that only another one of them owns
+/// ([`AbsVal::own_fns`]).
+///
+/// A run of the value runs one of them. The flag says if the operand can hold more than one of them at the same time
+/// ([`AbsVal::many`]).
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn own_fns(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    op: &Operand,
+) -> Result<(BTreeSet<FnVal>, bool), AlphaError> {
+    let v = operand(cx, body, st, op)?.flat();
+    // Only the references of a type with references lead to a value that the
+    // operand can be. The references of a function value are its environment:
+    // `|| run(&fs)` is not a closure of `fs`.
+    let mut levels = 2;
+    let mut rc = BTreeSet::new();
+    if let Operand::Copy(q) | Operand::Move(q) = op {
+        let t = place_ty(cx, body, q)?;
+        let holds = |cx: &Cx<'_>, t| ir_props(cx.tys, t).holds_refs || cx.tys.mentions_param(t);
+        if let Some(&Ty::Ref(x)) = cx.tys.try_get(t) {
+            if !holds(cx, x) {
+                levels = 1;
+                rc = rc_stored(cx, st, t).0;
+            }
+        }
+        if !holds(cx, t) {
+            let mut out: BTreeSet<FnVal> = v.own_fns().cloned().collect();
+            out.extend(rc_stored(cx, st, t).0);
+            return Ok((out, v.many));
+        }
+    }
+    let mut out = if levels == 1 {
+        let mut out = rc;
+        out.extend(v.refs.iter().flat_map(|&r| fns_at(cx, st, r)));
+        out
+    } else {
+        reach_fns(cx, body, st, op)?
+    };
+    if v.inner.is_empty() && v.refs.is_empty() {
+        return Ok((out, v.many));
+    }
+    // The values on the way: a value that one of them can be is not only in
+    // a closure.
+    let seen = reach_values(cx, body, st, op, levels)?;
+    let own: BTreeSet<FnVal> = seen.iter().flat_map(AbsVal::own_fns).cloned().collect();
+    let inner: BTreeSet<&FnVal> = seen
+        .iter()
+        .flat_map(|v| &v.inner)
+        .filter(|f| !own.contains(f))
+        .collect();
+    out.retain(|f| !inner.contains(f));
+    Ok((out, seen.iter().any(|v| v.many)))
+}
+
+/// The function values that only a closure of the arguments `args` owns
+/// ([`AbsVal::inner`]): a result or a changed place that gets the values of
+/// an argument does not get them as values of its own.
+fn args_inner(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    args: &[Operand],
+) -> Result<BTreeSet<FnVal>, AlphaError> {
+    let mut some = false;
+    for a in args {
+        some |= !operand(cx, body, st, a)?.flat().inner.is_empty();
+    }
+    let mut all = AbsVal::none();
+    if some {
+        for a in args {
+            for v in reach_values(cx, body, st, a, 2)? {
+                all.join(&v);
+            }
+        }
+    }
+    Ok(all.inner)
+}
+
+/// The value of operand `op`, and the values that its references lead to, as
+/// [`reach_fns`] visits them (`levels` levels).
+fn reach_values(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    op: &Operand,
+    levels: usize,
+) -> Result<Vec<AbsVal>, AlphaError> {
+    let mut seen = vec![operand(cx, body, st, op)?.flat()];
+    let mut level: Vec<PlaceId> = seen.iter().flat_map(|v| v.refs.iter().copied()).collect();
+    for _ in 0..levels {
+        let mut next = Vec::new();
+        for &r in &level {
+            if let Some(v) = local_at(cx, st, r) {
+                seen.push(v);
+            } else if many_at(cx, st, r) {
+                seen.push(AbsVal::several());
+            }
+            if let Ok(h) = held_at(cx.p, st, cx.facts, cx.roots, r, None) {
+                next.extend(h);
+            }
+        }
+        next.sort();
+        next.dedup();
+        level = next;
+    }
+    Ok(seen)
+}
+
+/// True if the value at fact place `at` can hold more than one function
+/// value at the same time ([`AbsVal::many`]).
+fn many_at(cx: &Cx<'_>, st: &State, at: PlaceId) -> bool {
+    local_at(cx, st, at).map_or_else(
+        || {
+            st.behind_many()
+                .iter()
+                .any(|&q| slot_overlaps(cx.facts, q, at))
+        },
+        |v| v.many,
+    )
+}
+
+/// The value at fact place `at`, if a local or the cell of a local has it.
+fn local_at(cx: &Cx<'_>, st: &State, at: PlaceId) -> Option<AbsVal> {
+    let root = cx.facts.places.get(at.index())?.root;
+    match cx.roots.role(root)? {
+        Role::Local(_) => {
+            let (k, path) = cx.roots.path_of(cx.facts, at)?;
+            Some(st.value(k, &path).flat())
+        }
+        Role::Cell(k) => Some(st.value(k, &[]).flat()),
+        _ => None,
+    }
+}
+
 /// The function values that a callee can run through the value of operand
 /// `op` of body `body` in state `st`: the values that it is, and the values
 /// behind its references (two levels).
@@ -3129,11 +3693,19 @@ struct Apps {
     /// The last summary of each value that the node applies.
     seen: std::collections::HashMap<FnVal, usize>,
     /// Each value that the node applies, with `None` for a value of the
-    /// callee (`Given::Args`) and the places of a run (`Given::Opaque`).
-    modes: BTreeSet<(FnVal, Option<Vec<PlaceId>>)>,
+    /// callee (`Given::Args`) and the places of a run (`Given::Opaque`), and
+    /// the lane of the run ([`Self::lane`]).
+    modes: BTreeSet<(FnVal, Option<Vec<PlaceId>>, Option<usize>)>,
+    /// The lane of the run that [`apply_runs`] applies now: the index of the
+    /// entry of the part `runs` of the callee, if the callee runs that value
+    /// as a task or while a task runs, else none. A value that two lanes
+    /// reach (`fn bg(f, g) { scope { s => s.spawn(f); g() } }`,
+    /// `bg(|| h(), || h())`) applies one time for each lane: its two runs can
+    /// be at the same time (W0405).
+    lane: Option<usize>,
     /// The app of each value that a run gives places (`Given::Opaque`), by
     /// the value and the places (stage ALIASRUN, `Run::by_arg`).
-    at_places: std::collections::HashMap<(FnVal, Vec<PlaceId>), usize>,
+    at_places: std::collections::HashMap<(FnVal, Vec<PlaceId>, Option<usize>), usize>,
     /// Each value that the node asks to apply, in order, also a value that
     /// it applied before (a value applies one time, so `seen` does not show
     /// a second run of it). [`apply_runs`] finds a value that two runs reach
@@ -3195,6 +3767,104 @@ struct Reach {
 }
 
 impl Apps {
+    /// The apps of a run: the new ones `out`, and the ones of the values
+    /// `asked` ([`Self::reached`]) and of each value that they run. A value
+    /// that the node applied before has no new app.
+    fn runs_of(&self, out: &Range<usize>, asked: &Range<usize>) -> BTreeSet<usize> {
+        let mut apps: BTreeSet<usize> = out.clone().collect();
+        let mut done = BTreeSet::new();
+        let mut work: Vec<&FnVal> = self
+            .reached
+            .get(asked.clone())
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        while let Some(v) = work.pop() {
+            if done.insert(v) {
+                apps.extend(self.seen.get(v));
+                work.extend(self.inner.get(v).into_iter().flatten());
+            }
+        }
+        apps
+    }
+
+    /// Adds the places that the callee accesses after a run (`Run::rest`)
+    /// to the app of value `g` and to the apps of the values that it runs.
+    fn add_rest(&mut self, g: &FnVal, (writes, reads): (&[PlaceId], &[PlaceId]), caught: bool) {
+        if writes.is_empty() && reads.is_empty() && !caught {
+            return;
+        }
+        let mut done: BTreeSet<FnVal> = BTreeSet::new();
+        let mut work = vec![g.clone()];
+        while let Some(v) = work.pop() {
+            if !done.insert(v.clone()) {
+                continue;
+            }
+            if let Some(a) = self.seen.get(&v).and_then(|&k| self.out.get_mut(k)) {
+                a.rest_caught |= caught;
+                for (have, more) in [(&mut a.rest_writes, writes), (&mut a.rest_reads, reads)] {
+                    have.extend(more.iter().copied());
+                    have.sort();
+                    have.dedup();
+                }
+            }
+            work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
+    /// Code keeps references into the places `kept` across each run of value
+    /// `g` (`Run::kept`): the apps of `g` and of the values that it runs get
+    /// them.
+    fn add_kept(&mut self, g: &FnVal, kept: &[PlaceId]) {
+        if kept.is_empty() {
+            return;
+        }
+        let mut done: BTreeSet<FnVal> = BTreeSet::new();
+        let mut work = vec![g.clone()];
+        while let Some(v) = work.pop() {
+            if !done.insert(v.clone()) {
+                continue;
+            }
+            if let Some(a) = self.seen.get(&v).and_then(|&k| self.out.get_mut(k)) {
+                let have = match a.run.as_mut() {
+                    Some(x) => &mut x.kept,
+                    None => &mut a.sigma.kept,
+                };
+                have.extend(kept.iter().copied());
+                have.sort();
+                have.dedup();
+            }
+            work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
+    /// The callee changes the places `over` while it holds a result of value
+    /// `g` (`Run::over`).
+    ///
+    /// The app of `g` gets them: its result holds what the values that it
+    /// runs give back. The code of a caller that `g` runs gets them too: the
+    /// caller that gives that value knows its result.
+    fn add_over(&mut self, g: &FnVal, over: &[PlaceId]) {
+        if over.is_empty() {
+            return;
+        }
+        let mut done: BTreeSet<FnVal> = BTreeSet::new();
+        let mut work = vec![g.clone()];
+        while let Some(v) = work.pop() {
+            if !done.insert(v.clone()) {
+                continue;
+            }
+            if let Some(a) = self.seen.get(&v).and_then(|&k| self.out.get_mut(k)) {
+                if v == *g || a.run.is_some() {
+                    a.over.extend(over.iter().copied());
+                    a.over.sort();
+                    a.over.dedup();
+                }
+            }
+            work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
     /// Clears the memo of the walk if `v` is a value that a walk went
     /// through: its values (`inner`) or its app (`seen`) change now.
     fn touch(&mut self, v: &FnVal) {
@@ -3387,8 +4057,13 @@ pub fn value_out_ty(
     note_back(cx, (body, block), st)?;
     let mut apps = Apps::default();
     let mut ret: Option<Tree> = None;
+    // The values that a run of the callee value can run: a value that one of
+    // them owns runs in it, not in place of it.
+    let own = callee_val.own_fns().count() + usize::from(callee_val.fns.is_empty());
+    let mut starts = Vec::new();
     for fv in &fns {
         let start = apps.out.len();
+        let asked = apps.reached.len();
         apply_value(
             cx,
             Run0 {
@@ -3407,9 +4082,16 @@ pub fn value_out_ty(
         )?;
         // More than one value can run here: each one runs on some paths
         // only (stage R0zrm P101, a weak update of part `rebinds`).
-        if fns.len() > 1 {
+        if own > 1 {
+            if !callee_val.inner.contains(fv) {
+                starts.push((start..apps.out.len(), asked..apps.reached.len()));
+            }
             for a in apps.out.iter_mut().skip(start) {
                 a.alt = true;
+                // The body runs a value of the interface on some paths only.
+                if let Some(x) = a.run.as_mut() {
+                    x.maybe = true;
+                }
             }
         }
         if let Some(r) = apps.out.get(start).and_then(|a| a.ret.clone()) {
@@ -3419,6 +4101,7 @@ pub fn value_out_ty(
             });
         }
     }
+    once_of_each(&mut apps, &starts);
     // A linear value that the analysis does not follow (a closure out of a
     // field of a linear value): a run of it consumes it (plan stage F19,
     // corpus 120).
@@ -4483,6 +5166,29 @@ fn ret_fns(
     rets_fns(cx, r, &sum.ret.fns, given, capture)
 }
 
+/// True if the function values `rets` of a summary, for the arguments
+/// `given`, can be more than one value at the same time
+/// ([`AbsVal::many`]): the body has more than one there (`many`), or it can
+/// have the values of two sources (`[f, g]`), or an argument has more than
+/// one (`id(v)`).
+fn rets_many(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    (rets, many): (&[super::summary::RetFn], bool),
+    given: Given<'_>,
+) -> Result<bool, AlphaError> {
+    if many || rets.len() > 1 {
+        return Ok(true);
+    }
+    let (Given::Args(args), Some(super::summary::RetFn::Param(i))) = (given, rets.first()) else {
+        return Ok(false);
+    };
+    match args.get(*i as usize) {
+        Some(a) => Ok(reach_values(cx, r.body, r.st, a, 2)?.iter().any(|v| v.many)),
+        None => Ok(false),
+    }
+}
+
 /// The function values `rets` of a summary in the terms of run node `r`
 /// ([`ret_fns`]): the values of the result, or the values that the body
 /// puts into a place of the caller (part `put_fns`, stage F13), with the
@@ -4600,15 +5306,54 @@ type PutValues = (
     Vec<(PlaceId, BTreeSet<FnVal>)>,
 );
 
+/// True if the place `q` can have a function value.
+fn holds_fns(cx: &Cx<'_>, st: &State, q: PlaceId) -> bool {
+    match cx.roots.path_of(cx.facts, q) {
+        Some((k, path)) => !st.value(k, &path).flat().fns.is_empty(),
+        None => st.behind_fns().get(&q).is_some_and(|fs| !fs.is_empty()),
+    }
+}
+
+/// The place `q` can hold more than one function value at the same time
+/// ([`AbsVal::many`]).
+fn store_many(cx: &Cx<'_>, st: &mut State, q: PlaceId) {
+    match cx.roots.path_of(cx.facts, q) {
+        Some((k, path)) => st.add(k, &path, &Tree::leaf(AbsVal::several())),
+        None => {
+            st.store_many_behind(q);
+        }
+    }
+}
+
 /// Each place `q` of `put_fns` gets its function values: a weak update of
 /// the move path of a local, or of the heap slot of a place that no local
 /// owns (stage F13).
-fn apply_put_fns(cx: &Cx<'_>, st: &mut State, put_fns: &[(PlaceId, BTreeSet<FnVal>)]) {
+///
+/// `sum` is the summary of the callee: a place that has a value already, or
+/// that gets the values of two sources, can hold more than one
+/// ([`AbsVal::many`]).
+///
+/// The values of `inner` are only in a closure ([`AbsVal::inner`]). A
+/// closure that owns a linear value makes the place linear.
+fn apply_put_fns(
+    cx: &mut Cx<'_>,
+    st: &mut State,
+    put_fns: &[(PlaceId, BTreeSet<FnVal>)],
+    sum: &super::summary::Summary,
+    inner: &BTreeSet<FnVal>,
+) {
+    let many = sum.put_many || sum.put_fns.iter().any(|(_, rets)| rets.len() > 1);
     for (q, fns) in put_fns {
+        if many || holds_fns(cx, st, *q) {
+            store_many(cx, st, *q);
+        }
         match cx.roots.path_of(cx.facts, *q) {
             Some((k, path)) => {
                 let mut v = AbsVal::none();
                 v.fns.clone_from(fns);
+                v.inner = inner.intersection(fns).cloned().collect();
+                v.linear = fns.iter().any(|f| linear_closure(cx, f));
+                v.empty = !v.linear;
                 st.add(k, &path, &Tree::leaf(v));
             }
             None => {
@@ -4623,13 +5368,21 @@ fn apply_put_fns(cx: &Cx<'_>, st: &mut State, put_fns: &[(PlaceId, BTreeSet<FnVa
 /// can hold a function value. A type that mentions a type parameter can
 /// hold one too: a caller can give a function type for the parameter
 /// (issue #139: `fn pick<T>(f: fn() -> T) -> T { f() }`).
+///
+/// The result is linear if it owns a closure that owns a linear value
+/// (`|| f` with `let f = || t`).
 fn with_fns(
-    cx: &Cx<'_>,
+    cx: &mut Cx<'_>,
     mut t: Tree,
     ret_ty: TyId,
-    (fns, refs): (BTreeSet<FnVal>, BTreeSet<PlaceId>),
+    (mut fns, refs): (BTreeSet<FnVal>, BTreeSet<PlaceId>),
 ) -> Tree {
     if crate::props::ir_has_fns(cx.tys, ret_ty) || cx.tys.mentions_param(ret_ty) {
+        drop_makers(cx, &mut fns, ret_ty);
+        if super::apply::owns_fns(cx.tys, ret_ty) && fns.iter().any(|f| linear_closure(cx, f)) {
+            t.top.linear = true;
+            t.top.empty = false;
+        }
         t.top.fns.extend(fns);
         t.top.refs.extend(refs);
     }
@@ -4641,6 +5394,26 @@ fn with_fns(
 fn has_closure(fns: &BTreeSet<FnVal>) -> bool {
     fns.iter()
         .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_)))
+}
+
+/// True if the references of a value with the function values `fns` can be
+/// the environment of one of them: a closure of the program, or a value that
+/// the node does not know (the result of a run of `|| fs` with
+/// `fs: Vec<fn()>`). The environment of a value of a caller is the place of
+/// the caller.
+fn has_env(fns: &BTreeSet<FnVal>) -> bool {
+    has_closure(fns) || has_unknown(fns)
+}
+
+/// True if the function values `fns` hold a value that the node does not
+/// know, or the result of a run of a value of the interface.
+fn has_unknown(fns: &BTreeSet<FnVal>) -> bool {
+    fns.iter().any(|f| {
+        matches!(
+            f,
+            FnVal::Unknown | FnVal::ParamResult(_) | FnVal::CaptureResult(_)
+        )
+    })
 }
 
 /// The places that the environments of the closures that operand `op`
@@ -4681,10 +5454,10 @@ pub fn reach_refs(
         let mut next = Vec::new();
         for &r in &level {
             let held = held_at(cx.p, st, cx.facts, cx.roots, r, None).unwrap_or_default();
-            if has_closure(&fns_of_role(cx, st, r)) {
+            if has_env(&fns_of_role(cx, st, r)) {
                 out.extend(held.iter().copied());
             } else if cx.roots.path_of(cx.facts, r).is_none()
-                && has_closure(&stored_fns_at(cx.facts, st, r))
+                && has_env(&stored_fns_at(cx.facts, st, r))
             {
                 // A closure in a heap slot: the references that its store
                 // put there (stage F13).
@@ -4852,6 +5625,14 @@ const ONCE_TWICE: &str = "a `once` closure is called twice";
 /// The note of W0502 of rule E of plan stage R0z.
 const ONCE_NOTE: &str = "the closure moves a captured value, so it can run only once";
 
+/// Notes W0502 at `at`: a `once` closure can run two times.
+pub fn note_once_twice(at: weft_ir::Span) {
+    super::clause::note_error(
+        crate::factgen::checks::error_at(weft_syntax::diag::Code::W0502, at, ONCE_TWICE)
+            .note(ONCE_NOTE),
+    );
+}
+
 /// Rule E of plan stage R0z (Z1), at the pending note of
 /// [`NESTED_TASK_RUN`] of run node `r` (a value of a callee runs the values
 /// `fns` as a task, and it can run them more than once): W0502 at the node
@@ -4864,14 +5645,7 @@ fn nested_once(cx: &Cx<'_>, r: Run0<'_>, fns: &BTreeSet<FnVal>) {
         match f {
             FnVal::Closure(_) | FnVal::Made(_) if once_value(cx.p, f) => {
                 if let Some(at) = at {
-                    super::clause::note_error(
-                        crate::factgen::checks::error_at(
-                            weft_syntax::diag::Code::W0502,
-                            at,
-                            ONCE_TWICE,
-                        )
-                        .note(ONCE_NOTE),
-                    );
+                    note_once_twice(at);
                 }
             }
             FnVal::Param(i) if alpha::unit_closure(cx.p, r.body).is_none() => {
@@ -5274,6 +6048,89 @@ fn via_seeds(
     Ok(())
 }
 
+/// What code of the caller keeps while it runs a value that a callee gives it
+/// (`Run::via`), added to the apps of the value.
+///
+/// The callee does not know what the code keeps: `fn via(h, g) { h(H { g: g
+/// }) }` with `via(|y| { let r = &v[0]; let x = y.g; x(); r.n }, || v.push(1))`.
+/// The run node knows both values: `Run::kept` and `Run::over` of the code
+/// for the argument, with the places of its app, are the places that the
+/// value must not change or give back. A closure whose parameter has the
+/// value as its seed ([`via_seeds`]) checks the places of its captures itself
+/// (W0301).
+///
+/// # Errors
+///
+/// The errors of `of` and of σ.
+fn via_kept(
+    cx: &mut Cx<'_>,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+    apps: &mut Apps,
+) -> Result<(), AlphaError> {
+    use super::summary::{IPlace, IRoot};
+    let captured = |x: &IPlace| {
+        matches!(
+            x.root,
+            IRoot::Capture(_)
+                | IRoot::CaptureCell(_)
+                | IRoot::CaptureHeld(_)
+                | IRoot::CaptureDeep(_)
+        )
+    };
+    for run in runs.iter().filter(|x| !x.via.is_empty()) {
+        let Some((vals, _, _)) = of(cx, run)? else {
+            continue;
+        };
+        for v in &run.via {
+            let Some(code) = runs
+                .iter()
+                .find(|x| (x.param, x.capture, x.result) == (v.value, v.capture, false))
+            else {
+                continue;
+            };
+            let Some((codes, _, _)) = of(cx, code)? else {
+                continue;
+            };
+            for f in &codes {
+                let Some(app) = apps.seen.get(f).and_then(|&k| apps.out.get(k)) else {
+                    continue;
+                };
+                let seeded = matches!(f, FnVal::Closure(c)
+                    if cx.hx.seed_ok.1.contains(c) && fn_param(cx, *c, v.arg))
+                    && vals.iter().all(|g| seed_fn(cx, g));
+                let of_arg = || {
+                    app.summary
+                        .runs
+                        .iter()
+                        .filter(|r| (r.param, r.capture, r.result) == (v.arg, false, false))
+                };
+                let kept: Vec<IPlace> = of_arg()
+                    .flat_map(|r| &r.kept)
+                    .filter(|x| !(seeded && captured(x)))
+                    .cloned()
+                    .collect();
+                let over: Vec<IPlace> = of_arg()
+                    .flat_map(|r| &r.over)
+                    .filter(|x| !(seeded && captured(x)))
+                    .cloned()
+                    .collect();
+                if kept.is_empty() && over.is_empty() {
+                    continue;
+                }
+                let sigma = app.sigma.clone();
+                let kept = all_iplaces(cx, &sigma, &kept)?;
+                let over = all_iplaces(cx, &sigma, &over)?;
+                for g in &vals {
+                    apps.add_kept(g, &kept);
+                    apps.add_over(g, &over);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// True if a value that a callee only gives to code of a caller (`run`,
 /// `Run::via_only`) can run more than once there (stage R0e fix 3, H19).
 ///
@@ -5356,6 +6213,48 @@ fn via_total(
         total = total.saturating_add(most);
     }
     Ok(total)
+}
+
+/// True if code of a caller that gets the value of `run` as plain code
+/// ([`via_plain`]) runs it on each path: the callee runs that code on each
+/// path, and each value of the code runs the argument on each path.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn via_sure(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+) -> Result<bool, AlphaError> {
+    let sure = |x: &super::summary::Run| !x.maybe && !x.task && !x.via_only;
+    for v in &run.via {
+        let code = runs.iter().find(|x| {
+            (x.param, x.capture, x.result) == (v.value, v.capture, false) && sure(x) && !x.many
+        });
+        let Some(code) = code else { continue };
+        let Some((fns, _, _)) = of(cx, code)? else {
+            continue;
+        };
+        let arg = v.arg;
+        let runs_it = |cx: &Cx<'_>, f: &FnVal| {
+            let sum = match f {
+                FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                FnVal::Item(g, _) => cx.sums.get(*g).ok(),
+                _ => None,
+            };
+            sum.is_some_and(|s| {
+                s.runs
+                    .iter()
+                    .any(|r| !r.capture && !r.result && r.param == arg && sure(r))
+            })
+        };
+        if !fns.is_empty() && fns.iter().all(|f| runs_it(cx, f)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The entries of `Run::via` of the body for a value `fns` of a parameter
@@ -6720,6 +7619,14 @@ fn apply_runs(
             open.insert(key);
             continue;
         };
+        // The values of `fns` that a run runs in place of each other: not a
+        // value that only another one of them owns.
+        let (values, holds_many): (BTreeSet<FnVal>, bool) = if run.result {
+            (fns.clone(), false)
+        } else {
+            let (own, many) = own_fns(cx, src_body, r.st, &src)?;
+            (fns.intersection(&own).cloned().collect(), many)
+        };
         if depth == 0 && !run.capture {
             once_to_nested(cx, r, run.param, &fns);
         }
@@ -6916,6 +7823,10 @@ fn apply_runs(
         let during = via_during.as_ref().unwrap_or(&run.during);
         let during_writes = all_iplaces(cx, sigma, &during.writes)?;
         let during_reads = all_iplaces(cx, sigma, &during.reads)?;
+        // The places that the callee accesses after the run (`Run::rest`).
+        let rest_writes = all_iplaces(cx, sigma, &run.rest.writes)?;
+        let rest_reads = all_iplaces(cx, sigma, &run.rest.reads)?;
+        let over = all_iplaces(cx, sigma, &run.over)?;
         // A value that the callee only gives to code of a caller that the
         // run node knows runs as that code runs it: two tasks at one time if
         // a value of the code runs the argument so (stage R0f).
@@ -6964,6 +7875,13 @@ fn apply_runs(
             .chain(&sigma.env)
             .copied()
             .collect();
+        // A run in a task, or while a task runs, has a lane of its own. The
+        // runs inside a value stay in the lane of the value.
+        let outer_lane = apps.lane;
+        if outer_lane.is_none() && (task || !during_writes.is_empty() || !during_reads.is_empty()) {
+            apps.lane = Some(index);
+        }
+        let mut starts = Vec::new();
         for g in &fns {
             // A foreign function, or code of a caller that gets the value
             // (`Run::via_only`), that runs a value on another thread: the
@@ -6982,7 +7900,10 @@ fn apply_runs(
                 return Err(AlphaError::Later(TASK_RUN));
             }
             let start = apps.out.len();
-            let fresh = !apps.modes.contains(&(g.clone(), Some(places.clone())));
+            let fresh = !apps
+                .modes
+                .contains(&(g.clone(), Some(places.clone()), apps.lane));
+            let asked = apps.reached.len();
             let outer = OuterMany::enter(run_many);
             // The entry of the callee for the nested slots of depth 1 (plan
             // stage R0z Z9c-C, part 2).
@@ -7035,15 +7956,19 @@ fn apply_runs(
             apps.nest = saved;
             drop(outer);
             applied?;
+            if fresh && values.contains(g) {
+                starts.push((start..apps.out.len(), asked..apps.reached.len()));
+            }
             // The positions of the run go to the app of `g` itself (stage
             // ALIASRUN). An app that is not fresh is the app of an earlier
             // run with the same places: it gets the join of both.
             let own = if fresh && apps.out.len() > start {
-                apps.at_places.insert((g.clone(), places.clone()), start);
+                apps.at_places
+                    .insert((g.clone(), places.clone(), apps.lane), start);
                 Some((start, true))
             } else {
                 apps.at_places
-                    .get(&(g.clone(), places.clone()))
+                    .get(&(g.clone(), places.clone(), apps.lane))
                     .map(|&k| (k, false))
             };
             if let Some(a) = own.and_then(|(k, _)| apps.out.get_mut(k)) {
@@ -7104,6 +8029,28 @@ fn apply_runs(
                     }
                 }
             }
+            // A closure that discards the result of `g` (`|| { f(); }`).
+            if let Some((k, first)) = own {
+                if let Some(x) = apps.out.get_mut(k).and_then(|a| a.run.as_mut()) {
+                    x.ret_dropped = run.ret_dropped && (first || x.ret_dropped);
+                }
+            }
+            // What `g` gives back to the callee (`Sigma::gives`).
+            let gives = own.filter(|_| !run.ret_dropped);
+            if let Some(a) = gives.and_then(|(k, _)| apps.out.get(k)) {
+                let (sum, sg) = (a.summary.clone(), a.sigma.clone());
+                let mut at = super::apply::ret_places(cx, &sum, &sg)?;
+                at.extend(sg.result);
+                let behind = super::apply::held_closure(cx, r.st, &at);
+                for (at, held) in [(at, false), (behind, true)] {
+                    back.gives.extend(at.into_iter().map(|place| Give {
+                        place,
+                        ty: sg.ret_ty,
+                        held,
+                        local: run.ret_local,
+                    }));
+                }
+            }
             // The callee changes a place that a result of the run points
             // into (issue #156): the places that `g` gives back. A value
             // that is code of a caller passes the change up to its own run.
@@ -7151,11 +8098,16 @@ fn apply_runs(
             }
             // The run has more than one value: each one runs on some paths
             // only (stage R0zrm P101).
-            let alt = fns.len() > 1;
+            let alt = values.len() > 1;
             for (k, a) in apps.out.iter_mut().enumerate().skip(start) {
                 a.kind = super::apply::RunKind::Run;
                 a.late = true;
                 a.alt |= alt;
+                // A value of the interface that is one of several values does
+                // not run on each path (`let q = if b { g } else { h }; q()`).
+                if let (true, Some(x)) = (alt, a.run.as_mut()) {
+                    x.maybe = true;
+                }
                 // The effects that the callee serves around the run (plan
                 // stage R0z O97B, part 1). A value that runs as a task, that
                 // the callee gives to code of a caller, or that runs in a
@@ -7175,6 +8127,7 @@ fn apply_runs(
                     }
                 }
                 a.then |= run.then;
+                a.rest_caught |= run.rest_caught;
                 a.via_twice |= twice_via;
                 for &t in &maker_tasks {
                     if !a.maker_tasks.contains(&t) {
@@ -7184,6 +8137,8 @@ fn apply_runs(
                 for (have, more) in [
                     (&mut a.during_writes, &during_writes),
                     (&mut a.during_reads, &during_reads),
+                    (&mut a.rest_writes, &rest_writes),
+                    (&mut a.rest_reads, &rest_reads),
                 ] {
                     have.extend(more.iter().copied());
                     have.sort();
@@ -7279,6 +8234,39 @@ fn apply_runs(
                     }
                 }
             }
+            // A value that the node applied before: its apps and the apps of
+            // the values that it runs get the places after this run too.
+            if !fresh {
+                apps.add_rest(g, (&rest_writes, &rest_reads), run.rest_caught);
+            }
+            apps.add_over(g, &over);
+            // One run takes one closure out of a value that holds several
+            // (`sure(&[f, g])`): the other ones stay in it with no run. A
+            // function value itself is one of them only (`call(q)`).
+            let several = (alt || holds_many) && !run.capture && {
+                match &src {
+                    Operand::Const(_) => false,
+                    Operand::Copy(q) | Operand::Move(q) => {
+                        let t = place_ty(cx, src_body, q)?;
+                        super::apply::several_fns(cx.tys, t)
+                    }
+                }
+            };
+            let unsure = several
+                || if plain_via {
+                    !via_sure(cx, run, runs, of)?
+                } else {
+                    run.maybe || run.via_only || task
+                };
+            if fresh {
+                for a in apps.out.iter_mut().skip(start) {
+                    a.unsure |= unsure;
+                }
+            } else if !unsure {
+                if let Some(a) = apps.seen.get(g).and_then(|&k| apps.out.get_mut(k)) {
+                    a.unsure = false;
+                }
+            }
             // A capture that holds a `once` value moves at the run of the
             // closure (`Applied::once`); a value of a parameter moves here.
             // A closure that a callee made holds the values of its captures
@@ -7340,6 +8328,8 @@ fn apply_runs(
                 }
             }
         }
+        apps.lane = outer_lane;
+        once_of_each(apps, &starts);
         direct.entry(key).or_default().extend(fns.iter().cloned());
         ranges
             .entry(key)
@@ -7515,6 +8505,7 @@ fn apply_runs(
             }
         }
     }
+    via_kept(cx, runs, of, apps)?;
     Ok(back)
 }
 
@@ -7524,13 +8515,17 @@ fn apply_runs(
 /// into), and the wildcard place of each `rc` group that a parameter type
 /// reaches. A function value of a caller can point into each of them (the
 /// four summary-oracle rows of stage F12-fix3, and FO-A3b of the review of
-/// stage F13: `let g = h.f; g()` reads `Hook.data[]`).
+/// stage F13: `let g = h.f; g()` reads `Hook.data[]`). A handled body, a scope
+/// body or a closure gets no places of the bodies that make it: a task of the
+/// body would conflict with them where the value reads none of them. The
+/// callers check these reads (`Run::during`, `Run::rest`).
 ///
 /// # Errors
 ///
 /// The errors of α.
 fn caller_reads(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>, AlphaError> {
-    let mut out = super::unknown::param_places(cx, body)?;
+    let mut out = Vec::new();
+    super::unknown::own_param_places(cx, body, &mut out)?;
     let tys: Vec<TyId> =
         cx.p.bodies
             .get(body.index())
@@ -7554,17 +8549,88 @@ fn caller_reads(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>, AlphaErro
 
 /// Gives the app `first` the places of `back` (the result of
 /// [`apply_runs`]): the places that the values of its runs give back, where
-/// its body reads or changes the result (issue #156).
+/// its body reads or changes the result (issue #156), and where its body
+/// gives the result back or puts it into a place of the run node.
 fn ret_changed_into(
+    cx: &mut Cx<'_>,
     apps: &mut Apps,
     first: usize,
     back: Result<RetBack, AlphaError>,
+    whole: &[(u32, Key)],
 ) -> Result<(), AlphaError> {
     let back = back?;
     if let Some(a) = apps.out.get_mut(first) {
         back.into_sigma(&mut a.sigma);
+        if let Some(ret) = a.ret.as_mut() {
+            super::apply::add_gives(cx, &a.summary, &a.sigma, ret);
+        }
+        if a.sigma.gives.is_empty() {
+            return Ok(());
+        }
+        let stores = super::apply::stores(cx, &a.summary, &a.sigma, &a.muts)?;
+        a.stores.extend(stores);
+        let more = put_gives(cx, &a.summary, &a.sigma, whole)?;
+        for (key, refs) in more.rebinds {
+            for (k, v) in &mut a.rebinds {
+                if *k == key {
+                    v.top.refs.extend(refs.iter().copied());
+                }
+            }
+        }
+        a.stores.extend(more.stores);
     }
     Ok(())
+}
+
+/// The results of the values that a callee runs, where it puts them into
+/// places of the run node ([`put_gives`]).
+#[derive(Default)]
+struct PutGives {
+    /// The whole locals that get them as a new value.
+    rebinds: Vec<(Key, Vec<PlaceId>)>,
+    /// The other places that get them.
+    stores: Vec<(PlaceId, Vec<PlaceId>)>,
+}
+
+/// The results of the values that the callee runs (`Sigma::gives`) at the
+/// places where the callee puts a place of a caller (part `puts`):
+/// `|| { y = f() }` puts what `f` gives back into `y`. `whole` has the
+/// captures that get a new value as a whole.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn put_gives(
+    cx: &mut Cx<'_>,
+    sum: &super::summary::Summary,
+    sigma: &super::apply::Sigma,
+    whole: &[(u32, Key)],
+) -> Result<PutGives, AlphaError> {
+    use super::summary::IRoot;
+    let mut out = PutGives::default();
+    if sigma.gives.is_empty() {
+        return Ok(out);
+    }
+    let more = super::apply::with_gives(cx, sigma, None, false);
+    for (into, refs) in &sum.puts {
+        if !super::apply::from_caller(refs) {
+            continue;
+        }
+        let key = match into.root {
+            IRoot::Capture(k) if into.steps.is_empty() => {
+                whole.iter().find(|(j, _)| *j == k).map(|(_, key)| *key)
+            }
+            _ => None,
+        };
+        if let Some(key) = key {
+            out.rebinds.push((key, more.clone()));
+            continue;
+        }
+        for q in super::apply::iplaces(cx, sigma, into)? {
+            out.stores.push((q, more.clone()));
+        }
+    }
+    Ok(out)
 }
 
 /// The result of [`apply_runs`] (issue #156): the places that the values of
@@ -7580,6 +8646,8 @@ struct RetBack {
     read: Vec<PlaceId>,
     /// The parameters whose given places the body reads.
     read_pos: Vec<u32>,
+    /// The places that the values of the runs give back (`Sigma::gives`).
+    gives: BTreeSet<Give>,
 }
 
 impl RetBack {
@@ -7597,6 +8665,7 @@ impl RetBack {
 
     /// Joins the places into σ `s`.
     fn into_sigma(self, s: &mut super::apply::Sigma) {
+        s.gives = self.gives.into_iter().collect();
         for (have, more) in [
             (&mut s.ret_changed, self.changed),
             (&mut s.ret_read, self.read),
@@ -7698,6 +8767,33 @@ pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)
     }
 }
 
+/// True if the call of block `block` of body `body` discards its result (an
+/// expression statement).
+fn discards(p: &weft_ir::Program, body: BodyId, block: weft_ir::BlockId) -> bool {
+    let Some(b) = p.body(body) else {
+        return false;
+    };
+    let Some(TermKind::Call { dest, .. }) = b.blocks.get(block.index()).map(|x| &x.term.kind)
+    else {
+        return false;
+    };
+    dest.proj.is_empty()
+        && b.local(dest.local)
+            .is_some_and(|d| d.kind == weft_ir::LocalKind::Temp(weft_ir::TempKind::Discarded))
+}
+
+/// The place of a result of type `t` of a run of value `fv` with key `g`, in
+/// the facts of body `body` ([`Role::Gret`]).
+fn result_place(cx: &mut Cx<'_>, body: BodyId, fv: &FnVal, g: (u32, bool), t: TyId) -> PlaceId {
+    let name = match fv {
+        FnVal::Param(i) => format!("a result of `{}`", param_name(cx.p, body, *i)),
+        _ => "a result of a capture".to_string(),
+    };
+    let generic = !ir_props(cx.tys, t).holds_refs;
+    let root = cx.roots.gret(cx.facts, g, &name, (generic, t));
+    cx.facts.wildcard(root)
+}
+
 /// [`apply_value`] with no seal of the apps (plan stage R0z O97B).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_value_at(
@@ -7727,7 +8823,7 @@ fn apply_value_at(
     if let Some(Some(kids)) = apps.kids.get_mut(depth) {
         kids.insert(fv.clone());
     }
-    if !apps.modes.insert((fv.clone(), given.places())) {
+    if !apps.modes.insert((fv.clone(), given.places(), apps.lane)) {
         return Ok(());
     }
     let at = apps.out.len();
@@ -7754,7 +8850,7 @@ fn apply_value_at(
             };
             let fn_ret = ret_ty.or(fn_ret).unwrap_or_else(|| cx.tys.unit());
             let pairs: Vec<(TyId, TyId)> = params.iter().map(|&t| (t, t)).collect();
-            let (summary, sigma) = match given {
+            let (summary, mut sigma) = match given {
                 Given::Args(_) => {
                     let mut summary =
                         super::unknown::code_of_caller(cx.tys, &params, fn_ret, row.as_deref());
@@ -7826,6 +8922,15 @@ fn apply_value_at(
                 }
                 Given::Opaque(..) => Vec::new(),
             };
+            sigma.ret_ty = ret_ty;
+            // A callee runs the value and can give the result back
+            // (`call0(f)`). A value of a type parameter has no other place
+            // there.
+            if ret_ty.is_none() {
+                if let Some(g) = gret_key(cx.tys, fv, fn_ret) {
+                    sigma.result = Some(result_place(cx, r.body, fv, g, fn_ret));
+                }
+            }
             let mut ret = match ret_ty {
                 Some(t) => {
                     let mut v = super::apply::ret_value(cx, &summary, &sigma, t)?;
@@ -7841,20 +8946,15 @@ fn apply_value_at(
                     // fact generator finds where the body holds it across
                     // code of a caller (`factgen::gret`).
                     if let (Some(g), true) = (gret_key(cx.tys, fv, t), depth == 0) {
-                        let name = match fv {
-                            FnVal::Param(i) => {
-                                format!("a result of `{}`", param_name(p, r.body, *i))
-                            }
-                            _ => "a result of a capture".to_string(),
-                        };
-                        let generic = !refs;
-                        let root = cx.roots.gret(cx.facts, g, &name, (generic, t));
-                        v.top.refs.insert(cx.facts.wildcard(root));
+                        v.top.refs.insert(result_place(cx, r.body, fv, g, t));
                     }
                     Some(v)
                 }
                 None => None,
             };
+            let ret_dropped = depth == 0 && discards(cx.p, r.body, r.block);
+            let ret_rooted =
+                depth == 0 && ret_ty.is_some_and(|t| gret_key(cx.tys, fv, t).is_some());
             let run = match (fv, given) {
                 (
                     FnVal::Param(i)
@@ -7904,6 +9004,8 @@ fn apply_value_at(
                     task_id: None,
                     ret_changed: false,
                     ret_read: false,
+                    ret_dropped,
+                    ret_rooted,
                 }),
                 (
                     FnVal::Param(i)
@@ -7939,6 +9041,8 @@ fn apply_value_at(
                     task_id: None,
                     ret_changed: false,
                     ret_read: false,
+                    ret_dropped,
+                    ret_rooted,
                 }),
                 _ => None,
             };
@@ -8014,6 +9118,10 @@ fn apply_value_at(
                 closure: None,
                 during_writes: Vec::new(),
                 during_reads: Vec::new(),
+                rest_writes: Vec::new(),
+                rest_reads: Vec::new(),
+                rest_caught: false,
+                over: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
                 reach: Vec::new(),
@@ -8028,6 +9136,9 @@ fn apply_value_at(
                 made: false,
                 alt: false,
                 open_row: row.is_none(),
+                unsure: false,
+                once_unsure: Vec::new(),
+                once_twice: Vec::new(),
                 stand_in: matches!(fv, FnVal::Unknown)
                     && matches!(given, Given::Opaque(..))
                     && depth > 1,
@@ -8249,13 +9360,16 @@ fn apply_value_at(
                 sigma.frame = Some(frame);
                 frame_held(cx, frame, &summary, &sigma)?;
             }
+            sigma.ret_ty = ret_ty;
             let ret = match ret_ty {
                 Some(t) => {
                     let v = super::apply::ret_value(cx, &summary, &sigma, t)?;
                     let fs = ret_fns(cx, r, &summary, given, &mut |_, _| {
                         Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new()))
                     })?;
-                    Some(with_fns(cx, v, t, fs))
+                    let mut v = with_fns(cx, v, t, fs);
+                    v.top.many |= rets_many(cx, r, (&summary.ret.fns, summary.ret.many), given)?;
+                    Some(v)
                 }
                 None => None,
             };
@@ -8301,6 +9415,10 @@ fn apply_value_at(
                 closure: None,
                 during_writes: Vec::new(),
                 during_reads: Vec::new(),
+                rest_writes: Vec::new(),
+                rest_reads: Vec::new(),
+                rest_caught: false,
+                over: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
                 reach: Vec::new(),
@@ -8314,6 +9432,9 @@ fn apply_value_at(
                 alt: false,
                 open_row: false,
                 stand_in: false,
+                unsure: false,
+                once_unsure: Vec::new(),
+                once_twice: Vec::new(),
                 ops: crate::factgen::frames::item_row_ops(cx.p, cx.tys, *f),
             });
             let first = apps.out.len() - 1;
@@ -8327,11 +9448,13 @@ fn apply_value_at(
                 depth,
                 apps,
             );
-            ret_changed_into(apps, first, back)
+            ret_changed_into(cx, apps, first, back, &[])
         }
         FnVal::Closure(c) | FnVal::Made(c) => {
             let made = matches!(fv, FnVal::Made(_));
             let summary = cx.sums.closure(*c).map_err(AlphaError::Later)?.clone();
+            let ret_fns_out = summary.ret.fns.clone();
+            let put_fns_out = summary.put_fns.clone();
             let decl = p
                 .closures
                 .get(c.index())
@@ -8408,26 +9531,65 @@ fn apply_value_at(
             if summary.ret_in_frame() || gives {
                 sigma.frame = Some(cx.roots.frame(cx.facts, r.inst, "the closure"));
             }
+            sigma.ret_ty = ret_ty;
             let ret = match ret_ty {
                 Some(t) => {
                     let v = super::apply::ret_value(cx, &summary, &sigma, t)?;
                     let callee_v = operand(cx, cb, st, callee)?.flat();
                     let mut callee_refs = callee_v.refs.clone();
                     callee_refs.extend(reach_refs(cx, cb, st, callee)?);
-                    let fs = ret_fns(cx, r, &summary, given, &mut |cx, k| {
+                    let mut fs = ret_fns(cx, r, &summary, given, &mut |cx, k| {
                         let fns = capture_fns(cx, r, *c, k, made, &callee_v.fns)?;
                         let refs = capture_refs(cx, r, *c, k, made, &callee_refs)?;
                         Ok((fns, refs))
                     })?;
-                    Some(with_fns(cx, v, t, fs))
+                    // A closure that only the environment of the callee holds
+                    // does not run here: it gives back no linear closure.
+                    if fs.0.iter().any(|f| linear_closure(cx, f))
+                        && !can_be_literal(cx, cb, callee, *c)
+                    {
+                        fs.0.retain(|f| !linear_closure(cx, f));
+                    }
+                    let mut v = with_fns(cx, v, t, fs);
+                    v.top.many |= rets_many(cx, r, (&summary.ret.fns, summary.ret.many), given)?
+                        || (callee_v.many
+                            && summary
+                                .ret
+                                .fns
+                                .iter()
+                                .any(|f| matches!(f, super::summary::RetFn::Capture(_))));
+                    // A capture gives back the value of its variable.
+                    for f in &summary.ret.fns {
+                        if let (super::summary::RetFn::Capture(k), false) = (f, made) {
+                            if let Some(cap) = decl.captures.get(*k as usize) {
+                                let x = place_value(cx, decl.maker, st, &cap.source)?;
+                                let x = x.flat();
+                                v.top.many |= x.many;
+                                if summary.ret.fns.len() == 1 {
+                                    v.top.inner = x.inner;
+                                }
+                            }
+                        }
+                    }
+                    Some(v)
                 }
                 None => None,
             };
             let muts = super::apply::muts(cx, &summary, &sigma)?;
+            let generic: Vec<PlaceId> = muts
+                .iter()
+                .map(|(q, _)| *q)
+                .filter(|&q| generic_place(cx, q))
+                .collect();
+            let results = if generic.is_empty() {
+                Vec::new()
+            } else {
+                results_in_reach(cx, st, &sigma)?
+            };
             // The new value of each capture that the body rebinds on each
             // path: a whole local of the maker gets it (a strong update).
             let mut rebinds = Vec::new();
-            let mut whole: Vec<u32> = Vec::new();
+            let mut whole: Vec<(u32, Key)> = Vec::new();
             for &k in summary.rebinds.iter().filter(|_| !made) {
                 let Some(cap) = decl.captures.get(k as usize) else {
                     continue;
@@ -8460,12 +9622,18 @@ fn apply_value_at(
                             let callee_v = operand(cx, cb, st, callee)?.flat();
                             let mut callee_refs = callee_v.refs.clone();
                             callee_refs.extend(reach_refs(cx, cb, st, callee)?);
-                            let (fns, _) = rets_fns(cx, r, &rets, given, &mut |cx, j| {
+                            let (mut fns, refs) = rets_fns(cx, r, &rets, given, &mut |cx, j| {
                                 let fns = capture_fns(cx, r, *c, j, made, &callee_v.fns)?;
                                 let refs = capture_refs(cx, r, *c, j, made, &callee_refs)?;
                                 Ok((fns, refs))
                             })?;
+                            if let Some(t) = ty {
+                                drop_makers(cx, &mut fns, t);
+                            }
                             v.fns.extend(fns);
+                            // The environments of the closures there
+                            // (`|| { g = f }` with a closure `f`).
+                            v.refs.extend(refs);
                             if v.fns.is_empty() {
                                 v.fns.insert(FnVal::Unknown);
                             }
@@ -8489,15 +9657,21 @@ fn apply_value_at(
                     v.linear = true;
                     v.empty = false;
                 }
-                whole.push(k);
+                if ty.is_some_and(|t| cx.tys.mentions_param(t)) {
+                    v.refs.extend(&results);
+                }
+                whole.push((k, key));
                 rebinds.push((key, Tree::leaf(v)));
             }
             // The other values that the body puts into a place of the caller
             // (a weak update).
-            let mut stores = Vec::new();
+            let mut stores: Vec<(PlaceId, Vec<PlaceId>)> = Vec::new();
+            if !results.is_empty() {
+                stores.extend(generic.iter().map(|&q| (q, results.clone())));
+            }
             for (into, refs) in &summary.puts {
                 if let IRoot::Capture(k) = into.root {
-                    if into.steps.is_empty() && whole.contains(&k) {
+                    if into.steps.is_empty() && whole.iter().any(|(j, _)| *j == k) {
                         continue;
                     }
                 }
@@ -8596,6 +9770,10 @@ fn apply_value_at(
                 closure: Some(*c),
                 during_writes: Vec::new(),
                 during_reads: Vec::new(),
+                rest_writes: Vec::new(),
+                rest_reads: Vec::new(),
+                rest_caught: false,
+                over: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
                 reach: Vec::new(),
@@ -8609,6 +9787,9 @@ fn apply_value_at(
                 alt: false,
                 open_row: false,
                 stand_in: false,
+                unsure: false,
+                once_unsure: Vec::new(),
+                once_twice: Vec::new(),
                 ops: None,
             });
             // A closure that a callee made holds the values that it runs in
@@ -8645,7 +9826,7 @@ fn apply_value_at(
                     depth,
                     apps,
                 );
-                return ret_changed_into(apps, first, back);
+                return ret_changed_into(cx, apps, first, back, &whole);
             }
             let maker = decl.maker;
             // The `ByMove` captures: the value of the closure holds their
@@ -8703,17 +9884,63 @@ fn apply_value_at(
                 depth,
                 apps,
             );
-            ret_changed_into(apps, first, back)?;
+            ret_changed_into(cx, apps, first, back, &whole)?;
+            // The captures whose function values the closure copies out of the
+            // variable: into its result, or into a place of the caller.
+            let owned = ret_ty.is_none_or(|t| super::apply::owns_fns(cx.tys, t));
+            let has_fn = ret_ty.is_some_and(|t| super::apply::has_fn(cx.tys, t));
+            let copied = |f: &super::summary::RetFn| match f {
+                super::summary::RetFn::Capture(k) => Some(*k),
+                _ => None,
+            };
+            let copies: BTreeSet<u32> = ret_fns_out
+                .iter()
+                .filter(|_| owned)
+                .chain(put_fns_out.iter().flat_map(|(_, fs)| fs))
+                .filter_map(copied)
+                .collect();
             // A `once` value that the closure runs through a capture moves.
             for (k, cap) in decl.captures.iter().enumerate() {
                 let k = u32::try_from(k).unwrap_or(u32::MAX);
-                if !runs.iter().any(|x| x.capture && x.param == k) {
+                // The closure can also copy the value out of the variable, into
+                // its result or into a place of the caller (`|| fs[0]`).
+                let out = cap.mode != weft_ir::CaptureMode::ByMove && copies.contains(&k);
+                if !out && !runs.iter().any(|x| x.capture && x.param == k) {
                     continue;
                 }
                 let v = place_value(cx, maker, st, &cap.source)?.flat();
                 if v.fns.iter().any(|g| once_value(p, g)) {
+                    // The variable can hold several function values.
+                    let several = (v.many || v.own_fns().count() > 1) && {
+                        let t = place_ty(cx, maker, &cap.source)?;
+                        super::apply::several_fns(cx.tys, t)
+                    };
                     if let Some(a) = apps.out.get_mut(first) {
+                        // The value goes into the result for sure only if the
+                        // result is the value.
+                        let whole = has_fn
+                            && ret_fns_out.len() == 1
+                            && ret_fns_out.first().and_then(copied) == Some(k);
+                        let sure = runs.iter().any(|x| {
+                            x.capture && x.param == k && !x.maybe && !x.task && !x.via_only
+                        });
+                        let twice = runs
+                            .iter()
+                            .any(|x| x.capture && x.param == k && x.many && x.seq);
+                        // One run takes one closure out of a variable that
+                        // holds several. Two runs can take the same one: the
+                        // body does not say which one a run takes.
+                        let all =
+                            whole && ret_ty.is_some_and(|t| super::apply::several_fns(cx.tys, t));
+                        if (!sure && !whole) || (several && !twice && !all) {
+                            a.once_unsure.push((maker, cap.source.clone()));
+                        }
                         a.once.push((maker, cap.source.clone()));
+                        // The closure runs the value two times (`|| { f();
+                        // f() }`): the second run uses the moved value.
+                        if twice {
+                            a.once_twice.push((maker, cap.source.clone()));
+                        }
                     }
                 }
             }
@@ -9019,8 +10246,100 @@ fn capture_fns(
         Some(cap) if cap.mode != weft_ir::CaptureMode::ByMove => {
             reach_fns(cx, decl.maker, r.st, &Operand::Copy(cap.source.clone()))
         }
-        _ => Ok(BTreeSet::from([FnVal::Unknown])),
+        // The closure owns the value of a `ByMove` capture: the value of the
+        // closure holds the values of it (a `once` closure `f` stays `once`
+        // in the result of `|| f`).
+        _ => {
+            let mut out = callee.clone();
+            out.remove(&FnVal::Closure(c));
+            // A linear closure that is only in another capture is not in
+            // this one (`|| { commit(f()); h }` gives back `h`, not `f`).
+            if out.iter().any(|f| linear_closure(cx, f)) {
+                let mut held = BTreeSet::new();
+                let known = decl.captures.get(k as usize).is_some_and(|cap| {
+                    literals_in(cx, decl.maker, &cap.source, true, &mut held, 0)
+                });
+                if known {
+                    out.retain(|f| {
+                        matches!(f, FnVal::Closure(x) if held.contains(x)) || !linear_closure(cx, f)
+                    });
+                }
+            }
+            if out.is_empty() {
+                out.insert(FnVal::Unknown);
+            }
+            Ok(out)
+        }
     }
+}
+
+/// True if operand `callee` of body `b` can be the closure literal `c`. The
+/// function values of a closure value hold the closures in its environment
+/// too, and a call does not run those.
+fn can_be_literal(cx: &mut Cx<'_>, b: BodyId, callee: &Operand, c: weft_ir::ClosureId) -> bool {
+    let (Operand::Copy(q) | Operand::Move(q)) = callee else {
+        return true;
+    };
+    let mut held = BTreeSet::new();
+    !literals_in(cx, b, q, false, &mut held, 0) || held.contains(&c)
+}
+
+/// Puts into `out` the closure literals that place `q` of body `b` can be:
+/// each write of the local is a closure literal, a function item or the
+/// value of such a local. With `deep`, the literals that the `ByMove`
+/// captures of these literals own are there too. Returns false if the place
+/// can be (or own) another function value.
+///
+/// Only a linear closure uses the answer. It has one value and goes into
+/// one capture, so a later run of the code cannot put it into another one.
+fn literals_in(
+    cx: &mut Cx<'_>,
+    b: BodyId,
+    q: &weft_ir::Place,
+    deep: bool,
+    out: &mut BTreeSet<weft_ir::ClosureId>,
+    depth: usize,
+) -> bool {
+    /// The most copies and captures that the walk follows.
+    const DEPTH: usize = 16;
+    let p = cx.p;
+    let owned = p.body(b).and_then(|x| x.local(q.local)).is_some_and(|d| {
+        matches!(
+            d.kind,
+            weft_ir::LocalKind::User | weft_ir::LocalKind::Temp(_)
+        )
+    });
+    if depth > DEPTH || !q.proj.is_empty() || !owned {
+        return false;
+    }
+    let Some(writes) = crate::factgen::frames::local_writes(p, (b, q.local), true) else {
+        return false;
+    };
+    writes.iter().all(|w| match w {
+        Rvalue::Use(Operand::Const(_)) => true,
+        Rvalue::Use(Operand::Copy(x) | Operand::Move(x)) => {
+            literals_in(cx, b, x, deep, out, depth + 1)
+        }
+        Rvalue::Aggregate(AggKind::Closure(x), _) => {
+            let Some(decl) = p.closures.get(x.index()).filter(|d| d.maker == b) else {
+                return false;
+            };
+            if !out.insert(*x) || !deep {
+                return true;
+            }
+            decl.captures.iter().enumerate().all(|(k, cap)| {
+                if cap.mode != weft_ir::CaptureMode::ByMove {
+                    return true;
+                }
+                let k = u32::try_from(k).unwrap_or(u32::MAX);
+                let plain = crate::factgen::alpha::capture_ty(p, cx.tys, *x, k).is_some_and(|t| {
+                    !crate::props::ir_has_fns(cx.tys, t) && !cx.tys.mentions_param(t)
+                });
+                plain || literals_in(cx, b, &cap.source, deep, out, depth + 1)
+            })
+        }
+        _ => false,
+    })
 }
 
 /// The places that the environments of the function values of capture `k`
@@ -9175,6 +10494,7 @@ fn call_value(
     dest: &Place,
 ) -> Result<(), AlphaError> {
     let fns = args_linear(cx, body, st, args)?;
+    let before = st.clone();
     note_run_values(cx, (body, block), st, callee)?;
     let out = value_out(cx, body, block, st, callee, args, dest)?;
     // The capture slots of the node (plan stage R0z Z9c-B, part 1): the
@@ -9188,7 +10508,7 @@ fn call_value(
         .iter()
         .flat_map(|a| a.muts.iter().map(|(q, _)| *q))
         .collect();
-    store_fns(cx, body, st, args, &changed)?;
+    store_fns(cx, body, (&before, st), args, &AbsVal::none(), &changed)?;
     bind_result(cx, body, st, args, dest, out.ret)
 }
 
@@ -9225,6 +10545,59 @@ fn args_linear(
         }
     }
     Ok(false)
+}
+
+/// The function values that a run of argument `i` of `args` can give back,
+/// as a value: a generic callee can put them into a place of the caller
+/// (`fn put<T>(v: &Vec<T>, f: fn() -> T) { v.push(f()) }`).
+///
+/// `params` has the declared types of the parameters. The part `put_fns` of
+/// the summary of the callee names the values of a parameter with no type
+/// parameter in its type, so the result is empty for one. The argument itself
+/// need not be linear when the result is: it can read the maker from a
+/// variable (`|| h()`).
+///
+/// # Errors
+///
+/// The errors of `results_of`.
+pub fn arg_results(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    st: &State,
+    params: &[TyId],
+    args: &[Operand],
+    i: usize,
+) -> Result<AbsVal, AlphaError> {
+    let mut v = AbsVal::none();
+    let (Some(op), Some(&t)) = (args.get(i), params.get(i)) else {
+        return Ok(v);
+    };
+    let has_fns = cx.tys.mentions_fn(t) || crate::props::ir_has_fns(cx.tys, t);
+    if !has_fns || !cx.tys.mentions_param(t) {
+        return Ok(v);
+    }
+    let own = reach_fns(cx, body, st, op)?;
+    if own.is_empty() {
+        return Ok(v);
+    }
+    let r = Run0 {
+        body,
+        block,
+        inst: run_inst(body, block),
+        st,
+        op: None,
+    };
+    let param = super::summary::RetFn::Param(u32::try_from(i).unwrap_or(u32::MAX));
+    let (_, refs) = rets_fns(cx, r, &[param], Given::Args(args), &mut |_, _| {
+        Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new()))
+    })?;
+    v.fns = results_of(cx, r, &own)?;
+    if !v.fns.is_empty() {
+        v.refs = refs;
+    }
+    v.linear = v.fns.iter().any(|f| linear_closure(cx, f));
+    v.empty = !v.linear;
+    Ok(v)
 }
 
 /// The move paths of the places `changed` that can get a linear value.
@@ -9303,6 +10676,7 @@ fn perform_row(
     }
     let mut ret = out.ret;
     if let Some((fns, v)) = code {
+        let before = st.clone();
         apply_apps(cx, st, &v.apps, fns);
         note_multi_apps(cx, (body, block), &v.apps)?;
         let changed: Vec<PlaceId> = v
@@ -9310,7 +10684,7 @@ fn perform_row(
             .iter()
             .flat_map(|a| a.muts.iter().map(|(q, _)| *q))
             .collect();
-        store_fns(cx, body, st, args, &changed)?;
+        store_fns(cx, body, (&before, st), args, &AbsVal::none(), &changed)?;
         ret = Tree::leaf(ret.flat().joined(&v.ret.flat()));
     }
     bind_result(cx, body, st, args, dest, ret)
@@ -9393,7 +10767,11 @@ pub(crate) fn bind_result(
         .filter_map(|&q| cx.roots.path_of(cx.facts, q))
         .collect();
     for (k, path) in targets {
+        let had = !st.value(k, &path).flat().fns.is_empty();
         st.add(k, &path, &flat);
+        if had && !flat.top.fns.is_empty() {
+            st.add(k, &path, &Tree::leaf(AbsVal::several()));
+        }
     }
     if let Some(a) = &a {
         let refs: Vec<PlaceId> = flat.top.refs.iter().copied().collect();

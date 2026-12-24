@@ -19,7 +19,7 @@ fn callee_gives_back() {
     let t = begin(2)
     let g = gives_back(|| || rollback(t)) //~ W0601
     print(1)
-}
+} //~ W0601
 fn closure_drops() {
     let t = begin(3)
     let k = |m: fn() -> fn()| { let g = m() } //~ W0601

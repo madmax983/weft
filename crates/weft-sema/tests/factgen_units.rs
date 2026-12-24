@@ -1248,9 +1248,14 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // A `once` closure that one call gets two times (`once_twice`): the
         // first node moves it, and the second one uses it (issue #136).
         "moved twice" => (&["cfg_edge", "moved_at", "uses"], &[]),
-        "unwind continuation" | "goto" | "unreachable" | "resume frame end" | "scope frame end" => {
-            (&["cfg_edge"], &[])
-        }
+        "goto" | "unreachable" | "resume frame end" | "scope frame end" => (&["cfg_edge"], &[]),
+        // An abort (a timeout) can stop a `join`: the task still runs, so it
+        // starts again on the edge of the abort.
+        "unwind continuation" => (&["cfg_edge", "task"], &[]),
+        // The check of a result that the callee holds while it runs other
+        // code (part `held_results`): the places that the value gives back,
+        // and the places that the other code changes.
+        "held result" => (&["cfg_edge", "call", "call_arg", "call_mut"], &[]),
         // The end of an abort to a local handler: the frames of the clauses
         // end (plan stage F14).
         "handle landing" => (&["cfg_edge", "releases_at"], &[]),

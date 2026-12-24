@@ -218,6 +218,7 @@ pub fn summarize(
     });
     changed.multi |= fv.code_multi;
     changed.unknown_runs |= fv.code_unknown;
+    changed.dups = super::dups::dups_of(ir, tys, fv, entry);
     changed.caller_muts |= fv.caller_muts;
     for r in &runs {
         super::sig::join_run(&mut changed.runs, r);
@@ -232,10 +233,21 @@ pub fn summarize(
     if ret_ty.is_some_and(|t| crate::props::ir_has_fns(tys, t) || tys.mentions_param(t)) {
         let (fns, places, caps) = ret_fns_of(ir, fv.returns, fv.made, entry, &place);
         made_effects(sums, sig, (&fns, &caps), &mut changed);
+        let all: Vec<_> = fns.iter().cloned().collect();
+        let sure = ret_sure(ir, tys, fv.returns, entry, &all);
+        changed.ret_unsure = all
+            .iter()
+            .filter_map(|f| match f {
+                super::summary::RetFn::Param(i) if !sure.contains(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
         changed.ret_fns = fns;
         changed.ret_places = places;
         changed.ret_linear = ret_linear(ir, tys, fv.returns, entry);
+        changed.ret_many = ret_many(ir, fv.returns, entry);
     }
+    changed.ret_given = ret_given(ir, facts, roots, fv.returns, entry);
     // The values that the body puts into the heap slots of interface places
     // (stage F13): the closures there have their effects in the row too.
     for (into, (fns, places, caps)) in
@@ -247,8 +259,19 @@ pub fn summarize(
         }
         if !fns.is_empty() {
             changed.put_fns.entry(into).or_default().extend(fns);
+            changed.put_many |= put_many(fv.returns);
         }
     }
+    let own = super::dups::own_dups(
+        ir,
+        tys,
+        entry,
+        changed
+            .put_fns
+            .iter()
+            .map(|(k, v)| (k, super::dups::stores_own(k, v))),
+    );
+    changed.dups.extend(own);
     for &(n, m) in &facts.mutates_at {
         if n.index() >= nodes {
             continue;
@@ -268,6 +291,9 @@ pub fn summarize(
     }
     changed.muts.sort();
     changed.muts.dedup();
+    if comp.len() == 1 {
+        ret_locals(ir, facts, roots, fv, entry, nodes, &mut changed);
+    }
     // The code that the body runs and that a caller does not run again (code
     // of a caller of a value that the body does not know, the captures of a
     // closure that a callee made): a change through the places of the
@@ -490,9 +516,13 @@ fn apply_during(
             .iter_mut()
             .filter(|r| r.param == d.param && r.capture == d.capture)
         {
+            r.rest_caught |= d.caught;
             for (have, more) in [
                 (&mut r.during.writes, &d.writes),
                 (&mut r.during.reads, &d.reads),
+                (&mut r.rest.writes, &d.rest_writes),
+                (&mut r.rest.reads, &d.rest_reads),
+                (&mut r.over, &d.over),
             ] {
                 have.extend(more.iter().filter_map(iface));
                 have.sort();
@@ -618,6 +648,9 @@ pub struct FnParts<'a> {
     /// A run node runs a function value that the body does not know (part
     /// `unknown_runs`, plan stage R0i fix).
     pub code_unknown: bool,
+    /// The parameters that a callee can use more than one time
+    /// (`Handlers::dup_args`).
+    pub dup_args: &'a std::collections::BTreeSet<u32>,
     /// The join of the states where the body makes its closures (before
     /// each closure literal and each terminator): a `Kept` capture keeps
     /// the value that its variable has there, also after the variable ends.
@@ -802,6 +835,9 @@ fn runs_of(
                     reads: up(&r.during.1),
                 }
             },
+            rest: super::summary::Wait::default(),
+            rest_caught: false,
+            over: Vec::new(),
             via_only: r.via_only,
             via,
             self_via: r.self_via || !r.task,
@@ -816,6 +852,8 @@ fn runs_of(
             by_arg,
             ret_changed: r.ret_changed && !r.result,
             ret_read: r.ret_read && !r.result,
+            ret_dropped: r.ret_dropped,
+            ret_local: false,
             held_by_arg,
         };
         // A second run node of the value runs it again.
@@ -1564,7 +1602,7 @@ fn ret_fns_of(
 }
 
 /// The move path of the leading field and variant projections of `proj`.
-fn field_path(proj: &[weft_ir::Proj]) -> Vec<super::PathStep> {
+pub(super) fn field_path(proj: &[weft_ir::Proj]) -> Vec<super::PathStep> {
     proj.iter()
         .map_while(|p| match p {
             weft_ir::Proj::Field(f) => Some(super::PathStep::Field(f.0)),
@@ -1803,6 +1841,61 @@ fn made_effects(
     }
 }
 
+/// True if `_0` of body `body` can hold more than one function value at the
+/// same time at a `Return` state of `returns` (`Ret::many`).
+fn ret_many(ir: &weft_ir::Program, returns: &[super::State], body: BodyId) -> bool {
+    ir.body(body).is_some_and(|b| {
+        returns
+            .iter()
+            .any(|st| st.value((body, b.ret), &[]).flat().many)
+    })
+}
+
+/// The parameters whose function value each result of body `body` holds
+/// (`Ret::sure`). `fns` has the function values of the result: with one
+/// value, the type of the result says it (`apply::has_fn`).
+fn ret_sure(
+    ir: &weft_ir::Program,
+    tys: &weft_ir::TyTable,
+    returns: &[super::State],
+    body: BodyId,
+    fns: &[super::summary::RetFn],
+) -> Vec<u32> {
+    let param = |f: &super::summary::RetFn| matches!(f, super::summary::RetFn::Param(_));
+    if fns.len() < 2 || !fns.iter().any(param) {
+        return Vec::new();
+    }
+    let Some((ret, ty)) = ir
+        .body(body)
+        .and_then(|b| b.local(b.ret).map(|d| (b.ret, d.ty)))
+    else {
+        return Vec::new();
+    };
+    let paths = super::apply::fn_paths(&mut tys.clone(), ty);
+    let mut each = returns.iter().map(|st| {
+        paths
+            .iter()
+            .filter_map(|p| {
+                let v = st.value((body, ret), p).flat();
+                match v.fns.iter().collect::<Vec<_>>().as_slice() {
+                    [super::FnVal::Param(i)] => Some(*i),
+                    _ => None,
+                }
+            })
+            .collect::<std::collections::BTreeSet<u32>>()
+    });
+    let first = each.next().unwrap_or_default();
+    each.fold(first, |a, b| a.intersection(&b).copied().collect())
+        .into_iter()
+        .collect()
+}
+
+/// True if a heap slot can hold more than one function value at the same
+/// time at a `Return` state of `returns` (`Summary::put_many`).
+fn put_many(returns: &[super::State]) -> bool {
+    returns.iter().any(|st| !st.behind_many().is_empty())
+}
+
 /// True if `_0` of body `body` can hold a linear closure (`Ret::linear`).
 ///
 /// The value of `_0` at a `Return` state of `returns` is linear, and its
@@ -1826,6 +1919,87 @@ pub fn ret_linear(
         && returns
             .iter()
             .any(|st| st.value((body, b.ret), &[]).flat().linear)
+}
+
+/// True if `_0` of body `body` can hold what a value that the body runs gives
+/// back (`Ret::given`): a reference of `_0` at a `Return` state of `returns`
+/// points to a place that does not come from a parameter.
+fn ret_given(
+    ir: &weft_ir::Program,
+    facts: &FnFacts,
+    roots: &Roots,
+    returns: &[super::State],
+    body: BodyId,
+) -> bool {
+    let Some(b) = ir.body(body) else {
+        return true;
+    };
+    returns.iter().any(|st| {
+        let v = st.value((body, b.ret), &[]).flat();
+        v.refs.iter().any(|q| {
+            let role = facts.places.get(q.index()).and_then(|i| roots.role(i.root));
+            !matches!(role, Some(Role::Param(..) | Role::Held(..)))
+        })
+    })
+}
+
+/// Sets `Run::ret_local` of the runs of `changed`.
+///
+/// The body is simple if a result of a run can only be in its own locals: it
+/// changes no place of the interface, no run gets an argument, it performs no
+/// operation of a user effect, and it has no inner body (the values of a closure
+/// do not show a result of a type parameter that goes to another local). Then `_0` at each `Return` state shows each
+/// result that leaves the body: the root [`Role::Gret`] of the value. Each run
+/// of the value must have this root (`RunOf::ret_rooted`).
+fn ret_locals(
+    ir: &weft_ir::Program,
+    facts: &FnFacts,
+    roots: &Roots,
+    fv: &FnParts<'_>,
+    body: BodyId,
+    nodes: usize,
+    changed: &mut Inferred,
+) {
+    let stores = !changed.muts.is_empty()
+        || !changed.puts.is_empty()
+        || !changed.put_fns.is_empty()
+        || !changed.lends.is_empty()
+        || changed.caller_muts
+        || changed.unknown_runs;
+    let gives = fv
+        .runs
+        .iter()
+        .any(|(r, _)| r.task || r.in_task || r.by_arg.as_ref().is_none_or(|a| !a.is_empty()));
+    // The operations of these effects get no reference of the body.
+    let performs = facts.escapes_at.iter().any(|(n, e)| {
+        n.index() < nodes && !matches!(e.as_str(), "Async" | "Clock" | "Log" | "Rand")
+    });
+    let Some(b) = ir.body(body) else {
+        return;
+    };
+    if stores || gives || performs {
+        return;
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for st in fv.returns {
+        for q in st.value((body, b.ret), &[]).flat().refs {
+            match facts.places.get(q.index()).and_then(|i| roots.role(i.root)) {
+                Some(Role::Param(..) | Role::Held(..)) => {}
+                Some(Role::Gret(i, capture)) => {
+                    out.insert((i, capture));
+                }
+                _ => return,
+            }
+        }
+    }
+    for x in &mut changed.runs {
+        x.ret_local = !out.contains(&(x.param, x.capture))
+            && fv
+                .runs
+                .iter()
+                .filter(|(r, _)| (r.param, r.capture) == (x.param, x.capture))
+                .all(|(r, _)| r.ret_rooted && !r.result);
+    }
 }
 
 /// The interface places that the references of each capture of each closure
@@ -2336,6 +2510,9 @@ pub fn closure(
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
+    out.dups = super::dups::dups_of(ir, tys, fv, body)
+        .into_iter()
+        .collect();
     out.joins = fv.joins.iter().copied().collect();
     out.abort_joins = fv.abort_joins.iter().copied().collect();
     // The tasks that run while the closure waits at an operation of a
@@ -2516,11 +2693,18 @@ pub fn closure(
     out.moves = moved_captures(b, decl);
     out.rebinds = rebound_captures(b, decl);
     out.late_muts = late_muts(facts, &out.rebinds, fv.rebind_nodes, &place);
-    // The values that the body puts into interface places, and the result.
+    // The values that the body puts into interface places, and the result. A
+    // result of a value of the interface has no place of its own (`|| f()`
+    // with `f: fn() -> T`).
+    let value_place = |r: PlaceId, frame: bool| -> Option<IPlace> {
+        let root = facts.places.get(r.index()).map(|i| i.root);
+        if root.is_some_and(|x| matches!(roots.role(x), Some(Role::Gret(..)))) {
+            return Some(IPlace::root(IRoot::Given));
+        }
+        closure_place(ir, facts, roots, body, r, frame).map(|x| x.0)
+    };
     let refs_of = |ps: &mut dyn Iterator<Item = PlaceId>| -> Vec<IPlace> {
-        let mut v: Vec<IPlace> = ps
-            .filter_map(|r| closure_place(ir, facts, roots, body, r, true).map(|x| x.0))
-            .collect();
+        let mut v: Vec<IPlace> = ps.filter_map(|r| value_place(r, true)).collect();
         v.sort();
         v.dedup();
         v
@@ -2555,14 +2739,14 @@ pub fn closure(
         }
         let r = st.value((body, b.ret), &[]).flat();
         for x in r.refs {
-            if let Some((ip, _)) = closure_place(ir, facts, roots, body, x, false) {
-                ret.insert(ip);
-            }
+            ret.extend(value_place(x, false));
         }
     }
     let iface = |q: PlaceId| closure_place(ir, facts, roots, body, q, false).map(|x| x.0);
     let (fns, places, _) = ret_fns_of(ir, returns, fv.made, body, &iface);
     out.ret.fns = fns.into_iter().collect();
+    out.ret.many = ret_many(ir, returns, body);
+    out.ret.sure = ret_sure(ir, tys, returns, body, &out.ret.fns);
     // The function values that the body puts into the heap slots of
     // interface places, with the places of their environments (stage F13).
     for (into, (fs, ps, _)) in
@@ -2573,8 +2757,19 @@ pub fn closure(
         }
         if !fs.is_empty() {
             out.put_fns.push((into, fs.into_iter().collect()));
+            out.put_many |= put_many(returns);
         }
     }
+    let own = super::dups::own_dups(
+        ir,
+        tys,
+        body,
+        out.put_fns
+            .iter()
+            .map(|(k, v)| (k, super::dups::stores_own(k, v))),
+    );
+    out.dups
+        .extend(own.difference(&out.dups.iter().copied().collect()));
     ret.extend(places);
     out.puts = puts
         .into_iter()

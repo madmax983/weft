@@ -52,16 +52,12 @@ use super::domain::{AbsVal, State, Tree};
 /// The result of a transfer function.
 type R = Result<(), AlphaError>;
 use super::transfer::{self, Cx};
+use super::widen::Rounds;
 use super::{run_from, Mode, States};
 use crate::factgen::alpha::AlphaError;
 
 /// The blocks where a run starts, with the state there.
 type Seeds = Vec<(BlockId, State)>;
-
-/// The number of runs of the code of the clauses after their resume points
-/// that the analysis does to find what a `resume` gives back: a clause
-/// value can be the result of `resume` in another run of a clause.
-const POST_ROUNDS: usize = 8;
 
 /// How many times a node performs an effect through the row, and the order
 /// of its operations (`Summary::perform_once`, `Summary::perform_sure`,
@@ -167,6 +163,26 @@ pub struct Handlers {
     /// clause of a local handler runs (follow-up F19.5,
     /// `crate::factgen::templates::wait_tasks`).
     pub wait_tasks: Vec<crate::factgen::templates::WaitTask>,
+    /// The nodes that start a task: the spawn site and the node.
+    pub spawn_nodes: Vec<(weft_ir::SpawnId, weft_facts::NodeId)>,
+    /// The nodes after a `join` that ends each task of a spawn site.
+    pub join_nodes: Vec<(weft_ir::SpawnId, weft_facts::NodeId)>,
+    /// The `join`s (and calls that join) of a task of a scope outside the
+    /// body, with the normal successor
+    /// (`crate::factgen::templates::stopped_joins`).
+    pub stopped_joins: Vec<(
+        weft_facts::TaskId,
+        weft_facts::NodeId,
+        Option<weft_facts::NodeId>,
+    )>,
+    /// The spawn sites whose tasks a run of a function value starts, and
+    /// true if the task ends before the run does (`Summary::tasks_ended`),
+    /// with the node of the run.
+    pub run_starts: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The tasks that a function value starts in a scope of the component,
+    /// with the places that the callee that ran the value accesses after the
+    /// run (`crate::factgen::templates::rest_places`).
+    pub rest_tasks: Vec<crate::factgen::templates::RestTask>,
     /// The `Landing` node of each `handle` in the facts.
     pub landings: Vec<(HandlerId, weft_facts::NodeId)>,
     /// The state of the abort edge of the terminator that the analysis ran
@@ -461,6 +477,9 @@ pub struct Handlers {
     /// does not know (`templates::Em::code_unknown` of the clause, plan stage
     /// R0i-b): the body runs it where the clause runs.
     pub clause_unknown: bool,
+    /// The parameters whose function value the body gives to a callee that
+    /// can use it more than one time (`Summary::dups`).
+    pub dup_args: BTreeSet<u32>,
     /// What the values that the clauses of the local handlers of a call give
     /// to `resume` point into, for an operation with a reference result, by
     /// the body and the block of the call (stage R0h, D3 form R): a join
@@ -579,50 +598,64 @@ pub fn kont_capture_clause(p: &Program, c: weft_ir::ClosureId, k: u32) -> Option
     None
 }
 
-/// True if function value `f` can resume the continuation of clause `cb`:
-/// a closure that captures it, or that holds such a value (a `ByMove`
-/// capture is in the value; a `Kept` or `ByRef` capture has the value of
-/// its variable in state `st`). `depth` bounds the walk.
-fn resumes_kont(p: &Program, cb: BodyId, f: &super::FnVal, st: &State, depth: usize) -> bool {
-    let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
-        return false;
+/// True if one of the function values `fns` can resume the continuation of
+/// clause `cb`: a closure that captures it, or that holds such a value (a
+/// `ByMove` capture is in the value; a `Kept` or `ByRef` capture has the
+/// value of its variable in state `st`). The walk visits each closure one
+/// time: closures that hold each other through many variables have a number
+/// of paths that grows exponentially.
+fn resumes_kont<'f>(
+    p: &Program,
+    cb: BodyId,
+    fns: impl IntoIterator<Item = &'f super::FnVal>,
+    st: &State,
+) -> bool {
+    let closure = |f: &super::FnVal| match f {
+        super::FnVal::Closure(c) | super::FnVal::Made(c) => Some(*c),
+        _ => None,
     };
-    let Some(d) = p.closures.get(c.index()) else {
-        return false;
-    };
-    d.captures
-        .iter()
-        .enumerate()
-        .any(|(k, cap)| match cap.mode {
-            weft_ir::CaptureMode::Kont => {
-                u32::try_from(k)
-                    .ok()
-                    .and_then(|k| kont_capture_clause(p, *c, k))
-                    == Some(cb)
-            }
-            weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef if depth > 0 => {
-                cap.source.proj.is_empty()
-                    && crate::factgen::alpha::owner_local(p, d.maker, cap.source.local)
+    let mut work: Vec<weft_ir::ClosureId> = fns.into_iter().filter_map(closure).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(c) = work.pop() {
+        if !seen.insert(c) {
+            continue;
+        }
+        let Some(d) = p.closures.get(c.index()) else {
+            continue;
+        };
+        for (k, cap) in d.captures.iter().enumerate() {
+            match cap.mode {
+                weft_ir::CaptureMode::Kont => {
+                    let of = u32::try_from(k)
                         .ok()
-                        .and_then(|key| st.tree(key))
-                        .is_some_and(|t| {
-                            t.flat()
-                                .fns
-                                .iter()
-                                .any(|g| resumes_kont(p, cb, g, st, depth - 1))
-                        })
+                        .and_then(|k| kont_capture_clause(p, c, k));
+                    if of == Some(cb) {
+                        return true;
+                    }
+                }
+                weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef
+                    if cap.source.proj.is_empty() =>
+                {
+                    let held = crate::factgen::alpha::owner_local(p, d.maker, cap.source.local)
+                        .ok()
+                        .and_then(|key| st.tree(key));
+                    work.extend(
+                        held.iter()
+                            .flat_map(|t| t.flat().fns)
+                            .filter_map(|f| closure(&f)),
+                    );
+                }
+                _ => {}
             }
-            _ => false,
-        })
+        }
+    }
+    false
 }
 
 /// True if value `v` holds a function value that can resume the
 /// continuation of clause `cb` ([`resumes_kont`]).
 fn holds_kont(p: &Program, cb: BodyId, v: &Tree, st: &State) -> bool {
-    v.flat()
-        .fns
-        .iter()
-        .any(|f| resumes_kont(p, cb, f, st, RUN_DEPTH_CAP))
+    resumes_kont(p, cb, &v.flat().fns, st)
 }
 
 /// Notes W0313 for a closure that resumes the continuation of clause `cb`
@@ -669,7 +702,7 @@ fn check_kont_escape(
     } else if st
         .behind_fns()
         .values()
-        .any(|fs| fs.iter().any(|f| resumes_kont(p, cb, f, st, RUN_DEPTH_CAP)))
+        .any(|fs| resumes_kont(p, cb, fs, st))
     {
         Some(KontEscape::Stored)
     } else {
@@ -699,7 +732,7 @@ fn check_cap_resumed(cx: &mut Cx<'_>, cb: BodyId, rbody: BodyId, st: &State, v: 
         if !inside(p, d.site, cb) || !inside(p, rbody, d.handled) {
             continue;
         }
-        let own = |f: &super::FnVal| performs_cap(p, sums, g, f, &[st], RUN_DEPTH_CAP);
+        let own = |f: &super::FnVal| performs_cap(p, sums, g, f, &[st]);
         if !v.flat().fns.iter().any(own) {
             continue;
         }
@@ -778,11 +811,16 @@ struct Open {
     /// The state at each resume point of a clause that a perform ran: the
     /// clause body, the block and the state after its statements.
     resumes: Vec<(BodyId, BlockId, State)>,
-    /// The join of the states where a clause ended with no `resume`, with
-    /// no local of the clause.
-    landing: Option<State>,
-    /// The join of the values of the clauses that ended with no `resume`.
-    landing_value: Tree,
+    /// For each clause that ended with no `resume`: the join of the states
+    /// there, with no local of the clause.
+    landings: BTreeMap<BodyId, State>,
+    /// The blocks of the handled body with a call that runs a clause, and
+    /// the clause.
+    calls: BTreeSet<(BlockId, BodyId)>,
+    /// The clauses that one node can run more than one time ([`Runs`]).
+    many: BTreeSet<BodyId>,
+    /// For each clause that ended with no `resume`: the join of its values.
+    landing_values: BTreeMap<BodyId, Tree>,
     /// The nodes of the handled body that run a clause of a `multi`
     /// handler that can resume more than once ([`multi_twice`]), with the
     /// state on their normal edge (plan stage F16): a later `resume` runs
@@ -829,17 +867,40 @@ pub struct Info {
     /// run it, after the moves of the arguments (the parameters of the clause
     /// do not have a value there).
     pub seeds: BTreeMap<BodyId, State>,
-    /// The join of the states at the `Return` of the handled body.
-    pub exit: Option<State>,
+    /// For each clause: the state where its code after a `resume` starts. It
+    /// is the join of the states at the `Return` of the handled body, where
+    /// a clause with no `resume` ends the `handle`, and after the runs of
+    /// the code after a `resume`.
+    pub enter: BTreeMap<BodyId, State>,
     /// What a `resume` gives back: the value of the handled body, and the
-    /// value of each clause after a `resume`.
+    /// value of each clause after a `resume`. See [`Info::gives_back`].
     pub resumed: Tree,
+    /// For each clause: the values of the clauses that end the `handle` with
+    /// no `resume` while it waits at its `resume`.
+    pub landed: BTreeMap<BodyId, Tree>,
     /// For each clause body: the join of the values of its parameters at
     /// the nodes that run it (the places of the arguments). The facts of
     /// the clause give each parameter these places besides its own root,
     /// so a value of the clause in a place of the site has places of the
     /// site (plan stage F15).
     pub params: BTreeMap<BodyId, Vec<Tree>>,
+}
+
+impl Info {
+    /// What a `resume` of clause `cb` gives back.
+    pub fn gives_back(&self, cb: BodyId) -> Tree {
+        given_back(&self.resumed, &self.landed, cb)
+    }
+}
+
+/// The value `resumed` that each `resume` gives back, and the part of it
+/// that only the `resume` of clause `cb` gets (`landed`).
+fn given_back(resumed: &Tree, landed: &BTreeMap<BodyId, Tree>, cb: BodyId) -> Tree {
+    let mut v = resumed.clone();
+    if let Some(l) = landed.get(&cb) {
+        v.join(l);
+    }
+    v
 }
 
 impl Handlers {
@@ -1848,6 +1909,10 @@ pub struct HandleOut {
     /// (plan stage R0z Z4 Part B): the `handle` has no normal successor in
     /// this run of the clause up to its resume points.
     pub no_normal: bool,
+    /// The number of the clauses that can wait at a `resume` when another
+    /// run of a clause ends the `handle` with no `resume`: their code after
+    /// the `resume` runs then.
+    pub waiting: usize,
 }
 
 /// The run of a `handle` of handler `h` in body `body`, from the state `st`
@@ -1967,6 +2032,12 @@ fn join_row(cx: &mut Cx<'_>, at: (BodyId, BlockId), hb: BodyId, s: &State) -> bo
 /// Joins the state `s` into the seed of block `b` in `seeds`. Returns true
 /// if the seed changed.
 fn join_seed(seeds: &mut BTreeMap<BlockId, State>, b: BlockId, s: &State) -> bool {
+    join_into(seeds, b, s)
+}
+
+/// Joins the state `s` into the state of `b` in `seeds`. Returns true if the
+/// state changed.
+fn join_into<K: Ord>(seeds: &mut BTreeMap<K, State>, b: K, s: &State) -> bool {
     if let Some(have) = seeds.get_mut(&b) {
         return have.join(s);
     }
@@ -1991,6 +2062,9 @@ struct HandledRun {
     states: States,
     /// The state at the `Exit` node.
     exit: Option<State>,
+    /// For each clause: the state where its code after a resume point can
+    /// start ([`Info::enter`]).
+    enter: BTreeMap<BodyId, State>,
     /// The state after the `handle` (see [`HandleOut::after`]), with the
     /// locals of the handled body and of the clauses.
     after: State,
@@ -1998,6 +2072,8 @@ struct HandledRun {
     body_value: Tree,
     /// What a `resume` gives back.
     resumed: Tree,
+    /// See [`Info::landed`].
+    landed: BTreeMap<BodyId, Tree>,
     /// The values of the clauses after a `resume`.
     clause_values: Tree,
     /// The record of the run of the handled body.
@@ -2013,6 +2089,364 @@ struct HandledRun {
     /// The run stopped at resume points of a clause on each path (plan stage
     /// R0z Z4 Part B, [`HandleOut::no_normal`]).
     stopped: bool,
+    /// See [`HandleOut::waiting`].
+    waiting: usize,
+}
+
+/// The handled body of handler `h`.
+fn handled_of(p: &Program, h: HandlerId) -> Option<BodyId> {
+    p.handlers.get(h.index()).map(|d| d.handled)
+}
+
+/// The clause body around the body `b` of a resume point (or `b`).
+fn clause_around(p: &Program, b: BodyId) -> BodyId {
+    let mut at = b;
+    for _ in 0..=p.bodies.len() {
+        match p.body(at).map(|x| (x.kind, x.parent)) {
+            Some((BodyKind::Scope(_) | BodyKind::Handled(_), Some(up))) => at = up,
+            _ => break,
+        }
+    }
+    at
+}
+
+/// True if the callee of the call `t` performs the effect of handler `h` one
+/// time at most, and runs no function value.
+fn performs_once(cx: &Cx<'_>, t: &TermKind, h: HandlerId) -> bool {
+    own_performs(cx, t, h).is_some_and(|(s, e)| s.perform_once.contains(e))
+}
+
+/// The summary of the callee of the call `t` and the effect of handler `h`,
+/// if the callee runs no function value: then the summary counts each
+/// perform of the effect at the call.
+fn own_performs<'a>(
+    cx: &'a Cx<'_>,
+    t: &TermKind,
+    h: HandlerId,
+) -> Option<(&'a super::summary::Summary, &'a str)> {
+    let TermKind::Call {
+        callee: weft_ir::Callee::Fn(g, _),
+        ..
+    } = t
+    else {
+        return None;
+    };
+    let d = cx.p.handlers.get(h.index())?;
+    let e = cx.tys.effects().get(d.effect.index())?;
+    let s = cx.sums.get(*g).ok()?;
+    s.runs.is_empty().then_some((s, e.identity.as_str()))
+}
+
+/// Notes the run of clause `cb` of handler `h` at the call `t` at block
+/// `block` of body `body` ([`Runs`]).
+fn note_call_run(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, BlockId),
+    t: &TermKind,
+    (h, cb): (HandlerId, BodyId),
+) {
+    let once = performs_once(cx, t, h) && handled_of(cx.p, h) == Some(body);
+    if let Some(o) = cx.hx.open_mut(h) {
+        if once {
+            o.calls.insert((block, cb));
+        } else {
+            o.many.insert(cb);
+        }
+    }
+}
+
+/// True if the callee of the call `t` can perform operation `b` after
+/// operation `a`, each with its handler (`Summary::perform_order`).
+fn performs_after(
+    cx: &Cx<'_>,
+    t: &TermKind,
+    (ha, a): (HandlerId, weft_ir::OpIdx),
+    (hb, b): (HandlerId, weft_ir::OpIdx),
+) -> bool {
+    if ha != hb {
+        return true;
+    }
+    own_performs(cx, t, ha).is_none_or(|(s, e)| {
+        !s.perform_once.contains(e)
+            && s.perform_order
+                .get(e)
+                .is_none_or(|o| o.lead.contains(&a.0) && o.follow.contains(&b.0))
+    })
+}
+
+/// The runs of the clauses of the handlers `hs` at the call `t` at block
+/// `block` of body `body`, from the state `start` ([`run_clause`]), with the
+/// values `gv` that the call gives. `ops` holds the operations that the call
+/// can perform.
+///
+/// The callee can perform more than one operation. So a clause can start in
+/// the state after another clause: a fixpoint.
+///
+/// # Errors
+///
+/// The errors of [`run_clause`], and [`AlphaError::Later`] if the runs do not
+/// reach a fixpoint.
+fn clause_runs(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, BlockId),
+    t: &TermKind,
+    (hs, ops): (&[HandlerId], Option<&crate::factgen::frames::RowOps>),
+    (start, gv): (&State, &Given),
+) -> Result<Vec<(HandlerId, weft_ir::OpIdx, ClauseOut)>, AlphaError> {
+    let p = cx.p;
+    let mut clauses: Vec<(HandlerId, weft_ir::OpIdx, BodyId)> = Vec::new();
+    for &h in hs {
+        handler(p, h)?;
+        for (op, cb) in call_op_clauses(p, cx.tys, h, ops) {
+            note_call_run(cx, (body, block), t, (h, cb));
+            clauses.push((h, op, cb));
+        }
+    }
+    let mut from: Vec<State> = vec![start.clone(); clauses.len()];
+    let mut outs: Vec<Option<ClauseOut>> = vec![None; clauses.len()];
+    let mut rounds = Rounds::<usize>::default();
+    for _ in 0..Rounds::<usize>::MOST {
+        rounds.next();
+        for ((&(h, _, cb), s), out) in clauses.iter().zip(&from).zip(&mut outs) {
+            if out.is_none() {
+                let vals = gv.values(cx, cb)?;
+                let s0 = gv.state(s);
+                let frame = gv.frame.map(|f| (f, body));
+                *out = Some(run_clause(cx, h, cb, (&s0, frame), &vals)?);
+            }
+        }
+        let mut again: Vec<usize> = Vec::new();
+        for (i, s) in from.iter_mut().enumerate() {
+            let Some(&(h, op, _)) = clauses.get(i) else {
+                continue;
+            };
+            let mut grew = false;
+            for (&(g, o, _), out) in clauses.iter().zip(&outs) {
+                let after = out.as_ref().and_then(|x| x.after.as_ref());
+                if let (Some(a), true) = (after, performs_after(cx, t, (g, o), (h, op))) {
+                    let to = (&mut *cx.facts, &*cx.roots);
+                    grew |= rounds.join(to, i, s, &mut |s| s.join(a));
+                }
+            }
+            if grew {
+                again.push(i);
+            }
+        }
+        if again.is_empty() {
+            return Ok(clauses
+                .into_iter()
+                .zip(outs)
+                .filter_map(|((h, op, _), out)| Some((h, op, out?)))
+                .collect());
+        }
+        for i in again {
+            if let Some(out) = outs.get_mut(i) {
+                *out = None;
+            }
+        }
+    }
+    Err(AlphaError::Later(
+        "the runs of the clauses at a call that do not reach a fixpoint (stage F17)",
+    ))
+}
+
+/// How many times the clauses of a handler can run in one run of its handled
+/// body.
+struct Runs {
+    /// The clauses that can run more than one time: one node can run the
+    /// clause more than one time (`Open::many`, a node in a cycle, a `multi`
+    /// continuation), or two nodes run it.
+    many: BTreeSet<BodyId>,
+    /// All clauses together run at most one time.
+    one: bool,
+}
+
+impl Runs {
+    /// The runs of the clauses `clauses` of handler `h` in the run `open` of
+    /// its handled body `hb`.
+    fn new(p: &Program, hb: &weft_ir::Body, h: HandlerId, clauses: &[BodyId], open: &Open) -> Self {
+        let multi = multi_twice(p, h);
+        let mut at: BTreeSet<(BlockId, BodyId)> = open.calls.clone();
+        for (i, b) in hb.blocks.iter().enumerate() {
+            let TermKind::Perform {
+                cap: weft_ir::CapOperand::Local(cap),
+                op,
+                ..
+            } = &b.term.kind
+            else {
+                continue;
+            };
+            let served = handled_of(p, h)
+                .and_then(|hb| cap_handler(p, hb, cap))
+                .map(|g| serving_path(p, g, *op));
+            if let (Some(Served::Local(g)), Ok(i)) = (served, u32::try_from(i)) {
+                if g == h {
+                    at.extend(clause_of(p, h, *op).map(|c| (BlockId(i), c)));
+                }
+            }
+        }
+        let cyclic = crate::factgen::frames::cyclic(hb);
+        let many: BTreeSet<BodyId> = clauses
+            .iter()
+            .copied()
+            .filter(|c| {
+                let mut nodes = at.iter().filter(|(_, x)| x == c);
+                let first = nodes.next();
+                multi
+                    || open.many.contains(c)
+                    || nodes.next().is_some()
+                    || first.is_some_and(|(b, _)| cyclic.contains(b))
+            })
+            .collect();
+        let blocks: BTreeSet<BlockId> = at.iter().map(|&(b, _)| b).collect();
+        Self {
+            one: many.is_empty() && blocks.len() < 2,
+            many,
+        }
+    }
+
+    /// True if a run of clause `a` and another run of clause `b` can be in
+    /// one run of the handled body.
+    fn both(&self, a: BodyId, b: BodyId) -> bool {
+        !self.one && (a != b || self.many.contains(&b))
+    }
+}
+
+/// The code of the clauses of a handler after their resume points
+/// ([`run_handled`]).
+struct PostCode<'a> {
+    /// The handler.
+    h: HandlerId,
+    /// Its clauses.
+    clauses: &'a [BodyId],
+    /// The state at each resume point (`Open::resumes`).
+    resumes: &'a [(BodyId, BlockId, State)],
+    /// See [`Info::landed`].
+    landed: &'a BTreeMap<BodyId, Tree>,
+    /// The value of the handled body.
+    body_value: &'a Tree,
+    /// The bodies of the clauses.
+    frame: InsideAny<'a>,
+    /// True if the code of the second clause can run after the code of the
+    /// first one.
+    feeds: &'a dyn Fn(BodyId, BodyId) -> bool,
+}
+
+/// The runs of a [`PostCode`].
+#[derive(Default)]
+struct PostRun {
+    /// See [`Info::enter`].
+    enter: BTreeMap<BodyId, State>,
+    /// See [`Info::resumed`].
+    resumed: Tree,
+    /// The values of the clauses after a `resume`.
+    values: Tree,
+    /// The state at each end of a clause after a `resume`.
+    post: Vec<(BodyId, State)>,
+    /// See [`HandledRun::again`].
+    again: Vec<(Tree, State)>,
+    /// The clauses whose state in `enter` got the state after a clause.
+    grown: BTreeSet<BodyId>,
+}
+
+impl PostCode<'_> {
+    /// Runs the code of each clause but `skip` one time, from the states and
+    /// the values of `run`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the transfer functions.
+    fn round(
+        &self,
+        cx: &mut Cx<'_>,
+        run: &mut PostRun,
+        skip: Option<BodyId>,
+    ) -> Result<(), AlphaError> {
+        let p = cx.p;
+        run.post.clear();
+        run.values = Tree::none();
+        cx.hx.open.push(Open::new(self.h));
+        let mut each = || -> Result<(), AlphaError> {
+            let gives = (&run.resumed, self.landed);
+            for (rbody, seeds) in post_seeds(cx, self.resumes, &run.enter, gives)? {
+                if Some(clause_around(p, rbody)) == skip {
+                    continue;
+                }
+                let (cb, returns) = post_run(cx, rbody, seeds)?;
+                let ret = body_of(p, cb)?.ret;
+                for s in returns {
+                    let v = s.value((cb, ret), &[]);
+                    check_kont_escape(cx, (self.h, cb), &s, Some(&v), None);
+                    run.values.join(&v);
+                    run.post.push((cb, s));
+                }
+            }
+            Ok(())
+        };
+        let r = each();
+        let rec = cx.hx.open.pop();
+        r?;
+        run.again = rec.map(|o| o.again).unwrap_or_default();
+        Ok(())
+    }
+
+    /// The runs of the code of each clause but `skip` from the states
+    /// `first`, until the states and the values do not change.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::round`], and [`AlphaError::Later`] if the runs do
+    /// not reach a fixpoint (E-POST-ROUNDS of the review of group D): the
+    /// analysis does not know them.
+    fn fixpoint(
+        &self,
+        cx: &mut Cx<'_>,
+        first: &BTreeMap<BodyId, State>,
+        skip: Option<BodyId>,
+    ) -> Result<PostRun, AlphaError> {
+        let mut run = PostRun {
+            enter: first.clone(),
+            resumed: self.body_value.clone(),
+            ..PostRun::default()
+        };
+        let mut rounds = Rounds::<BodyId>::default();
+        for _ in 0..Rounds::<BodyId>::MOST {
+            rounds.next();
+            self.round(cx, &mut run, skip)?;
+            let mut resumed = self.body_value.clone();
+            resumed.join(&run.values);
+            if rounds.wide() {
+                // A clause can put the result of `resume` into its value.
+                resumed.join(&run.resumed);
+                resumed.limit_depth(super::widen::DEPTH_MAX);
+            }
+            let mut stable = resumed == run.resumed;
+            for (from, s) in &run.post {
+                let mut s = s.clone();
+                s.remove_bodies(&|b| self.frame.test(b));
+                for &c in self.clauses.iter().filter(|&&c| (self.feeds)(*from, c)) {
+                    let grew = match run.enter.get_mut(&c) {
+                        Some(have) => {
+                            let to = (&mut *cx.facts, &*cx.roots);
+                            rounds.join(to, c, have, &mut |have| have.join(&s))
+                        }
+                        None => join_into(&mut run.enter, c, &s),
+                    };
+                    if grew {
+                        run.grown.insert(c);
+                        stable = false;
+                    }
+                }
+            }
+            if stable {
+                return Ok(run);
+            }
+            run.resumed = resumed;
+        }
+        Err(AlphaError::Later(
+            "the values of the clauses of a handler that do not reach a fixpoint (stage F17)",
+        ))
+    }
 }
 
 /// One run of the handled body `hb` of handler `h` from the states `seeds`
@@ -2072,52 +2506,87 @@ fn run_handled(
     // the value of the handled body, or the value of a clause that resumed
     // (a nested run of a clause). A later `resume` there (a `multi`
     // continuation) goes to the record of the handler.
-    let mut resumed = body_value.clone();
-    let mut post: Vec<State> = Vec::new();
-    let mut clause_values = Tree::none();
-    let mut again: Vec<(Tree, State)> = Vec::new();
-    if let Some(ex) = &exit {
-        let mut stable = false;
-        for _ in 0..POST_ROUNDS {
-            post.clear();
-            let mut vals = Tree::none();
-            cx.hx.open.push(Open::new(h));
-            let mut run = || -> Result<(), AlphaError> {
-                for (rbody, seeds) in post_seeds(cx, &open.resumes, ex, &resumed)? {
-                    let (cb, returns) = post_run(cx, rbody, seeds)?;
-                    let ret = body_of(p, cb)?.ret;
-                    for s in returns {
-                        let v = s.value((cb, ret), &[]);
-                        check_kont_escape(cx, (h, cb), &s, Some(&v), None);
-                        vals.join(&v);
-                        post.push(s);
-                    }
-                }
-                Ok(())
-            };
-            let r = run();
-            let rec = cx.hx.open.pop();
-            r?;
-            again = rec.map(|o| o.again).unwrap_or_default();
-            let mut all = body_value.clone();
-            all.join(&vals);
-            clause_values = vals;
-            if all == resumed {
-                stable = true;
-                break;
-            }
-            resumed = all;
+    //
+    // The code after a `resume` runs when the handled body ends, or when
+    // another clause ends the `handle` with no `resume`. It also runs after
+    // the same code of another run, which can store a value in a local of
+    // the site. So its state is the join of all of these, a fixpoint.
+    //
+    // A clause that runs at most one time does not get its own states, and a
+    // clause with no run waits at no `resume`.
+    let runs = Runs::new(p, hbody, h, clauses, &open);
+    let resumed_in: BTreeSet<BodyId> = open
+        .resumes
+        .iter()
+        .map(|&(c, ..)| clause_around(p, c))
+        .collect();
+    let feeds = |from: BodyId, to: BodyId| resumed_in.contains(&to) && runs.both(from, to);
+    let mut enter: BTreeMap<BodyId, State> = BTreeMap::new();
+    let mut waiting = 0;
+    for &c in clauses {
+        if let Some(ex) = &exit {
+            enter.insert(c, ex.clone());
         }
-        // The values of the clauses did not reach a fixpoint (E-POST-ROUNDS
-        // of the review of group D): the analysis does not know them.
-        if !stable {
-            return Err(AlphaError::Later(
-                "the values of the clauses of a handler that do not reach a fixpoint (stage F17)",
-            ));
+        let mut waits = false;
+        for (_, l) in open.landings.iter().filter(|(d, _)| feeds(**d, c)) {
+            join_into(&mut enter, c, l);
+            waits = true;
+        }
+        waiting += usize::from(waits);
+    }
+    // The code after a `resume` gets the value of a clause that ends the
+    // `handle`.
+    let mut landed: BTreeMap<BodyId, Tree> = BTreeMap::new();
+    for &c in clauses {
+        for (_, v) in open.landing_values.iter().filter(|(d, _)| feeds(**d, c)) {
+            landed.entry(c).or_insert_with(Tree::none).join(v);
         }
     }
+    let code = PostCode {
+        h,
+        clauses,
+        resumes: &open.resumes,
+        landed: &landed,
+        body_value: &body_value,
+        frame: InsideAny::new(p, clauses.to_vec()),
+        feeds: &feeds,
+    };
+    let mut run = PostRun {
+        enter,
+        resumed: body_value.clone(),
+        ..PostRun::default()
+    };
+    if !open.resumes.is_empty() {
+        let first = run.enter.clone();
+        run = code.fixpoint(cx, &first, None)?;
+        // The states of other clauses can come from the code of clause `c`
+        // itself. A clause that runs one time does not get these: its state
+        // comes from the runs of the other clauses only.
+        let own: Vec<BodyId> = resumed_in
+            .iter()
+            .copied()
+            .filter(|&c| resumed_in.len() > 1 && !feeds(c, c) && run.grown.contains(&c))
+            .collect();
+        for &c in &own {
+            let others = code.fixpoint(cx, &first, Some(c))?;
+            if let Some(s) = others.enter.get(&c) {
+                run.enter.insert(c, s.clone());
+            }
+        }
+        if !own.is_empty() {
+            code.round(cx, &mut run, None)?;
+        }
+    }
+    let PostRun {
+        enter,
+        resumed,
+        values: clause_values,
+        post,
+        again,
+        ..
+    } = run;
     let mut after: Option<State> = exit.clone();
-    for s in post.iter().chain(open.landing.iter()) {
+    for s in post.iter().map(|(_, s)| s).chain(open.landings.values()) {
         match &mut after {
             Some(a) => {
                 a.join(s);
@@ -2126,21 +2595,23 @@ fn run_handled(
         }
     }
     let after = after.unwrap_or_else(|| st.clone());
-    let _ = clauses;
     let reentries = std::mem::take(&mut open.reentries);
     let nested = open.nested;
     Ok(HandledRun {
         states,
         exit,
+        enter,
         after,
         body_value,
         resumed,
+        landed,
         clause_values,
         open,
         again,
         reentries,
         nested,
         stopped,
+        waiting,
     })
 }
 
@@ -2164,7 +2635,15 @@ fn finish_handle(
         .get(h.index())
         .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
         .unwrap_or_default();
-    let landing = r.open.landing.clone();
+    let mut landing: Option<State> = None;
+    for s in r.open.landings.values() {
+        match &mut landing {
+            Some(l) => {
+                l.join(s);
+            }
+            None => landing = Some(s.clone()),
+        }
+    }
     let mut after = r.after;
     // A closure that the handled body makes keeps the values of the locals
     // that it captures (`Kept`, `ByRef`): it can run after the `handle`.
@@ -2181,7 +2660,9 @@ fn finish_handle(
     }
     let mut value = r.body_value;
     value.join(&r.clause_values);
-    value.join(&r.open.landing_value);
+    for v in r.open.landing_values.values() {
+        value.join(v);
+    }
     // A closure that captures the capability of the handler and leaves the
     // `handle` (in its value, in a local of the site or in a heap slot)
     // takes the capability out of its handler: W0313 of stage F17.
@@ -2197,7 +2678,7 @@ fn finish_handle(
     // gives a closure of the handled body each capability in scope, so a
     // closure that holds it for nothing does not count.
     let sums = cx.sums;
-    let own = |f: &super::FnVal| performs_cap(p, sums, h, f, &ends, RUN_DEPTH_CAP);
+    let own = |f: &super::FnVal| performs_cap(p, sums, h, f, &ends);
     let local = ends
         .iter()
         .flat_map(|s| s.trees())
@@ -2248,15 +2729,13 @@ fn finish_handle(
         }
     }
     let info = cx.hx.info.entry(h).or_default();
-    if let Some(ex) = &r.exit {
-        match &mut info.exit {
-            Some(e) => {
-                e.join(ex);
-            }
-            None => info.exit = Some(ex.clone()),
-        }
+    for (&c, s) in &r.enter {
+        join_into(&mut info.enter, c, s);
     }
     info.resumed.join(&r.resumed);
+    for (&c, v) in &r.landed {
+        info.landed.entry(c).or_insert_with(Tree::none).join(v);
+    }
     HandleOut {
         states: r.states,
         exit: r.exit,
@@ -2265,6 +2744,7 @@ fn finish_handle(
         landing,
         reentries,
         no_normal: r.stopped,
+        waiting: r.waiting,
     }
 }
 
@@ -2274,8 +2754,10 @@ impl Open {
         Self {
             handler: h,
             resumes: Vec::new(),
-            landing: None,
-            landing_value: Tree::none(),
+            landings: BTreeMap::new(),
+            calls: BTreeSet::new(),
+            many: BTreeSet::new(),
+            landing_values: BTreeMap::new(),
             reentries: Vec::new(),
             nested: false,
             again: Vec::new(),
@@ -2939,7 +3421,7 @@ pub(crate) fn captured_locals(p: &Program, hb: BodyId) -> Vec<super::Key> {
 /// The seeds of the runs of the clauses after their resume points: for each
 /// clause body, the block after each resume point with the state there (the
 /// locals of the clause from the state at the resume point, the other
-/// locals from the state `exit` at the end of the handled body, and the
+/// locals from the state of the clause in `enter`, and the
 /// destination of the `resume` with the value `resumed`).
 ///
 /// # Errors
@@ -2948,13 +3430,17 @@ pub(crate) fn captured_locals(p: &Program, hb: BodyId) -> Vec<super::Key> {
 fn post_seeds(
     cx: &mut Cx<'_>,
     resumes: &[(BodyId, BlockId, State)],
-    exit: &State,
-    resumed: &Tree,
+    enter: &BTreeMap<BodyId, State>,
+    (resumed, landed): (&Tree, &BTreeMap<BodyId, Tree>),
 ) -> Result<Vec<(BodyId, Seeds)>, AlphaError> {
     let p = cx.p;
     let mut by: BTreeMap<BodyId, Seeds> = BTreeMap::new();
     for (cb, rb, sr) in resumes {
         let cbody = body_of(p, *cb)?;
+        let clause = clause_around(p, *cb);
+        let Some(exit) = enter.get(&clause) else {
+            continue;
+        };
         let t = cbody.blocks.get(rb.index()).map(|b| &b.term.kind);
         // A runtime resume node (plan stage R0z Z4b): the call moves its
         // operands, the rest of the handled body runs, and the destination
@@ -2981,7 +3467,8 @@ fn post_seeds(
         };
         note_kept_caps(cx, *cb, sr);
         let mut s = sr.clone();
-        resume_with(cx, *cb, &mut s, (kont, arg, dest), Some(exit), resumed)?;
+        let gets = given_back(resumed, landed, clause);
+        resume_with(cx, *cb, &mut s, (kont, arg, dest), Some(exit), &gets)?;
         by.entry(*cb).or_default().push((*next, s));
     }
     Ok(by.into_iter().collect())
@@ -3194,7 +3681,7 @@ pub fn runtime_resume_term(
         }
     }
     let info = cx.hx.info(rt.h).cloned().unwrap_or_default();
-    runtime_resume_with(cx, (body, block), st, (&rt, t), info.exit.as_ref())
+    runtime_resume_with(cx, (body, block), st, (&rt, t), info.enter.get(&rt.cb))
 }
 
 /// The locals that are not of clause `cb` of handler `h` get their values
@@ -3458,6 +3945,12 @@ pub fn perform_run(
     }
     let mut s0 = st.clone();
     transfer::moves(p, body, &mut s0, args)?;
+    if let Some(o) = cx.hx.open_mut(h) {
+        // A perform in a body inside the handled body.
+        if handled_of(p, h) != Some(body) {
+            o.many.insert(cb);
+        }
+    }
     let run = run_clause(cx, h, cb, (&s0, None), &vals)?;
     // A clause with no resume point: the code after the perform does not
     // run, and any state is right there.
@@ -3645,13 +4138,11 @@ fn run_clause(
         let mut rec = clean_all(sret);
         rec.remove_bodies(&mine);
         if let Some(o) = cx.hx.open_mut(h) {
-            o.landing_value.join(&v);
-            match &mut o.landing {
-                Some(l) => {
-                    l.join(&rec);
-                }
-                None => o.landing = Some(rec),
-            }
+            o.landing_values
+                .entry(cb)
+                .or_insert_with(Tree::none)
+                .join(&v);
+            join_into(&mut o.landings, cb, &rec);
         }
     }
     // An abort that leaves the clause (past its handler).
@@ -4485,13 +4976,11 @@ pub fn call_landings(
     }
     let gv = given(cx, body, block, st, t)?;
     let ops = crate::factgen::frames::call_row_ops(p, cx.tys, body, t);
+    let runs = clause_runs(cx, (body, block), t, (&hs, ops.as_ref()), (st, &gv))?;
     for h in hs {
-        handler(p, h)?;
         let mut v = Tree::none();
-        let s0 = gv.state(st);
-        for (_, cb) in call_op_clauses(p, cx.tys, h, ops.as_ref()) {
-            let vals = gv.values(cx, cb)?;
-            v.join(&run_clause(cx, h, cb, (&s0, gv.frame.map(|f| (f, body))), &vals)?.landing);
+        for (_, _, run) in runs.iter().filter(|(g, ..)| *g == h) {
+            v.join(&run.landing);
         }
         out.push((h, v));
     }
@@ -4598,7 +5087,12 @@ pub fn call_clauses(
     if hs.is_empty() {
         return Ok(());
     }
+    // The clause can run before the callee changes a variable: the values
+    // before the call are possible too.
     let mut start = st.clone();
+    if let Some(b) = before {
+        start.join_values(b, &|f| transfer::once_value(p, f), true);
+    }
     let gv = given(cx, body, block, before.unwrap_or(&start), t)?;
     // A clause runs while the callee waits, and a clause with no `resume`
     // ends the callee: a task handle that the call takes is lost there,
@@ -4618,46 +5112,39 @@ pub fn call_clauses(
     // Only the clauses of the operations that the call can perform (plan
     // stage R0z P-OP).
     let ops = crate::factgen::frames::call_row_ops(p, cx.tys, body, t);
-    for h in hs {
-        handler(p, h)?;
-        let clauses = call_op_clauses(p, cx.tys, h, ops.as_ref());
-        let s0 = gv.state(&start);
-        for (op, cb) in clauses {
-            let vals = gv.values(cx, cb)?;
-            let run = run_clause(cx, h, cb, (&s0, gv.frame.map(|f| (f, body))), &vals)?;
-            if op_gives_refs(p, cx.tys, h, op) {
-                let refs = run.value.flat().refs;
-                if !refs.is_empty() {
-                    cx.hx
-                        .back_refs
-                        .entry((body, block))
-                        .or_default()
-                        .extend(refs);
-                }
+    for (h, op, run) in clause_runs(cx, (body, block), t, (&hs, ops.as_ref()), (&start, &gv))? {
+        if op_gives_refs(p, cx.tys, h, op) {
+            let refs = run.value.flat().refs;
+            if !refs.is_empty() {
+                cx.hx
+                    .back_refs
+                    .entry((body, block))
+                    .or_default()
+                    .extend(refs);
             }
-            if op_gives_fns(p, cx.tys, h, op)
-                && call_performs(cx, body, before.unwrap_or(&start), t, h)?
-            {
-                // The run of the clause stops at its first `resume`: the
-                // values of a later `resume` of a `multi` operation are not in
-                // it (the review of R0k: `rv_p09_d3_multi`).
-                if op_multi(p, cx.tys, h, op) {
-                    return Err(AlphaError::Later(GIVES_BACK));
-                }
-                let v = run.value.flat();
-                back_fns.extend(v.fns.iter().cloned());
-                back_refs.extend(v.refs.iter().copied());
+        }
+        if op_gives_fns(p, cx.tys, h, op)
+            && call_performs(cx, body, before.unwrap_or(&start), t, h)?
+        {
+            // The run of the clause stops at its first `resume`: the
+            // values of a later `resume` of a `multi` operation are not in
+            // it (the review of R0k: `rv_p09_d3_multi`).
+            if op_multi(p, cx.tys, h, op) {
+                return Err(AlphaError::Later(GIVES_BACK));
             }
-            if let Some(a) = run.after {
-                st.join(&a);
-            }
-            if let Some(x) = run.abort {
-                match &mut abort {
-                    Some(a) => {
-                        a.join(&x);
-                    }
-                    None => abort = Some(x),
+            let v = run.value.flat();
+            back_fns.extend(v.fns.iter().cloned());
+            back_refs.extend(v.refs.iter().copied());
+        }
+        if let Some(a) = run.after {
+            st.join(&a);
+        }
+        if let Some(x) = run.abort {
+            match &mut abort {
+                Some(a) => {
+                    a.join(&x);
                 }
+                None => abort = Some(x),
             }
         }
     }
@@ -5079,13 +5566,10 @@ pub fn resume(
         body,
         st,
         (kont, arg, dest),
-        info.exit.as_ref(),
-        &info.resumed,
+        info.enter.get(&cb),
+        &info.gives_back(cb),
     )
 }
-
-/// The most levels of function values that [`performs_cap`] follows.
-const RUN_DEPTH_CAP: usize = 8;
 
 /// True if the function value `f` can perform through the capability of
 /// handler `h` (W0313, plan stage F17): a closure that captures the
@@ -5094,65 +5578,72 @@ const RUN_DEPTH_CAP: usize = 8;
 /// `ends`), runs a parameter, or gives a function value back or away. With
 /// no summary, a capture of the capability counts. Class FP-W0313-RUN of the
 /// second review of group D: a closure that runs a known closure with no
-/// perform does not count.
+/// perform does not count. The walk visits each closure one time, as
+/// [`resumes_kont`] does.
 fn performs_cap(
     p: &Program,
     sums: &super::Summaries,
     h: HandlerId,
     f: &super::FnVal,
     ends: &[&State],
-    depth: usize,
 ) -> bool {
-    let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
-        return false;
-    };
-    let Some(d) = p.closures.get(c.index()) else {
-        return false;
-    };
-    let caps: Vec<u32> = (0..d.captures.len())
-        .map(|k| u32::try_from(k).unwrap_or(u32::MAX))
-        .filter(|&k| capture_handler(p, *c, k) == Some(h))
-        .collect();
-    if caps.is_empty() {
-        return false;
-    }
-    let Ok(s) = sums.closure(*c) else {
-        return true;
-    };
-    if depth == 0
-        || s.performs.iter().any(|pf| {
+    let mut work = vec![f.clone()];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(f) = work.pop() {
+        let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
+            continue;
+        };
+        if !seen.insert(c) {
+            continue;
+        }
+        let Some(d) = p.closures.get(c.index()) else {
+            continue;
+        };
+        let caps: Vec<u32> = (0..d.captures.len())
+            .map(|k| u32::try_from(k).unwrap_or(u32::MAX))
+            .filter(|&k| capture_handler(p, c, k) == Some(h))
+            .collect();
+        if caps.is_empty() {
+            continue;
+        }
+        let Ok(s) = sums.closure(c) else {
+            return true;
+        };
+        if s.performs.iter().any(|pf| {
             caps.iter()
                 .any(|&k| pf.cap == super::summary::CapIface::Cap(k))
-        })
-        || !s.put_fns.is_empty()
-        || !s.ret.fns.is_empty()
-    {
-        return true;
-    }
-    s.runs.iter().any(|r| {
-        if !r.capture {
+        }) || !s.put_fns.is_empty()
+            || !s.ret.fns.is_empty()
+        {
             return true;
         }
-        let Some(src) = d.captures.get(r.param as usize).map(|x| &x.source) else {
-            return true;
-        };
-        let Ok(k) = crate::factgen::alpha::owner_local(p, d.maker, src.local) else {
-            return true;
-        };
-        ends.iter().any(|st| {
-            st.tree(k).is_none_or(|t| {
-                t.flat().fns.iter().any(|g| {
-                    performs_cap(p, sums, h, g, ends, depth - 1)
-                        || matches!(
-                            g,
-                            super::FnVal::Unknown
-                                | super::FnVal::Param(_)
-                                | super::FnVal::ParamResult(_)
-                                | super::FnVal::Capture(_)
-                                | super::FnVal::CaptureResult(_)
-                        )
-                })
-            })
-        })
-    })
+        for r in &s.runs {
+            if !r.capture {
+                return true;
+            }
+            let Some(src) = d.captures.get(r.param as usize).map(|x| &x.source) else {
+                return true;
+            };
+            let Ok(k) = crate::factgen::alpha::owner_local(p, d.maker, src.local) else {
+                return true;
+            };
+            for st in ends {
+                let Some(t) = st.tree(k) else {
+                    return true;
+                };
+                for g in t.flat().fns {
+                    match g {
+                        super::FnVal::Unknown
+                        | super::FnVal::Param(_)
+                        | super::FnVal::ParamResult(_)
+                        | super::FnVal::Capture(_)
+                        | super::FnVal::CaptureResult(_) => return true,
+                        super::FnVal::Closure(_) | super::FnVal::Made(_) => work.push(g),
+                        super::FnVal::Item(..) => {}
+                    }
+                }
+            }
+        }
+    }
+    false
 }

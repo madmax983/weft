@@ -110,18 +110,47 @@ pub fn op_of_caller(
     Ok(out)
 }
 
-/// The wildcard place of the interface root of each parameter of body
-/// `body` that can point into a place of a caller: the pointee of a
-/// reference parameter, the pointees of the references of a by-value
-/// parameter, and the pointees of the references behind a reference
-/// parameter.
+/// Body `body` and the bodies that make it, up to the function: a handled
+/// body, a scope body, a clause and a closure can name what the parameters of
+/// each of them point into.
+fn makers(p: &weft_ir::Program, body: BodyId) -> Vec<BodyId> {
+    let mut out = vec![body];
+    let mut at = body;
+    while let Some(up) = p.bodies.get(at.index()).and_then(|b| b.parent) {
+        if out.contains(&up) {
+            break;
+        }
+        out.push(up);
+        at = up;
+    }
+    out
+}
+
+/// The wildcard place of the interface root of each parameter of body `body`
+/// and of its [`makers`] that can point into a place of a caller.
+///
+/// It is the pointee of a reference parameter, the pointees of the references
+/// of a by-value parameter, and the pointees of the references behind a
+/// reference parameter.
 pub(super) fn param_places(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>, AlphaError> {
+    let mut out = Vec::new();
+    for b in makers(cx.p, body) {
+        own_param_places(cx, b, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// [`param_places`] of the parameters of `body` only, added to `out`.
+pub(super) fn own_param_places(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    out: &mut Vec<PlaceId>,
+) -> Result<(), AlphaError> {
     let p = cx.p;
     let b = p
         .bodies
         .get(body.index())
         .ok_or_else(|| AlphaError::BadPlace(format!("no body b{}", body.0)))?;
-    let mut out = Vec::new();
     for (i, &l) in b.params.iter().enumerate() {
         let Some(d) = b.locals.get(l.index()) else {
             continue;
@@ -141,7 +170,7 @@ pub(super) fn param_places(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>
             out.push(cx.facts.wildcard(r));
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The summary of code of a caller (`docs/ir.md` 6.7, map N2).

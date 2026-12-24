@@ -63,6 +63,11 @@ pub enum IRoot {
     Frame,
     /// A place of a caller.
     Caller,
+    /// In a value that a closure body gives back or stores: a result of a
+    /// value of the interface, with a type parameter as its type (`|| f()`
+    /// with `f: fn() -> T`). It names no place: the run node knows what the
+    /// value gives back (`apply::Sigma::gives`).
+    Given,
     /// The `rc` group of a type definition.
     Group(AdtId),
 }
@@ -257,6 +262,23 @@ pub struct Run {
     /// that the value it gives accesses: a task of the callee that changes a
     /// place while the value reads it is a race (W0312).
     pub during: Wait,
+    /// The interface places that the body (and its callees) can change and
+    /// read after a run of the value, or while its own tasks run then. A
+    /// task that the value starts in a scope of its maker still runs: a
+    /// caller that knows such a task compares these places with the places
+    /// that the task accesses (W0405, `fn f(w, g) { g(); w.push(1) }`).
+    pub rest: Wait,
+    /// A part of `rest` can happen after an abort of the run: a handler of
+    /// the body (or of a callee) catches the abort. The run then stops where
+    /// it waits, so also a task that the value joins can still run.
+    pub rest_caught: bool,
+    /// The interface places that are in conflict with a result of the value
+    /// in the body or in its callees (`factgen::gret::held_over`): the body
+    /// changes the place while it (or a task) holds the result, or it holds
+    /// or accesses the place where it changes the result. The value can give
+    /// back a reference into such a place: the caller that knows the value
+    /// compares them (W0312, `fn f(w, g) { let r = g(); w.push(1); r.len() }`).
+    pub over: Vec<IPlace>,
     /// True if the body only gives the value to code of a caller as an
     /// argument (stage R0e fix 3, H19): the run is the worst way of that
     /// code (`task`, `TaskHow::foreign`). Then `via` names that code, if it
@@ -304,6 +326,15 @@ pub struct Run {
     /// The body reads a place that a result of the run points into (issue
     /// #156). A caller reads the places that its values give back.
     pub ret_read: bool,
+    /// No code of the body uses the result of any run (`f()` as a statement):
+    /// the body cannot store it or give it back.
+    pub ret_dropped: bool,
+    /// No result of a run reaches the result of the body, and no other code
+    /// can get one: the body does not store it, and no other run, operation
+    /// or foreign code gets it as an argument
+    /// (`fn f(g: fn() -> &u64, h: fn() -> &u64) -> &u64 { print(g()); h() }`).
+    /// `false` if the analysis does not know it.
+    pub ret_local: bool,
     /// The interface places behind each position of the run (issue #157):
     /// what the references in the argument point into, at each level. It is
     /// `Held(i)` of the value for position `i`. A body can give a local that
@@ -405,6 +436,10 @@ pub struct Ret {
     /// hold a reference. A one-place result (`&T` or `Option<&T>`) gets a
     /// one-place instance of each wildcard place (ADR 0003).
     pub flows: Vec<IPlace>,
+    /// The result can be (or hold) the result of a value that the body runs.
+    /// `flows` comes from the types: `fn f<T>(g: fn() -> &u64, x: T) -> T {
+    /// g(); x }` never gives back what `g` gives.
+    pub given: bool,
     /// The function values that the result can be (stage F12). The places
     /// that their environments point into are in `places`.
     pub fns: Vec<RetFn>,
@@ -412,6 +447,15 @@ pub struct Ret {
     /// linear closure in a value of a type with a function part (hole H3 of
     /// the review of the ABC preview).
     pub linear: bool,
+    /// The result can hold more than one function value at the same time
+    /// ([`super::AbsVal::many`]).
+    pub many: bool,
+    /// The parameters `i` whose function value ([`RetFn::Param`]) each result
+    /// holds: at each `Return`, some part of the result with a function type
+    /// can only be that value (`fn f(w: &Vec<fn()>, z: &Vec<fn()>) -> (fn(),
+    /// fn()) { (w[0], z[0]) }`). A must part: empty if it is not known,
+    /// or if `fns` has one value.
+    pub sure: Vec<u32>,
     /// The spawn sites of the part `tasks` whose handle the result holds,
     /// and no other value of the body at a `Return` (follow-up F19.3, E-3):
     /// a closure that gives back the handle of a task that it starts. A
@@ -674,6 +718,10 @@ pub struct Summary {
     /// The tasks that the body starts in a scope that it does not own
     /// (stage F18 fills this part).
     pub tasks: Vec<u32>,
+    /// The entries of `tasks` whose task ends before the body returns, on
+    /// each path (a `join` in the body). An abort of the body can leave the
+    /// task running.
+    pub tasks_ended: BTreeSet<u32>,
     /// The body can start a pinned task (a task that captures a
     /// nonportable value, writes through a reference that is not `@ uniq`,
     /// or runs code that the analysis does not follow), or it calls a
@@ -747,6 +795,9 @@ pub struct Summary {
     /// (stage F13). The places that their environments point into are in
     /// `puts`. A run node gives the place of the caller these values.
     pub put_fns: Vec<(IPlace, Vec<RetFn>)>,
+    /// The body can put more than one function value into a place of
+    /// `put_fns` ([`super::AbsVal::many`]).
+    pub put_many: bool,
     /// The reference parameters that are `@ uniq`.
     pub uniq_needs: BTreeSet<u32>,
     /// Each change of the body is below its first parameter (`writes_via`
@@ -810,6 +861,12 @@ pub struct Summary {
     /// make the reference invalid. A node that runs the closure checks each
     /// pair with its σ (W0312).
     pub self_kept: Vec<(IPlace, IPlace)>,
+    /// The parameters whose function value the body can use more than one
+    /// time, where one use at least is a copy that it gives back or stores:
+    /// a later run of the copy is a use too (`fn f(g: fn()) -> (fn(), fn())
+    /// { (g, g) }`, `fn f(g: fn()) -> fn() { g(); g }`). A caller must not
+    /// give a `once` closure there (W0502).
+    pub dups: Vec<u32>,
     /// The results of runs of values of the interface that the body holds
     /// across code of a caller, where the result type names a type
     /// parameter (plan stage R0z GENERIC, gret). The body gives no error for

@@ -1565,8 +1565,8 @@ impl super::Machine<'_, '_> {
                     Some(s) => &mut s.rand,
                     None => &mut self.rand_rng,
                 };
-                let r = rng.next_u64() >> 1;
-                self.deliver(Value::Int(i64::try_from(r).unwrap_or(0)))
+                let r = rng.next_u64();
+                self.deliver(Value::Int(i128::from(r)))
             }
             _ => Ok(self.yield_now()),
         }

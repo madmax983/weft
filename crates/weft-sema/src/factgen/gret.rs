@@ -38,7 +38,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use weft_facts::{FnFacts, NodeId, PlaceId, RootId, VarId};
+use weft_facts::{FnFacts, NodeId, PlaceId, RootId, TaskId, VarId};
 
 use super::alpha::Roots;
 use crate::analysis::summary::HeldResult;
@@ -192,6 +192,267 @@ pub fn finish(
     facts.mutates_at.retain(|(_, q)| !gplaces.contains(q));
     facts.call_mut.retain(|(_, q, _)| !gplaces.contains(q));
     out
+}
+
+/// The places behind the parameters that are in conflict with a result of a
+/// value of the interface (`Run::over`), each with the key of the value.
+///
+/// The body does not know where the result points: `let r = g(); w.push(1);
+/// r.len()` is wrong if `g` gives a reference into `w`. The caller that gives
+/// the value checks that the result and the place do not overlap. These places
+/// are in conflict:
+///
+/// - a place that the body changes while it holds the result (a variable that
+///   can hold it is live), or while a task of the body can access the result;
+/// - a place that a live variable points into, or that a task of the body can
+///   access, where the body changes what the result points into;
+/// - a place that a task accesses while a task that changes the result runs;
+/// - a place that a call changes while the callee has the result as another
+///   argument, or the other way round (`two(g(), w)`, `with(g(), || w.push(1))`;
+///   the rule `alias_conflict` of the spec).
+///
+/// A variable or a task that has a place of the root of the value
+/// ([`Role::Gret`](super::alpha::Role::Gret)) can have the result. One that has
+/// a place of a caller, but of no such root, can have the result of each value
+/// (a callee gave the result back). The body holds the result also after a
+/// store of it behind a parameter (`puts`, `returns`, see [`finish`]). Code of
+/// a caller that runs at a node is not a change of the body: the part
+/// `held_results` has it.
+///
+/// Call it before [`finish`].
+pub fn held_over(
+    facts: &FnFacts,
+    roots: &Roots,
+    (run_at, returns): (&[(u32, bool, NodeId)], &[crate::analysis::State]),
+    puts: &[(NodeId, PlaceId)],
+) -> Vec<(u32, bool, PlaceId)> {
+    let keys: Keys = run_at.iter().map(|r| (r.0, r.1)).collect();
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let runs: BTreeSet<NodeId> = run_at.iter().map(|r| r.2).collect();
+    let own = Results::new(facts, roots, &keys);
+    let is_outer = |q: PlaceId| outer(roots, facts, q);
+    // Each change of the body, with no change that code of a caller makes.
+    let changes: BTreeSet<(NodeId, PlaceId)> = facts
+        .mutates_at
+        .iter()
+        .chain(facts.lends_mut.iter().filter(|r| !runs.contains(&r.0)))
+        .copied()
+        .collect();
+    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); facts.nodes.len()];
+    for &(a, b) in &facts.cfg_edge {
+        if let Some(s) = succ.get_mut(a.index()) {
+            s.push(b.index());
+        }
+    }
+    let mut out: BTreeSet<(u32, bool, PlaceId)> = BTreeSet::new();
+    let mut add = |ks: &Keys, q: PlaceId| {
+        if is_outer(q) {
+            out.extend(ks.iter().map(|&(i, c)| (i, c, q)));
+        }
+    };
+    // The nodes where the body changes a result, with the values.
+    let through: Vec<(usize, Keys)> = changes
+        .iter()
+        .map(|&(n, q)| (n.index(), own.of_place(q)))
+        .filter(|(_, ks)| !ks.is_empty())
+        .collect();
+    let mut points: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
+    for &(v, q) in &facts.points_into {
+        points.entry(v).or_default().push(q);
+    }
+    for (&v, ps) in &points {
+        let ks = own.of_places(ps);
+        let outer_ps: Vec<PlaceId> = ps.iter().copied().filter(|&q| is_outer(q)).collect();
+        if ks.is_empty() && (outer_ps.is_empty() || through.is_empty()) {
+            continue;
+        }
+        let live = live_out(facts, &succ, v);
+        for &(_, q) in changes.iter().filter(|c| live.contains(&c.0.index())) {
+            add(&ks, q);
+        }
+        for (_, ks) in through.iter().filter(|(n, _)| live.contains(n)) {
+            for &q in &outer_ps {
+                add(ks, q);
+            }
+        }
+    }
+    for (&root, &key) in &own.roots {
+        let stored = returns.iter().any(|st| {
+            st.behind()
+                .values()
+                .flatten()
+                .any(|&q| root_of(facts, q) == Some(root))
+        });
+        let mut starts: Vec<usize> = puts
+            .iter()
+            .filter(|r| root_of(facts, r.1) == Some(root))
+            .map(|r| r.0.index())
+            .collect();
+        if stored {
+            starts.extend(
+                run_at
+                    .iter()
+                    .filter(|x| (x.0, x.1) == key)
+                    .map(|x| x.2.index()),
+            );
+        }
+        if starts.is_empty() {
+            continue;
+        }
+        let holds = reach(&succ, &starts);
+        for &(_, q) in changes.iter().filter(|c| holds.contains(&c.0.index())) {
+            add(&Keys::from([key]), q);
+        }
+    }
+    // The arguments of a call: a changed place next to a result.
+    let mut args: BTreeMap<NodeId, BTreeMap<u32, Vec<PlaceId>>> = BTreeMap::new();
+    for &(n, q, i) in &facts.call_arg {
+        args.entry(n).or_default().entry(i).or_default().push(q);
+    }
+    for &(n, m, i) in &facts.call_mut {
+        let through = own.of_place(m);
+        for (_, qs) in args.get(&n).into_iter().flatten().filter(|(j, _)| **j != i) {
+            add(&own.of_places(qs), m);
+            for &q in qs {
+                add(&through, q);
+            }
+        }
+    }
+    // The tasks: the accesses of the body and of other tasks while one runs.
+    let tasks: BTreeSet<TaskId> = facts.spawned_at.iter().map(|r| r.0).collect();
+    let of = |rows: &[(TaskId, PlaceId)], t: TaskId| -> Vec<PlaceId> {
+        rows.iter().filter(|r| r.0 == t).map(|r| r.1).collect()
+    };
+    for &t in &tasks {
+        let (reads, writes) = (of(&facts.task_reads, t), of(&facts.task_writes, t));
+        let write_keys = own.of_places(&writes);
+        let mut all_keys = own.of_places(&reads);
+        all_keys.extend(write_keys.iter().copied());
+        let access: Vec<PlaceId> = reads.iter().chain(&writes).copied().collect();
+        let active = active(facts, &succ, t);
+        for &(_, q) in changes.iter().filter(|c| active.contains(&c.0.index())) {
+            add(&all_keys, q);
+        }
+        for (_, ks) in through.iter().filter(|(n, _)| active.contains(n)) {
+            for &q in &access {
+                add(ks, q);
+            }
+        }
+        if !write_keys.is_empty() {
+            for &(_, q) in facts
+                .reads_at
+                .iter()
+                .filter(|r| active.contains(&r.0.index()) && !runs.contains(&r.0))
+            {
+                add(&write_keys, q);
+            }
+        }
+        for &(u, _) in facts
+            .spawned_at
+            .iter()
+            .filter(|r| r.0 != t && active.contains(&r.1.index()))
+        {
+            let (u_reads, u_writes) = (of(&facts.task_reads, u), of(&facts.task_writes, u));
+            let u_write_keys = own.of_places(&u_writes);
+            let mut u_keys = own.of_places(&u_reads);
+            u_keys.extend(u_write_keys.iter().copied());
+            for &q in &u_writes {
+                add(&all_keys, q);
+            }
+            for &q in &u_reads {
+                add(&write_keys, q);
+            }
+            for &q in &writes {
+                add(&u_keys, q);
+            }
+            for &q in &reads {
+                add(&u_write_keys, q);
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Keys of values of the interface: the parameter, or the capture with `true`.
+type Keys = BTreeSet<(u32, bool)>;
+
+/// The root of fact place `p`.
+fn root_of(facts: &FnFacts, p: PlaceId) -> Option<RootId> {
+    facts.places.get(p.index()).map(|i| i.root)
+}
+
+/// The values whose results a place can be ([`held_over`]).
+struct Results<'f> {
+    facts: &'f FnFacts,
+    /// The value of each `Gret` root.
+    roots: BTreeMap<RootId, (u32, bool)>,
+    /// The root of the places of a caller.
+    caller: Option<RootId>,
+    /// All values that the body runs.
+    keys: &'f Keys,
+}
+
+impl<'f> Results<'f> {
+    fn new(facts: &'f FnFacts, roots: &Roots, keys: &'f Keys) -> Self {
+        Self {
+            facts,
+            roots: roots
+                .grets()
+                .filter_map(|(k, p, _, _)| root_of(facts, p).map(|r| (r, k)))
+                .collect(),
+            caller: roots.caller_root().and_then(|c| root_of(facts, c)),
+            keys,
+        }
+    }
+
+    /// The value whose result `q` is (no result of an unknown value).
+    fn of_place(&self, q: PlaceId) -> Keys {
+        root_of(self.facts, q)
+            .and_then(|r| self.roots.get(&r))
+            .copied()
+            .into_iter()
+            .collect()
+    }
+
+    /// The values whose results the holder of the places `qs` can have.
+    fn of_places(&self, qs: &[PlaceId]) -> Keys {
+        let own: Keys = qs.iter().flat_map(|&q| self.of_place(q)).collect();
+        if own.is_empty()
+            && self.caller.is_some()
+            && qs.iter().any(|&q| root_of(self.facts, q) == self.caller)
+        {
+            return self.keys.clone();
+        }
+        own
+    }
+}
+
+/// The nodes where task `t` can run (`active` of the spec): after a node that
+/// starts it, up to a node that joins it.
+fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize> {
+    let ends: HashSet<usize> = facts
+        .joined_at
+        .iter()
+        .filter(|r| r.0 == t)
+        .map(|r| r.1.index())
+        .collect();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut work: Vec<usize> = facts
+        .spawned_at
+        .iter()
+        .filter(|r| r.0 == t)
+        .map(|r| r.1.index())
+        .collect();
+    while let Some(p) = work.pop() {
+        for &q in succ.get(p).into_iter().flatten() {
+            if seen.insert(q) && !ends.contains(&q) {
+                work.push(q);
+            }
+        }
+    }
+    seen
 }
 
 /// The keys of the values of the interface whose results the body changes

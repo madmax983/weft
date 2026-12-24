@@ -1,0 +1,46 @@
+// A callee runs function values that share a variable of the caller. The result
+// can then point into a place that the variable did not have before the call.
+// Before, the checker accepted the wrong programs.
+fn act_then_get<T>(f: fn() -> T, g: fn()) -> T { g(); f() }
+fn drop_the_first<T>(f: fn() -> &u64, g: fn() -> T) -> T { let x = f(); print(x); g() }
+
+fn another_value_sets_the_variable() {
+    let u: Vec<u64> = [1]
+    let z: Vec<u64> = [1]
+    let s = &u[0]
+    let r = act_then_get(|| s, || { s = &z[0] })
+    z.push(2)
+    print(r)   //~ W0301
+}
+
+fn result_of_the_second_value() {
+    let u: Vec<u64> = [1]
+    let z: Vec<u64> = [1]
+    let r = drop_the_first(|| &u[0], || &z[0])
+    z.push(2)
+    print(r)   //~ W0301
+}
+
+fn change_of_another_list() {
+    let u: Vec<u64> = [1]
+    let z: Vec<u64> = [1]
+    let w: Vec<u64> = [1]
+    let s = &u[0]
+    let r = act_then_get(|| s, || { s = &z[0] })
+    w.push(2)
+    print(r)
+}
+
+// The callee reads the result of the first value and does not give it back.
+fn change_of_the_dropped_list() {
+    let u: Vec<u64> = [1]
+    let z: Vec<u64> = [1]
+    let r = drop_the_first(|| &u[0], || &z[0])
+    u.push(2)
+    print(r)
+}
+
+fn main() {
+    change_of_another_list()
+    change_of_the_dropped_list()
+}

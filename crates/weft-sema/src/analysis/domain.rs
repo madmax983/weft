@@ -126,6 +126,14 @@ pub struct AbsVal {
     pub refs: BTreeSet<PlaceId>,
     /// The function values that the value can be (may).
     pub fns: BTreeSet<FnVal>,
+    /// The values of `fns` that the value is not, but that a closure of `fns`
+    /// owns (a `ByMove` capture): `|| g()` holds `g`. A run of the value does
+    /// not run `g` in place of the closure ([`Self::own_fns`]).
+    pub inner: BTreeSet<FnVal>,
+    /// The value can hold more than one function value at the same time
+    /// (may): `(f, g)`, or a `Vec` with two pushes. `fns` does not count
+    /// them: two results of one maker are one value there.
+    pub many: bool,
     /// The capability and continuation roots that the value can hold (may).
     pub caps: BTreeSet<PlaceId>,
     /// The task sites that the value can be a handle of (may).
@@ -151,6 +159,8 @@ impl AbsVal {
         Self {
             refs: BTreeSet::new(),
             fns: BTreeSet::new(),
+            inner: BTreeSet::new(),
+            many: false,
             caps: BTreeSet::new(),
             tasks: BTreeSet::new(),
             linear: false,
@@ -165,11 +175,22 @@ impl AbsVal {
         Self {
             refs: BTreeSet::new(),
             fns: BTreeSet::new(),
+            inner: BTreeSet::new(),
+            many: false,
             caps: BTreeSet::new(),
             tasks: BTreeSet::new(),
             linear: false,
             empty: true,
             uniq: false,
+        }
+    }
+
+    /// The flag [`Self::many`] with no value: a join says that a value can
+    /// hold more than one function value at the same time.
+    pub fn several() -> Self {
+        Self {
+            many: true,
+            ..Self::none()
         }
     }
 
@@ -187,6 +208,8 @@ impl AbsVal {
         Self {
             refs: BTreeSet::new(),
             fns: BTreeSet::new(),
+            inner: BTreeSet::new(),
+            many: false,
             caps: BTreeSet::new(),
             tasks: BTreeSet::new(),
             linear,
@@ -205,23 +228,36 @@ impl AbsVal {
             self.caps.len(),
             self.tasks.len(),
             self.linear,
+            self.many,
             self.empty,
             self.uniq,
         );
         self.refs.extend(o.refs.iter().copied());
+        // A function value that one side can be is not only in a closure.
+        let inner: BTreeSet<FnVal> = self
+            .inner
+            .union(&o.inner)
+            .filter(|f| !self.is_own(f) && !o.is_own(f))
+            .cloned()
+            .collect();
+        let inner_changed = inner != self.inner;
+        self.inner = inner;
         let fns_changed = join_fns(&mut self.fns, &o.fns);
         self.caps.extend(o.caps.iter().copied());
         self.tasks.extend(o.tasks.iter().copied());
         self.linear |= o.linear;
+        self.many |= o.many;
         self.empty &= o.empty;
         self.uniq &= o.uniq;
         fns_changed
+            || inner_changed
             || before
                 != (
                     self.refs.len(),
                     self.caps.len(),
                     self.tasks.len(),
                     self.linear,
+                    self.many,
                     self.empty,
                     self.uniq,
                 )
@@ -244,10 +280,23 @@ impl AbsVal {
             && (!o.linear || self.linear)
             && (!self.empty || o.empty)
             && (!self.uniq || o.uniq)
+            && (self.many || !o.many)
             && o.refs.iter().all(|q| self.refs.contains(q))
             && o.fns.iter().all(|f| self.fns.contains(f))
+            && o.own_fns().all(|f| !self.inner.contains(f))
             && o.caps.iter().all(|q| self.caps.contains(q))
             && o.tasks.iter().all(|t| self.tasks.contains(t))
+    }
+
+    /// The function values that the value itself can be: `fns` with no value
+    /// that only a closure of the value owns.
+    pub fn own_fns(&self) -> impl Iterator<Item = &FnVal> {
+        self.fns.iter().filter(|f| !self.inner.contains(f))
+    }
+
+    /// True if the value itself can be the function value `f`.
+    fn is_own(&self, f: &FnVal) -> bool {
+        self.fns.contains(f) && !self.inner.contains(f)
     }
 
     /// The join of `self` and `o`.
@@ -278,6 +327,22 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// Keeps the references and the function values, but no linear part and
+    /// no function value that `once` accepts ([`State::join_values`]).
+    /// Returns true if a reference or a function value stays.
+    fn keep_shared(&mut self, once: &dyn Fn(&FnVal) -> bool) -> bool {
+        self.top.fns.retain(|f| !once(f));
+        self.top.inner.retain(|f| !once(f));
+        self.top.tasks.clear();
+        self.top.linear = false;
+        self.top.empty = true;
+        let mut some = !self.top.refs.is_empty() || !self.top.fns.is_empty();
+        for k in self.kids.values_mut() {
+            some |= k.keep_shared(once);
+        }
+        some
+    }
+
     /// A value with no parts.
     pub const fn leaf(v: AbsVal) -> Self {
         Self {
@@ -293,11 +358,7 @@ impl Tree {
 
     /// The value as one abstract value: the join of the top and of each part.
     pub fn flat(&self) -> AbsVal {
-        let mut v = self.top.clone();
-        for k in self.kids.values() {
-            v.join(&k.flat());
-        }
-        v
+        self.flat_without(&[])
     }
 
     /// The value with no part at or below each path of `skip` (paths
@@ -308,13 +369,20 @@ impl Tree {
             return AbsVal::none();
         }
         let mut v = self.top.clone();
+        // The fields of a value are there at the same time.
+        let mut fields = 0_usize;
         for (step, k) in &self.kids {
             let below: Vec<&[PathStep]> = skip
                 .iter()
                 .filter_map(|s| s.split_first().filter(|(h, _)| *h == step).map(|(_, r)| r))
                 .collect();
-            v.join(&k.flat_without(&below));
+            let part = k.flat_without(&below);
+            if matches!(step, PathStep::Field(_)) && !part.fns.is_empty() {
+                fields = fields.saturating_add(1);
+            }
+            v.join(&part);
         }
+        v.many |= fields > 1;
         v
     }
 
@@ -481,6 +549,9 @@ pub struct State {
     /// store put there (may; a weak update). The places that their
     /// environments point into are in `behind`.
     behind_fns: Rc<BTreeMap<PlaceId, BTreeSet<FnVal>>>,
+    /// The heap slots that can hold more than one function value at the same
+    /// time (may, [`AbsVal::many`]).
+    behind_many: Rc<BTreeSet<PlaceId>>,
     /// The task sites whose handle a value can hold that no local of the
     /// component holds (may, plan stage F18): a handle that went to a
     /// callee, behind a reference, into a task, or that a `detach`
@@ -706,6 +777,27 @@ impl PathSet {
         } else {
             self.0.insert(key, Rc::new(kept));
         }
+    }
+
+    /// Cuts each path to its first `max` steps. Returns true if a path
+    /// changed.
+    fn limit_depth(&mut self, max: usize) -> bool {
+        let deep: Vec<Key> = self
+            .0
+            .iter()
+            .filter(|(_, s)| s.iter().any(|p| p.len() > max))
+            .map(|(k, _)| *k)
+            .collect();
+        for &k in &deep {
+            if let Some(set) = self.0.get(k) {
+                let cut = set
+                    .iter()
+                    .map(|p| p.iter().take(max).copied().collect())
+                    .collect();
+                self.0.insert(k, Rc::new(cut));
+            }
+        }
+        !deep.is_empty()
     }
 
     /// The paths of local `key`.
@@ -947,7 +1039,9 @@ impl State {
 
     /// Makes each part of the value of each local at depth `max` one
     /// summary part ([`Tree::limit_depth`], `super::widen`). Only a tree
-    /// that changes is copied. Returns true if a value changed.
+    /// that changes is copied. A hole below depth `max` becomes a hole at
+    /// that depth: the whole part can have no value there (a sound result,
+    /// the holes are a may set). Returns true if a value or a hole changed.
     pub fn limit_depth(&mut self, max: usize) -> bool {
         let deep: Vec<Key> = self
             .vals
@@ -962,7 +1056,8 @@ impl State {
                 self.vals.insert(k, Rc::new(copy));
             }
         }
-        !deep.is_empty()
+        let holes = self.holes.limit_depth(max);
+        holes || !deep.is_empty()
     }
 
     /// Removes the value, the may part, the must part and the holes of each
@@ -1093,11 +1188,63 @@ impl State {
                 changed |= self.store_fns_behind(*q, fns.iter().cloned());
             }
         }
+        for &q in o.behind_many.iter() {
+            changed |= self.store_many_behind(q);
+        }
         changed |= self.lose_tasks(o.lost.iter().copied());
         self.vals.share_equal(&o.vals);
         self.may.0.share_equal(&o.may.0);
         self.must.0.share_equal(&o.must.0);
         self.holes.0.share_equal(&o.holes.0);
+        changed
+    }
+
+    /// Joins the references and the function values of `o` into `self`: of
+    /// the locals and behind the places. A linear value and a function value
+    /// that `once` accepts stay out: they are in one place only, and the
+    /// facts must see where they come in. The may and must parts stay.
+    /// Returns true if `self` changed. A local with no value in `self` gets
+    /// one only with `new_locals`.
+    pub fn join_values(
+        &mut self,
+        o: &Self,
+        once: &dyn Fn(&FnVal) -> bool,
+        new_locals: bool,
+    ) -> bool {
+        let mut new: Vec<(Key, Rc<Tree>)> = Vec::new();
+        for (k, t) in o.vals.not_shared(&self.vals) {
+            let have = self.vals.get(*k);
+            if have.is_some_and(|mine| Rc::ptr_eq(mine, t) || mine.includes(t)) {
+                continue;
+            }
+            let mut t = (**t).clone();
+            if !t.keep_shared(once) {
+                continue;
+            }
+            match have {
+                Some(mine) => {
+                    let mut joined = (**mine).clone();
+                    if joined.join(&t) {
+                        new.push((*k, Rc::new(joined)));
+                    }
+                }
+                None if new_locals => new.push((*k, Rc::new(t))),
+                None => {}
+            }
+        }
+        let mut changed = !new.is_empty();
+        for (k, t) in new {
+            self.vals.insert(k, t);
+        }
+        for (q, refs) in o.behind.iter() {
+            changed |= self.store_behind(*q, refs.iter().copied());
+        }
+        for (q, fns) in o.behind_fns.iter() {
+            changed |= self.store_fns_behind(*q, fns.iter().filter(|f| !once(f)).cloned());
+        }
+        for &q in o.behind_many.iter() {
+            changed |= self.store_many_behind(q);
+        }
         changed
     }
 
@@ -1141,6 +1288,9 @@ impl State {
                 changed |= self.store_fns_behind(*q, fns.iter().cloned());
             }
         }
+        for &q in o.behind_many.iter() {
+            changed |= self.store_many_behind(q);
+        }
         changed |= self.lose_tasks(o.lost.iter().copied());
         changed
     }
@@ -1161,6 +1311,18 @@ impl State {
         slot.extend(new);
         widen_fns(slot);
         *slot != before
+    }
+
+    /// The heap slot at the fact place `q` can hold more than one function
+    /// value at the same time. Returns true if the state changed.
+    pub fn store_many_behind(&mut self, q: PlaceId) -> bool {
+        !self.behind_many.contains(&q) && Rc::make_mut(&mut self.behind_many).insert(q)
+    }
+
+    /// The heap slots that can hold more than one function value at the same
+    /// time ([`AbsVal::many`]).
+    pub fn behind_many(&self) -> &BTreeSet<PlaceId> {
+        &self.behind_many
     }
 
     /// The function values of the heap slots: each place that got a store of

@@ -70,6 +70,11 @@ pub struct Em<'a> {
     /// moves its parts one at a time, and its later parts are not a use of
     /// a moved value (the old lowering moves the whole value once).
     pub skip_s: Option<Key>,
+    /// The parts that the earlier binds of the current pattern moved. A copy
+    /// of a `once` closure moves it, but the state of the analysis has no
+    /// hole for it. Also the parts that the operands of the current node
+    /// move (`(p.1, p.0)`).
+    pub taken: Vec<(Key, Vec<PathStep>)>,
     /// The summary of each function that a call can run.
     pub sums: &'a crate::analysis::Summaries,
     /// The blocks of the component that are in a cycle of the CFG.
@@ -120,6 +125,11 @@ pub struct Em<'a> {
     /// that a callee made, a callee or a closure that lends. The summary of
     /// the body gets their interface places (part `lends`, follow-up F13.2).
     pub own_lends: Vec<(NodeId, PlaceId)>,
+    /// The `lends_mut` of the environment of a function value of the
+    /// interface at a run node of it (an entry of `runs`): the caller
+    /// applies the value that it gives there, so the summary has no row
+    /// for them (`crate::analysis::summary_check`).
+    pub value_lends: Vec<(NodeId, PlaceId)>,
     /// The tasks of the body that run a function value of the interface
     /// (code of a caller, plan stage F19): the task, the parameter (or
     /// capture) and if it is a capture, and if the task is a `fork` branch.
@@ -150,7 +160,7 @@ pub struct Em<'a> {
     /// it runs a function value of the interface of the body (index,
     /// capture): the part `during` of the runs of the callee (`Run::during`,
     /// stage R0e fix, OR7). The body gives them to its own runs.
-    pub run_during: Vec<(u32, bool, PlaceId, bool)>,
+    pub run_during: Vec<crate::analysis::tasks::Inherited>,
     /// The task whose run `emit_apps` emits now, and if it is a `fork`
     /// branch: a run of a function value of the interface there is a run
     /// as a task (`task_runs`).
@@ -352,6 +362,15 @@ fn is_prefix<T: PartialEq>(a: &[T], b: &[T]) -> bool {
 }
 
 impl Em<'_> {
+    /// The parameter whose references point into the root of place `q`, or
+    /// whose references reach it.
+    fn param_of_root(&self, q: PlaceId) -> Option<u32> {
+        match self.roots.role(self.facts.place(q).root)? {
+            super::alpha::Role::Param(_, i) | super::alpha::Role::Held(_, i) => Some(i),
+            _ => None,
+        }
+    }
+
     /// The context of the transfer functions.
     pub(super) const fn cx(&mut self) -> Cx<'_> {
         Cx {
@@ -838,6 +857,58 @@ fn linear_outside(tys: &mut TyTable, t: TyId, skip: &[Vec<PathStep>]) -> bool {
     }
 }
 
+/// True if a part of a value of type `t` that is not at or below a path of
+/// `skip` can hold a function value. A path through a variant says that the
+/// value is that variant, so the payloads of the other ones do not count.
+fn fns_outside(tys: &mut TyTable, t: TyId, skip: &[Vec<PathStep>]) -> bool {
+    if skip.iter().any(Vec::is_empty) {
+        return false;
+    }
+    if skip.is_empty() || !crate::props::ir_has_fns(tys, t) {
+        return crate::props::ir_has_fns(tys, t);
+    }
+    let below = |s: PathStep| -> Vec<Vec<PathStep>> {
+        skip.iter()
+            .filter(|p| p.first() == Some(&s))
+            .map(|p| p.get(1..).unwrap_or(&[]).to_vec())
+            .collect()
+    };
+    let parts: Vec<(PathStep, TyId)> = match tys.try_get(t).cloned() {
+        Some(Ty::Tuple(ts)) => fields(&ts),
+        Some(Ty::Adt(a, args)) => match tys.adts().get(a.index()).map(|d| d.kind.clone()) {
+            Some(AdtKind::Struct(fs)) => {
+                let ts: Vec<TyId> = fs.iter().map(|f| subst(tys, f.ty, &args)).collect();
+                fields(&ts)
+            }
+            Some(AdtKind::Enum(vs)) => {
+                return vs.iter().enumerate().any(|(v, var)| {
+                    let inside = below(PathStep::Variant(u32::try_from(v).unwrap_or(u32::MAX)));
+                    if inside.is_empty() || inside.iter().any(Vec::is_empty) {
+                        return false;
+                    }
+                    let ts: Vec<TyId> = var.fields.iter().map(|&y| subst(tys, y, &args)).collect();
+                    // The payload is a tuple of the fields of the variant.
+                    let payload = tys.intern(Ty::Tuple(ts));
+                    fns_outside(tys, payload, &inside)
+                });
+            }
+            _ => return true,
+        },
+        _ => return true,
+    };
+    parts
+        .into_iter()
+        .any(|(s, x)| fns_outside(tys, x, &below(s)))
+}
+
+/// The steps and the types of the fields `ts`.
+fn fields(ts: &[TyId]) -> Vec<(PathStep, TyId)> {
+    ts.iter()
+        .enumerate()
+        .map(|(i, &x)| (PathStep::Field(u32::try_from(i).unwrap_or(u32::MAX)), x))
+        .collect()
+}
+
 // ------------------------------------------------------------ operands
 
 /// An operand at node `n`.
@@ -933,6 +1004,16 @@ fn operand_move_only(em: &mut Em<'_>, n: NodeId, st: &State, op: &Operand) -> R 
     Ok(())
 }
 
+/// Variable `v` moves and then is used in a part of the graph of its own:
+/// one node moves it two times.
+fn move_twice(em: &mut Em<'_>, v: VarId, at: Span) {
+    let a = em.facts.add_ir_node(at, "first move", "moved twice", "");
+    let b = em.facts.add_ir_node(at, "second move", "moved twice", "");
+    em.facts.cfg_edge.push((a, b));
+    em.facts.moved_at.push((v, a));
+    em.facts.uses.push((v, b));
+}
+
 /// Two operands of one node that move the same place (`(f, f)`,
 /// `pair(f, f)`, `(p.0, p.0)`, a capture of a closure body, the arguments of
 /// a perform; I-2 of the second review of group F, follow-up F20.3; I-8 of
@@ -979,11 +1060,7 @@ pub(super) fn dup_moves(em: &mut Em<'_>, st: &State, ops: &[&Operand], at: Span)
         let Some(v) = v else {
             continue;
         };
-        let a = em.facts.add_ir_node(at, "first move", "moved twice", "");
-        let b = em.facts.add_ir_node(at, "second move", "moved twice", "");
-        em.facts.cfg_edge.push((a, b));
-        em.facts.moved_at.push((v, a));
-        em.facts.uses.push((v, b));
+        move_twice(em, v, at);
     }
     Ok(())
 }
@@ -1094,11 +1171,47 @@ fn moved(em: &mut Em<'_>, n: NodeId, st: &State, q: &Place, al: &Alpha) -> R {
             }
             _ => true,
         };
-        if by_type && by_state {
+        if (by_type && by_state) || closures_stay(em, st, k, q) {
             em.facts.rest_linear.push((s, n));
         }
     }
     Ok(())
+}
+
+/// True if a closure that owns a linear value can stay in local `k` after a
+/// move of the part `q` of it: another field holds one, or `q` is an element
+/// and the elements can be more than one closure. The type of a closure does
+/// not tell that it is linear, so [`rest_linear`] does not see it.
+fn closures_stay(em: &mut Em<'_>, st: &State, k: (BodyId, LocalId), q: &Place) -> bool {
+    let prefix = move_prefix(q);
+    let Some(path) = steps(prefix) else {
+        return false;
+    };
+    let mut skip = st.holes_below(k, &[]);
+    skip.push(path.clone());
+    let taken = em.taken.iter().filter(|(x, _)| *x == k);
+    skip.extend(taken.map(|(_, p)| p.clone()));
+    // The value can be in the local as a whole (`let w = mk(c); w.x`): the
+    // type tells if another part can hold a closure.
+    let t = super::alpha::place_ty(em.p, em.tys, em.body, &Place::local(q.local));
+    let other = t.is_none_or(|t| fns_outside(em.tys, t, &skip));
+    let skip: Vec<&[PathStep]> = skip.iter().map(Vec::as_slice).collect();
+    let rest = st.value(k, &[]).flat_without(&skip).fns;
+    let mut linear = |fns: &std::collections::BTreeSet<FnVal>| {
+        let mut cx = em.cx();
+        fns.iter().any(|f| transfer::linear_closure(&mut cx, f))
+    };
+    if other && linear(&rest) {
+        return true;
+    }
+    let element = q
+        .proj
+        .get(prefix.len()..)
+        .unwrap_or(&[])
+        .iter()
+        .any(|p| matches!(p, Proj::Index(_)));
+    let all = st.value(k, &path).flat();
+    element && (all.many || all.own_fns().count() > 1) && linear(&all.fns)
 }
 
 // ------------------------------------------------------------ statements
@@ -2646,7 +2759,13 @@ pub(super) fn deep_uses(
         return Ok(());
     }
     let base = em.key(q.local)?;
-    deep_chain(em, n, st, refs, Some(base))
+    // The handles on the way to the places: the object behind a handle can
+    // hold a reference that only the variable of the handle knows.
+    let body = em.body;
+    let v = transfer::operand(&mut em.cx(), body, st, op)?;
+    let mut start = refs.to_vec();
+    start.extend(v.flat().refs.into_iter().filter(|&r| em.roots.is_handle(r)));
+    deep_chain(em, n, st, &start, Some(base))
 }
 
 /// The walk of [`deep_uses`] from the places `refs` at node `n`: `uses` of
@@ -2682,21 +2801,18 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
             continue;
         }
         uses.extend(em.owner_vars(r, base));
-        work.extend(
-            named_refs(em, next)
-                .into_iter()
-                .filter(|p| !seen.contains(p)),
-        );
+        work.extend(next.into_iter().filter(|p| !seen.contains(p)));
     }
     uses.sort();
     uses.dedup();
     // The read reads each place on the chain (C5 of the fact oracle,
     // `docs/ir.md` 8.5).
+    let reads = named_refs(em, seen);
     em.apply(
         n,
         Frag {
             uses,
-            reads: seen.into_iter().collect(),
+            reads,
             ..Frag::default()
         },
     );
@@ -3538,7 +3654,7 @@ pub fn call(
     }
     via_receiver(em, main, st, args, sum.only_self, &changed)?;
     let places: Vec<PlaceId> = changed.iter().map(|(q, _)| *q).collect();
-    fn_linear_args(em, st, args, &places)?;
+    fn_linear_args(em, st, args, &places, sum, &decl.params)?;
     put_linear(em, &out.put_fns);
     gets_linear(em, main, st, &places);
     // The callee frame root: a local of the callee that the result points
@@ -3669,13 +3785,14 @@ pub fn call(
         let runs = sum
             .runs
             .iter()
-            .any(|r| !r.capture && r.param as usize == i && !r.maybe && !r.task);
+            .any(|r| !r.capture && r.param as usize == i && !r.maybe && !r.task)
+            || gives_arg_back(em.tys, sum, (i, pt), out.sigma.ret_ty);
         // A maker whose result is linear: the callee does not know that
         // the result is linear, so it can drop it also when it runs the
         // maker (hole H3b of the second review of the ABC preview).
         let reach = transfer::reach_fns(&mut em.cx(), body, st, op)?;
         let results = gives_linear(em, &reach);
-        if runs && !results {
+        if runs && !results && !several_linear(em, st, pt, op)? {
             continue;
         }
         let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
@@ -3702,7 +3819,15 @@ pub fn call(
     if let Some(r) = nodes.ret {
         held_refs(em, r, st, args)?;
         bind_dest(em, r, st, dest, &out.ret)?;
-        once_copied_out(em, r, st, sum, args)?;
+        dup_args(em, (main, r), st, sum, args, origin)?;
+        drops.extend(once_copied_out(
+            em,
+            r,
+            st,
+            sum,
+            args,
+            (main, dest, at, &callee),
+        )?);
         for (q, refs) in &out.stores {
             // A store with no known handle (a `puts` of an `rc` object
             // through a by-value handle) keeps the rule of the old lowering.
@@ -3716,7 +3841,7 @@ pub fn call(
             .chain(out.apps.iter().flat_map(|a| a.muts.iter()))
             .map(|(q, _)| *q)
             .collect();
-        fn_stores(em, r, st, args, &changed, at)?;
+        fn_stores(em, r, st, (args, &decl.params), &changed, at)?;
         apps_at_ret(em, r, st, &out.apps, at)?;
         em.apply(r, kernel::end(&drops, false));
     }
@@ -4438,7 +4563,15 @@ fn during_check(
     if let Some(r) = &app.run {
         for (ps, write) in [(&app.during_writes, true), (&app.during_reads, false)] {
             em.run_during
-                .extend(ps.iter().map(|&q| (r.param, r.capture, q, write)));
+                .extend(ps.iter().map(|&q| crate::analysis::tasks::Inherited {
+                    param: r.param,
+                    capture: r.capture,
+                    place: Some(q),
+                    write,
+                    rest: false,
+                    caught: false,
+                    over: false,
+                }));
         }
     }
     if app.code {
@@ -4630,6 +4763,174 @@ pub fn wait_task_places(facts: &mut weft_facts::FnFacts, waits: &[WaitTask]) {
     }
     facts.task_writes.extend(add);
     facts.reads_at.extend(reads);
+}
+
+/// A task that a function value starts in a scope of its maker, and the
+/// places that the callee that runs the value accesses after the run
+/// (`Run::rest`).
+#[derive(Clone, Debug)]
+pub struct RestTask {
+    /// The `Main` node of the call.
+    pub main: NodeId,
+    /// The task.
+    pub task: weft_facts::TaskId,
+    /// The places that the callee changes after the run.
+    pub writes: Vec<PlaceId>,
+    /// The places that the callee reads after the run.
+    pub reads: Vec<PlaceId>,
+}
+
+/// The places that a callee accesses after it runs the value of `app` at
+/// the call node `main` (`Applied::rest_writes`, `Applied::rest_reads`).
+///
+/// A value of the interface of the body: the places go to its part `runs`,
+/// and the caller that gives the value checks them. A value that starts a
+/// task in a scope of its maker: the task can run at that code of the callee
+/// ([`rest_places`]). A task that the value joins ends before that code,
+/// but not if the callee catches an abort of the value (a timeout stops it at
+/// the `join`).
+fn rest_tasks(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied) {
+    if let Some(r) = &app.run {
+        let give = |place, write| crate::analysis::tasks::Inherited {
+            param: r.param,
+            capture: r.capture,
+            place,
+            write,
+            rest: true,
+            caught: app.rest_caught,
+            over: false,
+        };
+        em.run_during
+            .extend(app.rest_writes.iter().map(|&q| give(Some(q), true)));
+        em.run_during
+            .extend(app.rest_reads.iter().map(|&q| give(Some(q), false)));
+        if app.rest_caught {
+            em.run_during.push(give(None, false));
+        }
+    }
+    if app.rest_writes.is_empty() && app.rest_reads.is_empty() {
+        return;
+    }
+    for &site in &app.summary.tasks {
+        if app.summary.tasks_ended.contains(&site) && !app.rest_caught {
+            continue;
+        }
+        if let Some(&task) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) {
+            em.hx.rest_tasks.push(RestTask {
+                main,
+                task,
+                writes: app.rest_writes.clone(),
+                reads: app.rest_reads.clone(),
+            });
+        }
+    }
+}
+
+/// The places that a callee changes while it holds a result of the value of
+/// `app` (`Applied::over`).
+///
+/// A value of the interface of the body: the places go to its part `runs`,
+/// and the caller that gives the value checks them. A value that the body
+/// knows: a node of its own gets `call_arg` of what the value gives back and
+/// `call_mut` of the places. W0312 then says that the callee keeps a reference
+/// into a place that it changes. Only the value that the callee runs itself
+/// counts: its result holds what the values inside it give back.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn held_over(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) -> R {
+    if app.over.is_empty() {
+        return Ok(());
+    }
+    if let Some(r) = &app.run {
+        em.run_during
+            .extend(app.over.iter().map(|&q| crate::analysis::tasks::Inherited {
+                param: r.param,
+                capture: r.capture,
+                place: Some(q),
+                write: true,
+                rest: true,
+                caught: false,
+                over: true,
+            }));
+        return Ok(());
+    }
+    let Some(j) = app.callee_param else {
+        return Ok(());
+    };
+    let given = crate::analysis::apply::ret_places(&mut em.cx(), &app.summary, &app.sigma)?;
+    if given.is_empty() {
+        return Ok(());
+    }
+    let callee = em
+        .facts
+        .nodes
+        .get(main.index())
+        .map_or_else(String::new, |n| n.label.clone());
+    let x = em.facts.add_ir_node(at, callee, "held result", "");
+    let root = crate::roots::fn_arg(j as usize);
+    em.facts
+        .call_arg
+        .extend(given.into_iter().map(|p| (x, p, root)));
+    em.facts
+        .call_mut
+        .extend(app.over.iter().map(|&q| (x, q, crate::roots::STORED)));
+    Ok(())
+}
+
+/// Gives each call of `rests` the accesses of its callee that a task of a
+/// function value can run with (`Run::rest`).
+///
+/// The facts of the component are whole. A callee that runs a value and then
+/// changes a place, where the value started a task that accesses the place,
+/// is a race: `fn f(w, g) { g(); w.push(1) }`. The call has one node for all
+/// that the callee does, and the task starts after it. So the task also
+/// starts on each edge into the node, and the node lends what the callee
+/// changes and reads what it reads, but only in a root that the task
+/// accesses in conflict: the order is lost at one node, and a callee that
+/// does the same accesses before the run only is correct.
+pub fn rest_places(facts: &mut weft_facts::FnFacts, rests: &[RestTask]) {
+    for r in rests {
+        let root = |q: PlaceId| facts.places.get(q.index()).map(|i| i.root);
+        let of = |ps: &[(weft_facts::TaskId, PlaceId)]| -> std::collections::BTreeSet<_> {
+            ps.iter()
+                .filter(|(t, _)| *t == r.task)
+                .filter_map(|&(_, q)| root(q))
+                .collect()
+        };
+        let changed = of(&facts.task_writes);
+        let mut all = of(&facts.task_reads);
+        all.extend(changed.iter().copied());
+        let hit = |ps: &[PlaceId], by: &std::collections::BTreeSet<_>| -> Vec<PlaceId> {
+            ps.iter()
+                .copied()
+                .filter(|&q| root(q).is_some_and(|x| by.contains(&x)))
+                .collect()
+        };
+        let writes = hit(&r.writes, &all);
+        let reads = hit(&r.reads, &changed);
+        if writes.is_empty() && reads.is_empty() {
+            continue;
+        }
+        let before: Vec<NodeId> = facts
+            .cfg_edge
+            .iter()
+            .filter(|&&(_, b)| b == r.main)
+            .map(|&(a, _)| a)
+            .collect();
+        for n in before {
+            if !facts.spawned_at.contains(&(r.task, n)) {
+                facts.spawned_at.push((r.task, n));
+            }
+        }
+        facts
+            .lends_mut
+            .extend(writes.into_iter().map(|q| (r.main, q)));
+        facts
+            .reads_at
+            .extend(reads.into_iter().map(|q| (r.main, q)));
+    }
 }
 
 /// True if a run of summary `s` can perform an operation other than
@@ -5578,7 +5879,7 @@ fn value_run(
             captures_given_out(em, st, nodes, (c, &app.summary), callee, (at, &name))?;
         }
     }
-    let drops = dropped_fn_args(em, (main, at, &name), st, fn_params, args, &out.apps)?;
+    let mut drops = dropped_fn_args(em, (main, at, &name), st, fn_params, args, &out.apps)?;
     if let Some(r) = nodes.ret {
         held_refs(em, r, st, args)?;
         bind_dest(em, r, st, dest, ret)?;
@@ -5587,13 +5888,15 @@ fn value_run(
             .iter()
             .flat_map(|a| a.muts.iter().map(|(q, _)| *q))
             .collect();
-        fn_stores(em, r, st, args, &changed, at)?;
+        fn_stores(em, r, st, (args, &[]), &changed, at)?;
         apps_at_ret(em, r, st, &out.apps, at)?;
         // A closure that gives back a function value of a reference
         // argument copies it out of the referent (b14-run).
         for app in &out.apps {
             if app.kind == crate::analysis::apply::RunKind::Closure {
-                once_copied_out(em, r, st, &app.summary, args)?;
+                dup_args(em, (main, r), st, &app.summary, args, origin)?;
+                let to = (main, dest, at, name.as_str());
+                drops.extend(once_copied_out(em, r, st, &app.summary, args, to)?);
             }
         }
         em.apply(r, kernel::end(&drops, false));
@@ -5647,14 +5950,17 @@ fn dropped_fn_args(
             RunKind::Item | RunKind::Closure if results => true,
             // A value that the callee runs on some paths only can go away
             // with no run (hole H5 of the review of the ABC preview).
-            RunKind::Item | RunKind::Closure => !a
-                .summary
-                .runs
-                .iter()
-                .any(|r| !r.capture && r.param as usize == i && !r.maybe),
+            RunKind::Item | RunKind::Closure => {
+                !gives_arg_back(em.tys, &a.summary, (i, pt), a.sigma.ret_ty)
+                    && !a
+                        .summary
+                        .runs
+                        .iter()
+                        .any(|r| !r.capture && r.param as usize == i && !r.maybe)
+            }
             _ => false,
         });
-        if !drops {
+        if !drops && !several_linear(em, st, pt, op)? {
             continue;
         }
         let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
@@ -5679,6 +5985,47 @@ fn dropped_fn_args(
         out.push(var);
     }
     Ok(out)
+}
+
+/// True if the argument `op` of type `t` can hold more than one closure at
+/// the same time, and one of them owns a linear value (`fst((f, g))`). One
+/// run of the argument then does not run each closure that the callee gets.
+/// A callee that runs the argument more than once is an error of the `once`
+/// rule (W0502).
+///
+/// # Errors
+///
+/// The errors of α.
+fn several_linear(em: &mut Em<'_>, st: &State, t: TyId, op: &Operand) -> Result<bool, AlphaError> {
+    let body = em.body;
+    let mut cx = em.cx();
+    if !crate::analysis::apply::several_fns(cx.tys, t) {
+        return Ok(false);
+    }
+    let (own, many) = transfer::own_fns(&mut cx, body, st, op)?;
+    if !many && own.len() < 2 {
+        return Ok(false);
+    }
+    // `|| f()` owns the linear value of `f`.
+    let fns = transfer::reach_fns(&mut cx, body, st, op)?;
+    Ok(fns.iter().any(|f| transfer::linear_closure(&mut cx, f)))
+}
+
+/// True if the result of `sum`, of type `ret`, is the value of parameter `i`
+/// of type `param` on each path (`|q: fn()| q`): the caller gets the value
+/// back. Each result must hold the value: `Option<fn()>` can be `None`.
+fn gives_arg_back(
+    tys: &mut TyTable,
+    sum: &crate::analysis::summary::Summary,
+    (i, param): (usize, TyId),
+    ret: Option<TyId>,
+) -> bool {
+    use crate::analysis::summary::RetFn;
+    let is_fn = matches!(tys.try_get(param), Some(Ty::Fn(_)));
+    let mut fns = sum.ret.fns.iter();
+    let param_only =
+        matches!((fns.next(), fns.next()), (Some(RetFn::Param(j)), None) if *j as usize == i);
+    param_only && is_fn && ret.is_some_and(|t| crate::analysis::apply::has_fn(tys, t))
 }
 
 /// True if a run of one of the function values `fns` can give back a linear
@@ -5844,6 +6191,10 @@ fn emit_apps(
             };
             for &site in &app.summary.tasks {
                 em.started.push(site);
+                let ended = app.summary.tasks_ended.contains(&site);
+                em.hx
+                    .run_starts
+                    .push((site, ended && !app.rest_caught, main));
                 if let Some(&t) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) {
                     em.facts.spawned_at.push((t, n));
                     if early_start && !em.facts.spawned_at.contains(&(t, main)) {
@@ -5919,7 +6270,7 @@ fn emit_apps(
             // caller applies the value that it gives).
             em.facts.reads_at.extend(app.reads.iter().map(|&q| (n, q)));
             let places: Vec<PlaceId> = changed.iter().map(|(q, _)| *q).collect();
-            fn_linear_args(em, st, args, &places)?;
+            fn_linear_args(em, st, args, &places, &app.summary, &[])?;
             put_linear(em, &app.put_fns);
             // A capture that the closure rebinds gets its new value at
             // `Ret` (`whole`): the change at `n` is no overwrite of it.
@@ -5941,6 +6292,9 @@ fn emit_apps(
             for (mb, src) in &app.once {
                 if let Some(v) = em.base_var(*mb, src)? {
                     em.facts.moved_at.push((v, n));
+                    if first && app.once_twice.contains(&(*mb, src.clone())) {
+                        move_twice(em, v, at);
+                    }
                 }
             }
             // Code of a caller can change what the environment of the value
@@ -5948,6 +6302,18 @@ fn emit_apps(
             for &q in &app.lends {
                 em.facts.lends_mut.push((n, q));
                 em.facts.reads_at.push((n, q));
+            }
+            // The value of a parameter of this body: the places of its
+            // environment are the places that the parameter points into.
+            if app.code {
+                if let Some(r) = app.run.as_ref().filter(|r| !r.capture) {
+                    let at = if rebinds { n } else { main };
+                    for &q in &app.lends {
+                        if em.param_of_root(q) == Some(r.param) {
+                            em.value_lends.push((at, q));
+                        }
+                    }
+                }
             }
             // A late run lends at `Main`: the callee runs the value before
             // it returns, so the lend invalidates each reference that lives
@@ -5974,6 +6340,10 @@ fn emit_apps(
             }
             if first && em.in_task.is_none() {
                 during_check(em, main, app, (mutated, lent, read));
+            }
+            if first {
+                rest_tasks(em, main, app);
+                held_over(em, main, app, at)?;
             }
             // The caller of the body does not apply this value again (no
             // entry of `runs`): its lends go into the summary of the body
@@ -6022,6 +6392,25 @@ fn emit_apps(
                     em.facts.moved_at.push((v, n));
                 }
             }
+        }
+        // A closure that owns a linear value, and that the run takes out of a
+        // place of this body on some paths only (`fn g(fs: &Vec<fn()>, b:
+        // bool) { if b { let f = fs[0]; f() } }`): it can go away with no
+        // run (W0601).
+        let args = app.once_args.iter().filter(|_| app.unsure);
+        let mut unsure: Vec<(BodyId, Operand)> = Vec::new();
+        for (mb, op) in args {
+            if through_ref(em, *mb, op) {
+                unsure.push((*mb, op.clone()));
+            }
+        }
+        for (mb, src) in &app.once {
+            if app.unsure || app.once_unsure.contains(&(*mb, src.clone())) {
+                unsure.push((*mb, Operand::Copy(src.clone())));
+            }
+        }
+        for (mb, op) in unsure {
+            frames.extend(taken_linear(em, st, main, (mb, &op), &app.name, at)?);
         }
         if let Some(r) = &app.run {
             let mut r = r.clone();
@@ -6119,6 +6508,87 @@ fn emit_apps(
     Ok(frames)
 }
 
+/// A variable for the closure that a callee takes out of the place behind
+/// operand `op` of body `mb` (or out of the variable `op`) and can drop: it
+/// is live from node `main` on if the closure owns a linear value (W0601).
+///
+/// # Errors
+///
+/// The errors of α.
+fn taken_linear(
+    em: &mut Em<'_>,
+    st: &State,
+    main: NodeId,
+    (mb, op): (BodyId, &Operand),
+    callee: &str,
+    at: Span,
+) -> Result<Option<VarId>, AlphaError> {
+    let fns = transfer::reach_fns(&mut em.cx(), mb, st, op)?;
+    if !fns
+        .iter()
+        .any(|f| transfer::linear_closure(&mut em.cx(), f))
+    {
+        return Ok(None);
+    }
+    let mut v = crate::analysis::AbsVal::none();
+    v.fns = fns;
+    let mut info = weft_facts::VarInfo::plain(
+        callee.to_string(),
+        weft_facts::VarKind::Dropped,
+        at,
+        "fn()".to_string(),
+    );
+    info.flags.linear = true;
+    info.callable = true;
+    info.flags.has_on_abort = closure_on_abort(em, &v);
+    info.generic.linear = fns_generic(em, &v);
+    let var = em.facts.add_var(info);
+    em.facts.rebound_at.push((var, main));
+    Ok(Some(var))
+}
+
+/// The arguments that a callee can use more than one time (`Summary::dups`):
+/// for a `once` closure there, the node `main` moves the variable that holds
+/// it and the `Ret` node `r` uses it (W0502). A closure with no variable
+/// (`f(|| t)`) gives the error itself. A value of a parameter of this body
+/// gives the part to the summary of the body.
+///
+/// # Errors
+///
+/// The errors of α.
+fn dup_args(
+    em: &mut Em<'_>,
+    (main, r): (NodeId, NodeId),
+    st: &State,
+    sum: &crate::analysis::summary::Summary,
+    args: &[Operand],
+    at: weft_ir::Span,
+) -> R {
+    let body = em.body;
+    for &i in &sum.dups {
+        let Some(op) = args.get(i as usize) else {
+            continue;
+        };
+        let reach = transfer::reach_fns(&mut em.cx(), body, st, op)?;
+        em.hx.dup_args.extend(reach.iter().filter_map(|f| match f {
+            crate::analysis::FnVal::Param(j) => Some(*j),
+            _ => None,
+        }));
+        if !reach.iter().any(|f| transfer::once_value(em.p, f)) {
+            continue;
+        }
+        let vs = once_vars(em, st, body, op)?;
+        if vs.is_empty() {
+            transfer::note_once_twice(at);
+        }
+        for v in vs {
+            em.facts.moved_at.push((v, main));
+            em.facts.uses.push((v, r));
+        }
+    }
+    Ok(())
+}
+
 /// A callee whose result is a function value of a reference argument
 /// (part `ret`, `RetFn::Param`) copies it out of the referent (`first(&fs)`
 /// gives `fs[0]`): when the value can be a `once` closure, the copy moves it
@@ -6135,11 +6605,36 @@ fn once_copied_out(
     st: &State,
     sum: &crate::analysis::summary::Summary,
     args: &[Operand],
-) -> R {
+    (main, dest, at, callee): (NodeId, &Place, Span, &str),
+) -> Result<Vec<VarId>, AlphaError> {
     use crate::analysis::summary::RetFn;
     let body = em.body;
+    let mut drops = Vec::new();
+    // The callee gives the value back for sure only if each result holds it
+    // (`fn g(fs: &Vec<fn()>, b: bool) -> Option<fn()>` can give `None`).
+    let t = super::alpha::place_ty(em.p, em.tys, body, dest);
+    let has_fn = t.is_some_and(|t| crate::analysis::apply::has_fn(em.tys, t));
+    let only = has_fn && sum.ret.fns.len() == 1;
+    // A value that the callee stores behind another reference leaves the
+    // argument too. It does not say if each path stores it. A value that goes
+    // back into the same argument (`w.push(w[0])`) is in `Summary::dups`.
+    let mut out: std::collections::BTreeMap<u32, bool> = std::collections::BTreeMap::new();
+    for (into, fns) in &sum.put_fns {
+        for f in fns {
+            if let RetFn::Param(i) = f {
+                if !crate::analysis::dups::stores_own(into, [&RetFn::Param(*i)]) {
+                    out.insert(*i, false);
+                }
+            }
+        }
+    }
     for f in &sum.ret.fns {
-        let RetFn::Param(i) = f else { continue };
+        if let RetFn::Param(i) = f {
+            out.insert(*i, only || sum.ret.sure.contains(i));
+        }
+    }
+    for (i, sure) in &out {
+        let sure = *sure;
         let Some(op @ (Operand::Copy(_) | Operand::Move(_))) = args.get(*i as usize) else {
             continue;
         };
@@ -6152,8 +6647,21 @@ fn once_copied_out(
         }
         let vs = once_vars(em, st, body, op)?;
         em.facts.moved_at.extend(vs.into_iter().map(|v| (v, r)));
+        // The callee gives one closure back out of a value that holds
+        // several (`fn el(fs: &Vec<fn()>) -> fn() { fs[0] }`). A result with
+        // two closures of the value is an error of its own (`dup_args`).
+        let left = match op {
+            Operand::Copy(q) | Operand::Move(q) => {
+                let t = em.place_ty(q);
+                t.map_or(Ok(true), |t| several_linear(em, st, t, op))?
+            }
+            Operand::Const(_) => false,
+        };
+        if !sure || left {
+            drops.extend(taken_linear(em, st, main, (body, op), callee, at)?);
+        }
     }
-    Ok(())
+    Ok(drops)
 }
 
 /// True if operand `op` of body `mb` is a place of a reference type, or of
@@ -6340,6 +6848,10 @@ fn apps_at_ret(em: &mut Em<'_>, r: NodeId, st: &State, apps: &[transfer::Applied
 /// holds the cell of a `ByRef` capture and the references of a `ByMove`
 /// capture).
 ///
+/// `params` has the declared types of the parameters of a callee that is an
+/// item: what an argument gives back can go there too
+/// ([`transfer::arg_results`]).
+///
 /// # Errors
 ///
 /// The errors of α.
@@ -6347,7 +6859,7 @@ fn fn_stores(
     em: &mut Em<'_>,
     r: NodeId,
     st: &State,
-    args: &[Operand],
+    (args, params): (&[Operand], &[TyId]),
     changed: &[PlaceId],
     at: Span,
 ) -> R {
@@ -6379,6 +6891,13 @@ fn fn_stores(
                 crate::analysis::FnVal::Closure(_) | crate::analysis::FnVal::Made(_)
             )
         }) {
+            refs.extend(v.refs);
+        }
+    }
+    if !changed.is_empty() {
+        for i in 0..args.len() {
+            let node = (body, em.at.0);
+            let v = transfer::arg_results(&mut em.cx(), node, st, params, args, i)?;
             refs.extend(v.refs);
         }
     }
@@ -7017,24 +7536,66 @@ fn linear_captures(em: &mut Em<'_>, c: weft_ir::ClosureId) -> bool {
 /// there gets the flags of a linear value ([`mark_fn_linear`]). A `once`
 /// closure in an argument gives such a local `once_var` ([`mark_fn_once`]).
 ///
+/// `params` has the declared types of the parameters of a callee that is an
+/// item: what an argument gives back can go there too
+/// ([`transfer::arg_results`]).
+///
+/// If summary `sum` of the callee names each value that it stores (part
+/// `put_fns`), the other arguments go into no place (`fn f(w: &Vec<fn()>, g:
+/// fn()) { g(); w.push(item) }`).
+///
 /// # Errors
 ///
 /// The errors of α.
-fn fn_linear_args(em: &mut Em<'_>, st: &State, args: &[Operand], changed: &[PlaceId]) -> R {
+fn fn_linear_args(
+    em: &mut Em<'_>,
+    st: &State,
+    args: &[Operand],
+    changed: &[PlaceId],
+    sum: &crate::analysis::summary::Summary,
+    params: &[TyId],
+) -> R {
+    use crate::analysis::summary::RetFn;
     let body = em.body;
+    let stored: Vec<&RetFn> = sum.put_fns.iter().flat_map(|(_, fs)| fs).collect();
+    let named = !stored.is_empty()
+        && !sum.unknown_runs
+        && stored.iter().all(|f| match f {
+            RetFn::Item(..) | RetFn::Param(_) => true,
+            RetFn::Made(c) => {
+                em.p.closures
+                    .get(c.index())
+                    .is_some_and(|d| d.captures.is_empty())
+            }
+            RetFn::Capture(_) | RetFn::Unknown => false,
+        });
     let mut v = crate::analysis::AbsVal::none();
     let mut once = crate::analysis::AbsVal::none();
-    for op in args {
+    for (i, op) in (0..).zip(args) {
         let (Operand::Copy(q) | Operand::Move(q)) = op else {
             continue;
         };
+        if named && !stored.contains(&&RetFn::Param(i)) {
+            continue;
+        }
         if !em
             .place_ty(q)
             .is_some_and(|t| crate::props::ir_has_fns(em.tys, t))
         {
             continue;
         }
-        let x = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+        let mut x = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+        if !changed.is_empty() {
+            let at = (body, em.at.0);
+            x.join(&transfer::arg_results(
+                &mut em.cx(),
+                at,
+                st,
+                params,
+                args,
+                i as usize,
+            )?);
+        }
         if once_fns(em, &x) {
             once.join(&x);
         }
@@ -7661,6 +8222,8 @@ pub fn spawn(
     let (ret_ty, out_ret) = task_start(em, (n, again), st, block, site, task, origin)?;
     em.facts.escapes_at.push((n, ASYNC.to_string()));
     em.started.push(site.0);
+    em.hx.spawn_nodes.push((site, n));
+    em.hx.spawn_nodes.extend(again.map(|a| (site, a)));
     // The value after the spawn: the handle, or the `TaskResult` local.
     let mut after = st.clone();
     tasks::spawn(
@@ -7679,7 +8242,7 @@ pub fn spawn(
             let t = em
                 .place_ty(d)
                 .ok_or_else(|| AlphaError::BadPlace("a handle with no type".to_string()))?;
-            tasks::handle_value(&em.cx(), t, site, &result)
+            tasks::handle_value(&mut em.cx(), t, site, &result)
         };
         return bind_dest(em, n, st, d, &v);
     }
@@ -8616,9 +9179,11 @@ pub fn join(em: &mut Em<'_>, nodes: &CallNodes, st: &State, task: &Operand, dest
     handle_write(em, main, st, task)?;
     let end = nodes.ret.unwrap_or(main);
     for site in joined {
+        em.hx.join_nodes.push((site, end));
         if let Some(t) = em.hx.task_ids.get(&site).copied() {
             em.facts.joined_at.push((t, main));
             em.hx.task_ends.push((t, end));
+            stopped_join(em, site, t, (main, nodes.ret));
         } else if crate::analysis::tasks::iface_index(site).is_some() {
             em.hx.iface_joins.push((site, main));
         }
@@ -8688,6 +9253,46 @@ pub fn task_end_lends(
     }
 }
 
+/// Notes that the `join` at `main` (with its normal successor `ret`) ends
+/// task `t` of spawn site `site`, if the scope of the task is outside the
+/// body: see [`stopped_joins`].
+fn stopped_join(
+    em: &mut Em<'_>,
+    site: weft_ir::SpawnId,
+    t: weft_facts::TaskId,
+    (main, ret): (NodeId, Option<NodeId>),
+) {
+    if !super::handlers::own_spawn(em.p, em.body, site) {
+        em.hx.stopped_joins.push((t, main, ret));
+    }
+}
+
+/// The tasks that still run after an abort stopped their `join`.
+///
+/// `joined_at(T, main)` ends the task on each edge from the `join`, but a
+/// cancel or a deadline can stop the `join` while the task runs. The frames
+/// of the body then end before the scope of the task (which waits for the
+/// task) does, if that scope is outside the body: the task runs on at each
+/// node after an abort edge of the `join`.
+pub fn stopped_joins(
+    facts: &mut weft_facts::FnFacts,
+    joins: &[(weft_facts::TaskId, NodeId, Option<NodeId>)],
+) {
+    for &(t, main, ret) in joins {
+        let next: Vec<NodeId> = facts
+            .cfg_edge
+            .iter()
+            .filter(|&&(a, b)| a == main && Some(b) != ret)
+            .map(|&(_, b)| b)
+            .collect();
+        for n in next {
+            if !facts.spawned_at.contains(&(t, n)) {
+                facts.spawned_at.push((t, n));
+            }
+        }
+    }
+}
+
 /// The tasks that call `t` ends (O3-9, plan stage F18).
 ///
 /// The part `joins` of the summary of the callee gives the operands. For
@@ -8726,6 +9331,9 @@ pub fn call_joins(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) 
             if let Some(t) = em.hx.task_ids.get(&site).copied() {
                 em.facts.joined_at.push((t, at));
                 em.hx.task_ends.push((t, end));
+                if *early {
+                    stopped_join(em, site, t, (nodes.main, nodes.ret));
+                }
             } else if tasks::iface_index(site).is_some() {
                 em.hx.iface_joins.push((site, at));
             }

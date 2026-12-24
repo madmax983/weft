@@ -1,0 +1,35 @@
+// A task of a generic body gives back what a function value of a caller gives
+// it. The caller gets a reference into the places that its value gives back.
+// Before, the caller lost the places. The program is not in `tests/programs`:
+// a scope that gives back the result of a handle is outside the borrowing proof.
+fn by_task<T>(f: fn() -> T, x: T) -> T / async {
+    scope { s => let t = s.spawn(|| f()); t.join() }
+}
+fn drops_it<T>(f: fn() -> T, x: T) -> T / async {
+    scope { s => let t = s.spawn(|| f()); t.join(); x }
+}
+
+fn result_of_a_task() / async {
+    let k = 4
+    let v = [1, 2]
+    let y = by_task(|| &v[0], &k)
+    v.push(9)
+    print(y)   //~ W0301
+}
+
+fn change_of_another_place() / async {
+    let k = 4
+    let v = [1, 2]
+    let u = [3]
+    let y = by_task(|| &u[0], &k)
+    v.push(9)
+    print(y)
+}
+
+fn dropped_result_of_a_task() / async {
+    let k = 4
+    let v = [1, 2]
+    let y = drops_it(|| &v[0], &k)
+    v.push(9)
+    print(y)
+}

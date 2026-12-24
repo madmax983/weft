@@ -1,0 +1,73 @@
+// Operators and the types that they take. `+` takes integers, `Duration`s and
+// `String`s, `-` takes integers and `Duration`s, an order takes the three
+// types, and each other arithmetic operator takes only integers. Before,
+// `a < b` on two structs passed the checker and stopped the run.
+struct P { x: i64 }
+enum Dir { Left, Right }
+
+// Clean: the operators that the language has.
+fn clean(a: &u64, d: Duration, s: String) -> bool {
+    let sum = d + 1.s - 500.ms
+    let text = s + "b"
+    let f = |x, y| x < y
+    let g = |x, y| x + y
+    f(1, 2) && g("a", "b") == "ab" && a <= 3 && sum > d && text >= s
+}
+
+// Clean: `==` compares each type by its parts.
+fn same(a: &P, b: &P) -> bool { a == b && (1, true) != (2, true) }
+
+fn structs(a: &P, b: &P) -> bool {
+    a < b   //~ W0102
+}
+
+fn enums(a: Dir, b: Dir) -> bool {
+    a >= b   //~ W0102
+}
+
+fn bools(a: bool) -> bool {
+    a < true   //~ W0102
+}
+
+fn tuples() -> bool {
+    (1, 2) > (1, 3)   //~ W0102
+}
+
+fn vecs(a: &Vec<u64>, b: &Vec<u64>) -> bool {
+    a <= b   //~ W0102
+}
+
+fn params<T>(a: &T, b: &T) -> bool {
+    a < b   //~ W0102
+}
+
+// The type of a closure parameter can come after the operator.
+fn late_order() -> bool {
+    let f = |a, b| a < b   //~ W0102
+    f(P { x: 1 }, P { x: 2 })
+}
+
+fn late_sum() -> P {
+    let f = |a, b| a + b   //~ W0102
+    f(P { x: 1 }, P { x: 2 })
+}
+
+fn late_loop() {
+    for i in 0..2 {
+        let f = |a| a < a   //~ W0102
+        print(f(true), i)
+    }
+}
+
+fn strings(a: String) -> String {
+    a -= "b"   //~ W0102
+    a *= "b"   //~ W0102
+    a - "b"   //~ W0102
+}
+
+fn durations(d: Duration) {
+    print(d * d)   //~ W0102
+    print(d / 2.s)   //~ W0102
+    print(d % 2.s)   //~ W0102
+    print(-d)   //~ W0102
+}
