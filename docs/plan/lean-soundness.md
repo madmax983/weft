@@ -2393,6 +2393,35 @@ bodies. The rest needs these facts, which the invariant does not have:
 Step 1 changes `Val` and the machine, and about 200 places in the proofs. So it must not
 run at the same time as other open work on the same files.
 
+**As built (E1).** Steps 1 and 2 of the design: a read of `v[i]` after its bounds check.
+
+- **The ghost tag.** `Val.vec buf tag` and `Val.list tag vs` hold the shape of the elements
+  (`Option VTy`). `Vec.new` writes the tag: `destTag` takes the shape from the type of the
+  local that gets the new `Vec` (`tagOf`). `push`, `pop` and `clear` keep the tag of the
+  buffer. No step reads a tag, so the runs do not change (`diff-run`: 189 of 189 the same).
+  The machine needs `VTy`, so its
+  definition is now in `Sem/Shape.lean`.
+- **The invariant.** `ValOk (.vec e) (.vec _ t)` is `t = some e`. `OwnInv.nolin` says that
+  each element of a buffer with the tag `some e` has the shape `e`, and the tree of a cell
+  says that the tag of a `Vec` is the tag of its buffer (`bufOf`).
+- **The checked index.** `guardsAt blk n` is the list of the `Bounds` statements that stand
+  directly before statement `n`, with a local as the index. `At` has a new field `guard`:
+  each of these indexes is in range (`Guard`). A `Bounds` statement adds its index
+  (`bounds_guard`), and each other statement empties the list, because it can change the
+  index or the buffer. So a write through another reference is not a problem.
+- **Other tasks.** Another task can change the heap while a task waits. A task waits only
+  at the start of a block or at a terminator, and `guardsAt` is empty there. `PreMoveS`
+  says this for the top frame (`NoGuard`), and `Moved` says that a terminator comes to the
+  start of a block.
+- **The statements.** `ixFrag` takes `l = v[i].ps`, `l = a op b` and `print` with operands of
+  this form (`ixKind`, `index_safe`, `ix_step`). The `Vec` can be a part of a local or a part
+  of the target of a reference (`heavyPlace`).
+- **Not done.** `v[i]` as a call argument or in a literal, a write `v[i] = x`, and steps 3
+  and 4 of the design (`&v[i]`, `for e in v`).
+
+Mutations me1a-me1i; m10ja has a new text. 693 theorems. Yield on the corpus of
+`ir-corpus`: 940 scalar / 690 program (251 with a call), from 933 / 683 (250).
+
 ### 4.4r Plan: the general unwinder (stage U)
 
 Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show

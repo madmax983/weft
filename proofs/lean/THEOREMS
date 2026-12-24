@@ -686,3 +686,11 @@ Weft.Safety.contFrames_resume_nest
 Weft.Safety.freshK_resume
 Weft.Safety.contsGrowOn_resume
 Weft.Safety.stack_resume_nest
+Weft.Safety.tagOf_of_vec
+Weft.Safety.bufOf_eq
+Weft.Safety.heavyPlace_steps
+Weft.Safety.index_safe
+Weft.Safety.bounds_guard
+Weft.Safety.ix_step
+Weft.Safety.guardsAt_succ
+Weft.Safety.noGuard_moved

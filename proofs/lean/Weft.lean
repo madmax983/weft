@@ -35,6 +35,8 @@ import Weft.Safety.Inv
 import Weft.Safety.Lent
 import Weft.Safety.SiteBinds
 import Weft.Safety.Path
+import Weft.Safety.Index
+import Weft.Safety.IxStmt
 import Weft.Safety.Show
 import Weft.Safety.Rv
 import Weft.Safety.Uses
