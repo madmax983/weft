@@ -11,7 +11,16 @@ Status: accepted. Date: 2026-10-18.
   linear value is consumed or aborted at most once. That each live value is finished
   comes from the checker (W0601) and the unwinder, and is tested, not proved.
 - One deterministic scheduler with virtual workers. Work stealing obeys `stealable(T)`.
-  Preemption happens at loop back-edges. A request task of `http.serve` can move to
+  At each choice, the scheduler can pick each ready task, also one that is not the
+  oldest of its worker (`crates/weft-interp/src/machine/ready.rs`). So each order of the
+  ready tasks is the order of some seed. Before 2026-12-22 a worker took only the head
+  of its queue, and some orders had no seed. A second generator picks the worker: the
+  worker of the task, or an idle worker if the task is stealable. So the number of
+  workers changes the trace, but not the order of the tasks.
+  A task runs until it waits, ends or is preempted, and the virtual clock moves only when
+  no task is ready. So no seed changes the order of two deadlines, and no seed runs
+  another task between two prints of a task that does not wait between them
+  (`crates/weft-interp/tests/schedules.rs`). Preemption happens at loop back-edges. A request task of `http.serve` can move to
   another worker only if the checker marks the handler closure stealable at the call,
   or if the handler is a function item that cannot start a pinned task
   (`EffectSig::pins`, ADR 0006); else it stays on the worker of the server. The
@@ -87,6 +96,15 @@ Status: accepted. Date: 2026-10-18.
   also when a spawned task enters it or two simulations run at one time, and a failing
   seed replays (`crates/weft-interp/tests/programs/sim_workers.wf`). The same seed
   gives the same trace.
+- Each simulation has its own clock, and the run has one too. The machine has one time
+  (`Machine::now`), which moves to the next timer when no task is ready. A clock is this
+  time since the start of its simulation, plus what `sim.clock.advance` added to it
+  (`SimState::skew`). An advance leaves the time of the machine as it is, and brings each
+  timer of its own clock closer. A sleep and a deadline of `with_timeout` use the clock
+  of the code that starts them. So an advance in a simulation does not move the clock of
+  another simulation or of the run, and does not pass a deadline outside it. Before
+  2026-12-22 an advance moved the time of the machine, so a simulation could depend on
+  another one that ran at the same time (`crates/weft-interp/tests/programs/sim_clocks.wf`).
 - The result of each arithmetic expression and compound assignment must fit in the
   integer type that semantic analysis gives it (`FnFacts::int_ops`, review round 2,
   RR14). So `a - b` on `u64` faults with an underflow where it is computed, also in a
