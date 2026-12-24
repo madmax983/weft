@@ -1,0 +1,170 @@
+fn f0 clean(&u64, Duration, String) -> bool: b0
+fn f1 same(&P, &P) -> bool: b3
+fn f2 structs(&P, &P) -> bool: extern
+fn f3 enums(Dir, Dir) -> bool: extern
+fn f4 bools(bool) -> bool: extern
+fn f5 tuples() -> bool: extern
+fn f6 vecs(&Vec<u64>, &Vec<u64>) -> bool: extern
+fn f7 params<T0>(&T0, &T0) -> bool: extern
+fn f8 late_order() -> bool: extern
+fn f9 late_sum() -> P: extern
+fn f10 late_loop() -> (): extern
+fn f11 strings(String) -> String: extern
+fn f12 durations(Duration) -> (): extern
+closure c0: body b1, maker b0, cap_env e0, captures []
+closure c1: body b2, maker b0, cap_env e0, captures []
+cap_env e0
+
+body b0: fn clean; cap_env e0; unwind_exit bb18
+  _0: bool (Return)
+  _1: &u64 (Param(0) `a`)
+  _2: Duration (Param(1) `d`)
+  _3: String (Param(2) `s`)
+  _4: Duration (User `sum`)
+  _5: Duration (Temp(Operand))
+  _6: String (User `text`)
+  _7: fn(i64, i64) -> bool (User `f`)
+  _8: fn(String, String) -> String (User `g`)
+  _9: bool (Temp(Operand))
+  _10: String (Temp(Operand))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = Add(copy _2, const 1000ms)
+    _4 = Sub(move _5, const 500ms)
+    Dead(_5)
+    Live(_6)
+    _6 = Add(copy _3, const "b")
+    Live(_7)
+    _7 = closure c0()
+    Live(_8)
+    _8 = closure c1()
+    Live(_9)
+    _9 = call (copy _7)(const 1i64, const 2i64) / e0 -> [bb1, unwind: bb12]
+  bb1:
+    switch copy _9 -> [0: bb4, otherwise: bb2]
+  bb2:
+    Live(_10)
+    _10 = call (copy _8)(const "a", const "b") / e0 -> [bb3, unwind: bb11]
+  bb3:
+    _9 = Eq(move _10, const "ab")
+    Dead(_10)
+    Goto(bb4)
+  bb4:
+    switch copy _9 -> [0: bb6, otherwise: bb5]
+  bb5:
+    _9 = Le(copy (*_1), const 3u64)
+    Goto(bb6)
+  bb6:
+    switch copy _9 -> [0: bb8, otherwise: bb7]
+  bb7:
+    _9 = Gt(copy _4, copy _2)
+    Goto(bb8)
+  bb8:
+    switch copy _9 -> [0: bb10, otherwise: bb9]
+  bb9:
+    _9 = Ge(copy _6, copy _3)
+    Goto(bb10)
+  bb10:
+    _0 = move _9
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_4)
+    Dead(_9)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb11 (cleanup):
+    Dead(_10)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_9)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_7)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_6)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_4)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_0)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb18)
+  bb18 (cleanup):
+    UnwindExit
+
+body b1: closure c0; parent b0; cap_env e0; unwind_exit bb1
+  _0: bool (Return)
+  _1: fn(i64, i64) -> bool (Env)
+  _2: i64 (Param(0) `x`)
+  _3: i64 (Param(1) `y`)
+  bb0:
+    _0 = Lt(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: closure c1; parent b0; cap_env e0; unwind_exit bb1
+  _0: String (Return)
+  _1: fn(String, String) -> String (Env)
+  _2: String (Param(0) `x`)
+  _3: String (Param(1) `y`)
+  bb0:
+    _0 = Add(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b3: fn same; cap_env e0; unwind_exit bb3
+  _0: bool (Return)
+  _1: &P (Param(0) `a`)
+  _2: &P (Param(1) `b`)
+  _3: bool (Temp(Operand))
+  _4: (i64, bool) (Temp(Operand))
+  _5: (i64, bool) (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Eq(copy (*_1), copy (*_2))
+    switch copy _3 -> [0: bb2, otherwise: bb1]
+  bb1:
+    Live(_4)
+    _4 = (const 1i64, const true)
+    Live(_5)
+    _5 = (const 2i64, const true)
+    _3 = Ne(move _4, move _5)
+    Dead(_5)
+    Dead(_4)
+    Goto(bb2)
+  bb2:
+    _0 = move _3
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindExit
+// structs: no IR: a type error
+// enums: no IR: a type error
+// bools: no IR: a type error
+// tuples: no IR: a type error
+// vecs: no IR: a type error
+// params: no IR: a type error
+// late_order: no IR: a type error
+// late_sum: no IR: a type error
+// late_loop: no IR: a type error
+// strings: no IR: a type error
+// durations: no IR: a type error

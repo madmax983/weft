@@ -203,9 +203,9 @@ pub enum IterState {
     /// `for i in a..b`.
     Range {
         /// The next value.
-        next: i64,
+        next: i128,
         /// The end (excluded).
-        end: i64,
+        end: i128,
     },
     /// `for e in xs[]`: references to the elements of a buffer.
     Elems {
@@ -226,8 +226,9 @@ pub enum Value {
     Unit,
     /// A boolean.
     Bool(bool),
-    /// An integer.
-    Int(i64),
+    /// An integer. An `i128` holds each value of each integer type. The code
+    /// checks the range of the type after each operator (`Op::CheckInt`).
+    Int(i128),
     /// An immutable string.
     Str(Rc<str>),
     /// A duration in milliseconds.

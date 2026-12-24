@@ -9,7 +9,7 @@ use weft_syntax::ast::{
 use weft_syntax::diag::Code;
 use weft_verified::eff_embed::OpMode;
 
-use super::{expr_tail, idx, Cont, Jump, Lite, PathRef, Place, Tc, Val};
+use super::{expr_tail, idx, Cont, Jump, Lite, Oper, PathRef, Place, Tc, Val};
 use crate::effects;
 use crate::program::{elem_step, field_step, AdtKind, Deref, EffectDef, EffectId, FnId, ItemRef};
 use crate::thir::record::RawRes;
@@ -38,7 +38,7 @@ impl Tc<'_> {
                     last.3 = e.span;
                 }
                 let t = self.deref_ty(&v.ty);
-                self.arith(&t, &t, expr.span);
+                self.arith(Oper::Neg, &t, &t, expr.span);
                 Val::of(t)
             }
             ExprKind::Name(id) => self.name(id, e),
@@ -66,7 +66,7 @@ impl Tc<'_> {
                 if *op == UnOp::Not {
                     self.unify(&Ty::Bool, &t, expr.span);
                 } else {
-                    self.arith(&t, &t, expr.span);
+                    self.arith(Oper::Neg, &t, &t, expr.span);
                 }
                 Val::of(t)
             }
@@ -660,10 +660,15 @@ impl Tc<'_> {
                 let at = self.deref_ty(&a.ty);
                 let bt = self.deref_ty(&b.ty);
                 self.unify(&at, &bt, span);
+                if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                    // `1 < fail("x")`: the type that is known gives the order.
+                    let t = if matches!(at, Ty::Never) { bt } else { at };
+                    self.operands(Oper::Bin(op), &t, span);
+                }
                 Val::of(Ty::Bool)
             }
             _ => {
-                self.arith(&a.ty, &b.ty, span);
+                self.arith(Oper::Bin(op), &a.ty, &b.ty, span);
                 Val::of(self.deref_ty(&a.ty))
             }
         }

@@ -1,0 +1,11 @@
+// `random()` gives all 64 bits: some of the values are above 2^63 - 1.
+fn main() / io {
+    let half: u64 = 9223372036854775807
+    let high = 0
+    for i in 0..8 {
+        let r = random()
+        if r > half { high += 1 }
+        print(r)
+    }
+    assert high > 0 && high < 8
+}
