@@ -178,13 +178,16 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       (fun hv => by rw [vecOf_of_kont hk] at hv; cases hv), ?_,
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_kont hk)) hi,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_kont hk)) hi (fun _ e => by cases e)
-      (.inl (tskOf_of_kont hk)), h.lent⟩
+      (.inl (tskOf_of_kont hk)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' _ => by
+      rw [kindOf_of_kont hk] at hk'; cases hk'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' _ hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨_, by simp, .inl (noLin_kont k)⟩
+    · subst he; obtain rfl := h.distinct l l' a ha ha'
+      exact ⟨_, by simp, cellVal_of (noLin_kont k) (vrefOf_of_kont hk)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     by_cases he : l' = l
@@ -225,7 +228,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noKont cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
 
 theorem ClauseOk.isEnv {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
     (hok : ClauseOk env tys b cb kl) (l : LocalId) : isEnvL cb l = false :=
@@ -237,7 +240,7 @@ theorem clause_entryBase {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : 
     (hok : ClauseOk env tys b cb kl) : EntryBase (envWith env b (noKont cb)) b (noKont cb) := by
   have hlt : b < env.prog.bodies.size := lt_of_getElem? hok.body
   refine ⟨?_, fun l hl => .inl (hok.par l hl), hok.caps, rfl, hok.isEnv _,
-    fun l h => .inr (hok.foreign l h), hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+    fun l h => .inr (hok.foreign l h), hok.ret, fun r hr => hok.reg r hr, hok.entry, hok.retUp⟩
   simp [envWith, Array.set!_eq_setIfInBounds, hlt]
 
 /-- `argCells` does not read the frames. -/
@@ -346,7 +349,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     rw [← hS, ← hG0]; simp only [callState, hw]; rfl
   have hI : kl < (entryI (noKont cb)).size := by rw [size_entryI]; exact hok.klLt
   have L := live_inv_st tys (noKont cb) S G0 _ _ kl h1 hI hok.free
-    (hok.isEnv kl) hok.capf (by rw [← hG0]; simp [entryFrame])
+    (hok.isEnv kl) hok.capf (by rw [← hG0]; simp [entryFrame]) hok.klUp
   have hcl : kl < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! kl (some S.heap.size) } : Frame).cells[kl]? =
       some (some S.heap.size) := by
@@ -728,23 +731,24 @@ theorem findH_some (frames : List SFrame) (eff : EffectId) (op : OpIdx) :
       exact ⟨id', c, hmem _ h1, h2, h3, h4⟩
 
 /-- The state after a `perform` from state `s` before the frame of the clause: the frames
-from the mark up are continuation `s.conts.size`. -/
-def performState (s : State) (idx : Nat) : State :=
-  { s with conts := s.conts.push { multi := false, st := .fresh, frames := s.frames.take (idx + 1) },
+from the mark up are continuation `s.conts.size`, with the flag `m` of a `multi`
+operation. -/
+def performState (s : State) (idx : Nat) (m : Bool := false) : State :=
+  { s with conts := s.conts.push { multi := m, st := .fresh, frames := s.frames.take (idx + 1) },
            frames := s.frames.drop (idx + 1) }
 
-/-- A `perform` that finds the clause `cl` of a `once` operation, whose body is a clause
-body of `ClauseOk`: the clause frame goes on top of the clause mark. Its lent cells are
-the cells of the frame `g0` that made the clause. -/
+/-- A `perform` that finds the clause `cl` of an operation with the flag `m` (`multi`),
+whose body is a clause body of `ClauseOk`: the clause frame goes on top of the clause
+mark. Its lent cells are the cells of the frame `g0` that made the clause. -/
 theorem run_perform (env : Env) (tys : Tys) (eff : EffectId) (op : OpIdx) (vs : List Val)
     (henv : HEnv) (s : State) (idx : Nat) (cl : Clause) (outer : HEnv) (g : Frame)
-    (fs : List SFrame) (cb : Body) (kl : LocalId) (g0 : Frame)
+    (fs : List SFrame) (cb : Body) (kl : LocalId) (g0 : Frame) {m : Bool}
     (hf : findH s.frames eff op henv = some (idx, cl, outer))
-    (hm : ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false = false)
+    (hm : ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false = m)
     (hbinds : cl.binds = siteBinds cb g0) (hok : ClauseOk env tys cl.body cb kl)
     (hlen : (parsOf cb).length = vs.length) (hdr : s.frames.drop (idx + 1) = .code g :: fs) :
     StateT.run (ExceptT.run (perform env eff op vs henv)) s =
-      (.ok (), clauseStateL (performState s idx) g fs cl.body cb kl outer vs s.conts.size g0) := by
+      (.ok (), clauseStateL (performState s idx m) g fs cl.body cb kl outer vs s.conts.size g0) := by
   obtain ⟨t, ht⟩ := hok.kont
   unfold perform findHandler
   simp only [run_bind, run_get, run_pure, hf, hm, run_modify]
@@ -763,7 +767,7 @@ theorem run_perform (env : Env) (tys : Tys) (eff : EffectId) (op : OpIdx) (vs : 
   rw [hr]
   simp only [run_pure]
   rw [run_setTop _ _ _ ⟨_, rfl⟩]
-  have ha := argCells_frames cb vs (performState s idx)
+  have ha := argCells_frames cb vs (performState s idx m)
     (.clause s.conts.size :: s.frames.drop (idx + 1))
   simp only [performState] at ha
   rw [ha]

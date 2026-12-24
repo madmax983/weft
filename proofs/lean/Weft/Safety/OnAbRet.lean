@@ -278,10 +278,10 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hUS.lentIn
   -- The facts for the other tasks.
   have hOS : OthersStep s P := by
-    refine ⟨fun w hw l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
+    refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
       by rw [hPk], linKeepAt_of_eq hPl⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-        fun j hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz⟩, ?_⟩
+        fun j _ hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templEq_of_conts hPct⟩, ?_⟩
     · rw [hncP, List.append_nil] at hw
       exact .inl ⟨w, by rw [hnc, List.append_nil]; exact hsubm w hw, l', hx⟩
     · refine markFrom_flat (fun w hw => .inr (.inr ?_)) (fun x hx => .inl (by rw [hPx]; exact hx))
@@ -329,7 +329,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
-        (fun j hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
+        (fun j _ hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
     rcases hdl with ⟨haa, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
       ⟨⟨m, rfl⟩, hatg, htm⟩
     · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
@@ -461,13 +461,16 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     chain_keep ws ob [] (hC ob hB hlf) hbelow hcapk hG.ksz hG.own
       (fun w hw => .inl (by rw [hSf]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hlins) (Nat.le_of_eq hcalm.conts.size.symm) hcalm.nextId
-      (fun _ h => h.keep hcalm.conts) hcalm.scopesLe (fun h => h.of_eq (rootOf_of_view hcalm.1))
+      (fun _ _ h => h.keep hcalm.conts) hcalm.scopesLe (fun h => h.of_eq (rootOf_of_view hcalm.1))
   have hfc := (frag_unique hP ob cb hB he.body).1
   refine ⟨⟨⟨⟨G, ws, cb, hSf, hB, he.body, ?_, rfl, hC', ?_, ?_,
     .inr (fun l c hl j hj e he' => by
       have hc := envViews_caps _ _ _ _ hl
       subst hc
-      exact absurd hj (by simp)), fun q hq => by simp [G, entryFrame] at hq, rfl⟩,
+      exact absurd hj (by simp)), fun q hq => by simp [G, entryFrame] at hq, rfl,
+      topKont_of_ne (fun _ _ h => by simp [ws] at h) fun bd' hb' => by
+        have e : env.prog.bodies[G.body]? = some cb := he.body
+        rw [e] at hb'; cases hb'; exact he.kont⟩,
     hnf.keep hcalm.conts⟩, ⟨hcalm.1, hcalm.2.1⟩⟩, ?_⟩
   · exact at_entry env tys cb _ _ S G he.body he.reg htys hfc rfl rfl he.entry
       (fun t ht => hP.envFree ob cb hB he.body _ t (.inl ht))
@@ -478,7 +481,7 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact absurd (hlt w hw l₂ x h₂) (Nat.not_lt.mpr hge)
   · exact views_entry (by rw [← htys]; simp [hz]) (fun j hj => absurd hj (by simp))
       (fun x hx => by simp at hx) (fun j hj => absurd hj (by simp))
-  refine ⟨fun w hw l x hx => ?_, fun w hw l x hx => ?_, bgKeep_of_calm hcapk hcalm, ?_⟩
+  refine ⟨fun w hw _ l x hx => ?_, fun w hw l x hx => ?_, bgKeep_of_calm hcapk hcalm, ?_⟩
   · obtain ⟨hlt', -⟩ := hO w hw l x hx
     exact ⟨keeps_of_eq (hold x hlt').1, (hold x hlt').2.1, linKeepAt_of_eq hlins⟩
   · rw [hSf, hcalm.conts.frames] at hw

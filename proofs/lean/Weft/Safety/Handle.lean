@@ -53,7 +53,7 @@ open Weft.Sem Weft.IR
 theorem inv_noCaps {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys { cb with caps := #[] } s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
 
 theorem envViews_plain {cb : Body} (h : ∀ l, isEnvL cb l = false) (caps : Array Addr) :
     envViews cb caps = [] := by
@@ -380,7 +380,7 @@ theorem handled_entryBase {env : Env} {tys : Tys} {hd : HandlerDecl} {cb : Body}
     EntryBase (envWith env hd.handled (noCaps cb)) hd.handled (noCaps cb) := by
   have hlt : hd.handled < env.prog.bodies.size := lt_of_getElem? hok.body
   refine ⟨?_, fun l hl => ?_, rfl, hok.kont, hok.isEnv _, fun l h => .inr (hok.foreign l h),
-    hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+    hok.ret, fun r hr => hok.reg r hr, hok.entry, hok.retUp⟩
   · simp [envWith, Array.set!_eq_setIfInBounds, hlt]
   · have : l ∈ cb.params.toList := hl
     rw [hok.params] at this; cases this
@@ -420,7 +420,7 @@ theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y 
 theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
     (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
-    own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
 
 /-- The cells at the entry of a handled body with no lent cell: the cells of the analysis
 with the capability local. -/
@@ -471,7 +471,7 @@ theorem handle_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List 
   have hI : capL < (entryI (noCaps cb)).size := by rw [size_entryI]; exact hok.capLt
   have L := live_inv_st tys (noCaps cb) S G0 _ _ capL h1 hI
     (by simp [freeOf, entryI_noCaps_none hok]) (hok.isEnv capL)
-    (by simp [capFree, entryI_noCaps_none hok]) (by rw [← hG0]; simp [entryFrame])
+    (by simp [capFree, entryI_noCaps_none hok]) (by rw [← hG0]; simp [entryFrame]) hok.capUp
   have hcl : capL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! capL (some S.heap.size) } : Frame).cells[capL]? =
       some (some S.heap.size) := by

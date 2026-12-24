@@ -222,7 +222,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (hch : f.chain = false) (hc : Chain env tys B ann s f.body f.henv ws)
     (hd : List.Pairwise Disj s.frames) (hvw : ViewsOk tys bd s f ws)
-    (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (blk : Block)
+    (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = []) (htk : TopKont env s f ws) (blk : Block)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (c0 i0 : Cells) (hc0 : (ann f.body).1[f.block]? = some (some c0))
     (hi0 : (ann f.body).2[f.block]? = some (some i0))
@@ -351,8 +351,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨othersKept_of_foot hfr hO (fun _ _ h => h) hft
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
       (by rw [hTl, hlS]), ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
-        Nat.le_trans hcm1.nextId (by rw [hTn]; exact hcS.2.2.2), fun _ h => h.keep hcT,
-        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz⟩,
+        Nat.le_trans hcm1.nextId (by rw [hTn]; exact hcS.2.2.2), fun _ _ h => h.keep hcT,
+        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz, hcT.templEq⟩,
       markFrom_push3 hfr hTfr (by simp [noTm]) (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩
     intro w hw l' a ha
     rw [hTfr, hcT.frames] at hw
@@ -427,10 +427,14 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hsz : s.sims.size ≤ T.sims.size := Nat.le_trans hcs.simsLe hTz
   have hChain : Chain env tys B ann T G.body G.henv
       (.sim s1.sims.size 0 :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws) := by
-    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
+    refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term (n := nn) htk hb hblk (by rw [hk]; simp [RegionTerm])
+      (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
+      edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
         .inr ⟨hdb, x, _, by simp, hm, _, hcd, hGb.symm⟩⟩), bd, blk, c0, i0, #[sv, wv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
-        fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩⟩, rfl, hch,
+        fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩,
+        fun fn' ty' d' bb e hd'' hbb => by
+          cases e; rw [hd'] at hd''; cases hd''; rw [hdb] at hbb; cases hbb⟩, rfl, hch,
       hGb ▸ hen.body, hro, hinvW⟩,
       ⟨bd, blk, fn, ty, d, #[sv, wv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
         hGh, rfl, by rw [hTsm, Array.size_push]; exact Nat.lt_succ_self _, ?_⟩
@@ -443,7 +447,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 (by rw [hTl, hlS])
           (List.mem_append_left _ hw) ha (hlt w hw l' a ha)
           (fun j hnj hj => hdf w hw j l' a (ownCell_code hnj hj) ha) (fun h => h))
-        (Nat.le_of_eq hcT.1.symm) hnid (fun _ h => h.keep hcT) (hcs.scopesLe.trans hTsc)
+        (Nat.le_of_eq hcT.1.symm) hnid (fun _ _ h => h.keep hcT) (hcs.scopesLe.trans hTsc)
         (fun h => RootFits.of_eq h (by rw [← hT]; exact hcs.rootOf))
   -- No two frames have a cell in common.
   have hDisj : List.Pairwise Disj T.frames := by
@@ -528,7 +532,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [he'] at he; cases he; cases hnv'
   refine ⟨G, .sim s1.sims.size 0 :: .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
     cb, hTfr, hGb ▸ hBc, hGb ▸ hen.body, hAt, by rw [← hGdef]; rfl, hChain, hDisj, hViews, hPre,
-    fun p hp => ?_, by rw [← hGdef]; rfl⟩
+    fun p hp => ?_, by rw [← hGdef]; rfl, topKont_of_ne (fun _ _ h => by simp at h)
+      fun bd' hb' => by rw [hGb, hen.body] at hb'; cases hb'; exact hen.kont⟩
   rw [hGh] at hp
   exact Nat.lt_of_lt_of_le (hid p hp) hnid
 
@@ -548,7 +553,7 @@ theorem sim_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ SimAdd s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0, hfr, hb, hblk, hst, hk, hi0, htc⟩ := hat
-  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo⟩ := h0
+  obtain ⟨f', ws', bd', hfr', hB, hb', hat, hch, hc, hd, hvw, -, hid, hfo, htk⟩ := h0
   rw [hfr] at hfr'; cases hfr'
   rw [hb] at hb'; cases hb'
   obtain ⟨blk', c0, i0', hblk', hc0, hi0', -⟩ := hat.pos
@@ -557,7 +562,7 @@ theorem sim_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨d, sv, wv, x, l, nn, rfl, rfl, rfl, hd', hdb, hi, hks, hkw, hx, hxp, hfx, hfree, hux, htx,
     hkv, hnv, hsrc⟩ := htc
   refine safe_mono _ s _ _ (stack_sim_call env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
-    hid hfo blk hblk hst c0 i0 hc0 hi0 fn ty sv wv x l caps nn u hk d hd' hdb hi hks hkw hx hxp hfx
+    hid hfo htk blk hblk hst c0 i0 hc0 hi0 fn ty sv wv x l caps nn u hk d hd' hdb hi hks hkw hx hxp hfx
     hfree hux htx hkv hnv hsrc t ht hsw hnf.frames hO) ?_
   rintro _ s' ⟨⟨h1, h2⟩, h3⟩
   exact ⟨⟨h1, hnf.keep h2.conts, h2⟩, h3⟩
