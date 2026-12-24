@@ -545,6 +545,13 @@ fn a_function_value_that_a_clause_runs_is_in_the_summary_of_the_function() {
     check("clause_runs_once.wf");
 }
 
+/// A handled body holds the result of a function value, and the clause changes
+/// the list of that result.
+#[test]
+fn a_clause_changes_the_list_of_a_held_result() {
+    check("clause_changes_under_result.wf");
+}
+
 /// D-MULTI-MID and D-COPY-WAIT-CALL (second review of group D, plan stage
 /// F17.1): a `multi` `resume` runs a copy of the callee frame (or of the
 /// frame of a closure) again. The copy holds the references that it made

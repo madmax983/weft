@@ -245,3 +245,21 @@ fn a_store_through_a_join_of_handles_is_a_store_of_a_local() {
     // the caller. Both pipelines accepted it before the fix.
     check_ab("rc_join.wf");
 }
+
+#[test]
+fn payloads_of_enums_run_change_and_go_into_lists() {
+    // Three defects that `enum_values.rs` found: a function that runs a
+    // closure next to a reference in an enum was refused (W0708), and the
+    // check of a list that a loop takes apart, or that a clause makes longer,
+    // did not end.
+    let src = program("enum_payloads.wf");
+    let a = analyze_source(&src, Options::default())
+        .unwrap_or_else(|d| panic!("the program does not parse: {}", d.message));
+    let mut got: Vec<(String, usize)> = check_analysis(a, &[])
+        .diags
+        .iter()
+        .map(|d| (format!("{:?}", d.code), line_of(&src, d.span.lo)))
+        .collect();
+    got.sort();
+    assert_eq!(got, markers(&src));
+}

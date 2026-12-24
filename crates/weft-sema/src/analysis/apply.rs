@@ -185,6 +185,9 @@ pub struct Give {
     /// place, not a reference of the result: the callee can read it there
     /// (`|| f().x`).
     pub held: bool,
+    /// The result does not reach the result of the callee
+    /// (`Run::ret_local`).
+    pub local: bool,
 }
 
 /// True if fact place `p` is place `e` or a place below it. A wildcard
@@ -408,6 +411,99 @@ pub fn owns_fns(tys: &mut TyTable, t: TyId) -> bool {
         .any(|&x| matches!(tys.try_get(x), Some(Ty::Fn(_) | Ty::Param(_))))
 }
 
+/// How many levels of results of a value of type `t` can be function values:
+/// 0 for a type with no function, 1 for `fn()`, 2 for `fn() -> fn()`.
+///
+/// A type that does not tell counts as `unsure`: a type parameter, a
+/// capability, a continuation, or a type that has itself as a part. With 0
+/// the answer is the smallest depth, with [`usize::MAX`] the largest one.
+pub fn fn_depth(tys: &mut TyTable, t: TyId, unsure: usize) -> usize {
+    fn_depth_in(tys, t, unsure, &mut Vec::new())
+}
+
+/// [`fn_depth`]; `above` has the types on the way down.
+fn fn_depth_in(tys: &mut TyTable, t: TyId, unsure: usize, above: &mut Vec<TyId>) -> usize {
+    if above.contains(&t) || above.len() > 64 {
+        return unsure;
+    }
+    let (level, inner) = match tys.try_get(t).cloned() {
+        Some(Ty::Unit | Ty::Bool | Ty::Never | Ty::Int(_)) => return 0,
+        Some(Ty::Fn(f)) => (1, vec![f.ret]),
+        Some(Ty::Ref(x) | Ty::Iter(x)) => (0, vec![x]),
+        Some(Ty::Tuple(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Adt(..)) => (0, inner_types(tys, t)),
+        _ => return unsure,
+    };
+    above.push(t);
+    let deepest = inner
+        .into_iter()
+        .map(|x| fn_depth_in(tys, x, unsure, above))
+        .max()
+        .unwrap_or(0);
+    above.pop();
+    deepest.saturating_add(level)
+}
+
+/// True if a value of type `t` can hold more than one function value at the
+/// same time (a tuple of two closures, a `Vec` of closures), also behind a
+/// reference. A type parameter can stand for such a type.
+pub fn several_fns(tys: &mut TyTable, t: TyId) -> bool {
+    fn_slots(tys, t, &mut Vec::new()) > 1
+}
+
+/// The most function values that a value of type `t` can hold at the same
+/// time: 0, 1, or 2 for more than one. `above` has the types on the way
+/// down: a recursive type can hold more than one.
+fn fn_slots(tys: &mut TyTable, t: TyId, above: &mut Vec<TyId>) -> usize {
+    if above.contains(&t) || above.len() > 64 {
+        return 2;
+    }
+    if !crate::props::ir_has_fns(tys, t) {
+        // `ir_has_fns` does not look behind a reference.
+        return match tys.try_get(t) {
+            Some(&Ty::Ref(x)) => fn_slots(tys, x, above),
+            _ => 0,
+        };
+    }
+    above.push(t);
+    let sum = |tys: &mut TyTable, ts: Vec<TyId>, above: &mut Vec<TyId>| {
+        ts.into_iter()
+            .map(|x| fn_slots(tys, x, above))
+            .sum::<usize>()
+    };
+    let n = match tys.try_get(t).cloned() {
+        Some(Ty::Fn(_)) => 1,
+        Some(Ty::Ref(x)) => fn_slots(tys, x, above),
+        Some(Ty::Tuple(ts)) => sum(tys, ts, above),
+        Some(Ty::Adt(a, args)) => {
+            let def = tys.adts().get(a.index()).map(|d| {
+                (
+                    d.kind.clone(),
+                    matches!(d.name.as_str(), "Box" | "Rc" | "Weak"),
+                )
+            });
+            match def {
+                Some((AdtKind::Struct(fs), _)) => {
+                    let ts = fs.iter().map(|f| subst(tys, f.ty, &args)).collect();
+                    sum(tys, ts, above)
+                }
+                Some((AdtKind::Enum(vs), _)) => vs
+                    .iter()
+                    .map(|v| {
+                        let ts = v.fields.iter().map(|&x| subst(tys, x, &args)).collect();
+                        sum(tys, ts, above)
+                    })
+                    .max()
+                    .unwrap_or(0),
+                Some((AdtKind::Extern { .. }, true)) => sum(tys, args, above),
+                Some((AdtKind::Extern { .. }, false)) | None => 2,
+            }
+        }
+        _ => 2,
+    };
+    above.pop();
+    n.min(2)
+}
+
 /// True if each value of type `t` holds a function value that it owns: a
 /// function type, or a tuple or struct with a field of such a type. An
 /// `Option<fn()>` or a `Vec` can hold none.
@@ -435,6 +531,62 @@ pub fn has_fn(tys: &mut TyTable, t: TyId) -> bool {
     }
     false
 }
+
+/// The paths of the parts of a value of type `t` that are always there and
+/// that have a function type: `t` itself, or a field of a tuple or struct on
+/// each step.
+pub fn fn_paths(tys: &mut TyTable, t: TyId) -> Vec<Vec<super::PathStep>> {
+    fn_leaves(tys, t)
+        .into_iter()
+        .filter_map(|(p, one)| one.then_some(p))
+        .collect()
+}
+
+/// The parts of a value of type `t` that can own function values, with their
+/// paths ([`fn_paths`]), and true for a part that is one function value.
+///
+/// A part of another type (an `Option`, a `Vec`, a type parameter) can own
+/// none or several. Past `FN_PATHS` parts, each tuple and struct is such a
+/// part too.
+pub fn fn_leaves(tys: &mut TyTable, t: TyId) -> Vec<(Vec<super::PathStep>, bool)> {
+    let mut out = Vec::new();
+    let mut work = vec![(Vec::new(), t)];
+    let mut steps = 0;
+    while let Some((path, t)) = work.pop() {
+        steps += 1;
+        let fields = match tys.try_get(t).cloned() {
+            Some(Ty::Fn(_)) => {
+                out.push((path, true));
+                continue;
+            }
+            Some(Ty::Tuple(ts)) if steps <= FN_PATHS => Some(ts),
+            Some(Ty::Adt(a, args)) if steps <= FN_PATHS => tys
+                .adts()
+                .get(a.index())
+                .and_then(|d| match &d.kind {
+                    AdtKind::Struct(fs) => Some(fs.clone()),
+                    _ => None,
+                })
+                .map(|fs| fs.iter().map(|f| subst(tys, f.ty, &args)).collect()),
+            _ => None,
+        };
+        let Some(fields) = fields else {
+            if owns_fns(tys, t) {
+                out.push((path, false));
+            }
+            continue;
+        };
+        for (k, x) in (0..).zip(fields) {
+            let mut p = path.clone();
+            p.push(super::PathStep::Field(k));
+            work.push((p, x));
+        }
+    }
+    out
+}
+
+/// The most parts that [`fn_leaves`] looks into.
+const FN_PATHS: usize = 64;
 
 /// True if a value of type `holder` can hold a reference that is behind the
 /// references of a value of type `from`.
@@ -1456,7 +1608,7 @@ pub fn ret_places(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma) -> Result<Vec<Place
         out.extend(places(cx, s, p, Base::Values(false))?);
     }
     if gives_back(sum) {
-        out.extend(with_gives(cx, s, s.ret_ty));
+        out.extend(with_gives(cx, s, s.ret_ty, true));
     }
     out.sort();
     out.dedup();
@@ -1487,9 +1639,12 @@ fn gives_back(sum: &Summary) -> bool {
 /// reference to a part of such a place (`|| &f().x`), or if its type is not
 /// known, the result has the places below it too. The holder gets a place
 /// behind the result ([`Give::held`]) only if its type can hold it.
-pub fn with_gives(cx: &mut Cx<'_>, s: &Sigma, holder: Option<TyId>) -> Vec<PlaceId> {
+///
+/// With `ret`, the holder is the result of the callee: the results that do not
+/// reach it stay out ([`Give::local`]).
+pub fn with_gives(cx: &mut Cx<'_>, s: &Sigma, holder: Option<TyId>, ret: bool) -> Vec<PlaceId> {
     let mut out = Vec::new();
-    for g in &s.gives {
+    for g in s.gives.iter().filter(|g| !(ret && g.local)) {
         let known = holder.zip(g.ty);
         if g.held && known.is_some_and(|(h, t)| !can_hold_behind(cx.tys, h, t)) {
             continue;
@@ -1509,7 +1664,7 @@ pub fn add_gives(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: &mut Tree) {
     if s.gives.is_empty() {
         return;
     }
-    let more = with_gives(cx, s, s.ret_ty);
+    let more = with_gives(cx, s, s.ret_ty, true);
     let flows = sum.ret.given && !sum.ret.flows.is_empty();
     if flows || from_caller(&sum.ret.places) {
         ret.top.refs.extend(more.iter().copied());
@@ -1718,7 +1873,7 @@ fn flow_refs(
             g.ty.is_none_or(|t| can_hold_value(cx.tys, h, t) || can_hold_below(cx.tys, h, t))
         });
         if fits {
-            refs.extend(with_gives(cx, s, Some(h)));
+            refs.extend(with_gives(cx, s, Some(h), false));
         }
     }
     refs.sort();

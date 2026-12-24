@@ -1,0 +1,243 @@
+// A clause stores a closure in a variable, or changes a variable, and other
+// code uses the variable later: the code after `resume` of another run, the
+// clause of the next operation of the same call, or the body that performs
+// the operation. The checker must see the new value there.
+
+linear struct Tx { id: u64 }
+    on abort = rollback
+
+fn rollback(t: Tx) { let Tx(i) = t }
+fn show(x: &u64) { print(x) }
+fn noop() { }
+fn give(v: Vec<u64>) { }
+
+effect T {
+    fn one()
+    fn two()
+}
+
+fn both() / T {
+    one()
+    two()
+}
+
+fn perform_then(f: fn()) / T {
+    one()
+    f()
+}
+
+// The clause runs two times. The code after the inner `resume` stores the
+// closure, and the code after the outer one runs it.
+fn post_runs_stored(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            resume(())
+            g()
+            g = || v.clear()
+        }
+        fn two() { resume(()) }
+    } in {
+        one()
+        one()
+    }
+    show(r) //~ W0301
+}
+
+// `two` ends the `handle`. Then the code after the `resume` of `one` runs the
+// closure that `two` stored.
+fn landing_stores(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            resume(())
+            g()
+        }
+        fn two() { g = || v.clear() }
+    } in {
+        one()
+        two()
+    }
+    show(r) //~ W0301
+}
+
+// `two` moves `v` and ends the `handle`. Then the code after the `resume` of
+// `one` uses `v`.
+fn landing_moves(v: Vec<u64>) {
+    handle T { //~ W0302
+        fn one() {
+            resume(())
+            v.push(1)
+        }
+        fn two() { give(v) }
+    } in {
+        one()
+        two()
+    }
+}
+
+// The `resume` of `one` gives the value of the clause that ends the `handle`.
+fn landing_value(v: Vec<u64>, w: Vec<u64>) {
+    let z = handle T {
+        fn one() {
+            let x = resume(())
+            v.clear()
+            show(x) //~ W0301
+            &w[0]
+        }
+        fn two() { &v[0] }
+    } in {
+        one()
+        two()
+        &w[0]
+    }
+    show(z)
+}
+
+// The value of the `handle` comes from the clause that waits.
+fn waiting_value(v: Vec<u64>, w: Vec<u64>) {
+    let z = handle T {
+        fn one() {
+            resume(())
+            &v[0]
+        }
+        fn two() { &w[0] }
+    } in {
+        one()
+        two()
+        &w[0]
+    }
+    v.clear()
+    show(z) //~ W0301
+}
+
+// One call performs the two operations: the first clause stores the closure
+// and the second clause runs it.
+fn next_clause_runs(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            g = || v.clear()
+            resume(())
+        }
+        fn two() {
+            g()
+            resume(())
+        }
+    } in { both() }
+    show(r) //~ W0301
+}
+
+// A closure performs the operation and then runs the closure that the clause
+// stored.
+fn closure_runs(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            g = || v.clear()
+            resume(())
+        }
+        fn two() { resume(()) }
+    } in {
+        let f = || {
+            one()
+            g()
+        }
+        f()
+    }
+    show(r) //~ W0301
+}
+
+// The same with a function that performs the operation and then runs its
+// parameter.
+fn callee_runs(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            g = || v.clear()
+            resume(())
+        }
+        fn two() { resume(()) }
+    } in { perform_then(|| g()) }
+    show(r) //~ W0301
+}
+
+// `two` ends the `handle` before the closure `f` stores `noop`, so `g` is the
+// first closure after the `handle`.
+fn landing_before_store(v: Vec<u64>) {
+    let r = &v[0]
+    let g = || v.clear()
+    handle T {
+        fn one() { resume(()) }
+        fn two() { print(1) }
+    } in {
+        let f = || {
+            two()
+            g = noop
+        }
+        f()
+    }
+    g()
+    show(r) //~ W0301
+}
+
+// `one` does not run before `two` ends the `handle`: no clause waits.
+fn no_clause_waits(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            resume(())
+            g()
+        }
+        fn two() { g = || v.clear() }
+    } in { two() }
+    show(r)
+}
+
+// The call performs `two` after `one`, so the clause of `one` does not run
+// the closure.
+fn order_of_a_call(v: Vec<u64>) {
+    let r = &v[0]
+    let g = noop
+    handle T {
+        fn one() {
+            g()
+            resume(())
+        }
+        fn two() {
+            g = || v.clear()
+            resume(())
+        }
+    } in { both() }
+    show(r)
+}
+
+// A closure that a clause does not see performs the operation and stores a
+// closure that owns a linear value: the call of `g` consumes it.
+fn linear_closure() {
+    let g = noop
+    let t = Tx { id: 1 }
+    handle T {
+        fn one() { resume(()) }
+        fn two() { resume(()) }
+    } in {
+        let f = || {
+            one()
+            g = || rollback(t)
+        }
+        f()
+    }
+    g()
+}
+
+fn main() {
+    no_clause_waits([1])
+    order_of_a_call([1])
+    linear_closure()
+}

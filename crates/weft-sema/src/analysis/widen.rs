@@ -712,6 +712,62 @@ impl Head {
     }
 }
 
+/// The rounds of a fixpoint that is no loop of the CFG.
+///
+/// It is a fixpoint of the runs of the clauses of a handler, or of the
+/// values that a call changes. A clause that
+/// builds a longer list at each run (`rs = More(x, rs)`) makes the states
+/// grow at each round, so the joins widen as at a loop head.
+#[derive(Debug, Default)]
+pub struct Rounds<K> {
+    /// The number of the round.
+    round: usize,
+    /// The head of each state, from the round [`Self::PLAIN`].
+    heads: BTreeMap<K, Head>,
+}
+
+impl<K: Ord> Rounds<K> {
+    /// The rounds whose joins do not widen: most fixpoints end there, and
+    /// they keep their precision.
+    const PLAIN: usize = 3;
+
+    /// The most rounds: the plain rounds and [`visit_bound`] with no local.
+    pub const MOST: usize = Self::PLAIN + visit_bound(0);
+
+    /// Starts the next round.
+    pub const fn next(&mut self) {
+        self.round += 1;
+    }
+
+    /// True if the joins of this round widen.
+    pub const fn wide(&self) -> bool {
+        self.round > Self::PLAIN
+    }
+
+    /// Changes the state `st` of `key` with `join`, which gives true if it
+    /// changed the state, and widens the result. Returns true if the state
+    /// changed.
+    pub fn join(
+        &mut self,
+        (facts, roots): (&mut FnFacts, &Roots),
+        key: K,
+        st: &mut State,
+        join: &mut dyn FnMut(&mut State) -> bool,
+    ) -> bool {
+        if !self.wide() {
+            return join(st);
+        }
+        let old = st.clone();
+        if !join(st) {
+            return false;
+        }
+        let head = self.heads.entry(key).or_insert_with(|| Head::new(&old));
+        // A head that needs too many visits: the caller ends after
+        // [`Self::MOST`] rounds.
+        !widen(facts, roots, st, &old, head, 0) || *st != old
+    }
+}
+
 /// Widens the state `st` at a loop head (see the module comment).
 ///
 /// `old` is the state at the head before the join, and `locals` the number

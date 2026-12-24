@@ -1,0 +1,244 @@
+// A tuple or a `Vec` that holds two closures that own a linear value. A run
+// takes one of them, and the other one goes away with the container: W0601.
+// The type `fn()` does not say that the rest is linear, and two results of one
+// maker are one value of the analysis, so the checker accepted these programs
+// (a leak of a linear value). A container whose closures all run is correct.
+struct G<T> { x: T }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn commit(t: Tx) { let Tx(i) = t; print(i) }
+fn noop() { }
+fn make(n: u64) -> fn() { let t = begin(n); || commit(t) }
+fn id<T>(x: T) -> T { x }
+fn put<T>(v: &Vec<T>, x: T) / mut(v) { v.push(x) }
+fn put_made(v: &Vec<fn()>, n: u64) / mut(v) { v.push(make(n)) }
+fn put_two(v: &Vec<fn()>, f: fn(), g: fn()) / mut(v) { v.push(f); v.push(g) }
+fn made() -> Vec<fn()> { [make(1), make(2)] }
+fn made_one() -> Vec<fn()> { [make(1)] }
+fn both(f: fn(), g: fn()) -> Vec<fn()> { [f, g] }
+fn apply(f: fn()) { f() }
+fn hold(f: fn()) { }
+fn run0(w: &Vec<fn()>) { let q = w[0]; q() }
+fn run_left(p: (fn(), fn())) { let (a, b) = p; a() }
+fn at(w: &Vec<fn()>, i: usize) -> fn() { w[i] }
+
+fn element_of_two() {
+    let t = begin(1)
+    let w = [|| commit(t), noop]
+    let q = w[1]
+    q()
+}   //~ W0601
+
+fn element_of_two_results_of_a_maker() {
+    let w = [make(1), make(2)]
+    let q = w[0]
+    q()
+}   //~ W0601
+
+fn part_of_a_pair() {
+    let w = (make(1), make(2))
+    let q = w.0
+    q()
+}   //~ W0601
+
+fn other_part_of_a_pair() {
+    let t = begin(1)
+    let w = (noop, || commit(t))
+    let q = w.0
+    q()
+}   //~ W0601
+
+fn pushes_of_a_maker() {
+    let w = Vec.new()
+    w.push(make(1))
+    w.push(make(2))
+    run0(&w)   //~ W0601
+}
+
+fn pushes_in_a_loop() {
+    let w = Vec.new()
+    for i in 0..2 { w.push(make(i)) }   //~ W0601
+    run0(&w)   //~ W0601
+}
+
+fn pushes_of_a_generic_callee() {
+    let w = Vec.new()
+    put(&w, make(1))
+    put(&w, make(2))
+    run0(&w)   //~ W0601
+}
+
+fn pushes_of_a_callee_that_makes_them() {
+    let w = Vec.new()
+    put_made(&w, 1)
+    put_made(&w, 2)
+    run0(&w)   //~ W0601
+}
+
+fn callee_pushes_two() {
+    let w = Vec.new()
+    put_two(&w, make(1), make(2))   //~ W0601
+    run0(&w)   //~ W0601
+}
+
+fn closure_pushes_two() {
+    let w = Vec.new()
+    let p = || w.push(make(1))
+    p()
+    p()
+    run0(&w)   //~ W0601
+}
+
+fn result_with_two() {
+    let w = made()
+    run0(&w)   //~ W0601
+}
+
+fn result_with_two_arguments() {
+    let w = both(make(1), make(2))   //~ W0601
+    run0(&w)   //~ W0601
+}
+
+fn through_a_generic_function() {
+    let w = id(made())
+    run0(&w)   //~ W0601
+}
+
+fn through_a_struct() {
+    let g = G { x: made() }
+    let w = g.x
+    run0(&w)   //~ W0601
+}
+
+fn through_a_task() {
+    let w = made()
+    let v = scope { s => let h = s.spawn(|| w); h.join() }
+    let q = v[0]
+    q()
+}   //~ W0601
+
+fn through_a_closure() {
+    let w = made()
+    let g = || w
+    let v = g()
+    let q = v[0]
+    q()
+}   //~ W0601
+
+fn callee_gives_one_back() {
+    let w = made()
+    let q = at(&w, 0)   //~ W0601
+    q()
+}
+
+fn callee_runs_the_left_one() {
+    run_left((make(1), make(2)))   //~ W0601
+}
+
+fn closure_runs_one_of_two() {
+    let t = begin(1)
+    let w = [noop, || commit(t)]
+    apply(|| { let q = w[0]; q() })   //~ W0601
+}
+
+fn closure_runs_one_part_two_times() {
+    let w = (make(1), make(2))
+    apply(|| { let a = w.0; let b = w.0; a(); b() })   //~ W0302
+}
+
+fn closure_that_runs_another_one() {
+    let t = begin(1)
+    let f = || commit(t)
+    let p = (noop, || f())
+    let q = p.0
+    q()
+}   //~ W0601
+
+fn callee_drops_the_one_that_it_gets() {
+    let w = Vec.new()
+    put_made(&w, 1)
+    hold(w[0])   //~ W0601
+}
+
+fn only_element() {
+    let w = [make(1)]
+    let q = w[0]
+    q()
+}
+
+fn only_push() {
+    let w = Vec.new()
+    put_made(&w, 1)
+    run0(&w)
+}
+
+fn only_result() {
+    let w = made_one()
+    run0(&w)
+}
+
+fn only_linear_part() {
+    let w = (make(1), noop)
+    let q = w.0
+    q()
+}
+
+fn linear_part_after_a_generic_function() {
+    let w = id((noop, make(1)))
+    let q = w.1
+    q()
+}
+
+fn both_parts() {
+    let w = (make(1), make(2))
+    let (a, b) = w
+    a()
+    b()
+}
+
+fn both_parts_in_the_other_order() {
+    let w = (make(1), make(2))
+    let v = (w.1, w.0)
+    let (a, b) = v
+    a()
+    b()
+}
+
+fn both_parts_through_a_closure() {
+    let w = (make(1), noop)
+    let g = || w
+    let v = g()
+    let (a, b) = v
+    a()
+    b()
+}
+
+fn closure_runs_the_only_element() {
+    let t = begin(1)
+    let f = || commit(t)
+    let w = Vec.new()
+    w.push(|| f())
+    let v = id(w)
+    apply(|| run0(&v))
+}
+
+fn closure_in_a_list_runs_the_only_element() {
+    let w = [make(1)]
+    let v = [|| run0(&w)]
+    run0(&v)
+}
+
+fn main() {
+    only_element()
+    only_push()
+    only_result()
+    only_linear_part()
+    linear_part_after_a_generic_function()
+    both_parts()
+    both_parts_in_the_other_order()
+    both_parts_through_a_closure()
+    closure_runs_the_only_element()
+    closure_in_a_list_runs_the_only_element()
+}

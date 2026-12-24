@@ -5640,6 +5640,10 @@ mod r0z9d {
         let mut paths = vec![
             "fixes/r0j/j03_nested_ok.wf".to_string(),
             "fixes/r0j/j03_nested_bad.wf".to_string(),
+            // The callee holds the `once` value, and it runs only the value that
+            // has it (`AbsVal::inner`).
+            "fixes/r0z9d/n12_once_one_ok.wf".to_string(),
+            "fixes/r0z9d/n15_timeout_linear_bad.wf".to_string(),
             "fixes/r0z9d/p03_unknown_scalar_ok.wf".to_string(),
             "fixes/r0z9d/p08_item_value_ok.wf".to_string(),
             "fixes/r0z9d/p09_timeout_field_ok.wf".to_string(),
@@ -5729,11 +5733,8 @@ mod r0z9d {
     #[test]
     fn the_refusals_of_part_3_keep_the_reason_of_main() {
         let mut paths = vec![
-            "fixes/r0z9d/n12_once_one_ok.wf".to_string(),
-            "fixes/r0z9d/n12_once_twice_bad.wf".to_string(),
             "fixes/r0z9d/n13_made_ok.wf".to_string(),
             "fixes/r0z9d/n14_unknown_twice_bad.wf".to_string(),
-            "fixes/r0z9d/n15_timeout_linear_bad.wf".to_string(),
         ];
         for form in [
             "n01_runs_other",
@@ -5756,6 +5757,10 @@ mod r0z9d {
                 "{path}: {list:?}"
             );
         }
+        // The `once` value that the closure spawns two times has another
+        // refusal: the callee runs only the closure that holds it
+        // (`AbsVal::inner`).
+        assert!(!reasons("fixes/r0z9d/n12_once_twice_bad.wf").is_empty());
     }
 }
 

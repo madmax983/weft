@@ -260,6 +260,20 @@ fn upvars_of(p: &weft_ir::Program, id: BodyId) -> Result<Vec<(LocalId, Upvar)>, 
     Ok(out)
 }
 
+/// The captured cells of the frame of a handled body or a clause `id`, in
+/// their order: the upvar local that names each cell, and the capture of the
+/// closure environment if the local is a view of one.
+pub fn upvar_cells(p: &weft_ir::Program, id: BodyId) -> Vec<(LocalId, Option<u32>)> {
+    let mut out = Vec::new();
+    for (l, u) in upvars_of(p, id).unwrap_or_default() {
+        match u {
+            Upvar::Whole => out.push((l, None)),
+            Upvar::View(n) => out.extend((0..n).map(|k| (l, Some(k)))),
+        }
+    }
+    out
+}
+
 /// Returns the closure whose environment the upvar local `l` of body `body`
 /// views: the chain of its `Upvar` kinds ends at the environment local of
 /// the closure body (`docs/ir.md` 5.1.7). A parent has a lower id than the
