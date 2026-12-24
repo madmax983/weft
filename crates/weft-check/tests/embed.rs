@@ -5996,3 +5996,80 @@ fn main() {
         );
     }
 }
+
+/// A struct with two closure values, and a copy of each field
+/// (`nested_fn_values` g267, g3687, g3738, g4522). The facts are field
+/// sensitive: `a` points only into `first` and `b` only into `m`. The
+/// mirror makes the struct one closure value with the captures of both
+/// fields (`JoinClo`), and a copy of a field copies all of them. So a free
+/// or a change of `first` invalidates `b` in the mirror, but not in the
+/// facts. The mirror states the larger change for the copies of the join
+/// (`joined_copy_gens`) and holds when no node reads such a copy after it.
+///
+/// - `ends`: the frees at the end invalidate the copies. The body is in
+///   (before, the check of the embedding failed with `Gen` errors).
+/// - `after`: a run of `b` after a change of `first`. The checker accepts
+///   it, but the mirror with the larger change does not: the body is out
+///   with a reason, and it is not a disagreement.
+/// - `bad`: a run of `a` after a change of `first` (W0301).
+///
+/// Mutation: with no larger change, `ends` has `Gen` errors.
+#[test]
+fn a_copy_of_a_field_of_a_struct_of_closure_values_is_in_the_fragment() {
+    let src = "struct P { a: fn(), b: fn() -> fn() }
+fn ends() {
+    let m = [1]
+    let first = [3]
+    let old = &first[0]
+    let x1 = || print(old)
+    let P(x3, x4) = P { a: x1, b: || || { m.push(7)
+        print(m.len()) } }
+    x3()
+}
+fn after() {
+    let m = [1]
+    let first = [3]
+    let old = &first[0]
+    let P(x3, x4) = P { a: || print(old), b: || || m.push(7) }
+    first.push(4)
+    let y = x4()
+    y()
+}
+fn bad() {
+    let m = [1]
+    let first = [3]
+    let old = &first[0]
+    let P(x3, x4) = P { a: || print(old), b: || || m.push(7) }
+    first.push(4)
+    x3()   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let first = |name: &str| -> &Result<EmbedBody, &'static str> {
+        &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1[0]
+            .1
+    };
+    let m = first("ends").as_ref().expect("`ends` is in the fragment");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    assert!(accepts(m));
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::JoinClo { .. })),
+        "{m:?}"
+    );
+    assert_eq!(
+        first("after").as_ref().err(),
+        Some(&"a copy of a part of a value with more closure values")
+    );
+    if let Ok(m) = first("bad") {
+        assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+        assert!(!accepts(m));
+    }
+}

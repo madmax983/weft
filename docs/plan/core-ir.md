@@ -18783,3 +18783,55 @@ handled body that performs only `mtwo` is left out of `clause_values.rs`:
 the checker accepts it and the run is clean, but the mirror takes the abort
 edge of the perform of `mtwo` for an abort past the function, so the body
 has no proof (also on `main`).
+
+### A failure of a clause that lands at a local handler outside the `handle` (track P, as built)
+
+The problem. A local handler has a `multi` operation and a `once`
+operation. The clause of the `multi` operation can fail before its first
+`resume`. A local handler of `Fail` around the `handle` stops the failure.
+The checker gave W0602 (and W0503) for a linear value `t` with no `on abort`
+outside the handler of `Fail` (`fails_local` of program 311 with a `Raw`
+value). The oracle runs these programs with no fault: the failure unwinds
+only the frames inside the handler of `Fail`, and `t` is outside them. It is
+a precision problem, not a hole.
+
+The cause. `project` (`factgen/handlers.rs`) took each run node whose clause
+part has a node that can abort for a node that aborts past the function.
+But the facts of the node of the clause part already say where its abort
+goes: a call or a perform there whose abort lands at a local handler has
+`spared_at` for each value outside that handler.
+
+The change (no change of `spec/weft.dl`). `project` keeps the nodes of the
+clause part that can abort for each run node with a local handler. A value
+outside the handled bodies of the run node is spared in full if each such
+node spares it in full (no abort of the node reaches it). The runs come with
+the deepest clauses first, so the spares of the nodes of a clause part are
+known before the run node. The other values keep the spare of before (only
+a value that W0602 does not read, if no node copies more frames). The
+effects mirror (`eff_embed.rs`, `post_dests`) gives the `Post` node of a
+`multi` site whose frame has a value that the facts do not spare the abort
+destinations of the nodes of the handled body and of the clauses of the
+handler, not `A`. If a node that can abort has no abort edge, the mirror
+uses `A` as before. `eff_refines` validates the mirror as before.
+
+The same change removes the W0602 of `clause_capture` in program 124 (the
+clause of `ask` ends the `handle` of `Ask`, and `l` is outside it; W0601
+stays) and changes the code of the claim of the probe
+`f15/abort/e02_clause_moves_then_fails_outer.wf` from W0602 to W0601 (the
+oracle fault there is the leak at the end of `main`). The gate ledger has an
+entry of class `changed` (stage P) for the four probes whose codes change:
+`e02`, `d03`, `R2c/p/o4.wf` and `V1_spared_by_value_capture.wf`. Each one is
+still rejected, and its oracle fault has an error.
+
+Tests: program 312 (`tests/programs/312_multi_clause_lands_local.wf`, 32 of
+34 bodies proved; `lands_in` and `lands_past` have W0602 and W0503, and the
+oracle finds a fault in each with `--unchecked`). `multi_cases` of
+`clause_values.rs` has `MULTI_LAND`: the failure lands past the function,
+at a local handler of `Fail` with `t` outside it (`lout`), or with `t` inside
+it (`lin`), each with `Tx` and `Raw`.
+
+Not changed. A linear value with no `on abort` inside the handler of `Fail`
+and outside the `handle` still gets W0503 next to its W0602. A clause that
+fails at a later run at `Ret` (the handled body performs `mtwo` after
+`mone`, `after` of `MULTI_CALLEES` with `lout`) still gets W0602: the run at
+`Ret` has no spares, and the mirror sees no abort edge there.

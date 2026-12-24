@@ -24,7 +24,8 @@
 //! caller.
 //!
 //! The scheduler is deterministic: one OS thread, `N` virtual workers and a
-//! seeded random choice among ready tasks. An idle worker steals only a task that
+//! seeded random choice among all ready tasks, so each order of the ready tasks
+//! has a seed. An idle worker steals only a task that
 //! the checker marked `stealable`.
 //!
 //! Entry points: [`run_main`] and [`run_tests`].

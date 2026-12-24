@@ -1,0 +1,39 @@
+// Each `sim.run` has its own clock (ADR 0010). `sim.clock.advance` moves only
+// the clock of its simulation: it does not end a sleep or pass a deadline of
+// another simulation or of the run.
+fn report(name: String) / clock {
+    let t = Clock.now()
+    sleep(1.ms)
+    print("{name}: {t} to {Clock.now()}")
+}
+
+fn main() / io {
+    scope { s =>
+        let a = s.spawn(|| sim.run(seed: 1) {
+            sim.clock.advance(30.s)
+            sleep(1.ms)
+            sleep(4.ms)
+            print("advanced: {Clock.now()}")
+        })
+        let b = s.spawn(|| sim.run(seed: 2) { sleep(1.ms); report("other simulation") })
+        a.join()
+        b.join()
+    }
+    report("run")
+    handle Fail { fn fail(m) { print("failed: {m}") } } in {
+        with_timeout(5.ms) {
+            sim.run(seed: 3) {
+                sim.clock.advance(30.s)
+                sleep(1.ms)
+                print("in time: {Clock.now()}")
+            }
+        }
+        sim.run(seed: 4) {
+            with_timeout(5.ms) {
+                sim.clock.advance(30.s)
+                sleep(1.ms)
+                print("not reached")
+            }
+        }
+    }
+}
