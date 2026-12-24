@@ -74,11 +74,13 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => by rw [hc])
       (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc,
     lent_mono h.lent (.of_eq htl) hle (fun l _ => by rw [hc]),
-    fun l a v k ha hv hk hf => h.flatv l a v k (by rw [← hc]; exact ha) (by rw [← hh]; exact hv) hk hf⟩
+    fun l a v k ha hv hk hf => h.flatv l a v k (by rw [← hc]; exact ha) (by rw [← hh]; exact hv) hk hf,
+    itrs_keep h hc (fun _ hr => hr) (fun _ _ _ => keeps_of_eq (by rw [hh])) (.of_eq htl)
+      fun _ _ _ _ _ => keeps_of_eq (by rw [hh])⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn hvr ho hf hkt hsct htkt; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt
+  · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
@@ -112,7 +114,8 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx),
     fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk,
     ⟨fun l hl hk => h.tsks.1 l (has_of_sub hi l hl) hk,
-      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent, h.flatv⟩
+      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent, h.flatv,
+    fun r hr => h.itrs r (has_of_sub hi r hr)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -159,9 +162,18 @@ theorem keyKind_some {k : Option VTy} (h : keyKind k = true) :
   | some .int, _ => exact ⟨_, rfl, Or.inl rfl⟩
   | some .bool, _ => exact ⟨_, rfl, Or.inr rfl⟩
 
+/-- The local `d` gets the item of the next step of the iterator local `x`: `x` is a range
+iterator and `d` an integer, or `x` is an iterator over the elements of a scalar shape and
+`d` has this shape. -/
+def iterNextOk (tys : Tys) (bd : Body) (x d : LocalId) : Bool :=
+  (kindOf tys bd x == some .rng && kindOf tys bd d == some .int) ||
+    match itrOf tys bd x with
+    | some e => scalarK e && kindOf tys bd d == some e
+    | none => false
+
 /-- A terminator of the fragment in init state `i`: a `Goto`, a `Switch` on an integer or a
 bool of the fragment (a copy, or a move of a whole local), a `ScopeWait` on a scope local, an
-`Unreachable`, or the next step of a range iterator (stage O6). -/
+`Unreachable`, or the next step of an iterator (stages O6 and E2). -/
 def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Goto _ => true
   | .Switch on _ _ => keyKind (opKindM tys bd i on)
@@ -169,10 +181,11 @@ def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   -- The arm of a `match` that no value takes: a fault, not an undefined step (stage O6).
   | .Unreachable => true
   -- The next step of a range iterator (stage O6): the counter goes to a whole integer
-  -- local on the edge to the loop body.
+  -- local on the edge to the loop body. Or the next step of an iterator over the elements of
+  -- a `Vec` (stage E2): a copy of a scalar element goes to a whole local of its shape.
   | .IterNext ⟨x, px⟩ ⟨d, pd⟩ n m =>
-    px.isEmpty && i.has x && kindOf tys bd x == some .rng && !upvarL bd x &&
-      pd.isEmpty && kindOf tys bd d == some .int && !upvarL bd d && !isEnvL bd d && n != m
+    px.isEmpty && i.has x && iterNextOk tys bd x d && !upvarL bd x &&
+      pd.isEmpty && !upvarL bd d && !isEnvL bd d && n != m
   | _ => false
 
 /-- A copy or a move of a whole reference local with a value: an argument for a
@@ -617,6 +630,11 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
     ∀ d, termDest blk.term.kind = some d → upvarL bd d = false
   /-- The result local is not an upvar local. -/
   uret : upvarL bd bd.ret = false
+  /-- No iterator over elements with a value can point to the local that a terminator
+  writes its result to: the store frees the old buffer (Track M, stage E2). -/
+  idests : ∀ (b : BlockId) (blk : Block) (i0 : Cells), bd.blocks[b]? = some blk →
+    ia[b]? = some (some i0) → ∀ d, termDest blk.term.kind = some d →
+      itrFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) d = true
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -748,20 +766,6 @@ theorem opsOk_uses (bd : Body) (u : Cells) (ops : List CellOp) (hu : UsesOnly op
     · rw [hst] at h
       exact ih (fun o ho => hu o (List.mem_cons_of_mem _ ho)) h.2 hl
 
-/-- A write to a local that has a value keeps the init state. -/
-theorem run_setOps_has {u : Cells} {l : LocalId} (h : u.has l = true) :
-    u.run (setOps l) = u := by
-  have hl : l < u.size := lt_of_has h
-  apply Array.ext (size_run u _)
-  intro j h1 h2
-  have e := has_setOps u l j hl
-  simp only [Cells.has, Array.getD, h1, h2, ↓reduceDIte] at e
-  rw [show (u.run (setOps l))[j] = _ from e]
-  split
-  · subst_vars
-    simp only [Cells.has, Array.getD, h2, ↓reduceDIte] at h; exact h.symm
-  · rfl
-
 /-- The next step of a range iterator (stage O6): it goes to the block after the loop with
 no change, or it stores the next iterator and the counter and goes to the loop body. -/
 theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -775,7 +779,7 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
   obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init x hx (refKindOf_of_kind hkx)
     (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
+    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx)
   rw [hkx] at hk; cases hk
   obtain ⟨p, q, rfl⟩ := valOk_rng.mp hvk
   unfold execTerm
@@ -796,6 +800,25 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       run_store_cell _ b _ _ ho]
   · refine .inl ?_
     simp only [hpq, ↓reduceIte]
+
+/-- The next step of an iterator of the fragment (`iterNextOk`). -/
+theorem iterNextOk_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (x d : LocalId) (n m : BlockId) (hx : i.has x = true)
+    (hok : iterNextOk tys bd x d = true) (hux : upvarL bd x = false) (hud : upvarL bd d = false)
+    (hcd : c.has d = true) :
+    StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
+        StateT.run (ExceptT.run (goto env m)) s ∨
+      ∃ s', StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
+          StateT.run (ExceptT.run (goto env n)) s' ∧
+        FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
+  simp only [iterNextOk, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hok
+  rcases hok with ⟨hkx, hkd⟩ | hok
+  · exact iterNext_run env hinv x d n m hx hkx hux hkd hud hcd
+  · split at hok
+    · rename_i e he
+      simp only [Bool.and_eq_true, beq_iff_eq] at hok
+      exact itrNext_run env hinv x d n m e hx he hux hok.1 hok.2 hud hcd
+    · cases hok
 
 /-- A terminator of the fragment changes no cell state. -/
 theorem termFrag_uses {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
@@ -1133,9 +1156,9 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     | IterNext it dst n m =>
       obtain ⟨x, px⟩ := it
       obtain ⟨d, pd⟩ := dst
-      simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff, beq_iff_eq,
+      simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff,
         Bool.not_eq_true', bne_iff_ne, ne_eq] at htf
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, hx⟩, hkx⟩, hux⟩, rfl⟩, hkd⟩, hud⟩, hne⟩, hnm⟩ := htf
+      obtain ⟨⟨⟨⟨⟨⟨⟨rfl, hx⟩, hok⟩, hux⟩, rfl⟩, hud⟩, hne⟩, hnm⟩ := htf
       have hcd : (c0.run (stmtsOps bd blk blk.stmts.size)).has d = true := by
         simp only [Bool.and_eq_true] at hops
         exact opsOk_uses bd _ _ (fun op ho => hu op (List.mem_filter.mp ho).1) hops.2 d
@@ -1144,7 +1167,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
           (TermKind.initOps bd.ret (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m)) =
           i0.run (stmtsInit blk blk.stmts.size) := run_usesOnly _ _ (usesOnly_readOps _)
       rw [hi] at hge
-      rcases iterNext_run (O := O) env hinv x d n m hx hkx hux hkd hud hcd with he | ⟨s1, he, h1, hf1⟩
+      rcases iterNextOk_run (O := O) env hinv x d n m hx hok hux hud hcd with he | ⟨s1, he, h1, hf1⟩
       · refine (safe_congr _ _ s _ he).mpr (hge s m ?_ (foot_refl f s)
           (by simp [TermKind.normalSuccs]))
         simp only [TermKind.edgeOps, hnm, ↓reduceIte]
@@ -1341,18 +1364,28 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
   (bd.blocks.toList.all fun blk => match termDest blk.term.kind with
     | some d => !upvarL bd d
     | none => true) &&
-  !upvarL bd bd.ret
+  !upvarL bd bd.ret &&
+  ((List.range bd.blocks.size).all fun b =>
+    match bd.blocks[b]?, ia[b]? with
+    | some blk, some (some i0) => match termDest blk.term.kind with
+      | some d => itrFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) d
+      | none => true
+    | _, _ => true)
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩, htr⟩, hte⟩, hten⟩, hud⟩, hur⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩, htr⟩, hte⟩, hten⟩, hud⟩, hur⟩, hid⟩ := h
   refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?blocks, fun b i0 hi0 => ?closed,
     fun b blk hblk hm => ?entry, fun b blk hblk callee args d caps n u hkd => ?dests,
     fun b blk hblk h d n u hkd => ?hdests, fun b blk hblk kont arg d n u hkd => ?rdests,
     fun b blk hblk cap op args d n u hkd => ?pdests, fun b blk hblk sc d n u hkd => ?sdests,
     by simpa using hrt, retTskB_sound htr, fun l hl hne => by simpa [hne] using hten l hl,
-    tedgesB_sound hte, fun b blk hblk d hd => ?udests, by simpa using hur⟩
+    tedgesB_sound hte, fun b blk hblk d hd => ?udests, by simpa using hur,
+    fun b blk i0 hblk hi0 d hd => ?idests⟩
+  case idests =>
+    have := hid b (lt_of_getElem? hblk)
+    simpa only [hblk, hi0, hd] using this
   case udests =>
     have := hud blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
     rw [hd] at this

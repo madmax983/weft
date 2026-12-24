@@ -24,12 +24,13 @@ theorem tree_new (h : Array (Option Val)) (a0 : Addr) (e : VTy) (ha0 : h[a0]? = 
 the drop of its old value, keeps the frame invariant, and `l` has a value after it. -/
 theorem store_new_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (b : Addr) (hb : f.cells[l]? = some (some b))
-    (e : VTy) (he : vecOf tys bd l = some e) (hsz : l < i.size) (a0 : Addr)
+    (e : VTy) (he : vecOf tys bd l = some e) (hsz : l < i.size)
+    (hit : itrFree tys bd i l = true) (a0 : Addr)
     (ha0 : s.heap[a0]? = some (some (.list (some e) []))) (hna : ¬ IsCell s a0)
     (hnb : ∀ x, IsCell s x → a0 ∉ bufsAt s.heap x) (hk0 : s.kept.getD a0 false = false)
     (hc0 : s.capture.getD a0 false = false) :
     FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0 (some e))) f c (i.run (setOps l)) :=
-  store_vec_inv h l b hb e he hsz a0 [a0] (tree_new s.heap a0 e ha0) (by simp)
+  store_vec_inv h l b hb e he hsz hit a0 [a0] (tree_new s.heap a0 e ha0) (by simp)
     (fun x hx y hy => by simp at hy; subst hy; exact hnb x hx)
     (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
     (fun y hy => by simp at hy; subst hy; exact hc0)
@@ -684,7 +685,9 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   have hcz : W.capture.getD s.heap.size false = false := by
     show (withTop (allocState s (.list (some e) [])) g1).capture.getD _ false = false
     rw [capture_withTop]; exact capture_alloc_new hinv.own
-  have hst := store_new_inv hinvW l b hbc e he hsz s.heap.size ha0 hnaW hnbW hk0 hcz
+  have hit : itrFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) l = true :=
+    hfrag.idests f.block blk i0 hblk hi0 l (by rw [hk]; rfl)
+  have hst := store_new_inv hinvW l b hbc e he hsz hit s.heap.size ha0 hnaW hnbW hk0 hcz
   -- The run of the step.
   refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]

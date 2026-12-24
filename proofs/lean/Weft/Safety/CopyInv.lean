@@ -18,17 +18,17 @@ open Weft.Sem Weft.IR
 def FlatBody (tys : Tys) (bd : Body) : Prop :=
   ∀ l : LocalId, refKindOf tys bd l = none ∧ vecOf tys bd l = none ∧ vrefOf tys bd l = none ∧
     ownOf tys bd l = none ∧ fnOf tys bd l = false ∧ kontOf tys bd l = false ∧
-    scpOf tys bd l = false ∧ tskOf tys bd l = false
+    scpOf tys bd l = false ∧ tskOf tys bd l = false ∧ itrOf tys bd l = none
 
 /-- Each local of body `bd` has a shape that a copy of a template keeps (stage MM,
-MM-g2b): it is not a reference, an owning local, a function, a continuation, a scope or a
-task, and only a foreign local (an upvar local, whose cell the copy does not copy) can be a
+MM-g2b): it is not a reference, an owning local, a function, a continuation, a scope, a task or an
+iterator over elements, and only a foreign local (an upvar local, whose cell the copy does not copy) can be a
 `Vec`. A receiver local can be in the body, but it has no value where a frame of the
 template waits. -/
 def FlatShape (tys : Tys) (bd : Body) : Prop :=
   ∀ l : LocalId, refKindOf tys bd l = none ∧ (vecOf tys bd l = none ∨ bd.foreign l = true) ∧
     ownOf tys bd l = none ∧ fnOf tys bd l = false ∧ kontOf tys bd l = false ∧
-    scpOf tys bd l = false ∧ tskOf tys bd l = false
+    scpOf tys bd l = false ∧ tskOf tys bd l = false ∧ itrOf tys bd l = none
 
 theorem FlatBody.shape {tys : Tys} {bd : Body} (h : FlatBody tys bd) : FlatShape tys bd :=
   fun l => ⟨(h l).1, .inl (h l).2.1, (h l).2.2.2.1, (h l).2.2.2.2.1, (h l).2.2.2.2.2.1,
@@ -50,7 +50,7 @@ structure FrameF (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) :
   init : ∀ l : LocalId, bd.foreign l = false → i.has l = true → refKindOf tys bd l = none →
     vecOf tys bd l = none → vrefOf tys bd l = none → ownOf tys bd l = none →
     fnOf tys bd l = false → kontOf tys bd l = false → scpOf tys bd l = false →
-    tskOf tys bd l = false →
+    tskOf tys bd l = false → itrOf tys bd l = none →
     ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
     s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
   fsz : f.cells.size = i.size
@@ -79,11 +79,11 @@ theorem FrameF.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Ce
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false) :
     FrameF tys bd s' f c i := by
   refine ⟨h.noEnv, fun l a hfo ha => ?_, h.distinct, h.cell,
-    fun l hfo hl hn hvn hvr ho hf hkt hsct htkt => ?_, h.fsz, h.csz,
+    fun l hfo hl hn hvn hvr ho hf hkt hsct htkt hitr => ?_, h.fsz, h.csz,
     fun l a v k hfo ha hv hk hf => ?_, h.lentU, h.fcell, h.novref⟩
   · obtain ⟨hk, v, hv, hf⟩ := h.live l a hfo ha
     exact ⟨by rw [(hh l a hfo ha).2]; exact hk, keeps_cellVal (hh l a hfo ha).1 hv hf⟩
-  · obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hfo hl hn hvn hvr ho hf hkt hsct htkt
+  · obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hfo hl hn hvn hvr ho hf hkt hsct htkt hitr
     obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a hfo ha).1 hv hvk
     exact ⟨a, v', k, ha, hv', hk, hvk'⟩
   · rcases (hh l a hfo ha).1 with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
@@ -111,7 +111,7 @@ structure LentCell (tys : Tys) (bd : Body) (s : State) (l : LocalId) (a : Addr) 
     ∃ v, s.heap[a]? = some (some v) ∧ CellVal tys bd l v
   init : refKindOf tys bd l = none → vecOf tys bd l = none → vrefOf tys bd l = none →
     ownOf tys bd l = none → fnOf tys bd l = false → kontOf tys bd l = false →
-    scpOf tys bd l = false → tskOf tys bd l = false →
+    scpOf tys bd l = false → tskOf tys bd l = false → itrOf tys bd l = none →
     ∃ (v : Val) (k : VTy), s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
   vecs : (vecOf tys bd l).isSome = true → ∃ b : Addr, s.heap[a]? = some (some (.vec b (vecOf tys bd l)))
   flatv : ∀ (v : Val) (k : VTy), s.heap[a]? = some (some v) → kindOf tys bd l = some k →
@@ -122,11 +122,11 @@ structure LentCell (tys : Tys) (bd : Body) (s : State) (l : LocalId) (a : Addr) 
 theorem LentCell.keep {tys : Tys} {bd : Body} {s s' : State} {l : LocalId} {a : Addr}
     (h : LentCell tys bd s l a) (hk : Keeps s s' a)
     (hkt : s'.kept.getD a false = s.kept.getD a false) : LentCell tys bd s' l a := by
-  refine ⟨⟨by rw [hkt]; exact h.live.1, ?_⟩, fun hn hvn hvr ho hf hkt' hsct htkt => ?_,
+  refine ⟨⟨by rw [hkt]; exact h.live.1, ?_⟩, fun hn hvn hvr ho hf hkt' hsct htkt hitr => ?_,
     fun hv0 => ?_, fun v k hv hkd hf => ?_⟩
   · obtain ⟨v, hv, hf⟩ := h.live.2
     exact keeps_cellVal hk hv hf
-  · obtain ⟨v, k, hv, hkd, hvk⟩ := h.init hn hvn hvr ho hf hkt' hsct htkt
+  · obtain ⟨v, k, hv, hkd, hvk⟩ := h.init hn hvn hvr ho hf hkt' hsct htkt hitr
     obtain ⟨v', hv', hvk'⟩ := keeps_valOk hk hv hvk
     exact ⟨v', k, hv', hkd, hvk'⟩
   · obtain ⟨b, hb⟩ := h.vecs hv0
@@ -188,7 +188,7 @@ theorem FrameF.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i :
       fun l a hu ha => by
         obtain ⟨x, hx, -⟩ := hc' l a ha
         rw [hln]; exact h.noEnv.2.2 l x hu hx⟩,
-    fun l a ha => ?_, fun l₁ l₂ a h1 h2 => ?_, fun l hl => ?_, fun l hl hr hvn hvr ho hf hk hs ht => ?_,
+    fun l a ha => ?_, fun l₁ l₂ a h1 h2 => ?_, fun l hl => ?_, fun l hl hr hvn hvr ho hf hk hs ht hit => ?_,
     (fun l hl hr => (hvi l hl hr).elim), hks, by rw [hcl, Array.size_map]; exact h.fsz, h.csz,
     hown, (fun l hl hv => ?_),
     (fun l hl hv => by rw [h.novref l hl] at hv; cases hv),
@@ -196,11 +196,12 @@ theorem FrameF.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i :
     (fun l _ hf => by rw [(hfl l).2.2.2.1] at hf; cases hf),
     (fun l _ hk => by rw [(hfl l).2.2.2.2.1] at hk; cases hk),
     (fun l _ hs => by rw [(hfl l).2.2.2.2.2.1] at hs; cases hs),
-    ⟨(fun l _ ht => by rw [(hfl l).2.2.2.2.2.2] at ht; cases ht),
-      (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2] at ht; cases ht),
-      (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2] at ht; cases ht),
-      (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2] at ht; cases ht)⟩,
-    (fun l hl => ?_), (fun l a v k ha hv hk hf => ?_)⟩
+    ⟨(fun l _ ht => by rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht),
+      (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht),
+      (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht),
+      (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht)⟩,
+    (fun l hl => ?_), (fun l a v k ha hv hk hf => ?_),
+    (fun l _ hv => by rw [(hfl l).2.2.2.2.2.2.2] at hv; cases hv)⟩
   · obtain ⟨x, hx, rfl⟩ := hc' l a ha
     cases hfo : bd.foreign l with
     | true =>
@@ -225,10 +226,10 @@ theorem FrameF.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i :
     | true =>
       obtain ⟨x, hx⟩ := h.fcell l hfo hl
       obtain ⟨e, hL, -⟩ := hlc l x hfo hx
-      obtain ⟨v, k, hv, hkd, hvk⟩ := hL.init hr hvn hvr ho hf hk hs ht
+      obtain ⟨v, k, hv, hkd, hvk⟩ := hL.init hr hvn hvr ho hf hk hs ht hit
       exact ⟨_, v, k, hc'' l x hx, by rw [e]; exact hv, hkd, hvk⟩
     | false =>
-      obtain ⟨x, v, k, hx, hv, hkd, hvk⟩ := h.init l hfo hl hr hvn hvr ho hf hk hs ht
+      obtain ⟨x, v, k, hx, hv, hkd, hvk⟩ := h.init l hfo hl hr hvn hvr ho hf hk hs ht hit
       exact ⟨_, v, k, hc'' l x hx, hsame l x v hfo hx hv (h.flatv l x v k hfo hx hv hkd
         (kindOf_depth hkd)), hkd, hvk⟩
   · rcases (hfl l).2.1 with e | hfo

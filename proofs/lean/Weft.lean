@@ -31,6 +31,7 @@ import Weft.Safety.Drop
 import Weft.Safety.Targets
 import Weft.Safety.OwnOf
 import Weft.Safety.FnOf
+import Weft.Safety.ItrOf
 import Weft.Safety.Inv
 import Weft.Safety.Lent
 import Weft.Safety.SiteBinds
@@ -48,6 +49,7 @@ import Weft.Safety.EnvRead
 import Weft.Safety.Linear
 import Weft.Safety.Loose
 import Weft.Safety.OwnAgg
+import Weft.Safety.ItrStmt
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

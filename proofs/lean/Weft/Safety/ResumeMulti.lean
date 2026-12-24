@@ -302,7 +302,8 @@ theorem FrameInv.toW {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   cases hv : vecOf tys bd l with
   | none =>
     obtain ⟨a, -, -, ha, -⟩ := h.init l hi (hfl l).1 hv ((hw l).2 hi) (hfl l).2.2.1
-      (hfl l).2.2.2.1 (hfl l).2.2.2.2.1 (hfl l).2.2.2.2.2.1 (hfl l).2.2.2.2.2.2
+      (hfl l).2.2.2.1 (hfl l).2.2.2.2.1 (hfl l).2.2.2.2.2.1 (hfl l).2.2.2.2.2.2.1
+      (hfl l).2.2.2.2.2.2.2
     exact ⟨a, ha⟩
   | some _ =>
     obtain ⟨a, b, ha, -⟩ := h.vecs l hi (by rw [hv]; rfl)
@@ -380,9 +381,9 @@ them where the frame waits (`WaitI`: each foreign local has a value). -/
 theorem FrameInv.lentCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (hw : WaitI tys bd i) {l : LocalId} {a : Addr}
     (hf : bd.foreign l = true) (ha : f.cells[l]? = some (some a)) : LentCell tys bd s l a := by
-  refine ⟨h.live l a ha, fun hr hv hvr ho hfn hk hsc ht => ?_, fun hv => ?_,
+  refine ⟨h.live l a ha, fun hr hv hvr ho hfn hk hsc ht hit => ?_, fun hv => ?_,
     fun v k hv hk hfl => h.flatv l a v k ha hv hk hfl⟩
-  · obtain ⟨a', v, k, ha', hv', hk', hok⟩ := h.init l ((hw l).1 hf) hr hv hvr ho hfn hk hsc ht
+  · obtain ⟨a', v, k, ha', hv', hk', hok⟩ := h.init l ((hw l).1 hf) hr hv hvr ho hfn hk hsc ht hit
     rw [ha] at ha'; cases ha'
     exact ⟨v, k, hv', hk', hok⟩
   · obtain ⟨a', b, ha', hb⟩ := h.vecs l ((hw l).1 hf) hv
@@ -537,7 +538,7 @@ theorem cellVal_vref {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (hfl : Flat
     · rw [hf] at e; cases e
   · rw [(hfl l).2.2.1] at ho; cases ho
   · rw [(hfl l).2.2.2.1] at hfn; cases hfn
-  · rw [(hfl l).2.2.2.2.2.2] at ht; cases ht
+  · rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht
 
 /-- The value of a local of a flat shape that is not foreign has no linear part. -/
 theorem cellVal_noLinF {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (hfl : FlatShape tys bd)
@@ -549,7 +550,7 @@ theorem cellVal_noLinF {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (hfl : Fl
     · rw [hf] at e; cases e
   · rw [(hfl l).2.2.1] at ho; cases ho
   · rw [(hfl l).2.2.2.1] at hfn; cases hfn
-  · rw [(hfl l).2.2.2.2.2.2] at ht; cases ht
+  · rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht
 
 /-- Each own cell of a frame of a flat body holds a value with no address or a reference,
 if the init state of the frame has a flag for each local. -/

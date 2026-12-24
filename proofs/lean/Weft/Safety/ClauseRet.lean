@@ -277,7 +277,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hkcb] at hpr; cases hpr.1.1.2
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
-    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
+    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   -- The state after the move of the result and the end of the clause frame.
   have hca : IsCell s a := isCell_top hinv.top ha

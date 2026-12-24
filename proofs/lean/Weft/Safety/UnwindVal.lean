@@ -21,7 +21,7 @@ value does not show their buffers and cells (stage U1). -/
 def NoLinT : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ _ _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .vec _ _ | _, .iter (.range _ _) => True
+  | _, .vec _ _ | _, .iter _ => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinT n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinT n x
   | _, _ => False
@@ -31,7 +31,7 @@ def NoLinT : Nat → Val → Prop
 def NoLinH (h : Array (Option Val)) : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .iter (.range _ _) => True
+  | _, .iter _ => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs | n + 1, .list _ vs => ∀ x ∈ vs, NoLinH h n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinH h n x
   | n + 1, .vec c _ => ∀ w, h[c]? = some (some w) → NoLinH h n w
@@ -39,11 +39,11 @@ def NoLinH (h : Array (Option Val)) : Nat → Val → Prop
   | _, _ => False
 
 @[simp] theorem noLinT_iter (n : Nat) (x : IterSt) :
-    NoLinT n (.iter x) ↔ ∃ a b, x = .range a b := by
+    NoLinT n (.iter x) := by
   cases n <;> cases x <;> simp [NoLinT]
 
 @[simp] theorem noLinH_iter (h : Array (Option Val)) (n : Nat) (x : IterSt) :
-    NoLinH h n (.iter x) ↔ ∃ a b, x = .range a b := by
+    NoLinH h n (.iter x) := by
   cases n <;> cases x <;> simp [NoLinH]
 
 theorem noLinT_mono : ∀ (n m : Nat) (v : Val), NoLinT n v → n ≤ m → NoLinT m v := by

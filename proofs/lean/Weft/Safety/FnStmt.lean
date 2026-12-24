@@ -158,7 +158,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hk : keptL bd x = true) : FrameInv tys bd (keptSet s a) f c i := by
   refine ⟨h.top, h.noEnv, fun l b hb => ?_, h.distinct, h.cell, h.init, h.refs,
     by simpa [keptSet] using h.ksz, h.fsz, h.csz, own_keptSet h.own (isCell_top h.top hx),
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs⟩
   obtain ⟨hk', hv⟩ := h.live l b hb
   refine ⟨?_, hv⟩
   by_cases e : b = a
@@ -643,7 +643,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     replace hm : cap.mode = .Cap := hm
     obtain ⟨ax, v, k', hax, hv, hk', hvk⟩ := hinv.init x hxi (refKindOf_of_kind hk)
       (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
-      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
+      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
     rw [hk] at hk'; cases hk'
     have hc : opCell f (.Copy ⟨x, #[]⟩) = ax := by simp [opCell, hax]
     have hva : valAt s ax = v := by simp [valAt, hv]
@@ -1044,6 +1044,23 @@ theorem inv_capFold {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
       simp only [List.getElem_cons_succ]
       exact hj2 j (by simpa using hj) (by simpa using hj')
 
+/-- The init ops of operands give no local a value. -/
+theorem has_of_initOps : ∀ (os : List Operand) (i : Cells) (x : LocalId),
+    (i.run (os.flatMap Operand.initOps)).has x = true → i.has x = true
+  | [], _, _, h => h
+  | o :: os, i, x, h => by
+    rw [List.flatMap_cons, show ∀ (u : Cells) (x y : List CellOp), u.run (x ++ y) = (u.run x).run y from
+      fun u x y => by simp only [Cells.run, List.foldl_append]] at h
+    have h' := has_of_initOps os _ x h
+    cases o with
+    | Copy p => rwa [Operand.initOps, run_usesOnly _ _ (usesOnly_readOps p)] at h'
+    | Move p =>
+      rw [Operand.initOps, show ∀ (u : Cells) (x y : List CellOp), u.run (x ++ y) = (u.run x).run y from
+        fun u x y => by simp only [Cells.run, List.foldl_append],
+        run_usesOnly _ _ (usesOnly_readOps p)] at h'
+      exact has_kill_of h'
+    | Const c => exact h'
+
 /-- A local that no operand of `os` moves keeps its value over the init ops of `os`. -/
 theorem has_initOps (x : LocalId) : ∀ (os : List Operand) (i : Cells),
     (∀ y ∈ os.flatMap Operand.moved, y ≠ x) → i.has x = true →
@@ -1143,7 +1160,9 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_fn hfn)) hiS (by
       rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩ <;> intro _ e' <;> cases e')
       (.inl (tskOf_of_fn hfn)), h.lent,
-    flatv_storeCell h ha (addr_lt h ha) fun k' hk' _ => by rw [kindOf_of_fn hfn] at hk'; cases hk'⟩
+    flatv_storeCell h ha (addr_lt h ha) (fun k' hk' _ => by rw [kindOf_of_fn hfn] at hk'; cases hk'),
+    itrs_set h ha (addr_lt h ha) hsz (itrOf_of_fn hfn)
+      fun _ _ _ _ => not_heavyL (vecOf_of_fn hfn) (ownOf_of_fn hfn)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -1154,12 +1173,12 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       subst this
       exact ⟨r, by simp, hcv⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he; rw [hfn] at hf; cases hf
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -1369,7 +1388,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         cases e with
         | val k =>
           obtain ⟨a, -, -, ha, -, -, -⟩ := hinv.init x hi (refKindOf_of_kind hk)
-            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
+            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
           exact ⟨a, ha⟩
         | ref k =>
           have hk' : refKindOf tys bd x = some k := hk
@@ -1445,7 +1464,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           exact .inr (.inl ⟨.inr hk, r, ar, hr, plain_of_inv hinv har, .vec u _, hv⟩)
         · obtain ⟨ax, v, -, hax, hv, -⟩ := hinv.init x hxi (refKindOf_of_kind hxk)
             (vecOf_of_kind hxk) (vrefOf_of_kind hxk) (ownOf_of_kind hxk) (fnOf_of_kind hxk)
-            (kontOf_of_kind hxk) (scpOf_of_kind hxk) (tskOf_of_kind hxk)
+            (kontOf_of_kind hxk) (scpOf_of_kind hxk) (tskOf_of_kind hxk) (itrOf_of_kind hxk)
           exact .inr (.inr ⟨hk, x, ax, hx, plain_of_inv hinv hax, v, hv⟩)
       unfold Safe
       have e : evalRvalue env (.Aggregate (.Closure cl) ops) = mkClosure env cl ops.toList := rfl

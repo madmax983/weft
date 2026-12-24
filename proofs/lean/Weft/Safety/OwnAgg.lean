@@ -57,7 +57,6 @@ theorem data_tree_nil (h : Array (Option Val)) : ∀ (n d : Nat) (v : Val) (bs :
     | list t xs => cases d <;> simp [Data] at hv
     | task t => cases d <;> simp [Data] at hv
     | iter x =>
-      obtain ⟨_, _, rfl⟩ := (data_iter _ _).mp hv
       simp only [treeBufs, Option.some.injEq] at hb; exact hb.symm
     | _ => simp [treeBufs] at hb <;> (first | exact hb | exact hb.symm)
   termination_by n => (n, 0, 0)
@@ -115,10 +114,7 @@ theorem ownD_tree (h : Array (Option Val)) : ∀ (n d m : Nat) (v : Val) (bs : L
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
       simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
-    | iter x =>
-      cases x with
-      | range _ _ => simp only [treeBufs] at hb ⊢; exact hb
-      | elems _ _ _ => simp [treeBufs] at hb
+    | iter x => simp only [treeBufs] at hb ⊢; exact hb
     | _ => simp only [treeBufs] at hb ⊢; exact hb
   termination_by n => (n, 0, 0)
 theorem ownD_treeL (h : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val) (bs : List Addr),
@@ -190,10 +186,7 @@ theorem ownD_tree_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (v : Val)
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
       simp only [treeBufs, treeBufsO] at hb ⊢; exact hb
-    | iter x =>
-      cases x with
-      | range _ _ => simp only [treeBufs] at hb ⊢; exact hb
-      | elems _ _ _ => simp [treeBufs] at hb
+    | iter x => simp only [treeBufs] at hb ⊢; exact hb
     | _ => simp only [treeBufs] at hb ⊢; exact hb
   termination_by n => (n, 0, 0)
 theorem ownD_treeL_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val)
@@ -356,7 +349,7 @@ theorem ownOp_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         subst hp'
         have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
         obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk)
-          (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
+          (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
         unfold Safe
         rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
         exact Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv,
@@ -504,7 +497,8 @@ an owning local `l`, after the drop of its old value, keeps the frame invariant,
 has a value after it. No cell owns a buffer of `bx` (stage O2). -/
 theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (b : Addr) (hb : f.cells[l]? = some (some b))
-    (k : VTy) (hk : ownOf tys bd l = some k) (hsz : l < i.size) (w : Val) (hw : ValOk k w)
+    (k : VTy) (hk : ownOf tys bd l = some k) (hsz : l < i.size)
+    (hit : itrFree tys bd i l = true) (w : Val) (hw : ValOk k w)
     (hwl : linIdOf w = none) (bx : List Addr)
     (hx : treeBufs s.heap treeDepth w = some bx) (hn : bx.Nodup)
     (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
@@ -545,7 +539,7 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
-    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_⟩
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -555,11 +549,11 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       rw [hb] at hx; cases hx
       exact ⟨hk', w, hSb, .inr (.inr (.inl ⟨k, hk, hw⟩))⟩
     · exact ⟨hk', v, by rw [hcell x a hx ex]; exact hv, hcv⟩
-  · intro x hx hn hvn hvr ho hf hkt hsct htkt
+  · intro x hx hn hvn hvr ho hf hkt hsct htkt hitr
     have ne : x ≠ l := fun e' => by subst e'; rw [hk] at ho; cases ho
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := h.init x hx hn hvn hvr ho hf hkt hsct htkt
+    obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := h.init x hx hn hvn hvr ho hf hkt hsct htkt hitr
     exact ⟨a, v, k', ha, by rw [hcell x a ha ne]; exact hv, hk', hvk⟩
   · intro r hr hrk
     have ne : r ≠ l := fun e' => by
@@ -661,6 +655,14 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases ne : x = l
     · subst ne; rw [kindOf_of_own hk] at hk'; cases hk'
     · rw [hcell x a hx ne] at hv; exact h.flatv x a v k' hx hv hk' hf
+  · refine itrs_frame h (.of_eq (by rw [hSf])) (fun r hr hv => ?_) (fun _ _ hx => .inl hx)
+      fun b' _ hnf ⟨w, hw, x, hx⟩ => keeps_of_eq (hSo b' (fun e' => hnf l (e' ▸ hb))
+        (hnB b' (.inl ⟨w, List.mem_of_mem_tail hw, x, hx⟩)))
+    have ne : r ≠ l := fun e' => by subst e'; rw [itrOf_of_own hk] at hv; cases hv
+    rw [has_setOps i l r hsz] at hr
+    simp only [Ne.symm ne, ↓reduceIte] at hr
+    exact ⟨hr, rfl, fun a ha => keeps_of_eq (hcell r a ha ne), fun x hx => ⟨rfl, fun a ha _ =>
+      keeps_of_eq (hcell x a ha fun e' => itrFree_spec hit r hr hv (e' ▸ hx))⟩⟩
 
 theorem treeBufs_of_loose1 {s : State} {v : Val} (hL : Loose s [v]) :
     ∃ bx, treeBufs s.heap treeDepth v = some bx ∧ bx.Nodup ∧
@@ -681,6 +683,7 @@ theorem own_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId)
     (rv : Rvalue) (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
     (k : VTy) (hk : ownOf tys bd l = some k) (h : OwnRv tys bd i rv k)
+    (hit : itrFree tys bd (i.run rv.initOps) l = true)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
@@ -719,7 +722,7 @@ theorem own_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     have hcs : IsCell s al := (hb1.1 al).mp hcl1
     have hals : f.cells[l]? = some (some al) := hal
     exact hO l al hals y (hb1.2 al hcs y hy)
-  refine ⟨store_own_inv hinv1 l al hal k hk (by rw [size_run]; exact hsz) v hvk hwl bx hx hn hd
+  refine ⟨store_own_inv hinv1 l al hal k hk (by rw [size_run]; exact hsz) hit v hvk hwl bx hx hn hd
       ho hcp hfx,
     foot_trans hf1 (foot_trans (foot_dropBufs f s1 al hO1) (foot_storeCell f _ l al _ hal))⟩
 
@@ -755,7 +758,7 @@ def ownRvB (tys : Tys) (bd : Body) (i : Cells) : Rvalue → VTy → Bool
 /-- An assignment of the fragment to a whole owning local (stage O2). -/
 def ownAssignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
   match ownOf tys bd l with
-  | some k => ownRvB tys bd i rv k
+  | some k => ownRvB tys bd i rv k && itrFree tys bd (i.run rv.initOps) l
   | none => false
 
 theorem ownOpB_sound {tys : Tys} {bd : Body} {i : Cells} {o : Operand} {k : VTy}
@@ -811,8 +814,9 @@ theorem ownRvB_sound {tys : Tys} {bd : Body} {i : Cells} {rv : Rvalue} {k : VTy}
 
 theorem ownAssignOk_sound {tys : Tys} {bd : Body} {i : Cells} {l : LocalId} {rv : Rvalue}
     (h : ownAssignOk tys bd i l rv = true) :
-    ∃ k, ownOf tys bd l = some k ∧ OwnRv tys bd i rv k := by
+    ∃ k, ownOf tys bd l = some k ∧ OwnRv tys bd i rv k ∧
+      itrFree tys bd (i.run rv.initOps) l = true := by
   unfold ownAssignOk at h
   split at h
-  · rename_i k hk; exact ⟨k, hk, ownRvB_sound h⟩
+  · rename_i k hk; simp only [Bool.and_eq_true] at h; exact ⟨k, hk, ownRvB_sound h.1, h.2⟩
   · cases h

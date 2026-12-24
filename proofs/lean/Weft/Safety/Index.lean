@@ -274,7 +274,7 @@ theorem heavyPlace_steps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : 
         split at h
         · rename_i ht
           obtain ⟨a, v, ha, hv, hra⟩ := hinv.vrefs l hi (by simp [hr])
-          obtain ⟨b, qs, rfl, ⟨w, hw, -, kr, -, hwk, hph⟩, hcb⟩ :=
+          obtain ⟨b, qs, rfl, ⟨w, hw, -, kr, -, hwk, hph⟩, hcb, -⟩ :=
             vref_cell hinv hr hra (List.all_eq_true.mp ht)
           obtain ⟨x, hx, hxk⟩ := valOk_heavyPath qs kr k0 w hwk hph
           refine (safe_congr _ _ s _ (run_evalPlace_steps s f l a 99999 hinv.top

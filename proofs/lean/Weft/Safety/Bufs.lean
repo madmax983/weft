@@ -372,7 +372,7 @@ def treeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
     | .fnItem _ | .cap _ _ | .kont _ | .scope _
-    | .iter (.range _ _) => some []
+    | .iter _ => some []
     | .closure _ _ os _ => treeBufsO h n os
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => treeBufsL h n vs
     | .vec b t =>
@@ -417,7 +417,7 @@ def freeBufs (h : Array (Option Val)) : Nat → Val → Option (List Addr)
     match v with
     | .int _ | .bool _ | .unit | .str _ | .dur _ | .moved | .ref _
     | .fnItem _ | .closure .. | .cap _ _ | .kont _ | .scope _
-    | .iter (.range _ _) => some []
+    | .iter _ => some []
     | .tuple vs | .strct _ vs _ | .enm _ _ vs => freeBufsL h n vs
     | .vec b t =>
       match bufOf h b t with
@@ -697,8 +697,6 @@ theorem data_tree (h : Array (Option Val)) : ∀ (m n : Nat) (v : Val), Data m v
       | skip
     case closure c cs os e =>
       rw [data_closure] at hv; subst hv; simp [treeBufs_closure, treeBufsO_nil]
-    case iter x =>
-      obtain ⟨_, _, rfl⟩ := (data_iter _ _).mp hv; simp only [treeBufs]
     case tuple vs =>
       cases m with
       | zero => simp [Data] at hv

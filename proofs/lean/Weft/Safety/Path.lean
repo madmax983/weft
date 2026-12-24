@@ -188,6 +188,13 @@ def heavyOf (tys : Tys) (bd : Body) (x : LocalId) : Option VTy :=
   | some e => some (.vec e)
   | none => ownOf tys bd x
 
+theorem heavyL_of_heavyOf {tys : Tys} {bd : Body} {x : LocalId} {k : VTy}
+    (h : heavyOf tys bd x = some k) : HeavyL tys bd x := by
+  unfold heavyOf at h
+  split at h
+  · rename_i e he; exact .inl (by rw [he]; rfl)
+  · exact .inr (by rw [h]; rfl)
+
 /-- A local with a heavy root shape and a value has a cell with a value of the shape. -/
 theorem heavy_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) {x : LocalId} {k : VTy} (hx : i.has x = true)
@@ -203,6 +210,15 @@ theorem heavy_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · obtain ⟨a, w, ha, hw, hwk, -⟩ := hinv.owns x k hx hk
     exact ⟨a, w, ha, hw, hwk⟩
 
+/-- Cell `b` is a cell of a place that starts at local `l` (stage E2): the cell of `l` itself
+when `l` has a heavy root shape, or the cell of a target of the reference `l`, or a cell of
+a frame below `f`. -/
+def PlaceCell (tys : Tys) (bd : Body) (s : State) (f : Frame) (l : LocalId) (b : Addr) : Prop :=
+  (∃ x : LocalId, ((x = l ∧ (heavyOf tys bd l).isSome = true) ∨ x ∈ (targets tys bd).getD l []) ∧
+      f.cells[x]? = some (some b) ∧ HeavyL tys bd x) ∨
+    ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
+      ∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b)
+
 /-- A good reference to a value of a heavy shape `k`, whose targets have a value: the
 part of the shape at the path of a cell `b` of a frame (stages O4 and O6). -/
 theorem vref_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -210,13 +226,14 @@ theorem vref_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hr : vrefOf tys bd r = some k)
     (hra : VRefAt tys bd s f i r v ∨ VRefBelow tys bd s f r v)
     (htg : ∀ x ∈ (targets tys bd).getD r [], i.has x = true) :
-    ∃ (b : Addr) (ps : List Nat), v = .ref ⟨b, ps⟩ ∧ VecIn s b ps k ∧ IsCell s b := by
-  rcases hra with ⟨k', x, b, ps, hk, hxt, hxe, rfl, hxc⟩ | ⟨k', b, ps, hk, rfl, hin, -, w, hw, y, hy⟩
+    ∃ (b : Addr) (ps : List Nat), v = .ref ⟨b, ps⟩ ∧ VecIn s b ps k ∧ IsCell s b ∧
+      PlaceCell tys bd s f r b := by
+  rcases hra with ⟨k', x, b, ps, hk, hxt, hxe, rfl, hxc⟩ | ⟨k', b, ps, hk, rfl, hin, hnc, w, hw, y, hy⟩
   · rw [hr] at hk; cases hk
     obtain ⟨hxb, hin⟩ := vecIn_target hinv hxe (vrefOf_heavy hr) (htg x hxt) hxc
-    exact ⟨b, ps, rfl, hin, isCell_top hinv.top hxb⟩
+    exact ⟨b, ps, rfl, hin, isCell_top hinv.top hxb, .inl ⟨x, .inr hxt, hxb, hxe.isSome⟩⟩
   · rw [hr] at hk; cases hk
-    exact ⟨b, ps, rfl, hin, .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩⟩
+    exact ⟨b, ps, rfl, hin, .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩, .inr ⟨hnc, w, hw, y, hy⟩⟩
 
 /-- The loop of `evalPlace` on `Field` and `Variant` steps from a value of shape
 `pk`: no UB, the state stays, and the place has a value of the shape at the end. -/
@@ -407,12 +424,16 @@ def heavyPlace (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
       | _, _ => none
   else none
 
-/-- A place of `heavyPlace` has no UB: it is a part of its shape in a cell of a frame. -/
-theorem heavyPlace_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+/-- A place of `heavyPlace` has no UB: it is a part of its shape in a cell of a frame. The
+value of the cell has the root shape `kr`, which is heavy or is the root shape of the local
+of the place, and the cell is a cell of the place (`PlaceCell`). -/
+theorem heavyPlace_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (p : Place) (k : VTy)
     (h : heavyPlace tys bd i p = some k) :
     Safe (evalPlace p) s fun q s' => s' = s ∧ IsCell s q.addr ∧
-      ∃ w x, s.heap[q.addr]? = some (some w) ∧ w.get? q.path = some x ∧ ValOk k x := by
+      (∃ w x, s.heap[q.addr]? = some (some w) ∧ w.get? q.path = some x ∧ ValOk k x ∧
+        ∃ kr, ValOk kr w ∧ (heavyOf tys bd p.local = some kr ∨ kr.heavy)) ∧
+        PlaceCell tys bd s f p.local q.addr := by
   obtain ⟨l, px⟩ := p
   unfold heavyPlace at h
   split at h
@@ -425,23 +446,32 @@ theorem heavyPlace_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : C
         px k0 k hwk h) ?_
       rintro ⟨qa, qp⟩ s' ⟨rfl, hqa, x, hx, hxk⟩
       simp only at hqa; subst hqa
-      exact ⟨rfl, isCell_top hinv.top ha, w, x, hw, hx, hxk⟩
+      exact ⟨rfl, isCell_top hinv.top ha, ⟨w, x, hw, hx, hxk, k0, hwk, .inl hk0⟩,
+        .inl ⟨l, .inl ⟨rfl, by rw [hk0]; rfl⟩, ha, heavyL_of_heavyOf hk0⟩⟩
     · split at h
       · rename_i k0 rest hr hps
         split at h
         · rename_i ht
           obtain ⟨a, v, ha, hv, hra⟩ := hinv.vrefs l hi (by simp [hr])
-          obtain ⟨b, qs, rfl, ⟨w, hw, -, kr, -, hwk, hph⟩, hcb⟩ :=
+          obtain ⟨b, qs, rfl, ⟨w, hw, -, kr, hkr, hwk, hph⟩, hcb, hpc⟩ :=
             vref_cell hinv hr hra (List.all_eq_true.mp ht)
           obtain ⟨x, hx, hxk⟩ := valOk_heavyPath qs kr k0 w hwk hph
           refine safe_mono _ s _ _ (evalPlace_deref s f l a b qs w x 99999 hinv.top
             (plain_of_inv hinv ha) hv hw hx px rest hps k0 k hxk h) ?_
           rintro ⟨qa, qp⟩ s' ⟨rfl, hqa, y, hy, hyk⟩
           simp only at hqa; subst hqa
-          exact ⟨rfl, hcb, w, y, hw, hy, hyk⟩
+          exact ⟨rfl, hcb, ⟨w, y, hw, hy, hyk, kr, hwk, .inr hkr⟩, hpc⟩
         · cases h
       · cases h
   · cases h
+
+theorem heavyPlace_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (p : Place) (k : VTy)
+    (h : heavyPlace tys bd i p = some k) :
+    Safe (evalPlace p) s fun q s' => s' = s ∧ IsCell s q.addr ∧
+      ∃ w x, s.heap[q.addr]? = some (some w) ∧ w.get? q.path = some x ∧ ValOk k x :=
+  safe_mono _ s _ _ (heavyPlace_cell hinv p k h)
+    fun _ _ ⟨h1, h2, ⟨w, x, h3, h4, h5, _⟩, _⟩ => ⟨h1, h2, w, x, h3, h4, h5⟩
 
 /-- The place of the `Vec` of an element place: a last `.Elems` step names all the elements
 of the `Vec` before it. -/

@@ -78,7 +78,7 @@ theorem bounds_guard (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
           subst ho
           obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init j hi (refKindOf_of_kind hk0)
             (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0)
-            (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0)
+            (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0) (itrOf_of_kind hk0)
           rw [hk0] at hk; cases hk
           obtain ⟨m, rfl⟩ := valOk_int.mp hvk
           exact ⟨a, m, ha, hv⟩

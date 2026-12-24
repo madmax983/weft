@@ -162,7 +162,7 @@ theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl rfl hz, hinv.vecs, hinv.vrefs,
     fun l k hl ho => by
       obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hl ho
-      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent, hinv.flatv⟩
+      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent, hinv.flatv, hinv.itrs⟩
 
 /-- A push to the linear table keeps each live record. -/
 theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat) (oa : LinSt × Bool)
@@ -210,7 +210,7 @@ invariant, and the local has a value after it. -/
 theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
     (k : VTy) (hk : ownOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hfl : Flat r)
-    (hsz : l < i.size) (hl : LinOk s a r) (hlr : LinLive s r) :
+    (hsz : l < i.size) (hit : itrFree tys bd i l = true) (hl : LinOk s a r) (hlr : LinLive s r) :
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
@@ -229,7 +229,8 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_own hk)) (fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl') hfl.notTask
       (.inl (tskOf_of_own hk)), h.lent,
-    flatv_storeCell h ha hasz fun k' hk' _ => by rw [kindOf_of_own hk] at hk'; cases hk'⟩
+    flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_own hk] at hk'; cases hk'),
+    itrs_set h ha hasz hsz (itrOf_of_own hk) fun r hr hv hm => (itrFree_spec hit r hr hv hm).elim⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -237,12 +238,12 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     by_cases he : a = a'
     · subst he; have e := h.distinct l l' a ha ha'; subst e; exact ⟨r, by simp, .inr (.inr (.inl ⟨k, hk, hr⟩))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he; rw [hk] at ho; cases ho
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -279,7 +280,8 @@ frame. -/
 theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId)
     (rv : Rvalue) (k : VTy) (hcl : c.has l = true) (hsz : l < i.size) (hu : upvarL bd l = false)
-    (hk : linOf tys bd l = some k) (hrv : linRvKind tys bd i rv = some k) :
+    (hk : linOf tys bd l = some k) (hrv : linRvKind tys bd i rv = some k)
+    (hit : itrFree tys bd i l = true) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
@@ -321,7 +323,7 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     intro n hn
     rw [hid] at hn; cases hn
     exact ⟨true, by simp⟩
-  refine ⟨storeOwn_inv hinv1 l a ha k ho v hv (flat_of_linOf hk hv) hsz hl hlr, ?_⟩
+  refine ⟨storeOwn_inv hinv1 l a ha k ho v hv (flat_of_linOf hk hv) hsz hit hl hlr, ?_⟩
   exact foot_trans (s2 := { s with lins := s.lins.push (.live, true) }) ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_of_eq rfl, rfl, rfl⟩, rfl,
       calm_same rfl rfl, fun n oa h => .inl (lins_push_keep _ _ n oa h)⟩
     (foot_storeCell f _ l a v ha)
@@ -330,7 +332,7 @@ theorem lin_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
 shape. -/
 def linAssignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
   match linOf tys bd l, linRvKind tys bd i rv with
-  | some k, some k' => k == k'
+  | some k, some k' => k == k' && itrFree tys bd i l
   | _, _ => false
 
 theorem lin_assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
@@ -343,9 +345,10 @@ theorem lin_assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
   unfold linAssignOk at h
   split at h
   · rename_i k k' hk hk'
-    have e : k = k' := by simpa using h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨e, hit⟩ := h
     subst e
-    exact lin_assign_step env htys hinv l rv k hcl hsz hu hk hk'
+    exact lin_assign_step env htys hinv l rv k hcl hsz hu hk hk' hit
   · cases h
 
 /-! ### `Consume` of a linear local (M8 part 1, step 2)
@@ -373,7 +376,7 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     fun l' k' hl' ho => hinv.owns l' k' (hsub l' hl') ho, fun l' hl' ho => ?_,
     fun l' hl' hk => hinv.konts l' (hsub l' hl') hk, fun l' hl' hk => hinv.scps l' (hsub l' hl') hk,
     ⟨fun l' hl' hk => hinv.tsks.1 l' (hsub l' hl') hk, hinv.tsks.2, hinv.tsks.3, hinv.tsks.4⟩, hinv.lent,
-    hinv.flatv⟩
+    hinv.flatv, fun r hr => hinv.itrs r (hsub r hr)⟩
   · obtain ⟨a, v, ha, hv', hra⟩ := hinv.vrefs r (hsub r hr) hv
     exact ⟨a, v, ha, hv', hra.imp (fun h => h.mono hsub) id⟩
   · obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns l' (hsub l' hl') ho

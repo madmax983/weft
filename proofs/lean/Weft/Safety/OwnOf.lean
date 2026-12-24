@@ -50,7 +50,7 @@ theorem ownOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
       simp only [hv] at h ⊢
       split at h
       · rename_i hf
-        have : k0.noVec = true := hf.2
+        have : k0.noVec = true := hf.1.2
         simp [this]
       · cases h
 

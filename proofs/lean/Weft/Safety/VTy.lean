@@ -80,13 +80,13 @@ tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
 def Data : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .iter (.range _ _) => True
+  | _, .iter _ => True
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
 
 @[simp] theorem data_iter (n : Nat) (x : IterSt) :
-    Data n (.iter x) ↔ ∃ a b, x = .range a b := by
-  cases n <;> cases x <;> simp [Data]
+    Data n (.iter x) := by
+  cases n <;> simp [Data]
 
 /-- A closure value is data when it owns no cell (its kept cells stay, M7 part 2). -/
 @[simp] theorem data_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
@@ -210,12 +210,21 @@ def VTy.flat (k : VTy) : Prop := k.depth ≤ flatDepth ∧ k.noVec = true
 
 instance (k : VTy) : Decidable k.flat := inferInstanceAs (Decidable (_ ∧ _))
 
-/-- The shape of local `l`, if its type has a flat one (`VTy.flat`). -/
+/-- Local `l` gets an iterator over the elements of a `Vec` in some assignment of the body
+(stage E2). The type of an iterator does not show its source: an iterator over the elements
+of a `Vec<int>` and the iterator of a range have the same type. -/
+def iterElems (bd : Body) (l : LocalId) : Bool :=
+  bd.blocks.any fun blk => blk.stmts.any fun st => match st.kind with
+    | .Assign p (.Iter (.Elems _)) => p.local == l
+    | _ => false
+
+/-- The shape of local `l`, if its type has a flat one (`VTy.flat`). An iterator over the
+elements of a `Vec` has no shape: its value holds the address of a buffer (`itrOf`). -/
 def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match vtyOf tys 16 (.mk d.ty []) with
-    | some k => if k.flat then some k else none
+    | some k => if k.flat ∧ iterElems bd l = false then some k else none
     | none => none
   | none => none
 
@@ -225,7 +234,7 @@ theorem kindOf_depth {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   split at h
   · split at h
     · split at h
-      · cases h; assumption
+      · rename_i hc; cases h; exact hc.1
       · cases h
     · cases h
   · cases h
@@ -477,13 +486,13 @@ linear id. `extractLinear` takes nothing out of it. -/
 def NoLinD : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .iter (.range _ _) => True
+  | _, .iter _ => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinD n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinD n x
   | _, _ => False
 
 @[simp] theorem noLinD_iter (n : Nat) (x : IterSt) :
-    NoLinD n (.iter x) ↔ ∃ a b, x = .range a b := by
+    NoLinD n (.iter x) := by
   cases n <;> cases x <;> simp [NoLinD]
 
 @[simp] theorem noLinD_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
