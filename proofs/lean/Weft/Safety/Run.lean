@@ -360,30 +360,19 @@ theorem below_lt (st : UInt64) (n : Nat) (h : 0 < n) : (below st n).2 < n := by
   exact Nat.mod_lt _ h
 
 theorem mem_candidates (qs : Array (List Nat)) (p : Nat × Nat) (h : p ∈ candidates qs) :
-    ∃ q, qs[p.1]? = some q ∧ q.head? = some p.2 := by
-  simp only [candidates, List.mem_filterMap, List.mem_range] at h
-  obtain ⟨w, -, hw⟩ := h
-  cases hq : qs[w]? with
-  | none => simp [hq] at hw
-  | some q =>
-    rw [hq] at hw
-    cases hh : q.head? with
-    | none => simp [hh] at hw
-    | some x => simp [hh] at hw; subst hw; exact ⟨q, hq, hh⟩
+    ∃ q, qs[p.1]? = some q ∧ p.2 ∈ q := by
+  simp only [candidates, List.mem_flatMap, List.mem_map, List.mem_range] at h
+  obtain ⟨w, hw, x, hx, rfl⟩ := h
+  rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hw] at hx
+  exact ⟨_, Array.getElem?_eq_getElem hw, hx⟩
 
 theorem candidates_ne (qs : Array (List Nat)) (w : Nat) (q : List Nat) (hq : qs[w]? = some q)
     (x : Nat) (hx : x ∈ q) : candidates qs ≠ [] := by
   intro he
-  have hw : w < qs.size := lt_of_getElem? hq
-  cases hh : q.head? with
-  | none => cases q with
-    | nil => cases hx
-    | cons => simp at hh
-  | some y =>
-    have : (w, y) ∈ candidates qs := by
-      simp only [candidates, List.mem_filterMap, List.mem_range]
-      exact ⟨w, hw, by simp [hq, hh]⟩
-    rw [he] at this; cases this
+  have : (w, x) ∈ candidates qs := by
+    simp only [candidates, List.mem_flatMap, List.mem_map, List.mem_range]
+    exact ⟨w, lt_of_getElem? hq, x, by rw [Array.getD_eq_getD_getElem?, hq]; exact hx, rfl⟩
+  rw [he] at this; cases this
 
 /-- The state after the push of the frame of `main` (body `b`, no arguments). -/
 def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=

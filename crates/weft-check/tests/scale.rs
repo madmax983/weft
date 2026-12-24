@@ -3,10 +3,28 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use weft_check::{check_counted, check_source, Cause, Work as CheckWork};
 use weft_sema::Options;
 use weft_syntax::SourceFile;
+
+/// The result of `run` and the least time of at most three runs. It stops at the
+/// first run below one second, the limit of the tests that use it. Another process
+/// on the machine can make one run slow; slow code makes all of them slow.
+fn least_time<T>(mut run: impl FnMut() -> T) -> (T, Duration) {
+    let mut least = Duration::MAX;
+    let mut runs = 0;
+    loop {
+        let start = Instant::now();
+        let out = run();
+        least = least.min(start.elapsed());
+        runs += 1;
+        if runs == 3 || least < Duration::from_secs(1) {
+            return (out, least);
+        }
+    }
+}
 
 /// `n` times: a reference, a mutation that invalidates it, and a use. Each
 /// `let` makes a new reference with the same name.
@@ -1089,9 +1107,7 @@ fn the_cover_finds_one_missing_key_among_many() {
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
 fn the_cover_of_many_errors_is_fast() {
     let (want, have) = cover_keys(40_000, 39_999);
-    let start = std::time::Instant::now();
-    let out = weft_verified::verdict::uncovered(&want, &have);
-    let time = start.elapsed();
+    let (out, time) = least_time(|| weft_verified::verdict::uncovered(&want, &have));
     eprintln!("cover of 40000 keys: {time:?}");
     assert_eq!(out, [39_999]);
     assert!(time.as_millis() < 1000, "{time:?}");
@@ -1119,10 +1135,7 @@ fn a_task_with_many_written_captures_is_fast() {
         opaque: &[],
         spawns_in: &[],
     };
-    let start = std::time::Instant::now();
-    let hits = fork_captures(&f).unwrap();
-    let free = stealable(&f).unwrap();
-    let time = start.elapsed();
+    let ((hits, free), time) = least_time(|| (fork_captures(&f).unwrap(), stealable(&f).unwrap()));
     eprintln!("captures written through: {time:?}");
     assert_eq!(hits.shared_mut.len(), n as usize);
     assert!(hits.nonportable.is_empty());
@@ -1170,10 +1183,12 @@ fn a_call_with_many_parameters_is_fast() {
     let s = W0301::new(w).unwrap();
     let at: Vec<(NodeId, u32, PlaceId)> = (0..n).map(|i| (NodeId(0), i, PlaceId(0))).collect();
     let keys: Vec<(NodeId, u32)> = (0..n).map(|i| (NodeId(0), i)).collect();
-    let start = std::time::Instant::now();
-    let outside = arg_outside(&s, &at, &at).unwrap();
-    let uniq = not_uniq(&s, &keys, &keys).unwrap();
-    let time = start.elapsed();
+    let ((outside, uniq), time) = least_time(|| {
+        (
+            arg_outside(&s, &at, &at).unwrap(),
+            not_uniq(&s, &keys, &keys).unwrap(),
+        )
+    });
     eprintln!("parameters of one call: {time:?}");
     assert!(outside.is_empty());
     assert_eq!(uniq.len(), n as usize);
@@ -1225,9 +1240,7 @@ fn many_effect_names_check_fast() {
         fn_flow_effect: &[],
         flow_effect: &[],
     };
-    let start = std::time::Instant::now();
-    let h = effect_rules(&t).unwrap();
-    let time = start.elapsed();
+    let (h, time) = least_time(|| effect_rules(&t).unwrap());
     eprintln!("effect names: {time:?}");
     assert_eq!(h.arg_effect_outside.len(), n as usize / 2);
     assert!(h.root_handler_in_lib.is_empty());
@@ -1308,9 +1321,7 @@ fn colliding_effect_names_check_fast() {
         fn_flow_effect: &[],
         flow_effect: &[],
     };
-    let start = std::time::Instant::now();
-    let h = effect_rules(&t).unwrap();
-    let time = start.elapsed();
+    let (h, time) = least_time(|| effect_rules(&t).unwrap());
     eprintln!("colliding effect names: {time:?}");
     assert_eq!(h.effects, n);
     assert_eq!(h.unauthorized_effect.len(), n / 2);
@@ -1337,9 +1348,7 @@ fn the_cover_of_colliding_keys_is_fast() {
         .filter(|&(i, _)| i != missing)
         .map(|(_, k)| k.clone())
         .collect();
-    let start = std::time::Instant::now();
-    let out = weft_verified::verdict::uncovered(&want, &have);
-    let time = start.elapsed();
+    let (out, time) = least_time(|| weft_verified::verdict::uncovered(&want, &have));
     eprintln!("cover of colliding keys: {time:?}");
     assert_eq!(out, [missing]);
     assert!(time.as_millis() < 1000, "{time:?}");
@@ -1369,9 +1378,7 @@ fn tasks_with_colliding_keys_are_fast() {
         opaque: &[],
         spawns_in: &[],
     };
-    let start = std::time::Instant::now();
-    let hits = fork_captures(&f).unwrap();
-    let time = start.elapsed();
+    let (hits, time) = least_time(|| fork_captures(&f).unwrap());
     eprintln!("tasks with colliding keys: {time:?}");
     assert_eq!(hits.shared_mut.len(), n as usize);
     assert!(time.as_millis() < 1000, "{time:?}");
@@ -1418,10 +1425,12 @@ fn calls_with_colliding_keys_are_fast() {
         .map(|k| (NodeId(k), 31 * (n - k), PlaceId(0)))
         .collect();
     let keys: Vec<(NodeId, u32)> = (0..n).map(|k| (NodeId(k), 31 * (n - k))).collect();
-    let start = std::time::Instant::now();
-    let outside = arg_outside(&s, &at, &at).unwrap();
-    let uniq = not_uniq(&s, &keys, &keys).unwrap();
-    let time = start.elapsed();
+    let ((outside, uniq), time) = least_time(|| {
+        (
+            arg_outside(&s, &at, &at).unwrap(),
+            not_uniq(&s, &keys, &keys).unwrap(),
+        )
+    });
     eprintln!("calls with colliding keys: {time:?}");
     assert!(outside.is_empty());
     assert_eq!(uniq.len(), n as usize);
@@ -1451,14 +1460,15 @@ fn step_facts_of_a_wide_struct_are_fast() {
             ".f",
         );
     }
-    let start = std::time::Instant::now();
-    let mut alias = 0usize;
-    weft_check::bridge::each_fact(&f, &mut |rel, _| {
-        if rel == "step_alias" {
-            alias += 1;
-        }
+    let (alias, took) = least_time(|| {
+        let mut alias = 0usize;
+        weft_check::bridge::each_fact(&f, &mut |rel, _| {
+            if rel == "step_alias" {
+                alias += 1;
+            }
+        });
+        alias
     });
-    let took = start.elapsed();
     assert_eq!(alias, n as usize);
     assert!(took.as_secs_f64() < 1.0, "the step facts took {took:?}");
 }
