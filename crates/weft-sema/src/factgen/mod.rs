@@ -5568,6 +5568,15 @@ pub struct IrFacts {
     pub z1: Vec<Diagnostic>,
 }
 
+/// Why the check refuses a program whose IR breaks a rule of the verifier
+/// (`docs/ir.md` section 4). The proofs and the interpreter take only an IR
+/// that keeps the rules, so such a program would pass the check and not run.
+fn broken_ir(broken: &[weft_ir::verify::Broken]) -> Option<String> {
+    broken
+        .first()
+        .map(|b| format!("the IR breaks a rule of the verifier: {b}"))
+}
+
 /// The text of a list of groups that are off: `group A`, or
 /// `group A, group C and group D`.
 fn off_text(off: Groups) -> String {
@@ -5651,6 +5660,10 @@ pub(crate) fn run(
             "`{}` has no IR ({why}), and the program reports no error for it",
             e.name
         ));
+        return (s, None);
+    }
+    if let Some(why) = broken_ir(&built.broken) {
+        s.fallback = Some(why);
         return (s, None);
     }
     let mut facts: Vec<FnFacts> = a.decls.iter().map(seed).collect();
@@ -6975,5 +6988,25 @@ mod kept_tests {
     fn a_change_pairs_with_the_live_references() {
         let (f, w) = facts();
         assert_eq!(self_kept(&f), vec![(w, w)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::broken_ir;
+    use weft_ir::verify::{Broken, Rule};
+    use weft_ir::BodyId;
+
+    #[test]
+    fn an_ir_that_breaks_a_rule_is_refused() {
+        assert_eq!(broken_ir(&[]), None);
+        let b = Broken {
+            rule: Rule::UnwindOrder,
+            body: BodyId(3),
+            block: None,
+            local: None,
+        };
+        let why = broken_ir(&[b]).unwrap_or_default();
+        assert!(why.contains("V16: body b3"), "{why}");
     }
 }

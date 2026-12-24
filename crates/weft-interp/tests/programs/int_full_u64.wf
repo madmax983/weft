@@ -1,0 +1,21 @@
+// A `u64` and a `usize` hold each value up to 2^64 - 1. Before, a value above
+// 2^63 - 1 stopped the run.
+struct S { v: u64 }
+fn id(x: u64) -> u64 { x }
+fn main() {
+    let max: u64 = 18446744073709551615
+    let half: u64 = 9223372036854775807
+    print(max, half + 1, id(max - 1), max / 2 + 1, max % 10, max > half)
+    let s = S { v: max }
+    s.v -= 1
+    print(s, "{max}")
+    for i in (max - 2)..max { print(i) }
+    match max {
+        18446744073709551615 => print("max"),
+        _ => print("other"),
+    }
+    let u: usize = 18446744073709551615
+    print(u)
+    let low: i64 = -9223372036854775808
+    print(low)
+}

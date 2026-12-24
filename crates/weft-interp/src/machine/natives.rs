@@ -176,7 +176,7 @@ impl super::Machine<'_, '_> {
             Native::VecLen => {
                 let recv = next();
                 let (_, lo, hi, _) = self.vec_of(&recv)?;
-                Value::Int(i64::from(hi.saturating_sub(lo)))
+                Value::Int(i128::from(hi.saturating_sub(lo)))
             }
             Native::VecGet => {
                 let recv = next();
@@ -243,7 +243,7 @@ impl super::Machine<'_, '_> {
                 _ => return Err(self.fault("`upgrade` needs a `Weak`")),
             },
             Native::StrLen => match self.recv_value(&next())? {
-                Value::Str(s) => Value::Int(i64::try_from(s.len()).unwrap_or(i64::MAX)),
+                Value::Str(s) => Value::Int(i128::try_from(s.len()).unwrap_or(i128::MAX)),
                 _ => return Err(self.fault("`len` needs a `String`")),
             },
             Native::TaskJoin => return self.join(next(), &henv),

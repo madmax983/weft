@@ -36,6 +36,10 @@ facts that are not full is still an error).
 
 - The error is at the start of the root unit. The note names the construct and its
   plan stage; `weft check --reasons` gives each reason.
+- A program whose IR breaks a rule of the verifier (`docs/ir.md` section 4) is refused
+  too (2026-12-22). The proofs and the interpreter take only an IR that keeps the rules.
+  Before, such a program passed the check, and `weft run` refused it. This is a bug of
+  the IR builder, so the note names the rule.
 - The diagnostics of `typeck` stay (`weft_sema::kept_diags`).
 - The guards R-SELF-AGREE, R-WERR and `z1_rejects` stay until their thread removes
   them. With W0708, a guard that does not agree also gives W0708.

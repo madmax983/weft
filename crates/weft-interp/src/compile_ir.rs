@@ -1102,10 +1102,7 @@ impl<'a> BodyCx<'a> {
                 let op = match c {
                     Const::Unit => Op::Unit,
                     Const::Bool(b) => Op::Bool(*b),
-                    Const::Int(v, _) => match i64::try_from(*v) {
-                        Ok(v) => Op::Int(v),
-                        Err(_) => Op::Fault(Rc::from("integer literal is too large")),
-                    },
+                    Const::Int(v, _) => Op::Int(*v),
                     Const::Str(s) => Op::Str(Rc::from(s.as_str())),
                     Const::Duration(ms) => Op::Dur(*ms),
                     Const::Fn(f, _) => Op::FnValue(self.item(*f)?),

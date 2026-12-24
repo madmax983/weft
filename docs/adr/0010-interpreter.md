@@ -109,7 +109,9 @@ Status: accepted. Date: 2026-10-18.
   integer type that semantic analysis gives it (`FnFacts::int_ops`, review round 2,
   RR14). So `a - b` on `u64` faults with an underflow where it is computed, also in a
   local, a result or an operand of `print`. Before, only a field or a parameter got a
-  check. A value holds at most `i64::MAX`, so a larger `u64` faults as an overflow.
+  check. An integer value is an `i128`, so a `u64` and a `usize` have their full range,
+  and `random()` gives all 64 bits. Before 2026-12-22 a value was an `i64`, and a `u64`
+  above `i64::MAX` stopped the run.
 - The oracle checks (`crates/weft-interp/src/oracle.rs`, review round 2, OR11) are off
   by default. `RunOptions::oracle` and `weft run --oracle` turn them on. With them, the
   machine faults on a read or a write of a freed cell or buffer, a `Vec` buffer that
