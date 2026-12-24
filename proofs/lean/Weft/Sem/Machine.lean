@@ -2329,6 +2329,11 @@ def switchKey (v : Val) : M Nat := do
   | .int i => return if i < 0 then 2 ^ 128 - 1 else i.toNat
   | _ => ub "a switch on a value that is not an integer"
 
+/-- A scalar value: a loop over elements copies it. -/
+def Val.isScalar : Val → Bool
+  | .int _ | .bool _ | .unit | .str _ | .dur _ => true
+  | _ => false
+
 def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
   match t with
   | .Goto b => goto env b
@@ -2361,11 +2366,17 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
         goto env next
       else goto env done
     | .iter (.elems buf i hi) =>
-      if i < hi then
-        store p (.iter (.elems buf (i + 1) hi))
-        store (← evalPlace dest) (.ref ⟨buf, [i]⟩)
-        goto env next
-      else goto env done
+      -- The length is read at each step. A scalar element is a copy; another element is a
+      -- reference into the buffer (`docs/ir.md` 5.14).
+      match ← load ⟨buf, []⟩ with
+      | .list _ vs =>
+        match if i < hi then vs[i]? else none with
+        | some x =>
+          store p (.iter (.elems buf (i + 1) hi))
+          store (← evalPlace dest) (if x.isScalar then x else .ref ⟨buf, [i]⟩)
+          goto env next
+        | none => goto env done
+      | _ => ub "a Vec buffer that is not a list"
     | _ => ub "a next of a value that is not an iterator"
   | .Call callee args dest _ next _ =>
     match callee with
