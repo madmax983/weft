@@ -1121,7 +1121,9 @@ pub fn made_sigma(
         // body, a handled body and a clause run in the frame of their site:
         // a variable of the site is a variable there too (hole B1 of the
         // review of stage R0g: a run in a scope body, or as a task).
-        if let Some((sb, src)) = frame_capture_source(p, c, k, body) {
+        if let Some((sb, src)) =
+            frame_capture_source(p, c, k, body).or_else(|| maker_capture_source(p, c, k, body))
+        {
             let a = transfer::alpha(cx, sb, st, &src)?;
             let v = transfer::place_value(cx, sb, st, &src)?.flat();
             let refs: Vec<PlaceId> = v.refs.into_iter().collect();
@@ -1259,6 +1261,45 @@ pub(crate) fn frame_capture_source(
             ) => at = up,
             _ => return None,
         }
+    }
+    None
+}
+
+/// The body and the place that capture `k` of closure `c` names
+/// ([`made_capture_source`]) for a run in body `body`, when the variable is
+/// a variable of a body that makes the closure of `body`: the walk goes up
+/// through the makers of closure bodies, and through scope bodies, handled
+/// bodies and clauses. A closure that a maker of `body` makes runs at the
+/// nodes of `body` with the places of the maker (`closure_sigma`), so a
+/// variable of the maker has its places there too.
+///
+/// A closure that a closure gives back, and that a closure of the same
+/// function runs, reads the cell of the variable (`let f = || || print(n)`,
+/// `let a = f()`, a run of `a` in another closure): without this, the run
+/// node in the other closure has no read of `n` (a hole of W0405, program
+/// 363).
+fn maker_capture_source(
+    p: &weft_ir::Program,
+    c: weft_ir::ClosureId,
+    k: usize,
+    body: BodyId,
+) -> Option<(BodyId, weft_ir::Place)> {
+    let mut at = body;
+    for _ in 0..=p.bodies.len() {
+        if let Some(src) = made_capture_source(p, c, k, at) {
+            return super::clause::runs_with_maker(p, at, body).then_some((at, src));
+        }
+        let x = p.bodies.get(at.index())?;
+        at = match (x.kind, x.parent) {
+            (weft_ir::BodyKind::Closure(cl), _) => p.closures.get(cl.index())?.maker,
+            (
+                weft_ir::BodyKind::Handled(_)
+                | weft_ir::BodyKind::Clause(..)
+                | weft_ir::BodyKind::Scope(_),
+                Some(up),
+            ) => up,
+            _ => return None,
+        };
     }
     None
 }

@@ -182,9 +182,11 @@ use weft_sema::Options;
 /// count.
 /// The programs 296, 298, 301 to 307 and 320 (values through carriers, closures
 /// and handlers) give the last count.
+/// Program 363 (runs of a closure that a closure gives back) brings in 25
+/// more: 6315.
 /// Program 312 (a failure of a clause that lands at a local handler)
-/// brings in 34 more: 6324.
-const BORROWING_BODIES: usize = 6324;
+/// brings in 34 more: 6349.
+const BORROWING_BODIES: usize = 6349;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -254,8 +256,10 @@ const BORROWING_BODIES: usize = 6324;
 /// count.
 /// The programs 296, 298, 301 to 307 and 320 (values through carriers, closures
 /// and handlers) give the last count.
-/// Program 312 brings in 32 more (its two bad functions are out): 6466.
-const EFFECTS_BODIES: usize = 6466;
+/// Program 363 (runs of a closure that a closure gives back) brings in 25
+/// more: 6459.
+/// Program 312 brings in 32 more (its two bad functions are out): 6491.
+const EFFECTS_BODIES: usize = 6491;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -384,8 +388,10 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// count.
 /// The programs 296, 298, 301 to 307 and 320 (values through carriers, closures
 /// and handlers) give the last count.
-/// Program 312 brings in 32 more: 5910.
-const PROVED_BODIES: usize = 5910;
+/// Program 363 (runs of a closure that a closure gives back) brings in 25
+/// more: 5903.
+/// Program 312 brings in 32 more: 5935.
+const PROVED_BODIES: usize = 5935;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -462,8 +468,10 @@ const PROVED_BODIES: usize = 5910;
 /// count.
 /// The programs 296, 298, 301 to 307 and 320 (values through carriers, closures
 /// and handlers) give the last count.
-/// Program 312 brings in 13 more: 2895.
-const PROVED_FUNCTIONS: usize = 2895;
+/// Program 363 (runs of a closure that a closure gives back) brings in 6
+/// more: 2888.
+/// Program 312 brings in 13 more: 2901.
+const PROVED_FUNCTIONS: usize = 2901;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
