@@ -1071,6 +1071,19 @@ impl Comp {
         )
     }
 
+    /// True if event `e` takes the value of a place (with the names `names`)
+    /// that a node of `group` moves out of its owner: `y = v[0]` in a handled
+    /// body moves a part of `v`. The facts then have `moved_part` for the
+    /// part, and not a change of it.
+    fn takes_part(&self, group: &[NodeId], e: &HeapEvent, names: &[PlaceId]) -> bool {
+        matches!(e, HeapEvent::Take(_))
+            && group
+                .iter()
+                .filter_map(|n| self.moved_part.get(n.index()))
+                .flatten()
+                .any(|&m| names.iter().any(|&q| self.below(q, m)))
+    }
+
     /// The nodes of the location of the nodes `cur`: the nodes `cur` and
     /// the nodes that their edges reach at the same location (the later
     /// phases of a terminator).
@@ -1516,7 +1529,9 @@ impl FactOracle {
                             .iter()
                             .any(|n| comp.moved.get(n.index()).is_some_and(|vs| vs.contains(v)))
                     });
-                moved || names.iter().any(|&q| cs.iter().any(|&m| comp.below(q, m)))
+                moved
+                    || comp.takes_part(&cover.group, e, &names)
+                    || names.iter().any(|&q| cs.iter().any(|&m| comp.below(q, m)))
             };
             if !ok {
                 let shown: Vec<String> = names
@@ -4411,7 +4426,9 @@ impl FactOracle {
                             .iter()
                             .any(|n| comp.moved.get(n.index()).is_some_and(|vs| vs.contains(v)))
                     });
-                moved || names.iter().any(|&q| cs.iter().any(|&m| comp.below(q, m)))
+                moved
+                    || comp.takes_part(&group, e, &names)
+                    || names.iter().any(|&q| cs.iter().any(|&m| comp.below(q, m)))
             };
             if !ok {
                 let shown: Vec<String> = names

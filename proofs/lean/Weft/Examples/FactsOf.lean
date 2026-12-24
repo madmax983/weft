@@ -170,4 +170,27 @@ private def v (s : String) : Weft.Spec.Value := .sym s
 -- The loss of a fact of no template is not.
 #guard lossOf ("empty_at", [v "v1", v "n0"]) == some 0
 
+/-! `let (f, n) = t`: two copies of parts of `t` (local 4). -/
+
+private def part (i : Nat) : Place := { «local» := 4, proj := #[.Field i] }
+
+private def binds : List Stmt :=
+  [{ kind := .Live 6 }, { kind := .Assign { «local» := 6, proj := #[] } (.Use (.Copy (part 0))) },
+   { kind := .Live 7 }, { kind := .Assign { «local» := 7, proj := #[] } (.Use (.Copy (part 1))) }]
+
+/-- The facts meet the use of variable 4 at node 19, after the copy at node 17. -/
+private def useMet (facts : List Fact) : Bool :=
+  (useReqs [4] [19] [17]).all fun r => r.any facts.contains
+
+-- The copy alone is no move. It is a move only with its `moved_at` (a `once` closure).
+#guard laterBind binds 3 (part 1) == false
+#guard copyBinds binds 3 (part 1) == [1]
+-- A second copy of the same part always needs its use.
+#guard copyBinds binds 3 (part 0) == []
+#guard useMet [("uses", [v "v4", v "n19"])]
+#guard useMet [("moved_at", [v "v4", v "n17"])]
+#guard !useMet []
+#guard !useMet [("uses", [v "v4", v "n17"])]
+#guard !useMet [("moved_at", [v "v5", v "n17"])]
+
 end Weft.Examples

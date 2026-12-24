@@ -247,3 +247,41 @@ fn a_dag_of_closures_that_run_each_other_gets_its_facts_in_time() {
     let time = emit_time(&s);
     assert!(time < CLOSURES_BOUND, "{time:?}");
 }
+
+/// A closure value that goes through many closures and handlers. Each closure
+/// holds the closures of the variables before it, thus the number of paths
+/// between them grows exponentially.
+const CLOSURE_PATHS: &str = "fn first<T, U>(a: T, b: U) -> T { a }
+fn apply(f: fn()) { f() }
+fn mk_t<T>(x: T) -> (T, u64) { (x, 1) }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+effect E { fn op(a: Vec<Option<(fn() -> Rc<u64>, u64)>>) -> Vec<Option<(fn() -> Rc<u64>, u64)>> }
+fn case() {
+    let a = Rc.new(1)
+    let x1: fn() -> Rc<u64> = || Rc.new(2)
+    apply(|| { x1 = || a })
+    let x2: fn() -> Rc<u64> = || Rc.new(2)
+    apply(|| { x2 = first(x1, 1) })
+    let x3: (fn() -> Rc<u64>, u64) = (|| Rc.new(2), 2)
+    apply(|| { x3 = mk_t(x2) })
+    let x4 = [Some(x3)]
+    let x5: Vec<Option<(fn() -> Rc<u64>, u64)>> = [Some((|| Rc.new(2), 2))]
+    apply(|| { x5 = handle E { fn op(a) { resume(a) } } in { handle E { fn op(a) { let q = op(a); resume(q) } } in { op(x4) } } })
+    let x6 = match x5.pop() { Some(q) => q, None => Some((|| Rc.new(2), 2)) }
+    let x7: (fn() -> Rc<u64>, u64) = (|| Rc.new(2), 2)
+    apply(|| { x7 = or(x6, (|| Rc.new(2), 2)) })
+    let x8 = x7.0
+    x8()
+    ()
+}
+fn main() { case() }
+";
+
+#[test]
+fn closures_that_hold_each_other_get_their_facts_in_time() {
+    // Seed 12160 of `crates/weft-cli/tests/carrier_values.rs`: the test for a
+    // closure that resumes a continuation (W0313) followed each path, and
+    // took more than one minute. It visits each closure one time.
+    let time = ir_facts_time(CLOSURE_PATHS);
+    assert!(time < CLOSURES_BOUND, "{time:?}");
+}

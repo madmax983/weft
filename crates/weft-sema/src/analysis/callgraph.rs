@@ -197,6 +197,7 @@ fn stated(
     out.ret_fns.clone_from(&body.ret_fns);
     out.ret_places.clone_from(&body.ret_places);
     out.ret_linear = body.ret_linear;
+    out.ret_given = body.ret_given;
     out.puts.clone_from(&body.puts);
     out.reads.clone_from(&body.reads);
     out.put_fns.clone_from(&body.put_fns);
@@ -261,6 +262,7 @@ fn summary_of(
             sum.runs.clone_from(&inf.runs);
             sum.ret.fns = inf.ret_fns.iter().cloned().collect();
             sum.ret.linear = inf.ret_linear;
+            sum.ret.given = inf.ret_given;
             for p in &inf.ret_places {
                 if !sum.ret.places.contains(p) {
                     sum.ret.places.push(p.clone());

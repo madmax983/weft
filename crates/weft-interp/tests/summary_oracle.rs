@@ -1309,3 +1309,36 @@ fn apply(f: fn(u64), n: u64) { f(n) }
         }
     }
 }
+
+/// A handled body or a clause moves a part out of a local of the function
+/// that waits at the `handle` (`carrier_values.rs` found it): the facts have
+/// the move (`moved_part`) and no change of the part. With no `moved_part`,
+/// the oracle must fail.
+#[test]
+fn a_part_that_a_body_moves_out_passes_the_summary_oracle() {
+    let body = "effect N { fn n() }
+fn main() {
+    let v = [[1]]
+    let y = [2]
+    handle N { fn n() { print(2) } } in { y = v[0]; n() }
+    print(y[0])
+}
+";
+    let clause = "effect N { fn n() }
+fn n2() / N { n() }
+fn main() {
+    let v = [[1]]
+    let y = [2]
+    handle N { fn n() { resume(()); y = v[0] } } in { n2() }
+    print(y[0])
+}
+";
+    for src in [body, clause] {
+        let c = checked(src);
+        if let Err(m) = fo_run(&c, |_| {}) {
+            panic!("the oracle fails: {m}");
+        }
+        let m = fo_run(&c, |f| f.moved_part.clear()).expect_err("a missing move passes");
+        assert!(m.contains("of `v[]`"), "{m}");
+    }
+}
