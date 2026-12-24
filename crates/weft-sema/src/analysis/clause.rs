@@ -579,50 +579,64 @@ pub fn kont_capture_clause(p: &Program, c: weft_ir::ClosureId, k: u32) -> Option
     None
 }
 
-/// True if function value `f` can resume the continuation of clause `cb`:
-/// a closure that captures it, or that holds such a value (a `ByMove`
-/// capture is in the value; a `Kept` or `ByRef` capture has the value of
-/// its variable in state `st`). `depth` bounds the walk.
-fn resumes_kont(p: &Program, cb: BodyId, f: &super::FnVal, st: &State, depth: usize) -> bool {
-    let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
-        return false;
+/// True if one of the function values `fns` can resume the continuation of
+/// clause `cb`: a closure that captures it, or that holds such a value (a
+/// `ByMove` capture is in the value; a `Kept` or `ByRef` capture has the
+/// value of its variable in state `st`). The walk visits each closure one
+/// time: closures that hold each other through many variables have a number
+/// of paths that grows exponentially.
+fn resumes_kont<'f>(
+    p: &Program,
+    cb: BodyId,
+    fns: impl IntoIterator<Item = &'f super::FnVal>,
+    st: &State,
+) -> bool {
+    let closure = |f: &super::FnVal| match f {
+        super::FnVal::Closure(c) | super::FnVal::Made(c) => Some(*c),
+        _ => None,
     };
-    let Some(d) = p.closures.get(c.index()) else {
-        return false;
-    };
-    d.captures
-        .iter()
-        .enumerate()
-        .any(|(k, cap)| match cap.mode {
-            weft_ir::CaptureMode::Kont => {
-                u32::try_from(k)
-                    .ok()
-                    .and_then(|k| kont_capture_clause(p, *c, k))
-                    == Some(cb)
-            }
-            weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef if depth > 0 => {
-                cap.source.proj.is_empty()
-                    && crate::factgen::alpha::owner_local(p, d.maker, cap.source.local)
+    let mut work: Vec<weft_ir::ClosureId> = fns.into_iter().filter_map(closure).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(c) = work.pop() {
+        if !seen.insert(c) {
+            continue;
+        }
+        let Some(d) = p.closures.get(c.index()) else {
+            continue;
+        };
+        for (k, cap) in d.captures.iter().enumerate() {
+            match cap.mode {
+                weft_ir::CaptureMode::Kont => {
+                    let of = u32::try_from(k)
                         .ok()
-                        .and_then(|key| st.tree(key))
-                        .is_some_and(|t| {
-                            t.flat()
-                                .fns
-                                .iter()
-                                .any(|g| resumes_kont(p, cb, g, st, depth - 1))
-                        })
+                        .and_then(|k| kont_capture_clause(p, c, k));
+                    if of == Some(cb) {
+                        return true;
+                    }
+                }
+                weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef
+                    if cap.source.proj.is_empty() =>
+                {
+                    let held = crate::factgen::alpha::owner_local(p, d.maker, cap.source.local)
+                        .ok()
+                        .and_then(|key| st.tree(key));
+                    work.extend(
+                        held.iter()
+                            .flat_map(|t| t.flat().fns)
+                            .filter_map(|f| closure(&f)),
+                    );
+                }
+                _ => {}
             }
-            _ => false,
-        })
+        }
+    }
+    false
 }
 
 /// True if value `v` holds a function value that can resume the
 /// continuation of clause `cb` ([`resumes_kont`]).
 fn holds_kont(p: &Program, cb: BodyId, v: &Tree, st: &State) -> bool {
-    v.flat()
-        .fns
-        .iter()
-        .any(|f| resumes_kont(p, cb, f, st, RUN_DEPTH_CAP))
+    resumes_kont(p, cb, &v.flat().fns, st)
 }
 
 /// Notes W0313 for a closure that resumes the continuation of clause `cb`
@@ -669,7 +683,7 @@ fn check_kont_escape(
     } else if st
         .behind_fns()
         .values()
-        .any(|fs| fs.iter().any(|f| resumes_kont(p, cb, f, st, RUN_DEPTH_CAP)))
+        .any(|fs| resumes_kont(p, cb, fs, st))
     {
         Some(KontEscape::Stored)
     } else {
@@ -699,7 +713,7 @@ fn check_cap_resumed(cx: &mut Cx<'_>, cb: BodyId, rbody: BodyId, st: &State, v: 
         if !inside(p, d.site, cb) || !inside(p, rbody, d.handled) {
             continue;
         }
-        let own = |f: &super::FnVal| performs_cap(p, sums, g, f, &[st], RUN_DEPTH_CAP);
+        let own = |f: &super::FnVal| performs_cap(p, sums, g, f, &[st]);
         if !v.flat().fns.iter().any(own) {
             continue;
         }
@@ -2197,7 +2211,7 @@ fn finish_handle(
     // gives a closure of the handled body each capability in scope, so a
     // closure that holds it for nothing does not count.
     let sums = cx.sums;
-    let own = |f: &super::FnVal| performs_cap(p, sums, h, f, &ends, RUN_DEPTH_CAP);
+    let own = |f: &super::FnVal| performs_cap(p, sums, h, f, &ends);
     let local = ends
         .iter()
         .flat_map(|s| s.trees())
@@ -5084,9 +5098,6 @@ pub fn resume(
     )
 }
 
-/// The most levels of function values that [`performs_cap`] follows.
-const RUN_DEPTH_CAP: usize = 8;
-
 /// True if the function value `f` can perform through the capability of
 /// handler `h` (W0313, plan stage F17): a closure that captures the
 /// capability and whose summary performs through it, runs a value of one of
@@ -5094,65 +5105,72 @@ const RUN_DEPTH_CAP: usize = 8;
 /// `ends`), runs a parameter, or gives a function value back or away. With
 /// no summary, a capture of the capability counts. Class FP-W0313-RUN of the
 /// second review of group D: a closure that runs a known closure with no
-/// perform does not count.
+/// perform does not count. The walk visits each closure one time, as
+/// [`resumes_kont`] does.
 fn performs_cap(
     p: &Program,
     sums: &super::Summaries,
     h: HandlerId,
     f: &super::FnVal,
     ends: &[&State],
-    depth: usize,
 ) -> bool {
-    let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
-        return false;
-    };
-    let Some(d) = p.closures.get(c.index()) else {
-        return false;
-    };
-    let caps: Vec<u32> = (0..d.captures.len())
-        .map(|k| u32::try_from(k).unwrap_or(u32::MAX))
-        .filter(|&k| capture_handler(p, *c, k) == Some(h))
-        .collect();
-    if caps.is_empty() {
-        return false;
-    }
-    let Ok(s) = sums.closure(*c) else {
-        return true;
-    };
-    if depth == 0
-        || s.performs.iter().any(|pf| {
+    let mut work = vec![f.clone()];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(f) = work.pop() {
+        let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
+            continue;
+        };
+        if !seen.insert(c) {
+            continue;
+        }
+        let Some(d) = p.closures.get(c.index()) else {
+            continue;
+        };
+        let caps: Vec<u32> = (0..d.captures.len())
+            .map(|k| u32::try_from(k).unwrap_or(u32::MAX))
+            .filter(|&k| capture_handler(p, c, k) == Some(h))
+            .collect();
+        if caps.is_empty() {
+            continue;
+        }
+        let Ok(s) = sums.closure(c) else {
+            return true;
+        };
+        if s.performs.iter().any(|pf| {
             caps.iter()
                 .any(|&k| pf.cap == super::summary::CapIface::Cap(k))
-        })
-        || !s.put_fns.is_empty()
-        || !s.ret.fns.is_empty()
-    {
-        return true;
-    }
-    s.runs.iter().any(|r| {
-        if !r.capture {
+        }) || !s.put_fns.is_empty()
+            || !s.ret.fns.is_empty()
+        {
             return true;
         }
-        let Some(src) = d.captures.get(r.param as usize).map(|x| &x.source) else {
-            return true;
-        };
-        let Ok(k) = crate::factgen::alpha::owner_local(p, d.maker, src.local) else {
-            return true;
-        };
-        ends.iter().any(|st| {
-            st.tree(k).is_none_or(|t| {
-                t.flat().fns.iter().any(|g| {
-                    performs_cap(p, sums, h, g, ends, depth - 1)
-                        || matches!(
-                            g,
-                            super::FnVal::Unknown
-                                | super::FnVal::Param(_)
-                                | super::FnVal::ParamResult(_)
-                                | super::FnVal::Capture(_)
-                                | super::FnVal::CaptureResult(_)
-                        )
-                })
-            })
-        })
-    })
+        for r in &s.runs {
+            if !r.capture {
+                return true;
+            }
+            let Some(src) = d.captures.get(r.param as usize).map(|x| &x.source) else {
+                return true;
+            };
+            let Ok(k) = crate::factgen::alpha::owner_local(p, d.maker, src.local) else {
+                return true;
+            };
+            for st in ends {
+                let Some(t) = st.tree(k) else {
+                    return true;
+                };
+                for g in t.flat().fns {
+                    match g {
+                        super::FnVal::Unknown
+                        | super::FnVal::Param(_)
+                        | super::FnVal::ParamResult(_)
+                        | super::FnVal::Capture(_)
+                        | super::FnVal::CaptureResult(_) => return true,
+                        super::FnVal::Closure(_) | super::FnVal::Made(_) => work.push(g),
+                        super::FnVal::Item(..) => {}
+                    }
+                }
+            }
+        }
+    }
+    false
 }

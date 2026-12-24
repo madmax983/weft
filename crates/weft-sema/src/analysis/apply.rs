@@ -135,6 +135,17 @@ pub struct Sigma {
     pub ret_read: Vec<PlaceId>,
     /// See `ret_read`.
     pub ret_read_pos: Vec<u32>,
+    /// What the values that the callee runs give back, as far as the run
+    /// node knows them. The callee sees such a result as a place of a caller
+    /// (`IRoot::Caller`): a closure `|| f()` gives back what `f` gives back
+    /// ([`with_gives`]).
+    pub gives: Vec<Give>,
+    /// The type of the result of the run, if the node knows it.
+    pub ret_ty: Option<TyId>,
+    /// For code of a caller that a callee runs, with a result of a type
+    /// parameter: the place of the result (`Role::Gret`). The result of the
+    /// run node can be this value (`fn call0<T>(f: fn() -> T) -> T { f() }`).
+    pub result: Option<PlaceId>,
     /// For code of a caller: the places that the values that it gets give
     /// back (issue #156). The code lends them, as it lends the places that
     /// it gets.
@@ -160,6 +171,20 @@ pub struct Sigma {
     /// (`clause::call_clauses`), so the operations lend no place; only the
     /// part `code_lends` of the lends holds.
     pub local_ops: bool,
+}
+
+/// A place that the result of a run of a callee points into, or leads to
+/// ([`Sigma::gives`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Give {
+    /// The place.
+    pub place: PlaceId,
+    /// The type of the result of the run, if the node knows it.
+    pub ty: Option<TyId>,
+    /// A reference behind the references of the result points into the
+    /// place, not a reference of the result: the callee can read it there
+    /// (`|| f().x`).
+    pub held: bool,
 }
 
 /// True if fact place `p` is place `e` or a place below it. A wildcard
@@ -347,7 +372,14 @@ fn parts(tys: &mut TyTable, t: TyId, out: &mut BTreeSet<TyId>) {
     if !out.insert(t) || out.len() > 256 {
         return;
     }
-    let inner: Vec<TyId> = match tys.try_get(t).cloned() {
+    for x in inner_types(tys, t) {
+        parts(tys, x, out);
+    }
+}
+
+/// The types of the parts of a value of type `t` one level down ([`parts`]).
+fn inner_types(tys: &mut TyTable, t: TyId) -> Vec<TyId> {
+    match tys.try_get(t).cloned() {
         Some(Ty::Tuple(ts)) => ts,
         Some(Ty::Array(x, _) | Ty::Slice(x)) => vec![x],
         Some(Ty::Adt(a, args)) => {
@@ -363,10 +395,74 @@ fn parts(tys: &mut TyTable, t: TyId, out: &mut BTreeSet<TyId>) {
             }
         }
         _ => Vec::new(),
-    };
-    for x in inner {
-        parts(tys, x, out);
     }
+}
+
+/// True if a value of type `t` can own a function value: a part of it that
+/// is not behind a reference is a function, or has a type parameter.
+pub fn owns_fns(tys: &mut TyTable, t: TyId) -> bool {
+    let mut inline = BTreeSet::new();
+    parts(tys, t, &mut inline);
+    inline
+        .iter()
+        .any(|&x| matches!(tys.try_get(x), Some(Ty::Fn(_) | Ty::Param(_))))
+}
+
+/// True if each value of type `t` holds a function value that it owns: a
+/// function type, or a tuple or struct with a field of such a type. An
+/// `Option<fn()>` or a `Vec` can hold none.
+pub fn has_fn(tys: &mut TyTable, t: TyId) -> bool {
+    let mut work = vec![t];
+    let mut seen = BTreeSet::new();
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match tys.try_get(t).cloned() {
+            Some(Ty::Fn(_)) => return true,
+            Some(Ty::Tuple(ts)) => work.extend(ts),
+            Some(Ty::Adt(a, args)) => {
+                let fs = tys.adts().get(a.index()).and_then(|d| match &d.kind {
+                    AdtKind::Struct(fs) => Some(fs.clone()),
+                    _ => None,
+                });
+                for f in fs.into_iter().flatten() {
+                    work.push(subst(tys, f.ty, &args));
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// True if a value of type `holder` can hold a reference that is behind the
+/// references of a value of type `from`.
+fn can_hold_behind(tys: &mut TyTable, holder: TyId, from: TyId) -> bool {
+    let mut inline = BTreeSet::new();
+    parts(tys, from, &mut inline);
+    inline.into_iter().any(|t| {
+        tys.mentions_param(t)
+            || pointee(tys, t)
+                .is_some_and(|b| can_hold_value(tys, holder, b) || can_hold_below(tys, holder, b))
+    })
+}
+
+/// True if a value of type `holder` can hold a reference to a strict part
+/// of a value that a value of type `from` points into.
+fn can_hold_below(tys: &mut TyTable, holder: TyId, from: TyId) -> bool {
+    let (Some(hs), Some(fs)) = (targets(tys, holder), targets(tys, from)) else {
+        return true;
+    };
+    let mut below = BTreeSet::new();
+    for f in fs {
+        for x in inner_types(tys, f) {
+            parts(tys, x, &mut below);
+        }
+    }
+    below
+        .iter()
+        .any(|&b| hs.contains(&b) || tys.mentions_param(b))
 }
 
 /// The types that the references in a value of type `t` can point to. A
@@ -628,10 +724,13 @@ fn sigma_of(
         let placed = is_ref(cx.tys, ty) || byval_refs(cx.tys, declared);
         let mut helds = Vec::new();
         if is_ref(cx.tys, ty) && pointee_refs(cx.tys, ty) {
-            for &q in &named {
+            // A handle place on the way gives what the `rc` object holds,
+            // as far as its handle knows it (`transfer::handles_held`).
+            let all: Vec<PlaceId> = v.refs.iter().copied().collect();
+            for &q in &all {
                 helds.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
             }
-            helds.extend(held_closure(cx, st, &named));
+            helds.extend(held_closure(cx, st, &all));
             helds.sort();
             helds.dedup();
         }
@@ -1120,6 +1219,7 @@ fn places(
             v.extend(cx.hx.back.get(&s.inst).into_iter().flatten().copied());
             v
         }
+        IRoot::Given => Vec::new(),
         IRoot::Capture(k) => get(&s.captures, k),
         IRoot::CaptureHeld(k) => get(&s.cap_helds, k),
         IRoot::CaptureDeep(k) => get(&s.cap_deeps, k),
@@ -1275,11 +1375,17 @@ pub fn ret_value(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: TyId) -> Result
         .extend(sum.ret.tasks.iter().map(|&s| weft_ir::SpawnId(s)));
     let mut flows = std::collections::BTreeSet::new();
     // A function value can hold references in its environment (stage F12).
-    if props.holds_refs || crate::props::ir_has_fns(cx.tys, ret) {
+    // A value of a type parameter can be a result of a function value of the
+    // interface (`id(f())` with `f: fn() -> T`): only that is of interest.
+    let refs = props.holds_refs || crate::props::ir_has_fns(cx.tys, ret);
+    if refs || props.generic {
         let one = !s.cyclic && one_result(cx.tys, ret);
         for p in &sum.ret.flows {
             flows.extend(places(cx, s, p, Base::Values(one))?);
         }
+    }
+    if !refs {
+        flows.retain(|&q| super::transfer::is_result(cx, q));
     }
     if sum.ret.parts.is_empty() {
         top.refs.extend(flows);
@@ -1349,9 +1455,72 @@ pub fn ret_places(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma) -> Result<Vec<Place
     for p in &sum.ret.flows {
         out.extend(places(cx, s, p, Base::Values(false))?);
     }
+    if gives_back(sum) {
+        out.extend(with_gives(cx, s, s.ret_ty));
+    }
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// True if one of the places `ps` is a place of a caller of the callee.
+///
+/// The result of a value that the callee runs is such a place.
+pub fn from_caller<'p>(ps: impl IntoIterator<Item = &'p IPlace>) -> bool {
+    ps.into_iter()
+        .any(|p| matches!(p.root, IRoot::Caller | IRoot::Given))
+}
+
+/// True if the result of `sum` can be the result of a value that the callee
+/// runs: it points into a place of a caller, or it has a type parameter,
+/// flows from the arguments, and the body gives back what a value gives
+/// (`fn call0<T>(f: fn() -> T) -> T { f() }`, `Ret::given`).
+fn gives_back(sum: &Summary) -> bool {
+    let parts = sum.ret.parts.iter().flat_map(|(_, ps, _)| ps);
+    (sum.ret.given && !sum.ret.flows.is_empty()) || from_caller(sum.ret.places.iter().chain(parts))
+}
+
+/// The places that stand for a place of a caller that a value of the run
+/// node gave to the callee ([`Sigma::gives`]), in a value of type `holder`.
+///
+/// These are the places that the value gives back. If the holder can hold a
+/// reference to a part of such a place (`|| &f().x`), or if its type is not
+/// known, the result has the places below it too. The holder gets a place
+/// behind the result ([`Give::held`]) only if its type can hold it.
+pub fn with_gives(cx: &mut Cx<'_>, s: &Sigma, holder: Option<TyId>) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    for g in &s.gives {
+        let known = holder.zip(g.ty);
+        if g.held && known.is_some_and(|(h, t)| !can_hold_behind(cx.tys, h, t)) {
+            continue;
+        }
+        out.push(match known {
+            Some((h, t)) if !can_hold_below(cx.tys, h, t) => g.place,
+            _ => cx.facts.wildcard(g.place),
+        });
+    }
+    out
+}
+
+/// Adds the places of [`with_gives`] to the result `ret` of the run node of
+/// `sum` with σ `s`, where the result can be the result of a value that the
+/// callee runs.
+pub fn add_gives(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: &mut Tree) {
+    if s.gives.is_empty() {
+        return;
+    }
+    let more = with_gives(cx, s, s.ret_ty);
+    let flows = sum.ret.given && !sum.ret.flows.is_empty();
+    if flows || from_caller(&sum.ret.places) {
+        ret.top.refs.extend(more.iter().copied());
+    }
+    for (k, ps, _) in &sum.ret.parts {
+        if from_caller(ps) {
+            if let Some(kid) = ret.kids.get_mut(&PathStep::Field(*k)) {
+                kid.top.refs.extend(more.iter().copied());
+            }
+        }
+    }
 }
 
 /// The places that the run node of `sum` with σ `s` changes (part
@@ -1495,7 +1664,8 @@ fn root_ty(cx: &Cx<'_>, q: PlaceId) -> Option<TyId> {
 /// The places that the flows `flows` of a store give to a value of one of
 /// the types `holders` (part `stores`, R3RT6): the references behind the
 /// other arguments, and a reference into another argument only if a
-/// holder type can hold one.
+/// holder type can hold one. The callee can also store what a value that it
+/// runs gives back ([`Sigma::gives`]).
 ///
 /// # Errors
 ///
@@ -1541,6 +1711,14 @@ fn flow_refs(
                     )?);
                 }
             }
+        }
+    }
+    for &h in holders {
+        let fits = s.gives.iter().any(|g| {
+            g.ty.is_none_or(|t| can_hold_value(cx.tys, h, t) || can_hold_below(cx.tys, h, t))
+        });
+        if fits {
+            refs.extend(with_gives(cx, s, Some(h)));
         }
     }
     refs.sort();
