@@ -1249,6 +1249,21 @@ fn local_multi(f: &FnFacts, cfg: &Cfg, fs: &Frames, n: usize, fi: usize) -> Opti
         if m.index() != n {
             continue;
         }
+        // A capability of a site with no `multi` operation, whose frame is
+        // around `n`: an abort there goes to that site (an abort token of
+        // the node), and it copies no frame.
+        let once_site = cfg.sites.iter().enumerate().any(|(s, x)| {
+            !x.multi
+                && x.caps.contains(&c.index())
+                && fs
+                    .list
+                    .iter()
+                    .enumerate()
+                    .any(|(g, fr)| fr.site == Some(s) && fs.inside(fi, g))
+        });
+        if once_site {
+            continue;
+        }
         let s = cfg
             .sites
             .iter()
@@ -1851,9 +1866,20 @@ fn one_body(
             // of the frame of the node at a suspension to such a handler.
             let near_only = near && toks.iter().all(|t| matches!(t, Tok::Near(..)));
             let counted = suspends && here && !near_only;
-            if outer && above || counted && !loose {
+            // An abort past the function (`A`), with no copy to `M`, of a
+            // value that the facts spare only from the copies of the node
+            // (`factgen::handlers`, `copies_more`): the value is not linear
+            // or has `on abort`, so the model accepts it at the abort as
+            // the checker does. If the check fails on the mirror, the body
+            // is out with the reason of before.
+            let abort_only = outer && above && !toks.contains(&Tok::Multi) && {
+                let fl = f.vars.get(v).map(|i| i.flags);
+                fl.is_some_and(|x| !x.linear || x.has_on_abort)
+            };
+            if outer && above && !abort_only || counted && !loose {
                 return Err(SPARED);
             }
+            spared_here |= abort_only;
             // With `loose`, a value of the frame of the node: the mirror
             // counts it at the suspension where the checker does not. If the
             // check fails on the mirror, the body is out with this reason.

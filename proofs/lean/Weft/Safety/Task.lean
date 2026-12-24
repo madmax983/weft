@@ -477,7 +477,7 @@ theorem wakeOk_done {s : State} (h : NoBlocked s) (r : TaskRes) : WakeOk (doneSt
 
 /-- The parts of the scheduler state that the end of a task keeps. -/
 def endView (s : State) :=
-  (s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
+  (s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired, s.conts)
 
 /-- The task ended (M10 part 3): the running task is done with result `r` and has no
 frame (the state `D`), then `wakeWaiters` woke the tasks of `readyList D`, and the flow is
@@ -498,9 +498,9 @@ def EndKeep (s s' : State) : Prop :=
   OthersKept s s' ∧ BgKeep s s' ∧ OwnInv s' ∧ s'.kept.size ≤ s'.heap.size ∧ NoFresh s'
 
 /-- `taskFrames` reads only the task records and the running task. -/
-theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur) :
-    taskFrames s' = taskFrames s := by
-  unfold taskFrames; rw [ht, hc]
+theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur)
+    (hm : templFrames s' = templFrames s) : taskFrames s' = taskFrames s := by
+  unfold taskFrames otherTaskFrames; rw [ht, hc, hm]
 
 /-- The facts of a task end that the stack proof reads. -/
 theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -519,15 +519,15 @@ theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
     · rfl
   have h1 : taskFrames { s3 with flow := .done } = taskFrames D := by
     show taskFrames s3 = _
-    unfold taskFrames
-    rw [e.size, e.cur]
-    congr 1
+    unfold taskFrames otherTaskFrames
+    rw [e.size, e.cur, templFrames_of_conts e.conts]
+    congr 2
     funext i
     split
     · rfl
     · rw [e.tf i]
-  rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1,
-    taskFrames_modify_cur]
+  rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1
+    (templFrames_of_conts hDv.2.2.2.2.2.2.2.2), taskFrames_modify_cur]
 
 /-- The end of the task does not change the number of simulations (stage S). -/
 theorem Ended.simsz {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -561,13 +561,14 @@ theorem Ended.solo {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') (hs 
 `s2` after the pop. -/
 theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 s' ∧ EndEq s2 s')
     (hOK : OthersKept s s2) (hbg : BgKeep s s2) (hown : OwnInv s2)
-    (hks : s2.kept.size ≤ s2.heap.size) (hnf : NoFresh s2) :
+    (hks : s2.kept.size ≤ s2.heap.size) (hnf : NoFresh s2)
+    (htf : ∀ w ∈ taskFrames s, w ∈ taskFrames s2) :
     EndKeep s s' := by
   obtain ⟨hE, hh, hk, hcp, hli, hct, hn⟩ := hE
   obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
-  refine ⟨fun w hw l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j hj => ?_, ?_⟩, ?_, ?_,
+  refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j _ hj => ?_, ?_⟩, ?_, ?_,
     fun k r h => hnf k r (by rw [← hct]; exact h)⟩
-  · obtain ⟨h1, h2, h3⟩ := hOK w hw l a ha
+  · obtain ⟨h1, h2, h3⟩ := hOK w hw (htf w hw) l a ha
     refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e⟩
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · obtain ⟨h1, h2⟩ := hbg.1 a ha
@@ -575,10 +576,11 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · rw [hct]; exact hbg.2.1
   · rw [hn]; exact hbg.2.2.1
-  · obtain ⟨r0, hr0, h1, h2, h3⟩ := hbg.2.2.2.1 j hj
-    exact ⟨r0, by rw [hct]; exact hr0, h1, h2, h3⟩
+  · obtain ⟨r0, hr0, h1, h2⟩ := hbg.2.2.2.1 j _ hj
+    exact ⟨r0, by rw [hct]; exact hr0, h1, h2⟩
   · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
-      by rw [hE.simsz]; exact hbg.2.2.2.2.2⟩
+      by rw [hE.simsz]; exact hbg.2.2.2.2.2.1,
+      hbg.2.2.2.2.2.2.trans (templEq_of_conts hct)⟩
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [hli]; done) | (apply linsUp_of_eq; rw [hli]; rfl) | (rw [hli]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
@@ -680,7 +682,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_left
   · -- A clause with a fresh continuation has frames below it.
     exfalso
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr, hws, -⟩ := hf
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr, hws, -⟩ := hf
     obtain ⟨_, _, _, hfr', -⟩ := hl
     rw [hfr, hws] at hfr'
     simp at hfr'
@@ -758,9 +760,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (calm_endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).1
   have ht2 : s2.tasks = s.tasks := congrArg (·.1) hv2
   have hc2 : s2.cur = s.cur := congrArg (·.2.1) hv2
+  have hPct : s2.conts = s.conts := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).conts = _
+    rw [endState_eq]; rfl
   have he2 : endView s2 = endView s := by
     simp only [schedView, Prod.mk.injEq] at hv2
-    simp only [endView, hv2]
+    simp only [endView, hv2, hPct]
   -- The cells of the other tasks are not cells of the frame and not its buffers.
   have hnc : contFrames s = [] := hnf.frames
   have hnfR : ∀ w ∈ taskFrames s, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
@@ -800,9 +805,6 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPl : s2.lins = s.lins := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).lins = _
     rw [lins_endState]; rfl
-  have hPct : s2.conts = s.conts := by
-    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).conts = _
-    rw [endState_eq]; rfl
   have hPn : s2.nextId = s.nextId := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).nextId = _
     rw [endState_eq]; rfl
@@ -841,14 +843,15 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact hcb x (hcsR w hw l' x hl') y hy hm
       · obtain ⟨w, hw, l', hl'⟩ := frR _ hy'
         exact (hnfR w hw l' y hl').1 hy
-  have hOK : OthersKept s s2 := fun w hw l' x hx => by
+  have hOK : OthersKept s s2 := fun w hw _ l' x hx => by
     obtain ⟨h1, h2⟩ := hnfR w hw l' x hx
     exact ⟨keeps_of_eq (hPh x h1 h2 (hcb x (hcsR w hw l' x hx))), by rw [hPk],
       linKeepAt_of_eq hPl⟩
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-      fun j hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm])⟩
+      fun j _ hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm]),
+      templEq_of_conts hPct⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -856,14 +859,15 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     · have hc' := hown1.capB y c (hcl1 y hy) hm
       have hcs : (storeCell s a .moved).capture = s.capture := rfl
       rw [hcs, hc] at hc'; cases hc'
-    · obtain ⟨r0, hr0, h1, h2, h3⟩ := hj
-      exact ⟨r0, by rw [hPct]; exact hr0, h1, h2, h3⟩
+    · obtain ⟨r0, hr0, h1, h2⟩ := hj
+      exact ⟨r0, by rw [hPct]; exact hr0, h1, h2⟩
   refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hhv
     (hnb.congr ht2 hc2)) ?_
   rintro _ s' ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩
   have hw' : w = .ok v := hw
   exact ⟨⟨w, D, s3, by rw [hw']; exact hfits, h1, h3.trans he2, by rw [h4, ht2, hc2], h5, h6⟩,
     endKeep_of_eq (Q := (· = TaskRes.ok v)) ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩ hOK hbg hownP (by rw [hPk, hPs]; exact hinv.ksz)
+      (htf := fun _ h => htP ▸ h)
       fun k r h => hnf k r (by rw [← hPct]; exact h)⟩
 
 /-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
@@ -875,10 +879,10 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     (hsc : t.scope = none ∨ (r = .cancelled ∧ AllAbort env tys B ∧ ¬ NoScopes env B)) (hnb : NoBlocked s)
     (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) (hnf : NoFresh s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
-  have hOK : OthersKept s s := fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
+  have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
   have hbg : BgKeep s s :=
-    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ h => h, ScopesKeep.refl _,
-      Nat.le_refl _⟩
+    ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _,
+      Nat.le_refl _, .refl _⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>
@@ -897,7 +901,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
       hsc.elim (fun h => .inl ⟨t, ht, h⟩) (fun h => .inr (.inr ⟨.inr h.1, h.2⟩)), rfl, rfl, rfl, hW, rfl⟩
   have e2 := hW.eq
   refine safe_modify _ _ _ ⟨hE', endKeep_of_eq (s2 := s) ⟨hE', e2.heap, e2.kept, e2.capture,
-    e2.lins, e2.conts, e2.nextId⟩ hOK hbg hown hks hnf⟩
+    e2.lins, e2.conts, e2.nextId⟩ hOK hbg hown hks hnf (fun _ h => h)⟩
 
 /-- At the end of an unwinding (`UnwEnd`), the task ends with a result that is not a value,
 and the program can abort. -/
@@ -906,7 +910,7 @@ theorem unwEnd_facts {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId
     (hfr : s.frames = [.unwind [] [] after pre []]) :
     ∃ r, after = .finish r ∧ EndR r ∧ AllAbort env tys B ∧ NoFresh s := by
   have he : UnwEnd s := ⟨after, pre, hfr⟩
-  rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
+  rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
     ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h
   · rw [hfr] at hfr'; simp at hfr'
   · rw [hfr] at hfr'; simp at hfr'
@@ -948,11 +952,12 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hsc : t.scope = none ∨ (¬ NoScopes env B ∧ ¬ NoSpawnE env))
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
     (hso : ScopesOk env tys B s) (hkw : NoWait s)
-    (hnb : NoBlocked s) (hO : Others s)
+    (hnb : NoBlocked s) (hO : Others s) (hT : TemplsOk env tys B ann s) (hTS : TemplSepO s)
     (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s))
     (hfe : ∀ m pre, s.frames = [.unwind [] [] (.finish (.failed m)) pre []] → t.scope = none) :
     Safe (step env) s fun _ s' =>
-      ((StackInv env tys B ann s' ∧ Steady s s') ∧ (OthersKept s s' ∧ Others s' ∧ BgKeep s s' ∧ MarkFrom s s') ∧
+      ((StackInv env tys B ann s' ∧ Steady s s') ∧
+        (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨ UnwT env tys B s' ∨
             UnwTH env tys B ann s')) ∨
@@ -973,9 +978,9 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine safe_mono _ s _ _ (sleep_step env tys B ann hP s h0 hnf hat t ht hca hso hO) ?_
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inl hW, ht, rfl, hv⟩))
-    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   -- A `sleep` in a clause whose continuation is fresh (U5g.7 part 2).
   by_cases hfz : FreshInv env tys B ann s ∧ AtSleepT env s ∧
       ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
@@ -989,7 +994,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inr hW, ht, rfl, hv⟩))
     · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inr (.inr h.1.1))))), h.1.2.steady⟩,
-        others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+        others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_
@@ -997,11 +1002,11 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     rotate_right
     · -- The owner saw the failure of a child (stage X4).
       exact .inl ⟨⟨h.1.1.elim (fun h => .inr (.inl h)) fun h => .inr (.inr (.inl h)),
-        h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+        h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
     · exact .inr (.inr (.inr (.inl h)))
-    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady,
+    · exact .inl ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady,
         .inl h.1.2.2⟩
-    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_ok hO h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inl ⟨⟨.ofT h.1.1, h.1.2.steady⟩, others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb hO)
       fun _ _ h => Or.inr (.inl h)
@@ -1019,7 +1024,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact safe_mono _ s _ _ (unwEnd_safe env s r pre hfr t ht hsr hnb (stackInv_own hs).1
       (stackInv_own hs).2 hnf) fun _ _ h => Or.inr (.inl h)
   exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl he t ht hsw hca hso
-    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
+    (fun h0 hnf ha => hsl ⟨⟨h0, hnf⟩, ha⟩) hO hT hTS (fun h0 hnf hw => hwt ⟨⟨h0, hnf⟩, hw⟩)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
     (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩)
     (fun hf ha => Classical.byContradiction fun hn => hfz ⟨hf, ha, hn⟩) hcs

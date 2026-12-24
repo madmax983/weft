@@ -94,13 +94,15 @@ theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (fun hv => by rw [vecOf_of_scp hk] at hv; cases hv),
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_scp hk)) hi, ?_,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_scp hk)) hi (fun _ e => by cases e)
-      (.inl (tskOf_of_scp hk)), h.lent⟩
+      (.inl (tskOf_of_scp hk)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' _ => by rw [kindOf_of_scp hk] at hk'; cases hk'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' _ hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨_, by simp, .inl (noLin_scope k)⟩
+    · subst he; obtain rfl := h.distinct l l' a ha ha'
+      exact ⟨_, by simp, cellVal_of (noLin_scope k) (vrefOf_of_scp hk)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     by_cases he : l' = l
@@ -410,7 +412,7 @@ def noPars (cb : Body) : Body := { cb with params := #[] }
 theorem inv_noPars {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noPars cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv⟩
 
 /-- The scope body with no parameter is a body of `EntryBase` in the environment where it
 is the body of the scope. -/
@@ -419,7 +421,7 @@ theorem scope_entryBase {env : Env} {tys : Tys} {sd : ScopeDecl} {cb : Body} {sc
     EntryBase (envWith env sd.body (noPars cb)) sd.body (noPars cb) := by
   have hlt : sd.body < env.prog.bodies.size := lt_of_getElem? hok.body
   refine ⟨?_, fun l hl => by simp [noPars] at hl, hok.caps, hok.kont, hok.isEnv _,
-    fun l h => ?_, hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+    fun l h => ?_, hok.ret, fun r hr => hok.reg r hr, hok.entry, hok.retUp⟩
   · simp [envWith, Array.set!_eq_setIfInBounds, hlt]
   · exact .inr (hok.foreign l h)
 
@@ -492,6 +494,7 @@ theorem scope_entry (env : Env) (tys : Tys) (s : State) (f : Frame) (fs : List S
   have L := live_inv_st tys (noPars cb) S G0 _ _ scL h1 hI
     (by simp [freeOf, entryI_noPars_none hok]) (hok.isEnv scL)
     (by simp [capFree, entryI_noPars_none hok]) (by rw [← hG0]; simp [entryFrame])
+    (by unfold upvarL; first | rw [hok.scK] | simp [noPars, hok.scK])
   have hcl : scL < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! scL (some S.heap.size) } : Frame).cells[scL]? =
       some (some S.heap.size) := by

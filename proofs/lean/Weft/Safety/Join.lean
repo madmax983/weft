@@ -150,6 +150,8 @@ theorem taskFrames_retask (X : State) (T : Array Weft.Sem.Task) (hsz : T.size = 
       (X.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)) :
     taskFrames { X with tasks := T } = taskFrames X := by
   unfold taskFrames
+  congr 1
+  unfold otherTaskFrames
   simp only [hsz]
   simp only [List.flatMap_def]
   congr 1
@@ -302,7 +304,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') ∨
       JFailed env tys B ann s s' := by
   have h0' := h0
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
   obtain ⟨f', ws', bd', blk, task, dest, n, u, hfr', hb', hblk, hst, hkd⟩ := hj
   rw [hfr] at hfr'
   have e1 := List.cons.inj hfr'
@@ -459,7 +461,8 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hftQ : FootP f O S0 Q :=
     footP_retask hfp s.tasks hRT.symm.taskFrames hRS.taskFrames
   have hpar := stack_framePost env tys B ann s f ws bd hfr hB hb hat0 hch hc hd hvw hpm' hid hfo hO
-    hfrag.entry Q ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
+    hfrag.entry Q (fun _ _ hgb hm => topKont_moved htk.1 hb hgb hm
+      (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]))) ⟨⟨g, hatQ, fun l a' h => .inl ⟨l, by rw [← hgc]; exact h, fun h => hmv.2.2.2.2 ▸ h⟩, hgb, hgch, hmv⟩,
       footP_trans hftK hftQ⟩
   obtain ⟨xs, hxs⟩ := hatQ.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have hpmQ : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by

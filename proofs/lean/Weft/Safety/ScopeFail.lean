@@ -69,7 +69,7 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hinv.ksz hown
       (fun w hw => .inl (by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _) (Nat.le_refl _)
-      (fun _ h => h.keep (contsSame_of_eq rfl)) hk
+      (fun _ _ h => h.keep (contsSame_of_eq rfl)) hk
   refine safe_mono _ _ _ _ (fail_live hP htm (s := Y) hfr hB hb hr hfo hcY hd hnf hO hinvY hty hac
     t ht m) ?_
   rintro _ s' ⟨⟨h1, h2⟩, h3, h4, h5, h6⟩
@@ -80,8 +80,8 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem BgKeep.trans {s1 s2 s3 : State} (h1 : BgKeep s1 s2) (h2 : BgKeep s2 s3) : BgKeep s1 s3 :=
   ⟨fun a ha => ⟨keeps_trans (h1.1 a ha).1 (h2.1 a (h1.1 a ha).2).1, (h2.1 a (h1.1 a ha).2).2⟩,
     Nat.le_trans h1.2.1 h2.2.1, Nat.le_trans h1.2.2.1 h2.2.2.1,
-    fun j h => h2.2.2.2.1 j (h1.2.2.2.1 j h), h1.2.2.2.2.1.trans h2.2.2.2.2.1,
-    Nat.le_trans h1.2.2.2.2.2 h2.2.2.2.2.2⟩
+    fun j h hc => h2.2.2.2.1 j h (h1.2.2.2.1 j h hc), h1.2.2.2.2.1.trans h2.2.2.2.2.1,
+    Nat.le_trans h1.2.2.2.2.2.1 h2.2.2.2.2.2.1, h1.2.2.2.2.2.2.trans h2.2.2.2.2.2.2⟩
 
 /-- `fail_live_sc` at a `join`: the frame moved the handle out of local `x` (its cell is
 `a`) and it waits for a result that does not come. The facts are relative to the state `s`
@@ -141,10 +141,10 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
       (List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_self)) x
       (by rw [e]; exact (cellOf_code f x a).mpr ha)
     rw [hS1]; simp [storeCell, Ne.symm hab]
-  refine ⟨⟨h1, StillD.of_still hst h2⟩, fun w hw l b hl => ?_, fun w hw l b hl => ?_, hOS.2.2.1.trans h5,
+  refine ⟨⟨h1, StillD.of_still hst h2⟩, fun w hw hw' l b hl => ?_, fun w hw l b hl => ?_, hOS.2.2.1.trans h5,
     hOS.2.2.2.trans h6 hcm.2.2.2 h5.2.2.1⟩
   · have e := hne w hw l b hl
-    obtain ⟨k1, k2, k3⟩ := h3 w (by rw [hcm.conts.2.2]; exact hw) l b hl
+    obtain ⟨k1, k2, k3⟩ := h3 w (by rw [hcm.conts.2.2]; exact hw) hw' l b hl
     refine ⟨by unfold Keeps at k1 ⊢; rw [← e]; exact k1, by rw [k2, hS1]; rfl, ?_⟩
     intro v hv n e1 hn he1
     exact k3 v (by rw [e]; exact hv) n e1 hn (by rw [hS1]; exact he1)
