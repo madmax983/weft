@@ -1,0 +1,270 @@
+// A callee that runs a function value of its caller, holds the reference that
+// the value gives, and changes a list. If the value gives a reference into the
+// same list, the callee reads a freed element (W0312 at the call: only the
+// caller knows both). Before, the checker accepted these programs.
+struct P { n: u64 }
+struct H { g: fn() }
+effect E { fn op() }
+effect Ask { fn ask() }
+effect Tell { fn tell() }
+fn call0<T>(f: fn() -> T) -> T { f() }
+fn both(q: &P, y: &Vec<P>) / mut(y) { y.push(P { n: 2 }); print(q.n) }
+fn with(q: &P, u: fn(&P)) { u(q) }
+
+fn keeps_it(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    let r = f()
+    w.push(P { n: 2 })
+    print(r.n)
+}
+
+fn keeps_it_through_a_callee(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    let r = call0(f)
+    w.push(P { n: 2 })
+    print(r.n)
+}
+
+fn keeps_it_in_a_clause(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    handle E { fn op() { let r = f(); resume(()); print(r.n) } } in {
+        op()
+        w.push(P { n: 2 })
+    }
+}
+
+fn gives_both_to_a_callee(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    both(f(), w)
+}
+
+fn gives_a_closure_that_changes(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    with(f(), |r| { w.push(P { n: 2 }); print(r.n) })
+}
+
+fn gives_both_to_a_value(w: &Vec<P>, f: fn() -> &P, h: fn(&P, &Vec<P>)) / mut(w) {
+    h(f(), w)
+}
+
+fn changes_it_through_the_result(w: &Vec<P>, f: fn() -> &Vec<P>) / mut(w) {
+    let e = &w[0]
+    let r = f()
+    r.push(P { n: 2 })
+    print(e.n)
+}
+
+fn is_done_before_the_change(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    let r = f()
+    print(r.n)
+    w.push(P { n: 2 })
+}
+
+fn call_keeps_it() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    keeps_it(&v, || &v[0])   //~ W0312
+}
+
+fn other_list_call_keeps_it() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    keeps_it(&v, || &u[0])
+}
+
+fn call_keeps_it_through_a_callee() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    keeps_it_through_a_callee(&v, || &v[0])   //~ W0312
+}
+
+fn other_list_call_keeps_it_through_a_callee() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    keeps_it_through_a_callee(&v, || &u[0])
+}
+
+fn call_keeps_it_in_a_clause() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    keeps_it_in_a_clause(&v, || &v[0])   //~ W0312
+}
+
+fn other_list_call_keeps_it_in_a_clause() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    keeps_it_in_a_clause(&v, || &u[0])
+}
+
+fn call_gives_both_to_a_callee() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    gives_both_to_a_callee(&v, || &v[0])   //~ W0312
+}
+
+fn other_list_call_gives_both_to_a_callee() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    gives_both_to_a_callee(&v, || &u[0])
+}
+
+fn call_gives_a_closure_that_changes() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    gives_a_closure_that_changes(&v, || &v[0])   //~ W0312
+}
+
+fn other_list_call_gives_a_closure_that_changes() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    gives_a_closure_that_changes(&v, || &u[0])
+}
+
+fn call_gives_both_to_a_value() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    gives_both_to_a_value(&v, || &v[0], |a, b| both(a, b))   //~ W0312
+}
+
+fn other_list_call_gives_both_to_a_value() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    gives_both_to_a_value(&v, || &u[0], |a, b| both(a, b))
+}
+
+fn call_changes_it_through_the_result() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    changes_it_through_the_result(&v, || &v)   //~ W0312
+}
+
+fn other_list_call_changes_it_through_the_result() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    changes_it_through_the_result(&v, || &u)
+}
+
+fn result_that_ends_first() {
+    let v = [P { n: 1 }]
+    is_done_before_the_change(&v, || &v[0])
+}
+
+// A callee passes a value on to a closure that keeps a reference while it runs
+// the value.
+fn pass(h: fn(fn()), g: fn()) { h(g) }
+fn pass_in_a_struct(h: fn(H), g: fn()) { h(H { g: g }) }
+
+fn passed_value_changes_the_list() {
+    let v = [P { n: 1 }]
+    let hold = |x: fn()| { let r = &v[0]; x(); print(r.n) }
+    let q = [hold]
+    pass(q[0], || v.push(P { n: 2 }))   //~ W0312
+}
+
+fn passed_field_changes_the_list() {
+    let v = [P { n: 1 }]
+    let hold = |x: H| { let g = x.g; let r = &v[0]; g(); print(r.n) }
+    pass_in_a_struct(hold, || v.push(P { n: 2 }))   //~ W0312
+}
+
+fn passed_value_changes_another_list() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    pass(|x| { let r = &v[0]; x(); print(r.n) }, || u.push(P { n: 2 }))
+}
+
+// The value runs in a clause of the closure. The reference is live where the
+// closure performs the operation, not in the clause.
+fn passed_value_in_a_clause_changes_the_list() {
+    let v = [P { n: 1 }]
+    pass(|x| {   //~ W0312
+        let r = &v[0]
+        handle Ask { fn ask() { x(); resume(()) } } in { ask() }
+        print(r.n)
+    }, || v.push(P { n: 2 }))
+}
+
+fn passed_value_in_a_nested_clause_changes_the_list() {
+    let v = [P { n: 1 }]
+    pass(|x| {   //~ W0312
+        let r = &v[0]
+        handle Ask { fn ask() { x(); resume(()) } } in {
+            handle Tell { fn tell() { ask(); resume(()) } } in { tell() }
+        }
+        print(r.n)
+    }, || v.push(P { n: 2 }))
+}
+
+fn passed_value_in_a_clause_that_stops_changes_the_list() {
+    let v = [P { n: 1 }]
+    pass(|x| {   //~ W0312
+        let r = &v[0]
+        handle Ask { fn ask() { x() } } in { ask() }
+        print(r.n)
+    }, || v.push(P { n: 2 }))
+}
+
+fn passed_value_in_a_clause_changes_another_list() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    pass(|x| {
+        let r = &v[0]
+        handle Ask { fn ask() { x(); resume(()) } } in { ask() }
+        print(r.n)
+    }, || u.push(P { n: 2 }))
+}
+
+fn passed_value_in_a_clause_after_the_reference() {
+    let v = [P { n: 1 }]
+    pass(|x| {
+        let r = &v[0]
+        print(r.n)
+        handle Ask { fn ask() { x(); resume(()) } } in { ask() }
+    }, || v.push(P { n: 2 }))
+}
+
+// A generic callee stores what a function value gives back. The element of the
+// list is the inner closure, not the function value of the argument.
+fn put<T>(v: &Vec<T>, f: fn() -> T) / mut(v) { v.push(f()) }
+fn put_of<T>(v: &Vec<T>, fs: &Vec<fn() -> T>) / mut(v) { let f = fs[0]; v.push(f()) }
+
+fn stored_result_changes_the_list() {
+    let v = [1]
+    let l: Vec<fn()> = []
+    put(&l, || || v.push(2))
+    let r = &v[0]
+    let f = l[0]
+    f()
+    print(r)   //~ W0301
+}
+
+fn stored_result_of_an_element_changes_the_list() {
+    let v = [1]
+    let l: Vec<fn()> = []
+    let fs = [|| || v.push(2)]
+    put_of(&l, &fs)
+    let r = &v[0]
+    let f = l[0]
+    f()
+    print(r)   //~ W0301
+}
+
+fn stored_result_changes_nothing() {
+    let v = [1]
+    let l: Vec<fn()> = []
+    put(&l, || || print(2))
+    let r = &v[0]
+    let f = l[0]
+    f()
+    print(r)
+}
+
+fn main() {
+    stored_result_changes_nothing()
+    other_list_call_keeps_it()
+    other_list_call_keeps_it_through_a_callee()
+    other_list_call_keeps_it_in_a_clause()
+    other_list_call_gives_both_to_a_callee()
+    other_list_call_gives_a_closure_that_changes()
+    other_list_call_gives_both_to_a_value()
+    other_list_call_changes_it_through_the_result()
+    result_that_ends_first()
+    passed_value_changes_another_list()
+    passed_value_in_a_clause_changes_another_list()
+    passed_value_in_a_clause_after_the_reference()
+}

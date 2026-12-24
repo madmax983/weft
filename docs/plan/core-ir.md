@@ -18324,9 +18324,90 @@ not in the fragment, 144 result nodes that do not follow their call and 110
 kills that are not a binding. These need more glue or more proof models. No
 rule of `spec/weft.dl` changes. No Verus change.
 
-Not closed: a run of a value that is one of several closures
-(`let q = if b { g } else { noop }; q()`) counts as a run of each one, so a
-linear closure that did not run is not an error. The next change of this work closes it.
+### Closures in containers, and runs of one of several closures (as built)
+
+The type `fn()` does not say that a closure owns a linear value. So each rule
+that asks a type "can the rest be linear?" said no for a container of closures.
+Also, a run of a value that is one of several closures counted as a run of each
+of them. The test `crates/weft-cli/tests/closure_values.rs` makes a tuple or a
+`Vec` with one to three closures, moves it through carriers and runs some of the
+closures. On `main`, 310 of its first 2500 trial programs were holes: the
+checker accepted a leak of a linear value. `carrier_values.rs` has 3000 new
+programs with a closure that owns a linear value or that can run one time.
+
+The abstract value (`AbsVal`) has two new parts:
+
+- `inner` (may): the function values in `fns` that only a closure of the value
+  owns. `|| f()` holds `f`, but a run of it does not run `f` in its place. The
+  other ones are the values that a run can pick from (`AbsVal::own_fns`).
+- `many` (may): the value can hold more than one function value at the same
+  time. `fns` cannot tell this: two results of one maker (`make(1)`, `make(2)`)
+  are one `FnVal::Made`. A literal with two closures, a store into a place that
+  has one, and two fields set it. The summaries have it too: `Ret::many` and
+  `Summary::put_many`. Only a type with more than one slot for a function value
+  reads it (`apply::several_fns`).
+
+The rules that read them:
+
+- A run that has more than one own value is a run on some paths only
+  (`Applied::alt`, `RunOf::maybe`). A captured `once` value moves for sure only
+  if each of the values moves it (`transfer::once_of_each`).
+- A move of a part or of an element leaves a linear rest if a closure with a
+  linear value can stay (`templates::closures_stay`). The parts that the same
+  pattern or the same node also moves do not stay (`Em::taken`).
+- A callee that runs, or gives back, one closure of an argument that holds
+  several can drop the other ones (`templates::several_linear`). So can a
+  closure that runs one closure of a captured container.
+- A closure that runs a captured `once` value two times is a use after a move
+  (`Applied::once_twice`).
+- A task that gives back such a closure gives a linear result
+  (`tasks::handle_value`).
+- `fn id<T>(x: T) -> T` can give back only its argument, so the result keeps
+  the parts of the argument (`transfer::same_value`): `id((f, g)).0` is `f`.
+
+The programs 305 and 306 have the cases. No rule of `spec/weft.dl` changes and
+no Verus change. The repository programs have no new false positive.
+
+Known false positives (W0601, W0302). The analysis does not know which closure
+a run takes in these cases:
+
+- an element of a `Vec` with a closure that owns a linear value and a plain
+  function (`let w = [|| commit(t), noop]; w[0]()`);
+- a callee or a closure that takes one part of a pair, and the other part is a
+  plain function; a closure that takes a captured pair apart and runs both
+  parts;
+- a pair that a task or a closure gives back, where only the linear part runs;
+- a list with a closure that runs another closure (`[|| f()]`), when a task or
+  a closure gives the list back and another closure runs its element.
+
+### Clauses that store, nested handlers and the code after `resume` (as built)
+
+Two new generated tests look at handlers. `handler_values.rs` (8000 programs) has nested
+handlers and handlers for a part of the operations. `stored_values.rs` (12000 programs) has
+one handler, and a random order of stores and uses in the body, the clauses and a callee.
+They found these causes of holes, all of them on `main`:
+
+- `project` copied a clause to a node of a deeper clause in the wrong order. `inner_first`
+  now puts the inner clauses first.
+- The code after a `resume` did not see the stores of the other runs of that code.
+  `PostCode` is now a fixpoint. A clause that runs one time sees only the other clauses.
+- A clause that does not resume ends the `handle`, but the code after the `resume` of each
+  clause that waits still runs. `HandleOut::waiting` counts these clauses. The facts have
+  the edge `Landing` to `Post`, and `landed_value` binds the value that this code reads.
+- The clause of the second operation of one call did not see the stores of the first
+  clause (`clause_runs`).
+- A closure or a callee that performs, and then runs a function value, did not see the
+  stores of the clause (`transfer::state_in_call`). Linear and `once` values stay out of
+  this state: a value from later code must not hide a leak.
+- A handled body that aborts keeps the old value of a variable that a closure changes only
+  later in the call.
+
+The oracle did not see the captured variables of handled bodies, clauses and scopes. It
+sees them now (`oracle/facts.rs`).
+
+The programs 301 and 302 have the cases. The proof gaps are 129 and 2107 bodies
+(`GAP_BODIES` of each test). No rule of `spec/weft.dl` changes and no Verus change.
+Known false positives: a program that is correct only because two conditions agree.
 
 ### A direct perform of the `multi` operation of a mixed handler (track P, as built)
 
@@ -18474,12 +18555,125 @@ invalidates the captured reference) has W0301, and its mirror is out or refuses 
 
 The gap of `carrier_values.rs`: 855 to 501 bodies, with no disagreement and no hole.
 "A copy of a closure value with no use" goes from 273 to 18 bodies, and "a result node
-that does not follow its call" from 144 to 0. The largest reasons now: "a kill that is
-not a binding or the end of a version" (192) and "a closure value that is not in the
-fragment" (145). 123 bodies of the first reason and 51 of the second have a task
-that gives a value back (`scope { s => let h = s.spawn(|| x); h.join() }`): the mirror has no binding of the
-handle of a task at its `spawn` node and of the result at its `join` node, also for a
-reference (`let x = scope { s => let h = s.spawn(|| r); h.join() }` is out).
+that does not follow its call" from 144 to 0. After the merge of the fixes of the holes
+with closures in containers, handlers, callees and tasks (PR #398, which changes the
+facts and has a gap of 889), the gap is 539. The largest reasons now: "a kill that is
+not a binding or the end of a version" (200) and "a closure value that is not in the
+fragment" (168). 124 bodies of the first reason and 55 of the second have a task that
+gives a value back (`scope { s => let h = s.spawn(|| x); h.join() }`): the mirror has
+no binding of the handle of a task at its `spawn` node and of the result at its `join`
+node, also for a reference (`let x = scope { s => let h = s.spawn(|| r); h.join() }`
+is out).
+
+### Payloads of enums (as built)
+
+`enum_values.rs` (6000 programs) has enums that own data, enums with references and
+closures, lists of them, an enum in an `Rc` object and an enum with a linear value. The
+statements match on them and change them in the arms, in closures, in callees, in loops and
+in clauses. A search of 58 000 programs found no hole. It found three defects that refused
+a correct program, or that did not end:
+
+- A function that runs a closure next to a reference in an enum
+  (`match e { Both(x, f) => f() }`) was refused: the summary check wanted a row for the
+  places of the environment of `f`. The caller applies the value that it gives, so these
+  `lends_mut` are no rows of the body (`templates::Em::value_lends`).
+- The check of a loop that takes a list apart and then uses the list did not end, or it
+  took a time that grows with each arm: the holes had no depth limit
+  (`State::limit_depth`).
+- The new fixpoints of the clauses did not end for a clause that makes a list longer
+  (`widen::Rounds`).
+
+The cases are in `crates/weft-check/tests/data/stored/enum_payloads.wf`. The proof gap of
+the generated programs is 2067 bodies: most of them store a reference or a closure of the
+site in an enum ("no version fits the binding", "a binding that is not in the fragment").
+No rule of `spec/weft.dl` changes and no Verus change.
+
+### Results that a callee holds, and values that start tasks (as built)
+
+A callee that runs a function value of its caller does not know the places of this value.
+Before, the summary of the callee had only the places that it uses during the run (`during`).
+These programs were clean on `main`, and each one has a fault:
+
+- the callee holds the result of the value and changes a list (`let r = g(); w.push(1);
+  r.n`), also through its own callees, tasks, clauses and operations;
+- the callee changes a list through the result, while it holds a reference into the list;
+- the result and the changed list go to the same call (`both(f(), w)`);
+- the value starts a task in a scope of the caller, and the callee then uses the place that
+  the task uses;
+- the value joins its task, but a timeout of the callee stops the wait.
+
+`Run` (6.7 of `docs/ir.md`) has these new parts:
+
+- `rest`: the places that the body changes and reads after the run. A caller that knows a
+  task of the value compares the places with it (W0405). `rest_caught`: a handler of the body
+  catches an abort of the run, so a task that the value joins can still run.
+- `over`: the places that are in conflict with a held result (`gret::held_over`). A caller
+  that knows the value compares them with the places that it gives back (W0312).
+- `ret_dropped`: no code uses the result, so the body cannot store it. The run node then does
+  not give the result to the places that the body writes.
+
+`Ret::given` says that the result can be a result of a value that the body runs. The types
+alone say this too often. `IRoot::Given` is such a result in a closure of a generic body
+(`|| f()` with `f: fn() -> T`). It names no place, and only the run node has the places.
+`Summary::tasks_ended` has the tasks that end before the body returns.
+
+The test `crates/weft-cli/tests/callee_values.rs` makes the callee with a random generator
+too (6000 programs), with runs, held results, stores, tasks, clauses and callbacks. A list of
+fixed callees did not find these causes. The programs 303 and 304 have the cases. No rule of `spec/weft.dl` changes.
+
+A callee can run two function values that share a variable of the caller:
+`two(|| s, || { s = &z[0] })`. `transfer::state_in_call` now gives each value the state with
+the changes of the other ones, also with no clause of a local handler. A closure of a generic
+body that copies a value of a type parameter (`|| { y = x }`) does not show the reference in
+it. The run node adds the results that the closure can reach (`transfer::results_in_reach`).
+
+`Run::ret_local` says that a result of the value does not reach the result of the body, so
+the run node leaves it out (`fn f(g, h) { print(g()); h() }`). This is only for a simple body:
+no change of a place of a caller, no argument of a run, no user effect and no inner body. The
+test `crates/weft-cli/tests/result_values.rs` (6000 programs) looks at these callees, and the
+program 307 has the cases.
+
+`Run::kept` has the references that a body keeps across a run of a value. A run in a clause
+of a local handler has nodes of the clause only, with no edge to the code that performs the
+operation. `factgen::clause_perform_nodes` adds the nodes that run the clause, also through
+the clause of an outer handler: `pass(|g| { let r = &v[0]; handle E { fn op() { g();
+resume(()) } } in { op() }; r.n }, || v.push(1))` is now W0312. The test
+`crates/weft-cli/tests/param_closure_values.rs` (4000 programs) gives values to closures of
+the caller, and the program 303 has the cases. The fact oracle does not check this test: the
+facts of the closure do not have the places of the value, because only the caller knows them.
+
+A callee can give a closure back two times, or run it and give it back
+(`fn two(f: fn()) -> (fn(), fn()) { (f, f) }`). The copies share one environment, so a
+second run uses a moved value. `Summary::dups` says which parameters have more than one use
+(`analysis::dups`, `docs/ir.md`), and `templates::dup_args` makes it W0502 or W0302 for a
+`once` closure. `Ret::sure` says that each result holds the value, so the caller does not
+report a drop of the closure. The test `crates/weft-cli/tests/once_copy_values.rs`
+(8000 programs) makes such callees, and the program 306 has the cases.
+
+A function can give back a function (`let f = || || v.push(1)`). A generic callee that
+stores what an argument gives back (`fn put<T>(l: &Vec<T>, f: fn() -> T) { l.push(f()) }`)
+puts the inner closure into the list, with its places and its modes
+(`transfer::arg_results`). A run node that runs one of several values moves for sure only
+what each of them moves, also through the values that they run (`transfer::once_of_each`).
+The maker is not in the result of its run: `transfer::drop_makers` compares the levels of
+functions of the two types (`apply::fn_depth`). The test
+`crates/weft-cli/tests/nested_fn_values.rs` (8000 programs) makes such functions, and the
+programs 303 and 306 have the cases.
+
+Known limits:
+
+- `let y = f()` with a `y` that no code reads is not `ret_dropped`. A later store of the
+  callee can then be a false W0301.
+- `ret_local` does not go through a second callee (`fn p(g, h) { f(g, h) }`).
+- `dups` does not count a loop: `for i in 0..1 { w.push(f) }` is two uses. It also does not
+  know if the caller runs both copies. A tuple that a callee makes joins its parts:
+  `let (x, y) = pair(f, g); x(); y` can give a false W0601 for a linear closure.
+- The facts leave out a read of a plain variable that no code changes, where a closure that a
+  run gave back reads it in a closure that reads it too (`|| { a(); print(n) }`).
+- The proof glue gives `Unbound` for a closure that reads a captured reference and then gives
+  it a new value (`value_reads_then_rebinds.wf`). `main` has this too.
+- The proof does not cover a result node that does not follow its call. This is the case of a
+  held result in a handled body (`clause_changes_under_result.wf`).
 
 ## 7. Estimates and risks
 

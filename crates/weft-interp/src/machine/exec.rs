@@ -1524,12 +1524,18 @@ impl super::Machine<'_, '_> {
         };
         let frame = self.task_frame(f)?;
         let parent = self.cur;
-        let uids: Vec<u64> = self.tasks[parent]
-            .frames
+        // The frames above the scope of the task run inside it.
+        let stack = &self.tasks[parent].frames;
+        let above = stack
             .iter()
+            .rposition(|f| matches!(f, Frame::Scope { scope } if *scope == sid))
+            .unwrap_or(stack.len());
+        let uids: Vec<(u64, bool)> = stack
+            .iter()
+            .enumerate()
             .rev()
-            .filter_map(|f| match f {
-                Frame::Code(cf) if cf.uid != 0 => Some(cf.uid),
+            .filter_map(|(i, f)| match f {
+                Frame::Code(cf) if cf.uid != 0 => Some((cf.uid, i > above)),
                 _ => None,
             })
             .collect();

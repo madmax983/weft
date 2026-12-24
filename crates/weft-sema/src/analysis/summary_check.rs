@@ -20,7 +20,7 @@
 
 use std::collections::BTreeMap;
 
-use weft_facts::{FnFacts, PlaceId, Step, StepKind};
+use weft_facts::{FnFacts, NodeId, PlaceId, Step, StepKind};
 use weft_ir::BodyId;
 use weft_verified::summary_check::{summary_gaps, BodyRow, SumMirror, SumPlace};
 
@@ -91,7 +91,18 @@ fn root_code(facts: &FnFacts, roots: &Roots, entry: BodyId, p: PlaceId) -> Optio
 }
 
 /// The rows of body `entry` from its facts: its first `nodes` nodes.
-pub fn body_rows(facts: &FnFacts, roots: &Roots, entry: BodyId, nodes: usize) -> Rows {
+///
+/// `value_lends` are the `lends_mut` of the values of the parameters at the
+/// nodes where the body runs them. They are no change of the body: a caller
+/// applies the value that it gives at the call (part `runs`), with the
+/// places that this value captures.
+pub fn body_rows(
+    facts: &FnFacts,
+    roots: &Roots,
+    entry: BodyId,
+    nodes: usize,
+    value_lends: &[(NodeId, PlaceId)],
+) -> Rows {
     let mut out = Rows::default();
     let place = |m: PlaceId| -> Option<(SumPlace, String)> {
         let base = facts.wild_base(m).unwrap_or(m);
@@ -110,11 +121,11 @@ pub fn body_rows(facts: &FnFacts, roots: &Roots, entry: BodyId, nodes: usize) ->
         ("lends_mut", &facts.lends_mut),
     ] {
         for &(n, m) in list {
-            if n.index() >= nodes {
+            let lend = rel == "lends_mut";
+            if n.index() >= nodes || (lend && value_lends.contains(&(n, m))) {
                 continue;
             }
             if let Some((p, text)) = place(m) {
-                let lend = rel == "lends_mut";
                 out.push(
                     BodyRow {
                         place: p,

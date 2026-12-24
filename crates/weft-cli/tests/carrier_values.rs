@@ -2,7 +2,8 @@
 //! generic code, containers, function values, handlers and tasks.
 //!
 //! Each case is a program from a random generator with a fixed seed. A
-//! payload (a reference, a closure or a linear value) goes through a chain of
+//! payload (a reference, a closure, a linear value, or a closure that owns a
+//! linear value or runs one time) goes through a chain of
 //! steps. A step does one of these things:
 //!
 //! - it wraps the value: a generic struct, an `Option`, a tuple, a `Vec`, an
@@ -36,20 +37,23 @@
 //! (`GAP_BODIES`), as `ref_values.rs` does.
 //!
 //! `CARRIER_VALUES_FROM` and `CARRIER_VALUES_COUNT` select other seeds (a
-//! search for new holes). `CARRIER_VALUES_FP=1` prints each false positive
+//! search for new holes). A seed from 12,000 on has a payload of the last two
+//! kinds. `CARRIER_VALUES_FP=1` prints each false positive
 //! and `CARRIER_VALUES_GAP=1` prints each body of the gap.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod differential;
 
-use differential::{check, check_text, gap_of, run_error};
-use std::collections::BTreeMap;
-use std::path::Path;
+use differential::seeded::{self, Case, Outcome, Rng};
 use std::sync::OnceLock;
 
-/// The number of programs.
-const COUNT: u64 = 12_000;
+/// The number of programs with a reference, a closure or a linear value.
+const PLAIN: u64 = 12_000;
+
+/// The number of programs. The seeds from [`PLAIN`] on have a closure that
+/// owns a linear value, or that can run only one time.
+const COUNT: u64 = 15_000;
 
 const HEAD: &str = "struct G<T> { x: T }
 struct Cell2 { items: Vec<u64>, n: u64 }
@@ -110,6 +114,10 @@ enum Payload {
     Closure,
     /// A linear value.
     Linear,
+    /// A closure that owns a linear value.
+    LinearClosure,
+    /// A closure that can run only one time.
+    OnceClosure,
 }
 
 /// A carrier around a value.
@@ -125,34 +133,6 @@ enum Wrap {
 
 /// The carriers of a value, the outer one last.
 type Shape = Vec<Wrap>;
-
-/// The generator `splitmix64`: the same programs on each machine.
-struct Rng(u64);
-
-impl Rng {
-    const fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A number below `n`.
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
-    }
-
-    /// True in `percent` of 100 calls.
-    fn chance(&mut self, percent: usize) -> bool {
-        self.below(100) < percent
-    }
-
-    /// One of the values of `all`.
-    fn pick<T: Clone>(&mut self, all: &[T]) -> T {
-        all[self.below(all.len())].clone()
-    }
-}
 
 /// The value of a step.
 enum Value {
@@ -187,8 +167,9 @@ impl Gen {
         let Some((w, rest)) = t.split_last() else {
             return match self.payload {
                 Payload::Ref => "&u64",
-                Payload::Closure => "fn()",
+                Payload::Closure | Payload::LinearClosure => "fn()",
                 Payload::Linear => "Tx",
+                Payload::OnceClosure => "fn() -> Rc<u64>",
             }
             .to_string();
         };
@@ -208,8 +189,9 @@ impl Gen {
         let Some((w, rest)) = t.split_last() else {
             return match self.payload {
                 Payload::Ref => "&k",
-                Payload::Closure => "|| print(0)",
+                Payload::Closure | Payload::LinearClosure => "|| print(0)",
                 Payload::Linear => "begin(9)",
+                Payload::OnceClosure => "|| Rc.new(2)",
             }
             .to_string();
         };
@@ -422,13 +404,17 @@ const OWNERS: [(&str, &str, &str); 4] = [
 /// The program of the seed `seed`, with its payload.
 fn program(seed: u64) -> (String, Payload) {
     let mut rng = Rng(seed);
-    let payload = rng.pick(&[
-        Payload::Ref,
-        Payload::Ref,
-        Payload::Closure,
-        Payload::Closure,
-        Payload::Linear,
-    ]);
+    let payload = if seed < PLAIN {
+        rng.pick(&[
+            Payload::Ref,
+            Payload::Ref,
+            Payload::Closure,
+            Payload::Closure,
+            Payload::Linear,
+        ])
+    } else {
+        rng.pick(&[Payload::LinearClosure, Payload::OnceClosure])
+    };
     let (owner, setup, p) = rng.pick(&OWNERS);
     let mut g = Gen {
         rng,
@@ -442,6 +428,14 @@ fn program(seed: u64) -> (String, Payload) {
     let start = match payload {
         Payload::Ref => format!("&{p}[0]"),
         Payload::Linear => "begin(1)".to_string(),
+        Payload::LinearClosure => {
+            g.line("let t0 = begin(1)");
+            "|| rollback(t0)".to_string()
+        }
+        Payload::OnceClosure => {
+            g.line("let a0 = Rc.new(1)");
+            "|| a0".to_string()
+        }
         Payload::Closure => match g.rng.below(3) {
             0 => format!("|| print({p}[0])"),
             1 => {
@@ -461,7 +455,7 @@ fn program(seed: u64) -> (String, Payload) {
     let steps = 2 + g.rng.below(5);
     let action = g.rng.below(steps + 1);
     for i in 0..=steps {
-        if i == action && !changes && payload != Payload::Linear {
+        if i == action && !changes && matches!(payload, Payload::Ref | Payload::Closure) {
             let mut all = vec![
                 format!("{p}.push(9)"),
                 format!("{p}.push(9)"),
@@ -512,6 +506,18 @@ fn program(seed: u64) -> (String, Payload) {
             format!("rollback({x}); print(1)"),
             "print(3)".to_string(),
         ],
+        Payload::LinearClosure => vec![
+            format!("{x}()"),
+            format!("{x}()"),
+            format!("apply({x})"),
+            format!("hold({x})"),
+            "print(3)".to_string(),
+        ],
+        Payload::OnceClosure => vec![
+            format!("{{ {x}(); () }}"),
+            format!("{{ {x}(); {x}(); () }}"),
+            format!("let z9 = {x}(); print(z9)"),
+        ],
     };
     let mut u = g.rng.pick(&uses);
     if g.rng.chance(30) {
@@ -530,184 +536,46 @@ fn program(seed: u64) -> (String, Payload) {
     } else {
         format!("fn case(c: bool, d: bool) {{\n    {body}\n}}")
     };
+    // The programs before [`PLAIN`] stay the same.
+    let hold = if seed < PLAIN {
+        ""
+    } else {
+        "fn hold(f: fn()) { }\n"
+    };
     let src = format!(
-        "{HEAD}{}\n{cases}\nfn main() {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ \
+        "{HEAD}{hold}{}\n{cases}\nfn main() {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ \
          case(true, true); case(true, false); case(false, true); case(false, false) }} }}\n",
         g.effects.join("\n")
     );
     (src, payload)
 }
 
-/// One program of the test.
-struct Case {
-    seed: u64,
-    payload: Payload,
-    src: String,
-}
-
-/// The result of one case.
-struct Outcome {
-    /// The checker rejects the program.
-    rejected: bool,
-    /// The error of the run, if the oracle finds a fault.
-    fault: Option<String>,
-    /// The text of the diagnostics.
-    text: String,
-    /// The bodies in the soundness gap.
-    gap: Vec<String>,
-    /// The error of the fact oracle on an accepted program with no fault.
-    facts: Option<String>,
-}
-
-/// Checks a case, runs it and gets its proof coverage, with one check.
-fn outcome(c: &Case, d: &Path) -> Outcome {
-    let p = d.join(format!("g{}.wf", c.seed));
-    std::fs::write(&p, &c.src).unwrap();
-    let (pkg, checked) = check(&p);
-    let fault = run_error(&pkg, &checked)
-        .map(|e| e.to_string())
-        // A read of an element of an empty vector stops the run: the
-        // program has no memory fault.
-        .filter(|e| !e.contains("out of bounds"));
-    let facts = (fault.is_none() && checked.ok())
-        .then(|| differential::run_with(&pkg, &checked, true))
-        .flatten()
-        .map(|e| e.to_string())
-        .filter(|e| !e.contains("out of bounds"));
-    Outcome {
-        rejected: !checked.ok(),
-        fault,
-        text: check_text(&pkg, &checked),
-        gap: gap_of(&checked),
-        facts,
-    }
-}
-
-/// The value of the environment variable `name`, or `default`.
-fn env_or(name: &str, default: u64) -> u64 {
-    std::env::var(name).map_or(default, |v| v.parse().expect("a number"))
-}
-
 /// The cases and their outcomes, computed one time for the tests.
 fn outcomes() -> &'static [(Case, Outcome)] {
     static ALL: OnceLock<Vec<(Case, Outcome)>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let from = env_or("CARRIER_VALUES_FROM", 0);
-        let all: Vec<Case> = (from..from + env_or("CARRIER_VALUES_COUNT", COUNT))
-            .map(|seed| {
-                let (src, payload) = program(seed);
-                Case { seed, payload, src }
-            })
-            .collect();
-        let d = differential::dir("carrier_values");
-        let done = differential::in_parallel(&all, |c| outcome(c, &d));
-        all.into_iter().zip(done).collect()
+        seeded::outcomes("CARRIER_VALUES", COUNT, |seed| {
+            let (src, payload) = program(seed);
+            (src, format!("{payload:?}"))
+        })
     })
-}
-
-/// The codes of the errors of a check, in order and with no repeats.
-fn codes(text: &str) -> String {
-    let codes: std::collections::BTreeSet<&str> = text
-        .lines()
-        .filter_map(|l| l.strip_prefix("error[")?.split(']').next())
-        .collect();
-    codes.into_iter().collect::<Vec<_>>().join(",")
-}
-
-/// Prints the counts of a histogram, the largest first.
-fn print_hist(title: &str, hist: BTreeMap<String, usize>) {
-    let mut top: Vec<_> = hist.into_iter().collect();
-    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    eprintln!("{title}:");
-    for (k, n) in top.iter().take(25) {
-        eprintln!("  {n:5} {k}");
-    }
-}
-
-/// The messages of the cases for which `f` gives one.
-fn failures(all: &[(Case, Outcome)], f: impl Fn(&Outcome) -> Option<&String>) -> Vec<String> {
-    all.iter()
-        .filter_map(|(c, o)| f(o).map(|e| format!("g{} ({:?}): {e}", c.seed, c.payload)))
-        .collect()
 }
 
 #[test]
 fn each_fault_of_a_carried_value_is_an_error() {
-    let results = outcomes();
-    let bad = failures(results, |o| {
-        ["error[W00", "error[W01", "error[W08"]
-            .iter()
-            .any(|c| o.text.contains(c))
-            .then_some(&o.text)
-    });
-    let holes = failures(results, |o| o.fault.as_ref().filter(|_| !o.rejected));
-    let facts = failures(results, |o| o.facts.as_ref());
-    let mut fps: BTreeMap<String, usize> = BTreeMap::new();
-    for (c, o) in results
-        .iter()
-        .filter(|(_, o)| o.rejected && o.fault.is_none())
-    {
-        let k = codes(&o.text);
-        if std::env::var_os("CARRIER_VALUES_FP").is_some() {
-            eprintln!("fp: g{}: {k}", c.seed);
-        }
-        *fps.entry(format!("{:?} {k}", c.payload)).or_default() += 1;
-    }
-    eprintln!(
-        "carrier values: {} programs, {} with a fault, {} accepted, {} rejected with no fault",
-        results.len(),
-        results.iter().filter(|(_, o)| o.fault.is_some()).count(),
-        results.iter().filter(|(_, o)| !o.rejected).count(),
-        fps.values().sum::<usize>()
-    );
-    print_hist("rejected with no fault, by payload and error", fps);
-    assert!(
-        bad.is_empty(),
-        "{} programs do not type-check:\n{}",
-        bad.len(),
-        bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n")
-    );
-    assert!(
-        holes.is_empty(),
-        "the oracle faults, the checker accepts ({}):\n{}",
-        holes.len(),
-        holes.join("\n")
-    );
-    assert!(
-        facts.is_empty(),
-        "the fact oracle fails on accepted programs ({}):\n{}",
-        facts.len(),
-        facts.join("\n")
-    );
+    seeded::assert_sound("CARRIER_VALUES", outcomes());
 }
 
 /// The most bodies of the cases that have no proof while the checker accepts
 /// their function (the soundness gap of track P), at the last count. When a
 /// change closes a part of the gap, decrease the count.
-const GAP_BODIES: usize = 501;
+const GAP_BODIES: usize = 539;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
 #[test]
 fn the_proof_gap_of_the_carried_values_does_not_grow() {
-    let results = outcomes();
-    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
-    let mut gap = 0;
-    for (c, o) in results {
-        for b in &o.gap {
-            gap += 1;
-            let why = b.split_once("] ").map_or(b.as_str(), |(_, w)| w);
-            *reasons.entry(why.to_string()).or_default() += 1;
-            if std::env::var_os("CARRIER_VALUES_GAP").is_some() {
-                eprintln!("gap: g{}: {b}", c.seed);
-            }
-        }
-    }
-    eprintln!(
-        "carrier values: {} programs, soundness gap: {gap} bodies",
-        results.len()
-    );
-    print_hist("the gap by reason", reasons);
+    let gap = seeded::gap("CARRIER_VALUES", outcomes());
     assert_eq!(
         gap, GAP_BODIES,
         "the soundness gap of the carried values changes: {gap}, at most {GAP_BODIES}"

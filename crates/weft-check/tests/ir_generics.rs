@@ -207,3 +207,17 @@ fn a_place_moved_two_times_at_one_node_is_a_second_move() {
 fn a_generic_callee_runs_a_once_closure_again_after_a_multi_value() {
     check("run_after_multi_generic.wf");
 }
+
+/// A closure of a generic body copies a value of a type parameter to another
+/// local: the result of the body points where the copied result points.
+#[test]
+fn a_closure_that_copies_a_generic_value_keeps_its_places() {
+    check("result_copied_in_a_closure.wf");
+}
+
+/// A callee runs a closure two times. The first run changes the reference that
+/// the second run gives back.
+#[test]
+fn the_second_run_of_a_value_sees_the_changes_of_the_first_run() {
+    check("value_reads_then_rebinds.wf");
+}

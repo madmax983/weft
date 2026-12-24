@@ -1,0 +1,155 @@
+// Enums whose payloads are references and closures, and lists of them. A
+// function can run a closure that is next to a reference in an enum. A loop
+// or a clause can make a list longer.
+
+enum E { Ref(&u64), Run(fn()), Both(&u64, fn()), Non }
+enum Refs { More(&u64, Refs), End }
+effect T { fn t() }
+
+fn show(x: &u64) { print(x) }
+fn twice() / T {
+    t()
+    t()
+}
+
+// The caller gives the closure, so a change that the closure makes is a
+// change of the caller.
+fn look(e: E) {
+    match e {
+        Ref(x) => show(x)
+        Run(f) => f()
+        Both(x, f) => {
+            show(x)
+            f()
+        }
+        Non => ()
+    }
+}
+
+fn look_after(e: E) {
+    match e {
+        Both(x, f) => {
+            f()
+            show(x)
+        }
+        _ => ()
+    }
+}
+
+fn show_all(l: Refs) {
+    match l {
+        More(x, r) => {
+            show(x)
+            show_all(r)
+        }
+        End => ()
+    }
+}
+
+fn runs_payload() {
+    let v: Vec<u64> = [1]
+    let w: Vec<u64> = [2]
+    let r = &w[0]
+    look(Run(|| v.clear()))
+    look(Both(r, || v.push(3)))
+    look_after(Both(r, || v.push(4)))
+    show(r)
+}
+
+fn payload_changes() {
+    let v: Vec<u64> = [1]
+    let w: Vec<u64> = [2]
+    let r = &v[0]
+    look(Both(&w[0], || v.clear()))
+    show(r) //~ W0301
+}
+
+// `look_after` reads the reference after the closure runs.
+fn payload_changes_other() {
+    let v: Vec<u64> = [1]
+    look_after(Both(&v[0], || v.clear())) //~ W0312
+}
+
+// The checker did not end on this loop: each turn put the moved part one
+// level deeper.
+fn list_moved_in_loop() {
+    let w: Vec<u64> = [3]
+    let l = More(&w[0], End)
+    let i = 0
+    while i < 2 {
+        i += 1
+        match l {
+            More(x, q) => show_all(q)
+            End => ()
+        }
+        l = More(&w[0], l) //~ W0302
+    }
+}
+
+fn list_in_loop() {
+    let w: Vec<u64> = [3]
+    let l = More(&w[0], End)
+    let i = 0
+    while i < 2 {
+        i += 1
+        let z = &l
+        match z {
+            More(x, _) => show(x)
+            End => ()
+        }
+        l = More(&w[0], l)
+    }
+    show_all(l)
+}
+
+fn list_in_clause() {
+    let w: Vec<u64> = [3]
+    let l = End
+    handle T {
+        fn t() {
+            l = More(&w[0], l)
+            resume(())
+        }
+    } in {
+        t()
+        twice()
+    }
+    show_all(l)
+}
+
+fn list_after_resume() {
+    let w: Vec<u64> = [3]
+    let l = End
+    handle T {
+        fn t() {
+            resume(())
+            l = More(&w[0], l)
+        }
+    } in {
+        t()
+        twice()
+    }
+    show_all(l)
+}
+
+fn list_in_clause_changed() {
+    let w: Vec<u64> = [3]
+    let l = End
+    handle T {
+        fn t() {
+            l = More(&w[0], l)
+            resume(())
+        }
+    } in {
+        twice()
+    }
+    w.clear()
+    show_all(l) //~ W0301
+}
+
+fn main() {
+    runs_payload()
+    list_in_loop()
+    list_in_clause()
+    list_after_resume()
+}

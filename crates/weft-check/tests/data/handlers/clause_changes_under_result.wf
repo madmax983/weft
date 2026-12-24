@@ -1,0 +1,26 @@
+// The handled body holds the reference that `f` gives, and the clause changes
+// the list. If `f` gives a reference into this list, the handled body reads a
+// freed element (W0312 at the call). The proof does not cover this callee yet.
+struct P { n: u64 }
+effect E { fn op() }
+
+fn changes_the_list_in_a_clause(w: &Vec<P>, f: fn() -> &P) / mut(w) {
+    handle E { fn op() { w.push(P { n: 2 }); resume(()) } } in {
+        let r = f()
+        op()
+        print(r.n)
+    }
+}
+
+fn same_list() {
+    let v = [P { n: 1 }]
+    changes_the_list_in_a_clause(&v, || &v[0])   //~ W0312
+}
+
+fn other_list() {
+    let v = [P { n: 1 }]
+    let u = [P { n: 1 }]
+    changes_the_list_in_a_clause(&v, || &u[0])
+}
+
+fn main() { other_list() }
