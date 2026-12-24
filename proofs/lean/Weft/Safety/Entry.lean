@@ -432,10 +432,13 @@ structure EntryBase (env : Env) (b : BodyId) (cb : Body) : Prop where
   ret : cb.ret < cb.locals.size
   reg : NoRegion env b
   entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
+  /-- The result local is not an upvar local. -/
+  retUp : upvarL cb cb.ret = false
 
 theorem EntryOk.base {env : Env} {b : BodyId} {cb : Body} (h : EntryOk env b cb) :
     EntryBase env b cb :=
-  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, fun l h' => .inl (h.foreign l h'), h.ret, h.reg, h.entry⟩
+  ⟨h.body, h.par, h.caps, h.kont, h.retEnv, fun l h' => .inl (h.foreign l h'), h.ret, h.reg, h.entry,
+    h.noUp _⟩
 
 /-- The cells at the entry of a frame: the cells of the analysis, with no environment
 local. -/
@@ -661,7 +664,18 @@ theorem envOk_entry {env : Env} {b : BodyId} {cb : Body} (henv : HEnv)
     (P : Array (Option Addr) × State) (caps : Array Addr) (he : EntryBase env b cb)
     (hP : ∀ l a, P.1[l]? = some (some a) → l ∈ parsOf cb) (hr : cb.ret < P.1.size) :
     EnvOk cb (entryFrame b cb henv P caps) := by
-  refine ⟨rfl, fun l hl => ⟨envViews_env cb caps l hl, fun a ha => ?_⟩⟩
+  refine ⟨rfl, fun l hl => ⟨envViews_env cb caps l hl, fun a ha => ?_⟩, fun l a hu ha => ?_⟩
+  rotate_left
+  · exfalso
+    change (P.1.set! cb.ret (some P.2.heap.size))[l]? = some (some a) at ha
+    rw [cells_set _ _ _ _ hr] at ha
+    by_cases e : cb.ret = l
+    · subst e; rw [he.retUp] at hu; cases hu
+    · simp only [e, ↓reduceIte] at ha
+      obtain ⟨n, hn⟩ := parsOf_param (hP l a ha)
+      unfold upvarL at hu
+      rw [hn] at hu
+      cases hu
   have hel := envViews_env cb caps l hl
   change (P.1.set! cb.ret (some P.2.heap.size))[l]? = some (some a) at ha
   rw [cells_set _ _ _ _ hr] at ha
@@ -989,15 +1003,15 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
     (h : ArgR tys cb s H l v) : CellVal tys cb l v := by
   rcases h with ⟨-, rfl⟩ | ⟨k, hk, hv⟩ | ⟨k, b, ps, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hfl, hv, -⟩ |
       ⟨k, hk, hv, -⟩ | ⟨k, b, ps, -, rfl, -⟩
-  · exact .inl noLin_moved
-  · exact .inl (noLin_of_valOk' hv (kindOf_depth hk))
-  · exact .inl (noLin_ref _)
+  · exact cellVal_moved
+  · exact cellVal_valOk hk hv
+  · exact cellVal_ref _
   · exact .inr (.inl ⟨by rw [he]; rfl, b, rfl⟩)
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
-    · exact .inl (by simp [NoLin, NoLinD])
+    · exact cellVal_of (by simp [NoLin, NoLinD]) (vrefOf_of_fn hfl)
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
   · exact .inr (.inr (.inl ⟨k, hk, hv⟩))
-  · exact .inl (noLin_ref _)
+  · exact cellVal_ref _
 
 /-- The value of a cell of a new frame is not a task handle (M10 part 3). -/
 theorem ArgR.notTask {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
@@ -1026,6 +1040,20 @@ theorem ArgR.tskVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId}
   · rw [tskOf_of_fn hfl] at htk; cases htk
   · rw [tskOf_of_own hk] at htk; cases htk
   · rw [tskOf_of_vref hk] at htk; cases htk
+
+/-- The value of a cell of a new frame of a local of a flat shape has no address. -/
+theorem ArgR.flatv {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
+    (h : ArgR tys cb s H l v) {k : VTy} (hk0 : kindOf tys cb l = some k) (hf : k.flat) :
+    AddrFree flatDepth v := by
+  rcases h with ⟨-, rfl⟩ | ⟨k', hk, hv⟩ | ⟨k', b, ps, w, hr, -⟩ | ⟨e, b, he, -⟩ | ⟨hfl, -⟩ |
+      ⟨k', hk, -⟩ | ⟨k', b, ps, hvr, -⟩
+  · exact addrFree_moved _
+  · rw [hk0] at hk; cases hk; exact addrFree_of_flat hf hv
+  · rw [kindOf_of_ref hr] at hk0; cases hk0
+  · rw [kindOf_of_vec he] at hk0; cases hk0
+  · rw [kindOf_of_fn hfl] at hk0; cases hk0
+  · rw [kindOf_of_own hk] at hk0; cases hk0
+  · rw [kindOf_of_vref hvr] at hk0; cases hk0
 
 /-- The new frame of a call of a body of the fragment keeps the frame invariant with
 the cells and the values at the entry, and only new cells are its cells. The values of
@@ -1152,7 +1180,11 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       intro l a t htk ha hv
       obtain ⟨-, v, hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
-      exact absurd rfl (hq.notTask t))⟩, fun _ h => nomatch h⟩, hfr, ?_, ?_, ?_⟩
+      exact absurd rfl (hq.notTask t))⟩, (fun _ h => nomatch h),
+    fun l a v k ha hv hk hf => by
+      obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
+      rw [hv] at hv'; cases hv'
+      exact hq.flatv hk hf⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
@@ -1438,14 +1470,21 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     by rw [hSk]; exact (hP2.old a ha).2, hP2.oldc a ha⟩, fun l a h => (hcell l a h).1,
     by show (allocState (argCells cb vs s).2 .moved).lins = s.lins
        simp only [allocState, argCells, foldl_argStep_lins]⟩
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb vs s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ h => nomatch h⟩
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb vs s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ h => nomatch h),
+    fun l a v k ha hv hk hf => by
+      obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
+      rw [hv] at hv'; cases hv'
+      rcases hq with ⟨-, rfl⟩ | ⟨k', hk', hvk⟩ | ⟨k', hk', -⟩
+      · exact addrFree_moved _
+      · rw [hk] at hk'; cases hk'; exact addrFree_of_flat hf hvk
+      · rw [kindOf_of_own hk'] at hk; cases hk⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, ?_⟩
     · rw [hSk]; exact hP2.newk a hge
     · rcases hq with ⟨-, rfl⟩ | ⟨k, hk, hvk⟩ | ⟨k, hk, hvk⟩
-      · exact .inl noLin_moved
-      · exact .inl (noLin_of_valOk' hvk (kindOf_depth hk))
+      · exact cellVal_moved
+      · exact cellVal_valOk hk hvk
       · exact .inr (.inr (.inl ⟨k, hk, hvk⟩))
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
   · intro l hl _ _ _ hon _ _ _ _

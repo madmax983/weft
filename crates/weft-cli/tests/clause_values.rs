@@ -36,7 +36,8 @@
 //! stops (`kept_cases`). The cases of `MIXED` have two clauses of one
 //! handler at one call node: one can end the call while the other aborts
 //! past the function (`mixed_cases`), also next to a clause of a `multi`
-//! operation that resumes two times (`multi_cases`).
+//! operation that resumes two times (`multi_cases`), also where that clause
+//! can fail past the function before its first `resume` (`MULTI_PRE`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
@@ -672,28 +673,55 @@ fn workma2() / M { workma() }
 /// bodies are in the proof fragment.
 fn multi_cases() -> Vec<Case> {
     let mut out = Vec::new();
-    for (bn, b) in MIXED {
-        for (lname, run) in MULTI_CALLEES {
-            for raw in [false, true] {
-                let (wrap, row) = (Wrap::FailOut, " / fail");
-                let code = format!(
-                    "{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    \
-                     let t = Some(begin(1))\n    \
-                     handle M {{ fn mone() {{ resume(true); resume(false) }} fn mtwo() {{ {b} }} }} in {{ {run} }}\n    \
-                     eat(t)\n}}\n"
-                );
-                out.push(Case {
-                    name: format!("multi{}_{bn}_{lname}", if raw { "raw" } else { "" }),
-                    shape: format!("{}multi_{lname}", if raw { "raw " } else { "" }),
-                    src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
-                    wrap,
-                    runs: vec![(true, true), (false, true)],
-                });
+    for (pn, pre) in MULTI_PRE {
+        for (bn, b) in MIXED {
+            for (lname, run) in MULTI_CALLEES {
+                for raw in [false, true] {
+                    // Left out: a `Raw` value, a clause of `mone` that can
+                    // fail, and a handled body that performs only `mtwo`
+                    // ([`MULTI_PRE`]). The checker accepts it and the run
+                    // is clean, but the effects mirror takes the abort edge
+                    // of the perform of `mtwo` for an abort past the
+                    // function, so the body has no proof (a gap of the
+                    // mirror that is also on `main`).
+                    if raw && !pn.is_empty() && lname == "once" {
+                        continue;
+                    }
+                    let (wrap, row) = (Wrap::FailOut, " / fail");
+                    let code = format!(
+                        "{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    \
+                         let t = Some(begin(1))\n    \
+                         handle M {{ fn mone() {{ {pre}resume(true); resume(false) }} fn mtwo() {{ {b} }} }} in {{ {run} }}\n    \
+                         eat(t)\n}}\n"
+                    );
+                    let runs = if pn.is_empty() {
+                        vec![(true, true), (false, true)]
+                    } else {
+                        vec![(true, true), (false, true), (true, false)]
+                    };
+                    out.push(Case {
+                        name: format!("multi{}{pn}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                        shape: format!("{}multi{pn}_{lname}", if raw { "raw " } else { "" }),
+                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                        wrap,
+                        runs,
+                    });
+                }
             }
         }
     }
     out
 }
+
+/// The code of the clause of `mone` in [`multi_cases`] before its first
+/// `resume`: none, a failure past the function, or a failure past the
+/// function through a call (on `d`). The failure unwinds `t`, but it copies
+/// no frame: the clause resumes only the handled body.
+const MULTI_PRE: [(&str, &str); 3] = [
+    ("", ""),
+    ("pfail", "fail(\"y\"); "),
+    ("pfailcall", "fail_if(d); "),
+];
 
 /// The `main` of a case that calls `case(c, d)` (`call`).
 fn main_of(c: &Case, call: &str) -> String {

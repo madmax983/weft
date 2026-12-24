@@ -34,13 +34,13 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   · exact .inl (cellVal_unw hcv hu)
   rotate_left
   · -- A task handle local (stage X3).
-    rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', -⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨-, t, rfl⟩
+    rcases hcv with ⟨h, -⟩ | ⟨-, b, rfl⟩ | ⟨k, hk', -⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨-, t, rfl⟩
     · exact .inl (noLinT_of_noLinD _ _ h)
     · exact .inl (by simp [NoLinT])
     · rw [tskOf_of_own hk'] at htk; cases htk
     · exact .inl (by simp [NoLinT])
     · exact .inr (.inr (.inr ⟨t, rfl, hinv.tsks.res l a t htk ha hv⟩))
-  rcases hcv with h | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
+  rcases hcv with ⟨h, -⟩ | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
   · exact .inl (noLinT_of_noLinD _ _ h)
   · exact .inl (by simp [NoLinT])
   · rw [hk] at hk'; cases hk'
@@ -86,7 +86,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hm0.waits⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
-  | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc⟩, hac, w, hw => by
+  | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc, _⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · obtain ⟨r, hr, -⟩ := hcd
       exact .inr (.inr (.inl ⟨k, r, rfl, hr⟩))
@@ -176,7 +176,7 @@ theorem chain_noScope {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyI
     rcases List.mem_cons.mp hw with rfl | hw
     · intro _ e; cases e
     · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
-  | .clause _ :: .code g :: ws, _, _, ⟨_, _, _, hc⟩, hac, w, hw => by
+  | .clause _ :: .code g :: ws, _, _, ⟨_, _, _, hc, _⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · intro _ e; cases e
     rcases List.mem_cons.mp hw with rfl | hw
@@ -485,7 +485,7 @@ theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hac : ∀ w ∈ s.frames, isUnwind w = false) (her : EndR r := by end_r) :
     ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
       OthersStep s (abortedState s r) := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨-, hnr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := hat
   exact abort_here hP haa hfr hB hb hnr hfo hc hd hnf hO hinv r
     (fun w hw => hac w (by rw [hfr]; exact List.mem_cons_of_mem _ hw))

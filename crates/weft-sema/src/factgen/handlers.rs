@@ -3776,6 +3776,40 @@ fn spare(
     );
 }
 
+/// Whether a node of the clause part `nodes` can resume a `multi`
+/// continuation of a handler other than the handler of the clause: a
+/// `multi` node (an operation, or a call, of an effect that goes past the
+/// function), or a perform of an operation of a local handler whose clause
+/// can resume more than once. A `resume` of the clause resumes only the
+/// handled body, so it is not counted. Such a resume copies frames outside
+/// the handled body of the clause, so it can copy a value that the handler
+/// of the clause spares.
+fn copies_more(
+    facts: &FnFacts,
+    part: &FnFacts,
+    nodes: &HashSet<NodeId>,
+    resumes: &HashSet<NodeId>,
+) -> bool {
+    let at = |x: &NodeId| nodes.contains(x) && !resumes.contains(x);
+    part.multi_at.iter().any(at)
+        || part.performs_at.iter().any(|(x, c)| {
+            at(x)
+                && (facts.clause_multi.contains(c) || part.clause_multi.contains(c))
+                && !part.performs_once_at.contains(&(*x, *c))
+                && !facts.performs_once_at.contains(&(*x, *c))
+        })
+}
+
+/// Whether a perform of effect `e` past the function can resume a `multi`
+/// continuation: the effect has a `multi` operation, or the program does
+/// not declare it.
+fn escape_copies(tys: &weft_ir::TyTable, e: &str) -> bool {
+    tys.effects()
+        .iter()
+        .find(|d| d.identity == e)
+        .is_none_or(|d| d.ops.iter().any(|o| o.multi))
+}
+
 /// The body of the local of variable key `k`.
 const fn key_body(k: &VarKey) -> BodyId {
     match k {
@@ -4094,7 +4128,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         all_preds.entry(b).or_default().push(a);
     }
     let mut clause_preds: HashMap<(BodyId, bool), Preds> = HashMap::new();
-    let quiet = quiet_reruns(p, &ix, facts, hx);
+    let (quiet, loud_aborts) = quiet_reruns(p, &ix, facts, hx);
     // The changes of the clauses for the variables of the `rc` groups of
     // the copies of the frames (plan stage R0z Z2, fix 1,
     // [`copy_group_vars`]): the part before the first `resume` at each run
@@ -4209,15 +4243,21 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // The body and the block of each node, made at the first run node that
     // needs it ([`slot_drops`]).
     let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
-    // The spares of the runs whose clause does not abort, and the nodes
-    // with a run whose clause can abort past the function (or with no
-    // clause part). A call node can run more than one clause: a spare
-    // holds only if no run at the node aborts (W0602).
+    // The spares of the runs with a local handler, the nodes with a run
+    // whose clause can abort past the function (or with no clause part),
+    // and the nodes with a run whose clause can resume a `multi`
+    // continuation of another handler (or with no clause part). A call node
+    // can run more than one clause: a spare holds only if no run at the
+    // node aborts (W0602) or copies more frames (W0503).
     let mut spare_runs: Vec<(NodeId, &[BodyId])> = Vec::new();
     let mut abort_at: HashSet<NodeId> = HashSet::new();
+    let mut copy_at: HashSet<NodeId> = HashSet::new();
+    let mut loud_posts: Vec<(NodeId, HandlerId)> = Vec::new();
+    let mut spare_post: Vec<(NodeId, BodyId)> = Vec::new();
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
             abort_at.insert(r.node);
+            copy_at.insert(r.node);
             continue;
         };
         let nodes = if r.post { post } else { pre };
@@ -4461,6 +4501,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .may_abort
             .iter()
             .any(|x| nodes.contains(x) && !resumes.contains(x));
+        if copies_more(facts, part, nodes, &resumes) {
+            copy_at.insert(r.node);
+        }
         // A call whose clause runs while a task of the call can run
         // (follow-up F19.5): the task node of the handler reads each place
         // that the code of the clause accesses, and the second task of the
@@ -4535,17 +4578,74 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         if abort {
             abort_at.insert(r.node);
         }
-        if let (Some(hs), false) = (&r.spares, abort) {
+        if let Some(hs) = &r.spares {
             spare_runs.push((r.node, hs));
         } else if r.post && !abort && quiet.contains(&r.handler) {
             if let Some(hb) = p.handlers.get(r.handler.index()).map(|d| d.handled) {
                 spare(p, facts, &cands, (r.node, &[hb]));
             }
+        } else if r.post && !abort && loud_aborts.contains_key(&r.handler) {
+            loud_posts.push((r.node, r.handler));
         }
+    }
+    // The `Post` nodes of the handlers whose handled body can abort past
+    // the function (`quiet_reruns`): if no node of the handled body (with
+    // the code of its clauses now) copies more than the handled body,
+    // the copy at `Post` does not reach a value outside the handled body.
+    for (n, h) in loud_posts {
+        let (Some(hb), Some(body)) = (
+            p.handlers.get(h.index()).map(|d| d.handled),
+            loud_aborts.get(&h),
+        ) else {
+            continue;
+        };
+        let own = hx.ids.get(&h).map(|x| x.1);
+        let mine = |x: &NodeId| {
+            facts
+                .performs_at
+                .iter()
+                .any(|&(y, c)| y == *x && Some(c) == own)
+        };
+        let copies = copy_at.contains(&n)
+            || copy_at.iter().any(|x| body.contains(x))
+            || facts.multi_at.iter().any(|x| body.contains(x) && !mine(x))
+            || facts
+                .escapes_at
+                .iter()
+                .any(|(x, e)| body.contains(x) && escape_copies(t.tys, e))
+            || facts.performs_at.iter().any(|&(x, c)| {
+                body.contains(&x)
+                    && Some(c) != own
+                    && facts.clause_multi.contains(&c)
+                    && !facts.performs_once_at.contains(&(x, c))
+            });
+        if !copies {
+            spare_post.push((n, hb));
+        }
+    }
+    let raw_free: Vec<(BodyId, VarId)> = cands
+        .iter()
+        .filter(|&&(_, v)| {
+            let f = facts.var(v).flags;
+            !f.linear || f.has_on_abort
+        })
+        .copied()
+        .collect();
+    for (n, hb) in spare_post {
+        spare(p, facts, &raw_free, (n, &[hb]));
     }
     for (n, hs) in spare_runs {
         if !abort_at.contains(&n) {
             spare(p, facts, &cands, (n, hs));
+        } else if !copy_at.contains(&n) {
+            // The clause can abort past the function, but it copies no
+            // frame outside the handled bodies `hs`: the copies of the
+            // node do not reach a value outside them (W0503). The abort
+            // unwinds the value, so a linear value with no `on abort` is
+            // not spared (W0602). The other values are spared: the abort
+            // finishes a linear value with its `on abort`, and W0602 does
+            // not apply to a value that is not linear.
+            spare(p, facts, &raw_free, (n, hs));
         }
     }
     // A use of a clause that ends the call with no resume, of a value that
@@ -4937,9 +5037,22 @@ fn timeout_unwind_nodes(
 /// value as an abort past the function; the facts have the summaries of the
 /// values. Before [`project`] no node has the code of a clause yet: a node
 /// that runs a clause of another handler counts as one that can abort.
-fn quiet_reruns(p: &Program, ix: &Index, facts: &FnFacts, hx: &Handlers) -> HashSet<HandlerId> {
+///
+/// The second set: the handlers whose handled body can abort, but whose
+/// nodes run no clause of another handler, with the nodes of the handled
+/// body. An abort at `Post` then unwinds the values outside the handled
+/// body, but a copy at `Post` copies only the handled body if no node of
+/// it copies more ([`copies_more`]): [`project`] spares there each value
+/// that W0602 does not read.
+fn quiet_reruns(
+    p: &Program,
+    ix: &Index,
+    facts: &FnFacts,
+    hx: &Handlers,
+) -> (HashSet<HandlerId>, HashMap<HandlerId, HashSet<NodeId>>) {
     let aborts: HashSet<NodeId> = facts.may_abort.iter().copied().collect();
     let mut out = HashSet::new();
+    let mut loud_aborts = HashMap::new();
     let mut seen = HashSet::new();
     for r in hx.runs.iter().filter(|r| r.post && r.spares.is_none()) {
         let h = r.handler;
@@ -4955,16 +5068,20 @@ fn quiet_reruns(p: &Program, ix: &Index, facts: &FnFacts, hx: &Handlers) -> Hash
             .filter(|&b| splice_root(p, b) != b)
             .collect();
         let nodes: HashSet<NodeId> = ix.nodes(&bodies).map(|(_, n)| *n).collect();
-        let loud = nodes.iter().any(|n| aborts.contains(n))
-            || hx
-                .runs
-                .iter()
-                .any(|x| x.handler != h && nodes.contains(&x.node));
-        if !loud {
+        let other = hx
+            .runs
+            .iter()
+            .any(|x| x.handler != h && nodes.contains(&x.node));
+        if other {
+            continue;
+        }
+        if nodes.iter().any(|n| aborts.contains(n)) {
+            loud_aborts.insert(h, nodes);
+        } else {
             out.insert(h);
         }
     }
-    out
+    (out, loud_aborts)
 }
 
 /// The nodes of the clauses `clauses` that call a function value of a
