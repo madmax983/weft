@@ -18274,6 +18274,49 @@ kill that is not a binding or the end of a version") and `places.wf`
 `main` ("a change of a place with no reference to it"). The test
 `proof_coverage.rs` reads only `tests/programs`, so it does not count them.
 
+### A direct perform of the `multi` operation of a mixed handler (track P, as built)
+
+The gap. A local handler with a `multi` operation and a `once` operation,
+whose clause of the `once` operation can stop an abort, and whose handled
+body performs the `multi` operation itself (not through a call). The clause
+of the `multi` operation resumes two times: each `resume` runs the rest of
+the handled body again. The facts give `may_abort` at the perform node,
+and spare the values of the site there (`spared_at`): the clause aborts
+only through its `resume` (`factgen::handlers`, `spare`). The glue gave
+the node `A` next to `Tok::Local(s, true)`, so a spared value of the site
+gave the reason "a value that a local handler spares". The 8 bodies of
+`clause_values.rs` (`multi*_direct`, `multi*_directafter`) and the plain
+`handle M {..} in { if mone() { print(1) } }` had no proof.
+
+The glue (`crates/weft-sema/src/factgen/eff_embed.rs`):
+
+- `resume_aborts_only`: node `n` is a `perform` (a `multi` node whose
+  copies go only to local sites, `local_multi`), and no node of the clause
+  of its operation (or of a body inside it) can abort but a `resume`. Then
+  each abort at `n` comes from a later run of the rest of the handled body.
+  The mirror checks that run statically: it is the code after the node,
+  with its own abort points, and the `multi` clause stub of the `handle`
+  can end it. The node gets `Local(s, true)` only, also for an abort path
+  that goes past the `handle`. A clause that can abort before its
+  `resume` keeps `A`.
+- The `Post` node of a mixed site gets `A` when the facts spare no value
+  of its frame there (`may_abort`): a later run of the rest can abort past
+  the `handle`. The validation asks for that abort point.
+- `Site::quiet`: a mixed handler whose `Landing` has no predecessor (its
+  clauses only resume) is a site with `near: None`, only if the handled
+  body itself performs through it, and only in the run of the glue with
+  `EFF_MIXED`. Else (a perform in a closure or a callee) the mirror stays
+  as before: program 189 keeps its rejections by the model.
+
+The verified code (`crates/weft-verified`, `proofs/effects`) does not
+change: the validation (`eff_refines`) and the check (`eff_check`) decide
+each new mirror.
+
+Tests: program 310 (`tests/programs/310_mixed_direct_perform.wf`, 24 of 26
+bodies proved; its two bad functions have W0602, and the model rejects
+them); the `direct` and `directafter` callees of `multi_cases` of
+`clause_values.rs` (0 holes, a gap of 0 bodies).
+
 ### The variables of the stores through a reference as built (track P)
 
 The inventory of the trusted base is in `docs/plan/trusted-base.md`. Its item T9 was the
@@ -18372,3 +18415,48 @@ Not changed: the checker is too strict at the same nodes. If the clause of
 the `once` operation resumes, the checker gives W0503 for a value that the
 body holds across the perform, but no run copies it. A precise rule needs the
 mode of the operation in the facts: a change of the spec, for Mark.
+
+### A clause of a `multi` operation that can fail before its `resume` (track P, as built)
+
+The problem. A local handler has a `multi` operation and a `once`
+operation. The clause of the `multi` operation can fail past the function
+before its first `resume` (`fn pick() { fail("y"); resume(true); resume(false) }`).
+The checker gave W0503 for a linear value `t` before the `handle`, at the
+perform of `pick`. The oracle runs these programs with no fault in each
+schedule: the clause resumes only the handled body, so a copy of the
+continuation copies only the frames of the handled body, not `t`. The same
+false positive was at a call node next to a clause of the `once` operation
+that fails. It is a precision problem, not a hole.
+
+The cause. `spared_at(V, P)` says that an abort and a copy at `P` do not
+reach `V`. `project` (`factgen/handlers.rs`) gave no spare at a run node
+whose clause can abort past the function, and at the `Post` node of a
+handler whose handled body can abort (`quiet_reruns`). That is correct for
+the abort (W0602), but not for the copy (W0503).
+
+The change (no change of `spec/weft.dl`). At a run node whose clause can
+abort, and at such a `Post` node, `project` now spares each value that W0602
+does not read (a value that is not linear, or that has `on abort`), if no
+node of the clause part (`copies_more`) or of the handled body can copy more
+frames: a `multi` node of an effect past the function, a perform of a
+`multi` operation of another local handler, or a call that runs a clause of
+another handler. A linear value with no `on abort` keeps no spare: W0602
+stays for it. The effects mirror (`eff_embed.rs`) accepts a spared value
+above the frame of a node that aborts past the function with no copy to
+`M`, and a capability of a site with no `multi` operation does not stop a
+local copy (`local_multi`). `eff_refines` validates the mirror as before.
+
+Tests: program 311 (`tests/programs/311_multi_clause_fails.wf`, 31 of 33
+bodies proved; `body_held` and `copies_far` have W0503, and the oracle finds
+a fault in each with `--unchecked`). The `multi_cases` of `clause_values.rs`
+have the clauses of `MULTI_PRE` (a failure, or a failure through a call,
+before the first `resume`): 138 programs, 0 holes, gap 0.
+
+Not changed. A linear value with no `on abort` still gets W0503 next to its
+W0602 at such a node. An abort to a local handler outside the `handle`
+still counts as an abort past the function for W0602 (`fails_local` with a
+value with no `on abort`). The case of `MULTI_PRE` with a `Raw` value and a
+handled body that performs only `mtwo` is left out of `clause_values.rs`:
+the checker accepts it and the run is clean, but the mirror takes the abort
+edge of the perform of `mtwo` for an abort past the function, so the body
+has no proof (also on `main`).
