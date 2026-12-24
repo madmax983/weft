@@ -7,11 +7,11 @@ for name, old, new in [
      '(∀ l, upOf cbb l = none) ∧\n        RetT env cbb ∧ plainL tys cbb cbb.ret = true\n\n/-- The rule',
      '(∀ l, upOf cbb l = none) ∧\n        True ∧ plainL tys cbb cbb.ret = true\n\n/-- The rule'),
     ('ProgCheck.lean',
-     'retTB_sound h.1.2, h.2⟩',
-     'trivial, h.2⟩'),
+     'noUp_of_all h.1.1.2,\n        retTB_sound h.1.2, h.2⟩',
+     'noUp_of_all h.1.1.2,\n        trivial, h.2⟩'),
     ('ProgCheck.lean',
-     '      RetT env cbb ∧ plainL',
-     '      True ∧ plainL'),
+     '(∀ l, upOf cbb l = none) ∧\n      RetT env cbb ∧ plainL',
+     '(∀ l, upOf cbb l = none) ∧\n      True ∧ plainL'),
 ]:
     p = root / name
     s = p.read_text()

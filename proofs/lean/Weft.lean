@@ -48,6 +48,9 @@ import Weft.Safety.OwnAgg
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return
+import Weft.Safety.Copy
+import Weft.Safety.DropTempl
+import Weft.Safety.CopyInv
 import Weft.Safety.UnwindVal
 import Weft.Safety.Unwind
 import Weft.Safety.UnwindLin
@@ -59,12 +62,16 @@ import Weft.Safety.Root
 import Weft.Safety.OnAbRet
 import Weft.Safety.LateFresh
 import Weft.Safety.PadFresh
+import Weft.Safety.ReturnT
 import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.EntryMove
 import Weft.Safety.Handle
 import Weft.Safety.Clause
 import Weft.Safety.Stack
+import Weft.Safety.MultiChain
+import Weft.Safety.ResumeMulti
+import Weft.Safety.ResumeNest
 import Weft.Safety.Switch
 import Weft.Safety.Perform
 import Weft.Safety.ScopeFail

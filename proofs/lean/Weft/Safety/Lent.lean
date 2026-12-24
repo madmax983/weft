@@ -29,6 +29,22 @@ theorem lendCell_cells {f : Frame} {l : LocalId} {a : Addr} (hl : l < f.cells.si
   simp only [lendCell]
   rw [cells_set _ _ _ _ hl]
 
+/-- A lent cell for a local that is not an environment local keeps `EnvOk`. -/
+theorem EnvOk.lend {bd : Body} {f : Frame} {l : LocalId} {a : Addr} (h : EnvOk bd f)
+    (hl : l < f.cells.size) (henv : isEnvL bd l = false) : EnvOk bd (lendCell f l a) := by
+  refine ⟨h.1, fun l' hl' => ?_, fun l' a' hu ha => ?_⟩
+  · obtain ⟨he, hna⟩ := h.2.1 l' hl'
+    refine ⟨he, fun a'' ha'' => ?_⟩
+    rw [lendCell_cells hl] at ha''
+    by_cases e : l = l'
+    · subst e; rw [henv] at he; cases he
+    · simp only [e, ↓reduceIte] at ha''; exact hna a'' ha''
+  · rw [lendCell_cells hl] at ha
+    show l' ∈ l :: f.lent
+    by_cases e : l = l'
+    · subst e; exact List.mem_cons_self ..
+    · simp only [e, ↓reduceIte] at ha; exact List.mem_cons_of_mem _ (h.2.2 l' a' hu ha)
+
 /-- A lent cell for an upvar local `l` with no cell keeps the frame invariant. The cell
 `a` is a cell of a frame below, with a value of the kind of `l`. The
 other locals with a value are not references, receivers or function locals (the frame is
@@ -51,20 +67,17 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hH := heap_withTop s (lendCell f l a)
   have hK := kept_withTop s (lendCell f l a)
   have hkd := kindOf_depth hk
-  refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.cells rfl rfl (fun l' a' ha' _ => ?_), ?_, ?_,
+  refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.lend hl henv, ?_, ?_,
     ?_, ?_, ?_, by rw [hH, hK]; exact hinv.ksz, by simp [lendCell, size_run, hinv.fsz],
-    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [hC] at ha'
-    by_cases he : l = l'
-    · subst he; exact .inr henv
-    · simp only [he, ↓reduceIte] at ha'; exact .inl ha'
+    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l' a' ha'
     rw [hC] at ha'
     rw [hH, hK]
     by_cases he : l = l'
     · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
       subst ha'
-      exact ⟨.inr (.inr (he ▸ plainL_of_kind hk)), v, hv, .inl (noLin_of_valOk' hvk hkd)⟩
+      exact ⟨.inr (.inr (he ▸ plainL_of_kind hk)), v, hv,
+        he ▸ cellVal_of (noLin_of_valOk' hvk hkd) (vrefOf_of_kind hk)⟩
     · simp only [he, ↓reduceIte] at ha'
       exact hinv.live l' a' ha'
   · intro l₁ l₂ b h₁ h₂
@@ -178,6 +191,17 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     · obtain ⟨hu', b, hb, hw⟩ := hinv.lent j hj
       have hne : l ≠ j := fun e => hnone b (e ▸ hb)
       exact ⟨hu', b, by rw [hC]; simp [hne, hb], by rw [tail_withTop']; exact hw⟩
+  · intro l' a' v' k' ha' hv' hk' hf'
+    rw [hC] at ha'
+    rw [hH] at hv'
+    by_cases he : l = l'
+    · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
+      subst ha' he
+      rw [hv] at hv'; cases hv'
+      rw [hk] at hk'; cases hk'
+      exact addrFree_of_flat hf' hvk
+    · simp only [he, ↓reduceIte] at ha'
+      exact hinv.flatv l' a' v' k' ha' hv' hk' hf'
 
 /-- The frame `f` with the lent cells `ps` (one `lendCell` for each pair, in order). -/
 def lendAll (f : Frame) (ps : List (LocalId × Addr)) : Frame :=

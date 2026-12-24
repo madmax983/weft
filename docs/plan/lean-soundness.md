@@ -3443,6 +3443,539 @@ fresh continuation), and `SleepF` keeps it in `PadS`. `PadFresh.lean`: `UnwTF0` 
 mark (`framesU_perm`). `UnwTF` is `UnwTF0 ∨ UnwTP`. Mutations `mvq` to `mvt`; `mvo`
 and `mvp` have new texts. Yield: 602 (223 with a call), 13 more.
 
+### 4.4t Design: `multi` continuations (stage MM, 2026-12-22)
+
+**Why now.** After U5g.7, the largest first reason in the Track M lane is
+`perform: multi op` (11 bodies). A trial that accepts a `perform` of a `multi`
+operation (no proof) moves the program fragment from 602 to 618 bodies. The other
+reasons are smaller or in the lanes of other threads (upvar locals, aborts through
+scopes, the clock of a simulation).
+
+**The machine.** A `perform` of a `multi` operation pushes a record with
+`multi := true`. A `resume` of a fresh `multi` continuation sets its state to
+`resumed`, but keeps its frames (the *template*), and pushes a copy
+(`copyFrames`): each cell that a template frame owns gets a new cell with a copy of
+its value; a lent cell is shared. A later `resume` copies the template again. When the
+clause ends (`deliver` through `.clause k`) or unwinds (`unwindFrame` of
+`.clause k`), the continuation is not fresh, so the machine calls `endCont` and
+`dropFrames` on the template: each code frame of it frees its own cells.
+
+**The proof problem.** Each proof after a clause entry uses `NoFresh`: no
+continuation is fresh and none holds frames (`contFrames s = []`). With a template,
+a continuation that is not fresh holds frames. The steps of the copy and of the
+clause must keep the cells of the template, and the template must again give a
+`Parked` frame and a chain at each later `resume`.
+
+**First cut.**
+
+- MM1. `NoFresh` allows templates. A record that is not fresh holds no frame, or it
+  is a `multi` record in state `resumed` whose frames satisfy `TemplOk`:
+  `.code f0 :: (Q ++ [.handle i c o])`, the code frames have no lent cell, own no
+  closure cell, hold flat values only (no buffer, no closure, no continuation), and
+  `Q` has only code frames. Their own cells are live cells of the heap, and no frame
+  of a stack (of any task) and no other template has one of them (`Others` and
+  `OthersKept` range over the own cells of the templates too). `ClauseDone` gets the
+  second case `TemplAt s k`. Each existing step lemma keeps this, because a step
+  writes only cells of the stack and new cells (`othersKept_of_footP`).
+- MM2. The drop of a template (`dropFrames` of flat code frames and a `handle`
+  mark): `run_dropFrames_templ`. Its cells are no cells of a stack, so the stack
+  invariant holds after it.
+- MM3. The `resume` of a `multi` continuation (`copyFrames` of a flat template,
+  `run_copyFrames_flat`: the copy has new cells with the same values, and
+  `remapVal` keeps a flat value). The copy is `Parked` on the clause frame, as for
+  a `once` continuation (`stack_resume`). The first `resume` comes from `FreshInv`;
+  a later one comes from `StackInv0` with `TemplAt s k` at the clause mark of the
+  top frame.
+- MM4. `ProgFrag.perform` accepts a `multi` operation when each body that can be in
+  its template is of the flat kind (a Bool check over the handled bodies and the
+  bodies that can perform the operation), mutations, yield, docs.
+
+**Refined design (2026-12-22, after MM1 part 1).**
+
+- The yield of the trial (+16) comes from 5 programs: `multi_choose.wf` (4),
+  `17_multi.wf` (2), `timeout_continuation.wf` (5, a template with a timeout mark),
+  `multi_closure_caps.wf` (3) and `multi_nested_drop.wf` (2). A first cut with flat
+  templates gets about 4 of them. The infrastructure is the same for all.
+- MM1 part 1 (done): `contFrames` has the frames of fresh records only.
+  `taskFrames` also has the frames of the other records (the templates), so
+  `Others` and `OthersKept` cover the template cells, and `BgKeep` keeps the
+  templates.
+- A template with a lent cell (a handled body with an upvar) breaks `Others`: the lent
+  cell is a cell of a live frame. A later step gives `taskFrames` only the own part of
+  a template frame.
+- `Settled r` replaces the facts of `NoFresh` for one record: not fresh, and no
+  frames (with `multi = false` or state `dropped`), or `multi` with a template of
+  the shape `.code f0 :: (Q ++ [.handle i c o])` (code frames in `Q`). `NoFresh`,
+  `ClauseDone` and the other records of `FreshInv` use `Settled`. These facts read
+  only the record, so `ContsSame` keeps them.
+- `TemplsOk s` is a separate invariant: each template has the facts of a parked
+  continuation (`Parked` of `f0`, the chain of `Q`, the static facts of the mark),
+  read in a state with the template as its frames. A step keeps it with
+  `OthersKept` and `BgKeep` (the cells of a template are cells of another task).
+- Bottom-up order: the machine lemmas first (`run_copyFrames` of a flat template,
+  `run_dropFrames` of a template), then the transport of `FrameInv` to a copy (new
+  cells with the same values and flags), then the change of the definitions.
+
+**Design of MM-d (2026-12-22, after MM-b and MM-c).** Three gaps came out of the first
+change of `NoFresh` to `Settled`:
+
+1. Which frame resumes a template. A `resume` reads the continuation local of the top
+   frame and copies the template of that record. The proof needs the frame to be the
+   clause frame of that record: the copy goes on it, and `MarkOk` of the copied mark
+   needs the handlers of the frame below. Today only `KontCell` at the entry block
+   (`LivePre`) ties the cell of the continuation local to the clause mark. The fix:
+   a static rule (a local of kind `kont` is the continuation local of its body, and no
+   statement names it, only the `resume` terminator), and `KontCell` for the whole
+   life of a clause frame whose mark has a template: a conjunct of `StackInv0` for the
+   top frame and a field of `Waits` for a clause frame that waits. The cell does not
+   change: no statement names it, and a frame that waits keeps its cells.
+2. `Others` with one task. The old one-task path (`quantumRound_safe` in `Run.lean`)
+   computes `Others` from "no template" (`others_one`). With templates, `Others` must
+   be carried: the separation of template cells from the stack comes from `FreshInv`
+   at the first `resume`, and `OthersStep` keeps it. `Sep` gets the same fact for
+   templates (`Sep.others`).
+3. The end of a clause with a template frees the template cells (`dropFrames`).
+   `OthersKept` (all cells of `taskFrames` keep their values) does not hold for that
+   step. The step gets its own outcome: the template leaves `templFrames`, and the
+   other frames of `taskFrames` keep their cells.
+
+The route for gap 1 (chosen after a look at the other routes). A fact on the heap
+(each cell that holds `.kont k` is the cell of the frame above `.clause k`) needs
+proofs at each store and at each change of the frame lists. A field of `FrameInv` needs
+proofs in each statement lemma. The chosen route needs neither:
+
+- `MultiProg env`: the program has a `multi` operation. All the new facts have this
+  guard, so a program with no `multi` operation keeps its proofs as they are. (Not
+  built: see "As built (MM-d1)".)
+- The static rule (`kontRuleB`, a field of `ProgFrag` under the guard): no operand and
+  no place names a local of kind `kont`, except the `resume` terminator, `Dead` and
+  `UnwindKont`. In a clause body, each block that can come to a `resume` (the resume
+  region) has only `Live` and `Dead` statements of other locals, and its terminator is
+  `Goto`, `SwitchInt` or `resume`. So a clause frame waits in its resume region only at
+  a `resume`, below a `handle` mark (a copy runs) or a `clause` mark (a clause of the
+  copied mark runs).
+- `KontIf bd s f k`: if frame `f` of body `bd` is in its resume region, the cell of its
+  continuation local holds `.kont k`.
+- `TopKont`: a conjunct of `StackInv0` and `FreshInv` for the top frame when it is above
+  `.clause k`. `Chain` gets `KontIf` in its `handle` and `clause` cases for the frame
+  below the mark when that frame is above `.clause k`. `chain_keep` keeps it (the cell
+  is a cell of a frame that waits, and `Keeps` keeps a `kont` value as it is).
+- A statement step in the region is `Live` or `Dead`: its run is known, and the cell
+  does not change. A `Goto` or a `SwitchInt` changes no cell. A return into a clause
+  frame in its region comes through a mark, so `Chain` gives `KontIf`.
+
+Then a `resume` of a template by the top frame `f` reads `.kont k` for the `.clause k`
+below `f`: the copy goes on the clause frame of the record.
+
+Order: the static rule and `KontCell` first (no yield, no change of behaviour), then
+`Others` with templates, then the `resume` of a template (copy, MM-b), then the end of
+a clause (drop, MM-c), then the checks.
+
+Not in the first cut: templates with upvar locals (lent cells), `Vec` buffers,
+closures, nested handler marks, clause marks and timeout marks
+(`multi_clause_caps.wf`, `multi_closure_caps.wf`, `multi_nested_drop.wf`,
+`timeout_continuation.wf`).
+
+#### As built (MM-d1)
+
+The route above changed in two places after yield trials.
+
+- No program guard. A guard "the program has a `multi` operation" needs a new
+  invariant (a `multi` record exists only in such a program) that no relation without
+  `env` can carry. The rule is a check of each body of the fragment instead
+  (`ProgFrag.kontR`, `kontRuleB` in `bodyProgB`). `KontIf` takes the rule of the body
+  of the frame.
+- The rule is only for the code after a first `resume`. Before it, the continuation
+  is fresh and `FreshInv` covers the frame. With the rule for the whole resume region,
+  the yield goes from 602 to 551 (each body that fails is a `once` clause that prints,
+  assigns or calls before its `resume`). With the rule only after a first `resume`, no
+  body fails, and a trial that also accepts `multi` operations gives 618.
+
+The rule (`KontRule`, `KontRule.lean`):
+
+- `resumeRegion bd` (R): the blocks from which a `resume` is reachable. It is closed: a
+  block with a successor in R is in R.
+- `afterRegion bd` (F): the blocks that are reachable from the next block of a
+  `resume`. It is closed under the successors, and the next block of each `resume` is
+  in F.
+- A block in R and in F is not a cleanup block, has only `Live` and `Dead` statements of
+  other locals, and ends with `Goto` or `resume`.
+- A `resume` reads the continuation local and does not move it. No terminator that
+  waits (`waitDest`: call, `perform`, `handle`, `resume`, `Scope`) writes the
+  continuation local.
+
+The facts:
+
+- `KontIf env s f k`: if the body of `f` keeps the rule and `f` is in R, then `f` is in
+  F and the cell of its continuation local holds `.kont k`.
+- `TopKont env s f ws`: `KontIf` for the `.clause k` right below `f`. It is the last
+  conjunct of `StackInv0` (no fresh record there, so the frame is after its first
+  `resume`).
+- `Waits.kont` and `Parked.kont`: `TopKont` for `waitTop g`, the frame at the block
+  where it goes on (`pendNext`), not at its own block. After its first `resume`, a
+  clause frame waits at a block that can be out of F.
+- `SleepInv0` has the static fact "out of R" for a frame that sleeps.
+- `notRegion_of_term`: a frame with `TopKont` at a block whose terminator is not a jump
+  or a `resume` is not in R. The producers of `Waits` (call, `handle`, `Scope`,
+  `with_timeout`, `sim.run`) and of `Parked` (`perform`) get `TopKont` for the next
+  block from it (`topKont_term`).
+
+#### Design of MM-e (2026-12-23): where the facts of a template live
+
+The first try put the facts of a template into the clause case of `Chain`. Then
+`chain_keep` must keep the cells of the template, but its callers give `Keeps` only for
+the cells of the frames of the chain. About 50 callers would need a new argument. Also
+a `resume` of a `multi` record copies the template even at the first `resume`, so the
+fresh path changes too.
+
+The design splits the facts in three parts:
+
+- `Settled r` (record only, no heap): not fresh, and no frames, or a `multi` record
+  that is dropped or holds a template. `ContsSame` keeps it.
+- `ClauseOk env tys B ann s k h` replaces `ClauseDone s k` in the clause case of
+  `Chain` (with `h` the handlers of the frame below the mark). The record is settled.
+  If it holds a template, the template has the shape `.code f0 :: (Q ++ [.handle i c
+  o])` with code frames in `Q`, `o = h`, and the static facts that link the frames:
+  the position of each frame (a `perform` for `f0`, a call for each frame of `Q`), the
+  body that each frame waits for, the handlers of each frame, and the static part of
+  `MarkOk`. These facts read no cell, so `ContsSame` keeps them.
+- `TemplsOk env tys B ann s` (a global invariant, like the invariants of the other
+  tasks): each code frame of `templFrames s` is flat (no lent cell, no view, no owned
+  closure cell), and each local with a value at its position has a cell with a flat
+  value of its kind. `OthersKept` and `BgKeep` (the templates stay the same) keep it.
+  It is a field of `SchedN` and `SchedN0`, and the step lemmas that change a record
+  (`perform`, `resume`, the end of a clause) give it back.
+
+Steps:
+
+1. MM-e1: `Settled`, `ClauseOk` and `TemplsOk`. First `TemplsOk` says only that no
+   record is `multi` (the fragment has no `multi` operation yet). The plumbing is the
+   same as for the full fact.
+2. MM-e2: the cells of a template are apart from the other tasks and the other templates
+   (`Sep`), and the one-task path carries `Others`.
+3. MM-e3: the `resume` of a `multi` record. The copy (`run_copyFrames_flat`) has new
+   cells with the values of the template, so `FrameInv` of each copy frame comes from
+   `TemplsOk` (later `resume`) or from `Parked` and the chain of `FreshInv` (first
+   `resume`). The chain of the copy comes from `ClauseOk` and `chain_ins`.
+4. MM-e4: the end of a clause with a template (`run_dropFrames_flat`). The template
+   leaves `templFrames`, and the other cells keep their values.
+5. MM-f: `ProgFrag.perform` accepts a `multi` operation with a flat template.
+
+#### Status of MM (2026-12-23)
+
+Done: MM-e1 (`Settled`, `TemplDrop`, `TemplsOk` carried by the step lemmas and the
+scheduler) and MM-e2 (`TemplRec`: the copy shape, the copied cells are all different,
+and the cells that a drop can free hold values with no address; `TemplsOk.keep` with
+`OthersKept`, `addrFree_of_flat`). `CopyInv.lean` has `FrameInv.copy`: the frame
+invariant of a frame of a flat body (`FlatBody`) goes to its copy (`cp_cell`,
+`cp_inj`).
+
+Two gaps stop MM-e3. Each is a large step:
+
+1. The values of the cells of a captured frame. `run_copyFrames_flat` and
+   `run_dropFrames_flat` need values with no address (`AddrFree`). `FrameInv` gives
+   the shape of a value only for a local with a value (`init`). For the other cells it
+   gives `CellVal`, which permits a reference. So `FrameInv` needs a new field: each
+   cell of a local of a flat shape holds a value with no address (`.moved` holes are
+   permitted). Each store lemma must then prove it. The field `tsks` was such a change
+   (15 files).
+2. The bodies of the captured frames. The fragment must know that each body in a
+   template is flat. The chain gives this with no new invariant: the frame above a
+   `multi` mark is the handled body of the mark (`MarkOk`), and each frame above a
+   frame of the chain is a callee or a handled body of the frame below (`WTerm`). A
+   static check closes the flat bodies under these edges.
+
+Then the first `resume` needs a copy of the proof of the `once` case (about 500 lines)
+with the copied frames, and a later `resume` needs the `Parked` facts of the template
+in `TemplsOk`. The estimate is two weeks for 4 bodies (flat templates) to 16 bodies.
+A new survey found no cheaper stage (the open buckets are as hard, or other threads
+work on them), so MM goes on.
+
+Gap 1 is closed: `FrameInv.flatv` says that each cell of a local of a flat shape holds
+a value with no address (`FlatV`). `flatv_storeCell` and `flatv_keep` give it after a
+store and after a step that keeps the cells. The change touched 16 files.
+
+#### As built (MM-e4, the end of a clause with a template, 2026-12-23)
+
+The end of a clause drops the record and its template in two paths, and both are
+general now:
+
+- The unwind of the clause mark (`unw_stepA`, `run_unwindFrame_clauseT`).
+- The `Return` of the clause frame through the mark (`ReturnT.lean`:
+  `deliver_clauseT`, `return_dropT`, `stack_returnT`). `stack_step_eq` takes this path
+  for `AtClauseRet`. The proof is a copy of `stack_return` with the state `T` after the
+  drop. `T` has the heap of the state after the pop, but the cells of the template can
+  be free.
+
+The relaxed contracts: `OthersKept` and `RestKeep` keep only the frames of the other
+tasks and the templates that stay. `ContsSameD` allows a record that becomes dropped
+with no frames. `BgKeepS` allows the templates to become a sublist. `ClauseDone` only
+says that the record is not fresh. `TemplFacts` gives the facts that a drop needs: the
+copy shape, the values with no address, and the templates have no cell in common with
+each other and with the other tasks.
+
+#### Design of MM-e4b (the `resume` of a `multi` record)
+
+1. `TemplO s k h` in the clause case of `Chain`: if record `k` holds a template, it is
+   `.code f0 :: (Q ++ [.handle i c h])`, with `h` the handlers of the frame above the
+   mark. It reads only the record, so `ContsSameD` keeps it. A later `resume` needs it
+   for `MarkOk` of the copied mark.
+2. A fourth part of `TemplsOk`: each template has the facts of the parked frames
+   (`Parked` for `f0` and the chain of `Q` up to the mark) in a virtual state whose
+   frames are the template. `OthersKept`, `BgKeep` and `OwnInv` keep it.
+3. `stack_resume_multi`: the first `resume` of a fresh `multi` record. It takes the
+   facts of the parked frames and of the clause frame, not all of `FreshInv`. The copy
+   gets `FrameInv` from `FrameInv.copy` and its chain from `chain_ins`.
+4. A later `resume`: the run is the same as the run from the state where the record is
+   fresh again, so it uses step 3 with the facts of step 2.
+5. Remove the first-cut `templFrames s = []` from `TemplDrop`.
+
+As built (step 3f, the guard for a `resume` of the wrong record). After a template
+exists, a `resume` of a fresh clause frame must read its own record `k`: the record of
+another `.kont` value can be a template, and a `resume` of it copies the template on top
+of the wrong frame. So the cell of the continuation local must hold `k` until the
+`resume`. The guard is in `PreRes`: in a program with a `multi` operation (`HasMulti`),
+each block of `P` is `KStrict` (its statements are `Live` or `Dead` of other locals, and
+it ends with the `resume` or with a call with constant arguments and another result
+local). `FreshInv` gets the conjunct `HasMulti env → RetT env bd ∨ KontCell bd s f k`
+(`fresh_strict_kont` for a statement, `fresh_ret` for a jump or a root `perform`), and
+`SleepF` carries `KontFresh` and the result local across a `sleep`
+(`call_wait_tail` now says that only the cell of the result local changes). A first try
+(a per-program rule: a clause resumes at its entry or never) lost 15 proved bodies in
+`timeout_continuation.wf` (clauses that sleep before the `resume`); this guard loses none.
+Mutations `mmk1`, `mmk2`.
+
+#### As built (MM-e4b, steps 3 to 5, 2026-12-23)
+
+- `KontTop` (the first part of `TopKont`): a frame of a body with a continuation local
+  runs with its `.clause` frame on top. `FlatOk` says that a body of the flat set has no
+  continuation local, so a copied frame keeps `KontTop`.
+- `TemplFor` in the clause case of `Chain`: the template is the frames of a `perform`
+  and a `handle` mark with the outer handlers, the record belongs to a clause of the
+  mark, and the clause body resumes with values of the kind of the parked frame
+  (`ResumeAll`).
+- A later `resume` (`stack_reresume` in `ResumeMulti.lean`): the copy of the template
+  runs as the first `resume` of a fresh record (`run_resume_again`, `copy_runs`,
+  `copy_resume`, `ChainT.markOk`).
+- The first `resume` of a fresh `multi` record (`stack_resume_multi`): the template
+  stays, its copy goes on top of the clause frame, and `TemplsOk` gets the template.
+  `FreshInv` has the conjunct `r.multi = false ∨ FreshMulti ..` (`FreshMulti`: a program
+  with a `multi` operation, a flat template, `ResumeAll`, and code frames between the
+  top frame and the mark). `stack_step` takes this path before `stack_step_eq`.
+- The `deliver` of a value to a parked frame (`deliver_parked`, `DelivOut`).
+
+No producer makes a fresh `multi` record yet: `ProgFrag.perform` still says
+`od.multi = false`. Mutations `mmt1` to `mmt3`.
+
+#### Yield trials of the `multi` perform rule (MM-f, 2026-12-23)
+
+A trial accepts a `multi` `perform` when the flat set holds the handled body of each
+handler of the effect, and each clause of the operation resumes with values of the kind
+of the result (`ResumeAll`). It gives 0 bodies: the handled bodies of the corpus are
+not flat. Most push to a `Vec` of the site through an upvar local (`out.push(pick())` in
+`multi_choose.wf` and `17_multi.wf`), or they capture closures (`multi_closure_caps.wf`)
+or have a timeout mark (`timeout_continuation.wf`). A second trial checks only the
+handlers whose handled body can reach the `perform` (calls, `handle`, `scope`; a call of
+`with_timeout` or `sim.run` can reach each body). It gives 2 bodies.
+
+So the yield of MM needs templates with lent cells: a copy of a frame of a handled body
+shares the upvar cells of the site with the template. The template is parked, so it does
+not use the lent cells while the copy runs. This changes `FlatTempl` (views), `TParked`
+and `Others` over the templates. The estimate is several days for about 9 bodies.
+
+
+#### Design of MM-g (templates with lent cells, 2026-12-23)
+
+A trial on top of the upvars stage (PR #369) lets the flat set have upvar locals and
+receiver locals: 607 to 613 bodies (`multi_choose.wf`, `17_multi.wf`). The handled body
+`out.push(pick())` has the upvar local `out` (a lent cell of the site frame) and a
+receiver local that refers to it. The steps:
+
+1. Copy and drop (G1). A cell of the template can hold a reference to a cell that the
+   template does not own (`CopyVal`). `remapVal` keeps it, `ownedCells` adds no cell,
+   and `dropVal` does nothing.
+2. The flat set (G2). A local of a body of the set is flat, an upvar local, or a
+   receiver whose targets are upvar locals. The cells of the template that count for
+   `Others` and `TemplFacts` are its own cells (`ownedOf`), not its lent cells: the lent
+   cells are cells of the site frame.
+3. The copy (G3). The clause case of `Chain` says that each lent cell of the template
+   is a cell of the site frame `g` below the clause mark. The site frame is in the stack
+   while the clause frame runs, so a copy gets `LentOk`, and the values of its lent
+   cells and its receivers come from the facts of `g` (`lend_site`).
+
+#### As built (MM-g2a and MM-f, 2026-12-23)
+
+MM-g2a. Two lists of frames describe the templates. `templRs s` holds the frames of each
+record that is not fresh, with their lent cells. `templFrames s` holds the same frames
+after `stripF`, which removes the lent cells (`cellOf_stripF`: the cells of a stripped
+frame are its own cells). `templFrames` is the footprint of the templates in
+`taskFrames`, so `Others` and `OthersKept` see only own cells of a template. The facts
+that a copy or a drop reads are on the real frames: `TemplRec` (in `TemplFacts` and
+`TemplsOk`), `TemplsP`, `TemplBack`, `TemplEq` and `TemplSub` use `templR` and
+`templRs`. `CopyShape` says that each lent cell of a code frame is the cell of a foreign
+local. So a cell that a copy copies or that a drop can free is an own cell
+(`copyOwn_own`, `mem_dropCells_own`), and the keep lemmas need only own cells
+(`ownedOf_keep`, `TemplRec.keep`). `ParkedF` and `WaitsF` still have `lent = []`, so
+each template had no lent cell yet (MM-g2b removes this limit).
+
+MM-f. `ProgFrag.perform` has a case for a `multi` operation of an effect that is not a
+standard effect. It needs `MultiOk`: each handler with a clause body of the operation
+(`MultiClause`) has a handled body of a flat set and clause bodies with no upvar local,
+and each `resume` of such a clause body gives a value of the kind of the result
+(`ResumeAll`). The `perform` makes a fresh record with the `multi` flag
+(`performState`, `run_perform` with the flag `m`). `stack_perform` gives `FreshMulti`
+for it: `chain_flat` gives the flat frames up to the mark, and the clauses of the mark
+have no binds (`siteBinds_noUp`). The check is `multiOkB` (`multiOkB_sound`) in
+`performUserB`. Yield: 607, the same as before. The `multi` handled bodies of the corpus
+have an upvar `Vec` local and a receiver local, so MM-g2b and MM-g3 are next.
+
+#### As built (MM-g2b and MM-g3, templates with lent cells, 2026-12-23)
+
+A handled body of a flat set can have upvar locals (foreign locals that are lent cells of
+the site frame), receiver locals and calls of native functions that push no frame.
+
+- The receiver invariant: `CellVal` of a receiver local that is not live is `.moved` or
+  a reference (`cellVal_of`, `cellVal_moved`, `cellVal_ref`). So an own receiver cell of a
+  template holds a value that `cpV` can copy (`RefOrFree`).
+- `FlatOk` has the local cases above and `WaitsAt`: where a frame of the body waits at a
+  `perform` or a call, each foreign local has a value and no receiver local has one
+  (`WaitI`). `flatOkB` checks it.
+- `UpLent` is the third part of `EnvOk`: a cell of an upvar local is a lent cell. So a
+  foreign cell of a template frame is lent (`TFr.foreignLent`), and not a cell that the
+  copy copies (`TParked.notOwned`).
+- `FrameF` has the own-cell parts of the frame invariant (with guards for foreign
+  locals), and `LentCell` has the facts of one lent cell. `FrameF.copy` gives the whole
+  frame invariant of a copy: own cells hold the old values through `cpV`, and lent cells
+  keep their address (`cpA_not`).
+- The facts of the lent cells of a template are in the clause case of `Chain`
+  (`LentV`): each lent cell has `LentCell` and is a cell of a frame below the clause
+  mark. `chain_keep` keeps them through `ClauseDone` (`LentV.keepC`).
+- Only the frame right above the `handle` mark can have lent cells: each other frame of
+  a template runs the callee of a call, which is not a handled body (`waits_notHB`,
+  `notHB_foreign`, `chain_lentG`). The first `resume` makes `LentV` from the frame
+  invariants of the parked frames (`Parked.lentCell`, `Waits.lentCell`).
+- Two frames of a template have `DisjO`: no own cell of one is a cell of the other
+  (`pairwise_disjO`). A lent cell can be a cell of two frames.
+- `TemplFrom` lets a template frame have only cells of a frame of a fresh continuation
+  (the frame after `stripF`).
+
+Yield: 613 (multi_choose and 17_multi). New mutations: mga1 to mga4. Lean: 597 theorems.
+
+### 4.4u Design: a fresh clause that performs (stage N, 2026-12-23)
+
+**Yield trial.** A trial that accepts each clause of `ClauseOk` gives 631 programs (was
+613), in 5 programs: `perform_local.wf` (5), `nested_handle.wf` (3), `clause_abort.wf`
+(3, an abort of the task while the continuation is fresh: U5g.6b and U5g.6c),
+`interrupt_clause_value.wf` (4) and `interrupt_wait_clause_value.wf` (3, a clause that
+sleeps and then returns a linear value). Stage N takes the first two (8 bodies). They
+have a clause that performs an operation of an outer handler before its `resume`. The
+same structure is in `multi_nested_drop.wf` (9 bodies, later, with `multi`).
+
+**The run.** The top frame `f` is the frame of a clause with a fresh continuation `k`:
+`code f :: clause k :: code g :: fs`. It performs an operation of a handler `H'` whose
+mark is in `fs`. The new record `k'` holds `code f :: clause k :: code g :: ...` up to
+the mark of `H'`, and the clause of `H'` runs above `clause k'`. Now two records are
+fresh, and the clause mark of `k` is in the frames of `k'`. When the clause of `H'`
+resumes `k'`, `f` is on top again, at the block after the `perform`, and `k` is the
+fresh record of the top clause again.
+
+**Static rule.** A block of the pre region of a clause (`PreRes`) can end with a
+`perform` of an operation of an effect that is not a standard effect (`NestFwd`): the
+next block comes after the block and is in the region, the operation is not `multi`, and
+each clause body of the operation in each handler of the effect (`NestOp`) has a
+`resume` that is not in a cleanup block (so it is not `RetT`), calls no `sleep`
+(`NoSleepT`), and has only `RegionStmt` statements in its resume region. `NestOp` does
+not name `PreRes`, so the definitions are not circular: `ProgFrag.perform` gives
+`ResumeR` of these bodies, and their own `perform` blocks have `NestFwd` again. In a
+program with a `multi` operation, a block of the pre region is `KStrict`, which has no
+`perform`, so stage N is only for programs with no `multi` operation.
+
+So while a record is nested (its clause mark is in the frames of another fresh record),
+the top clause resumes, does not sleep, abort or return through a fresh mark, and keeps
+its continuation local (`KontCell`): its statements before the `resume` do not name the
+local, and no wait writes it (`KontRule.dest`). With no nested record, a `resume` of
+another fresh continuation can not occur, because each other record is `Settled`.
+
+**Invariant.**
+- `Parked.kont` gets the case of a fresh mark: `TopKont`, or the frames below start with
+  `.clause j` and `j` is fresh (`FreshK`). So `Parked` fits the clause frame `f` of `k`
+  that waits at its `perform`. With `NoFresh`, the new case does not occur
+  (`NoFresh.topKont`).
+- `Chain` does not change. `FreshInv` and `NestW` hold `ChainF` for the frames below a
+  parked frame: `Chain`, or the frames start with a fresh mark `clause j :: code g :: _`
+  with the facts of the clause case of `Chain` and `FreshK` in place of `ClauseDone`.
+  So a stack of another task (`StackInv0`) and its keep lemmas do not change.
+- `FreshInv` gets the nested frames `N` and the facts `NestW n s r.frames N ids`.
+  `contFrames s = N ++ r.frames` (a nested record has a smaller index). `NestW` is by
+  recursion on the depth `n`: `N = []` and `ids = []`, or
+  `r.frames = code f1 :: clause j :: Q1`, `j` is fresh with frames
+  `code f0 :: Q0 ++ [handle i c o]`, `N = N' ++ r_j.frames`, `ids = j :: ids'`,
+  `NestW n' s r_j.frames N' ids'`, and the facts that `FreshInv` has for `j` and that
+  do not read the top of the stack (the pre facts at the next block of `f1`, `Disj`,
+  `Parked` of `f0` and the `ChainF` of its frames, the clause of `c` with the body of
+  `f1`, `Q0.head? ≠ some (.clause j)`, and if `N' ≠ []`: `KontCell` of `f1`,
+  `NestBody`, and the block of `f1` in the pre region).
+- A record that is not `k` and not in `ids` is `Settled`. `Q.head? ≠ some (.clause k)`
+  (a new record has a new index, and the head mark of a chain names a record:
+  `chain_clause_rec`). So the fresh case of `ChainF` and of `Parked.kont` names a record
+  of `ids`.
+- `N ≠ []` gives `KontCell` of the top frame, `NestBody` of its body, and its block in
+  the syntactic pre region (`preRegion`). `NestBody` says that the statements of these
+  blocks are `RegionStmt` and that the next blocks of each block that does not
+  `resume` are in the region. So a statement keeps `KontCell` (`fresh_nest_kont`), and
+  a step of the top frame keeps the cells of `contFrames`, so it keeps `NestW`
+  (`NestW.keep`, induction on `n`; `NestW.lt` gives the heap bound).
+- As built in N2, `FreshInv` had a last conjunct `N = []` (interim). `FreshInv.toO`
+  gives the form before stage N (`FreshInvO`), and `FreshInvO.toN` gives `FreshInv`
+  back. The users that do not keep the state use them. `stack_fresh_stmt` is general
+  in `N`. N3 removed the interim conjunct.
+
+**Steps.**
+1. N1: the static rule (`NestOk`, `nestOkB`) and the yield trial with it.
+2. N2: `Parked` with a fresh mark, `ChainF`, `NestW`, `FreshInv` with `N`. All users
+   of `FreshInv` take `N` (most through `FreshInvO`, with `N = []`).
+3. N3: `stack_fresh_perform`: a `perform` from a fresh clause gives `FreshInv` of the
+   new record with `N = r_k.frames ++ N_k`.
+4. N4: the `resume` of a record whose frames have a fresh clause mark gives `FreshInv`
+   of that mark (`stack_resume` gets this case).
+5. N5: checks, mutations, yield (target 621), docs.
+
+### As built (stage N, steps N3 to N5)
+
+- **Static rule.** `NestTerm` is the terminator of a block of the pre region of a
+  `NestBody` body that does not `resume`: `Goto`, `Return`, or a `perform` of an effect
+  that is not a standard effect. The arguments of the `perform` do not move the
+  continuation local, and its result does not go to the continuation local (`nestTermB`
+  checks both). `NestFwd` also needs `¬ HasMulti env` and `NoTmFn env` (no function of
+  the program is `with_timeout`, `noTmFnB`). The two yield programs have no timeout.
+- **`FreshInv`.** The ids of the nested records are smaller than `k` (`∀ j ∈ ids,
+  j < k`), and `N ≠ []` gives `¬ HasMulti env` and `NoTmFn env` too. `NestW` stores
+  `∀ x ∈ ids', x < j`, `f1.block < pendNext f1` (so the value of the `resume` keeps
+  `flow`, `deliver_dropN`), and a head fact: if `Q0` starts with `clause x`, then `x` is
+  in `ids'` or its record is not fresh (`chain_clause_nf`). The interim `N = []` is gone.
+- **N3, `stack_fresh_perform` (Perform).** The `perform` of the top clause frame `f`
+  makes the new record `k'` with the frames of `f` up to the mark of the handler. The
+  new `FreshInv` has `N' = contFrames s`, `ids' = k :: ids` and the second case of
+  `NestW`. The arguments keep `KontCell` (`opsKindM_keepCell`), and `pairwise_disj_move`
+  gives `Disj` with `f` in its new place.
+- **N4, `stack_resume_nest` (new file `ResumeNest.lean`).** With `Nested s`, `N ≠ []`,
+  so `NestW` is in its second case: the parked frame `f0` of `k` is the clause frame of
+  `j`, `Q = clause j :: code gj :: Qv`, and `ChainF` of `Q` is in its fresh case. The
+  continuation local holds `k` (`KontCell`), so the `resume` is of `k`. After it,
+  `contFrames = N` (`contFrames_resume_nest`: the records after `k` are settled), and
+  the frame `f1` of the clause of `k` and its mark go below the mark `handle i c o` of
+  `Qv`: `chain_ins`, `chainF_ins`, `parked_mono` and `NestW.ins` put them in the chains
+  and lists of each level. `NestW.keepOn` keeps `NestW` with `ContsGrowOn s s' ids`:
+  the `resume` changes record `k`, so only the records of `ids` and the records that are
+  not fresh stay the same (the head fact of `NestW` gives that a fresh head mark is in
+  `ids`). The value goes to `f0`, which is the new top frame of the clause of `j`, at its
+  next block in the pre region (`NestBody`). The new `FreshInv` is for `j`, with
+  `N'`, `ids'` and the depth `n - 1`. No timeout fires after the value: with `NoTmFn`, a
+  chain has no timeout mark before its first unwinding (`chain_noTm`).
+- **Mutations.** `mn1` (`NestTerm` result in the continuation local), `mn2` (`NoTmFn`),
+  `mn3` (`NestW` head fact), `mn4` (`NestW` ids smaller than `j`), `mn5` (`nestTermB`
+  result check).
+
 **Design of stage X (2026-12-22): an abort through scopes, spawns and `sim.run`.** This is
 the rest of U4 and U6. `Abortable` now forbids a `Scope` terminator, a `Spawn` and a call
 of `sim.run`. So one scope in a program takes away each `Fail`, each `with_timeout` and

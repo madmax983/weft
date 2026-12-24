@@ -60,7 +60,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
-    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl)⟩
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -171,6 +171,10 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     simpa [Ne.symm ne] using hx
   · have ne : x ≠ l := fun e' => by subst e'; rw [tskOf_of_vec he] at hkx; cases hkx
     exact keeps_of_eq (hcell x a ha ne)
+  · intro x a v k hx hv hk hf
+    by_cases ne : x = l
+    · subst ne; rw [kindOf_of_vec he] at hk; cases hk
+    · rw [hcell x a hx ne] at hv; exact h.flatv x a v k hx hv hk hf
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
@@ -404,7 +408,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_vref hrv))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      (by rw [hvb0]; intro _ e; cases e) (.inl (tskOf_of_vref hrv)), h.lent⟩
+      (by rw [hvb0]; intro _ e; cases e) (.inl (tskOf_of_vref hrv)), h.lent,
+    flatv_storeCell h ha hasz fun k' hk' _ => by rw [kindOf_of_vref hrv] at hk'; cases hk'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -412,7 +417,7 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     by_cases he : a = a'
     · subst he
       subst hvb0
-      exact ⟨.ref ⟨b0, ps0⟩, by simp, .inl (noLin_ref _)⟩
+      exact ⟨.ref ⟨b0, ps0⟩, by simp, cellVal_ref _⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
     have hne : r ≠ l' := by

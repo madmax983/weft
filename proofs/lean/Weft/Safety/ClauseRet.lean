@@ -145,16 +145,51 @@ theorem dropConts_get (c : Array ContRec) (k : Nat) (r : ContRec) (j : Nat) :
   · subst e; by_cases h : k < c.size <;> simp [h]
   · simp [e]
 
+/-- The drop of the fresh continuation `k` keeps the templates and the frames of the
+other tasks. -/
+theorem map_templFr_dropConts {c : Array ContRec} {k : Nat} {r : ContRec}
+    (hr : c[k]? = some r) (hst : r.st = .fresh) :
+    (dropConts c k r).toList.map templFr = c.toList.map templFr := by
+  unfold dropConts
+  rw [map_templFr_set _ _ _ fun x hx => ?_, map_templFr_set _ _ _ fun x hx => ?_]
+  · rw [hr] at hx; cases hx; unfold templFr; rw [hst]
+  · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+      (lt_of_getElem? hr)] at hx
+    cases hx; unfold templFr; rw [hst]; rfl
+
+theorem map_templR_dropConts {c : Array ContRec} {k : Nat} {r : ContRec}
+    (hr : c[k]? = some r) (hst : r.st = .fresh) :
+    (dropConts c k r).toList.map templR = c.toList.map templR := by
+  unfold dropConts
+  rw [map_templR_set _ _ _ fun x hx => ?_, map_templR_set _ _ _ fun x hx => ?_]
+  · rw [hr] at hx; cases hx; unfold templR; rw [hst]
+  · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+      (lt_of_getElem? hr)] at hx
+    cases hx; unfold templR; rw [hst]
+
+theorem templFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : templFrames s' = templFrames s :=
+  templFrames_eq_of_map (by rw [hc]; exact map_templFr_dropConts hr hst)
+
+theorem templEq_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : TemplEq s s' :=
+  templEq_of_map (by rw [hc]; exact map_templR_dropConts hr hst)
+
+theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) (ht : s'.tasks = s.tasks)
+    (hcur : s'.cur = s.cur) : taskFrames s' = taskFrames s :=
+  taskFrames_eq_of_map ht hcur (by rw [hc]; exact map_templFr_dropConts hr hst)
+
 /-- After the drop of the fresh continuation `k`, no continuation is fresh or holds
 frames. -/
-theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec} (hm : r.multi = false)
+theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec}
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      r'.st ≠ .fresh ∧ r'.frames = [] ∧ r'.multi = false)
+      Settled r')
     (hc : s'.conts = dropConts s.conts k r) : NoFresh s' := by
   intro j r' hj
   rw [hc, dropConts_get] at hj
   split at hj
-  · cases hj; exact ⟨by simp, rfl, hm⟩
+  · cases hj; exact settled_dropped rfl rfl
   · rename_i hn
     by_cases e : j = k
     · subst e
@@ -175,7 +210,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, -⟩ := hs
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, -⟩ := hs.toO_ret hR
   subst hws
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -205,9 +240,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       plainL tys bd bd.ret = true := by
     rcases hra with ⟨P, hPb, hPre⟩ | ⟨-, hab⟩
     · exfalso
-      rcases hPre f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+      rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
         ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ |
-          ⟨_, _, _, _, _, _, _, _, hk', -⟩⟩
+          ⟨_, _, _, _, _, _, _, _, hk', -⟩ | ⟨_, _, _, _, _, _, hk', -⟩⟩
       · rw [hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
       all_goals (rw [hkR] at hk'; cases hk')
     · exact hab
@@ -228,7 +263,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by simp)
   -- The frame that waits at the `handle`.
   have hwg0 := hwg
-  obtain ⟨hvg, hBg, hwog, -, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, htkg, -, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hwg0
   rw [he] at hb; cases hb
   have hpr := hpr0
@@ -265,7 +300,9 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- continuations.
   let W := r.frames ++ .code g :: fs
   let S1 : State := { storeCell s a .moved with conts := dropConts s.conts k r }
-  have hnf1 : NoFresh S1 := noFresh_dropConts hrm hoth rfl
+  have hnf1 : NoFresh S1 := noFresh_dropConts hoth rfl
+  have htS1 : taskFrames S1 = taskFrames s :=
+    taskFrames_dropConts (s' := S1) hk hrst rfl rfl rfl
   have hd2 : List.Pairwise Disj (.code f :: W) := by
     rw [hcf] at hd
     exact hd.sublist (List.Sublist.cons_cons _ (List.Sublist.cons _ (List.Sublist.refl _)))
@@ -297,7 +334,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact List.mem_append_right _ (by rw [hcf]; exact hw)
     · exact List.mem_append_left _ (by rw [hfr]; simp_all)
   have hFU1 : FramesU env S1 (.code f :: W) := by
-    refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) rfl
+    refine ⟨?_, hd2, ?_, hnf1, hO.step (fun w hw l' x hx => .inl ⟨w, hWs w ?_, l', hx⟩) htS1
       (Nat.le_of_eq (storeCell_size _ _ _).symm), ?_⟩
     · refine own_cells hown1 rfl rfl rfl (fun x hx => .inl ?_) (linsUp_of_eq rfl)
         (Nat.le_of_eq (dropConts_size _ _ _).symm)
@@ -307,8 +344,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases List.mem_append.mp hw with hw | hw
         · exact .inr ⟨w, park_of_cont (by show w ∈ contFrames s; rw [hcf]; exact hw), l', hl'⟩
         · exact .inl ⟨w, by show _ ∈ s.frames; rw [hfr]; simp_all, l', hl'⟩
-      · have hw' : w ∈ contFrames S1 ++ taskFrames s := hw
-        rw [hnf1.frames, List.nil_append] at hw'
+      · have hw' : w ∈ contFrames S1 ++ taskFrames S1 := hw
+        rw [hnf1.frames, List.nil_append, htS1] at hw'
         exact .inr ⟨w, List.mem_append_right _ hw', l', hl'⟩
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
@@ -363,7 +400,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hs'r : RootOf s' = RootOf s := by
     rw [← hs']; show RootOf (endState _ _) = _; unfold RootOf; rw [endState_eq]; rfl
   have hs't : taskFrames s' = taskFrames s := by
-    rw [← hs']; show taskFrames (endState _ _) = _; rw [taskFrames_endState]; rfl
+    rw [← hs']
+    refine (taskFrames_dropConts (s := popState (storeCell s a .moved) bd f (.code g :: fs))
+      (s' := freshDrop (popState (storeCell s a .moved) bd f (.code g :: fs)) k r g fs v) (k := k) (r := r) (by rw [popState, endState_eq]; exact hk) hrst rfl rfl rfl).trans ?_
+    rw [taskFrames_popState]; rfl
   have hs'sm : s'.sims = S1.sims := by
     rw [← hs']; show (endState _ _).sims = _; rw [endState_eq]
   have hs'o : s'.scopes = S1.scopes := by
@@ -373,7 +413,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hs'q : s'.tasks = S1.tasks := by
     rw [← hs']; show (endState _ _).tasks = _; rw [endState_eq]
   have hFU : FramesU env s' W :=
-    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c hs't (.of_eq hs'sm hs'o hs'u hs'q)
+    framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c (hs't.trans htS1.symm)
+      (.of_eq hs'sm hs'o hs'u hs'q)
   obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1 he
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw
@@ -413,10 +454,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
       (fun h => h.of_eq hs'r)
-    rintro j ⟨r', hr', hst', hfr', hm'⟩
+    rintro j h0 ⟨r', hr', hst', hto⟩
     have hjk : k ≠ j := by
       rintro rfl; rw [hk] at hr'; cases hr'; exact hst' hrst
-    refine ⟨r', ?_, hst', hfr', hm'⟩
+    refine ⟨r', ?_, hst', hto⟩
     rw [hs'c, dropConts_get]
     simp only [hjk, false_and, ↓reduceIte]
     exact hr'
@@ -441,11 +482,11 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [← hs']; show (endState _ _).expired = _; rw [endState_eq]; rfl
       rw [e]; exact hx
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
-      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j hj => ?_, hs'sc, hsz⟩,
-      hmf⟩
+    refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq ?_, by rw [hs'k], linKeepAt_of_eq hs'l⟩,
+      fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j h0 hj => ?_, hs'sc, hsz,
+        templEq_dropConts hk hrst hs'c⟩, hmf⟩
     rotate_right
-    · obtain ⟨r', hr', hst', hfr', hm'⟩ := hj
+    · obtain ⟨r', hr', hst', hto⟩ := hj
       unfold ClauseDone
       rw [hs'c, dropConts_get]
       by_cases e : k = j
@@ -453,10 +494,10 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hk] at hr'; cases hr'
         have hlt := lt_of_getElem? hk
         simp only [true_and, hlt, ↓reduceIte]
-        exact ⟨_, rfl, by simp, rfl, hm'⟩
+        exact ⟨_, rfl, by simp, by first | exact .inl rfl | simp [TemplO]⟩
       · simp only [e, false_and, ↓reduceIte]
-        exact ⟨r', hr', hst', hfr', hm'⟩
-    · rw [hs'h, keep_endState_ot bd hFU1 w hw l' x hx]
+        exact ⟨r', hr', hst', hto⟩
+    · rw [hs'h, keep_endState_ot bd hFU1 w (by rw [htS1]; exact hw) l' x hx]
       exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
         (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret
         ((cellOf_code f bd.ret x).mpr (e ▸ ha))
@@ -491,7 +532,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ w ∈ s'.frames, isUnwind w = false) ∧ CalmP s s') ∧
       OthersStep s s') ∧ PreMoveS env tys s' := by
   have hfsU := (chain_code_nl hC fun hl => hW.not_leaf hl).noU
-  obtain ⟨hvg, hBg, hwog, -, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, htkg, -, bdg', blkg, c0g, i0g, args, l', n', cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hW
   rw [hbd] at hbg; cases hbg
   rw [hp] at hpg; cases hpg
@@ -549,7 +590,7 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
       subst e; rw [hown.capC _ hcb0] at hx; cases hx
     exact ⟨keeps_of_eq (hsh x hxb), by rw [hcapt]; exact hx⟩
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
+    refine ⟨fun w hw _ y x hy => ⟨keeps_of_eq (hsh x fun e => ?_), by rw [hkept],
       linKeepAt_of_eq hli⟩, fun w hw y x hy => ?_, bgKeep_of_calmP hkc hcm,
       markFrom_top hfr hxs hcm.conts.frames hcm.expired⟩
     · exact (hO w hw y x hy).2 (.code g) hgs l ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -608,7 +649,9 @@ theorem deliver_waits (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg w hw, (List.pairwise_cons.mp hd).2⟩
   · refine ⟨views_keep (hvg bdg hbd) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
-      fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcm.nextId, hwog⟩
+      fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcm.nextId, hwog,
+      topKont_ret htkg hbd hblkg (wterm_waitDest hwt) (by simp [pendNext, hp]) rfl rfl rfl fun y x hy hx =>
+        hsh x fun e => hy (hinvg.distinct y l x hx (e ▸ hbc))⟩
 
 /-- The real state of an unwinding on the frames `rest` has the ownership invariant. -/
 theorem unwInvR_own {env : Env} {after : After} {rest : List SFrame} {s : State}
@@ -633,12 +676,12 @@ after it. -/
 theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwD env tys B ann s)
     (he : ¬ UnwDEnd s) (hab : ¬ UnwAb s) (hnw : NoWait s)
-    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
+    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
-      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwD env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
   obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty, haa⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.deliver v) (.code g :: fs) s hU
-    (fun pre e => he ⟨v, g, fs, pre, e, hW.chain⟩) hab hnw htk) ?_
+    (fun pre e => he ⟨v, g, fs, pre, e, hW.chain⟩) hab hnw htk hTd) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'
@@ -658,7 +701,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
-    (fun _ h => h.keep hcs) hS.scopesLe
+    (fun _ _ h => h.keepD hcs) hS.scopesLe
 
 /-- `checkInterrupt` of a cancelled task with no unwinding: no UB, and the task aborts
 (U4a). -/
@@ -693,6 +736,6 @@ theorem unwD_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+    (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
 
 end Weft.Safety

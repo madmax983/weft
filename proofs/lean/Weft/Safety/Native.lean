@@ -210,20 +210,127 @@ theorem deliver_scope (env : Env) (s : State) (sid : Nat) (g : Frame)
   rw [run_pop _ _ _ hfr]
   exact deliver_go_code env _ g rest v rfl 99998 99999
 
-/-- Continuation `k` of `s` has resumed or is dropped, it holds no frame, and it is a
-`once` continuation (M9): the end of its clause only drops it. -/
-def ClauseDone (s : State) (k : Nat) : Prop :=
-  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = [] ∧ r.multi = false
+/-- Record `r` holds no frames, or its template has the facts `P` (stage MM). -/
+def TemplO (r : ContRec) (P : List SFrame → Prop) : Prop := r.frames = [] ∨ P r.frames
+
+/-- Continuation `k` of `s` has resumed or is dropped (M9): the end of its clause drops
+it, and its template if it has one (stage MM). The template has the facts `P`: the
+chain of the clause frame says what they are (`TemplFor`). -/
+def ClauseDone (s : State) (k : Nat) (P : List SFrame → Prop) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ TemplO r P
+
+/-- Continuation `k` of `s` is fresh (stage N): the clause mark of a fresh record can be
+in the frames of another fresh record. -/
+def FreshK (s : State) (k : Nat) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st = .fresh
+
+/-- `FreshK` holds in a state with the same continuations up to `ContsSame`. -/
+theorem FreshK.keep {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsSame s s') :
+    FreshK s' k := by
+  obtain ⟨r, hr, hst⟩ := hd
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_⟩
+  rcases hs' with e | ⟨hne, -⟩
+  · rw [e, hst]
+  · exact absurd hst hne
+
+/-- The continuations of `s` stay in `s'` up to `ContSame`, and `s'` can have more (a
+`perform` pushes a record, stage N). -/
+def ContsGrow (s s' : State) : Prop :=
+  s.conts.size ≤ s'.conts.size ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+
+theorem ContsSame.grow {s s' : State} (h : ContsSame s s') : ContsGrow s s' :=
+  ⟨Nat.le_of_eq h.1.symm, h.2.1⟩
+
+/-- `FreshK` holds in a state with more continuations (`ContsGrow`). -/
+theorem FreshK.keepG {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsGrow s s') :
+    FreshK s' k := by
+  obtain ⟨r, hr, hst⟩ := hd
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2 k r hr
+  refine ⟨r', hr', ?_⟩
+  rcases hs' with e | ⟨hne, -⟩
+  · rw [e, hst]
+  · exact absurd hst hne
+
+/-- The records of `s` that are not fresh, and the records `ids`, stay in `s'` up to
+`ContSame` (stage N: a `resume` of another fresh record changes only that record). -/
+def ContsGrowOn (s s' : State) (ids : List Nat) : Prop :=
+  s.conts.size ≤ s'.conts.size ∧
+    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → (r.st ≠ .fresh ∨ k ∈ ids) →
+      ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+
+theorem ContsGrow.on {s s' : State} (h : ContsGrow s s') (ids : List Nat) : ContsGrowOn s s' ids :=
+  ⟨h.1, fun k r hr _ => h.2 k r hr⟩
+
+theorem ContsGrowOn.mono {s s' : State} {ids ids' : List Nat} (h : ContsGrowOn s s' ids)
+    (hs : ∀ x ∈ ids', x ∈ ids) : ContsGrowOn s s' ids' :=
+  ⟨h.1, fun k r hr hk => h.2 k r hr (hk.imp id (hs k))⟩
+
+/-- `FreshK` of a record of `ids` holds in a state with `ContsGrowOn`. -/
+theorem FreshK.keepOn {s s' : State} {k : Nat} {ids : List Nat} (hd : FreshK s k) (hk : k ∈ ids)
+    (hc : ContsGrowOn s s' ids) : FreshK s' k := by
+  obtain ⟨r, hr, hst⟩ := hd
+  obtain ⟨r', hr', -, -, hs'⟩ := hc.2 k r hr (.inr hk)
+  refine ⟨r', hr', ?_⟩
+  rcases hs' with e | ⟨hne, -⟩
+  · rw [e, hst]
+  · exact absurd hst hne
+
+/-- A fresh record is not `ClauseDone`. -/
+theorem FreshK.not_done {s : State} {k : Nat} {h : List SFrame → Prop} (hf : FreshK s k)
+    (hd : ClauseDone s k h) : False := by
+  obtain ⟨r, hr, hst⟩ := hf
+  obtain ⟨r', hr', hst', -⟩ := hd
+  rw [hr] at hr'; cases hr'
+  exact hst' hst
+
+/-- `ClauseDone`, and the continuation holds no frame: the end of its clause only drops
+it. -/
+def ClauseNil (s : State) (k : Nat) : Prop :=
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st ≠ .fresh ∧ r.frames = []
 
 /-- `ClauseDone` holds in a state with the same continuations up to `ContsSame`. -/
-theorem ClauseDone.keep {s s' : State} {k : Nat} (h : ClauseDone s k) (hc : ContsSame s s') :
-    ClauseDone s' k := by
-  obtain ⟨r, hr, hst, hfr, hm⟩ := h
-  obtain ⟨r', hr', hf', hm', hs'⟩ := hc.2.1 k r hr
-  refine ⟨r', hr', ?_, hf'.trans hfr, hm'.trans hm⟩
+theorem ClauseDone.keep {s s' : State} {k : Nat} {h : List SFrame → Prop} (hd : ClauseDone s k h)
+    (hc : ContsSame s s') : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
   · intro h; cases h
+
+/-- `ClauseDone` holds in a state with more continuations (`ContsGrow`). -/
+theorem ClauseDone.keepG {s s' : State} {k : Nat} {h : List SFrame → Prop}
+    (hd : ClauseDone s k h) (hc : ContsGrow s s') : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2 k r hr
+  refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
+  rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+  · exact hst
+  · intro h; cases h
+
+/-- `ClauseDone` holds in a state with `ContsGrowOn`: the record is not fresh. -/
+theorem ClauseDone.keepOn {s s' : State} {k : Nat} {h : List SFrame → Prop} {ids : List Nat}
+    (hd : ClauseDone s k h) (hc : ContsGrowOn s s' ids) : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2 k r hr (.inl hst)
+  refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
+  rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+  · exact hst
+  · intro h; cases h
+
+/-- `ClauseDone` holds in a state with the same continuations up to `ContsSameD`. -/
+theorem ClauseDone.keepD {s s' : State} {k : Nat} {h : List SFrame → Prop} (hd : ClauseDone s k h)
+    (hc : ContsSameD s s') : ClauseDone s' k h := by
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', hs'⟩ := hc.2.1 k r hr
+  rcases hs' with ⟨ef, -, hs'⟩ | ⟨-, hd, -, hf⟩
+  · refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
+    rcases hs' with e | ⟨-, e⟩ <;> rw [e]
+    · exact hst
+    · intro h; cases h
+  · exact ⟨r', hr', by rw [hd]; exact (fun h => by cases h), .inl hf⟩
 
 /-- The state after the end of the clause of continuation `k` (M9): the continuation
 is dropped. -/
@@ -233,7 +340,10 @@ def dropCont (s : State) (k : Nat) (r : ContRec) : State :=
 /-- The end of a clause keeps the continuations up to `ContsSame`. -/
 theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st ≠ .fresh) : ContsSame s (dropCont s k r) := by
-  refine ⟨by simp [dropCont], fun j q hq => ?_, rfl⟩
+  refine ⟨by simp [dropCont], fun j q hq => ?_, taskFrames_conts_set hr (by
+    unfold templFr; cases e : r.st with
+    | fresh => exact absurd e hst
+    | _ => rfl)⟩
   by_cases e : j = k
   · subst e
     rw [hr] at hq; cases hq
@@ -321,7 +431,7 @@ none, one `handle` mark, the clause mark of a continuation that has resumed, a `
 mark, a timeout mark (U5a), or a `sim` mark of worker 0 of a task with worker 0
 (stage S). -/
 def MarkList (s : State) (ms : List SFrame) : Prop :=
-  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseDone s k) ∨
+  ms = [] ∨ (∃ i c o, ms = [.handle i c o]) ∨ (∃ k, ms = [.clause k] ∧ ClauseNil s k) ∨
     (∃ sid, ms = [.scope sid]) ∨ (∃ id h, ms = [.timeout id h]) ∨
     ∃ si, ms = [.sim si 0] ∧ ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0
 
@@ -422,7 +532,7 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
       StateT.run (ExceptT.run (deliver env v)) { s2 with frames := ms ++ .code g :: rest } =
         StateT.run (ExceptT.run (deliver env v)) S ∧ Calm (tmDelM ms s2) S ∧ S.heap = s2.heap ∧
       S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest := by
-    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf, -⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩ |
+    rcases hms with rfl | ⟨i, c, o, rfl⟩ | ⟨k, rfl, r, hr, hst, hrf⟩ | ⟨sid, rfl⟩ | ⟨id, h, rfl⟩ |
       ⟨si, rfl, t, ht, hsw⟩
     rotate_right
     · have ht2 : s2.tasks[s2.cur]? = some t := by
