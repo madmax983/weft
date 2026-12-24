@@ -39,7 +39,7 @@ accepted program reaches UB (the theorem M-SAFE).
 | `Weft/IR/Typed.lean` | The value typing of the IR: types with an environment of type arguments (`STy`), V8 (`placeTy`), V9 (`operandOk`), the typing of an assignment, a call and a perform, the judgement `BodyTyped` and the check `typedBroken` (`typedBroken_iff`). `typedMutants` gives bodies with a local of another type. |
 | `Weft/Examples/Typed.lean` | Vacuity guards: the check accepts a small typed program and rejects each of its mutants. |
 | `Weft/Facts/FactsOf.lean` | `FactsOf`: the frame of a component (`frame_node`, `frame_owner`, `frame_root`, `frame_reached`), the templates as requirements, the decision procedure `missing` (`missing_eq_nil_iff`), `factsOf_mono` and `drop_found`. |
-| `Weft/Examples/FactsOf.lean` | Vacuity guards: the facts of a small program meet 29 requirements, and the check finds the loss of a use, a read and an edge. |
+| `Weft/Examples/FactsOf.lean` | Vacuity guards: the facts of a small program meet 29 requirements, and the check finds the loss of a use, a read and an edge. A copy of a part is a move only with its `moved_at`. |
 | `Weft/IR/Init.lean` | The init analysis: each read of a local finds a value on each path from the entry (`initOk`, `initOk_sound`, `reach_init_ok`), on whole locals. |
 | `Weft/Examples/Init.lean` | Vacuity guards: the check passes two bodies and fails the read after a move (W0302). |
 | `Weft/Safety/Triple.lean` | Hoare triples of the machine monad (`Safe`, `Triple`), the run lemmas, `checkInt_safe`, `binary_int_safe`. |
@@ -162,6 +162,7 @@ them a second time.
 | m4e | T-READ asks for no read | the guards in `Weft/Examples/FactsOf.lean` |
 | m4f | T-NEXT asks for no edge | the guards in `Weft/Examples/FactsOf.lean` |
 | m4g | `missing` keeps the met requirements | `missing_eq_nil_iff` |
+| m4h | T-USE takes each copy of a part as a move | the guards in `Weft/Examples/FactsOf.lean` |
 | m5a | a function of the machine is a `partial def` | the check of `lean-verify` that the semantics is total |
 | m5q | the scheduler loop of the machine is a `repeat` loop | the check of `lean-verify` that the semantics is total |
 | m5b | a division by zero is UB, not a fault | `binary_int_safe` |

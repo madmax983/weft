@@ -11490,6 +11490,17 @@ stage = "track P"
 
 [[entry]]
 class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-generic/g05_gret_ret_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-generic/g10_gret_put_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-generic/g11_gret_put_concrete_bad.wf",
+]
+codes = ["W0301"]
+reason = "values that go through carriers (`docs/plan/core-ir.md`): the callee runs `k` and gives its result back, or puts it behind `s`. The run node now has the places that `k` gives back (`apply::Sigma::gives`), so the value that `main` reads after the call points into `w[]`, which the other closure cleared: W0301 at the read, with the W0312 at the call. The new error is true, and the program stays rejected"
+stage = "track P"
+
+[[entry]]
+class = "changed"
 files = ["tests/gate/probes/r3/quality/cli/boxes.wf"]
 codes = ["W0122"]
 reason = "ADR 0027 (an item with no `pub` is private to its module): `private_variant` makes `Circle(1)`, a variant of the private enum `Hidden` of module `a`, in the root module. This is the missing error of the review finding Q3-3 (`docs/plan/core-ir-inputs/reviews/r3/quality.md`). The W0304 lines are the same"

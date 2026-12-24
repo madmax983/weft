@@ -275,6 +275,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         kept: Vec::new(),
                         ret_changed: false,
                         ret_read: false,
+                        ret_dropped: false,
                         held_by_arg: None,
                         by_arg: None,
                     },
@@ -393,6 +394,7 @@ fn body_worst_case(
     inf.assert = true;
     inf.multi = true;
     inf.gives_frame = true;
+    inf.ret_given = true;
     inf.caller_muts = true;
     inf.drops = (0..decl.generics).collect();
     inf.holds = (0..decl.generics).collect();
@@ -493,6 +495,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 kept: Vec::new(),
                 ret_changed: false,
                 ret_read: false,
+                ret_dropped: false,
                 held_by_arg: None,
                 by_arg: None,
             });
@@ -672,6 +675,9 @@ pub struct Inferred {
     pub ret_places: BTreeSet<IPlace>,
     /// The result can hold a linear closure (part `ret`, `Ret::linear`).
     pub ret_linear: bool,
+    /// The result can be the result of a value that the body runs
+    /// (`Ret::given`).
+    pub ret_given: bool,
     /// The references that the body puts into an interface place, at its
     /// `Return` (part `puts`, stage F13): into an `rc` object, and the
     /// environments of the function values that it puts there.
@@ -986,6 +992,10 @@ impl Inferred {
             self.ret_linear = true;
             grew = true;
         }
+        if o.ret_given && !self.ret_given {
+            self.ret_given = true;
+            grew = true;
+        }
         for (k, v) in &o.puts {
             let mine = self.puts.entry(k.clone()).or_default();
             for x in v {
@@ -1085,7 +1095,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (
             x.kept.len(),
             x.by_arg.clone(),
-            (x.ret_changed, x.ret_read),
+            (x.ret_changed, x.ret_read, x.ret_dropped),
             x.held_by_arg.clone(),
         ),
     );
@@ -1151,6 +1161,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.kept.sort();
     x.ret_changed |= r.ret_changed;
     x.ret_read |= r.ret_read;
+    x.ret_dropped &= r.ret_dropped;
     x.held_by_arg = join_positions(x.held_by_arg.take(), r.held_by_arg.as_ref());
     x.by_arg = match (x.by_arg.take(), &r.by_arg) {
         (Some(mut a), Some(b)) if a.len() == b.len() => {
@@ -1182,7 +1193,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (
                 x.kept.len(),
                 x.by_arg.clone(),
-                (x.ret_changed, x.ret_read),
+                (x.ret_changed, x.ret_read, x.ret_dropped),
                 x.held_by_arg.clone(),
             ),
         )
@@ -1272,6 +1283,7 @@ pub fn from_signature(
     let mut inf = Inferred::of_signature(sig, decl, tys);
     // A summary from a signature performs each effect of its row.
     inf.all_performed = true;
+    inf.ret_given = true;
     if !body {
         foreign_fn_parts(decl, tys, &mut inf);
         // A foreign function can run a function value on another thread
@@ -1424,6 +1436,7 @@ pub fn build(
     s.runs.clone_from(&inf.runs);
     s.ret.fns = inf.ret_fns.iter().cloned().collect();
     s.ret.linear = inf.ret_linear;
+    s.ret.given = inf.ret_given;
     for p in &inf.ret_places {
         if !s.ret.places.contains(p) {
             s.ret.places.push(p.clone());
