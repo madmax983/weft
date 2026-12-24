@@ -520,7 +520,9 @@ fn each_fault_of_an_enum_payload_is_an_error() {
 /// The most bodies of the cases that have no proof while the checker accepts
 /// their function (the soundness gap of track P), at the last count. When a
 /// change closes a part of the gap, decrease the count.
-const GAP_BODIES: usize = 2001;
+/// The function values of calls and scopes in the mirror (PR #402) close
+/// 4 bodies: 1997.
+const GAP_BODIES: usize = 1997;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
