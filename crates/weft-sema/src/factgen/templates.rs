@@ -1180,8 +1180,10 @@ fn moved(em: &mut Em<'_>, n: NodeId, st: &State, q: &Place, al: &Alpha) -> R {
 
 /// True if a closure that owns a linear value can stay in local `k` after a
 /// move of the part `q` of it: another field holds one, or `q` is an element
-/// and the elements can be more than one closure. The type of a closure does
-/// not tell that it is linear, so [`rest_linear`] does not see it.
+/// and the elements can be more than one closure at the same time
+/// (`AbsVal::many`; one element that an `if` chooses is one closure). The type
+/// of a closure does not tell that it is linear, so [`rest_linear`] does not
+/// see it.
 fn closures_stay(em: &mut Em<'_>, st: &State, k: (BodyId, LocalId), q: &Place) -> bool {
     let prefix = move_prefix(q);
     let Some(path) = steps(prefix) else {
@@ -1211,7 +1213,7 @@ fn closures_stay(em: &mut Em<'_>, st: &State, k: (BodyId, LocalId), q: &Place) -
         .iter()
         .any(|p| matches!(p, Proj::Index(_)));
     let all = st.value(k, &path).flat();
-    element && (all.many || all.own_fns().count() > 1) && linear(&all.fns)
+    element && all.many && linear(&all.fns)
 }
 
 // ------------------------------------------------------------ statements
