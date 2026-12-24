@@ -96,16 +96,8 @@ stage = "G6"
 # and of q1_held.wf (R3RT3): the `ir` pipeline rejects them (`fixed`; claims
 # R3RT2 and R3RT3).
 
-[[entry]]
-class = "edge"
-issue = 63
-files = [
-    "tests/gate/probes/r3/interp/probe/h3_div_min.wf",
-    "tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/adv/p/c14_big.wf",
-]
-finding = "unclassified"
-reason = "interpreter: the literal 18446744073709551615 (u64 max) is a runtime error (`integer literal is too large`). The checker is correct; stage C1: issue #63 names this defect"
-stage = "G6"
+# The entry of h3_div_min.wf and c14_big.wf (issue #63) is gone: an integer of
+# the interpreter has the full range of `u64`.
 
 # ----------------------------------------------------------------------------
 # Stage F8: group A is on. Each entry is one rule for a class of programs that

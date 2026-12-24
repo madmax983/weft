@@ -139,8 +139,7 @@ theorem checkInt_safe (t : Option Weft.IR.IntTy) (i : Int) (s : State) :
     Safe (checkInt t i) s fun v s' => s' = s ∧ v = .int i := by
   unfold Safe checkInt
   dsimp only
-  generalize hc : (decide (i < -9223372036854775808) || decide (i > 9223372036854775807) ||
-    decide (i < ((t.map intTyRange).getD (intTyRange .I64)).1) ||
+  generalize hc : (decide (i < ((t.map intTyRange).getD (intTyRange .I64)).1) ||
     decide (i > ((t.map intTyRange).getD (intTyRange .I64)).2)) = c
   cases c
   · exact ⟨rfl, rfl⟩

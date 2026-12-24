@@ -1,0 +1,5 @@
+// expect-error: integer overflow
+fn main() {
+    let max: u64 = 18446744073709551615
+    print(max * max)
+}
