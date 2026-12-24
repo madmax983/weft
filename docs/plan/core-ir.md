@@ -18328,6 +18328,49 @@ Not closed: a run of a value that is one of several closures
 (`let q = if b { g } else { noop }; q()`) counts as a run of each one, so a
 linear closure that did not run is not an error. The next change of this work closes it.
 
+### A direct perform of the `multi` operation of a mixed handler (track P, as built)
+
+The gap. A local handler with a `multi` operation and a `once` operation,
+whose clause of the `once` operation can stop an abort, and whose handled
+body performs the `multi` operation itself (not through a call). The clause
+of the `multi` operation resumes two times: each `resume` runs the rest of
+the handled body again. The facts give `may_abort` at the perform node,
+and spare the values of the site there (`spared_at`): the clause aborts
+only through its `resume` (`factgen::handlers`, `spare`). The glue gave
+the node `A` next to `Tok::Local(s, true)`, so a spared value of the site
+gave the reason "a value that a local handler spares". The 8 bodies of
+`clause_values.rs` (`multi*_direct`, `multi*_directafter`) and the plain
+`handle M {..} in { if mone() { print(1) } }` had no proof.
+
+The glue (`crates/weft-sema/src/factgen/eff_embed.rs`):
+
+- `resume_aborts_only`: node `n` is a `perform` (a `multi` node whose
+  copies go only to local sites, `local_multi`), and no node of the clause
+  of its operation (or of a body inside it) can abort but a `resume`. Then
+  each abort at `n` comes from a later run of the rest of the handled body.
+  The mirror checks that run statically: it is the code after the node,
+  with its own abort points, and the `multi` clause stub of the `handle`
+  can end it. The node gets `Local(s, true)` only, also for an abort path
+  that goes past the `handle`. A clause that can abort before its
+  `resume` keeps `A`.
+- The `Post` node of a mixed site gets `A` when the facts spare no value
+  of its frame there (`may_abort`): a later run of the rest can abort past
+  the `handle`. The validation asks for that abort point.
+- `Site::quiet`: a mixed handler whose `Landing` has no predecessor (its
+  clauses only resume) is a site with `near: None`, only if the handled
+  body itself performs through it, and only in the run of the glue with
+  `EFF_MIXED`. Else (a perform in a closure or a callee) the mirror stays
+  as before: program 189 keeps its rejections by the model.
+
+The verified code (`crates/weft-verified`, `proofs/effects`) does not
+change: the validation (`eff_refines`) and the check (`eff_check`) decide
+each new mirror.
+
+Tests: program 310 (`tests/programs/310_mixed_direct_perform.wf`, 24 of 26
+bodies proved; its two bad functions have W0602, and the model rejects
+them); the `direct` and `directafter` callees of `multi_cases` of
+`clause_values.rs` (0 holes, a gap of 0 bodies).
+
 ### The variables of the stores through a reference as built (track P)
 
 The inventory of the trusted base is in `docs/plan/trusted-base.md`. Its item T9 was the

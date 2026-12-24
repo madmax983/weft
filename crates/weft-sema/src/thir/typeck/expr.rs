@@ -563,11 +563,18 @@ impl Tc<'_> {
             self.rec.expr_ty(e.id, &Ty::Error);
             if !matches!(t, Ty::Error) {
                 let shown = self.show(&t);
-                self.err(
+                let mut d = weft_syntax::diag::Diagnostic::error(
                     Code::W0104,
                     format!("`{shown}` has no field `{}`", name.name),
                     e.span,
                 );
+                if crate::program::export_of(self.prog, &t, &name.name).is_some() {
+                    d = d.note(format!(
+                        "`{}` is an exported place: only a signature can name it, in `mut(..)` or after `in`",
+                        name.name
+                    ));
+                }
+                self.diags.push(d);
             }
             Place {
                 ty: Ty::Error,

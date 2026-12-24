@@ -4,14 +4,14 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
 for name, old, new in [
     ('Stack.lean',
-     '= [some VTy.str] ∧ RetT env cbb ∧\n        plainL tys cbb cbb.ret = true\n\n/-- The rule',
-     '= [some VTy.str] ∧ True ∧\n        plainL tys cbb cbb.ret = true\n\n/-- The rule'),
+     '(∀ l, upOf cbb l = none) ∧\n        RetT env cbb ∧ plainL tys cbb cbb.ret = true\n\n/-- The rule',
+     '(∀ l, upOf cbb l = none) ∧\n        True ∧ plainL tys cbb cbb.ret = true\n\n/-- The rule'),
     ('ProgCheck.lean',
-     'h.1.1.2, retTB_sound h.1.2, h.2⟩',
-     'h.1.1.2, trivial, h.2⟩'),
+     'retTB_sound h.1.2, h.2⟩',
+     'trivial, h.2⟩'),
     ('ProgCheck.lean',
-     '= [some VTy.str] ∧ RetT env cbb ∧\n',
-     '= [some VTy.str] ∧ True ∧\n'),
+     '      RetT env cbb ∧ plainL',
+     '      True ∧ plainL'),
 ]:
     p = root / name
     s = p.read_text()

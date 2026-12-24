@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use proptest::prelude::*;
 use weft_syntax::ast::{
     Arg, Arm, AssignOp, BinOp, Block, EffectDecl, EffectItem, EffectPath, EffectRow, EnumDecl,
-    Expr, ExprId, ExprKind, ExternTypeDecl, FieldDecl, File, FnDecl, HandlerClause, Ident,
-    ImplBlock, Item, ItemKind, Lit, ModDecl, ModOrigin, Mode, OpDecl, Param, PatId, Pattern,
+    ExportDecl, Expr, ExprId, ExprKind, ExternTypeDecl, FieldDecl, File, FnDecl, HandlerClause,
+    Ident, ImplBlock, Item, ItemKind, Lit, ModDecl, ModOrigin, Mode, OpDecl, Param, PatId, Pattern,
     PatternKind, PlaceExpr, PlaceStep, Span, Stmt, StmtKind, StrPart, StructDecl, TestDecl,
     TypeExpr, TypeExprKind, TypeProp, UnOp, VariantDecl,
 };
@@ -727,16 +727,36 @@ fn item(body: impl Strategy<Value = Block> + Clone + 'static) -> impl Strategy<V
         ty,
         span: sp(),
     });
+    let steps = prop::collection::vec(
+        prop_oneof![lower().prop_map(PlaceStep::Field), Just(PlaceStep::Elem)],
+        0..3,
+    );
+    let export = (lower(), prop::option::of(lower()), lower(), steps).prop_map(
+        |(name, within, first, rest)| ExportDecl {
+            name,
+            within,
+            place: PlaceExpr {
+                root: Ident::new("self", sp()),
+                steps: std::iter::once(PlaceStep::Field(first))
+                    .chain(rest)
+                    .collect(),
+                span: sp(),
+            },
+            span: sp(),
+        },
+    );
     let struct_decl = (
         upper(),
         generics(),
         prop::collection::vec(field, 0..3),
+        prop::collection::vec(export, 0..3),
         any::<bool>(),
         any::<bool>(),
         prop::option::of(lower()),
     )
         .prop_map(
-            |(name, generics, fields, is_linear, is_immovable, on_abort)| StructDecl {
+            |(name, generics, fields, exports, is_linear, is_immovable, on_abort)| StructDecl {
+                exports,
                 name,
                 generics,
                 fields,

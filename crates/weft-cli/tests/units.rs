@@ -341,6 +341,117 @@ fn a_task_of_a_dependency_keeps_its_own_stealable_mark() {
     assert_eq!(spawned_stealable(&pkg), vec![true, false]);
 }
 
+/// Runs `weft COMMAND` on a project that uses dependency `c` with source `lib` and
+/// grants it `authority` (the text of the TOML list).
+fn with_foreign(name: &str, command: &str, authority: &str, lib: &str) -> weft_cli::Output {
+    let manifest = format!(
+        "[package]\nname = \"app\"\n\n[dependencies.c]\npath = \"deps/c\"\nauthority = {authority}\n"
+    );
+    let pkg = scratch(
+        name,
+        &[
+            ("weft.toml", &manifest),
+            (
+                "src/main.wf",
+                "fn main() / io {\n    print(c.go(\"s\"))\n}\n",
+            ),
+            ("deps/c/src/lib.wf", lib),
+        ],
+    );
+    cmd(&[command, &pkg])
+}
+
+/// A foreign function that states less than it could do. No tool can check its row.
+const FOREIGN: &str = "extern fn send(s: String) -> u64 / log\n\
+pub fn go(s: String) -> u64 / log { send(s) }\n";
+
+const NEEDS_FOREIGN: &str = "error[W0901]: dependency `c` declares the foreign function `send`, \
+but the project does not grant `foreign` to `c`";
+
+#[test]
+fn a_foreign_function_of_a_dependency_needs_the_foreign_grant() {
+    for command in ["check", "deps", "run", "test"] {
+        let name = format!("foreign_no_grant_{command}");
+        let out = with_foreign(&name, command, "[\"log\"]", FOREIGN);
+        let text = format!("{}{}", out.text, out.stderr);
+        assert_eq!(out.code, 1, "{command}: {text}");
+        assert_eq!(text.matches(NEEDS_FOREIGN).count(), 1, "{command}: {text}");
+        assert!(
+            text.contains(
+                "add `foreign` to `authority` of [dependencies.c] in weft.toml only if you trust \
+                 this code with everything"
+            ),
+            "{command}: {text}"
+        );
+    }
+}
+
+#[test]
+fn the_foreign_grant_permits_a_foreign_function() {
+    for command in ["check", "deps"] {
+        let name = format!("foreign_grant_{command}");
+        let out = with_foreign(&name, command, "[\"log\", \"foreign\"]", FOREIGN);
+        assert_eq!(out.code, 0, "{command}: {}", out.text);
+    }
+}
+
+/// Each standard effect together, `io`, is not the foreign grant.
+#[test]
+fn no_effect_grant_implies_the_foreign_grant() {
+    let all = "[\"io\", \"fail\", \"par\"]";
+    let out = with_foreign("foreign_io", "check", all, FOREIGN);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(NEEDS_FOREIGN), "{}", out.text);
+}
+
+/// The foreign grant does not grant the effects that the code states.
+#[test]
+fn the_foreign_grant_implies_no_effect_grant() {
+    let out = with_foreign("foreign_only", "check", "[\"foreign\"]", FOREIGN);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(!out.text.contains(NEEDS_FOREIGN), "{}", out.text);
+    assert!(
+        out.text
+            .contains("error[W0901]: dependency `c` function `go` needs `log`"),
+        "{}",
+        out.text
+    );
+}
+
+/// A foreign function counts where it is: in a nested module, and when no code
+/// calls it.
+#[test]
+fn a_foreign_function_in_a_module_of_a_dependency_needs_the_grant() {
+    let lib = "mod sys { extern fn send(s: String) / log }\n\
+pub fn go(s: String) -> u64 { 1 }\n";
+    let out = with_foreign("foreign_module", "check", "[\"log\"]", lib);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(
+        out.text
+            .contains("dependency `c` declares the foreign function `send`"),
+        "{}",
+        out.text
+    );
+}
+
+/// The project itself needs no grant: the user wrote or accepted that code.
+#[test]
+fn the_project_can_declare_a_foreign_function() {
+    let pkg = scratch(
+        "foreign_root",
+        &[
+            ("weft.toml", MANIFEST),
+            (
+                "src/main.wf",
+                "extern fn send(s: String) / log\nfn main() / io {\n    send(\"s\")\n}\n",
+            ),
+            ("deps/json/src/lib.wf", LIB),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
+
 #[test]
 fn a_private_name_gives_one_error_with_a_way_out() {
     // Review of ADR 0027, stage F1.
@@ -387,4 +498,89 @@ fn unknown() / Priv {}\nfn main() {}\n",
     ] {
         assert!(out.text.contains(w), "missing `{w}`:\n{}", out.text);
     }
+}
+
+/// The library of the tests of exported places.
+const BANK: &str = "pub struct Acct {\n    hits: u64,\n    log: Vec<u64>,\n    spare: u64,\n    pub place counter = hits,\n    pub place entries = log[],\n}\n\
+pub fn acct() -> Acct { Acct(0, [1], 0) }\n\
+impl Acct {\n    pub fn hit(self) / mut(self.counter) { self.hits += 1 }\n    pub fn first(self) -> &u64 in self.entries { &self.log[0] }\n    pub fn grow(self) / mut(self) { self.log.push(1) }\n    pub fn save(self) / mut(self) { self.spare = 1 }\n}\n";
+
+#[test]
+fn the_project_uses_the_exported_places_of_a_dependency() {
+    let main = "fn both(a: &json.Acct) / mut(a.counter) {\n    let r = a.first()\n    a.hit()\n    print(r)\n}\nfn main() {\n    let a = json.acct()\n    both(&a)\n}\n";
+    let pkg = scratch(
+        "exported_places",
+        &[
+            ("weft.toml", MANIFEST),
+            ("src/main.wf", main),
+            ("deps/json/src/lib.wf", BANK),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
+
+#[test]
+fn a_message_outside_a_module_has_no_private_field() {
+    // W0301 and W0703 show the exported name, and W0701 proposes it.
+    let main = "fn late(a: &json.Acct) / mut(a) {\n    let r = a.first()\n    a.grow()\n    print(r)\n}\nfn none(a: &json.Acct) / mut() { a.hit() }\npub fn unstated(a: &json.Acct) { a.hit() }\nfn main() {}\n";
+    let main = main.replace(" / mut() ", " / io ");
+    let pkg = scratch(
+        "exported_messages",
+        &[
+            ("weft.toml", MANIFEST),
+            ("src/main.wf", &main),
+            ("deps/json/src/lib.wf", BANK),
+        ],
+    );
+    let out = cmd(&["check", "--explain", &pkg]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    for want in [
+        "r : &u64 in a.entries ",
+        "error[W0703]: `hit` mutates `a.counter`, which the signature does not allow",
+        "add `mut(a.counter)` to the effects after `/`",
+        "error[W0701]: public function `unstated` must state its effects: `/ mut(a.counter)`",
+    ] {
+        assert!(out.text.contains(want), "missing `{want}`:\n{}", out.text);
+    }
+    for private in ["a.hits", "a.log", "a.spare"] {
+        assert!(
+            !out.text.contains(private),
+            "has `{private}`:\n{}",
+            out.text
+        );
+    }
+}
+
+#[test]
+fn a_public_signature_of_a_library_names_only_what_other_packages_see() {
+    // The same text is a library (`src/lib.wf`): its callers are outside.
+    let lib = "pub struct S { n: u64, pub m: u64 }\n\
+pub fn bad(s: &S) / mut(s.n) { s.n = 1 }\n\
+pub fn good(s: &S) / mut(s.m) { s.m = 1 }\n\
+fn private(s: &S) / mut(s.n) { s.n = 1 }\n";
+    let pkg = scratch(
+        "public_signature",
+        &[
+            ("weft.toml", "[package]\nname = \"lib\"\nkind = \"lib\"\n"),
+            ("src/lib.wf", lib),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    let want = "error[W0122]: the place `s.n` of a `pub` function goes through a private field of `S`, which its callers cannot name";
+    assert!(out.text.contains(want), "{}", out.text);
+    let errors = out.text.lines().filter(|l| l.starts_with("error")).count();
+    assert_eq!(errors, 1, "{}", out.text);
+
+    // In a binary, each caller is in the root module, which sees the field.
+    let pkg = scratch(
+        "public_signature_of_a_binary",
+        &[
+            ("weft.toml", "[package]\nname = \"bin\"\n"),
+            ("src/main.wf", &format!("{lib}fn main() {{}}\n")),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 0, "{}", out.text);
 }

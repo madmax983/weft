@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = "        decide ((parsOf cbb).map (kindOf tys cbb) = [some VTy.str]) && retAbortB env tys bs cbb\n"
+old = "        ((List.range cbb.locals.size).all fun l => !upvarL cbb l) && retAbortB env tys bs cbb\n"
 assert s.count(old) == 1
-p.write_text(s.replace(old, "        decide ((parsOf cbb).map (kindOf tys cbb) = [some VTy.str]) && true\n"))
+p.write_text(s.replace(old, "        ((List.range cbb.locals.size).all fun l => !upvarL cbb l) && true\n"))

@@ -20,7 +20,7 @@ mod time {
     impl Date {
         pub fn new(year: i64) -> Date { Date(year, 1) }
         pub fn year(self) -> i64 { self.year }
-        pub fn next(self) / mut(self.year) { self.year += 1 }
+        pub fn next(self) / mut(self) { self.year += 1 }
         fn secret(self) -> i64 { self.year }
     }
 

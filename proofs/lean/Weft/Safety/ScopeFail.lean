@@ -36,7 +36,7 @@ theorem fail_live {env : Env} {tys : Tys} {B : BodyId → Prop}
       Classical.byContradiction fun hn => hc ⟨e, he, hn⟩
   obtain ⟨⟨idx, cl, outer⟩, hfs⟩ := Option.ne_none_iff_exists'.mp hfh
   rw [hfr] at hfs hd
-  obtain ⟨R, _, _, _, _, _, _, _, _, _, hrun, hF, hS, hOS, -⟩ :=
+  obtain ⟨R, _, _, _, _, _, _, _, _, _, _, hrun, hF, hS, hOS, -⟩ :=
     failWith_clause hP m (gT := f) (fs := ws) ⟨hB, hfo, bd, c, i, hb, hse.symm ▸ hinv⟩ hc hnf
       (hse.symm ▸ hinv.own) hd hinv.ksz hO (fun w hw => hfr ▸ hw) htm.tmH hty hfe hfs
   rw [hse] at hrun

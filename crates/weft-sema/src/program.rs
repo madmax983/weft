@@ -67,6 +67,19 @@ pub enum AdtKind {
     },
 }
 
+/// An exported place of a struct (`pub place`, ADR 0027): a public name for a
+/// place inside a value of the struct. Only a signature can name it.
+#[derive(Clone, Debug)]
+pub struct ExportDef {
+    /// The name.
+    pub name: String,
+    /// The path as the source writes it, from `self`.
+    pub place: PlaceExpr,
+    /// The real steps of the path. Item collection sets them at its end. They
+    /// are empty if the path is not correct (W0104, W0122, W0123).
+    pub steps: Vec<weft_facts::Step>,
+}
+
 /// A struct, enum or extern type.
 #[derive(Clone, Debug)]
 pub struct AdtDef {
@@ -76,6 +89,8 @@ pub struct AdtDef {
     pub generics: Vec<String>,
     /// The shape.
     pub kind: AdtKind,
+    /// The exported places of a struct.
+    pub exports: Vec<ExportDef>,
     /// The type is `linear`.
     pub linear: bool,
     /// The `on abort` function name.
@@ -465,6 +480,10 @@ pub enum ItemRef {
     Mod(ModId),
 }
 
+/// The code that can call a `pub` function: a module with the modules inside
+/// it, or `None` for each package ([`Program::audience`]).
+pub type Audience = Option<ModId>;
+
 /// What a path names ([`Program::resolve_path`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedPath {
@@ -512,6 +531,8 @@ pub struct Program {
     pub variants: HashMap<String, Vec<(AdtId, usize)>>,
     /// The user root module.
     pub root: ModId,
+    /// The root unit is a library ([`Program::audience`]).
+    pub library: bool,
     /// The definition behind raw pointer types `*T`. No module names it.
     pub ptr: Option<AdtId>,
     /// The type properties of the definitions (`Program::props`).
@@ -679,8 +700,24 @@ impl Program {
     }
 
     /// Returns true if module `from` is module `owner` or is inside it.
-    fn within(&self, from: ModId, owner: ModId) -> bool {
-        std::iter::successors(Some(from), |&m| self.mods[m].parent).any(|m| m == owner)
+    /// The code of another package (`None`) is inside no module.
+    fn within(&self, from: Audience, owner: ModId) -> bool {
+        std::iter::successors(from, |&m| self.mods[m].parent).any(|m| m == owner)
+    }
+
+    /// Returns the code that can name a `pub` item of module `m`: the module
+    /// that can see each module around the item, from `m` outward. The `pub`
+    /// items of a library go to each package. A binary has no code outside.
+    pub fn audience(&self, m: ModId) -> Audience {
+        let mut at = m;
+        loop {
+            let def = &self.mods[at];
+            match def.parent {
+                Some(p) if !def.is_pub => return Some(p),
+                Some(p) => at = p,
+                None => return (at == self.root && !self.library).then_some(at),
+            }
+        }
     }
 
     /// Returns the module that declares item `r`. The top module of a unit
@@ -698,13 +735,14 @@ impl Program {
     /// name it (ADR 0027): `r` is `pub`, or `from` is the module that
     /// declares it or a module inside that module. Each item of the prelude
     /// is open.
-    pub fn visible(&self, from: ModId, r: ItemRef) -> bool {
+    pub fn visible(&self, from: impl Into<Audience>, r: ItemRef) -> bool {
         let is_pub = match r {
             ItemRef::Fn(f) => self.fns[f].is_pub,
             ItemRef::Adt(a) => self.adts[a].is_pub,
             ItemRef::Effect(e) => self.effects[e].is_pub,
             ItemRef::Mod(m) => self.mods[m].is_pub,
         };
+        let from = from.into();
         is_pub
             || self
                 .module_of(r)
@@ -713,19 +751,20 @@ impl Program {
 
     /// Returns true if `from` can see item `r` ([`Program::visible`]) and
     /// each module around it. No path from `from` can name another item.
-    pub fn reachable(&self, from: ModId, r: ItemRef) -> bool {
+    pub fn reachable(&self, from: impl Into<Audience>, r: ItemRef) -> bool {
+        let from = from.into();
         std::iter::successors(Some(r), |&r| self.module_of(r).map(ItemRef::Mod))
             .all(|r| self.visible(from, r))
     }
 
     /// Returns true if code in module `from` can name field `i` of struct `a`
     /// (ADR 0027). A field of the prelude has no exception.
-    pub fn field_visible(&self, from: ModId, a: AdtId, i: usize) -> bool {
+    pub fn field_visible(&self, from: impl Into<Audience>, a: AdtId, i: usize) -> bool {
         let def = &self.adts[a];
         let AdtKind::Struct(fields) = &def.kind else {
             return true;
         };
-        fields.get(i).is_none_or(|f| f.is_pub) || self.within(from, def.module)
+        fields.get(i).is_none_or(|f| f.is_pub) || self.within(from.into(), def.module)
     }
 
     /// Returns the first field of struct `a` that `from` cannot name. Code with
@@ -734,7 +773,7 @@ impl Program {
         let AdtKind::Struct(fields) = &self.adts[a].kind else {
             return None;
         };
-        if self.within(from, self.adts[a].module) {
+        if self.within(Some(from), self.adts[a].module) {
             return None;
         }
         fields.iter().find(|f| !f.is_pub)
@@ -868,6 +907,29 @@ impl Program {
         }
     }
 
+    /// What code of `from` cannot name in the member `name` of a value of type
+    /// `ty`, for a message: a private field, or a private enum. `None` if it
+    /// can name the member. `ty` and `name` are as for [`field_step`].
+    fn hidden_member(&self, from: Audience, ty: &Ty, name: &str) -> Option<String> {
+        let Ty::Adt(a, args) = ty else {
+            return None;
+        };
+        let def = &self.adts[*a];
+        match &def.kind {
+            AdtKind::Struct(_) => {
+                let i = self.field_index(*a, name)?;
+                (!self.field_visible(from, *a, i))
+                    .then(|| format!("a private field of `{}`", def.name))
+            }
+            AdtKind::Enum(_) => (!self.reachable(from, ItemRef::Adt(*a)))
+                .then(|| format!("the private enum `{}`", def.name)),
+            AdtKind::Extern { deref: Some(d), .. } if *d != Deref::Group => {
+                self.hidden_member(from, args.first()?, name)
+            }
+            AdtKind::Extern { .. } => None,
+        }
+    }
+
     /// Finds the built-in definitions.
     pub fn builtins(&self) -> Builtins {
         let find = |n: &str| match self.mods[PRELUDE].items.get(n) {
@@ -956,11 +1018,18 @@ pub struct Collector {
     marked: usize,
     /// Each struct with `on abort`, and the written function name.
     on_aborts: Vec<(AdtId, ast::Ident)>,
+    /// Each struct with exported places, and its declaration.
+    exports: Vec<(AdtId, ast::StructDecl)>,
+    /// The function whose signature the collector resolves is `pub`: the code
+    /// that must see each field in its places ([`Program::audience`]).
+    audience: Option<Audience>,
 }
 
 impl Collector {
     /// Collects the prelude first, then the other units.
-    pub fn collect(units: &[Unit]) -> (Program, Vec<Diagnostic>) {
+    /// `library` tells that the root unit is a library: other packages see its
+    /// `pub` items.
+    pub fn collect(units: &[Unit], library: bool) -> (Program, Vec<Diagnostic>) {
         let mut c = Self {
             prog: Program::default(),
             diags: Vec::new(),
@@ -968,7 +1037,10 @@ impl Collector {
             pending_ops: Vec::new(),
             marked: 0,
             on_aborts: Vec::new(),
+            exports: Vec::new(),
+            audience: None,
         };
+        c.prog.library = library;
         // Pass 1: names.
         let mut unit_mods = Vec::new();
         for (i, u) in units.iter().enumerate() {
@@ -997,6 +1069,7 @@ impl Collector {
             c.declare_unit_mark(&mut seen, i);
         }
         c.check_sizes();
+        c.check_exports();
         c.resolve_signatures();
         c.resolve_op_places();
         c.check_on_aborts();
@@ -1182,6 +1255,7 @@ impl Collector {
                 elem_unstable: None,
                 deref: None,
             },
+            exports: Vec::new(),
             linear: false,
             on_abort: None,
             has_on_abort: false,
@@ -1262,6 +1336,18 @@ impl Collector {
                     let id = self.new_adt(&s.name.name, &s.generics, it.is_pub, m, it.span);
                     self.prog.adts[id].linear = s.is_linear;
                     self.prog.adts[id].immovable = s.is_immovable;
+                    self.prog.adts[id].exports = s
+                        .exports
+                        .iter()
+                        .map(|x| ExportDef {
+                            name: x.name.name.clone(),
+                            place: x.place.clone(),
+                            steps: Vec::new(),
+                        })
+                        .collect();
+                    if !s.exports.is_empty() {
+                        self.exports.push((id, s.clone()));
+                    }
                     self.prog.adts[id].on_abort = s.on_abort.as_ref().map(|i| i.name.clone());
                     self.prog.adts[id].has_on_abort = s.on_abort.is_some();
                     if let Some(f) = &s.on_abort {
@@ -1327,6 +1413,7 @@ impl Collector {
             name: name.into(),
             generics: generics.iter().map(|g| g.name.clone()).collect(),
             kind: AdtKind::Struct(Vec::new()),
+            exports: Vec::new(),
             linear: false,
             on_abort: None,
             has_on_abort: false,
@@ -1608,6 +1695,8 @@ impl Collector {
                 .map(|(i, p)| (p.name.clone(), i))
                 .collect();
             let before = self.diags.len();
+            let def = &self.prog.effects[e];
+            self.audience = (def.is_pub && !def.is_std).then(|| self.prog.audience(m));
             let mut places = vec![None; params.len()];
             for (i, p) in ps.iter().enumerate() {
                 if let Some(TypeExpr {
@@ -1623,6 +1712,7 @@ impl Collector {
                     }
                 }
             }
+            self.audience = None;
             let private: Vec<Diagnostic> = self
                 .diags
                 .drain(before..)
@@ -1647,10 +1737,13 @@ impl Collector {
                 d.unit = unit;
             }
         }
+        self.audience = None;
         self.marked = self.diags.len();
     }
 
     fn resolve_one(&mut self, id: FnId, owner: Option<AdtId>, impl_gens: &[String]) {
+        let def = &self.prog.fns[id];
+        self.audience = (def.is_pub && !def.is_std).then(|| self.prog.audience(def.module));
         {
             let f = self.prog.fns[id].decl.clone();
             let m = self.prog.fns[id].module;
@@ -1978,6 +2071,9 @@ impl Collector {
         };
         let mut steps = Vec::new();
         let mut text = rootname.to_string();
+        // The first part that the callers of a `pub` function cannot name.
+        let mut hidden = None;
+        let before = self.diags.len();
         for st in &pl.steps {
             match st {
                 PlaceStep::Wildcard => {
@@ -1985,7 +2081,17 @@ impl Collector {
                     steps.push(SigStep::Wild);
                 }
                 PlaceStep::Field(id) => {
-                    let Some((step, next, t)) = field_step(&self.prog, &ty, &id.name) else {
+                    let member = field_step(&self.prog, &ty, &id.name);
+                    let is_member = member.is_some();
+                    if let (true, None, Some(audience)) = (is_member, &hidden, self.audience) {
+                        hidden = self.prog.hidden_member(audience, &ty, &id.name);
+                    }
+                    let found = member.or_else(|| export_step(&self.prog, &ty, &id.name));
+                    let Some((step, next, t)) = found else {
+                        // The place is wrong at the type: the error is there.
+                        if export_of(&self.prog, &ty, &id.name).is_some() {
+                            return None;
+                        }
                         self.diags.push(Diagnostic::error(
                             Code::W0104,
                             format!("no field or variant `{}` in this place", id.name),
@@ -1993,7 +2099,22 @@ impl Collector {
                         ));
                         return None;
                     };
-                    if let Some(d) = self.prog.private_member(m, &ty, &id.name, id.span) {
+                    let private = is_member
+                        .then(|| self.prog.private_member(m, &ty, &id.name, id.span))
+                        .flatten();
+                    if let Some(d) = private {
+                        let field = step.last().map(|x| x.0);
+                        let d = match exports_at(&self.prog, &ty, field) {
+                            names if names.is_empty() => d,
+                            names => d.note(format!(
+                                "a signature can use an exported place: {}",
+                                names
+                                    .iter()
+                                    .map(|n| format!("`{text}.{n}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )),
+                        };
                         self.diags.push(d.note(format!(
                             "a signature can name the part around it: `mut({text})`, or `in {text}..` for a reference"
                         )));
@@ -2053,7 +2174,222 @@ impl Collector {
                 }
             }
         }
-        Some(SigPlace { root, steps, text })
+        let place = SigPlace { root, steps, text };
+        // If the module itself cannot see a part, that is one error.
+        if let (Some(hidden), true) = (hidden, before == self.diags.len()) {
+            self.report_hidden(pl, &place, params, &hidden);
+        }
+        Some(place)
+    }
+
+    /// W0122: the place `pl` of the signature of a `pub` function, resolved as
+    /// `place`, goes through `hidden`, which a caller cannot name. The note
+    /// proposes the smallest place that each caller can name.
+    fn report_hidden(
+        &mut self,
+        pl: &PlaceExpr,
+        place: &SigPlace,
+        params: &[ParamSig],
+        hidden: &str,
+    ) {
+        let Some(audience) = self.audience else {
+            return;
+        };
+        let d = Diagnostic::error(
+            Code::W0122,
+            format!(
+                "the place `{}` of a `pub` function goes through {hidden}, which its callers cannot name",
+                place.text
+            ),
+            pl.span,
+        );
+        let d = match public_place(&self.prog, audience, place, params) {
+            Some(t) if t.hidden.is_none() => d.note(format!("write its public name: `{}`", t.text)),
+            Some(t) => d.note(format!(
+                "write `mut({0})`, or `in {0}..` for a reference; or give the place a public name in the struct: `pub place NAME = ..`",
+                t.text
+            )),
+            None => d,
+        };
+        self.diags.push(d);
+    }
+
+    /// W0123: the exported places of each struct (ADR 0027, section 3). Two of
+    /// them are separate, or the inner one states the outer one with `in`.
+    fn check_exports(&mut self) {
+        for (a, decl) in std::mem::take(&mut self.exports) {
+            let before = self.diags.len();
+            self.check_exports_of(a, &decl);
+            let unit = self.prog.mods[self.prog.adts[a].module].unit;
+            for d in &mut self.diags[before..] {
+                d.unit = unit;
+            }
+        }
+        self.marked = self.diags.len();
+    }
+
+    fn check_exports_of(&mut self, a: AdtId, decl: &ast::StructDecl) {
+        let m = self.prog.adts[a].module;
+        report_duplicates(
+            &mut self.diags,
+            "field or exported place",
+            decl.fields
+                .iter()
+                .map(|f| &f.name)
+                .chain(decl.exports.iter().map(|x| &x.name))
+                .filter({
+                    // `define_items` reports two fields with one name.
+                    let mut fields = BTreeSet::new();
+                    let n = decl.fields.len();
+                    let mut i = 0;
+                    move |id| {
+                        i += 1;
+                        fields.insert(id.name.clone()) || i > n
+                    }
+                }),
+        );
+        let ty = Ty::Adt(
+            a,
+            (0..decl.generics.len())
+                .map(|i| Ty::Param(u32::try_from(i).unwrap_or(0)))
+                .collect(),
+        );
+        let this = [ParamSig {
+            name: "self".into(),
+            ty,
+            place: None,
+            shared: false,
+            uniq: false,
+            span: decl.name.span,
+        }];
+        for (i, x) in decl.exports.iter().enumerate() {
+            let before = self.diags.len();
+            let steps = self
+                .resolve_sig_place(&x.place, &this, &BTreeMap::new(), m)
+                .map(|p| {
+                    p.steps
+                        .into_iter()
+                        .filter_map(|s| match s {
+                            SigStep::Step(s, _) => Some(s),
+                            _ => None,
+                        })
+                        .collect()
+                });
+            match steps {
+                Some(steps) => self.prog.adts[a].exports[i].steps = steps,
+                None if self.diags.len() == before => self.diags.push(
+                    Diagnostic::error(
+                        Code::W0123,
+                        format!("the path of exported place `{}` does not end", x.name.name),
+                        x.place.span,
+                    )
+                    .note(
+                        "it goes through an exported place that is not correct, or through itself",
+                    ),
+                ),
+                None => {}
+            }
+        }
+        // The places that a caller can name: the `pub` fields, then the exports.
+        let mut named: Vec<(&ast::Ident, Vec<weft_facts::Step>, Option<&str>)> = decl
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.is_pub)
+            .map(|(i, f)| {
+                let id = u32::try_from(i).unwrap_or(u32::MAX);
+                let kind = weft_facts::StepKind::Field { id };
+                let step = weft_facts::Step {
+                    kind,
+                    unstable: false,
+                };
+                (&f.name, vec![step], None)
+            })
+            .collect();
+        let first = named.len();
+        for (x, def) in decl.exports.iter().zip(&self.prog.adts[a].exports) {
+            let outer = x.within.as_ref().map(|w| w.name.as_str());
+            named.push((&x.name, def.steps.clone(), outer));
+        }
+        // The places that the declaration of `i` puts it into, one after the other.
+        let stated = |i: usize| -> BTreeSet<&str> {
+            let mut out = BTreeSet::new();
+            let mut at = named[i].2;
+            while let Some(w) = at {
+                if !out.insert(w) {
+                    break;
+                }
+                at = named.iter().find(|n| n.0.name == w).and_then(|n| n.2);
+            }
+            out
+        };
+        let mut found = Vec::new();
+        for (x, (i, (name, steps, _))) in decl
+            .exports
+            .iter()
+            .zip(named.iter().enumerate().skip(first))
+        {
+            if steps.is_empty() {
+                continue;
+            }
+            if let Some(w) = &x.within {
+                let outer = named
+                    .iter()
+                    .find(|n| n.0.name == w.name && n.0.span != name.span);
+                let bad = match outer {
+                    None => Some((
+                        format!(
+                            "`{}` is not an exported place or a `pub` field of `{}`",
+                            w.name, decl.name.name
+                        ),
+                        w.span,
+                    )),
+                    Some(o) if !o.1.is_empty() && !steps.starts_with(&o.1) => Some((
+                        format!("exported place `{}` is not inside `{}`", name.name, w.name),
+                        x.span,
+                    )),
+                    Some(_) => None,
+                };
+                if let Some((text, span)) = bad {
+                    found.push(Diagnostic::error(Code::W0123, text, span));
+                    continue;
+                }
+            }
+            let mine = stated(i);
+            // The smallest place around it that it does not state.
+            let outer = named
+                .iter()
+                .enumerate()
+                .filter(|&(j, (other, theirs, _))| {
+                    // Of two names of one place, one states the other.
+                    let first_name = j >= first
+                        && steps == theirs
+                        && (j > i || stated(j).contains(name.name.as_str()));
+                    i != j
+                        && !theirs.is_empty()
+                        && steps.starts_with(theirs)
+                        && !mine.contains(other.name.as_str())
+                        && !first_name
+                })
+                .max_by_key(|(_, n)| n.1.len());
+            if let Some((_, (other, ..))) = outer {
+                found.push(
+                    Diagnostic::error(
+                        Code::W0123,
+                        format!(
+                            "exported place `{}` is inside `{}`, and the struct does not say so",
+                            name.name, other.name
+                        ),
+                        x.span,
+                    )
+                    .note(format!(
+                        "write `pub place {} in {} = ..`: a caller takes two exported places as separate",
+                        name.name, other.name
+                    )),
+                );
+            }
+        }
+        self.diags.extend(found);
     }
 }
 
@@ -2506,6 +2842,241 @@ pub fn field_step(prog: &Program, ty: &Ty, name: &str) -> Option<FieldStep> {
         },
         _ => None,
     }
+}
+
+/// Steps of a place, each with its text.
+type Steps = Vec<(weft_facts::Step, String)>;
+
+/// Finds the struct that `.name` on a value of type `ty` looks into, through
+/// each `Box`, as [`field_step`] does, and its exported place `name`. The first
+/// part is the steps to the struct.
+pub fn export_of<'p>(prog: &'p Program, ty: &Ty, name: &str) -> Option<(Steps, Ty, &'p ExportDef)> {
+    let Ty::Adt(a, args) = ty else {
+        return None;
+    };
+    let def = &prog.adts[*a];
+    match &def.kind {
+        AdtKind::Struct(_) => {
+            let x = def.exports.iter().find(|x| x.name == name)?;
+            Some((Vec::new(), ty.clone(), x))
+        }
+        AdtKind::Extern { deref: Some(d), .. } if *d != Deref::Group => {
+            let (mut rest, t, x) = export_of(prog, args.first()?, name)?;
+            let s = weft_facts::Step {
+                kind: weft_facts::StepKind::Deref,
+                unstable: *d == Deref::Unstable,
+            };
+            rest.insert(0, (s, "*".into()));
+            Some((rest, t, x))
+        }
+        _ => None,
+    }
+}
+
+/// The names of the exported places that go through the field `field` of the
+/// struct that a value of type `ty` is, or that its boxes hold.
+fn exports_at<'p>(prog: &'p Program, ty: &Ty, field: Option<weft_facts::Step>) -> Vec<&'p str> {
+    let Ty::Adt(a, args) = ty else {
+        return Vec::new();
+    };
+    let def = &prog.adts[*a];
+    match (&def.kind, args.first()) {
+        (AdtKind::Extern { deref: Some(_), .. }, Some(inner)) => exports_at(prog, inner, field),
+        _ => def
+            .exports
+            .iter()
+            .filter(|x| field.is_some() && x.steps.first() == field.as_ref())
+            .map(|x| x.name.as_str())
+            .collect(),
+    }
+}
+
+/// Returns the steps of the exported place `.name` of a value of type `ty`.
+///
+/// It is as [`field_step`] for a field. Each exported place becomes its real path
+/// here (ADR 0027), so the facts have only real places. The text is the public
+/// name.
+///
+/// `None` if there is no such place, or if its path is not correct: a path can
+/// go through other exported places, and more steps than there are types and
+/// places in the program are a cycle.
+pub fn export_step(prog: &Program, ty: &Ty, name: &str) -> Option<FieldStep> {
+    fn go(
+        prog: &Program,
+        ty: &Ty,
+        name: &str,
+        open: &mut Vec<(AdtId, String)>,
+    ) -> Option<FieldStep> {
+        let (mut out, base, x) = export_of(prog, ty, name)?;
+        let Ty::Adt(a, _) = &base else {
+            return None;
+        };
+        let key = (*a, name.to_string());
+        if open.contains(&key) {
+            return None;
+        }
+        open.push(key);
+        let mut ty = base;
+        for st in &x.place.steps {
+            match st {
+                PlaceStep::Field(id) => {
+                    let (steps, next, _) = field_step(prog, &ty, &id.name)
+                        .or_else(|| go(prog, &ty, &id.name, open))?;
+                    out.extend(steps);
+                    ty = next;
+                }
+                PlaceStep::Elem => {
+                    let (step, next) = elem_step(prog, &ty)?;
+                    out.extend(step.map(|s| (s, "[]".to_string())));
+                    ty = next;
+                }
+                _ => return None,
+            }
+        }
+        open.pop();
+        Some((out, ty, format!(".{name}")))
+    }
+    go(prog, ty, name, &mut Vec::new())
+}
+
+/// A place as some code can name it ([`public_steps`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PublicPlace {
+    /// The text after the root: `pub` fields, exported places and the other
+    /// steps, up to the first part that the code cannot name.
+    pub text: String,
+    /// The text has the name of an exported place.
+    pub renamed: bool,
+    /// What the code cannot name there, for a message.
+    pub hidden: Option<String>,
+}
+
+/// Returns the text of steps as code of `audience` can name them (ADR 0027).
+///
+/// `steps` are the steps of a value of type `ty`. At a private field, the longest exported place that
+/// contains the rest is the name. If there is none, the text stops.
+/// `None` if the steps do not fit the type.
+pub fn public_steps(
+    prog: &Program,
+    audience: Audience,
+    ty: &Ty,
+    steps: &[weft_facts::Step],
+) -> Option<PublicPlace> {
+    use weft_facts::StepKind;
+    let mut out = PublicPlace::default();
+    let mut ty = ty.clone();
+    let mut i = 0;
+    while let Some(s) = steps.get(i) {
+        i += 1;
+        // A slice place already names its elements.
+        if matches!(s.kind, StepKind::Seg { .. }) {
+            out.text.push_str("[]");
+            ty = elem_step(prog, &ty).map_or(Ty::Error, |(_, t)| t);
+            continue;
+        }
+        match (s.kind, &ty) {
+            (StepKind::Field { id }, Ty::Tuple(ts)) => {
+                let _ = write!(out.text, ".{id}");
+                ty = ts.get(id as usize)?.clone();
+            }
+            (StepKind::Deref, Ty::Adt(_, args)) => ty = args.first()?.clone(),
+            (StepKind::Elem, _) => {
+                out.text.push_str("[]");
+                ty = elem_step(prog, &ty)?.1;
+            }
+            (StepKind::Field { id }, Ty::Adt(a, args)) => {
+                let def = &prog.adts[*a];
+                let AdtKind::Struct(fields) = &def.kind else {
+                    return None;
+                };
+                let f = fields.get(id as usize)?;
+                if prog.field_visible(audience, *a, id as usize) {
+                    let _ = write!(out.text, ".{}", f.name);
+                    ty = crate::types::subst(&f.ty, args);
+                    continue;
+                }
+                let rest = &steps[i - 1..];
+                let best = def
+                    .exports
+                    .iter()
+                    .filter(|x| !x.steps.is_empty() && rest.starts_with(&x.steps))
+                    // Of two names of one place, the first.
+                    .rev()
+                    .max_by_key(|x| x.steps.len());
+                let Some(x) = best else {
+                    out.hidden = Some(format!("a private field of `{}`", def.name));
+                    return Some(out);
+                };
+                let (_, next, text) = export_step(prog, &ty, &x.name)?;
+                out.text.push_str(&text);
+                out.renamed = true;
+                i += x.steps.len() - 1;
+                ty = next;
+            }
+            (StepKind::Variant { id }, Ty::Adt(a, _)) => {
+                let def = &prog.adts[*a];
+                let AdtKind::Enum(vs) = &def.kind else {
+                    return None;
+                };
+                if !prog.reachable(audience, ItemRef::Adt(*a)) {
+                    out.hidden = Some(format!("the private enum `{}`", def.name));
+                    return Some(out);
+                }
+                let (_, next, text) = field_step(prog, &ty, &vs.get(id as usize)?.name)?;
+                out.text.push_str(&text);
+                ty = next;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// [`public_steps`] for a place of a signature, with its root. The steps `..`
+/// and a split side are at the end of the text. `None` if the place has a part
+/// that is not a step of the value.
+pub fn public_place(
+    prog: &Program,
+    audience: Audience,
+    place: &SigPlace,
+    params: &[ParamSig],
+) -> Option<PublicPlace> {
+    let (name, ty) = match place.root {
+        SigRoot::Param(i) => {
+            let p = params.get(i)?;
+            let ty = match &p.ty {
+                Ty::Ref(t) => (**t).clone(),
+                t => t.clone(),
+            };
+            (p.name.clone(), ty)
+        }
+        SigRoot::Group(a) => {
+            let def = &prog.adts[a];
+            (
+                def.name.clone(),
+                Ty::Adt(a, vec![Ty::Error; def.generics.len()]),
+            )
+        }
+    };
+    let mut steps = Vec::new();
+    let mut end = "";
+    for s in &place.steps {
+        match s {
+            SigStep::Step(s, _) => steps.push(*s),
+            SigStep::Wild => end = "..",
+            SigStep::Seg { hi, unstable, .. } => steps.push(weft_facts::Step {
+                kind: weft_facts::StepKind::Seg { split: 0, hi: *hi },
+                unstable: *unstable,
+            }),
+            SigStep::Held => return None,
+        }
+    }
+    let mut out = public_steps(prog, audience, &ty, &steps)?;
+    out.text.insert_str(0, &name);
+    if out.hidden.is_none() {
+        out.text.push_str(end);
+    }
+    Some(out)
 }
 
 /// Returns the step for `x[]` on a value of type `ty` and the element type.
